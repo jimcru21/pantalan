@@ -8,26 +8,27 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// DomainRoutes moves an App's live route when its domain changes, and
-// its live container when its network or Internal name does; Deployer
-// provides it, since go-live routes the domain and starts the container.
-type DomainRoutes interface {
+// LiveMover moves what an App has live along with an edit: its route
+// when its domain changes, and its container when its network or
+// Internal name does. Deployer provides it, since go-live routes the
+// domain and starts the container.
+type LiveMover interface {
 	// MoveDomain serves what the App's old domain, from, served under
 	// the domain the App has now.
 	MoveDomain(ctx context.Context, appID, from string)
-	// Reconnect saves an edit that moves the App from before's Project
-	// or Internal name to after's, and moves its live container along.
+	// Reconnect moves the App's live container from before's Project or
+	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
 }
 
 type AppService struct {
-	apps   AppRepository
-	routes DomainRoutes
-	now    func() time.Time
+	apps AppRepository
+	live LiveMover
+	now  func() time.Time
 }
 
-func NewAppService(apps AppRepository, routes DomainRoutes) *AppService {
-	return &AppService{apps: apps, routes: routes, now: time.Now}
+func NewAppService(apps AppRepository, live LiveMover) *AppService {
+	return &AppService{apps: apps, live: live, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -64,7 +65,7 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	}
 	save := func() error { return s.apps.UpdateApp(ctx, settings) }
 	if before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name) {
-		err = s.routes.Reconnect(ctx, before, settings, save)
+		err = s.live.Reconnect(ctx, before, settings, save)
 	} else {
 		err = save()
 	}
@@ -72,7 +73,7 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
 	if before.Domain != settings.Domain {
-		s.routes.MoveDomain(ctx, id, before.Domain)
+		s.live.MoveDomain(ctx, id, before.Domain)
 	}
 	return s.apps.GetApp(ctx, id)
 }
