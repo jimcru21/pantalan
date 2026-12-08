@@ -35,10 +35,13 @@ func (Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 	defer os.RemoveAll(plans)
 	plan, info := filepath.Join(plans, "railpack-plan.json"), filepath.Join(plans, "railpack-info.json")
 	names := domain.EnvNames(req.Env)
-	env := os.Environ()
+	// Pantalan's own environment comes last, so it wins over an App env
+	// var of the same name (PATH, DOCKER_HOST, ...): exec uses the last.
+	var env []string
 	for _, name := range names {
 		env = append(env, name+"="+req.Env[name])
 	}
+	env = append(env, os.Environ()...)
 
 	args := []string{"prepare", "--plan-out", plan, "--info-out", info}
 	for _, name := range names {

@@ -105,3 +105,16 @@ func TestADevelopmentRailpackUsesTheLatestFrontend(t *testing.T) {
 		t.Errorf("docker %q, want the untagged frontend", build)
 	}
 }
+
+func TestPantalansOwnEnvironmentWinsOverAnAppEnvVarOfTheSameName(t *testing.T) {
+	dir := fakeTools(t, "dev")
+	t.Setenv("API_KEY", "pantalan's")
+
+	railpackBuild(t, map[string]string{"API_KEY": "the App's"})
+
+	for _, tool := range []string{"railpack", "docker"} {
+		if got := lines(t, filepath.Join(dir, tool+".env")); got[0] != "pantalan's" {
+			t.Errorf("%s's environment has API_KEY=%q, want Pantalan's own", tool, got[0])
+		}
+	}
+}
