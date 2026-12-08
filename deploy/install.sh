@@ -41,6 +41,17 @@ SERVICE_USER=pantalan
 DEFAULT_DASHBOARD_PORT=8443
 MIN_DOCKER_MAJOR=28
 
+# Railpack builds the Apps that have no Dockerfile. Pinned, with each
+# architecture's checksum from its release's checksums.txt. Pantalan
+# builds with the Railpack frontend image of the binary's own version
+# (internal/build/railpack.go), so this pins the frontend too: a bump
+# needs only the version and the two checksums here.
+RAILPACK_VERSION=0.46.0
+RAILPACK_SHA256_AMD64=d199768bdc5d029189317a382980d78edc99d6f12400e801a0544b60ee0d4857
+RAILPACK_SHA256_ARM64=134e5a0268ec7aaa17e60c3eddf37009546f059a63817693cf3909eb98ac29c7
+RAILPACK_URL=https://github.com/railwayapp/railpack/releases/download
+RAILPACK_BIN=/usr/local/bin/railpack
+
 # Test-only: prefixed to every fixed host path preflight reads, so the
 # installer's unit test (deploy/installtest) can source this file and point
 # them at a temp dir. The steps that change the host never use it.
@@ -68,6 +79,7 @@ OS_NAME=
 DOCKER_STATE=        # missing: install it; ok: an acceptable docker-ce is running
 DASHBOARD_PORT=
 NEW_BIN=             # the downloaded, verified binary in TMP_DIR
+NEW_RAILPACK=        # the downloaded, verified railpack in TMP_DIR
 ADMIN_USER=          # empty when an Admin already exists
 EXISTING_ADMIN=      # the username of the Admin that already exists, if one does
 ADMIN_CREATED=
@@ -235,6 +247,9 @@ db_snapshots() {
 }
 
 docker_responds() { docker version --format '{{.Server.Version}}' >/dev/null 2>&1; }
+
+# docker_has_buildx: Railpack builds go through Docker's buildx plugin.
+docker_has_buildx() { docker buildx version >/dev/null 2>&1; }
 
 # snap_docker: is there a docker from the snap?
 snap_docker() { [ -e "$HOST_ROOT/snap/bin/docker" ]; }
@@ -482,8 +497,8 @@ check_systemd() {
 }
 
 check_tools() {
-	for ct_tool in curl sha256sum ss; do
-		command -v "$ct_tool" >/dev/null 2>&1 || die "$ct_tool is missing; install it (apt-get install curl coreutils iproute2) and run this again"
+	for ct_tool in curl sha256sum ss tar; do
+		command -v "$ct_tool" >/dev/null 2>&1 || die "$ct_tool is missing; install it (apt-get install curl coreutils iproute2 tar) and run this again"
 	done
 }
 
@@ -645,6 +660,7 @@ classify_docker() {
 			die "docker-ce $cd_version is installed, and Pantalan needs $MIN_DOCKER_MAJOR or newer. Pantalan never upgrades an existing Docker: upgrade it yourself (https://docs.docker.com/engine/install/$OS_ID/), then run this again."
 		fi
 		docker_responds || die "docker-ce $cd_version is installed but the Docker daemon doesn't answer. Check \`systemctl status docker\`, then run this again."
+		docker_has_buildx || die "Docker's buildx plugin is missing: install docker-buildx-plugin, then run this again"
 		DOCKER_STATE=ok
 		say "Docker: docker-ce $cd_version is installed and running; using it as it is."
 		return 0
@@ -689,6 +705,23 @@ download_release() {
 	dr_reports=$("$NEW_BIN" version) || die "the downloaded $dr_asset doesn't run on this Node"
 	[ "$dr_reports" = "$VERSION" ] || die "the downloaded $dr_asset says it is $dr_reports, not $VERSION"
 	say "Verified $dr_asset against SHA256SUMS."
+}
+
+# download_railpack downloads the pinned railpack into TMP_DIR and checks
+# it against its pinned checksum.
+download_railpack() {
+	case $ARCH in
+	amd64) dp_target=x86_64 dp_sum=$RAILPACK_SHA256_AMD64 ;;
+	arm64) dp_target=arm64 dp_sum=$RAILPACK_SHA256_ARM64 ;;
+	esac
+	dp_asset=railpack-v$RAILPACK_VERSION-$dp_target-unknown-linux-musl.tar.gz
+	say "Downloading Railpack $RAILPACK_VERSION for linux/$ARCH"
+	fetch "$RAILPACK_URL/v$RAILPACK_VERSION/$dp_asset" "$TMP_DIR/$dp_asset"
+	printf '%s  %s\n' "$dp_sum" "$TMP_DIR/$dp_asset" | sha256sum -c --quiet >/dev/null 2>&1 ||
+		die "checksum mismatch for $dp_asset: the download is corrupt or was tampered with. Nothing was installed."
+	tar -xzf "$TMP_DIR/$dp_asset" -C "$TMP_DIR" railpack || die "couldn't unpack railpack from $dp_asset"
+	NEW_RAILPACK=$TMP_DIR/railpack
+	say "Verified $dp_asset against its pinned checksum."
 }
 
 # A server that accepts the connection and then sends nothing would hang
@@ -822,6 +855,8 @@ setup_files() {
 	# Replaced atomically: a rename within /usr/local/bin.
 	install -m 0755 -o root -g root "$NEW_BIN" "$BIN.new"
 	mv -f "$BIN.new" "$BIN"
+	install -m 0755 -o root -g root "$NEW_RAILPACK" "$RAILPACK_BIN.new"
+	mv -f "$RAILPACK_BIN.new" "$RAILPACK_BIN"
 }
 
 # write_env_file writes the service's settings once, with a new Admin Token
@@ -1491,6 +1526,7 @@ main() {
 	preflight
 	step "Downloading Pantalan $VERSION"
 	download_release
+	download_railpack
 	step "Checking the Admin username"
 	collect_inputs
 	step "Installing packages"

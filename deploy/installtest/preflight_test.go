@@ -65,6 +65,20 @@ func TestDockerCEWhoseDaemonDoesNotAnswerAborts(t *testing.T) {
 	})
 }
 
+func TestDockerCEWithoutBuildxAborts(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		sh(t, n, "dpkg --remove docker-buildx-plugin >/dev/null")
+		before := hostState(t, n)
+
+		r := installer{}.run(t, n, "--admin-user", "alice")
+
+		assertFailedNaming(t, r, "Docker's buildx plugin is missing: install docker-buildx-plugin, then run this again")
+		assertUntouched(t, n, before)
+	})
+}
+
 func TestDashboardPortTakenWithNoTTYAbortsNamingTheHolderAndTheFlag(t *testing.T) {
 	t.Parallel()
 	forEachDistro(t, func(t *testing.T, d Distro) {

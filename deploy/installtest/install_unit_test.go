@@ -6,11 +6,16 @@ package installtest
 // needed, so they carry no build tag and run in `make check`.
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -32,6 +37,7 @@ pkg_version() { echo "not stubbed: pkg_version $*" >&2; exit 97; }
 port_holder() { :; }
 listening_tcp() { :; }
 docker_responds() { return 1; }
+docker_has_buildx() { return 1; }
 docker_firewall_backend() { :; }
 running_containers() { :; }
 unit_active() { return 1; }
@@ -326,6 +332,7 @@ func TestOnlyAnAnsweringDockerCE28OrNewerIsUsedAsItIs(t *testing.T) {
 		pkg      string // the one Docker package installed, at version
 		version  string
 		responds bool
+		noBuildx bool // Docker's buildx plugin is missing
 		files    map[string]string
 		code     int
 		want     []string
@@ -338,6 +345,9 @@ func TestOnlyAnAnsweringDockerCE28OrNewerIsUsedAsItIs(t *testing.T) {
 		}},
 		{name: "docker-ce without an epoch", pkg: "docker-ce", version: "29.0.0-1~ubuntu.24.04~noble", responds: true, code: 0, want: []string{
 			"DOCKER_STATE=ok",
+		}},
+		{name: "docker-ce without buildx", pkg: "docker-ce", version: ce28, responds: true, noBuildx: true, code: 1, want: []string{
+			"Docker's buildx plugin is missing: install docker-buildx-plugin, then run this again",
 		}},
 		{name: "docker-ce too old", pkg: "docker-ce", version: ce27, responds: true, code: 1, want: []string{
 			"docker-ce " + ce27 + " is installed, and Pantalan needs 28 or newer. Pantalan never upgrades an existing Docker",
@@ -362,15 +372,19 @@ func TestOnlyAnAnsweringDockerCE28OrNewerIsUsedAsItIs(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			responds := "return 1"
+			responds, buildx := "return 1", "return 0"
 			if c.responds {
 				responds = "return 0"
+			}
+			if c.noBuildx {
+				buildx = "return 1"
 			}
 			r := runSourced(t, c.files, `
 				OS_ID=debian
 				pkg_installed() { [ "$1" = "`+c.pkg+`" ]; }
 				pkg_version() { printf '%s\n' "`+c.version+`"; }
 				docker_responds() { `+responds+`; }
+				docker_has_buildx() { `+buildx+`; }
 				classify_docker
 				echo "DOCKER_STATE=$DOCKER_STATE"`)
 			assertDecision(t, r, c.code, c.want...)
@@ -627,4 +641,87 @@ EOF
 	assertDecision(t, r, 0,
 		"SSH: ports none found (listening: none; sshd -T: none; this session: not over SSH).\n",
 		"SSH_PORTS=\n")
+}
+
+func TestRailpackIsUsedOnlyWhenItMatchesItsPinnedChecksum(t *testing.T) {
+	// A release archive holding a railpack that says which it is.
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	railpack := "#!/bin/sh\necho railpack version 9.9.9\n"
+	if err := tw.WriteHeader(&tar.Header{Name: "railpack", Mode: 0o755, Size: int64(len(railpack))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(railpack)); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(tw.Close(), gz.Close()); err != nil {
+		t.Fatal(err)
+	}
+	served := filepath.Join(t.TempDir(), "served.tar.gz")
+	if err := os.WriteFile(served, archive.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(archive.Bytes())
+	good := hex.EncodeToString(sum[:])
+
+	for _, c := range []struct {
+		name, arch, amd64, arm64 string
+		code                     int
+		want                     []string
+	}{
+		{name: "amd64", arch: "amd64", amd64: good, code: 0, want: []string{
+			"fetch https://github.com/railwayapp/railpack/releases/download/v9.9.9/railpack-v9.9.9-x86_64-unknown-linux-musl.tar.gz",
+			"Verified railpack-v9.9.9-x86_64-unknown-linux-musl.tar.gz against its pinned checksum.",
+			"railpack version 9.9.9",
+		}},
+		{name: "arm64", arch: "arm64", arm64: good, code: 0, want: []string{
+			"fetch https://github.com/railwayapp/railpack/releases/download/v9.9.9/railpack-v9.9.9-arm64-unknown-linux-musl.tar.gz",
+			"railpack version 9.9.9",
+		}},
+		{name: "tampered", arch: "amd64", amd64: strings.Repeat("0", 64), arm64: good, code: 1, want: []string{
+			"checksum mismatch for railpack-v9.9.9-x86_64-unknown-linux-musl.tar.gz: the download is corrupt or was tampered with. Nothing was installed.",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runSourced(t, nil, `
+				ARCH=`+c.arch+`
+				TMP_DIR=`+t.TempDir()+`
+				RAILPACK_VERSION=9.9.9
+				RAILPACK_SHA256_AMD64=`+c.amd64+`
+				RAILPACK_SHA256_ARM64=`+c.arm64+`
+				fetch() { echo "fetch $1"; cp "`+served+`" "$2"; }
+				download_railpack
+				"$NEW_RAILPACK"`)
+			assertDecision(t, r, c.code, c.want...)
+		})
+	}
+}
+
+// The dev setup builds with the Railpack the installer pins, so a bump
+// can't leave one behind.
+func TestTheDevSetupPinsTheRailpackTheInstallerPins(t *testing.T) {
+	read := func(path string) string {
+		b, err := os.ReadFile(filepath.Join("..", "..", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	pin := func(name, text string) string {
+		m := regexp.MustCompile(`(?m)^`+name+`=(\S+)$`).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("no %s= line", name)
+		}
+		return m[1]
+	}
+	installer, setup := read("deploy/install.sh"), read("dev/setup-vps.sh")
+	for _, name := range []string{"RAILPACK_VERSION", "RAILPACK_SHA256_AMD64", "RAILPACK_SHA256_ARM64"} {
+		if got, want := pin(name, setup), pin(name, installer); got != want {
+			t.Errorf("dev/setup-vps.sh has %s=%s, want deploy/install.sh's %s", name, got, want)
+		}
+	}
+	if want := "FROM ghcr.io/railwayapp/railpack-frontend:v" + pin("RAILPACK_VERSION", installer) + " AS railpack"; !strings.Contains(read("dev/Dockerfile"), want) {
+		t.Errorf("dev/Dockerfile has no %q", want)
+	}
 }
