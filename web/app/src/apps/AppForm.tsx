@@ -13,7 +13,17 @@ import {
 } from "@/components/form";
 
 /** The settings the form edits, by their API names. */
-const fields = ["name", "repo_url", "branch", "build_type", "domain", "port"] as const;
+const fields = [
+  "name",
+  "repo_url",
+  "branch",
+  "build_type",
+  "domain",
+  "port",
+  "dockerfile_path",
+  "docker_context",
+  "build_stage",
+] as const;
 // project_id has no control yet: the page sets it, and an error about it
 // shows above the form.
 type Values = Record<(typeof fields)[number] | "project_id", string>;
@@ -27,6 +37,9 @@ export const newApp: Values = {
   build_type: "dockerfile",
   domain: "",
   port: "",
+  dockerfile_path: "",
+  docker_context: "",
+  build_stage: "",
 };
 
 /** An App's settings as the form's starting values. */
@@ -39,6 +52,9 @@ export function valuesOf(app: App): Values {
     build_type: app.build_type,
     domain: app.domain,
     port: app.port ? String(app.port) : "",
+    dockerfile_path: app.dockerfile_path,
+    docker_context: app.docker_context,
+    build_stage: app.build_stage,
   };
 }
 
@@ -122,7 +138,6 @@ export function AppForm({
               onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
             >
               <option value="dockerfile">Dockerfile</option>
-              <option value="nixpacks">Nixpacks</option>
             </select>
           )}
         </Field>
@@ -143,6 +158,27 @@ export function AppForm({
           {text("port", { inputMode: "numeric", placeholder: "Detect automatically" })}
         </Field>
       </div>
+      {values.build_type === "dockerfile" && (
+        <div className="grid gap-4.5 sm:grid-cols-3">
+          <Field
+            label="Dockerfile path"
+            error={byField.dockerfile_path}
+            hint="In the repository. Empty: Dockerfile."
+          >
+            {text("dockerfile_path", { placeholder: "Dockerfile" })}
+          </Field>
+          <Field
+            label="Docker context"
+            error={byField.docker_context}
+            hint="Empty: the Dockerfile's folder. . is the repository root."
+          >
+            {text("docker_context")}
+          </Field>
+          <Field label="Build stage" error={byField.build_stage} hint="Empty: the last stage.">
+            {text("build_stage")}
+          </Field>
+        </div>
+      )}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">
         <button type="submit" disabled={pending} className={buttonClass.primary}>
@@ -168,5 +204,8 @@ function settingsOf(values: Values): AppSettings {
     build_type: values.build_type,
     domain: values.domain,
     port: values.port.trim() !== "" && Number.isFinite(port) ? port : 0,
+    dockerfile_path: values.dockerfile_path,
+    docker_context: values.docker_context,
+    build_stage: values.build_stage,
   };
 }

@@ -19,6 +19,12 @@ export interface AppSettings {
   build_type?: domain.BuildType;
   domain: string;
   port: number /* int */;
+  /**
+   * The Dockerfile build's settings; see domain.App.
+   */
+  dockerfile_path?: string;
+  docker_context?: string;
+  build_stage?: string;
 }
 /**
  * CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -32,6 +38,9 @@ export interface CreateAppRequest {
   build_type?: domain.BuildType;
   domain: string;
   port: number /* int */;
+  dockerfile_path?: string;
+  docker_context?: string;
+  build_stage?: string;
   env?: { [key: string]: string};
 }
 

@@ -12,9 +12,12 @@ const created = anApp({
   name: "shop",
   repo_url: "https://github.com/example/shop.git",
   branch: "release",
-  build_type: "nixpacks",
+  build_type: "dockerfile",
   domain: "shop.example.com",
   port: 3000,
+  dockerfile_path: "services/shop/Dockerfile",
+  docker_context: ".",
+  build_stage: "runtime",
 });
 
 // Fills the create form with created's settings.
@@ -23,18 +26,22 @@ async function fillIn(user: ReturnType<typeof renderApp>["user"]) {
   await user.type(screen.getByLabelText("Repository"), "https://github.com/example/shop.git");
   await user.clear(screen.getByLabelText("Branch"));
   await user.type(screen.getByLabelText("Branch"), "release");
-  await user.selectOptions(screen.getByLabelText("Build type"), "Nixpacks");
   await user.type(screen.getByLabelText("Domain"), "shop.example.com");
   await user.type(screen.getByLabelText("Port"), "3000");
+  await user.type(screen.getByLabelText("Dockerfile path"), "services/shop/Dockerfile");
+  await user.type(screen.getByLabelText("Docker context"), ".");
+  await user.type(screen.getByLabelText("Build stage"), "runtime");
 }
 
 function expectTyped() {
   expect(screen.getByLabelText("Name")).toHaveValue("shop");
   expect(screen.getByLabelText("Repository")).toHaveValue("https://github.com/example/shop.git");
   expect(screen.getByLabelText("Branch")).toHaveValue("release");
-  expect(screen.getByLabelText("Build type")).toHaveValue("nixpacks");
   expect(screen.getByLabelText("Domain")).toHaveValue("shop.example.com");
   expect(screen.getByLabelText("Port")).toHaveValue("3000");
+  expect(screen.getByLabelText("Dockerfile path")).toHaveValue("services/shop/Dockerfile");
+  expect(screen.getByLabelText("Docker context")).toHaveValue(".");
+  expect(screen.getByLabelText("Build stage")).toHaveValue("runtime");
 }
 
 const fieldError = (status: number, field: string, error: string) => () =>
@@ -67,6 +74,20 @@ describe("creating an App", () => {
     expect(screen.getByLabelText("Port")).toHaveAttribute("placeholder", "Detect automatically");
   });
 
+  it("builds from a Dockerfile only, with its path, context and stage empty", async () => {
+    renderApp("/projects/p1/apps/new");
+
+    const buildType = await screen.findByLabelText("Build type");
+    expect(
+      within(buildType)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Dockerfile"]);
+    for (const label of ["Dockerfile path", "Docker context", "Build stage"]) {
+      expect(screen.getByLabelText(label)).toHaveValue("");
+    }
+  });
+
   it("creates the App from the form and lands on its page", async () => {
     const { user, calls } = renderApp("/projects/p1/apps/new", {
       api: {
@@ -86,9 +107,12 @@ describe("creating an App", () => {
       name: "shop",
       repo_url: "https://github.com/example/shop.git",
       branch: "release",
-      build_type: "nixpacks",
+      build_type: "dockerfile",
       domain: "shop.example.com",
       port: 3000,
+      dockerfile_path: "services/shop/Dockerfile",
+      docker_context: ".",
+      build_stage: "runtime",
     } satisfies CreateAppRequest);
   });
 
@@ -152,6 +176,7 @@ describe("editing an App", () => {
     build_type: "dockerfile",
     domain: "shop.example.com",
     port: 3000,
+    dockerfile_path: "web/Dockerfile",
     env_names: ["DATABASE_URL"],
   });
 
@@ -186,6 +211,7 @@ describe("editing an App", () => {
     expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
     expect(screen.getByLabelText("Domain")).toHaveValue("shop.example.com");
     expect(screen.getByLabelText("Port")).toHaveValue("3000");
+    expect(screen.getByLabelText("Dockerfile path")).toHaveValue("web/Dockerfile");
     expect(screen.getByText(/take effect on the next Deployment/)).toBeInTheDocument();
 
     await user.clear(screen.getByLabelText("Branch"));
@@ -208,6 +234,9 @@ describe("editing an App", () => {
       build_type: "dockerfile",
       domain: "shop.example.com",
       port: 8080,
+      dockerfile_path: "web/Dockerfile",
+      docker_context: "",
+      build_stage: "",
     } satisfies AppSettings);
     // Editing never starts a Deployment.
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);

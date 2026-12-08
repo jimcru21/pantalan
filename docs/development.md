@@ -13,10 +13,8 @@ the README has the two-minute version.
   Dashboard SPA in `web/app` and for `make check`. `go build` and `go test`
   don't need it, so Go-only work never waits on Node.
 
-Apps build from the Dockerfile at the root of their repository. Nixpacks
-isn't part of a Node: the installer doesn't install it, so an app with
-`build_type: nixpacks` fails to build with "nixpacks not installed on this
-Node".
+Apps build from a Dockerfile: by default the one at the root of their
+repository, or the path, context and stage set on the App.
 
 ## Run locally
 
@@ -317,7 +315,7 @@ internal/dashtls/       Dashboard certificate + HTTPS listener
 internal/dashboard/     serves the embedded SPA: page gate, assets, headers
 internal/store/sqlite/  SQLite repositories + migrations
 internal/source/        git
-internal/build/         dockerfile, nixpacks
+internal/build/         dockerfile
 internal/runtime/docker container lifecycle
 internal/health/        readiness probe
 internal/proxy/         reverse proxy
