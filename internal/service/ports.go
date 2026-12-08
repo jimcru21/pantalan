@@ -244,6 +244,12 @@ type GitHub interface {
 	// InstallationToken mints, as the App, a new one-hour token that reads
 	// what installation installationID may read.
 	InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error)
+	// ListRepositories returns, every page of it, what the installation
+	// whose token is token can read.
+	ListRepositories(ctx context.Context, token string) ([]domain.GitHubRepository, error)
+	// ListBranches returns, every page of it, the branches of owner/repo,
+	// read with an installation's token.
+	ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error)
 }
 
 // GitHubConnections stores the GitHub Connections.

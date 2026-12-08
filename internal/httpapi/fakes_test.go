@@ -589,12 +589,16 @@ type fakeGitHub struct {
 	mu            sync.Mutex
 	codes         map[string]service.GitHubApp
 	installations map[int64]service.GitHubInstallation
-	failure       string // non-empty: every call fails with it
-	tokens        int    // minted so far
+	failure       string                              // non-empty: every call fails with it
+	tokens        int                                 // minted so far
+	repos         map[int64][]domain.GitHubRepository // by installation ID
+	branches      map[string][]string                 // by "owner/repo", lowercase
+	used          []string                            // the tokens lists were asked with
 }
 
 func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}}
+	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{},
+		repos: map[int64][]domain.GitHubRepository{}, branches: map[string][]string{}}
 }
 
 // created is GitHub creating app from a manifest: the code it returns.
@@ -660,4 +664,69 @@ func (g *fakeGitHub) FindInstallation(_ context.Context, appID int64, privateKey
 		return service.GitHubInstallation{}, fmt.Errorf("installation of App %d: %w", appID, domain.ErrNotFound)
 	}
 	return inst, nil
+}
+
+// setRepos is what installation installationID can read, from now on.
+func (g *fakeGitHub) setRepos(installationID int64, repos ...domain.GitHubRepository) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.repos[installationID] = repos
+}
+
+// setBranches is the branches of the repo fullName ("owner/repo"), from now on.
+func (g *fakeGitHub) setBranches(fullName string, names ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.branches[strings.ToLower(fullName)] = names
+}
+
+// usedTokens is the token each list was asked with, in order.
+func (g *fakeGitHub) usedTokens() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.used)
+}
+
+// installationOf is the installation a token InstallationToken minted
+// reads, recording its use; 0 for any other token.
+func (g *fakeGitHub) installationOf(token string) int64 {
+	g.used = append(g.used, token)
+	var id, n int64
+	if _, err := fmt.Sscanf(token, "installation-%d-%d", &id, &n); err != nil || n > int64(g.tokens) {
+		return 0
+	}
+	return id
+}
+
+func (g *fakeGitHub) ListRepositories(_ context.Context, token string) ([]domain.GitHubRepository, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return nil, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	id := g.installationOf(token)
+	if id == 0 {
+		return nil, fmt.Errorf("%w: GET /installation/repositories: 401 Bad credentials", service.ErrGitHub)
+	}
+	return append([]domain.GitHubRepository{}, g.repos[id]...), nil
+}
+
+func (g *fakeGitHub) ListBranches(_ context.Context, token, owner, repo string) ([]domain.GitHubBranch, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return nil, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	full := owner + "/" + repo
+	readable := slices.ContainsFunc(g.repos[g.installationOf(token)], func(r domain.GitHubRepository) bool {
+		return strings.EqualFold(r.FullName, full)
+	})
+	if !readable {
+		return nil, fmt.Errorf("%w: GET /repos/%s/branches: 404 Not Found", service.ErrGitHub, full)
+	}
+	branches := []domain.GitHubBranch{}
+	for _, name := range g.branches[strings.ToLower(full)] {
+		branches = append(branches, domain.GitHubBranch{Name: name})
+	}
+	return branches, nil
 }

@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +126,61 @@ func TestInstallationTokenIsMintedAsTheAppForTheInstallation(t *testing.T) {
 	}
 	if token != "ghs_abc" {
 		t.Errorf("token = %q, want ghs_abc", token)
+	}
+}
+
+func TestListRepositoriesReadsEveryPageAsTheInstallation(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/installation/repositories" || r.Header.Get("Authorization") != "Bearer ghs_abc" {
+			http.NotFound(w, r)
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		repos := []string{}
+		if n := map[int]int{1: 100, 2: 1}[page]; r.URL.Query().Get("per_page") == "100" {
+			for i := range n {
+				repos = append(repos, fmt.Sprintf(`{"full_name":"acme/r%d-%d","html_url":"https://github.com/acme/r%d-%d","default_branch":"main","private":true}`, page, i, page, i))
+			}
+		}
+		_, _ = fmt.Fprintf(w, `{"total_count":101,"repositories":[%s]}`, strings.Join(repos, ","))
+	})
+
+	repos, err := c.ListRepositories(t.Context(), "ghs_abc")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 101 {
+		t.Fatalf("%d repos, want 101 from two pages", len(repos))
+	}
+	if want := (domain.GitHubRepository{FullName: "acme/r2-0", URL: "https://github.com/acme/r2-0", DefaultBranch: "main", Private: true}); repos[100] != want {
+		t.Errorf("last repo = %+v, want %+v", repos[100], want)
+	}
+}
+
+func TestListBranchesReadsEveryPageAsTheInstallation(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/acme/shop/branches" || r.Header.Get("Authorization") != "Bearer ghs_abc" {
+			http.NotFound(w, r)
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		branches := []string{}
+		if n := map[int]int{1: 100, 2: 3}[page]; r.URL.Query().Get("per_page") == "100" {
+			for i := range n {
+				branches = append(branches, fmt.Sprintf(`{"name":"b%d-%d","protected":false}`, page, i))
+			}
+		}
+		_, _ = fmt.Fprintf(w, `[%s]`, strings.Join(branches, ","))
+	})
+
+	branches, err := c.ListBranches(t.Context(), "ghs_abc", "acme", "shop")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(branches) != 103 || branches[102] != (domain.GitHubBranch{Name: "b2-2"}) {
+		t.Errorf("%d branches, last %+v, want 103 from two pages, the last b2-2", len(branches), branches[len(branches)-1])
 	}
 }
 

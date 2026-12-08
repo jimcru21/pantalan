@@ -97,6 +97,24 @@ func (h *handler) connectGitHub(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusCreated, connectionOf(c))
 }
 
+func (h *handler) listGitHubRepositories(w http.ResponseWriter, r *http.Request) {
+	repos, err := h.deps.GitHub.Repositories(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, repos)
+}
+
+func (h *handler) listGitHubBranches(w http.ResponseWriter, r *http.Request) {
+	branches, err := h.deps.GitHub.Branches(r.Context(), r.PathValue("id"), r.PathValue("owner"), r.PathValue("repo"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, branches)
+}
+
 func (h *handler) deleteGitHubConnection(w http.ResponseWriter, r *http.Request) {
 	if err := h.deps.GitHub.Delete(r.Context(), r.PathValue("id")); err != nil {
 		h.writeError(w, err)

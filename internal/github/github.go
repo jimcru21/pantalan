@@ -88,6 +88,52 @@ func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey 
 	return out.Token, nil
 }
 
+// perPage is the most GitHub answers per page.
+const perPage = 100
+
+func (c *Client) ListRepositories(ctx context.Context, token string) ([]domain.GitHubRepository, error) {
+	repos := []domain.GitHubRepository{}
+	for page := 1; ; page++ {
+		var out struct {
+			Repositories []struct {
+				FullName      string `json:"full_name"`
+				HTMLURL       string `json:"html_url"`
+				DefaultBranch string `json:"default_branch"`
+				Private       bool   `json:"private"`
+			} `json:"repositories"`
+		}
+		if err := c.call(ctx, http.MethodGet, pagePath("/installation/repositories", page), "Bearer "+token, &out); err != nil {
+			return nil, err
+		}
+		for _, r := range out.Repositories {
+			repos = append(repos, domain.GitHubRepository{FullName: r.FullName, URL: r.HTMLURL, DefaultBranch: r.DefaultBranch, Private: r.Private})
+		}
+		if len(out.Repositories) < perPage {
+			return repos, nil
+		}
+	}
+}
+
+func (c *Client) ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error) {
+	branches := []domain.GitHubBranch{}
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/branches"
+	for page := 1; ; page++ {
+		var out []domain.GitHubBranch
+		if err := c.call(ctx, http.MethodGet, pagePath(path, page), "Bearer "+token, &out); err != nil {
+			return nil, err
+		}
+		branches = append(branches, out...)
+		if len(out) < perPage {
+			return branches, nil
+		}
+	}
+}
+
+// pagePath is page of path's list, perPage at a time.
+func pagePath(path string, page int) string {
+	return path + "?per_page=" + strconv.Itoa(perPage) + "&page=" + strconv.Itoa(page)
+}
+
 // call sends method path with auth as its Authorization (none when
 // empty) and decodes the JSON answer into out. Its errors wrap
 // service.ErrGitHub and say only the method, path, status and GitHub's

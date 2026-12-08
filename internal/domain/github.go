@@ -22,6 +22,19 @@ type GitHubConnection struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+// GitHubRepository is a repo a GitHub Connection's installation can read.
+type GitHubRepository struct {
+	FullName      string `json:"full_name"` // owner/repo
+	URL           string `json:"url"`       // https://github.com/owner/repo
+	DefaultBranch string `json:"default_branch"`
+	Private       bool   `json:"private"`
+}
+
+// GitHubBranch is a branch of a GitHubRepository.
+type GitHubBranch struct {
+	Name string `json:"name"`
+}
+
 // GitHubManifest is what GitHub creates a GitHub App from (its manifest
 // flow): the Dashboard posts it to GitHub as a form field.
 type GitHubManifest struct {
