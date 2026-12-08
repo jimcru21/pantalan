@@ -2,6 +2,7 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import { Link } from "react-router";
 import type { App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
+import { useProjects } from "@/api/projects";
 import {
   buttonClass,
   errorsFor,
@@ -13,10 +14,16 @@ import {
 } from "@/components/form";
 
 /** The settings the form edits, by their API names. */
-const fields = ["name", "repo_url", "branch", "build_type", "domain", "port"] as const;
-// project_id has no control yet: the page sets it, and an error about it
-// shows above the form.
-type Values = Record<(typeof fields)[number] | "project_id", string>;
+const fields = [
+  "project_id",
+  "name",
+  "repo_url",
+  "branch",
+  "build_type",
+  "domain",
+  "port",
+] as const;
+type Values = Record<(typeof fields)[number], string>;
 
 /** A new App's starting values: branch main, a Dockerfile build, no Project yet. */
 export const newApp: Values = {
@@ -45,13 +52,15 @@ export function valuesOf(app: App): Values {
 /**
  * The create and edit form for an App's settings. `onSubmit` sends them;
  * when it fails, `error` is shown beside the field it names (or above the
- * form) and every value typed stays.
+ * form) and every value typed stays. `movable` adds a Project dropdown, to
+ * move the App; otherwise the page's Project is the App's.
  */
 export function AppForm({
   initial,
   submitLabel,
   cancelTo,
   note,
+  movable = false,
   onSubmit,
   error,
   pending,
@@ -60,13 +69,16 @@ export function AppForm({
   submitLabel: string;
   cancelTo: string;
   note?: ReactNode;
+  movable?: boolean;
   onSubmit: (settings: AppSettings) => Promise<unknown>;
   error: Error | null;
   pending: boolean;
 }) {
   const [values, setValues] = useState(initial);
   const form = useRef<HTMLFormElement>(null);
-  const { byField, other } = errorsFor(error, fields);
+  // Without the dropdown, an error about project_id shows above the form.
+  const { byField, other } = errorsFor(error, movable ? fields : fields.slice(1));
+  const projects = useProjects({ enabled: movable });
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -97,6 +109,36 @@ export function AppForm({
       className="grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
     >
       {other && <FormAlert>{other}</FormAlert>}
+      {movable && (
+        <Field
+          label="Project"
+          error={byField.project_id}
+          hint="Moving the App, or renaming it, moves its live container to the new network or name at once."
+        >
+          {(c) => (
+            <select
+              {...c}
+              name="project_id"
+              className={`${inputClass} h-10`}
+              value={values.project_id}
+              onChange={(e) => setValues((v) => ({ ...v, project_id: e.target.value }))}
+            >
+              {(
+                projects.data ?? [
+                  {
+                    id: values.project_id,
+                    name: projects.error ? "The Projects didn't load" : "Loading…",
+                  },
+                ]
+              ).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
       <Field label="Name" error={byField.name}>
         {text("name", { autoComplete: "off" })}
       </Field>
