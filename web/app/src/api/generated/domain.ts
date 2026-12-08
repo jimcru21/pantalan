@@ -112,6 +112,21 @@ export interface GitHubConnection {
   created_at: string /* RFC 3339 */;
 }
 /**
+ * GitHubRepository is a repo a GitHub Connection's installation can read.
+ */
+export interface GitHubRepository {
+  full_name: string; // owner/repo
+  url: string; // https://github.com/owner/repo
+  default_branch: string;
+  private: boolean;
+}
+/**
+ * GitHubBranch is a branch of a GitHubRepository.
+ */
+export interface GitHubBranch {
+  name: string;
+}
+/**
  * GitHubManifest is what GitHub creates a GitHub App from (its manifest
  * flow): the Dashboard posts it to GitHub as a form field.
  */

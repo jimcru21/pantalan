@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Project } from "@/api/generated/domain";
-import type { ErrorResponse, ProjectSettings } from "@/api/generated/httpapi";
+import type { ErrorResponse, GitHubConnection, ProjectSettings } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
@@ -104,7 +104,12 @@ describe("a Project's page", () => {
   });
 
   it("opens the App form for this Project from New App", async () => {
-    const { user } = renderApp("/projects/p1", { api: projectPageApi(shop, []) });
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, []),
+        "GET /api/v1/github-connections": () => json<GitHubConnection[]>([]),
+      },
+    });
 
     await user.click(await screen.findByRole("link", { name: "New App" }));
 
