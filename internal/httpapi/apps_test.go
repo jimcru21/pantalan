@@ -102,6 +102,41 @@ func TestTheAppsListCarriesEachAppsLatestDeploymentStatus(t *testing.T) {
 	}
 }
 
+func TestTheAppsListFiltersByProject(t *testing.T) {
+	s := newSeam(t)
+	web := s.createApp("web")
+	api := s.createApp("api")
+	other := s.createProject("Other")
+	elsewhere := s.do(http.MethodPost, "/api/v1/apps",
+		`{"project_id":"`+other+`","name":"blog","repo_url":"https://example.test/acme/blog.git","domain":"blog.example.test"}`,
+		withToken(adminToken))
+	if elsewhere.status != http.StatusCreated {
+		t.Fatalf("create an App in another Project = %d %q, want 201", elsewhere.status, elsewhere.body)
+	}
+	session := withSession(s.signedIn())
+
+	ids := func(apps []listedApp) []string {
+		var out []string
+		for _, a := range apps {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	if got := ids(s.listApps(session)); len(got) != 3 {
+		t.Errorf("GET /api/v1/apps = %v, want all 3 Apps", got)
+	}
+	got := s.listApps(session, withQuery("project_id", s.project()))
+	if ids := ids(got); len(ids) != 2 || ids[0] != web || ids[1] != api {
+		t.Errorf("GET /api/v1/apps?project_id=<default> = %v, want [%s %s]", ids, web, api)
+	}
+	if len(got) == 2 && got[0].LatestDeployment != nil {
+		t.Errorf("a filtered App never deployed has latest_deployment %+v, want none", got[0].LatestDeployment)
+	}
+	if got := ids(s.listApps(session, withQuery("project_id", "nosuchproject"))); len(got) != 0 {
+		t.Errorf("GET /api/v1/apps?project_id=nosuchproject = %v, want no Apps", got)
+	}
+}
+
 func TestAnAppIsReadByItsIDWithItsDeploymentsNewestFirst(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()

@@ -210,6 +210,15 @@ func withHeader(name, value string) option {
 	return func(r *http.Request) { r.Header.Set(name, value) }
 }
 
+// withQuery adds name=value to the request's query string.
+func withQuery(name, value string) option {
+	return func(r *http.Request) {
+		q := r.URL.Query()
+		q.Add(name, value)
+		r.URL.RawQuery = q.Encode()
+	}
+}
+
 // do sends method path with body (JSON when it isn't empty) and reads the
 // whole response.
 func (s *seam) do(method, path, body string, opts ...option) response {

@@ -4,13 +4,20 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
+// listApps lists every App, or with ?project_id= only that Project's.
 func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 	apps, err := h.deps.Apps.List(r.Context())
 	if err != nil {
 		h.writeError(w, err)
 		return
+	}
+	if project := r.URL.Query().Get("project_id"); project != "" {
+		apps = slices.DeleteFunc(apps, func(a domain.App) bool { return a.ProjectID != project })
 	}
 	latest, err := h.deps.Deployer.Latest(r.Context())
 	if err != nil {
