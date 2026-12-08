@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -29,11 +30,11 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port, env,
-		formatTime(app.CreatedAt))
+		formatTime(app.CreatedAt), domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
-		return s.domainTaken(ctx, app.Domain)
+		return s.appTaken(ctx, app, err)
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
@@ -45,10 +46,10 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 // creation time stay as they are.
 func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE apps SET project_id = ?, name = ?, repo_url = ?, branch = ?, build_type = ?, domain = ?, port = ? WHERE id = ?`,
-		app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port, app.ID)
+		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, domain = ?, port = ? WHERE id = ?`,
+		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port, app.ID)
 	if isUniqueViolation(err) {
-		return s.domainTaken(ctx, app.Domain)
+		return s.appTaken(ctx, app, err)
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
@@ -108,6 +109,20 @@ func marshalEnv(env map[string]string) (string, error) {
 	}
 	data, err := json.Marshal(env)
 	return string(data), err
+}
+
+// appTaken is the conflict for app's unique violation err: its Internal
+// name, which another App in its Project has, or its domain.
+func (s *Store) appTaken(ctx context.Context, app domain.App, err error) error {
+	if !strings.Contains(err.Error(), "apps.internal_name") {
+		return s.domainTaken(ctx, app.Domain)
+	}
+	name := domain.InternalName(app.Name)
+	var holder string
+	if err := s.db.QueryRowContext(ctx, `SELECT name FROM apps WHERE project_id = ? AND internal_name = ?`, app.ProjectID, name).Scan(&holder); err != nil {
+		return domain.ConflictingField("name", fmt.Sprintf("another App in this Project has the Internal name %s", name))
+	}
+	return domain.ConflictingField("name", fmt.Sprintf("app %s in this Project has the Internal name %s", holder, name))
 }
 
 // domainTaken is the conflict for a domain another App already has.

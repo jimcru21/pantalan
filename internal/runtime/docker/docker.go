@@ -32,6 +32,8 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		"--name", spec.Name,
 		"--restart", "unless-stopped",
 		"--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port),
+		"--network", spec.Network,
+		"--network-alias", spec.Alias,
 	}
 	for _, k := range slices.Sorted(maps.Keys(spec.Labels)) {
 		args = append(args, "--label", k+"="+spec.Labels[k])
@@ -94,6 +96,40 @@ func (r *Runtime) RemoveLabelled(ctx context.Context, key, value string) error {
 		return nil
 	}
 	_, err = execx.Output(exec.CommandContext(ctx, r.bin, append([]string{"rm", "--force"}, ids...)...))
+	return err
+}
+
+// EnsureNetwork creates the bridge network name, labelled, unless it
+// exists. Docker running out of address pools gets the advice an Admin needs.
+func (r *Runtime) EnsureNetwork(ctx context.Context, name string, labels map[string]string) error {
+	args := []string{"network", "create"}
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		args = append(args, "--label", k+"="+labels[k])
+	}
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, append(args, name)...))
+	return networkCreateError(err)
+}
+
+const noRoomForNetwork = "Docker has no room for another network on this Node. Delete a Project you don't use, or widen `default-address-pools` in Docker's settings."
+
+func networkCreateError(err error) error {
+	switch {
+	case err == nil, strings.Contains(err.Error(), "already exists"):
+		return nil
+	// Docker has said each of these when its address pools run out.
+	case strings.Contains(err.Error(), "non-overlapping IPv4 address pool"),
+		strings.Contains(err.Error(), "fully subnetted"):
+		return fmt.Errorf("%s %w", noRoomForNetwork, err)
+	}
+	return fmt.Errorf("create network: %w", err)
+}
+
+// RemoveNetwork removes the network name; one that isn't there counts as removed.
+func (r *Runtime) RemoveNetwork(ctx context.Context, name string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "rm", name))
+	if err != nil && strings.Contains(err.Error(), "not found") {
+		return nil
+	}
 	return err
 }
 

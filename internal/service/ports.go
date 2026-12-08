@@ -79,6 +79,10 @@ type ContainerSpec struct {
 	Port   int
 	Env    map[string]string
 	Labels map[string]string
+	// Network is the Docker network the container joins, answering there
+	// to Alias as well as to its name.
+	Network string
+	Alias   string
 }
 
 type Container struct {
@@ -99,6 +103,11 @@ type Runtime interface {
 	// RemoveImages removes every tag of repository, and so each image
 	// that has no other tag. It succeeds when there is none.
 	RemoveImages(ctx context.Context, repository string) error
+	// EnsureNetwork creates the bridge network name with labels, and
+	// succeeds when it exists already. Its errors read well on their own.
+	EnsureNetwork(ctx context.Context, name string, labels map[string]string) error
+	// RemoveNetwork removes the network name. It succeeds when there is none.
+	RemoveNetwork(ctx context.Context, name string) error
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,

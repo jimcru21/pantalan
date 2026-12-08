@@ -71,6 +71,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// Wiring: this is the only place that knows which adapter backs which port.
 	router := proxy.New(log)
 	jobs := queue.New(100)
+	runtime := docker.New()
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
@@ -79,7 +80,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildNixpacks:   build.Nixpacks{},
 		},
-		Runtime:   docker.New(),
+		Runtime:   runtime,
 		Health:    health.NewHTTP(),
 		Router:    router,
 		Scheduler: jobs,
@@ -161,7 +162,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	})
 	api := httpapi.NewHandler(httpapi.Deps{
 		Apps:          apps,
-		Projects:      service.NewProjectService(store),
+		Projects:      service.NewProjectService(store, store, runtime),
 		Deployer:      deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
 		Sessions:      admins,

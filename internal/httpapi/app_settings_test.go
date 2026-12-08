@@ -65,7 +65,7 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"nixpacks","domain":"store.example.test","port":8080}`,
 		withSession(session))
 
-	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
+	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","internal_name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
 		`"build_type":"nixpacks","domain":"store.example.test","port":8080,` +
 		`"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt) + `}`
 	assertJSON(t, "PUT /api/v1/apps/{id}", got, http.StatusOK, want)

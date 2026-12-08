@@ -142,7 +142,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	})
 	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
 		Apps:          s.apps,
-		Projects:      service.NewProjectService(store),
+		Projects:      service.NewProjectService(store, store, s.runtime),
 		Deployer:      s.deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
 		Sessions:      s.admins,

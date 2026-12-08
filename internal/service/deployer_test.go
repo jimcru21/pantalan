@@ -156,7 +156,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	project, err := service.NewProjectService(h.store).Create(context.Background(), name)
+	project, err := service.NewProjectService(h.store, h.store, h.runtime).Create(context.Background(), name)
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -254,6 +254,10 @@ func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, err
 // Deleting an App is tested at the HTTP seam (internal/httpapi).
 func (*fakeRuntime) RemoveLabelled(context.Context, string, string) error { return nil }
 func (*fakeRuntime) RemoveImages(context.Context, string) error           { return nil }
+
+// Project networks are tested at the HTTP seam too.
+func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) error { return nil }
+func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
 
 // run plants a container as an earlier run of the service left it.
 func (r *fakeRuntime) run(id, name, upstream string) {

@@ -22,6 +22,9 @@ const (
 const (
 	AppLabel        = "pantalan.app"
 	DeploymentLabel = "pantalan.deployment"
+	// ProjectLabel is on each Project's network, its value the Project's
+	// ID; install.sh --purge finds the networks by it.
+	ProjectLabel = "pantalan.project"
 )
 
 // App is a deployable service: one git repository served on one domain.
@@ -49,6 +52,10 @@ func (a App) Validate() error {
 		return InvalidField("project_id", "project_id is required")
 	case strings.TrimSpace(a.Name) == "":
 		return InvalidField("name", "name is required")
+	case InternalName(a.Name) == "":
+		return InvalidField("name", "name needs a letter or digit, to give the App an Internal name")
+	case len(InternalName(a.Name)) > 63:
+		return InvalidField("name", fmt.Sprintf("name is too long: its Internal name %s has more than 63 characters", InternalName(a.Name)))
 	case a.RepoURL == "" || strings.HasPrefix(a.RepoURL, "-"):
 		return InvalidField("repo_url", "repo_url must be a git URL")
 	case a.Branch == "" || strings.HasPrefix(a.Branch, "-"):
@@ -67,6 +74,21 @@ func (a App) Validate() error {
 	default:
 		return InvalidField("build_type", fmt.Sprintf("unknown build_type %q", a.BuildType))
 	}
+}
+
+// InternalName is the name an App answers to on its Project's network:
+// name lowercased, each run of anything but a-z and 0-9 turned into one
+// "-", and dashes trimmed from both ends ("My  API!" is "my-api").
+func InternalName(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else if s := b.String(); s != "" && !strings.HasSuffix(s, "-") {
+			b.WriteByte('-')
+		}
+	}
+	return strings.TrimSuffix(b.String(), "-")
 }
 
 // SameRepo reports whether two git URLs name the same repository, ignoring
