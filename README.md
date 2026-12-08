@@ -208,7 +208,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first) |
+| `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first); `?project_id=<id>` lists only that Project's |
 | `POST` | `/apps` | Create an app |
 | `GET` | `/apps/{id}` | Get one app |
 | `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `domain`, `port`; env vars, ID and creation time stay). Takes effect on the next Deployment, but a new `domain` serves the live Deployment at once and the old one stops serving; it doesn't start one |
