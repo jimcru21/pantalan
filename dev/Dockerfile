@@ -13,6 +13,10 @@ COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/
 RUN go install github.com/air-verse/air@v1.67.4 \
  && rm -rf /root/.cache/go-build /go/pkg/mod
 
+# The mounted checkout belongs to the host user, not root; without this git
+# refuses it as "dubious ownership" and go build's VCS stamping fails.
+RUN git config --global --add safe.directory /src
+
 # Pantalan talks to the Engine API on this fixed path; the dind service
 # puts its socket in the shared /var/run/dind volume. The pantalan on PATH
 # is the binary air last built, for `docker compose exec pantalan pantalan ...`.
