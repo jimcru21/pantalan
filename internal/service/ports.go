@@ -112,6 +112,11 @@ type Runtime interface {
 	EnsureNetwork(ctx context.Context, name string, labels map[string]string) error
 	// RemoveNetwork removes the network name. It succeeds when there is none.
 	RemoveNetwork(ctx context.Context, name string) error
+	// Connect joins a running container to network, answering there to
+	// alias as well as to its name; Disconnect takes it off. Neither
+	// restarts it.
+	Connect(ctx context.Context, network, containerID, alias string) error
+	Disconnect(ctx context.Context, network, containerID string) error
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,

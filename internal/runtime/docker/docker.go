@@ -167,6 +167,16 @@ func (r *Runtime) RemoveNetwork(ctx context.Context, name string) error {
 	return err
 }
 
+func (r *Runtime) Connect(ctx context.Context, network, containerID, alias string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "connect", "--alias", alias, network, containerID))
+	return err
+}
+
+func (r *Runtime) Disconnect(ctx context.Context, network, containerID string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "disconnect", network, containerID))
+	return err
+}
+
 // RemoveImages removes repository's tags by name, so an image that is
 // also tagged as something else keeps that tag.
 func (r *Runtime) RemoveImages(ctx context.Context, repository string) error {

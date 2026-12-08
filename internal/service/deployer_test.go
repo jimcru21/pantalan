@@ -266,6 +266,8 @@ func (*fakeRuntime) RemoveImages(context.Context, string) error           { retu
 // Project networks are tested at the HTTP seam too.
 func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) error { return nil }
 func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
+func (*fakeRuntime) Connect(context.Context, string, string, string) error          { return nil }
+func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
 
 // run plants a container as an earlier run of the service left it.
 func (r *fakeRuntime) run(id, name, upstream string) {
