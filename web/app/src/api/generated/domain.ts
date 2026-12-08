@@ -22,6 +22,11 @@ export const AppLabel = "pantalan.app";
  */
 export const DeploymentLabel = "pantalan.deployment";
 /**
+ * ProjectLabel is on each Project's network, its value the Project's
+ * ID; install.sh --purge finds the networks by it.
+ */
+export const ProjectLabel = "pantalan.project";
+/**
  * App is a deployable service: one git repository served on one domain.
  */
 export interface App {

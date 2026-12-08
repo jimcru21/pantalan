@@ -87,6 +87,7 @@ describe("an App's page", () => {
   const app = anApp({
     id: "app7",
     name: "shop",
+    internal_name: "shop-internal",
     repo_url: "https://github.com/example/shop.git",
     branch: "release",
     build_type: "nixpacks",
@@ -133,6 +134,7 @@ describe("an App's page", () => {
     ]) {
       expect(settings).toHaveTextContent(value);
     }
+    expect(settings).toHaveTextContent(/Internal name\s*shop-internal/);
 
     const current = screen.getByRole("region", { name: "Live Deployment" });
     expect(current).toHaveTextContent("1111111");

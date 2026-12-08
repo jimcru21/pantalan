@@ -73,6 +73,8 @@ export function AppPage() {
 
 function settings(app: App): [string, ReactNode][] {
   return [
+    // What other Apps in the Project reach this one by, on its network.
+    ["Internal name", <Mono>{app.internal_name}</Mono>],
     ["Repository", <Mono>{app.repo_url}</Mono>],
     ["Branch", <Mono>{app.branch}</Mono>],
     ["Build type", app.build_type],
