@@ -17,6 +17,8 @@
 #             apt repository; the user joins the docker group
 #   gh        the GitHub CLI, from GitHub's apt repository (the issue
 #             tracker, PRs)
+#   Railpack  the version deploy/install.sh pins, checksum-verified, in
+#             /usr/local/bin (builds the Apps that have no Dockerfile)
 #
 # and, for the developer (in their home, unless --no-agent-tools), the tools
 # Claude Code works on the repo with:
@@ -42,6 +44,11 @@ SKILLS_URL=https://github.com/mattpocock/skills
 # The Go minor version used when there's no go.mod to read it from.
 DEFAULT_GO_MINOR=1.26
 GO_ROOT=/usr/local/go
+# Railpack: the version and checksums deploy/install.sh pins (a test
+# checks they agree).
+RAILPACK_VERSION=0.46.0
+RAILPACK_SHA256_AMD64=d199768bdc5d029189317a382980d78edc99d6f12400e801a0544b60ee0d4857
+RAILPACK_SHA256_ARM64=134e5a0268ec7aaa17e60c3eddf37009546f059a63817693cf3909eb98ac29c7
 KEYRINGS=/etc/apt/keyrings
 
 # Flags, as given.
@@ -357,6 +364,25 @@ install_go() {
 	say "$("$GO_ROOT/bin/go" version)"
 }
 
+install_railpack() {
+	step "Railpack"
+	if [ "$(railpack --version 2>/dev/null)" = "railpack version $RAILPACK_VERSION" ]; then
+		say "Railpack $RAILPACK_VERSION is already installed."
+		return 0
+	fi
+	case $ARCH in
+	amd64) ir_target=x86_64 ir_sum=$RAILPACK_SHA256_AMD64 ;;
+	arm64) ir_target=arm64 ir_sum=$RAILPACK_SHA256_ARM64 ;;
+	esac
+	ir_file=railpack-v$RAILPACK_VERSION-$ir_target-unknown-linux-musl.tar.gz
+	fetch "https://github.com/railwayapp/railpack/releases/download/v$RAILPACK_VERSION/$ir_file" "$TMP_DIR/$ir_file"
+	printf '%s  %s\n' "$ir_sum" "$TMP_DIR/$ir_file" | sha256sum -c --status ||
+		die "$ir_file doesn't match its pinned checksum"
+	tar -C "$TMP_DIR" -xzf "$TMP_DIR/$ir_file" railpack
+	install -m 0755 "$TMP_DIR/railpack" /usr/local/bin/railpack
+	say "Installed Railpack $RAILPACK_VERSION in /usr/local/bin."
+}
+
 # install_profile puts go, what `go install` builds (~/go/bin), and the agent
 # tools (~/.local/bin, ~/.cargo/bin) on login shells' PATH.
 install_profile() {
@@ -535,8 +561,8 @@ summary() {
 	fi
 	cat <<EOF
 
-Done. This server has Go, Docker CE with Compose, git, make, gcc,
-shellcheck, jq and gh.
+Done. This server has Go, Docker CE with Compose, Railpack, git, make,
+gcc, shellcheck, jq and gh.
 EOF
 	if [ -z "$OPT_NO_AGENT_TOOLS" ]; then
 		say "$DEV_USER has Claude Code, colgrep, semble and Matt Pocock's skills."
@@ -587,6 +613,7 @@ main() {
 	clone_repo
 	install_go
 	install_docker
+	install_railpack
 	install_gh
 	install_agent_tools
 	summary

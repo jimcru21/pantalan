@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -253,11 +254,23 @@ func assertBinaryVersion(t *testing.T, n Node, want string) {
 	if got := sh(t, n, "/usr/local/bin/pantalan version"); got != want {
 		t.Errorf("pantalan version = %q, want the served release's %q", got, want)
 	}
+	script, err := os.ReadFile(installScript(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := regexp.MustCompile(`(?m)^RAILPACK_VERSION=(\S+)$`).FindSubmatch(script)
+	if pin == nil {
+		t.Fatal("install.sh pins no RAILPACK_VERSION")
+	}
+	if got, want := sh(t, n, "/usr/local/bin/railpack --version"), "railpack version "+string(pin[1]); got != want {
+		t.Errorf("railpack --version = %q, want the pinned %q", got, want)
+	}
 }
 
 // fileLayout is the installed layout from the installer flow decision.
 var fileLayout = []struct{ path, owner, mode, kind string }{
 	{"/usr/local/bin/pantalan", "root:root", "755", "regular file"},
+	{"/usr/local/bin/railpack", "root:root", "755", "regular file"},
 	{"/etc/pantalan/pantalan.env", "root:pantalan", "640", "regular file"},
 	{"/var/lib/pantalan", "pantalan:pantalan", "750", "directory"},
 	{"/var/lib/pantalan/pantalan.db", "pantalan:pantalan", "600", "regular file"},

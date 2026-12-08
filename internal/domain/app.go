@@ -15,6 +15,8 @@ type BuildType string
 
 const (
 	BuildDockerfile BuildType = "dockerfile"
+	// BuildRailpack builds a repo with no Dockerfile, from its root.
+	BuildRailpack BuildType = "railpack"
 )
 
 // Labels Pantalan puts on every app container it starts. AppLabel's value
@@ -85,7 +87,7 @@ func (a App) Validate() error {
 		return err
 	}
 	switch a.BuildType {
-	case BuildDockerfile:
+	case BuildDockerfile, BuildRailpack:
 		return nil
 	default:
 		return InvalidField("build_type", fmt.Sprintf("unknown build_type %q", a.BuildType))

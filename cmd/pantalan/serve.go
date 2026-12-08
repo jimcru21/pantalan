@@ -82,6 +82,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		GitHub:      githubAPI,
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
+			domain.BuildRailpack:   build.Railpack{},
 		},
 		Runtime:   runtime,
 		Health:    health.NewHTTP(),

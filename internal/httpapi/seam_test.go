@@ -132,7 +132,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Source:      s.source,
 		Connections: store,
 		GitHub:      s.github,
-		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder},
+		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
 		Runtime:     s.runtime,
 		Health:      fakeHealth{},
 		Router:      s.router,

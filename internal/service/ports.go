@@ -67,7 +67,9 @@ type SourceFetcher interface {
 }
 
 // BuildRequest is one build of the checkout in Dir into Image. The
-// Dockerfile fields are the App's, relative to Dir (see domain.App).
+// Dockerfile fields are the App's, relative to Dir (see domain.App). Env
+// is the App's env vars for a Railpack build, which sees them as build
+// secrets, and empty for a Dockerfile build.
 type BuildRequest struct {
 	Dir            string
 	Image          string
@@ -75,6 +77,7 @@ type BuildRequest struct {
 	DockerfilePath string
 	DockerContext  string
 	BuildStage     string
+	Env            map[string]string
 }
 
 type Builder interface {

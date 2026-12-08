@@ -170,7 +170,15 @@ export function AppForm({
         <Field label="Branch" error={byField.branch} hint="Pushes to it deploy the App.">
           {text("branch")}
         </Field>
-        <Field label="Build type" error={byField.build_type}>
+        <Field
+          label="Build type"
+          error={byField.build_type}
+          hint={
+            values.build_type === "railpack"
+              ? "Builds from the repository root. The build sees the App's env vars, as build secrets."
+              : undefined
+          }
+        >
           {(c) => (
             <select
               {...c}
@@ -181,6 +189,7 @@ export function AppForm({
               onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
             >
               <option value="dockerfile">Dockerfile</option>
+              <option value="railpack">Railpack</option>
             </select>
           )}
         </Field>

@@ -1,6 +1,6 @@
 # A Node that already runs Docker the way Pantalan accepts it: docker-ce 28
-# or newer from Docker's apt repo, enabled, with no daemon.json. The
-# installer must use it untouched.
+# or newer from Docker's apt repo with its buildx plugin, enabled, with no
+# daemon.json. The installer must use it untouched.
 #
 # BASE is this distro's bare image.
 ARG BASE
@@ -17,6 +17,6 @@ RUN export DEBIAN_FRONTEND=noninteractive \
       "$ID" "${UBUNTU_CODENAME:-$VERSION_CODENAME}" "$(dpkg --print-architecture)" \
       > /etc/apt/sources.list.d/docker.sources \
  && apt-get update \
- && apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io \
+ && apt-get install -y --no-install-recommends docker-ce docker-ce-cli containerd.io docker-buildx-plugin \
  && systemctl enable docker.service containerd.service \
  && rm -rf /var/lib/apt/lists/*

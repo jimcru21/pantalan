@@ -87,7 +87,7 @@ describe("creating an App", () => {
     );
   });
 
-  it("builds from a Dockerfile only, with its path, context and stage empty", async () => {
+  it("builds from a Dockerfile, with its path, context and stage empty, or with Railpack", async () => {
     renderApp("/projects/p1/apps/new");
 
     const buildType = await screen.findByLabelText("Build type");
@@ -95,9 +95,22 @@ describe("creating an App", () => {
       within(buildType)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Dockerfile"]);
+    ).toEqual(["Dockerfile", "Railpack"]);
     for (const label of ["Dockerfile path", "Docker context", "Build stage"]) {
       expect(screen.getByLabelText(label)).toHaveValue("");
+    }
+  });
+
+  it("has no fields for Railpack, and says its build sees the App's env vars", async () => {
+    const { user } = renderApp("/projects/p1/apps/new");
+
+    await user.selectOptions(await screen.findByLabelText("Build type"), "railpack");
+
+    expect(screen.getByLabelText("Build type")).toHaveAccessibleDescription(
+      "Builds from the repository root. The build sees the App's env vars, as build secrets.",
+    );
+    for (const label of ["Dockerfile path", "Docker context", "Build stage"]) {
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
     }
   });
 
