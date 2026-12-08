@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps and /api/v1/projects the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects and /api/v1/github-connections the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -39,4 +39,15 @@ export const appPaths = {
     `${deploymentLog(appId, deploymentId)}/stream`,
   /** The App Log as Server-Sent Events. */
   appLogStream: (appId: string) => `${app(appId)}/log/stream`,
+};
+
+const connections = "/api/v1/github-connections";
+
+export const githubPaths = {
+  /** GET the GitHub Connections, POST GitHub's code and state to save one. */
+  connections,
+  /** POST: a manifest for a new GitHub App, and the GitHub address to post it to. */
+  manifests: `${connections}/manifests`,
+  /** DELETE one Connection. */
+  connection: (id: string) => `${connections}/${encodeURIComponent(id)}`,
 };

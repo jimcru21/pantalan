@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Boxes, ChevronLeft, LayoutDashboard, LogOut, type LucideIcon } from "lucide-react";
+import {
+  Boxes,
+  ChevronLeft,
+  GitBranch,
+  LayoutDashboard,
+  LogOut,
+  type LucideIcon,
+} from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -17,6 +24,7 @@ const navItem = cn(
 const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = [
   { to: "/", label: "Overview", icon: LayoutDashboard, under: [] },
   { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps"] },
+  { to: "/github-connections", label: "GitHub", icon: GitBranch, under: ["/github-connections/"] },
 ];
 
 /**

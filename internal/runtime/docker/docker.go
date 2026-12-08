@@ -8,12 +8,14 @@ package docker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/execx"
@@ -62,6 +64,38 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		return service.Container{}, err
 	}
 	return service.Container{ID: id, Upstream: upstream}, nil
+}
+
+// ExposedPorts reads the TCP ports the image EXPOSEs.
+func (r *Runtime) ExposedPorts(ctx context.Context, image string) ([]int, error) {
+	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "image", "inspect", "--format", "{{json .Config.ExposedPorts}}", image))
+	if err != nil {
+		return nil, fmt.Errorf("inspect image: %w", err)
+	}
+	return exposedPorts(out)
+}
+
+// exposedPorts parses an image's Config.ExposedPorts as JSON, such as
+// {"8080/tcp":{},"53/udp":{}} or null, into its TCP ports, sorted.
+func exposedPorts(config string) ([]int, error) {
+	var exposed map[string]struct{}
+	if err := json.Unmarshal([]byte(config), &exposed); err != nil {
+		return nil, fmt.Errorf("read exposed ports %q: %w", config, err)
+	}
+	ports := []int{}
+	for k := range exposed {
+		port, proto, _ := strings.Cut(k, "/")
+		if proto != "" && proto != "tcp" {
+			continue
+		}
+		p, err := strconv.Atoi(port)
+		if err != nil {
+			return nil, fmt.Errorf("read exposed port %q: %w", k, err)
+		}
+		ports = append(ports, p)
+	}
+	slices.Sort(ports)
+	return ports, nil
 }
 
 // Upstream asks Docker where the container's port is published now. Docker

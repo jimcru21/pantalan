@@ -49,7 +49,12 @@ export function AppPage() {
           </span>
         }
       >
-        <Facts facts={settings(app.data)} />
+        <Facts
+          facts={settings(
+            app.data,
+            deployments.data?.find((d) => d.status === "live"),
+          )}
+        />
       </Panel>
       <EnvVars appId={appId} names={app.data.env_names} />
       {deployments.error ? (
@@ -71,7 +76,9 @@ export function AppPage() {
   );
 }
 
-function settings(app: App): [string, ReactNode][] {
+// live is the Deployment serving the App now, if any: with no port of
+// its own, the App listens on the port that Deployment detected.
+function settings(app: App, live?: Deployment): [string, ReactNode][] {
   return [
     // What other Apps in the Project reach this one by, on its network.
     ["Internal name", <Mono>{app.internal_name}</Mono>],
@@ -84,7 +91,18 @@ function settings(app: App): [string, ReactNode][] {
         {app.domain}
       </a>,
     ],
-    ["Port", <Mono>{app.port}</Mono>],
+    [
+      "Port",
+      app.port ? (
+        <Mono>{app.port}</Mono>
+      ) : live?.port ? (
+        <>
+          <Mono>{live.port}</Mono> (detected)
+        </>
+      ) : (
+        "Detect automatically"
+      ),
+    ],
     ["Created", `${formatUTCDateTime(app.created_at)} UTC`],
   ];
 }

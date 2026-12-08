@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -94,6 +95,9 @@ type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
+	// ExposedPorts returns the TCP ports image declares it listens on
+	// (EXPOSE), sorted; none is an empty list.
+	ExposedPorts(ctx context.Context, image string) ([]int, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)
@@ -191,6 +195,52 @@ type Credentials interface {
 	// EndExpiredSessions ends the sessions last seen at or before seenBy
 	// or created at or before createdBy, returning how many.
 	EndExpiredSessions(ctx context.Context, seenBy, createdBy time.Time) (int, error)
+}
+
+// GitHubApp is a GitHub App as GitHub created it from a manifest.
+type GitHubApp struct {
+	ID            int64
+	URL           string // its page on GitHub
+	AccountName   string // the account or organization that owns it
+	AccountType   string // "User" or "Organization"
+	PrivateKey    string // PEM
+	WebhookSecret string
+}
+
+// GitHubInstallation is where a GitHub App is installed.
+type GitHubInstallation struct {
+	ID  int64
+	URL string // its settings page on GitHub
+}
+
+// ErrGitHub wraps every error GitHub answers with. The message says only
+// the method, the path, the status and GitHub's own message.
+var ErrGitHub = errors.New("github")
+
+// GitHub is every call Pantalan makes to GitHub.
+type GitHub interface {
+	// ConvertManifest fetches the App GitHub created from a manifest,
+	// given the code GitHub returned with the browser.
+	ConvertManifest(ctx context.Context, code string) (GitHubApp, error)
+	// FindInstallation asks GitHub, as the App, where it is installed. A
+	// private App installs only on its own account, so there is at most
+	// one. It returns domain.ErrNotFound when there is none.
+	FindInstallation(ctx context.Context, appID int64, privateKey string) (GitHubInstallation, error)
+}
+
+// GitHubConnections stores the GitHub Connections.
+type GitHubConnections interface {
+	// SaveGitHubConnection stores c, replacing any Connection of the same
+	// account (case aside).
+	SaveGitHubConnection(ctx context.Context, c domain.GitHubConnection) error
+	ListGitHubConnections(ctx context.Context) ([]domain.GitHubConnection, error)
+	// SetGitHubInstallation replaces the Connection's installation; ID 0
+	// means none. It returns domain.ErrNotFound when there is no such
+	// Connection.
+	SetGitHubInstallation(ctx context.Context, id string, inst GitHubInstallation) error
+	// DeleteGitHubConnection returns domain.ErrNotFound when there is no
+	// such Connection.
+	DeleteGitHubConnection(ctx context.Context, id string) error
 }
 
 // PasswordHasher turns a password into a self-describing hash string and

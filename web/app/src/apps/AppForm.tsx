@@ -38,7 +38,7 @@ export function valuesOf(app: App): Values {
     branch: app.branch,
     build_type: app.build_type,
     domain: app.domain,
-    port: String(app.port),
+    port: app.port ? String(app.port) : "",
   };
 }
 
@@ -138,9 +138,9 @@ export function AppForm({
         <Field
           label="Port"
           error={byField.port}
-          hint="The port the App listens on in its container."
+          hint="Leave empty to detect it: the PORT env var, else the image's one exposed port, else 3000."
         >
-          {text("port", { inputMode: "numeric" })}
+          {text("port", { inputMode: "numeric", placeholder: "Detect automatically" })}
         </Field>
       </div>
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
@@ -156,8 +156,8 @@ export function AppForm({
   );
 }
 
-// The values as the API's settings. A port that isn't a number is sent as
-// 0, which the API refuses with a message beside the field.
+// The values as the API's settings. An empty port, or one that isn't a
+// number, is sent as 0: detect it.
 function settingsOf(values: Values): AppSettings {
   const port = Number(values.port.trim());
   return {

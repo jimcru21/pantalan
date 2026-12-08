@@ -30,6 +30,7 @@ type Deployment struct {
 	Image       string           `json:"image"`
 	ContainerID string           `json:"container_id,omitempty"`
 	Upstream    string           `json:"upstream,omitempty"` // host:port the proxy forwards to
+	Port        int              `json:"port,omitempty"`     // port the container listens on, once known
 	Status      DeploymentStatus `json:"status"`
 	Error       string           `json:"error,omitempty"`
 	CreatedAt   time.Time        `json:"created_at"`

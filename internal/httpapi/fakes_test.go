@@ -261,6 +261,7 @@ type fakeRuntime struct {
 	started    int
 	containers map[string]fakeContainer     // by ID
 	imageSet   map[string]bool              // by "repository:tag"
+	exposed    []int                        // the ports every image exposes
 	output     fakeOutput                   // what they write (app_log_fakes_test.go)
 	networks   map[string]map[string]string // labels by network name
 	networkErr error                        // non-nil: EnsureNetwork fails with it
@@ -322,6 +323,19 @@ func (r *fakeRuntime) RemoveImages(_ context.Context, repository string) error {
 		}
 	}
 	return nil
+}
+
+// exposes makes every image from now on expose ports.
+func (r *fakeRuntime) exposes(ports ...int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exposed = ports
+}
+
+func (r *fakeRuntime) ExposedPorts(context.Context, string) ([]int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exposed, nil
 }
 
 // envOf is the env the container with ID id was started with.
@@ -494,4 +508,68 @@ func (s *fakeScheduler) take() []string {
 	ids := s.queued
 	s.queued = nil
 	return ids
+}
+
+// fakeGitHub is GitHub: Apps created from a manifest wait under a code,
+// and each App has at most one installation.
+type fakeGitHub struct {
+	mu            sync.Mutex
+	codes         map[string]service.GitHubApp
+	installations map[int64]service.GitHubInstallation
+	failure       string // non-empty: every call fails with it
+}
+
+func newFakeGitHub() *fakeGitHub {
+	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}}
+}
+
+// created is GitHub creating app from a manifest: the code it returns.
+func (g *fakeGitHub) created(app service.GitHubApp) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	code := fmt.Sprintf("code-%d", len(g.codes))
+	g.codes[code] = app
+	return code
+}
+
+func (g *fakeGitHub) install(appID, id int64, url string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.installations[appID] = service.GitHubInstallation{ID: id, URL: url}
+}
+
+func (g *fakeGitHub) uninstall(appID int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.installations, appID)
+}
+
+func (g *fakeGitHub) fail(failure string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failure = failure
+}
+
+func (g *fakeGitHub) ConvertManifest(_ context.Context, code string) (service.GitHubApp, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	app, ok := g.codes[code]
+	if g.failure != "" || !ok {
+		return service.GitHubApp{}, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	delete(g.codes, code)
+	return app, nil
+}
+
+func (g *fakeGitHub) FindInstallation(_ context.Context, appID int64, privateKey string) (service.GitHubInstallation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return service.GitHubInstallation{}, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	inst, ok := g.installations[appID]
+	if !ok || !strings.Contains(privateKey, "PRIVATE KEY") {
+		return service.GitHubInstallation{}, fmt.Errorf("installation of App %d: %w", appID, domain.ErrNotFound)
+	}
+	return inst, nil
 }

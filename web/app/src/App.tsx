@@ -11,6 +11,8 @@ import { AppsPage } from "@/pages/AppsPage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { EditAppPage } from "@/pages/EditAppPage";
 import { EnvPage } from "@/pages/EnvPage";
+import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
+import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
 import { NewAppPage } from "@/pages/NewAppPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { ProjectPage } from "@/pages/ProjectPage";
@@ -36,6 +38,8 @@ const routes = [
       { path: "apps/new", element: <Navigate to="/projects" replace /> },
       { path: "apps/:appId/edit", element: <EditAppPage /> },
       { path: "apps/:appId/env", element: <EnvPage /> },
+      { path: "github-connections", element: <GitHubConnectionsPage /> },
+      { path: "github-connections/created", element: <GitHubConnectedPage /> },
       {
         path: "*",
         element: (

@@ -9,7 +9,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const deploymentColumns = `id, app_id, ref, commit_sha, image, container_id, upstream, status, error, created_at, finished_at`
+const deploymentColumns = `id, app_id, ref, commit_sha, image, container_id, upstream, port, status, error, created_at, finished_at`
 
 // SaveDeployment inserts or replaces a deployment by ID. It updates in place
 // rather than using INSERT OR REPLACE, which deletes the old row first.
@@ -20,13 +20,13 @@ func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error
 		finishedAt = &f
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			app_id = excluded.app_id, ref = excluded.ref, commit_sha = excluded.commit_sha,
-			image = excluded.image, container_id = excluded.container_id, upstream = excluded.upstream,
+			image = excluded.image, container_id = excluded.container_id, upstream = excluded.upstream, port = excluded.port,
 			status = excluded.status, error = excluded.error, created_at = excluded.created_at,
 			finished_at = excluded.finished_at`,
-		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image, dep.ContainerID, dep.Upstream,
+		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image, dep.ContainerID, dep.Upstream, dep.Port,
 		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), finishedAt)
 	return err
 }
@@ -98,7 +98,7 @@ func scanDeployment(row scanner) (domain.Deployment, error) {
 		createdAt  string
 		finishedAt sql.NullString
 	)
-	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image, &dep.ContainerID, &dep.Upstream,
+	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image, &dep.ContainerID, &dep.Upstream, &dep.Port,
 		&status, &dep.Error, &createdAt, &finishedAt); err != nil {
 		return domain.Deployment{}, err
 	}
