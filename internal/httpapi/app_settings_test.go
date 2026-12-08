@@ -166,7 +166,7 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		{"a branch starting with a dash", "branch", `"-x"`, http.StatusBadRequest},
 		{"an unknown build type", "build_type", `"buildpacks"`, http.StatusBadRequest},
 		{"a domain with a scheme", "domain", `"https://shop.example.test"`, http.StatusBadRequest},
-		{"port zero", "port", `0`, http.StatusBadRequest},
+		{"a negative port", "port", `-1`, http.StatusBadRequest},
 		{"a port too high", "port", `65536`, http.StatusBadRequest},
 		{"a port that is not a number", "port", `"8080"`, http.StatusBadRequest},
 		{"another App's domain", "domain", `"taken.example.test"`, http.StatusConflict},

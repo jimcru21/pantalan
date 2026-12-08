@@ -7,8 +7,10 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -139,14 +141,21 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return fmt.Errorf("build: %w", err)
 	}
 
+	if dep.Port, err = d.port(ctx, app, dep.Image); err != nil {
+		return err
+	}
+	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
 	if err := d.transition(ctx, dep, domain.DeploymentStarting); err != nil {
 		return err
 	}
+	// Every container is told its port, unless the App's env vars say.
+	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
+	maps.Copy(env, app.Env)
 	ctr, err := d.deps.Runtime.Start(ctx, ContainerSpec{
 		Name:   containerName(app.ID, dep.ID),
 		Image:  dep.Image,
-		Port:   app.Port,
-		Env:    app.Env,
+		Port:   dep.Port,
+		Env:    env,
 		Labels: map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
 	})
 	if err != nil {
@@ -157,7 +166,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", ctr.Upstream)
 	if err := d.deps.Health.Wait(ctx, ctr.Upstream); err != nil {
 		d.removeContainer(ctx, ctr.ID)
-		return fmt.Errorf("health check: %w", err)
+		return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 	}
 
 	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
@@ -175,6 +184,37 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		d.retire(ctx, previous)
 	}
 	return nil
+}
+
+// defaultPort is the port an App listens on when nothing says otherwise.
+const defaultPort = 3000
+
+// port picks the port app's container listens on: the App's port, else
+// its PORT env var, else the one port its image exposes, else
+// defaultPort. An image exposing several is an error: Pantalan never
+// guesses between them.
+func (d *Deployer) port(ctx context.Context, app domain.App, image string) (int, error) {
+	if app.Port != 0 {
+		return app.Port, nil
+	}
+	if v, ok := app.Env["PORT"]; ok {
+		p, err := strconv.Atoi(v)
+		if err != nil || p < 1 || p > 65535 {
+			return 0, fmt.Errorf("the PORT env var %q is not a port: set the App's port", v)
+		}
+		return p, nil
+	}
+	exposed, err := d.deps.Runtime.ExposedPorts(ctx, image)
+	if err != nil {
+		return 0, fmt.Errorf("read the image's exposed ports: %w", err)
+	}
+	switch len(exposed) {
+	case 0:
+		return defaultPort, nil
+	case 1:
+		return exposed[0], nil
+	}
+	return 0, fmt.Errorf("the image exposes ports %v: set the App's port", exposed)
 }
 
 // goLive routes the App's domain to upstream and stops routing anything

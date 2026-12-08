@@ -34,6 +34,7 @@ CREATE TABLE deployments (
     image        TEXT NOT NULL DEFAULT '',
     container_id TEXT NOT NULL DEFAULT '',
     upstream     TEXT NOT NULL DEFAULT '',
+    port         INTEGER NOT NULL DEFAULT 0,
     status       TEXT NOT NULL,
     error        TEXT NOT NULL DEFAULT '',
     created_at   TEXT NOT NULL,

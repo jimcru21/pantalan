@@ -214,11 +214,14 @@ type fakeRuntime struct {
 	started    int
 	containers map[string]fakeContainer // by ID
 	removed    []string                 // IDs or names passed to Remove
+	exposed    []int                    // the ports every image exposes
 }
 
 type fakeContainer struct {
 	name     string
 	upstream string
+	port     int // 0 for a planted container: any port
+	env      map[string]string
 }
 
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
@@ -227,9 +230,11 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		ID:       fmt.Sprintf("ctr-%d", r.started),
 		Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started),
 	}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, port: spec.Port, env: spec.Env}
 	return ctr, nil
 }
+
+func (r *fakeRuntime) ExposedPorts(context.Context, string) ([]int, error) { return r.exposed, nil }
 
 // Remove accepts an ID or a name, as docker rm does.
 func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
@@ -243,10 +248,13 @@ func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	return fmt.Errorf("no such container: %s", idOrName)
 }
 
-func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, error) {
+func (r *fakeRuntime) Upstream(_ context.Context, id string, port int) (string, error) {
 	c, ok := r.containers[id]
 	if !ok {
 		return "", fmt.Errorf("no such container: %s", id)
+	}
+	if c.port != 0 && c.port != port {
+		return "", fmt.Errorf("container %s publishes no %d/tcp", id, port)
 	}
 	return c.upstream, nil
 }

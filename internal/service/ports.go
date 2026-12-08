@@ -90,6 +90,9 @@ type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
+	// ExposedPorts returns the TCP ports image declares it listens on
+	// (EXPOSE), sorted; none is an empty list.
+	ExposedPorts(ctx context.Context, image string) ([]int, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)

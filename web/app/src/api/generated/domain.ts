@@ -32,7 +32,7 @@ export interface App {
   branch: string;
   build_type: BuildType;
   domain: string;
-  port: number /* int */; // port the app listens on inside its container
+  port: number /* int */; // port the app listens on inside its container; 0 detects it
   created_at: string /* RFC 3339 */;
 }
 
@@ -63,6 +63,7 @@ export interface Deployment {
   image: string;
   container_id?: string;
   upstream?: string; // host:port the proxy forwards to
+  port?: number /* int */; // port the container listens on, once known
   status: DeploymentStatus;
   error?: string;
   created_at: string /* RFC 3339 */;

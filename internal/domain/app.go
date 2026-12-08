@@ -33,7 +33,7 @@ type App struct {
 	Branch    string    `json:"branch"`
 	BuildType BuildType `json:"build_type"`
 	Domain    string    `json:"domain"`
-	Port      int       `json:"port"` // port the app listens on inside its container
+	Port      int       `json:"port"` // port the app listens on inside its container; 0 detects it
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
 	Env       map[string]string `json:"-"`
@@ -55,8 +55,8 @@ func (a App) Validate() error {
 		return InvalidField("branch", "branch is invalid")
 	case a.Domain == "" || strings.ContainsAny(a.Domain, "/: "):
 		return InvalidField("domain", "domain must be a bare hostname")
-	case a.Port < 1 || a.Port > 65535:
-		return InvalidField("port", "port must be between 1 and 65535")
+	case a.Port < 0 || a.Port > 65535:
+		return InvalidField("port", "port must be between 1 and 65535, or 0 to detect it")
 	}
 	if err := ValidateEnv(a.Env); err != nil {
 		return err

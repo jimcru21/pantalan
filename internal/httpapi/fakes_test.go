@@ -261,6 +261,7 @@ type fakeRuntime struct {
 	started    int
 	containers map[string]fakeContainer // by ID
 	imageSet   map[string]bool          // by "repository:tag"
+	exposed    []int                    // the ports every image exposes
 	output     fakeOutput               // what they write (app_log_fakes_test.go)
 }
 
@@ -318,6 +319,19 @@ func (r *fakeRuntime) RemoveImages(_ context.Context, repository string) error {
 		}
 	}
 	return nil
+}
+
+// exposes makes every image from now on expose ports.
+func (r *fakeRuntime) exposes(ports ...int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exposed = ports
+}
+
+func (r *fakeRuntime) ExposedPorts(context.Context, string) ([]int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exposed, nil
 }
 
 // envOf is the env the container with ID id was started with.

@@ -114,13 +114,13 @@ func TestSavingEnvVarsStartsNoDeploymentAndTheNextDeploymentRunsWithThem(t *test
 	s.runQueued()
 
 	assertJSON(t, "GET deployments after saving env vars", s.get("/api/v1/apps/"+id+"/deployments", withSession(session)), http.StatusOK, before.body)
-	if env := s.runtime.envOf("ctr-1"); len(env) != 0 {
+	if env := s.runtime.envOf("ctr-1"); len(env) != 1 || env["PORT"] != "8080" {
 		t.Errorf("the live container's env = %v, want it untouched by the save", env)
 	}
 
 	s.deploy(id, "")
 	s.runQueued()
-	if env := s.runtime.envOf("ctr-2"); env["GREETING"] != "hi" || len(env) != 1 {
+	if env := s.runtime.envOf("ctr-2"); env["GREETING"] != "hi" || len(env) != 2 {
 		t.Errorf("the next Deployment's container env = %v, want GREETING=hi", env)
 	}
 }
