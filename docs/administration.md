@@ -99,6 +99,6 @@ keeps them in `/etc/pantalan/pantalan.env`; after editing it, run
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | HTTPS: Dashboard, API, webhooks, `/healthz` |
 | `PANTALAN_PROXY_ADDR` | `:80` | Public app traffic |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | The database (`pantalan.db`), build checkouts, logs, `tls/` |
-| `PANTALAN_WEBHOOK_SECRET` | *(empty: webhooks off)* | GitHub HMAC secret |
+| `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | HMAC secret of webhooks added to repos by hand. Pushes from a GitHub Connection's App are checked against that Connection's own secret, so a Node that only deploys through Connections leaves this empty |
 | `PANTALAN_WORKERS` | `2` | Concurrent deployments |
 | `PANTALAN_FIREWALL` | `ufw` | Installer only, ignored by the service: `off` leaves the firewall alone (see [Firewall](installation.md#firewall)) |

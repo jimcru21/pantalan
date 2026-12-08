@@ -309,6 +309,12 @@ as its secret. GitHub can't verify the self-signed certificate, so untick
 talking to: every payload is still signed with the secret, and Pantalan
 rejects any whose HMAC signature doesn't match. The traffic stays encrypted.
 
+A repo read through a GitHub Connection needs no hook: the Connection's
+GitHub App sends its pushes (marked `X-GitHub-Hook-Installation-Target-Type:
+integration`), signed with the Connection's own webhook secret, and
+Pantalan sets that App's hook to skip SSL verification when connecting.
+Delete any hand-added hook on such a repo, or each push deploys twice.
+
 ## Layout
 
 ```

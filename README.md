@@ -236,6 +236,15 @@ body (a `400`, or a `409` for a domain another app has), it also names it:
 
 Make every `git push` redeploy your app automatically.
 
+**Repos read through a GitHub Connection need nothing:** the Connection's
+GitHub App already sends their pushes, with its own secret, so a Node that
+only deploys through Connections sets no `PANTALAN_WEBHOOK_SECRET`. If you
+added a webhook to such a repo by hand, delete it, or every push deploys
+twice. Moved the Dashboard from an IP address to a domain? Click **Send
+pushes to this address** on the Connection's row on the GitHub page.
+
+For any other repo, add a webhook by hand:
+
 **1. Pick a webhook secret** and add it to the server's settings:
 
 ```sh
@@ -297,7 +306,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | Dashboard, API, webhooks (HTTPS) |
 | `PANTALAN_PROXY_ADDR` | `:80` | Where apps are served |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | Database, builds, logs, certificate |
-| `PANTALAN_WEBHOOK_SECRET` | *(empty: webhooks off)* | GitHub webhook secret |
+| `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | Secret of webhooks added to repos by hand; GitHub Connections don't use it |
 | `PANTALAN_WORKERS` | `2` | How many Deployments run at once |
 | `PANTALAN_FIREWALL` | `ufw` | Installer only: `off` leaves the firewall alone |
 
