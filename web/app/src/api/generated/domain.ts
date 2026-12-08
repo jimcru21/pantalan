@@ -8,7 +8,6 @@
  */
 export type BuildType = string;
 export const BuildDockerfile: BuildType = "dockerfile";
-export const BuildNixpacks: BuildType = "nixpacks";
 /**
  * Labels Pantalan puts on every app container it starts. AppLabel's value
  * is the app's ID and DeploymentLabel's the deployment's; the Dashboard
@@ -38,6 +37,15 @@ export interface App {
   build_type: BuildType;
   domain: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
+  /**
+   * The Dockerfile build's settings, all optional: the Dockerfile's path
+   * ("" is "Dockerfile"), the build context ("" is the Dockerfile's
+   * folder, "." the repo root), both relative to the checkout, and the
+   * stage to build ("" is the last).
+   */
+  dockerfile_path: string;
+  docker_context: string;
+  build_stage: string;
   created_at: string /* RFC 3339 */;
 }
 

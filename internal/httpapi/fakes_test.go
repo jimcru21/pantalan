@@ -184,11 +184,13 @@ type fakeBuilder struct {
 	output string // what every build writes to its log
 	held   *heldBuilds
 	docker *fakeRuntime
+	builds []service.BuildRequest // every request, in order
 }
 
 func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error {
 	b.mu.Lock()
 	reason, output, held := b.reason, b.output, b.held
+	b.builds = append(b.builds, req)
 	b.mu.Unlock()
 	if _, err := io.WriteString(req.Logs, output); err != nil {
 		return err
@@ -206,6 +208,13 @@ func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error
 	}
 	b.docker.addImage(req.Image)
 	return nil
+}
+
+// requests are the build requests received so far.
+func (b *fakeBuilder) requests() []service.BuildRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.builds)
 }
 
 // writes makes every build from now on write output to its log.

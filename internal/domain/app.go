@@ -4,6 +4,7 @@ package domain
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -13,7 +14,6 @@ type BuildType string
 
 const (
 	BuildDockerfile BuildType = "dockerfile"
-	BuildNixpacks   BuildType = "nixpacks"
 )
 
 // Labels Pantalan puts on every app container it starts. AppLabel's value
@@ -37,6 +37,13 @@ type App struct {
 	BuildType BuildType `json:"build_type"`
 	Domain    string    `json:"domain"`
 	Port      int       `json:"port"` // port the app listens on inside its container; 0 detects it
+	// The Dockerfile build's settings, all optional: the Dockerfile's path
+	// ("" is "Dockerfile"), the build context ("" is the Dockerfile's
+	// folder, "." the repo root), both relative to the checkout, and the
+	// stage to build ("" is the last).
+	DockerfilePath string `json:"dockerfile_path"`
+	DockerContext  string `json:"docker_context"`
+	BuildStage     string `json:"build_stage"`
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
 	Env       map[string]string `json:"-"`
@@ -64,12 +71,18 @@ func (a App) Validate() error {
 		return InvalidField("domain", "domain must be a bare hostname")
 	case a.Port < 0 || a.Port > 65535:
 		return InvalidField("port", "port must be between 1 and 65535, or 0 to detect it")
+	case a.DockerfilePath != "" && !filepath.IsLocal(a.DockerfilePath):
+		return InvalidField("dockerfile_path", "dockerfile_path must be a relative path inside the repository")
+	case a.DockerContext != "" && !filepath.IsLocal(a.DockerContext):
+		return InvalidField("docker_context", "docker_context must be a relative path inside the repository")
+	case strings.HasPrefix(a.BuildStage, "-"):
+		return InvalidField("build_stage", "build_stage is invalid")
 	}
 	if err := ValidateEnv(a.Env); err != nil {
 		return err
 	}
 	switch a.BuildType {
-	case BuildDockerfile, BuildNixpacks:
+	case BuildDockerfile:
 		return nil
 	default:
 		return InvalidField("build_type", fmt.Sprintf("unknown build_type %q", a.BuildType))

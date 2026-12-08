@@ -18,7 +18,7 @@ type AppRepository interface {
 	// App has the domain.
 	CreateApp(ctx context.Context, app domain.App) error
 	// UpdateApp replaces the settings (Project, name, repository, branch,
-	// build type, domain, port) of the App with app.ID, keeping its env
+	// build type, domain, port, Dockerfile settings) of the App with app.ID, keeping its env
 	// vars and creation time. It returns domain.ErrNotFound when there is
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
@@ -64,10 +64,15 @@ type SourceFetcher interface {
 	Fetch(ctx context.Context, repoURL, ref, dir string) (commit string, err error)
 }
 
+// BuildRequest is one build of the checkout in Dir into Image. The
+// Dockerfile fields are the App's, relative to Dir (see domain.App).
 type BuildRequest struct {
-	Dir   string
-	Image string
-	Logs  io.Writer
+	Dir            string
+	Image          string
+	Logs           io.Writer
+	DockerfilePath string
+	DockerContext  string
+	BuildStage     string
 }
 
 type Builder interface {

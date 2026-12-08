@@ -21,7 +21,10 @@ CREATE TABLE apps (
     branch     TEXT NOT NULL,
     build_type TEXT NOT NULL,
     domain     TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    port       INTEGER NOT NULL,
+    port       INTEGER NOT NULL, -- 0: detect it
+    dockerfile_path TEXT NOT NULL DEFAULT '', -- '': Dockerfile
+    docker_context  TEXT NOT NULL DEFAULT '', -- '': the Dockerfile's folder
+    build_stage     TEXT NOT NULL DEFAULT '', -- '': the last stage
     env        TEXT NOT NULL DEFAULT '{}', -- JSON object, name to value
     created_at TEXT NOT NULL,
     UNIQUE (project_id, internal_name)

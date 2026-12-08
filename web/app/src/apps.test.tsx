@@ -90,7 +90,7 @@ describe("an App's page", () => {
     internal_name: "shop-internal",
     repo_url: "https://github.com/example/shop.git",
     branch: "release",
-    build_type: "nixpacks",
+    build_type: "dockerfile",
     domain: "shop.example.com",
     port: 3000,
   });
@@ -128,7 +128,7 @@ describe("an App's page", () => {
     for (const value of [
       "https://github.com/example/shop.git",
       "release",
-      "nixpacks",
+      "dockerfile",
       "shop.example.com",
       "3000",
     ]) {
