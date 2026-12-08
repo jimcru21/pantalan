@@ -69,6 +69,27 @@ func TestFailedHealthCheckKeepsCurrentDeploymentLive(t *testing.T) {
 	}
 }
 
+func TestAMoveDockerRefusesNeverWritesTheApp(t *testing.T) {
+	h := newHarness(t)
+	app := h.createApp(t, "web")
+	if _, err := h.deploy(app.ID); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	h.runtime.connectErr = errors.New("endpoint with name web already exists")
+	moved := app
+	moved.ProjectID = "elsewhere"
+
+	saved := false
+	err := h.deployer.Reconnect(context.Background(), app, moved, func() error { saved = true; return nil })
+
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("Reconnect = %v, want a conflict", err)
+	}
+	if saved {
+		t.Error("the App was saved although Docker refused the move")
+	}
+}
+
 func TestStartRejectsFlagLikeRef(t *testing.T) {
 	h := newHarness(t)
 	app := h.createApp(t, "web")
@@ -215,6 +236,7 @@ type fakeRuntime struct {
 	containers map[string]fakeContainer // by ID
 	removed    []string                 // IDs or names passed to Remove
 	exposed    []int                    // the ports every image exposes
+	connectErr error                    // what every Connect fails with
 }
 
 type fakeContainer struct {
@@ -266,7 +288,7 @@ func (*fakeRuntime) RemoveImages(context.Context, string) error           { retu
 // Project networks are tested at the HTTP seam too.
 func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) error { return nil }
 func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
-func (*fakeRuntime) Connect(context.Context, string, string, string) error          { return nil }
+func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
 func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
 
 // run plants a container as an earlier run of the service left it.

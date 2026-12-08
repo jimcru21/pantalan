@@ -289,16 +289,18 @@ func (d *Deployer) MoveDomain(ctx context.Context, appID, from string) {
 	d.deps.Router.MoveRoute(from, app.Domain)
 }
 
-// Reconnect saves an edit that moves an App to another Project or
-// changes its Internal name (save), then moves its live container to
-// match, with no restart: off before's network, onto after's (made if
-// missing) under after's Internal name.
+// Reconnect moves an App's live container to match an edit that moves
+// the App to another Project or changes its Internal name, then saves
+// the edit (save), with no restart: off before's network, onto after's
+// (made if missing) under after's Internal name.
 //
-// It refuses with domain.ErrConflict, and changes nothing, while a
-// Deployment of the App is queued, building or starting, so the incoming
+// It refuses, and changes nothing, while a Deployment of the App is
+// queued, building or starting (domain.ErrConflict, so the incoming
 // container never joins the old network; no Deployment starts while it
-// runs. When Docker refuses, it puts the App's settings back as they
-// were and returns a domain.ErrConflict about project_id.
+// runs), and when another App in after's Project has its Internal name.
+// When Docker refuses, nothing is saved and it returns a
+// domain.ErrConflict about project_id. When the save fails, the
+// container is put back where it was.
 func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save func() error) error {
 	d.starting.Lock()
 	defer d.starting.Unlock()
@@ -314,39 +316,58 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 				domain.ErrConflict, dep.ID, before.Name, dep.Status)
 		}
 	}
-	if err := save(); err != nil {
+	if err := d.internalNameFree(ctx, after); err != nil {
 		return err
 	}
-	if err := d.moveContainer(ctx, before, after); err != nil {
-		if undo := d.deps.Apps.UpdateApp(context.WithoutCancel(ctx), before); undo != nil {
-			return errors.Join(domain.ConflictingField("project_id", err.Error()), fmt.Errorf("put the App's settings back: %w", undo))
-		}
+	live, err := d.deps.Deployments.LiveDeployment(ctx, before.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("find live deployment: %w", err)
+	}
+	from, to := networkName(before.ProjectID), networkName(after.ProjectID)
+	if err := d.deps.Runtime.EnsureNetwork(ctx, to, map[string]string{domain.ProjectLabel: after.ProjectID}); err != nil {
 		return domain.ConflictingField("project_id", err.Error())
+	}
+	if err := d.moveContainer(ctx, live.ContainerID, from, to, domain.InternalName(before.Name), domain.InternalName(after.Name)); err != nil {
+		return domain.ConflictingField("project_id", err.Error())
+	}
+	if err := save(); err != nil {
+		back := d.moveContainer(context.WithoutCancel(ctx), live.ContainerID, to, from, domain.InternalName(after.Name), domain.InternalName(before.Name))
+		if back != nil {
+			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, back))
+		}
+		return err
 	}
 	return nil
 }
 
-// moveContainer ensures after's network, then takes the App's live
-// container, if any, off before's network and onto after's under after's
-// Internal name. A container that can't join is put back where it was.
-func (d *Deployer) moveContainer(ctx context.Context, before, after domain.App) error {
-	to := networkName(after.ProjectID)
-	if err := d.deps.Runtime.EnsureNetwork(ctx, to, map[string]string{domain.ProjectLabel: after.ProjectID}); err != nil {
+// internalNameFree refuses app when another App in its Project has its
+// Internal name. The store refuses it too, but only once Docker has moved.
+func (d *Deployer) internalNameFree(ctx context.Context, app domain.App) error {
+	apps, err := d.deps.Apps.ListApps(ctx)
+	if err != nil {
 		return err
 	}
-	live, err := d.deps.Deployments.LiveDeployment(ctx, before.ID)
-	if errors.Is(err, domain.ErrNotFound) {
+	name := domain.InternalName(app.Name)
+	for _, a := range apps {
+		if a.ID != app.ID && a.ProjectID == app.ProjectID && domain.InternalName(a.Name) == name {
+			return domain.ConflictingField("name", fmt.Sprintf("app %s in this Project has the Internal name %s", a.Name, name))
+		}
+	}
+	return nil
+}
+
+// moveContainer takes the container with ID id, if any (""), off network
+// from and onto network to under alias toAlias. A container that can't
+// join is put back on from under fromAlias.
+func (d *Deployer) moveContainer(ctx context.Context, id, from, to, fromAlias, toAlias string) error {
+	if id == "" {
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("find live deployment: %w", err)
-	}
-	from, id := networkName(before.ProjectID), live.ContainerID
 	if err := d.deps.Runtime.Disconnect(ctx, from, id); err != nil {
 		return err
 	}
-	if err := d.deps.Runtime.Connect(ctx, to, id, domain.InternalName(after.Name)); err != nil {
-		if undo := d.deps.Runtime.Connect(context.WithoutCancel(ctx), from, id, domain.InternalName(before.Name)); undo != nil {
+	if err := d.deps.Runtime.Connect(ctx, to, id, toAlias); err != nil {
+		if undo := d.deps.Runtime.Connect(context.WithoutCancel(ctx), from, id, fromAlias); undo != nil {
 			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, undo))
 		}
 		return err

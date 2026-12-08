@@ -115,6 +115,24 @@ func TestAMoveDockerRefusesSavesNothing(t *testing.T) {
 	}
 }
 
+func TestAMoveThatCannotBeSavedPutsTheContainerBack(t *testing.T) {
+	s := newSeam(t)
+	s.createApp("taken")
+	app := s.createApp("web")
+	s.deploy(app, "")
+	s.runQueued()
+	ctr := s.runtime.containersOf(app)[0]
+	target := s.createProject("Elsewhere")
+
+	got := s.editApp(app, "taken", target, "web") // and the domain taken.example.test, which another App has
+	if got.status != http.StatusConflict || field(t, got, "field") != "domain" {
+		t.Fatalf("PUT a move onto a taken domain = %d %q, want 409 about domain", got.status, got.body)
+	}
+	if net, alias := s.runtime.networkOf(ctr); net != "pantalan-"+s.project() || alias != "web" {
+		t.Errorf("the live container after the failed save is on %q as %q, want its old network as web", net, alias)
+	}
+}
+
 func TestAMoveOrRenameWhileADeploymentIsInFlightIsAConflictThatChangesNothing(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("busy")
