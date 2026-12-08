@@ -257,16 +257,16 @@ func (s *GitHubService) OwnerToken(ctx context.Context, owner string) (string, e
 	return "", nil
 }
 
-// mint is a new token of c, or "" while it isn't installed. When GitHub
-// no longer knows c's installation (removed, or the App installed
-// again), the installation is asked again, saved, and minted once more.
+// mint is a new token of c, or "" while it isn't installed. When c has
+// no installation yet (installed since, unseen), or GitHub no longer
+// knows it (removed, or the App installed again), the installation is
+// asked again, saved, and minted once more.
 func (s *GitHubService) mint(ctx context.Context, c domain.GitHubConnection) (string, error) {
-	if c.InstallationID == 0 {
-		return "", nil
-	}
-	token, err := s.github.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
-	if !errors.Is(err, domain.ErrNotFound) {
-		return token, err
+	if c.InstallationID != 0 {
+		token, err := s.github.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
+		if !errors.Is(err, domain.ErrNotFound) {
+			return token, err
+		}
 	}
 	inst, err := s.github.FindInstallation(ctx, c.AppID, c.PrivateKey)
 	switch {

@@ -58,42 +58,49 @@ func TestAGitHubRepoWhoseOwnerHasAnInstalledConnectionIsFetchedWithAFreshToken(t
 	}
 }
 
-func TestAStaleInstallationIsLookedUpAgainSavedAndUsedOnEveryPath(t *testing.T) {
-	for _, tc := range []struct {
-		desc string
-		use  func(s *seam, conn connection) error
-	}{
-		{"deploying", func(s *seam, _ connection) error {
-			s.source.private("https://github.com/alice/api")
-			if _, status, failure := s.deployed(s.appOn("api", "https://github.com/alice/api.git")); status != "live" {
-				return fmt.Errorf("deployment = %s %q, want live", status, failure)
-			}
-			if token := s.source.lastToken(); !strings.HasPrefix(token, "installation-8-") {
-				return fmt.Errorf("fetched with token %q, want one of installation 8", token)
-			}
-			return nil
-		}},
-		{"listing repositories", func(s *seam, conn connection) error {
-			if got := s.get("/api/v1/github-connections/"+conn.ID+"/repositories", withToken(adminToken)); got.status != http.StatusOK {
-				return fmt.Errorf("repositories = %d %q, want 200", got.status, got.body)
-			}
-			return nil
-		}},
-	} {
-		t.Run(tc.desc, func(t *testing.T) {
-			s := newSeam(t)
-			s.github.install(aliceApp.ID, 7, "https://github.com/settings/installations/7")
-			conn := s.connect(withToken(adminToken), aliceApp)
-			s.github.install(aliceApp.ID, 8, "https://github.com/settings/installations/8") // reinstalled on GitHub
+func TestAStaleOrUnseenInstallationIsLookedUpAgainSavedAndUsedOnEveryPath(t *testing.T) {
+	for _, setup := range []struct {
+		desc   string
+		before int64 // the installation when connecting; 0: none yet
+	}{{"stale", 7}, {"installed since connecting", 0}} {
+		for _, tc := range []struct {
+			desc string
+			use  func(s *seam, conn connection) error
+		}{
+			{"deploying", func(s *seam, _ connection) error {
+				s.source.private("https://github.com/alice/api")
+				if _, status, failure := s.deployed(s.appOn("api", "https://github.com/alice/api.git")); status != "live" {
+					return fmt.Errorf("deployment = %s %q, want live", status, failure)
+				}
+				if token := s.source.lastToken(); !strings.HasPrefix(token, "installation-8-") {
+					return fmt.Errorf("fetched with token %q, want one of installation 8", token)
+				}
+				return nil
+			}},
+			{"listing repositories", func(s *seam, conn connection) error {
+				if got := s.get("/api/v1/github-connections/"+conn.ID+"/repositories", withToken(adminToken)); got.status != http.StatusOK {
+					return fmt.Errorf("repositories = %d %q, want 200", got.status, got.body)
+				}
+				return nil
+			}},
+		} {
+			t.Run(setup.desc+"/"+tc.desc, func(t *testing.T) {
+				s := newSeam(t)
+				if setup.before != 0 {
+					s.github.install(aliceApp.ID, setup.before, "https://github.com/settings/installations/7")
+				}
+				conn := s.connect(withToken(adminToken), aliceApp)
+				s.github.install(aliceApp.ID, 8, "https://github.com/settings/installations/8") // reinstalled on GitHub
 
-			if err := tc.use(s, conn); err != nil {
-				t.Fatal(err)
-			}
-			s.github.fail("GET /app/installations: 503 Service Unavailable") // so the list shows what is saved
-			if c := s.connections(); c[0].InstallationID != 8 {
-				t.Errorf("saved installation = %d, want 8", c[0].InstallationID)
-			}
-		})
+				if err := tc.use(s, conn); err != nil {
+					t.Fatal(err)
+				}
+				s.github.fail("GET /app/installations: 503 Service Unavailable") // so the list shows what is saved
+				if c := s.connections(); c[0].InstallationID != 8 {
+					t.Errorf("saved installation = %d, want 8", c[0].InstallationID)
+				}
+			})
+		}
 	}
 }
 
