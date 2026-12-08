@@ -64,6 +64,7 @@ describe("creating an App", () => {
 
     expect(await screen.findByLabelText("Branch")).toHaveValue("main");
     expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
+    expect(screen.getByLabelText("Port")).toHaveAttribute("placeholder", "Detect automatically");
   });
 
   it("creates the App from the form and lands on its page", async () => {
@@ -210,6 +211,14 @@ describe("editing an App", () => {
     } satisfies AppSettings);
     // Editing never starts a Deployment.
     expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+
+  it("leaves the port empty, to be detected, when the App sets none", async () => {
+    renderApp("/apps/app7/edit", { api: appPageApi({ ...app, port: 0 }, []) });
+
+    const port = await screen.findByLabelText("Port");
+    expect(port).toHaveValue("");
+    expect(port).toHaveAttribute("placeholder", "Detect automatically");
   });
 
   it("shows a validation error beside its field and keeps what was typed", async () => {

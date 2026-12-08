@@ -126,7 +126,8 @@ the Node overview, showing your server's health.
 Apps are created through the API for now. You'll need:
 
 - a **git repo** with a `Dockerfile` at its root,
-- the **port** your app listens on inside its container,
+- optionally the **port** your app listens on inside its container (left
+  out, it is detected; every container gets it as `PORT`),
 - a **domain** whose DNS `A` record points at your server.
 
 **1. Get your Admin Token** (on the server):
@@ -159,7 +160,7 @@ curl -sk $API/apps \
 ```
 
 Each response includes the new `id`. Every app belongs to a Project. Optional fields: `branch` (defaults to
-`main`) and `env`, an object of environment variables such as
+`main`), `port` (left out or `0`, it is detected) and `env`, an object of environment variables such as
 `{"DATABASE_URL": "..."}`. App responses list only the names of the env
 vars (`env_names`), never their values.
 
@@ -225,7 +226,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 
 Errors answer `{"error": "..."}`. When the error is about one field of the
 body (a `400`, or a `409` for a domain another app has), it also names it:
-`{"error": "port must be between 1 and 65535", "field": "port"}`.
+`{"error": "port must be between 1 and 65535, or 0 to detect it", "field": "port"}`.
 
 `GET /healthz` needs no credentials and answers `200` when the service is up.
 

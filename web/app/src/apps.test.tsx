@@ -151,6 +151,22 @@ describe("an App's page", () => {
     expect(history[3]).toHaveTextContent("1111111");
   });
 
+  it("shows the port its live Deployment detected when the App sets none", async () => {
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, port: 0 }, [aDeployment({ ...live, port: 8080 })]),
+    });
+
+    const settings = await screen.findByRole("region", { name: "Settings" });
+    expect(settings).toHaveTextContent("8080 (detected)");
+  });
+
+  it("says the port will be detected when the App sets none and nothing is live", async () => {
+    renderApp("/apps/app7", { api: appPageApi({ ...app, port: 0 }, [failed]) });
+
+    const settings = await screen.findByRole("region", { name: "Settings" });
+    expect(settings).toHaveTextContent("Detect automatically");
+  });
+
   it("says when nothing is live and it has never been deployed", async () => {
     renderApp("/apps/app7", { api: appPageApi(app, []) });
 
