@@ -47,11 +47,15 @@ type seam struct {
 	host      *fakeHost
 	docker    *fakeDocker
 	events    *fakeEvents
+	github    *fakeGitHub
+	source    *fakeSource
 	stopping  chan struct{} // close it to shut the service down
 	dataDir   string        // the Deployer's: Deployment Logs and build checkouts
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
+	// projectID is the Project createApp puts Apps in (see project).
+	projectID string
 }
 
 // The built frontend the seam's Dashboard serves: what `vite build`
@@ -77,7 +81,8 @@ func builtFrontend() fs.FS {
 type seamOption func(*seamConfig)
 
 type seamConfig struct {
-	frontend fs.FS // the Dashboard's built SPA
+	frontend      fs.FS  // the Dashboard's built SPA
+	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -85,9 +90,18 @@ func withFrontend(files fs.FS) seamOption {
 	return func(c *seamConfig) { c.frontend = files }
 }
 
+// withNodeWebhookSecret configures the Node's webhook secret ("" for
+// none) instead of nodeWebhookSecret.
+func withNodeWebhookSecret(secret string) seamOption {
+	return func(c *seamConfig) { c.webhookSecret = secret }
+}
+
+// nodeWebhookSecret is the Node's webhook secret unless a test sets another.
+const nodeWebhookSecret = "test-secret"
+
 func newSeam(t *testing.T, opts ...seamOption) *seam {
 	t.Helper()
-	cfg := seamConfig{frontend: builtFrontend()}
+	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -109,6 +123,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		scheduler: &fakeScheduler{},
 		host:      &fakeHost{},
 		events:    &fakeEvents{},
+		github:    newFakeGitHub(),
+		source:    newFakeSource(),
 		stopping:  make(chan struct{}),
 		store:     store,
 	}
@@ -120,11 +136,18 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Now:         s.clock.Now,
 		After:       s.hashWait.After,
 	})
+	github := service.NewGitHubService(service.GitHubDeps{
+		Connections: store,
+		GitHub:      s.github,
+		Hostname:    "node",
+		Now:         s.clock.Now,
+	})
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
-		Source:      fakeSource{},
-		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildNixpacks: s.builder},
+		Source:      s.source,
+		GitHub:      github,
+		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
 		Runtime:     s.runtime,
 		Health:      fakeHealth{},
 		Router:      s.router,
@@ -132,7 +155,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		DataDir:     s.dataDir,
 		Log:         log,
 	})
-	s.apps = service.NewAppService(store, s.deployer)
+	s.apps = service.NewAppService(store, store, s.deployer)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -140,6 +163,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	})
 	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
 		Apps:          s.apps,
+		Projects:      service.NewProjectService(store, store, s.runtime),
+		GitHub:        github,
 		Deployer:      s.deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
 		Sessions:      s.admins,
@@ -151,7 +176,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		After:         s.clock.After,
 		Stopping:      s.stopping,
 		AdminToken:    adminToken,
-		WebhookSecret: "test-secret",
+		WebhookSecret: cfg.webhookSecret,
 		Dashboard:     dash,
 		Log:           log,
 	}))
@@ -183,6 +208,15 @@ func withSession(token string) option {
 
 func withHeader(name, value string) option {
 	return func(r *http.Request) { r.Header.Set(name, value) }
+}
+
+// withQuery adds name=value to the request's query string.
+func withQuery(name, value string) option {
+	return func(r *http.Request) {
+		q := r.URL.Query()
+		q.Add(name, value)
+		r.URL.RawQuery = q.Encode()
+	}
 }
 
 // do sends method path with body (JSON when it isn't empty) and reads the

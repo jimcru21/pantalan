@@ -26,8 +26,8 @@ const FileName = "pantalan.db"
 //go:embed migrations/*.sql
 var embedded embed.FS
 
-// Store implements service.AppRepository, service.DeploymentRepository and
-// service.Credentials.
+// Store implements service.AppRepository, service.ProjectRepository,
+// service.DeploymentRepository and service.Credentials.
 type Store struct {
 	db *sql.DB
 }

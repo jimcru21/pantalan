@@ -26,10 +26,11 @@ containers on a server you own. One Go binary, one install command.
 *Pantalan* is Filipino for **pier**: the place where boats come in and get
 unloaded. Your git repos are the boats.
 
-You give Pantalan a git repository with a `Dockerfile`. It clones it, builds
-an image, starts the container, checks that it's healthy, and routes your
-domain to it. Push a new commit and it does it all again, **without
-downtime**: the old version keeps serving until the new one is ready.
+You give Pantalan a git repository, with a `Dockerfile` or without. It
+clones it, builds an image, starts the container, checks that it's
+healthy, and routes your domain to it. Push a new commit and it does it
+all again, **without downtime**: the old version keeps serving until the
+new one is ready.
 
 It's in the same family as [Coolify](https://coolify.io),
 [Dokploy](https://dokploy.com) and Tugport, but deliberately small: one
@@ -38,7 +39,7 @@ run.
 
 ## ✨ Features
 
-- 🚀 **Deploy from git.** Any public repo with a `Dockerfile` at its root.
+- 🚀 **Deploy from git.** Any public repo, or a private GitHub repo through a GitHub Connection, built from its `Dockerfile` (at any path) or, with none, by Railpack.
 - 🔁 **Zero-downtime deploys.** Blue-green swap: the new container must pass
   a health check before it gets traffic.
 - 🪝 **Push to deploy.** A GitHub webhook redeploys every app tracking the
@@ -125,8 +126,10 @@ the Node overview, showing your server's health.
 
 Apps are created through the API for now. You'll need:
 
-- a **git repo** with a `Dockerfile` at its root,
-- the **port** your app listens on inside its container,
+- a **git repo**, with a `Dockerfile` (at any path in it) or one Railpack
+  can build without,
+- optionally the **port** your app listens on inside its container (left
+  out, it is detected; every container gets it as `PORT`),
 - a **domain** whose DNS `A` record points at your server.
 
 **1. Get your Admin Token** (on the server):
@@ -142,12 +145,14 @@ TOKEN=<your-admin-token>
 API=https://<your-server-ip>:8443/api/v1
 ```
 
-**3. Create the app:**
+**3. Create a Project, then the app in it:**
 
 ```sh
+curl -sk $API/projects -H "Authorization: Bearer $TOKEN" -d '{"name": "demo"}'
 curl -sk $API/apps \
   -H "Authorization: Bearer $TOKEN" \
   -d '{
+    "project_id": "<project-id>",
     "name": "hello",
     "repo_url": "https://github.com/<you>/<repo>.git",
     "branch": "main",
@@ -156,8 +161,8 @@ curl -sk $API/apps \
   }'
 ```
 
-The response includes the app's `id`. Optional fields: `branch` (defaults to
-`main`) and `env`, an object of environment variables such as
+Each response includes the new `id`. Every app belongs to a Project. Optional fields: `branch` (defaults to
+`main`), `port` (left out or `0`, it is detected) and `env`, an object of environment variables such as
 `{"DATABASE_URL": "..."}`. App responses list only the names of the env
 vars (`env_names`), never their values.
 
@@ -205,7 +210,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 
 | Method | Path | What it does |
 |---|---|---|
-| `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first) |
+| `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first); `?project_id=<id>` lists only that Project's |
 | `POST` | `/apps` | Create an app |
 | `GET` | `/apps/{id}` | Get one app |
 | `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `domain`, `port`; env vars, ID and creation time stay). Takes effect on the next Deployment, but a new `domain` serves the live Deployment at once and the old one stops serving; it doesn't start one |
@@ -223,7 +228,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 
 Errors answer `{"error": "..."}`. When the error is about one field of the
 body (a `400`, or a `409` for a domain another app has), it also names it:
-`{"error": "port must be between 1 and 65535", "field": "port"}`.
+`{"error": "port must be between 1 and 65535, or 0 to detect it", "field": "port"}`.
 
 `GET /healthz` needs no credentials and answers `200` when the service is up.
 
@@ -232,6 +237,15 @@ body (a `400`, or a `409` for a domain another app has), it also names it:
 ## 🪝 Push to deploy
 
 Make every `git push` redeploy your app automatically.
+
+**Repos read through a GitHub Connection need nothing:** the Connection's
+GitHub App already sends their pushes, with its own secret, so a Node that
+only deploys through Connections sets no `PANTALAN_WEBHOOK_SECRET`. If you
+added a webhook to such a repo by hand, delete it, or every push deploys
+twice. Moved the Dashboard from an IP address to a domain? Click **Send
+pushes to this address** on the Connection's row on the GitHub page.
+
+For any other repo, add a webhook by hand:
 
 **1. Pick a webhook secret** and add it to the server's settings:
 
@@ -294,7 +308,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | Dashboard, API, webhooks (HTTPS) |
 | `PANTALAN_PROXY_ADDR` | `:80` | Where apps are served |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | Database, builds, logs, certificate |
-| `PANTALAN_WEBHOOK_SECRET` | *(empty: webhooks off)* | GitHub webhook secret |
+| `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | Secret of webhooks added to repos by hand; GitHub Connections don't use it |
 | `PANTALAN_WORKERS` | `2` | How many Deployments run at once |
 | `PANTALAN_FIREWALL` | `ufw` | Installer only: `off` leaves the firewall alone |
 

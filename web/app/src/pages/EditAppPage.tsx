@@ -36,7 +36,8 @@ export function EditAppPage() {
         initial={valuesOf(app.data)}
         submitLabel="Save"
         cancelTo={appPath}
-        note="Changes take effect on the next Deployment, but a new domain serves the live one at once. Saving doesn't deploy."
+        movable
+        note="Changes take effect on the next Deployment, but a new domain, Project or name applies to the live one at once. Saving doesn't deploy."
         onSubmit={(settings) => update.mutateAsync(settings).then(() => navigate(appPath))}
         error={update.error}
         pending={update.isPending}

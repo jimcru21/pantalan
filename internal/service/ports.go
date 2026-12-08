@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -12,11 +13,14 @@ import (
 )
 
 type AppRepository interface {
+	// CreateApp returns a domain.ErrInvalid about project_id when no
+	// Project has app.ProjectID, and a domain.ErrConflict when another
+	// App has the domain.
 	CreateApp(ctx context.Context, app domain.App) error
-	// UpdateApp replaces the settings (name, repository, branch, build
-	// type, domain, port) of the App with app.ID, keeping its env vars and
-	// creation time. It returns domain.ErrNotFound when there is no such
-	// App, and a domain.ErrConflict when another App has the domain.
+	// UpdateApp replaces the settings (Project, name, repository, branch,
+	// build type, domain, port, Dockerfile settings) of the App with app.ID, keeping its env
+	// vars and creation time. It returns domain.ErrNotFound when there is
+	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
 	// domain.ErrNotFound when there is no such App.
@@ -27,6 +31,20 @@ type AppRepository interface {
 	GetApp(ctx context.Context, id string) (domain.App, error)
 	ListApps(ctx context.Context) ([]domain.App, error)
 	FindAppsByRepo(ctx context.Context, repoURL, branch string) ([]domain.App, error)
+}
+
+type ProjectRepository interface {
+	// CreateProject returns a domain.ErrConflict about the name when
+	// another Project has it, whatever its case.
+	CreateProject(ctx context.Context, p domain.Project) error
+	// RenameProject returns domain.ErrNotFound when there is no such
+	// Project, and a domain.ErrConflict as CreateProject does.
+	RenameProject(ctx context.Context, id, name string) error
+	// DeleteProject returns domain.ErrNotFound when there is no such
+	// Project, and domain.ErrConflict while it still has Apps.
+	DeleteProject(ctx context.Context, id string) error
+	GetProject(ctx context.Context, id string) (domain.Project, error)
+	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
 type DeploymentRepository interface {
@@ -41,15 +59,25 @@ type DeploymentRepository interface {
 	LiveDeployment(ctx context.Context, appID string) (domain.Deployment, error)
 }
 
-// SourceFetcher checks out ref of a repository into dir and returns the commit.
+// SourceFetcher checks out ref of a repository into dir and returns the
+// commit. A non-empty token is a GitHub installation token to read a
+// github.com repository with.
 type SourceFetcher interface {
-	Fetch(ctx context.Context, repoURL, ref, dir string) (commit string, err error)
+	Fetch(ctx context.Context, repoURL, ref, dir, token string) (commit string, err error)
 }
 
+// BuildRequest is one build of the checkout in Dir into Image. The
+// Dockerfile fields are the App's, relative to Dir (see domain.App). Env
+// is the App's env vars for a Railpack build, which sees them as build
+// secrets, and empty for a Dockerfile build.
 type BuildRequest struct {
-	Dir   string
-	Image string
-	Logs  io.Writer
+	Dir            string
+	Image          string
+	Logs           io.Writer
+	DockerfilePath string
+	DockerContext  string
+	BuildStage     string
+	Env            map[string]string
 }
 
 type Builder interface {
@@ -62,6 +90,10 @@ type ContainerSpec struct {
 	Port   int
 	Env    map[string]string
 	Labels map[string]string
+	// Network is the Docker network the container joins, answering there
+	// to Alias as well as to its name.
+	Network string
+	Alias   string
 }
 
 type Container struct {
@@ -73,6 +105,9 @@ type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
+	// ExposedPorts returns the TCP ports image declares it listens on
+	// (EXPOSE), sorted; none is an empty list.
+	ExposedPorts(ctx context.Context, image string) ([]int, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)
@@ -82,6 +117,16 @@ type Runtime interface {
 	// RemoveImages removes every tag of repository, and so each image
 	// that has no other tag. It succeeds when there is none.
 	RemoveImages(ctx context.Context, repository string) error
+	// EnsureNetwork creates the bridge network name with labels, and
+	// succeeds when it exists already. Its errors read well on their own.
+	EnsureNetwork(ctx context.Context, name string, labels map[string]string) error
+	// RemoveNetwork removes the network name. It succeeds when there is none.
+	RemoveNetwork(ctx context.Context, name string) error
+	// Connect joins a running container to network, answering there to
+	// alias as well as to its name; Disconnect takes it off. Neither
+	// restarts it.
+	Connect(ctx context.Context, network, containerID, alias string) error
+	Disconnect(ctx context.Context, network, containerID string) error
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,
@@ -165,6 +210,74 @@ type Credentials interface {
 	// EndExpiredSessions ends the sessions last seen at or before seenBy
 	// or created at or before createdBy, returning how many.
 	EndExpiredSessions(ctx context.Context, seenBy, createdBy time.Time) (int, error)
+}
+
+// GitHubApp is a GitHub App as GitHub created it from a manifest.
+type GitHubApp struct {
+	ID            int64
+	URL           string // its page on GitHub
+	AccountName   string // the account or organization that owns it
+	AccountType   string // "User" or "Organization"
+	PrivateKey    string // PEM
+	WebhookSecret string
+}
+
+// GitHubInstallation is where a GitHub App is installed.
+type GitHubInstallation struct {
+	ID  int64
+	URL string // its settings page on GitHub
+}
+
+// ErrGitHub wraps every error GitHub answers with. The message says only
+// the method, the path, the status and GitHub's own message.
+var ErrGitHub = errors.New("github")
+
+// GitHub is every call Pantalan makes to GitHub.
+type GitHub interface {
+	// ConvertManifest fetches the App GitHub created from a manifest,
+	// given the code GitHub returned with the browser.
+	ConvertManifest(ctx context.Context, code string) (GitHubApp, error)
+	// FindInstallation asks GitHub, as the App, where it is installed. A
+	// private App installs only on its own account, so there is at most
+	// one. It returns domain.ErrNotFound when there is none.
+	FindInstallation(ctx context.Context, appID int64, privateKey string) (GitHubInstallation, error)
+	// InstallationToken mints, as the App, a new one-hour token that reads
+	// what installation installationID may read. It returns
+	// domain.ErrNotFound when GitHub has no such installation.
+	InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error)
+	// SetWebhook points the App's webhook at url, skipping TLS
+	// verification: the Dashboard's certificate is often self-signed.
+	SetWebhook(ctx context.Context, appID int64, privateKey, url string) error
+	// ListRepositories returns, every page of it, what the installation
+	// whose token is token can read.
+	ListRepositories(ctx context.Context, token string) ([]domain.GitHubRepository, error)
+	// ListBranches returns, every page of it, the branches of owner/repo,
+	// read with an installation's token.
+	ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error)
+}
+
+// GitHubConnections stores the GitHub Connections.
+type GitHubConnections interface {
+	// SaveGitHubConnection stores c, replacing any Connection of the same
+	// account (case aside).
+	SaveGitHubConnection(ctx context.Context, c domain.GitHubConnection) error
+	ListGitHubConnections(ctx context.Context) ([]domain.GitHubConnection, error)
+	// GetGitHubConnection returns domain.ErrNotFound when there is no
+	// such Connection.
+	GetGitHubConnection(ctx context.Context, id string) (domain.GitHubConnection, error)
+	// GitHubConnectionOfApp returns the Connection whose GitHub App is
+	// appID, or domain.ErrNotFound when there is none.
+	GitHubConnectionOfApp(ctx context.Context, appID int64) (domain.GitHubConnection, error)
+	// SetGitHubInstallation replaces the Connection's installation; ID 0
+	// means none. It returns domain.ErrNotFound when there is no such
+	// Connection.
+	SetGitHubInstallation(ctx context.Context, id string, inst GitHubInstallation) error
+	// SetGitHubWebhookURL returns domain.ErrNotFound when there is no such
+	// Connection.
+	SetGitHubWebhookURL(ctx context.Context, id, url string) error
+	// DeleteGitHubConnection returns domain.ErrNotFound when there is no
+	// such Connection.
+	DeleteGitHubConnection(ctx context.Context, id string) error
 }
 
 // PasswordHasher turns a password into a self-describing hash string and

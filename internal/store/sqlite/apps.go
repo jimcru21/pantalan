@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -22,18 +23,22 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, name, repo_url, branch, build_type, domain, port, env, created_at`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, domain, port, dockerfile_path, docker_context, build_stage, env, created_at`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		app.ID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port, env,
-		formatTime(app.CreatedAt))
+	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port,
+		app.DockerfilePath, app.DockerContext, app.BuildStage, env,
+		formatTime(app.CreatedAt), domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
-		return s.domainTaken(ctx, app.Domain)
+		return s.appTaken(ctx, app, err)
+	}
+	if isForeignKeyViolation(err) {
+		return noSuchProject(app.ProjectID)
 	}
 	return err
 }
@@ -42,10 +47,15 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 // creation time stay as they are.
 func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE apps SET name = ?, repo_url = ?, branch = ?, build_type = ?, domain = ?, port = ? WHERE id = ?`,
-		app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port, app.ID)
+		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, domain = ?, port = ?,
+			dockerfile_path = ?, docker_context = ?, build_stage = ? WHERE id = ?`,
+		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port,
+		app.DockerfilePath, app.DockerContext, app.BuildStage, app.ID)
 	if isUniqueViolation(err) {
-		return s.domainTaken(ctx, app.Domain)
+		return s.appTaken(ctx, app, err)
+	}
+	if isForeignKeyViolation(err) {
+		return noSuchProject(app.ProjectID)
 	}
 	if err != nil {
 		return err
@@ -104,6 +114,20 @@ func marshalEnv(env map[string]string) (string, error) {
 	return string(data), err
 }
 
+// appTaken is the conflict for app's unique violation err: its Internal
+// name, which another App in its Project has, or its domain.
+func (s *Store) appTaken(ctx context.Context, app domain.App, err error) error {
+	if !strings.Contains(err.Error(), "apps.internal_name") {
+		return s.domainTaken(ctx, app.Domain)
+	}
+	name := domain.InternalName(app.Name)
+	var holder string
+	if err := s.db.QueryRowContext(ctx, `SELECT name FROM apps WHERE project_id = ? AND internal_name = ?`, app.ProjectID, name).Scan(&holder); err != nil {
+		return domain.ConflictingField("name", fmt.Sprintf("another App in this Project has the Internal name %s", name))
+	}
+	return domain.ConflictingField("name", fmt.Sprintf("app %s in this Project has the Internal name %s", holder, name))
+}
+
 // domainTaken is the conflict for a domain another App already has.
 func (s *Store) domainTaken(ctx context.Context, host string) error {
 	var holder string
@@ -116,6 +140,16 @@ func (s *Store) domainTaken(ctx context.Context, host string) error {
 func isUniqueViolation(err error) bool {
 	var e *sqlite.Error
 	return errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+func isForeignKeyViolation(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+}
+
+// noSuchProject is the error for an App given a project_id no Project has.
+func noSuchProject(id string) error {
+	return domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", id))
 }
 
 func (s *Store) GetApp(ctx context.Context, id string) (domain.App, error) {
@@ -172,7 +206,8 @@ func scanApp(row scanner) (domain.App, error) {
 		env       string
 		createdAt string
 	)
-	if err := row.Scan(&app.ID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Domain, &app.Port, &env, &createdAt); err != nil {
+	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Domain, &app.Port,
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &env, &createdAt); err != nil {
 		return domain.App{}, err
 	}
 	app.BuildType = domain.BuildType(buildType)

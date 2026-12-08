@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects and /api/v1/github-connections the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -9,6 +9,15 @@ const deployment = (appId: string, deploymentId: string) =>
   `${deployments(appId)}/${encodeURIComponent(deploymentId)}`;
 const deploymentLog = (appId: string, deploymentId: string) =>
   `${deployment(appId, deploymentId)}/log`;
+
+const projects = "/api/v1/projects";
+
+export const projectPaths = {
+  /** GET the Projects list, POST a new Project. */
+  projects,
+  /** GET, PUT (rename) and DELETE one Project. */
+  project: (projectId: string) => `${projects}/${encodeURIComponent(projectId)}`,
+};
 
 export const appPaths = {
   /** GET the Apps list, POST a new App. */
@@ -30,4 +39,25 @@ export const appPaths = {
     `${deploymentLog(appId, deploymentId)}/stream`,
   /** The App Log as Server-Sent Events. */
   appLogStream: (appId: string) => `${app(appId)}/log/stream`,
+};
+
+const connections = "/api/v1/github-connections";
+
+export const githubPaths = {
+  /** GET the GitHub Connections, POST GitHub's code and state to save one. */
+  connections,
+  /** POST: a manifest for a new GitHub App, and the GitHub address to post it to. */
+  manifests: `${connections}/manifests`,
+  /** DELETE one Connection. */
+  connection: (id: string) => `${connections}/${encodeURIComponent(id)}`,
+  /** PUT where the Connection's App sends pushes. */
+  webhookURL: (id: string) => `${connections}/${encodeURIComponent(id)}/webhook-url`,
+  /** GET the repos a Connection reads, as GitHub has them now. */
+  repositories: (id: string) => `${connections}/${encodeURIComponent(id)}/repositories`,
+  /** GET the branches of a repo ("owner/repo") a Connection reads. */
+  branches: (id: string, fullName: string) =>
+    `${connections}/${encodeURIComponent(id)}/repositories/${fullName
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}/branches`,
 };

@@ -1,7 +1,7 @@
 // API fixtures, typed by the types generated from the Go structs: a field
 // renamed in Go breaks these at the type check, not at runtime.
-import type { Deployment } from "@/api/generated/domain";
-import type { App, LoginInfo } from "@/api/generated/httpapi";
+import type { Deployment, Project } from "@/api/generated/domain";
+import type { App, GitHubConnection, LoginInfo } from "@/api/generated/httpapi";
 
 export function aLoginInfo(fields: Partial<LoginInfo> = {}): LoginInfo {
   return {
@@ -15,14 +15,28 @@ export function aLoginInfo(fields: Partial<LoginInfo> = {}): LoginInfo {
 export function anApp(fields: Partial<App> = {}): App {
   return {
     id: "app1",
+    project_id: "p1",
     name: "hello",
+    internal_name: "hello",
     repo_url: "https://github.com/example/hello.git",
     branch: "main",
     build_type: "dockerfile",
     domain: "hello.example.com",
     port: 8080,
+    dockerfile_path: "",
+    docker_context: "",
+    build_stage: "",
     env_names: [],
     created_at: "2026-11-01T09:00:00Z",
+    ...fields,
+  };
+}
+
+export function aProject(fields: Partial<Project> = {}): Project {
+  return {
+    id: "p1",
+    name: "Shop",
+    created_at: "2026-11-01T08:00:00Z",
     ...fields,
   };
 }
@@ -37,6 +51,22 @@ export function aDeployment(fields: Partial<Deployment> = {}): Deployment {
     status: "live",
     created_at: "2026-11-01T09:01:00Z",
     finished_at: "2026-11-01T09:02:00Z",
+    ...fields,
+  };
+}
+
+export function aGitHubConnection(fields: Partial<GitHubConnection> = {}): GitHubConnection {
+  return {
+    id: "conn1",
+    account_name: "acme",
+    account_type: "Organization",
+    app_id: 42,
+    app_url: "https://github.com/apps/pantalan-node-1-ab2c",
+    installation_id: 7,
+    installation_url: "https://github.com/organizations/acme/settings/installations/7",
+    repositories_url: "https://github.com/organizations/acme/settings/installations/7",
+    webhook_url: "https://203.0.113.7:8443/webhooks/github",
+    created_at: "2026-11-01T09:00:00Z",
     ...fields,
   };
 }

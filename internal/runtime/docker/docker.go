@@ -8,12 +8,14 @@ package docker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/execx"
@@ -32,6 +34,8 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		"--name", spec.Name,
 		"--restart", "unless-stopped",
 		"--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port),
+		"--network", spec.Network,
+		"--network-alias", spec.Alias,
 	}
 	for _, k := range slices.Sorted(maps.Keys(spec.Labels)) {
 		args = append(args, "--label", k+"="+spec.Labels[k])
@@ -60,6 +64,38 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		return service.Container{}, err
 	}
 	return service.Container{ID: id, Upstream: upstream}, nil
+}
+
+// ExposedPorts reads the TCP ports the image EXPOSEs.
+func (r *Runtime) ExposedPorts(ctx context.Context, image string) ([]int, error) {
+	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "image", "inspect", "--format", "{{json .Config.ExposedPorts}}", image))
+	if err != nil {
+		return nil, fmt.Errorf("inspect image: %w", err)
+	}
+	return exposedPorts(out)
+}
+
+// exposedPorts parses an image's Config.ExposedPorts as JSON, such as
+// {"8080/tcp":{},"53/udp":{}} or null, into its TCP ports, sorted.
+func exposedPorts(config string) ([]int, error) {
+	var exposed map[string]struct{}
+	if err := json.Unmarshal([]byte(config), &exposed); err != nil {
+		return nil, fmt.Errorf("read exposed ports %q: %w", config, err)
+	}
+	ports := []int{}
+	for k := range exposed {
+		port, proto, _ := strings.Cut(k, "/")
+		if proto != "" && proto != "tcp" {
+			continue
+		}
+		p, err := strconv.Atoi(port)
+		if err != nil {
+			return nil, fmt.Errorf("read exposed port %q: %w", k, err)
+		}
+		ports = append(ports, p)
+	}
+	slices.Sort(ports)
+	return ports, nil
 }
 
 // Upstream asks Docker where the container's port is published now. Docker
@@ -94,6 +130,50 @@ func (r *Runtime) RemoveLabelled(ctx context.Context, key, value string) error {
 		return nil
 	}
 	_, err = execx.Output(exec.CommandContext(ctx, r.bin, append([]string{"rm", "--force"}, ids...)...))
+	return err
+}
+
+// EnsureNetwork creates the bridge network name, labelled, unless it
+// exists. Docker running out of address pools gets the advice an Admin needs.
+func (r *Runtime) EnsureNetwork(ctx context.Context, name string, labels map[string]string) error {
+	args := []string{"network", "create"}
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		args = append(args, "--label", k+"="+labels[k])
+	}
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, append(args, name)...))
+	return networkCreateError(err)
+}
+
+const noRoomForNetwork = "Docker has no room for another network on this Node. Delete a Project you don't use, or widen `default-address-pools` in Docker's settings."
+
+func networkCreateError(err error) error {
+	switch {
+	case err == nil, strings.Contains(err.Error(), "already exists"):
+		return nil
+	// Docker has said each of these when its address pools run out.
+	case strings.Contains(err.Error(), "non-overlapping IPv4 address pool"),
+		strings.Contains(err.Error(), "fully subnetted"):
+		return fmt.Errorf("%s %w", noRoomForNetwork, err)
+	}
+	return fmt.Errorf("create network: %w", err)
+}
+
+// RemoveNetwork removes the network name; one that isn't there counts as removed.
+func (r *Runtime) RemoveNetwork(ctx context.Context, name string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "rm", name))
+	if err != nil && strings.Contains(err.Error(), "not found") {
+		return nil
+	}
+	return err
+}
+
+func (r *Runtime) Connect(ctx context.Context, network, containerID, alias string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "connect", "--alias", alias, network, containerID))
+	return err
+}
+
+func (r *Runtime) Disconnect(ctx context.Context, network, containerID string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "disconnect", network, containerID))
 	return err
 }
 

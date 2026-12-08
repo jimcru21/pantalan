@@ -162,11 +162,35 @@ func (t *fakeTimer) expire() {
 const unfetchableRef = "no-such-ref"
 
 // fakeSource "checks out" any ref as the commit "commit-of-<ref>", and a
-// commit ("commit-of-...") as itself.
-type fakeSource struct{}
+// commit ("commit-of-...") as itself. A private repo needs a token.
+type fakeSource struct {
+	mu       sync.Mutex
+	privates map[string]bool // repo URLs, lowercase, without ".git"
+	token    string          // the last fetch's
+}
 
-func (fakeSource) Fetch(_ context.Context, _, ref, _ string) (string, error) {
+func newFakeSource() *fakeSource { return &fakeSource{privates: map[string]bool{}} }
+
+// private makes repoURL readable only with a token.
+func (f *fakeSource) private(repoURL string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.privates[repoURL] = true
+}
+
+func (f *fakeSource) lastToken() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.token
+}
+
+func (f *fakeSource) Fetch(_ context.Context, repoURL, ref, _, token string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.token = token
 	switch {
+	case f.privates[strings.TrimSuffix(strings.ToLower(repoURL), ".git")] && token == "":
+		return "", errors.New("could not read Username for 'https://github.com': terminal prompts disabled")
 	case ref == unfetchableRef:
 		return "", errors.New("couldn't find remote ref " + ref)
 	case strings.HasPrefix(ref, "commit-of-"):
@@ -184,11 +208,13 @@ type fakeBuilder struct {
 	output string // what every build writes to its log
 	held   *heldBuilds
 	docker *fakeRuntime
+	builds []service.BuildRequest // every request, in order
 }
 
 func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error {
 	b.mu.Lock()
 	reason, output, held := b.reason, b.output, b.held
+	b.builds = append(b.builds, req)
 	b.mu.Unlock()
 	if _, err := io.WriteString(req.Logs, output); err != nil {
 		return err
@@ -206,6 +232,13 @@ func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error
 	}
 	b.docker.addImage(req.Image)
 	return nil
+}
+
+// requests are the build requests received so far.
+func (b *fakeBuilder) requests() []service.BuildRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.builds)
 }
 
 // writes makes every build from now on write output to its log.
@@ -259,13 +292,19 @@ func (b *fakeBuilder) fail(reason string) {
 type fakeRuntime struct {
 	mu         sync.Mutex
 	started    int
-	containers map[string]fakeContainer // by ID
-	imageSet   map[string]bool          // by "repository:tag"
-	output     fakeOutput               // what they write (app_log_fakes_test.go)
+	containers map[string]fakeContainer     // by ID
+	imageSet   map[string]bool              // by "repository:tag"
+	exposed    []int                        // the ports every image exposes
+	output     fakeOutput                   // what they write (app_log_fakes_test.go)
+	networks   map[string]map[string]string // labels by network name
+	networkErr error                        // non-nil: EnsureNetwork fails with it
+	removeErr  error                        // non-nil: RemoveNetwork fails with it
+	connectErr map[string]error             // by network: Connect to it fails with that
 }
 
 type fakeContainer struct {
 	name, upstream string
+	network, alias string
 	env            map[string]string
 	labels         map[string]string
 }
@@ -320,6 +359,19 @@ func (r *fakeRuntime) RemoveImages(_ context.Context, repository string) error {
 	return nil
 }
 
+// exposes makes every image from now on expose ports.
+func (r *fakeRuntime) exposes(ports ...int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.exposed = ports
+}
+
+func (r *fakeRuntime) ExposedPorts(context.Context, string) ([]int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.exposed, nil
+}
+
 // envOf is the env the container with ID id was started with.
 func (r *fakeRuntime) envOf(id string) map[string]string {
 	r.mu.Lock()
@@ -328,15 +380,109 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}}
+	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}}
+}
+
+func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.networkErr != nil {
+		return r.networkErr
+	}
+	if _, ok := r.networks[name]; !ok {
+		r.networks[name] = maps.Clone(labels)
+	}
+	return nil
+}
+
+// RemoveNetwork succeeds when there is no such network, as the real one does.
+func (r *fakeRuntime) RemoveNetwork(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.removeErr != nil {
+		return r.removeErr
+	}
+	delete(r.networks, name)
+	return nil
+}
+
+// failNetworks makes every EnsureNetwork from now on fail with err.
+func (r *fakeRuntime) failNetworks(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.networkErr = err
+}
+
+// refuseNetworkRemoval makes every RemoveNetwork from now on fail with
+// err; nil lets them succeed again.
+func (r *fakeRuntime) refuseNetworkRemoval(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.removeErr = err
+}
+
+// networkList is a copy of the networks Docker has, with their labels.
+func (r *fakeRuntime) networkList() map[string]map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.networks)
+}
+
+// Disconnect fails, as docker network disconnect does, when the
+// container isn't on the network.
+func (r *fakeRuntime) Disconnect(_ context.Context, network, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.containers[id]
+	if !ok || c.network != network {
+		return fmt.Errorf("container %s is not connected to network %s", id, network)
+	}
+	c.network, c.alias = "", ""
+	r.containers[id] = c
+	return nil
+}
+
+// Connect fails with what refuseConnect set for the network, or when the
+// network or the container is missing.
+func (r *fakeRuntime) Connect(_ context.Context, network, id, alias string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.containers[id]
+	_, exists := r.networks[network]
+	switch {
+	case r.connectErr[network] != nil:
+		return r.connectErr[network]
+	case !ok || !exists:
+		return fmt.Errorf("no such container %s or network %s", id, network)
+	}
+	c.network, c.alias = network, alias
+	r.containers[id] = c
+	return nil
+}
+
+// refuseConnect makes every Connect to network from now on fail with err.
+func (r *fakeRuntime) refuseConnect(network string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.connectErr = map[string]error{network: err}
+}
+
+// networkOf is the network the container with ID id joined, and its alias there.
+func (r *fakeRuntime) networkOf(id string) (network, alias string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.containers[id].network, r.containers[id].alias
 }
 
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, ok := r.networks[spec.Network]; !ok {
+		return service.Container{}, fmt.Errorf("network %s not found", spec.Network) // as docker run says
+	}
 	r.started++
 	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started), Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started)}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, env: spec.Env, labels: spec.Labels}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, network: spec.Network, alias: spec.Alias, env: spec.Env, labels: spec.Labels}
 	return ctr, nil
 }
 
@@ -435,4 +581,176 @@ func (s *fakeScheduler) take() []string {
 	ids := s.queued
 	s.queued = nil
 	return ids
+}
+
+// fakeGitHub is GitHub: Apps created from a manifest wait under a code,
+// and each App has at most one installation.
+type fakeGitHub struct {
+	mu            sync.Mutex
+	codes         map[string]service.GitHubApp
+	installations map[int64]service.GitHubInstallation
+	failure       string                              // non-empty: every call fails with it
+	tokens        int                                 // minted so far
+	webhooks      map[int64]string                    // each App's webhook, set with TLS verification skipped
+	repos         map[int64][]domain.GitHubRepository // by installation ID
+	branches      map[string][]string                 // by "owner/repo", lowercase
+	used          []string                            // the tokens lists were asked with
+}
+
+func newFakeGitHub() *fakeGitHub {
+	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}, webhooks: map[int64]string{},
+		repos: map[int64][]domain.GitHubRepository{}, branches: map[string][]string{}}
+}
+
+// created is GitHub creating app from a manifest: the code it returns.
+func (g *fakeGitHub) created(app service.GitHubApp) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	code := fmt.Sprintf("code-%d", len(g.codes))
+	g.codes[code] = app
+	return code
+}
+
+func (g *fakeGitHub) install(appID, id int64, url string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.installations[appID] = service.GitHubInstallation{ID: id, URL: url}
+}
+
+func (g *fakeGitHub) uninstall(appID int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.installations, appID)
+}
+
+// webhook is where the App's webhook points, "" when never set.
+func (g *fakeGitHub) webhook(appID int64) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.webhooks[appID]
+}
+
+func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	if !strings.Contains(privateKey, "PRIVATE KEY") {
+		return fmt.Errorf("%w: PATCH /app/hook/config: 401 Unauthorized", service.ErrGitHub)
+	}
+	g.webhooks[appID] = url
+	return nil
+}
+
+func (g *fakeGitHub) fail(failure string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failure = failure
+}
+
+func (g *fakeGitHub) ConvertManifest(_ context.Context, code string) (service.GitHubApp, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	app, ok := g.codes[code]
+	if g.failure != "" || !ok {
+		return service.GitHubApp{}, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	delete(g.codes, code)
+	return app, nil
+}
+
+// InstallationToken mints "installation-<ID>-<n>", a new one each call.
+func (g *fakeGitHub) InstallationToken(_ context.Context, appID int64, privateKey string, installationID int64) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return "", fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	if !strings.Contains(privateKey, "PRIVATE KEY") {
+		return "", fmt.Errorf("%w: POST /app/installations/%d/access_tokens: 401 Bad credentials", service.ErrGitHub, installationID)
+	}
+	if inst, ok := g.installations[appID]; !ok || inst.ID != installationID {
+		return "", fmt.Errorf("%w: POST /app/installations/%d/access_tokens: 404 Not Found: %w", service.ErrGitHub, installationID, domain.ErrNotFound)
+	}
+	g.tokens++
+	return fmt.Sprintf("installation-%d-%d", installationID, g.tokens), nil
+}
+
+func (g *fakeGitHub) FindInstallation(_ context.Context, appID int64, privateKey string) (service.GitHubInstallation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return service.GitHubInstallation{}, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	inst, ok := g.installations[appID]
+	if !ok || !strings.Contains(privateKey, "PRIVATE KEY") {
+		return service.GitHubInstallation{}, fmt.Errorf("installation of App %d: %w", appID, domain.ErrNotFound)
+	}
+	return inst, nil
+}
+
+// setRepos is what installation installationID can read, from now on.
+func (g *fakeGitHub) setRepos(installationID int64, repos ...domain.GitHubRepository) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.repos[installationID] = repos
+}
+
+// setBranches is the branches of the repo fullName ("owner/repo"), from now on.
+func (g *fakeGitHub) setBranches(fullName string, names ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.branches[strings.ToLower(fullName)] = names
+}
+
+// usedTokens is the token each list was asked with, in order.
+func (g *fakeGitHub) usedTokens() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.used)
+}
+
+// installationOf is the installation a token InstallationToken minted
+// reads, recording its use; 0 for any other token.
+func (g *fakeGitHub) installationOf(token string) int64 {
+	g.used = append(g.used, token)
+	var id, n int64
+	if _, err := fmt.Sscanf(token, "installation-%d-%d", &id, &n); err != nil || n > int64(g.tokens) {
+		return 0
+	}
+	return id
+}
+
+func (g *fakeGitHub) ListRepositories(_ context.Context, token string) ([]domain.GitHubRepository, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return nil, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	id := g.installationOf(token)
+	if id == 0 {
+		return nil, fmt.Errorf("%w: GET /installation/repositories: 401 Bad credentials", service.ErrGitHub)
+	}
+	return append([]domain.GitHubRepository{}, g.repos[id]...), nil
+}
+
+func (g *fakeGitHub) ListBranches(_ context.Context, token, owner, repo string) ([]domain.GitHubBranch, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return nil, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	full := owner + "/" + repo
+	readable := slices.ContainsFunc(g.repos[g.installationOf(token)], func(r domain.GitHubRepository) bool {
+		return strings.EqualFold(r.FullName, full)
+	})
+	if !readable {
+		return nil, fmt.Errorf("%w: GET /repos/%s/branches: 404 Not Found", service.ErrGitHub, full)
+	}
+	branches := []domain.GitHubBranch{}
+	for _, name := range g.branches[strings.ToLower(full)] {
+		branches = append(branches, domain.GitHubBranch{Name: name})
+	}
+	return branches, nil
 }

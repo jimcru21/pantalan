@@ -7,8 +7,10 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -19,13 +21,16 @@ type DeployerDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Source      SourceFetcher
-	Builders    map[domain.BuildType]Builder
-	Runtime     Runtime
-	Health      HealthChecker
-	Router      Router
-	Scheduler   Scheduler
-	DataDir     string // holds builds/ (scratch checkouts) and logs/
-	Log         *slog.Logger
+	// GitHub mints the token a github.com repo is fetched with, when a
+	// GitHub Connection covers its owner.
+	GitHub    *GitHubService
+	Builders  map[domain.BuildType]Builder
+	Runtime   Runtime
+	Health    HealthChecker
+	Router    Router
+	Scheduler Scheduler
+	DataDir   string // holds builds/ (scratch checkouts) and logs/
+	Log       *slog.Logger
 }
 
 // Deployer runs the deploy pipeline: fetch → build → start → health check →
@@ -127,7 +132,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return err
 	}
 	fmt.Fprintf(logs, "==> fetching %s at %s\n", app.RepoURL, dep.Ref)
-	commit, err := d.deps.Source.Fetch(ctx, app.RepoURL, dep.Ref, dir)
+	commit, err := d.fetch(ctx, app.RepoURL, dep.Ref, dir)
 	if err != nil {
 		return fmt.Errorf("fetch source: %w", err)
 	}
@@ -135,19 +140,39 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	dep.Image = imageRepository(app.ID) + ":" + dep.ID
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, app.BuildType)
-	if err := builder.Build(ctx, BuildRequest{Dir: dir, Image: dep.Image, Logs: logs}); err != nil {
+	req := BuildRequest{
+		Dir: dir, Image: dep.Image, Logs: logs,
+		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
+	}
+	if app.BuildType == domain.BuildRailpack {
+		req.Env = app.Env // only Railpack's build sees the App's env vars
+	}
+	if err := builder.Build(ctx, req); err != nil {
 		return fmt.Errorf("build: %w", err)
 	}
 
+	if dep.Port, err = d.port(ctx, app, dep.Image); err != nil {
+		return err
+	}
+	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
 	if err := d.transition(ctx, dep, domain.DeploymentStarting); err != nil {
 		return err
 	}
+	network, err := d.ensureNetwork(ctx, app.ProjectID)
+	if err != nil {
+		return err
+	}
+	// Every container is told its port, unless the App's env vars say.
+	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
+	maps.Copy(env, app.Env)
 	ctr, err := d.deps.Runtime.Start(ctx, ContainerSpec{
-		Name:   containerName(app.ID, dep.ID),
-		Image:  dep.Image,
-		Port:   app.Port,
-		Env:    app.Env,
-		Labels: map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
+		Name:    containerName(app.ID, dep.ID),
+		Image:   dep.Image,
+		Port:    dep.Port,
+		Env:     env,
+		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
+		Network: network,
+		Alias:   domain.InternalName(app.Name),
 	})
 	if err != nil {
 		return fmt.Errorf("start container: %w", err)
@@ -157,7 +182,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", ctr.Upstream)
 	if err := d.deps.Health.Wait(ctx, ctr.Upstream); err != nil {
 		d.removeContainer(ctx, ctr.ID)
-		return fmt.Errorf("health check: %w", err)
+		return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 	}
 
 	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
@@ -175,6 +200,55 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		d.retire(ctx, previous)
 	}
 	return nil
+}
+
+// fetch checks out ref of repoURL into dir. A GitHub repo whose owner
+// has an installed GitHub Connection is read with a fresh token; any
+// other repo, as anyone may.
+func (d *Deployer) fetch(ctx context.Context, repoURL, ref, dir string) (string, error) {
+	owner, repo, ok := domain.GitHubRepo(repoURL)
+	if !ok {
+		return d.deps.Source.Fetch(ctx, repoURL, ref, dir, "")
+	}
+	token, err := d.deps.GitHub.OwnerToken(ctx, owner)
+	if err == nil {
+		var commit string
+		if commit, err = d.deps.Source.Fetch(ctx, repoURL, ref, dir, token); err == nil {
+			return commit, nil
+		}
+	}
+	return "", fmt.Errorf("no GitHub Connection can read %s/%s: %w", owner, repo, err)
+}
+
+// defaultPort is the port an App listens on when nothing says otherwise.
+const defaultPort = 3000
+
+// port picks the port app's container listens on: the App's port, else
+// its PORT env var, else the one port its image exposes, else
+// defaultPort. An image exposing several is an error: Pantalan never
+// guesses between them.
+func (d *Deployer) port(ctx context.Context, app domain.App, image string) (int, error) {
+	if app.Port != 0 {
+		return app.Port, nil
+	}
+	if v, ok := app.Env["PORT"]; ok {
+		p, err := strconv.Atoi(v)
+		if err != nil || p < 1 || p > 65535 {
+			return 0, fmt.Errorf("the PORT env var %q is not a port: set the App's port", v)
+		}
+		return p, nil
+	}
+	exposed, err := d.deps.Runtime.ExposedPorts(ctx, image)
+	if err != nil {
+		return 0, fmt.Errorf("read the image's exposed ports: %w", err)
+	}
+	switch len(exposed) {
+	case 0:
+		return defaultPort, nil
+	case 1:
+		return exposed[0], nil
+	}
+	return 0, fmt.Errorf("the image exposes ports %v: set the App's port", exposed)
 }
 
 // goLive routes the App's domain to upstream and stops routing anything
@@ -213,6 +287,93 @@ func (d *Deployer) MoveDomain(ctx context.Context, appID, from string) {
 		return
 	}
 	d.deps.Router.MoveRoute(from, app.Domain)
+}
+
+// Reconnect moves an App's live container to match an edit that moves
+// the App to another Project or changes its Internal name, then saves
+// the edit (save), with no restart: off before's network, onto after's
+// (made if missing) under after's Internal name.
+//
+// It refuses, and changes nothing, while a Deployment of the App is
+// queued, building or starting (domain.ErrConflict, so the incoming
+// container never joins the old network; no Deployment starts while it
+// runs), and when another App in after's Project has its Internal name.
+// When Docker refuses, nothing is saved and it returns a
+// domain.ErrConflict about project_id. When the save fails, the
+// container is put back where it was.
+func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save func() error) error {
+	d.starting.Lock()
+	defer d.starting.Unlock()
+
+	deps, err := d.deps.Deployments.ListDeployments(ctx, before.ID)
+	if err != nil {
+		return fmt.Errorf("deployments of %s: %w", before.ID, err)
+	}
+	for _, dep := range deps {
+		switch dep.Status {
+		case domain.DeploymentQueued, domain.DeploymentBuilding, domain.DeploymentStarting:
+			return fmt.Errorf("%w: Deployment %s of %s is %s; wait for the Deployment to finish",
+				domain.ErrConflict, dep.ID, before.Name, dep.Status)
+		}
+	}
+	if err := d.internalNameFree(ctx, after); err != nil {
+		return err
+	}
+	live, err := d.deps.Deployments.LiveDeployment(ctx, before.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("find live deployment: %w", err)
+	}
+	from := networkName(before.ProjectID)
+	to, err := d.ensureNetwork(ctx, after.ProjectID)
+	if err != nil {
+		return domain.ConflictingField("project_id", err.Error())
+	}
+	if err := d.moveContainer(ctx, live.ContainerID, from, to, domain.InternalName(before.Name), domain.InternalName(after.Name)); err != nil {
+		return domain.ConflictingField("project_id", err.Error())
+	}
+	if err := save(); err != nil {
+		back := d.moveContainer(context.WithoutCancel(ctx), live.ContainerID, to, from, domain.InternalName(after.Name), domain.InternalName(before.Name))
+		if back != nil {
+			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, back))
+		}
+		return err
+	}
+	return nil
+}
+
+// internalNameFree refuses app when another App in its Project has its
+// Internal name. The store refuses it too, but only once Docker has moved.
+func (d *Deployer) internalNameFree(ctx context.Context, app domain.App) error {
+	apps, err := d.deps.Apps.ListApps(ctx)
+	if err != nil {
+		return err
+	}
+	name := domain.InternalName(app.Name)
+	for _, a := range apps {
+		if a.ID != app.ID && a.ProjectID == app.ProjectID && domain.InternalName(a.Name) == name {
+			return domain.ConflictingField("name", fmt.Sprintf("app %s in this Project has the Internal name %s", a.Name, name))
+		}
+	}
+	return nil
+}
+
+// moveContainer takes the container with ID id, if any (""), off network
+// from and onto network to under alias toAlias. A container that can't
+// join is put back on from under fromAlias.
+func (d *Deployer) moveContainer(ctx context.Context, id, from, to, fromAlias, toAlias string) error {
+	if id == "" {
+		return nil
+	}
+	if err := d.deps.Runtime.Disconnect(ctx, from, id); err != nil {
+		return err
+	}
+	if err := d.deps.Runtime.Connect(ctx, to, id, toAlias); err != nil {
+		if undo := d.deps.Runtime.Connect(context.WithoutCancel(ctx), from, id, fromAlias); undo != nil {
+			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, undo))
+		}
+		return err
+	}
+	return nil
 }
 
 func (d *Deployer) List(ctx context.Context, appID string) ([]domain.Deployment, error) {
@@ -343,6 +504,19 @@ func (d *Deployer) buildDir(deploymentID string) string {
 // never recorded.
 func containerName(appID, deploymentID string) string {
 	return fmt.Sprintf("pantalan-%s-%s", appID, deploymentID)
+}
+
+// ensureNetwork makes the network of the Project with ID projectID,
+// unless it exists, and returns its name.
+func (d *Deployer) ensureNetwork(ctx context.Context, projectID string) (string, error) {
+	name := networkName(projectID)
+	return name, d.deps.Runtime.EnsureNetwork(ctx, name, map[string]string{domain.ProjectLabel: projectID})
+}
+
+// networkName is the Docker network of the Project with ID projectID,
+// made when a container first needs it and removed with the Project.
+func networkName(projectID string) string {
+	return "pantalan-" + projectID
 }
 
 // imageRepository is the Docker repository of an App's images, one tag

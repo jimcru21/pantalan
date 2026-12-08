@@ -223,7 +223,7 @@ func TestResetPasswordWhileServingSignsOutOnTheNextRequest(t *testing.T) {
 
 // The spec's policy, written out independently of the code under test.
 const wantCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com"
 
 func TestServedPagesAreNoStoreUnderTheCSP(t *testing.T) {
 	s := startServe(t, serveEnv(t))

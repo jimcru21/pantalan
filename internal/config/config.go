@@ -15,7 +15,7 @@ type Config struct {
 	ProxyAddr     string // public traffic to deployed apps
 	DataDir       string
 	AdminToken    string
-	WebhookSecret string // empty disables /webhooks/github
+	WebhookSecret string // for hand-added repo hooks; empty refuses them, not GitHub Connections' pushes
 	Workers       int    // concurrent deployments
 }
 

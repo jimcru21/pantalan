@@ -16,6 +16,7 @@ import (
 	"github.com/pantalan/pantalan/internal/dashboard"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/github"
 	"github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/httpapi"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
@@ -71,15 +72,27 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// Wiring: this is the only place that knows which adapter backs which port.
 	router := proxy.New(log)
 	jobs := queue.New(100)
+	runtime := docker.New()
+	hostname, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("hostname: %w", err)
+	}
+	githubService := service.NewGitHubService(service.GitHubDeps{
+		Connections: store,
+		GitHub:      github.New(),
+		Hostname:    hostname,
+		Now:         world.now,
+	})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
 		Source:      source.Git{},
+		GitHub:      githubService,
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
-			domain.BuildNixpacks:   build.Nixpacks{},
+			domain.BuildRailpack:   build.Railpack{},
 		},
-		Runtime:   docker.New(),
+		Runtime:   runtime,
 		Health:    health.NewHTTP(),
 		Router:    router,
 		Scheduler: jobs,
@@ -130,10 +143,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}
 	}()
 
-	hostname, err := os.Hostname()
-	if err != nil {
-		return fmt.Errorf("hostname: %w", err)
-	}
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})
 	go func() {
@@ -153,7 +162,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		<-eventsDone
 	}()
 
-	apps := service.NewAppService(store, deployer)
+	apps := service.NewAppService(store, store, deployer)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: admins,
 		Files:    web.Dist(),
@@ -161,8 +170,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	})
 	api := httpapi.NewHandler(httpapi.Deps{
 		Apps:          apps,
+		Projects:      service.NewProjectService(store, store, runtime),
 		Deployer:      deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
+		GitHub:        githubService,
 		Sessions:      admins,
 		Hostname:      hostname,
 		Host:          sampler,

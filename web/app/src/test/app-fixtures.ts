@@ -1,8 +1,8 @@
 // Fixtures and stubbed endpoints for the Apps pages, typed by the
 // generated API types.
-import type { Deployment } from "@/api/generated/domain";
+import type { Deployment, Project } from "@/api/generated/domain";
 import type { App, AppListItem } from "@/api/generated/httpapi";
-import { aDeployment, anApp } from "./fixtures";
+import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
 /** A row of GET /api/v1/apps: anApp, live by default. */
@@ -19,9 +19,17 @@ export function appsListApi(items: AppListItem[] = []): Api {
   return { "GET /api/v1/apps": () => json<AppListItem[]>(items) };
 }
 
-/** What an App's page fetches: the App and its Deployments, newest first. */
-export function appPageApi(app: App = anApp(), deployments: Deployment[] = [aDeployment()]): Api {
+/**
+ * What an App's page fetches: the App, its Deployments, newest first, and
+ * its Project.
+ */
+export function appPageApi(
+  app: App = anApp(),
+  deployments: Deployment[] = [aDeployment()],
+  project: Project = aProject({ id: app.project_id }),
+): Api {
   return {
+    [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     [`GET /api/v1/apps/${app.id}`]: () => json<App>(app),
     [`GET /api/v1/apps/${app.id}/deployments`]: () => json<Deployment[]>(deployments),
   };

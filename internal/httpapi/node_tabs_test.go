@@ -16,7 +16,7 @@ func TestTheContainersEndpointListsEveryContainerWithItsAppAndStats(t *testing.T
 	s := newSeam(t)
 	healthyNode(s)
 	app, err := s.apps.Create(t.Context(), domain.App{
-		Name: "shop", RepoURL: "https://example.test/acme/shop.git", Domain: "shop.example.test", Port: 8080,
+		ProjectID: s.project(), Name: "shop", RepoURL: "https://example.test/acme/shop.git", Domain: "shop.example.test", Port: 8080,
 	})
 	if err != nil {
 		t.Fatal(err)

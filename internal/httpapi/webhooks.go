@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -22,15 +23,28 @@ type githubPush struct {
 	} `json:"repository"`
 }
 
-// githubWebhook deploys every app tracking the pushed branch.
-// TODO: per-app secrets, plus GitLab/Gitea/Forgejo payloads.
+// githubWebhook deploys every app tracking the pushed branch. A delivery
+// from a GitHub App ("integration") must be signed with the secret of the
+// GitHub Connection that has that App; any other, a hook added to a repo
+// by hand, with the Node's secret.
+// TODO: GitLab/Gitea/Forgejo payloads.
 func (h *handler) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		h.writeError(w, fmt.Errorf("%w: %w", domain.ErrInvalid, err))
 		return
 	}
-	if !validSignature(h.deps.WebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+	secret := h.deps.WebhookSecret
+	if r.Header.Get("X-GitHub-Hook-Installation-Target-Type") == "integration" {
+		secret = "" // no Connection's App: refused, never the Node's secret
+		if appID, err := strconv.ParseInt(r.Header.Get("X-GitHub-Hook-Installation-Target-ID"), 10, 64); err == nil {
+			if secret, err = h.deps.GitHub.WebhookSecret(r.Context(), appID); err != nil {
+				h.writeError(w, err)
+				return
+			}
+		}
+	}
+	if !validSignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
 		http.Error(w, "invalid signature", http.StatusUnauthorized)
 		return
 	}

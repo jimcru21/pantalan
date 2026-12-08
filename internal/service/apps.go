@@ -2,28 +2,35 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// DomainRoutes moves an App's live route when its domain changes;
-// Deployer provides it, since go-live routes the domain too.
-type DomainRoutes interface {
+// LiveMover moves what an App has live along with an edit: its route
+// when its domain changes, and its container when its network or
+// Internal name does. Deployer provides it, since go-live routes the
+// domain and starts the container.
+type LiveMover interface {
 	// MoveDomain serves what the App's old domain, from, served under
 	// the domain the App has now.
 	MoveDomain(ctx context.Context, appID, from string)
+	// Reconnect moves the App's live container from before's Project or
+	// Internal name to after's, then saves the edit (save).
+	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
 }
 
 type AppService struct {
-	apps   AppRepository
-	routes DomainRoutes
-	now    func() time.Time
+	apps     AppRepository
+	projects ProjectRepository
+	live     LiveMover
+	now      func() time.Time
 }
 
-func NewAppService(apps AppRepository, routes DomainRoutes) *AppService {
-	return &AppService{apps: apps, routes: routes, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -40,11 +47,14 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 }
 
 // Update replaces the settings of the App with ID id (name, repository,
-// branch, build type, domain, port; the same defaults as Create apply)
+// branch, build type, domain, port, Dockerfile settings; the same
+// defaults as Create apply)
 // and returns the App. Its ID, creation time and env vars stay as they
 // are, and no Deployment starts: the settings take effect on the next
-// one, but for the domain. A new domain serves the live Deployment at
-// once, and the old one stops serving.
+// one, but for the domain, the Project and the Internal name. A new
+// domain serves the live Deployment at once, and the old one stops
+// serving; a new Project or Internal name moves the live container at
+// once (see Deployer.Reconnect).
 func (s *AppService) Update(ctx context.Context, id string, settings domain.App) (domain.App, error) {
 	withDefaults(&settings)
 	settings.ID, settings.Env = id, nil
@@ -55,11 +65,25 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	if err != nil {
 		return domain.App{}, err
 	}
-	if err := s.apps.UpdateApp(ctx, settings); err != nil {
+	if before.ProjectID != settings.ProjectID {
+		// Checked before Reconnect, which would make the unknown Project a network.
+		if _, err := s.projects.GetProject(ctx, settings.ProjectID); errors.Is(err, domain.ErrNotFound) {
+			return domain.App{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", settings.ProjectID))
+		} else if err != nil {
+			return domain.App{}, err
+		}
+	}
+	save := func() error { return s.apps.UpdateApp(ctx, settings) }
+	if before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name) {
+		err = s.live.Reconnect(ctx, before, settings, save)
+	} else {
+		err = save()
+	}
+	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
 	if before.Domain != settings.Domain {
-		s.routes.MoveDomain(ctx, id, before.Domain)
+		s.live.MoveDomain(ctx, id, before.Domain)
 	}
 	return s.apps.GetApp(ctx, id)
 }

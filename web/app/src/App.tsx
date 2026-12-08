@@ -1,18 +1,21 @@
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { onSignedOut, SignedOutError } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { loginPath } from "@/lib/return-to";
 import { AppPage } from "@/pages/AppPage";
-import { AppsPage } from "@/pages/AppsPage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { EditAppPage } from "@/pages/EditAppPage";
 import { EnvPage } from "@/pages/EnvPage";
+import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
+import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
 import { NewAppPage } from "@/pages/NewAppPage";
 import { OverviewPage } from "@/pages/OverviewPage";
+import { ProjectPage } from "@/pages/ProjectPage";
+import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SignInPage } from "@/pages/SignInPage";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
@@ -24,12 +27,18 @@ const routes = [
     element: <Shell />,
     children: [
       { index: true, element: <OverviewPage /> },
-      { path: "apps", element: <AppsPage /> },
+      { path: "projects", element: <ProjectsPage /> },
+      { path: "projects/:projectId", element: <ProjectPage /> },
+      { path: "projects/:projectId/apps/new", element: <NewAppPage /> },
       { path: "apps/:appId", element: <AppPage /> },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
-      { path: "apps/new", element: <NewAppPage /> },
+      // Apps are listed, and new ones started, on their Project's page.
+      { path: "apps", element: <Navigate to="/projects" replace /> },
+      { path: "apps/new", element: <Navigate to="/projects" replace /> },
       { path: "apps/:appId/edit", element: <EditAppPage /> },
       { path: "apps/:appId/env", element: <EnvPage /> },
+      { path: "github-connections", element: <GitHubConnectionsPage /> },
+      { path: "github-connections/created", element: <GitHubConnectedPage /> },
       {
         path: "*",
         element: (

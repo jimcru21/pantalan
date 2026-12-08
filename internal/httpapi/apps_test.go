@@ -10,7 +10,9 @@ import (
 // listedApp is what a test reads from one row of GET /api/v1/apps.
 type listedApp struct {
 	ID               string `json:"id"`
+	ProjectID        string `json:"project_id"`
 	Name             string `json:"name"`
+	InternalName     string `json:"internal_name"`
 	Domain           string `json:"domain"`
 	Branch           string `json:"branch"`
 	LatestDeployment *struct {
@@ -21,10 +23,11 @@ type listedApp struct {
 }
 
 // createApp creates an App named name, served at <name>.example.test,
-// through the API, and returns its ID.
+// in the seam's Project through the API, and returns its ID.
 func (s *seam) createApp(name string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","domain":"%s.example.test","port":8080}`, name, name, name)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","domain":"%s.example.test","port":8080}`,
+		s.project(), name, name, name)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create App %s = %d %q, want 201", name, got.status, got.body)
@@ -99,13 +102,48 @@ func TestTheAppsListCarriesEachAppsLatestDeploymentStatus(t *testing.T) {
 	}
 }
 
+func TestTheAppsListFiltersByProject(t *testing.T) {
+	s := newSeam(t)
+	web := s.createApp("web")
+	api := s.createApp("api")
+	other := s.createProject("Other")
+	elsewhere := s.do(http.MethodPost, "/api/v1/apps",
+		`{"project_id":"`+other+`","name":"blog","repo_url":"https://example.test/acme/blog.git","domain":"blog.example.test"}`,
+		withToken(adminToken))
+	if elsewhere.status != http.StatusCreated {
+		t.Fatalf("create an App in another Project = %d %q, want 201", elsewhere.status, elsewhere.body)
+	}
+	session := withSession(s.signedIn())
+
+	ids := func(apps []listedApp) []string {
+		var out []string
+		for _, a := range apps {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	if got := ids(s.listApps(session)); len(got) != 3 {
+		t.Errorf("GET /api/v1/apps = %v, want all 3 Apps", got)
+	}
+	got := s.listApps(session, withQuery("project_id", s.project()))
+	if ids := ids(got); len(ids) != 2 || ids[0] != web || ids[1] != api {
+		t.Errorf("GET /api/v1/apps?project_id=<default> = %v, want [%s %s]", ids, web, api)
+	}
+	if len(got) == 2 && got[0].LatestDeployment != nil {
+		t.Errorf("a filtered App never deployed has latest_deployment %+v, want none", got[0].LatestDeployment)
+	}
+	if got := ids(s.listApps(session, withQuery("project_id", "nosuchproject"))); len(got) != 0 {
+		t.Errorf("GET /api/v1/apps?project_id=nosuchproject = %v, want no Apps", got)
+	}
+}
+
 func TestAnAppIsReadByItsIDWithItsDeploymentsNewestFirst(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()
-	// Two Apps with the same name: only the ID tells them apart.
+	// Two Apps with the same name, in two Projects: only the ID tells them apart.
 	first := s.createApp("web")
 	other := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
+		`{"project_id":"`+s.createProject("Other")+`","name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
 		withToken(adminToken))
 	if other.status != http.StatusCreated {
 		t.Fatalf("create a second App named web = %d %q, want 201", other.status, other.body)

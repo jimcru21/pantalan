@@ -6,29 +6,41 @@ import type * as domain from "./domain";
 
 /**
  * AppSettings is what an Admin chooses for an App, and the body of
- * PUT /api/v1/apps/{id}. Branch defaults to "main" and BuildType to
+ * PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
+ * the App. Branch defaults to "main" and BuildType to
  * "dockerfile". Env vars have their own endpoint, and an App's ID and
  * creation time never change.
  */
 export interface AppSettings {
+  project_id: string;
   name: string;
   repo_url: string;
   branch?: string;
   build_type?: domain.BuildType;
   domain: string;
   port: number /* int */;
+  /**
+   * The Dockerfile build's settings; see domain.App.
+   */
+  dockerfile_path?: string;
+  docker_context?: string;
+  build_stage?: string;
 }
 /**
  * CreateAppRequest is the body of POST /api/v1/apps: the settings, and
  * optionally the App's first env vars.
  */
 export interface CreateAppRequest {
+  project_id: string;
   name: string;
   repo_url: string;
   branch?: string;
   build_type?: domain.BuildType;
   domain: string;
   port: number /* int */;
+  dockerfile_path?: string;
+  docker_context?: string;
+  build_stage?: string;
   env?: { [key: string]: string};
 }
 
@@ -36,11 +48,13 @@ export interface CreateAppRequest {
 // source: app_types.go
 
 /**
- * App is how every App response shows an App: its settings, and the names
- * of its env vars, sorted. Values may be secrets, so they appear only in
- * the env endpoint's answer (AppEnv), never here.
+ * App is how every App response shows an App: its settings, its Internal
+ * name (read-only: it follows the name), and the names of its env vars,
+ * sorted. Values may be secrets, so they appear only in the env
+ * endpoint's answer (AppEnv), never here.
  */
 export interface App extends domain.App {
+  internal_name: string;
   env_names: string[];
 }
 /**
@@ -63,6 +77,53 @@ export interface AppListItem extends App {
  */
 export interface AppEnv {
   env: string;
+}
+
+//////////
+// source: github_connections.go
+
+/**
+ * GitHubConnection is how every answer shows a GitHub Connection: never
+ * its private key or webhook secret. RepositoriesURL is where on GitHub
+ * the Admin chooses the repos it can read: the installation's settings,
+ * or installing the App when it isn't installed yet.
+ */
+export interface GitHubConnection extends domain.GitHubConnection {
+  repositories_url: string;
+}
+/**
+ * GitHubManifestRequest is POST /api/v1/github-connections/manifests'
+ * body. Organization is empty for the GitHub user's own account;
+ * DashboardURL is the browser's origin, which GitHub returns to.
+ */
+export interface GitHubManifestRequest {
+  organization?: string;
+  dashboard_url: string;
+}
+/**
+ * GitHubManifestOffer is the manifest to post, as the form field
+ * "manifest", to PostURL, which carries State.
+ */
+export interface GitHubManifestOffer {
+  post_url: string;
+  manifest: any /* domain.GitHubManifest */;
+  state: string;
+}
+/**
+ * ConnectGitHubRequest is POST /api/v1/github-connections' body: what
+ * GitHub returned to /github-connections/created.
+ */
+export interface ConnectGitHubRequest {
+  code: string;
+  state: string;
+}
+/**
+ * GitHubWebhookURLRequest is PUT
+ * /api/v1/github-connections/{id}/webhook-url's body: the browser's
+ * origin, where the Connection's App sends pushes from now on.
+ */
+export interface GitHubWebhookURLRequest {
+  dashboard_url: string;
 }
 
 //////////
@@ -366,6 +427,17 @@ export interface NodeEvent {
    * the stream reconnected and couldn't backfill.
    */
   gap_before: boolean;
+}
+
+//////////
+// source: projects.go
+
+/**
+ * ProjectSettings is the body of POST /api/v1/projects and of
+ * PUT /api/v1/projects/{id} (a rename).
+ */
+export interface ProjectSettings {
+  name: string;
 }
 
 //////////

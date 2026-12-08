@@ -1,4 +1,4 @@
-// Package execx runs external tools (git, docker, nixpacks) and returns errors
+// Package execx runs external tools (git, docker) and returns errors
 // that include the tool's own stderr, which is where the useful message is.
 package execx
 

@@ -70,7 +70,7 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return fmt.Errorf("live deployment for %s: %w", app.ID, err)
 	}
-	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, app.Port)
+	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
 	switch {
 	case err != nil:
 		// Route to the last known upstream: the proxy answers 502 until the

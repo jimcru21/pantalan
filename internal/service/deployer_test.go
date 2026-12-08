@@ -69,6 +69,27 @@ func TestFailedHealthCheckKeepsCurrentDeploymentLive(t *testing.T) {
 	}
 }
 
+func TestAMoveDockerRefusesNeverWritesTheApp(t *testing.T) {
+	h := newHarness(t)
+	app := h.createApp(t, "web")
+	if _, err := h.deploy(app.ID); err != nil {
+		t.Fatalf("deploy: %v", err)
+	}
+	h.runtime.connectErr = errors.New("endpoint with name web already exists")
+	moved := app
+	moved.ProjectID = "elsewhere"
+
+	saved := false
+	err := h.deployer.Reconnect(context.Background(), app, moved, func() error { saved = true; return nil })
+
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("Reconnect = %v, want a conflict", err)
+	}
+	if saved {
+		t.Error("the App was saved although Docker refused the move")
+	}
+}
+
 func TestStartRejectsFlagLikeRef(t *testing.T) {
 	h := newHarness(t)
 	app := h.createApp(t, "web")
@@ -102,7 +123,7 @@ func newHarness(t *testing.T) *harness {
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
-	h.apps = service.NewAppService(h.store, h.deployer)
+	h.apps = service.NewAppService(h.store, h.store, h.deployer)
 	return h
 }
 
@@ -156,11 +177,16 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
+	project, err := service.NewProjectService(h.store, h.store, h.runtime).Create(context.Background(), name)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
 	app, err := h.apps.Create(context.Background(), domain.App{
-		Name:    name,
-		RepoURL: "https://example.test/acme/" + name + ".git",
-		Domain:  name + ".example.test",
-		Port:    8080,
+		ProjectID: project.ID,
+		Name:      name,
+		RepoURL:   "https://example.test/acme/" + name + ".git",
+		Domain:    name + ".example.test",
+		Port:      8080,
 	})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
@@ -195,7 +221,7 @@ func (h *harness) get(t *testing.T, id string) domain.Deployment {
 
 type fakeSource struct{}
 
-func (fakeSource) Fetch(_ context.Context, _, ref, _ string) (string, error) {
+func (fakeSource) Fetch(_ context.Context, _, ref, _, _ string) (string, error) {
 	return "commit-of-" + ref, nil
 }
 
@@ -209,11 +235,15 @@ type fakeRuntime struct {
 	started    int
 	containers map[string]fakeContainer // by ID
 	removed    []string                 // IDs or names passed to Remove
+	exposed    []int                    // the ports every image exposes
+	connectErr error                    // what every Connect fails with
 }
 
 type fakeContainer struct {
 	name     string
 	upstream string
+	port     int // 0 for a planted container: any port
+	env      map[string]string
 }
 
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
@@ -222,9 +252,11 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		ID:       fmt.Sprintf("ctr-%d", r.started),
 		Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started),
 	}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, port: spec.Port, env: spec.Env}
 	return ctr, nil
 }
+
+func (r *fakeRuntime) ExposedPorts(context.Context, string) ([]int, error) { return r.exposed, nil }
 
 // Remove accepts an ID or a name, as docker rm does.
 func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
@@ -238,10 +270,13 @@ func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	return fmt.Errorf("no such container: %s", idOrName)
 }
 
-func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, error) {
+func (r *fakeRuntime) Upstream(_ context.Context, id string, port int) (string, error) {
 	c, ok := r.containers[id]
 	if !ok {
 		return "", fmt.Errorf("no such container: %s", id)
+	}
+	if c.port != 0 && c.port != port {
+		return "", fmt.Errorf("container %s publishes no %d/tcp", id, port)
 	}
 	return c.upstream, nil
 }
@@ -249,6 +284,12 @@ func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, err
 // Deleting an App is tested at the HTTP seam (internal/httpapi).
 func (*fakeRuntime) RemoveLabelled(context.Context, string, string) error { return nil }
 func (*fakeRuntime) RemoveImages(context.Context, string) error           { return nil }
+
+// Project networks are tested at the HTTP seam too.
+func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) error { return nil }
+func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
+func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
+func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
 
 // run plants a container as an earlier run of the service left it.
 func (r *fakeRuntime) run(id, name, upstream string) {

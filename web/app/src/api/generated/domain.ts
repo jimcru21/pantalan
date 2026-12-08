@@ -8,7 +8,10 @@
  */
 export type BuildType = string;
 export const BuildDockerfile: BuildType = "dockerfile";
-export const BuildNixpacks: BuildType = "nixpacks";
+/**
+ * BuildRailpack builds a repo with no Dockerfile, from its root.
+ */
+export const BuildRailpack: BuildType = "railpack";
 /**
  * Labels Pantalan puts on every app container it starts. AppLabel's value
  * is the app's ID and DeploymentLabel's the deployment's; the Dashboard
@@ -22,16 +25,31 @@ export const AppLabel = "pantalan.app";
  */
 export const DeploymentLabel = "pantalan.deployment";
 /**
+ * ProjectLabel is on each Project's network, its value the Project's
+ * ID; install.sh --purge finds the networks by it.
+ */
+export const ProjectLabel = "pantalan.project";
+/**
  * App is a deployable service: one git repository served on one domain.
  */
 export interface App {
   id: string;
+  project_id: string;
   name: string;
   repo_url: string;
   branch: string;
   build_type: BuildType;
   domain: string;
-  port: number /* int */; // port the app listens on inside its container
+  port: number /* int */; // port the app listens on inside its container; 0 detects it
+  /**
+   * The Dockerfile build's settings, all optional: the Dockerfile's path
+   * ("" is "Dockerfile"), the build context ("" is the Dockerfile's
+   * folder, "." the repo root), both relative to the checkout, and the
+   * stage to build ("" is the last).
+   */
+  dockerfile_path: string;
+  docker_context: string;
+  build_stage: string;
   created_at: string /* RFC 3339 */;
 }
 
@@ -62,8 +80,83 @@ export interface Deployment {
   image: string;
   container_id?: string;
   upstream?: string; // host:port the proxy forwards to
+  port?: number /* int */; // port the container listens on, once known
   status: DeploymentStatus;
   error?: string;
   created_at: string /* RFC 3339 */;
   finished_at?: string /* RFC 3339 */;
+}
+
+//////////
+// source: github.go
+
+/**
+ * GitHubConnection is a private GitHub App on one GitHub account or
+ * organization, through which Pantalan reads that account's repos (ADR
+ * 0005). There is at most one per account. Its private key and webhook
+ * secret never leave the Node: no API answer carries them.
+ */
+export interface GitHubConnection {
+  id: string;
+  account_name: string;
+  account_type: string; // "User" or "Organization", as GitHub says
+  app_id: number /* int64 */;
+  app_url: string; // the App's page on GitHub
+  /**
+   * InstallationID is 0 until the App is installed. InstallationURL is
+   * the installation's settings page, where the Admin picks repos.
+   */
+  installation_id: number /* int64 */;
+  installation_url: string;
+  webhook_url: string; // where GitHub sends the App's pushes
+  created_at: string /* RFC 3339 */;
+}
+/**
+ * GitHubRepository is a repo a GitHub Connection's installation can read.
+ */
+export interface GitHubRepository {
+  full_name: string; // owner/repo
+  url: string; // https://github.com/owner/repo
+  default_branch: string;
+  private: boolean;
+}
+/**
+ * GitHubBranch is a branch of a GitHubRepository.
+ */
+export interface GitHubBranch {
+  name: string;
+}
+/**
+ * GitHubManifest is what GitHub creates a GitHub App from (its manifest
+ * flow): the Dashboard posts it to GitHub as a form field.
+ */
+export interface GitHubManifest {
+  name: string;
+  url: string;
+  hook_attributes: GitHubHook;
+  redirect_url: string; // where GitHub returns once the App exists
+  setup_url: string; // where GitHub returns once it is installed
+  public: boolean;
+  default_permissions: { [key: string]: string};
+  default_events: string[];
+}
+/**
+ * GitHubHook is a manifest's webhook.
+ */
+export interface GitHubHook {
+  url: string;
+  active: boolean;
+}
+
+//////////
+// source: project.go
+
+/**
+ * Project groups Apps that belong together. Its name is unique without
+ * regard to case.
+ */
+export interface Project {
+  id: string;
+  name: string;
+  created_at: string /* RFC 3339 */;
 }

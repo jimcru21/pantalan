@@ -7,45 +7,63 @@ import (
 )
 
 // AppSettings is what an Admin chooses for an App, and the body of
-// PUT /api/v1/apps/{id}. Branch defaults to "main" and BuildType to
+// PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
+// the App. Branch defaults to "main" and BuildType to
 // "dockerfile". Env vars have their own endpoint, and an App's ID and
 // creation time never change.
 type AppSettings struct {
+	ProjectID string           `json:"project_id"`
 	Name      string           `json:"name"`
 	RepoURL   string           `json:"repo_url"`
 	Branch    string           `json:"branch,omitempty"`
 	BuildType domain.BuildType `json:"build_type,omitempty" tstype:"domain.BuildType"`
 	Domain    string           `json:"domain"`
 	Port      int              `json:"port"`
+	// The Dockerfile build's settings; see domain.App.
+	DockerfilePath string `json:"dockerfile_path,omitempty"`
+	DockerContext  string `json:"docker_context,omitempty"`
+	BuildStage     string `json:"build_stage,omitempty"`
 }
 
 // CreateAppRequest is the body of POST /api/v1/apps: the settings, and
 // optionally the App's first env vars.
 type CreateAppRequest struct {
-	Name      string            `json:"name"`
-	RepoURL   string            `json:"repo_url"`
-	Branch    string            `json:"branch,omitempty"`
-	BuildType domain.BuildType  `json:"build_type,omitempty" tstype:"domain.BuildType"`
-	Domain    string            `json:"domain"`
-	Port      int               `json:"port"`
-	Env       map[string]string `json:"env,omitempty"`
+	ProjectID      string            `json:"project_id"`
+	Name           string            `json:"name"`
+	RepoURL        string            `json:"repo_url"`
+	Branch         string            `json:"branch,omitempty"`
+	BuildType      domain.BuildType  `json:"build_type,omitempty" tstype:"domain.BuildType"`
+	Domain         string            `json:"domain"`
+	Port           int               `json:"port"`
+	DockerfilePath string            `json:"dockerfile_path,omitempty"`
+	DockerContext  string            `json:"docker_context,omitempty"`
+	BuildStage     string            `json:"build_stage,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
 }
 
 func (s AppSettings) app() domain.App {
 	return domain.App{
+		ProjectID: s.ProjectID,
 		Name:      s.Name,
 		RepoURL:   s.RepoURL,
 		Branch:    s.Branch,
 		BuildType: s.BuildType,
 		Domain:    s.Domain,
 		Port:      s.Port,
+
+		DockerfilePath: s.DockerfilePath,
+		DockerContext:  s.DockerContext,
+		BuildStage:     s.BuildStage,
 	}
 }
 
 // CreateAppRequest spells the settings out rather than embedding
 // AppSettings, so a decode error names "port", not "AppSettings.port".
 func (c CreateAppRequest) app() domain.App {
-	app := AppSettings{c.Name, c.RepoURL, c.Branch, c.BuildType, c.Domain, c.Port}.app()
+	app := AppSettings{
+		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType,
+		Domain: c.Domain, Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
+	}.app()
 	app.Env = c.Env
 	return app
 }

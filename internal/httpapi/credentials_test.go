@@ -7,12 +7,15 @@ import (
 	"time"
 )
 
-const newApp = `{"name":"web","repo_url":"https://example.test/acme/web.git","domain":"web.example.test","port":8080}`
+// newApp is the body of a POST /api/v1/apps that creates an App.
+func (s *seam) newApp() string {
+	return `{"project_id":"` + s.project() + `","name":"web","repo_url":"https://example.test/acme/web.git","domain":"web.example.test","port":8080}`
+}
 
 func TestTheAPIAcceptsTheAdminToken(t *testing.T) {
 	s := newSeam(t)
 
-	created := s.do(http.MethodPost, "/api/v1/apps", newApp, withToken(adminToken))
+	created := s.do(http.MethodPost, "/api/v1/apps", s.newApp(), withToken(adminToken))
 	if created.status != http.StatusCreated {
 		t.Fatalf("POST /api/v1/apps with the Admin Token = %d %q, want 201", created.status, created.body)
 	}
@@ -26,7 +29,7 @@ func TestTheAPIAcceptsALiveSessionCookie(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()
 
-	created := s.do(http.MethodPost, "/api/v1/apps", newApp, withSession(session))
+	created := s.do(http.MethodPost, "/api/v1/apps", s.newApp(), withSession(session))
 	if created.status != http.StatusCreated {
 		t.Fatalf("POST /api/v1/apps with a live session cookie = %d %q, want 201", created.status, created.body)
 	}
@@ -75,7 +78,7 @@ func TestTheAPIRefusesAMissingOrWrongCredentialWith401(t *testing.T) {
 
 			for _, got := range []response{
 				s.get("/api/v1/apps", creds...),
-				s.do(http.MethodPost, "/api/v1/apps", newApp, creds...),
+				s.do(http.MethodPost, "/api/v1/apps", s.newApp(), creds...),
 			} {
 				if got.status != http.StatusUnauthorized {
 					t.Errorf("/api/v1/apps = %d %q, want 401", got.status, got.body)
@@ -101,7 +104,7 @@ func TestACrossOriginCookieRequestIsRefused(t *testing.T) {
 
 	for name, from := range crossOrigin {
 		t.Run(name, func(t *testing.T) {
-			got := s.do(http.MethodPost, "/api/v1/apps", newApp, withSession(session), from)
+			got := s.do(http.MethodPost, "/api/v1/apps", s.newApp(), withSession(session), from)
 			if got.status != http.StatusForbidden {
 				t.Errorf("cross-origin POST /api/v1/apps with a session cookie = %d %q, want 403", got.status, got.body)
 			}
@@ -116,7 +119,7 @@ func TestACrossOriginTokenRequestSucceeds(t *testing.T) {
 	for name, from := range crossOrigin {
 		t.Run(name, func(t *testing.T) {
 			s := newSeam(t)
-			got := s.do(http.MethodPost, "/api/v1/apps", newApp, withToken(adminToken), from)
+			got := s.do(http.MethodPost, "/api/v1/apps", s.newApp(), withToken(adminToken), from)
 			if got.status != http.StatusCreated {
 				t.Errorf("cross-origin POST /api/v1/apps with the Admin Token = %d %q, want 201", got.status, got.body)
 			}

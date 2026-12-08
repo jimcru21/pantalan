@@ -6,7 +6,7 @@ import { NotFoundPage } from "@/shell/Page";
  */
 export function AppNotFound({ appId }: { appId: string }) {
   return (
-    <NotFoundPage title="App not found" back={{ to: "/apps", label: "Back to Apps" }}>
+    <NotFoundPage title="App not found" back={{ to: "/projects", label: "Back to Projects" }}>
       No App has the ID <code className="font-mono text-code">{appId}</code>. It may have been
       deleted.
     </NotFoundPage>

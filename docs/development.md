@@ -13,10 +13,16 @@ the README has the two-minute version.
   Dashboard SPA in `web/app` and for `make check`. `go build` and `go test`
   don't need it, so Go-only work never waits on Node.
 
-Apps build from the Dockerfile at the root of their repository. Nixpacks
-isn't part of a Node: the installer doesn't install it, so an app with
-`build_type: nixpacks` fails to build with "nixpacks not installed on this
-Node".
+- [Railpack](https://railpack.com), the version `deploy/install.sh` pins
+  (`RAILPACK_VERSION`), and Docker's buildx plugin, only to deploy Apps
+  with the Railpack build type.
+
+Apps build from a Dockerfile, by default the one at the root of their
+repository, or the path, context and stage set on the App; or, for a repo
+with no Dockerfile, with Railpack: `railpack prepare` writes a build plan,
+then `docker buildx build` builds it with the Railpack frontend of the
+same version. A Railpack build sees the App's env vars as build secrets
+(set `RAILPACK_*` ones to steer it); a Dockerfile build sees none.
 
 ## Run locally
 
@@ -26,8 +32,9 @@ Node".
 (amd64 or arm64) ready for both ways of developing below. It installs Go
 (the newest patch release of the version in `go.mod`, checksum-verified,
 in `/usr/local/go`), Docker CE with the buildx and Compose plugins from
-Docker's apt repository, git, make, gcc (for `go test -race`), shellcheck,
-jq and the GitHub CLI. It also adds you to the `docker` group.
+Docker's apt repository, Railpack (the version the installer pins,
+checksum-verified), git, make, gcc (for `go test -race`), shellcheck, jq
+and the GitHub CLI. It also adds you to the `docker` group.
 
 For working on the repo with Claude Code, it also installs, in your home:
 
@@ -272,10 +279,13 @@ use the Admin Token it prints (also in `/data/dev-secrets.env`).
 TOKEN=dev
 API=https://localhost:8443/api/v1
 
+# Create a Project to hold it; the response has its id
+curl -sk $API/projects -H "Authorization: Bearer $TOKEN" -d '{"name":"demo"}'
+
 # Register an app (repo needs a Dockerfile at its root)
 curl -sk $API/apps \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"name":"hello","repo_url":"https://github.com/<you>/<repo>.git","domain":"hello.localhost","port":8080}'
+  -d '{"project_id":"<project-id>","name":"hello","repo_url":"https://github.com/<you>/<repo>.git","domain":"hello.localhost","port":8080}'
 
 # Deploy it (body optional: {"ref":"<branch|tag|sha>"})
 curl -sk -X POST $API/apps/<app-id>/deployments -H "Authorization: Bearer $TOKEN"
@@ -299,6 +309,12 @@ as its secret. GitHub can't verify the self-signed certificate, so untick
 talking to: every payload is still signed with the secret, and Pantalan
 rejects any whose HMAC signature doesn't match. The traffic stays encrypted.
 
+A repo read through a GitHub Connection needs no hook: the Connection's
+GitHub App sends its pushes (marked `X-GitHub-Hook-Installation-Target-Type:
+integration`), signed with the Connection's own webhook secret, and
+Pantalan sets that App's hook to skip SSL verification when connecting.
+Delete any hand-added hook on such a repo, or each push deploys twice.
+
 ## Layout
 
 ```
@@ -314,7 +330,7 @@ internal/dashtls/       Dashboard certificate + HTTPS listener
 internal/dashboard/     serves the embedded SPA: page gate, assets, headers
 internal/store/sqlite/  SQLite repositories + migrations
 internal/source/        git
-internal/build/         dockerfile, nixpacks
+internal/build/         dockerfile and railpack builders
 internal/runtime/docker container lifecycle
 internal/health/        readiness probe
 internal/proxy/         reverse proxy

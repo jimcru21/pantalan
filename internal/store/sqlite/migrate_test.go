@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,5 +157,71 @@ func TestUpToDateDatabaseIsNotSnapshotted(t *testing.T) {
 
 	if got, want := snapshots(t, dir), []string{FileName + ".bak-1"}; !slices.Equal(got, want) {
 		t.Errorf("snapshots = %v, want %v", got, want)
+	}
+}
+
+// releasedMigrations returns the real migrations up to and including
+// version n, as a release that shipped them embedded them.
+func releasedMigrations(t *testing.T, n int) fstest.MapFS {
+	t.Helper()
+	all, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := loadMigrations(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{}
+	for _, step := range steps[:n] {
+		fsys[step.name] = &fstest.MapFile{Data: []byte(step.sql)}
+	}
+	return fsys
+}
+
+func TestUpgradingToProjectsDeletesAppsAndDeploymentsButKeepsTheAdminAndSessions(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(t.Context(), dir, releasedMigrations(t, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO admin (id, username, password_hash, created_at, password_changed_at)
+			VALUES (1, 'alice', 'hash', '2026-01-01T00:00:00.000000000Z', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO sessions (token_hash, created_at, last_seen_at)
+			VALUES ('tok', '2026-01-01T00:00:00.000000000Z', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, name, repo_url, branch, build_type, domain, port, created_at)
+			VALUES ('app1', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 'web.example.test', 8080, '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO deployments (id, app_id, ref, status, created_at)
+			VALUES ('dep1', 'app1', 'main', 'live', '2026-01-01T00:00:00.000000000Z')`,
+	} {
+		if _, err := old.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+
+	if admin, err := s.GetAdmin(t.Context()); err != nil || admin.Username != "alice" {
+		t.Errorf("Admin after the upgrade = %+v, %v; want alice kept", admin, err)
+	}
+	if _, err := s.GetSession(t.Context(), "tok"); err != nil {
+		t.Errorf("session after the upgrade: %v, want it kept", err)
+	}
+	if apps, err := s.ListApps(t.Context()); err != nil || len(apps) != 0 {
+		t.Errorf("Apps after the upgrade = %+v, %v; want none", apps, err)
+	}
+	if deps, err := s.LatestDeployments(t.Context()); err != nil || len(deps) != 0 {
+		t.Errorf("Deployments after the upgrade = %+v, %v; want none", deps, err)
+	}
+	if projects, err := s.ListProjects(t.Context()); err != nil || len(projects) != 0 {
+		t.Errorf("Projects after the upgrade = %+v, %v; want none yet", projects, err)
 	}
 }

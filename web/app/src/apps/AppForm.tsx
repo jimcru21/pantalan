@@ -1,7 +1,10 @@
 import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { App } from "@/api/generated/domain";
+import { BuildDockerfile, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
+import { githubRepoOf, useGitHubConnections } from "@/api/github";
+import { useProjects } from "@/api/projects";
+import { GitHubSource } from "@/apps/GitHubSource";
 import {
   buttonClass,
   errorsFor,
@@ -11,43 +14,65 @@ import {
   inputClass,
   type FieldControl,
 } from "@/components/form";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** The settings the form edits, by their API names. */
-const fields = ["name", "repo_url", "branch", "build_type", "domain", "port"] as const;
+const fields = [
+  "project_id",
+  "name",
+  "repo_url",
+  "branch",
+  "build_type",
+  "domain",
+  "port",
+  "dockerfile_path",
+  "docker_context",
+  "build_stage",
+] as const;
 type Values = Record<(typeof fields)[number], string>;
 
-/** A new App's starting values: branch main, a Dockerfile build. */
+/** A new App's starting values: branch main, a Dockerfile build, no Project yet. */
 export const newApp: Values = {
+  project_id: "",
   name: "",
   repo_url: "",
   branch: "main",
-  build_type: "dockerfile",
+  build_type: BuildDockerfile,
   domain: "",
   port: "",
+  dockerfile_path: "",
+  docker_context: "",
+  build_stage: "",
 };
 
 /** An App's settings as the form's starting values. */
 export function valuesOf(app: App): Values {
   return {
+    project_id: app.project_id,
     name: app.name,
     repo_url: app.repo_url,
     branch: app.branch,
     build_type: app.build_type,
     domain: app.domain,
-    port: String(app.port),
+    port: app.port ? String(app.port) : "",
+    dockerfile_path: app.dockerfile_path,
+    docker_context: app.docker_context,
+    build_stage: app.build_stage,
   };
 }
 
 /**
  * The create and edit form for an App's settings. `onSubmit` sends them;
  * when it fails, `error` is shown beside the field it names (or above the
- * form) and every value typed stays.
+ * form) and every value typed stays. `movable` adds a Project dropdown, to
+ * move the App; otherwise the page's Project is the App's.
  */
 export function AppForm({
   initial,
   submitLabel,
   cancelTo,
   note,
+  movable = false,
   onSubmit,
   error,
   pending,
@@ -56,13 +81,28 @@ export function AppForm({
   submitLabel: string;
   cancelTo: string;
   note?: ReactNode;
+  movable?: boolean;
   onSubmit: (settings: AppSettings) => Promise<unknown>;
   error: Error | null;
   pending: boolean;
 }) {
   const [values, setValues] = useState(initial);
   const form = useRef<HTMLFormElement>(null);
-  const { byField, other } = errorsFor(error, fields);
+  // Without the dropdown, an error about project_id shows above the form.
+  const { byField, other } = errorsFor(error, movable ? fields : fields.slice(1));
+  const projects = useProjects({ enabled: movable });
+  const connections = useGitHubConnections();
+  const [tab, setTab] = useState<string>();
+  const [connection, setConnection] = useState<string>();
+  // A new App starts on GitHub when there is a Connection; a saved one,
+  // when a Connection covers its repo's owner. Until the Connections
+  // load, neither tab is open.
+  const owner = githubRepoOf(initial.repo_url)?.split("/")[0]?.toLowerCase();
+  const covering = connections.data?.find((c) =>
+    initial.repo_url ? c.account_name.toLowerCase() === owner : true,
+  );
+  const source = tab ?? (connections.isPending ? "" : covering ? "github" : "url");
+  const connectionId = connection ?? covering?.id ?? connections.data?.[0]?.id ?? "";
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -93,21 +133,90 @@ export function AppForm({
       className="grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
     >
       {other && <FormAlert>{other}</FormAlert>}
+      {movable && (
+        <Field
+          label="Project"
+          error={byField.project_id}
+          hint="Moving the App, or renaming it, moves its live container to the new network or name at once."
+        >
+          {(c) => (
+            <select
+              {...c}
+              name="project_id"
+              className={`${inputClass} h-10`}
+              value={values.project_id}
+              onChange={(e) => setValues((v) => ({ ...v, project_id: e.target.value }))}
+            >
+              {(
+                projects.data ?? [
+                  {
+                    id: values.project_id,
+                    name: projects.error ? "The Projects didn't load" : "Loading…",
+                  },
+                ]
+              ).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
       <Field label="Name" error={byField.name}>
         {text("name", { autoComplete: "off" })}
       </Field>
-      <Field
-        label="Repository"
-        error={byField.repo_url}
-        hint="The git URL to clone, e.g. https://github.com/you/app.git."
-      >
-        {text("repo_url", { inputMode: "url", autoComplete: "off" })}
-      </Field>
+      <Tabs value={source} onValueChange={setTab} className="gap-3">
+        <TabsList aria-label="Source">
+          <TabsTrigger value="github">GitHub</TabsTrigger>
+          <TabsTrigger value="url">Git URL</TabsTrigger>
+        </TabsList>
+        <TabsContent value="github" className="grid gap-4.5">
+          <GitHubSource
+            connections={connections.data ?? []}
+            connectionId={connectionId}
+            onConnection={setConnection}
+            repoURL={values.repo_url}
+            branch={values.branch}
+            errors={byField}
+            onChange={(picked) => setValues((v) => ({ ...v, ...picked }))}
+            onPasteURL={() => setTab("url")}
+          />
+        </TabsContent>
+        <TabsContent value="url" className="grid gap-4.5">
+          <Field
+            label="Repository"
+            error={byField.repo_url}
+            hint={
+              <>
+                The git URL to clone, e.g. https://github.com/you/app.git. Private GitHub repos need
+                a{" "}
+                <Link to="/github-connections" className="font-medium text-primary hover:underline">
+                  GitHub Connection
+                </Link>
+                .
+              </>
+            }
+          >
+            {text("repo_url", { inputMode: "url", autoComplete: "off" })}
+          </Field>
+          <div className="grid gap-4.5 sm:grid-cols-2">
+            <Field label="Branch" error={byField.branch} hint="Pushes to it deploy the App.">
+              {text("branch")}
+            </Field>
+          </div>
+        </TabsContent>
+      </Tabs>
       <div className="grid gap-4.5 sm:grid-cols-2">
-        <Field label="Branch" error={byField.branch} hint="Pushes to it deploy the App.">
-          {text("branch")}
-        </Field>
-        <Field label="Build type" error={byField.build_type}>
+        <Field
+          label="Build type"
+          error={byField.build_type}
+          hint={
+            values.build_type === BuildRailpack
+              ? "Builds from the repository root. The build sees the App's env vars, as build secrets."
+              : undefined
+          }
+        >
           {(c) => (
             <select
               {...c}
@@ -117,8 +226,8 @@ export function AppForm({
               value={values.build_type}
               onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
             >
-              <option value="dockerfile">Dockerfile</option>
-              <option value="nixpacks">Nixpacks</option>
+              <option value={BuildDockerfile}>Dockerfile</option>
+              <option value={BuildRailpack}>Railpack</option>
             </select>
           )}
         </Field>
@@ -134,11 +243,32 @@ export function AppForm({
         <Field
           label="Port"
           error={byField.port}
-          hint="The port the App listens on in its container."
+          hint="Leave empty to detect it: the PORT env var, else the image's one exposed port, else 3000."
         >
-          {text("port", { inputMode: "numeric" })}
+          {text("port", { inputMode: "numeric", placeholder: "Detect automatically" })}
         </Field>
       </div>
+      {values.build_type === BuildDockerfile && (
+        <div className="grid gap-4.5 sm:grid-cols-3">
+          <Field
+            label="Dockerfile path"
+            error={byField.dockerfile_path}
+            hint="In the repository. Empty: Dockerfile."
+          >
+            {text("dockerfile_path", { placeholder: "Dockerfile" })}
+          </Field>
+          <Field
+            label="Docker context"
+            error={byField.docker_context}
+            hint="Empty: the Dockerfile's folder. . is the repository root."
+          >
+            {text("docker_context")}
+          </Field>
+          <Field label="Build stage" error={byField.build_stage} hint="Empty: the last stage.">
+            {text("build_stage")}
+          </Field>
+        </div>
+      )}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">
         <button type="submit" disabled={pending} className={buttonClass.primary}>
@@ -152,16 +282,20 @@ export function AppForm({
   );
 }
 
-// The values as the API's settings. A port that isn't a number is sent as
-// 0, which the API refuses with a message beside the field.
+// The values as the API's settings. An empty port, or one that isn't a
+// number, is sent as 0: detect it.
 function settingsOf(values: Values): AppSettings {
   const port = Number(values.port.trim());
   return {
+    project_id: values.project_id,
     name: values.name,
     repo_url: values.repo_url,
     branch: values.branch,
     build_type: values.build_type,
     domain: values.domain,
     port: values.port.trim() !== "" && Number.isFinite(port) ? port : 0,
+    dockerfile_path: values.dockerfile_path,
+    docker_context: values.docker_context,
+    build_stage: values.build_stage,
   };
 }

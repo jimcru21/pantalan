@@ -42,7 +42,7 @@ export function DeploymentPage() {
         title="Deployment not found"
         back={
           isNotFound(app.error)
-            ? { to: "/apps", label: "Back to Apps" }
+            ? { to: "/projects", label: "Back to Projects" }
             : { ...up, label: "Back to the App" }
         }
       >

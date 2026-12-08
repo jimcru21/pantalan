@@ -51,8 +51,29 @@ moves into `service` behind a port.
 `service.Deployer` runs a zero-downtime (blue-green) swap:
 
 1. **queued**: `Start` records the deployment and enqueues it.
-2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an image.
-3. **starting**: run the new container next to the old one.
+2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an
+   image with the App's build type: `dockerfile` runs `docker build`;
+   `railpack` runs `railpack prepare`, which writes a build plan outside
+   the checkout, then `docker buildx build` with the plan and the Railpack
+   frontend (`BUILDKIT_SYNTAX`). Only a Railpack build sees the App's env
+   vars, all of them, as build secrets: their names on the command lines
+   (`--env NAME`; `--secret id=NAME,env=PANTALAN_BUILD_SECRET_<i>`, so
+   the App's value wins even for a name Pantalan's own environment has),
+   their values in the two processes' environment, and a sha256 of the values as the `secrets-hash`
+   build argument, so a changed value rebuilds the layers that use it.
+   A `https://github.com/owner/repo` whose owner has an installed GitHub
+   Connection is fetched with a fresh installation token, which reaches
+   git only through its environment (`GIT_CONFIG_*`, as an
+   `http.https://github.com/.extraHeader`), never its command line or
+   `.git/config`.
+3. **starting**: pick the port (the App's, else its `PORT` env var, else
+   the image's single exposed port, else 3000; several exposed ports fail
+   the deployment), record it on the deployment, create the Project's
+   network `pantalan-<project id>` (label `pantalan.project`) if it is
+   missing, and run the new container next to the old one, on that network
+   under the App's Internal name, with `PORT` set unless the App's env vars
+   set it. Startup recovery looks the container up on the recorded port.
+   Deleting the Project removes the network.
 4. Health-check the new container. On failure, remove it. The old one keeps serving.
 5. **live**: route the App's domain, as it is now, to the new container,
    remove every route to the previous one, then mark the previous
@@ -137,7 +158,7 @@ shadcn/ui components style it, and Recharts draws the sparklines.
     including its own "not found".
   - `index.html`, every `/api/` response and the redirects are `no-store`.
 - **Headers.** Every Dashboard response carries
-  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com` (connecting GitHub posts a GitHub App's manifest to github.com),
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. So
   `index.html` has no inline script or style, there is no eval, and nothing
   may inject a `<style>` element, which rules out CSS-in-JS and shadcn/ui's
@@ -160,7 +181,7 @@ Auth surfaces on the one listener:
 | Dashboard pages | `/login`: not needed; any other page: a live session, or a 303 to `/login?next=…` | no: a request with an `Authorization` header gets 401 | `/assets/…` needs nothing |
 | `GET /api/v1/login-info`, `POST /api/v1/sessions`, `GET` and `DELETE /api/v1/sessions/current` | not needed (`GET …/sessions/current` checks it) | not needed | the sign-in contract; `POST` and `DELETE` are behind `http.CrossOriginProtection` whatever credential comes with them |
 | the rest of `/api/v1/…` | yes, behind `http.CrossOriginProtection` (a cross-origin unsafe request gets 403) | yes, from any origin | an `Authorization` header is judged alone, whatever cookie comes with it; no credential, a wrong token or an ended session gets 401 |
-| `/webhooks/github` | no | no | HMAC signature |
+| `/webhooks/github` | no | no | HMAC signature: a GitHub App's delivery with its Connection's webhook secret (no Connection: 401), any other with `PANTALAN_WEBHOOK_SECRET` (empty: 401) |
 | `/healthz` | no | no | none needed |
 
 - The sign-in screen talks to `internal/httpapi/sessions.go`, and every
@@ -387,6 +408,13 @@ password, which is printed after the log is closed.
 and `PANTALAN_INSTALL_NO_MAIN` (test-only) makes sourcing the script define
 its functions and run nothing.
 
+The installer also installs `railpack` into `/usr/local/bin`: the version
+pinned in `RAILPACK_VERSION`, downloaded with the release and checked
+against its pinned per-architecture checksum before anything changes.
+Railpack builds go through Docker's buildx plugin, so a reused Docker
+without it stops the install ("Docker's buildx plugin is missing"); a
+Docker the installer sets up has it.
+
 `--uninstall` and `--purge` take a separate, shorter path through `main`
 (`remove_pantalan`): `--uninstall` removes only what an install puts back
 (unit, binary), so a reinstall finds the kept database and Admin and asks
@@ -439,7 +467,8 @@ uploads and publishes last.
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | App and deployment repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
-| `internal/build` | Dockerfile builder; the Nixpacks builder fails with "nixpacks not installed on this Node" unless a hand-built setup has nixpacks on the PATH |
+| `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port) |
@@ -495,6 +524,15 @@ uploads and publishes last.
   `pantalan.db.bak-<version>` first (the two newest copies are kept), and a
   database newer than the binary is refused. Tests use the same store on a
   temp directory; there is no in-memory store.
+
+- **The Railpack frontend is pinned through the railpack binary.**
+  Railpack recommends building a plan with the frontend of the version
+  that wrote it, and each release publishes
+  `ghcr.io/railwayapp/railpack-frontend:v<version>`. The Railpack builder
+  reads the version from `railpack prepare`'s info file and uses that
+  tag, so the installer's `RAILPACK_VERSION` pins both, and a bump is one
+  place (plus the dev setup, which a test keeps in step). A development
+  build of railpack (version `dev`) gets the untagged, latest frontend.
 
 ## Known simplifications
 

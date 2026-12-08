@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { App, Deployment } from "../src/api/generated/domain";
+import type { App, Deployment, Project } from "../src/api/generated/domain";
 import { expect, test } from "./fixtures";
 
 const run = promisify(execFile);
@@ -83,8 +83,13 @@ test.describe("the Deployment Log", () => {
 
   test("streams to done as a Deployment goes live", async ({ page, admin, api }) => {
     test.setTimeout(180_000); // a first build may pull busybox
+    const project = await api.post("/api/v1/projects", {
+      data: { name: `smoke-${randomBytes(4).toString("hex")}` },
+    });
+    expect(project.status(), await project.text()).toBe(201);
     const created = await api.post("/api/v1/apps", {
       data: {
+        project_id: ((await project.json()) as Project).id,
         name: "smoke",
         repo_url: repo,
         branch: "main",

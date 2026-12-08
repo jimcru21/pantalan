@@ -51,13 +51,29 @@ func stopServe(t *testing.T, s *running) {
 
 // A repo path that doesn't exist makes the deployment fail at checkout
 // without touching the network or Docker.
-const appJSON = `{"name":"web","repo_url":"/nonexistent/web.git","domain":"web.example.test","port":8080,"env":{"GREETING":"hi"}}`
+func appJSON(projectID string) string {
+	return `{"project_id":"` + projectID + `","name":"web","repo_url":"/nonexistent/web.git","domain":"web.example.test","port":8080,"env":{"GREETING":"hi"}}`
+}
+
+// createProject creates a Project through /api/v1 and returns its ID.
+func createProject(t *testing.T, s *running, name string) string {
+	t.Helper()
+	code, got := apiCall(t, s, http.MethodPost, "/api/v1/projects", fmt.Sprintf(`{"name":%q}`, name))
+	if code != http.StatusCreated {
+		t.Fatalf("create project = %d %s", code, got)
+	}
+	var p struct{ ID string }
+	if err := json.Unmarshal(got, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p.ID
+}
 
 func TestAppsAndDeploymentsSurviveARestart(t *testing.T) {
 	env := serveEnv(t)
 
 	first := startServe(t, env)
-	code, body := apiCall(t, first, http.MethodPost, "/api/v1/apps", appJSON)
+	code, body := apiCall(t, first, http.MethodPost, "/api/v1/apps", appJSON(createProject(t, first, "shop")))
 	if code != http.StatusCreated {
 		t.Fatalf("create app = %d %s", code, body)
 	}
@@ -118,7 +134,7 @@ func TestAppsAndDeploymentsSurviveARestart(t *testing.T) {
 func TestStartupRecoversDeploymentsBeforeTheCertificateAndSessionPruning(t *testing.T) {
 	env := serveEnv(t)
 	first := startServe(t, env)
-	code, body := apiCall(t, first, http.MethodPost, "/api/v1/apps", appJSON)
+	code, body := apiCall(t, first, http.MethodPost, "/api/v1/apps", appJSON(createProject(t, first, "shop")))
 	if code != http.StatusCreated {
 		t.Fatalf("create app = %d %s", code, body)
 	}
@@ -155,12 +171,13 @@ func TestStartupRecoversDeploymentsBeforeTheCertificateAndSessionPruning(t *test
 
 func TestDomainsThatDifferOnlyInCaseConflict(t *testing.T) {
 	s := startServe(t, serveEnv(t))
-	if code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps", appJSON); code != http.StatusCreated {
+	project := createProject(t, s, "shop")
+	if code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps", appJSON(project)); code != http.StatusCreated {
 		t.Fatalf("create first app = %d %s", code, body)
 	}
 
 	code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps",
-		`{"name":"shouty","repo_url":"/nonexistent/shouty.git","domain":"WEB.Example.TEST","port":8080}`)
+		`{"project_id":"`+project+`","name":"shouty","repo_url":"/nonexistent/shouty.git","domain":"WEB.Example.TEST","port":8080}`)
 
 	if code != http.StatusConflict {
 		t.Errorf("create app on WEB.Example.TEST = %d %s, want 409", code, body)
