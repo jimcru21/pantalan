@@ -26,10 +26,11 @@ containers on a server you own. One Go binary, one install command.
 *Pantalan* is Filipino for **pier**: the place where boats come in and get
 unloaded. Your git repos are the boats.
 
-You give Pantalan a git repository with a `Dockerfile`. It clones it, builds
-an image, starts the container, checks that it's healthy, and routes your
-domain to it. Push a new commit and it does it all again, **without
-downtime**: the old version keeps serving until the new one is ready.
+You give Pantalan a git repository, with a `Dockerfile` or without. It
+clones it, builds an image, starts the container, checks that it's
+healthy, and routes your domain to it. Push a new commit and it does it
+all again, **without downtime**: the old version keeps serving until the
+new one is ready.
 
 It's in the same family as [Coolify](https://coolify.io),
 [Dokploy](https://dokploy.com) and Tugport, but deliberately small: one
@@ -38,7 +39,7 @@ run.
 
 ## ✨ Features
 
-- 🚀 **Deploy from git.** Any public repo, or a private GitHub repo through a GitHub Connection, with a `Dockerfile` at its root.
+- 🚀 **Deploy from git.** Any public repo, or a private GitHub repo through a GitHub Connection, built from its `Dockerfile` (at any path) or, with none, by Railpack.
 - 🔁 **Zero-downtime deploys.** Blue-green swap: the new container must pass
   a health check before it gets traffic.
 - 🪝 **Push to deploy.** A GitHub webhook redeploys every app tracking the
@@ -125,7 +126,8 @@ the Node overview, showing your server's health.
 
 Apps are created through the API for now. You'll need:
 
-- a **git repo** with a `Dockerfile` at its root,
+- a **git repo**, with a `Dockerfile` (at any path in it) or one Railpack
+  can build without,
 - optionally the **port** your app listens on inside its container (left
   out, it is detected; every container gets it as `PORT`),
 - a **domain** whose DNS `A` record points at your server.
