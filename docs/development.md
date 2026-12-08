@@ -13,8 +13,16 @@ the README has the two-minute version.
   Dashboard SPA in `web/app` and for `make check`. `go build` and `go test`
   don't need it, so Go-only work never waits on Node.
 
-Apps build from a Dockerfile: by default the one at the root of their
-repository, or the path, context and stage set on the App.
+- [Railpack](https://railpack.com), the version `deploy/install.sh` pins
+  (`RAILPACK_VERSION`), and Docker's buildx plugin, only to deploy Apps
+  with the Railpack build type.
+
+Apps build from a Dockerfile, by default the one at the root of their
+repository, or the path, context and stage set on the App; or, for a repo
+with no Dockerfile, with Railpack: `railpack prepare` writes a build plan,
+then `docker buildx build` builds it with the Railpack frontend of the
+same version. A Railpack build sees the App's env vars as build secrets
+(set `RAILPACK_*` ones to steer it); a Dockerfile build sees none.
 
 ## Run locally
 
@@ -24,8 +32,9 @@ repository, or the path, context and stage set on the App.
 (amd64 or arm64) ready for both ways of developing below. It installs Go
 (the newest patch release of the version in `go.mod`, checksum-verified,
 in `/usr/local/go`), Docker CE with the buildx and Compose plugins from
-Docker's apt repository, git, make, gcc (for `go test -race`), shellcheck,
-jq and the GitHub CLI. It also adds you to the `docker` group.
+Docker's apt repository, Railpack (the version the installer pins,
+checksum-verified), git, make, gcc (for `go test -race`), shellcheck, jq
+and the GitHub CLI. It also adds you to the `docker` group.
 
 For working on the repo with Claude Code, it also installs, in your home:
 
@@ -315,7 +324,7 @@ internal/dashtls/       Dashboard certificate + HTTPS listener
 internal/dashboard/     serves the embedded SPA: page gate, assets, headers
 internal/store/sqlite/  SQLite repositories + migrations
 internal/source/        git
-internal/build/         dockerfile
+internal/build/         dockerfile and railpack builders
 internal/runtime/docker container lifecycle
 internal/health/        readiness probe
 internal/proxy/         reverse proxy

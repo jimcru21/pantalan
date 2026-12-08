@@ -51,7 +51,15 @@ moves into `service` behind a port.
 `service.Deployer` runs a zero-downtime (blue-green) swap:
 
 1. **queued**: `Start` records the deployment and enqueues it.
-2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an image.
+2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an
+   image with the App's build type: `dockerfile` runs `docker build`;
+   `railpack` runs `railpack prepare`, which writes a build plan outside
+   the checkout, then `docker buildx build` with the plan and the Railpack
+   frontend (`BUILDKIT_SYNTAX`). Only a Railpack build sees the App's env
+   vars, all of them, as build secrets: their names on the command lines
+   (`--env NAME`, `--secret id=NAME,env=NAME`), their values in the two
+   processes' environment, and a sha256 of the values as the `secrets-hash`
+   build argument, so a changed value rebuilds the layers that use it.
 3. **starting**: pick the port (the App's, else its `PORT` env var, else
    the image's single exposed port, else 3000; several exposed ports fail
    the deployment), record it on the deployment, create the Project's
@@ -394,6 +402,13 @@ password, which is printed after the log is closed.
 and `PANTALAN_INSTALL_NO_MAIN` (test-only) makes sourcing the script define
 its functions and run nothing.
 
+The installer also installs `railpack` into `/usr/local/bin`: the version
+pinned in `RAILPACK_VERSION`, downloaded with the release and checked
+against its pinned per-architecture checksum before anything changes.
+Railpack builds go through Docker's buildx plugin, so a reused Docker
+without it stops the install ("Docker's buildx plugin is missing"); a
+Docker the installer sets up has it.
+
 `--uninstall` and `--purge` take a separate, shorter path through `main`
 (`remove_pantalan`): `--uninstall` removes only what an install puts back
 (unit, binary), so a reinstall finds the kept database and Admin and asks
@@ -447,7 +462,7 @@ uploads and publishes last.
 | `internal/store/sqlite` | App and deployment repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
-| `internal/build` | Dockerfile builder: `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it) |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port) |
@@ -503,6 +518,15 @@ uploads and publishes last.
   `pantalan.db.bak-<version>` first (the two newest copies are kept), and a
   database newer than the binary is refused. Tests use the same store on a
   temp directory; there is no in-memory store.
+
+- **The Railpack frontend is pinned through the railpack binary.**
+  Railpack recommends building a plan with the frontend of the version
+  that wrote it, and each release publishes
+  `ghcr.io/railwayapp/railpack-frontend:v<version>`. The Railpack builder
+  reads the version from `railpack prepare`'s info file and uses that
+  tag, so the installer's `RAILPACK_VERSION` pins both, and a bump is one
+  place (plus the dev setup, which a test keeps in step). A development
+  build of railpack (version `dev`) gets the untagged, latest frontend.
 
 ## Known simplifications
 
