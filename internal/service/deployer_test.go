@@ -200,7 +200,7 @@ func (h *harness) get(t *testing.T, id string) domain.Deployment {
 
 type fakeSource struct{}
 
-func (fakeSource) Fetch(_ context.Context, _, ref, _ string) (string, error) {
+func (fakeSource) Fetch(_ context.Context, _, ref, _, _ string) (string, error) {
 	return "commit-of-" + ref, nil
 }
 

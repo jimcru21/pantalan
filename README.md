@@ -38,7 +38,7 @@ run.
 
 ## ✨ Features
 
-- 🚀 **Deploy from git.** Any public repo with a `Dockerfile` at its root.
+- 🚀 **Deploy from git.** Any public repo, or a private GitHub repo through a GitHub Connection, with a `Dockerfile` at its root.
 - 🔁 **Zero-downtime deploys.** Blue-green swap: the new container must pass
   a health check before it gets traffic.
 - 🪝 **Push to deploy.** A GitHub webhook redeploys every app tracking the

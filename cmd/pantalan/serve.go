@@ -73,10 +73,13 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	router := proxy.New(log)
 	jobs := queue.New(100)
 	runtime := docker.New()
+	githubAPI := github.New()
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
 		Source:      source.Git{},
+		Connections: store,
+		GitHub:      githubAPI,
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
 		},
@@ -167,7 +170,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		AppLogs:  service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
 		GitHub: service.NewGitHubService(service.GitHubDeps{
 			Connections: store,
-			GitHub:      github.New(),
+			GitHub:      githubAPI,
 			Hostname:    hostname,
 			Now:         world.now,
 		}),

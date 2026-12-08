@@ -73,6 +73,21 @@ func (c *Client) FindInstallation(ctx context.Context, appID int64, privateKey s
 	return service.GitHubInstallation{ID: out[0].ID, URL: out[0].HTMLURL}, nil
 }
 
+func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error) {
+	jwt, err := c.appJWT(appID, privateKey)
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
+	if err := c.call(ctx, http.MethodPost, path, "Bearer "+jwt, &out); err != nil {
+		return "", err
+	}
+	return out.Token, nil
+}
+
 // call sends method path with auth as its Authorization (none when
 // empty) and decodes the JSON answer into out. Its errors wrap
 // service.ErrGitHub and say only the method, path, status and GitHub's

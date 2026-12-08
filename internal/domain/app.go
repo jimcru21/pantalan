@@ -4,6 +4,7 @@ package domain
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -65,6 +66,8 @@ func (a App) Validate() error {
 		return InvalidField("name", fmt.Sprintf("name is too long: its Internal name %s has more than 63 characters", InternalName(a.Name)))
 	case a.RepoURL == "" || strings.HasPrefix(a.RepoURL, "-"):
 		return InvalidField("repo_url", "repo_url must be a git URL")
+	case sshGitHub(a.RepoURL) != "":
+		return InvalidField("repo_url", fmt.Sprintf("Pantalan reads GitHub repos over https: use %s", sshGitHub(a.RepoURL)))
 	case a.Branch == "" || strings.HasPrefix(a.Branch, "-"):
 		return InvalidField("branch", "branch is invalid")
 	case a.Domain == "" || strings.ContainsAny(a.Domain, "/: "):
@@ -102,6 +105,33 @@ func InternalName(name string) string {
 		}
 	}
 	return strings.TrimSuffix(b.String(), "-")
+}
+
+// GitHubRepo returns the owner and name of a repo at
+// https://github.com/owner/repo (".git" optional), and false for any
+// other URL.
+func GitHubRepo(repoURL string) (owner, repo string, ok bool) {
+	u, err := url.Parse(repoURL)
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") || u.User != nil || u.RawQuery != "" {
+		return "", "", false
+	}
+	owner, repo, _ = strings.Cut(strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git"), "/")
+	if owner == "" || repo == "" || strings.Contains(repo, "/") {
+		return "", "", false
+	}
+	return owner, repo, true
+}
+
+// sshGitHub is the https form of an SSH address of a GitHub repo
+// (git@github.com:owner/repo or ssh://git@github.com/owner/repo), and ""
+// for any other URL.
+func sshGitHub(repoURL string) string {
+	for _, prefix := range []string{"git@github.com:", "ssh://git@github.com/"} {
+		if len(repoURL) > len(prefix) && strings.EqualFold(repoURL[:len(prefix)], prefix) {
+			return "https://github.com/" + strings.TrimSuffix(strings.Trim(repoURL[len(prefix):], "/"), ".git")
+		}
+	}
+	return ""
 }
 
 // SameRepo reports whether two git URLs name the same repository, ignoring

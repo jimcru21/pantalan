@@ -51,7 +51,7 @@ moves into `service` behind a port.
 `service.Deployer` runs a zero-downtime (blue-green) swap:
 
 1. **queued**: `Start` records the deployment and enqueues it.
-2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an image.
+2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an image. A `https://github.com/owner/repo` whose owner has an installed GitHub Connection is fetched with a fresh installation token, which reaches git only through its environment (`GIT_CONFIG_*`, as an `http.https://github.com/.extraHeader`), never its command line or `.git/config`.
 3. **starting**: pick the port (the App's, else its `PORT` env var, else
    the image's single exposed port, else 3000; several exposed ports fail
    the deployment), record it on the deployment, create the Project's

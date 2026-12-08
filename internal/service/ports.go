@@ -59,9 +59,11 @@ type DeploymentRepository interface {
 	LiveDeployment(ctx context.Context, appID string) (domain.Deployment, error)
 }
 
-// SourceFetcher checks out ref of a repository into dir and returns the commit.
+// SourceFetcher checks out ref of a repository into dir and returns the
+// commit. A non-empty token is a GitHub installation token to read a
+// github.com repository with.
 type SourceFetcher interface {
-	Fetch(ctx context.Context, repoURL, ref, dir string) (commit string, err error)
+	Fetch(ctx context.Context, repoURL, ref, dir, token string) (commit string, err error)
 }
 
 // BuildRequest is one build of the checkout in Dir into Image. The
@@ -236,6 +238,9 @@ type GitHub interface {
 	// private App installs only on its own account, so there is at most
 	// one. It returns domain.ErrNotFound when there is none.
 	FindInstallation(ctx context.Context, appID int64, privateKey string) (GitHubInstallation, error)
+	// InstallationToken mints, as the App, a new one-hour token that reads
+	// what installation installationID may read.
+	InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error)
 }
 
 // GitHubConnections stores the GitHub Connections.

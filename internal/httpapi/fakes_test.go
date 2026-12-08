@@ -162,11 +162,35 @@ func (t *fakeTimer) expire() {
 const unfetchableRef = "no-such-ref"
 
 // fakeSource "checks out" any ref as the commit "commit-of-<ref>", and a
-// commit ("commit-of-...") as itself.
-type fakeSource struct{}
+// commit ("commit-of-...") as itself. A private repo needs a token.
+type fakeSource struct {
+	mu       sync.Mutex
+	privates map[string]bool // repo URLs, lowercase, without ".git"
+	token    string          // the last fetch's
+}
 
-func (fakeSource) Fetch(_ context.Context, _, ref, _ string) (string, error) {
+func newFakeSource() *fakeSource { return &fakeSource{privates: map[string]bool{}} }
+
+// private makes repoURL readable only with a token.
+func (f *fakeSource) private(repoURL string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.privates[repoURL] = true
+}
+
+func (f *fakeSource) lastToken() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.token
+}
+
+func (f *fakeSource) Fetch(_ context.Context, repoURL, ref, _, token string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.token = token
 	switch {
+	case f.privates[strings.TrimSuffix(strings.ToLower(repoURL), ".git")] && token == "":
+		return "", errors.New("could not read Username for 'https://github.com': terminal prompts disabled")
 	case ref == unfetchableRef:
 		return "", errors.New("couldn't find remote ref " + ref)
 	case strings.HasPrefix(ref, "commit-of-"):
@@ -566,6 +590,7 @@ type fakeGitHub struct {
 	codes         map[string]service.GitHubApp
 	installations map[int64]service.GitHubInstallation
 	failure       string // non-empty: every call fails with it
+	tokens        int    // minted so far
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -608,6 +633,20 @@ func (g *fakeGitHub) ConvertManifest(_ context.Context, code string) (service.Gi
 	}
 	delete(g.codes, code)
 	return app, nil
+}
+
+// InstallationToken mints "installation-<ID>-<n>", a new one each call.
+func (g *fakeGitHub) InstallationToken(_ context.Context, appID int64, privateKey string, installationID int64) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return "", fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	if inst, ok := g.installations[appID]; !ok || inst.ID != installationID || !strings.Contains(privateKey, "PRIVATE KEY") {
+		return "", fmt.Errorf("%w: POST /app/installations/%d/access_tokens: 404 Not Found", service.ErrGitHub, installationID)
+	}
+	g.tokens++
+	return fmt.Sprintf("installation-%d-%d", installationID, g.tokens), nil
 }
 
 func (g *fakeGitHub) FindInstallation(_ context.Context, appID int64, privateKey string) (service.GitHubInstallation, error) {

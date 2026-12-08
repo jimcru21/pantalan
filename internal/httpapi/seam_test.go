@@ -48,6 +48,7 @@ type seam struct {
 	docker    *fakeDocker
 	events    *fakeEvents
 	github    *fakeGitHub
+	source    *fakeSource
 	stopping  chan struct{} // close it to shut the service down
 	dataDir   string        // the Deployer's: Deployment Logs and build checkouts
 	// store is the services' own, for a scene no service can set up in
@@ -113,6 +114,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		host:      &fakeHost{},
 		events:    &fakeEvents{},
 		github:    newFakeGitHub(),
+		source:    newFakeSource(),
 		stopping:  make(chan struct{}),
 		store:     store,
 	}
@@ -127,7 +129,9 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
-		Source:      fakeSource{},
+		Source:      s.source,
+		Connections: store,
+		GitHub:      s.github,
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder},
 		Runtime:     s.runtime,
 		Health:      fakeHealth{},

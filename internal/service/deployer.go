@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,10 @@ type DeployerDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Source      SourceFetcher
+	// Connections and GitHub mint the token a github.com repo is fetched
+	// with, when a GitHub Connection covers its owner.
+	Connections GitHubConnections
+	GitHub      GitHub
 	Builders    map[domain.BuildType]Builder
 	Runtime     Runtime
 	Health      HealthChecker
@@ -129,7 +134,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return err
 	}
 	fmt.Fprintf(logs, "==> fetching %s at %s\n", app.RepoURL, dep.Ref)
-	commit, err := d.deps.Source.Fetch(ctx, app.RepoURL, dep.Ref, dir)
+	commit, err := d.fetch(ctx, app.RepoURL, dep.Ref, dir)
 	if err != nil {
 		return fmt.Errorf("fetch source: %w", err)
 	}
@@ -193,6 +198,39 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		d.retire(ctx, previous)
 	}
 	return nil
+}
+
+// fetch checks out ref of repoURL into dir. A GitHub repo whose owner
+// has an installed GitHub Connection is read with a fresh token; any
+// other repo, as anyone may.
+func (d *Deployer) fetch(ctx context.Context, repoURL, ref, dir string) (string, error) {
+	owner, repo, ok := domain.GitHubRepo(repoURL)
+	if !ok {
+		return d.deps.Source.Fetch(ctx, repoURL, ref, dir, "")
+	}
+	token, err := d.githubToken(ctx, owner)
+	if err == nil {
+		var commit string
+		if commit, err = d.deps.Source.Fetch(ctx, repoURL, ref, dir, token); err == nil {
+			return commit, nil
+		}
+	}
+	return "", fmt.Errorf("no GitHub Connection can read %s/%s: %w", owner, repo, err)
+}
+
+// githubToken is a new token of the installed GitHub Connection of owner,
+// or "" when there is none.
+func (d *Deployer) githubToken(ctx context.Context, owner string) (string, error) {
+	conns, err := d.deps.Connections.ListGitHubConnections(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range conns {
+		if strings.EqualFold(c.AccountName, owner) && c.InstallationID != 0 {
+			return d.deps.GitHub.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
+		}
+	}
+	return "", nil
 }
 
 // defaultPort is the port an App listens on when nothing says otherwise.

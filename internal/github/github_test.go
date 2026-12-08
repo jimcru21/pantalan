@@ -102,6 +102,31 @@ func TestAGitHubErrorSaysOnlyTheMethodPathStatusAndMessage(t *testing.T) {
 	}
 }
 
+func TestInstallationTokenIsMintedAsTheAppForTheInstallation(t *testing.T) {
+	key, keyPEM := newKey(t)
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/app/installations/7/access_tokens" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := checkJWT(&key.PublicKey, r.Header.Get("Authorization"), "42", 1_800_000_000); err != nil {
+			http.Error(w, `{"message":"`+err.Error()+`"}`, http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"token":"ghs_abc","expires_at":"2027-01-15T09:00:00Z"}`))
+	})
+
+	token, err := c.InstallationToken(t.Context(), 42, keyPEM, 7)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "ghs_abc" {
+		t.Errorf("token = %q, want ghs_abc", token)
+	}
+}
+
 func newKey(t *testing.T) (*rsa.PrivateKey, string) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
