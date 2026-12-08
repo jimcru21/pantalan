@@ -252,13 +252,52 @@ func (s *GitHubService) token(ctx context.Context, id string) (string, error) {
 	}
 	for _, c := range conns {
 		if c.ID == id {
-			if c.InstallationID == 0 {
-				return "", nil
-			}
-			return s.github.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
+			return s.mint(ctx, c)
 		}
 	}
 	return "", fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound)
+}
+
+// OwnerToken is a new token of the GitHub Connection of the account
+// owner (case aside), or "" when it has none or it isn't installed.
+func (s *GitHubService) OwnerToken(ctx context.Context, owner string) (string, error) {
+	conns, err := s.conns.ListGitHubConnections(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range conns {
+		if strings.EqualFold(c.AccountName, owner) {
+			return s.mint(ctx, c)
+		}
+	}
+	return "", nil
+}
+
+// mint is a new token of c, or "" while it isn't installed. When GitHub
+// no longer knows c's installation (removed, or the App installed
+// again), the installation is asked again, saved, and minted once more.
+func (s *GitHubService) mint(ctx context.Context, c domain.GitHubConnection) (string, error) {
+	if c.InstallationID == 0 {
+		return "", nil
+	}
+	token, err := s.github.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
+	if !errors.Is(err, domain.ErrNotFound) {
+		return token, err
+	}
+	inst, err := s.github.FindInstallation(ctx, c.AppID, c.PrivateKey)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		inst = GitHubInstallation{}
+	case err != nil:
+		return "", err
+	}
+	if err := s.conns.SetGitHubInstallation(ctx, c.ID, inst); err != nil {
+		return "", err
+	}
+	if inst.ID == 0 {
+		return "", nil
+	}
+	return s.github.InstallationToken(ctx, c.AppID, c.PrivateKey, inst.ID)
 }
 
 // Delete forgets the Connection. The App stays on GitHub: only its owner

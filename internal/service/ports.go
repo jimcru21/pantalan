@@ -242,7 +242,8 @@ type GitHub interface {
 	// one. It returns domain.ErrNotFound when there is none.
 	FindInstallation(ctx context.Context, appID int64, privateKey string) (GitHubInstallation, error)
 	// InstallationToken mints, as the App, a new one-hour token that reads
-	// what installation installationID may read.
+	// what installation installationID may read. It returns
+	// domain.ErrNotFound when GitHub has no such installation.
 	InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error)
 	// SetWebhook points the App's webhook at url, skipping TLS
 	// verification: the Dashboard's certificate is often self-signed.

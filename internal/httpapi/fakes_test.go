@@ -667,8 +667,11 @@ func (g *fakeGitHub) InstallationToken(_ context.Context, appID int64, privateKe
 	if g.failure != "" {
 		return "", fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
 	}
-	if inst, ok := g.installations[appID]; !ok || inst.ID != installationID || !strings.Contains(privateKey, "PRIVATE KEY") {
-		return "", fmt.Errorf("%w: POST /app/installations/%d/access_tokens: 404 Not Found", service.ErrGitHub, installationID)
+	if !strings.Contains(privateKey, "PRIVATE KEY") {
+		return "", fmt.Errorf("%w: POST /app/installations/%d/access_tokens: 401 Bad credentials", service.ErrGitHub, installationID)
+	}
+	if inst, ok := g.installations[appID]; !ok || inst.ID != installationID {
+		return "", fmt.Errorf("%w: POST /app/installations/%d/access_tokens: 404 Not Found: %w", service.ErrGitHub, installationID, domain.ErrNotFound)
 	}
 	g.tokens++
 	return fmt.Sprintf("installation-%d-%d", installationID, g.tokens), nil

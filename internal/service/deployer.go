@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,17 +21,16 @@ type DeployerDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Source      SourceFetcher
-	// Connections and GitHub mint the token a github.com repo is fetched
-	// with, when a GitHub Connection covers its owner.
-	Connections GitHubConnections
-	GitHub      GitHub
-	Builders    map[domain.BuildType]Builder
-	Runtime     Runtime
-	Health      HealthChecker
-	Router      Router
-	Scheduler   Scheduler
-	DataDir     string // holds builds/ (scratch checkouts) and logs/
-	Log         *slog.Logger
+	// GitHub mints the token a github.com repo is fetched with, when a
+	// GitHub Connection covers its owner.
+	GitHub    *GitHubService
+	Builders  map[domain.BuildType]Builder
+	Runtime   Runtime
+	Health    HealthChecker
+	Router    Router
+	Scheduler Scheduler
+	DataDir   string // holds builds/ (scratch checkouts) and logs/
+	Log       *slog.Logger
 }
 
 // Deployer runs the deploy pipeline: fetch → build → start → health check →
@@ -212,7 +210,7 @@ func (d *Deployer) fetch(ctx context.Context, repoURL, ref, dir string) (string,
 	if !ok {
 		return d.deps.Source.Fetch(ctx, repoURL, ref, dir, "")
 	}
-	token, err := d.githubToken(ctx, owner)
+	token, err := d.deps.GitHub.OwnerToken(ctx, owner)
 	if err == nil {
 		var commit string
 		if commit, err = d.deps.Source.Fetch(ctx, repoURL, ref, dir, token); err == nil {
@@ -220,21 +218,6 @@ func (d *Deployer) fetch(ctx context.Context, repoURL, ref, dir string) (string,
 		}
 	}
 	return "", fmt.Errorf("no GitHub Connection can read %s/%s: %w", owner, repo, err)
-}
-
-// githubToken is a new token of the installed GitHub Connection of owner,
-// or "" when there is none.
-func (d *Deployer) githubToken(ctx context.Context, owner string) (string, error) {
-	conns, err := d.deps.Connections.ListGitHubConnections(ctx)
-	if err != nil {
-		return "", err
-	}
-	for _, c := range conns {
-		if strings.EqualFold(c.AccountName, owner) && c.InstallationID != 0 {
-			return d.deps.GitHub.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
-		}
-	}
-	return "", nil
 }
 
 // defaultPort is the port an App listens on when nothing says otherwise.

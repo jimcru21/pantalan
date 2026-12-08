@@ -83,7 +83,9 @@ func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey 
 		Token string `json:"token"`
 	}
 	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
-	if err := c.call(ctx, http.MethodPost, path, "Bearer "+jwt, nil, &out); err != nil {
+	if err := c.call(ctx, http.MethodPost, path, "Bearer "+jwt, nil, &out); errors.Is(err, statusError(http.StatusNotFound)) {
+		return "", fmt.Errorf("%w: %w", err, domain.ErrNotFound) // the installation is gone, or was made again
+	} else if err != nil {
 		return "", err
 	}
 	return out.Token, nil
@@ -195,13 +197,18 @@ func (c *Client) call(ctx context.Context, method, path, auth string, in, out an
 		if e.Message == "" {
 			e.Message = http.StatusText(res.StatusCode)
 		}
-		return fmt.Errorf("%w: %s %s: %d %s", service.ErrGitHub, method, path, res.StatusCode, e.Message)
+		return fmt.Errorf("%w: %s %s: %w %s", service.ErrGitHub, method, path, statusError(res.StatusCode), e.Message)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("%w: %s %s: %w", service.ErrGitHub, method, path, err)
 	}
 	return nil
 }
+
+// statusError is the HTTP status GitHub answered an error with.
+type statusError int
+
+func (e statusError) Error() string { return strconv.Itoa(int(e)) }
 
 // appJWT is the JWT that authenticates as the App: RS256, issued by the
 // App ID, back-dated a minute against clock drift and good for nine,

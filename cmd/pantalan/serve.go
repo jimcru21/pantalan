@@ -73,13 +73,21 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	router := proxy.New(log)
 	jobs := queue.New(100)
 	runtime := docker.New()
-	githubAPI := github.New()
+	hostname, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("hostname: %w", err)
+	}
+	githubService := service.NewGitHubService(service.GitHubDeps{
+		Connections: store,
+		GitHub:      github.New(),
+		Hostname:    hostname,
+		Now:         world.now,
+	})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
 		Source:      source.Git{},
-		Connections: store,
-		GitHub:      githubAPI,
+		GitHub:      githubService,
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
@@ -135,10 +143,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}
 	}()
 
-	hostname, err := os.Hostname()
-	if err != nil {
-		return fmt.Errorf("hostname: %w", err)
-	}
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})
 	go func() {
@@ -165,16 +169,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Log:      log,
 	})
 	api := httpapi.NewHandler(httpapi.Deps{
-		Apps:     apps,
-		Projects: service.NewProjectService(store, store, runtime),
-		Deployer: deployer,
-		AppLogs:  service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
-		GitHub: service.NewGitHubService(service.GitHubDeps{
-			Connections: store,
-			GitHub:      githubAPI,
-			Hostname:    hostname,
-			Now:         world.now,
-		}),
+		Apps:          apps,
+		Projects:      service.NewProjectService(store, store, runtime),
+		Deployer:      deployer,
+		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
+		GitHub:        githubService,
 		Sessions:      admins,
 		Hostname:      hostname,
 		Host:          sampler,

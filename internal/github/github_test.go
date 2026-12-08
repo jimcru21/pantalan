@@ -129,6 +129,17 @@ func TestInstallationTokenIsMintedAsTheAppForTheInstallation(t *testing.T) {
 	}
 }
 
+func TestATokenForAnInstallationGitHubDoesNotKnowIsNotFound(t *testing.T) {
+	_, keyPEM := newKey(t)
+	c := newClient(t, http.NotFound)
+
+	_, err := c.InstallationToken(t.Context(), 42, keyPEM, 7)
+
+	if !errors.Is(err, domain.ErrNotFound) || !errors.Is(err, service.ErrGitHub) {
+		t.Errorf("err = %v, want it to wrap domain.ErrNotFound and service.ErrGitHub", err)
+	}
+}
+
 func TestSetWebhookPointsTheAppsHookAtTheURLWithoutTLSVerification(t *testing.T) {
 	key, keyPEM := newKey(t)
 	var got map[string]any

@@ -136,12 +136,17 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Now:         s.clock.Now,
 		After:       s.hashWait.After,
 	})
+	github := service.NewGitHubService(service.GitHubDeps{
+		Connections: store,
+		GitHub:      s.github,
+		Hostname:    "node",
+		Now:         s.clock.Now,
+	})
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
 		Source:      s.source,
-		Connections: store,
-		GitHub:      s.github,
+		GitHub:      github,
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
 		Runtime:     s.runtime,
 		Health:      fakeHealth{},
@@ -157,14 +162,9 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Log:      log,
 	})
 	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
-		Apps:     s.apps,
-		Projects: service.NewProjectService(store, store, s.runtime),
-		GitHub: service.NewGitHubService(service.GitHubDeps{
-			Connections: store,
-			GitHub:      s.github,
-			Hostname:    "node",
-			Now:         s.clock.Now,
-		}),
+		Apps:          s.apps,
+		Projects:      service.NewProjectService(store, store, s.runtime),
+		GitHub:        github,
 		Deployer:      s.deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
 		Sessions:      s.admins,
