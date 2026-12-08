@@ -709,7 +709,7 @@ func TestTheDevSetupPinsTheRailpackTheInstallerPins(t *testing.T) {
 		return string(b)
 	}
 	pin := func(name, text string) string {
-		m := regexp.MustCompile(`(?m)^`+name+`=(\S+)$`).FindStringSubmatch(text)
+		m := regexp.MustCompile(`(?m)^` + name + `=(\S+)$`).FindStringSubmatch(text)
 		if m == nil {
 			t.Fatalf("no %s= line", name)
 		}
