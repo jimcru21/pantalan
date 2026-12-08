@@ -191,36 +191,25 @@ func (s *GitHubService) SetWebhookURL(ctx context.Context, id, dashboardURL stri
 	if err != nil {
 		return domain.GitHubConnection{}, err
 	}
-	conns, err := s.conns.ListGitHubConnections(ctx)
+	c, err := s.conns.GetGitHubConnection(ctx, id)
 	if err != nil {
 		return domain.GitHubConnection{}, err
 	}
-	for _, c := range conns {
-		if c.ID != id {
-			continue
-		}
-		c.WebhookURL = base + "/webhooks/github"
-		if err := s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL); err != nil {
-			return domain.GitHubConnection{}, err
-		}
-		return c, s.conns.SetGitHubWebhookURL(ctx, id, c.WebhookURL)
+	c.WebhookURL = base + "/webhooks/github"
+	if err := s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL); err != nil {
+		return domain.GitHubConnection{}, err
 	}
-	return domain.GitHubConnection{}, fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound)
+	return c, s.conns.SetGitHubWebhookURL(ctx, id, c.WebhookURL)
 }
 
 // WebhookSecret is the webhook secret of the Connection whose GitHub App
 // is appID, or "" when no Connection has that App.
 func (s *GitHubService) WebhookSecret(ctx context.Context, appID int64) (string, error) {
-	conns, err := s.conns.ListGitHubConnections(ctx)
-	if err != nil {
-		return "", err
+	c, err := s.conns.GitHubConnectionOfApp(ctx, appID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", nil
 	}
-	for _, c := range conns {
-		if c.AppID == appID {
-			return c.WebhookSecret, nil
-		}
-	}
-	return "", nil
+	return c.WebhookSecret, err
 }
 
 // Repositories returns, as GitHub has them now, the repos the Connection
@@ -246,16 +235,11 @@ func (s *GitHubService) Branches(ctx context.Context, id, owner, repo string) ([
 // token is a new token of the Connection with ID id, or "" while it isn't
 // installed. It returns domain.ErrNotFound when there is no such Connection.
 func (s *GitHubService) token(ctx context.Context, id string) (string, error) {
-	conns, err := s.conns.ListGitHubConnections(ctx)
+	c, err := s.conns.GetGitHubConnection(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	for _, c := range conns {
-		if c.ID == id {
-			return s.mint(ctx, c)
-		}
-	}
-	return "", fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound)
+	return s.mint(ctx, c)
 }
 
 // OwnerToken is a new token of the GitHub Connection of the account

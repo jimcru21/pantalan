@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -29,18 +31,41 @@ func (s *Store) ListGitHubConnections(ctx context.Context) ([]domain.GitHubConne
 	defer rows.Close()
 	conns := []domain.GitHubConnection{}
 	for rows.Next() {
-		var c domain.GitHubConnection
-		var created string
-		if err := rows.Scan(&c.ID, &c.AccountName, &c.AccountType, &c.AppID, &c.AppURL, &c.InstallationID,
-			&c.InstallationURL, &c.WebhookURL, &c.PrivateKey, &c.WebhookSecret, &created); err != nil {
-			return nil, err
-		}
-		if c.CreatedAt, err = parseTime(created); err != nil {
+		c, err := scanGitHubConnection(rows)
+		if err != nil {
 			return nil, err
 		}
 		conns = append(conns, c)
 	}
 	return conns, rows.Err()
+}
+
+func (s *Store) GetGitHubConnection(ctx context.Context, id string) (domain.GitHubConnection, error) {
+	c, err := scanGitHubConnection(s.db.QueryRowContext(ctx, `SELECT `+githubConnectionColumns+` FROM github_connections WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound)
+	}
+	return c, err
+}
+
+func (s *Store) GitHubConnectionOfApp(ctx context.Context, appID int64) (domain.GitHubConnection, error) {
+	c, err := scanGitHubConnection(s.db.QueryRowContext(ctx, `SELECT `+githubConnectionColumns+` FROM github_connections WHERE app_id = ?`, appID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, fmt.Errorf("github connection of App %d: %w", appID, domain.ErrNotFound)
+	}
+	return c, err
+}
+
+func scanGitHubConnection(row scanner) (domain.GitHubConnection, error) {
+	var c domain.GitHubConnection
+	var created string
+	if err := row.Scan(&c.ID, &c.AccountName, &c.AccountType, &c.AppID, &c.AppURL, &c.InstallationID,
+		&c.InstallationURL, &c.WebhookURL, &c.PrivateKey, &c.WebhookSecret, &created); err != nil {
+		return domain.GitHubConnection{}, err
+	}
+	var err error
+	c.CreatedAt, err = parseTime(created)
+	return c, err
 }
 
 func (s *Store) SetGitHubInstallation(ctx context.Context, id string, inst service.GitHubInstallation) error {

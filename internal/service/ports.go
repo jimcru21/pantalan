@@ -262,6 +262,12 @@ type GitHubConnections interface {
 	// account (case aside).
 	SaveGitHubConnection(ctx context.Context, c domain.GitHubConnection) error
 	ListGitHubConnections(ctx context.Context) ([]domain.GitHubConnection, error)
+	// GetGitHubConnection returns domain.ErrNotFound when there is no
+	// such Connection.
+	GetGitHubConnection(ctx context.Context, id string) (domain.GitHubConnection, error)
+	// GitHubConnectionOfApp returns the Connection whose GitHub App is
+	// appID, or domain.ErrNotFound when there is none.
+	GitHubConnectionOfApp(ctx context.Context, appID int64) (domain.GitHubConnection, error)
 	// SetGitHubInstallation replaces the Connection's installation; ID 0
 	// means none. It returns domain.ErrNotFound when there is no such
 	// Connection.
