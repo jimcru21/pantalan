@@ -78,6 +78,15 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
     await page.getByLabel("Password").fill(admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();
 
+    // The move would make to's network during the save, and a new bridge on
+    // this host makes Chromium drop in-flight requests (ERR_NETWORK_CHANGED).
+    await run("docker", [
+      "network",
+      "create",
+      "--label",
+      `pantalan.project=${to.id}`,
+      `pantalan-${to.id}`,
+    ]);
     await page.getByLabel("Project").selectOption({ label: to.name });
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page).toHaveURL(`/apps/${app.id}`);
