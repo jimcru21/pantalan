@@ -73,13 +73,9 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
   const app = (await created.json()) as App;
 
   try {
-    await page.goto(`/apps/${app.id}/edit`);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
-
     // The move would make to's network during the save, and a new bridge on
-    // this host makes Chromium drop in-flight requests (ERR_NETWORK_CHANGED).
+    // this host makes Chromium drop its in-flight requests
+    // (ERR_NETWORK_CHANGED): make it before the page sends any.
     await run("docker", [
       "network",
       "create",
@@ -87,6 +83,11 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
       `pantalan.project=${to.id}`,
       `pantalan-${to.id}`,
     ]);
+    await page.goto(`/apps/${app.id}/edit`);
+    await page.getByLabel("Username").fill(admin.username);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+
     await page.getByLabel("Project").selectOption({ label: to.name });
     await page.getByRole("button", { name: "Save" }).click();
     await expect(page).toHaveURL(`/apps/${app.id}`);
