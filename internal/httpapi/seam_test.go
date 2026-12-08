@@ -81,7 +81,8 @@ func builtFrontend() fs.FS {
 type seamOption func(*seamConfig)
 
 type seamConfig struct {
-	frontend fs.FS // the Dashboard's built SPA
+	frontend      fs.FS  // the Dashboard's built SPA
+	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -89,9 +90,18 @@ func withFrontend(files fs.FS) seamOption {
 	return func(c *seamConfig) { c.frontend = files }
 }
 
+// withNodeWebhookSecret configures the Node's webhook secret ("" for
+// none) instead of nodeWebhookSecret.
+func withNodeWebhookSecret(secret string) seamOption {
+	return func(c *seamConfig) { c.webhookSecret = secret }
+}
+
+// nodeWebhookSecret is the Node's webhook secret unless a test sets another.
+const nodeWebhookSecret = "test-secret"
+
 func newSeam(t *testing.T, opts ...seamOption) *seam {
 	t.Helper()
-	cfg := seamConfig{frontend: builtFrontend()}
+	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -166,7 +176,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		After:         s.clock.After,
 		Stopping:      s.stopping,
 		AdminToken:    adminToken,
-		WebhookSecret: "test-secret",
+		WebhookSecret: cfg.webhookSecret,
 		Dashboard:     dash,
 		Log:           log,
 	}))

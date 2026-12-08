@@ -180,6 +180,21 @@ func (s *GitHubService) List(ctx context.Context) ([]domain.GitHubConnection, er
 	return conns, nil
 }
 
+// WebhookSecret is the webhook secret of the Connection whose GitHub App
+// is appID, or "" when no Connection has that App.
+func (s *GitHubService) WebhookSecret(ctx context.Context, appID int64) (string, error) {
+	conns, err := s.conns.ListGitHubConnections(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range conns {
+		if c.AppID == appID {
+			return c.WebhookSecret, nil
+		}
+	}
+	return "", nil
+}
+
 // Delete forgets the Connection. The App stays on GitHub: only its owner
 // can delete it there.
 func (s *GitHubService) Delete(ctx context.Context, id string) error {
