@@ -137,7 +137,7 @@ shadcn/ui components style it, and Recharts draws the sparklines.
     including its own "not found".
   - `index.html`, every `/api/` response and the redirects are `no-store`.
 - **Headers.** Every Dashboard response carries
-  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com` (connecting GitHub posts a GitHub App's manifest to github.com),
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. So
   `index.html` has no inline script or style, there is no eval, and nothing
   may inject a `<style>` element, which rules out CSS-in-JS and shadcn/ui's
