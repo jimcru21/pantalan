@@ -50,4 +50,12 @@ export const githubPaths = {
   manifests: `${connections}/manifests`,
   /** DELETE one Connection. */
   connection: (id: string) => `${connections}/${encodeURIComponent(id)}`,
+  /** GET the repos a Connection reads, as GitHub has them now. */
+  repositories: (id: string) => `${connections}/${encodeURIComponent(id)}/repositories`,
+  /** GET the branches of a repo ("owner/repo") a Connection reads. */
+  branches: (id: string, fullName: string) =>
+    `${connections}/${encodeURIComponent(id)}/repositories/${fullName
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}/branches`,
 };

@@ -2,6 +2,7 @@
 // queries and mutations.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
+import type { GitHubBranch, GitHubRepository } from "@/api/generated/domain";
 import type {
   ConnectGitHubRequest,
   GitHubConnection,
@@ -18,6 +19,30 @@ export function useGitHubConnections() {
     queryKey: githubKeys.list,
     queryFn: () => request<GitHubConnection[]>(githubPaths.connections),
   });
+}
+
+/** The repos the Connection reads, asked from GitHub; none until a Connection is given. */
+export function useGitHubRepositories(connectionId: string) {
+  return useQuery({
+    queryKey: [...githubKeys.list, connectionId, "repositories"],
+    queryFn: () => request<GitHubRepository[]>(githubPaths.repositories(connectionId)),
+    enabled: connectionId !== "",
+  });
+}
+
+/** The branches of the repo fullName ("owner/repo"), read through the Connection. */
+export function useGitHubBranches(connectionId: string, fullName: string | undefined) {
+  return useQuery({
+    queryKey: [...githubKeys.list, connectionId, "repositories", fullName, "branches"],
+    queryFn: () => request<GitHubBranch[]>(githubPaths.branches(connectionId, fullName ?? "")),
+    enabled: connectionId !== "" && fullName !== undefined,
+  });
+}
+
+/** "owner/repo" of a https://github.com/owner/repo URL (".git" optional), else undefined. */
+export function githubRepoOf(url: string): string | undefined {
+  const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}` : undefined;
 }
 
 /** POST a manifest request: resolves to the manifest and where to post it on GitHub. */
