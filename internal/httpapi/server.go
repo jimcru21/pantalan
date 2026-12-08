@@ -17,6 +17,7 @@ type Deps struct {
 	Projects *service.ProjectService
 	Deployer *service.Deployer
 	AppLogs  *service.AppLogs
+	GitHub   *service.GitHubService
 	Sessions Sessions // signs in and out, and checks the session cookie on /api/v1
 	Hostname string   // the Node's, for the sign-in screen
 	// Host, Docker and Events are what the Node overview reads; nil
@@ -73,6 +74,10 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}/log/stream", h.streamDeploymentLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/log/stream", h.streamAppLog)
 	api.HandleFunc("GET /api/v1/deployments/{id}/logs", h.deploymentLogs)
+	api.HandleFunc("GET /api/v1/github-connections", h.listGitHubConnections)
+	api.HandleFunc("POST /api/v1/github-connections", h.connectGitHub)
+	api.HandleFunc("POST /api/v1/github-connections/manifests", h.gitHubManifest)
+	api.HandleFunc("DELETE /api/v1/github-connections/{id}", h.deleteGitHubConnection)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)

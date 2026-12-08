@@ -450,3 +450,67 @@ func (s *fakeScheduler) take() []string {
 	s.queued = nil
 	return ids
 }
+
+// fakeGitHub is GitHub: Apps created from a manifest wait under a code,
+// and each App has at most one installation.
+type fakeGitHub struct {
+	mu            sync.Mutex
+	codes         map[string]service.GitHubApp
+	installations map[int64]service.GitHubInstallation
+	failure       string // non-empty: every call fails with it
+}
+
+func newFakeGitHub() *fakeGitHub {
+	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}}
+}
+
+// created is GitHub creating app from a manifest: the code it returns.
+func (g *fakeGitHub) created(app service.GitHubApp) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	code := fmt.Sprintf("code-%d", len(g.codes))
+	g.codes[code] = app
+	return code
+}
+
+func (g *fakeGitHub) install(appID, id int64, url string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.installations[appID] = service.GitHubInstallation{ID: id, URL: url}
+}
+
+func (g *fakeGitHub) uninstall(appID int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.installations, appID)
+}
+
+func (g *fakeGitHub) fail(failure string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.failure = failure
+}
+
+func (g *fakeGitHub) ConvertManifest(_ context.Context, code string) (service.GitHubApp, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	app, ok := g.codes[code]
+	if g.failure != "" || !ok {
+		return service.GitHubApp{}, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	delete(g.codes, code)
+	return app, nil
+}
+
+func (g *fakeGitHub) FindInstallation(_ context.Context, appID int64, privateKey string) (service.GitHubInstallation, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return service.GitHubInstallation{}, fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	inst, ok := g.installations[appID]
+	if !ok || !strings.Contains(privateKey, "PRIVATE KEY") {
+		return service.GitHubInstallation{}, fmt.Errorf("installation of App %d: %w", appID, domain.ErrNotFound)
+	}
+	return inst, nil
+}

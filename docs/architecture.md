@@ -141,7 +141,7 @@ shadcn/ui components style it, and Recharts draws the sparklines.
     including its own "not found".
   - `index.html`, every `/api/` response and the redirects are `no-store`.
 - **Headers.** Every Dashboard response carries
-  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+  `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com` (connecting GitHub posts a GitHub App's manifest to github.com),
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`. So
   `index.html` has no inline script or style, there is no eval, and nothing
   may inject a `<style>` element, which rules out CSS-in-JS and shadcn/ui's
@@ -443,6 +443,7 @@ uploads and publishes last.
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | App and deployment repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
+| `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
 | `internal/build` | Dockerfile builder; the Nixpacks builder fails with "nixpacks not installed on this Node" unless a hand-built setup has nixpacks on the PATH |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI |
 | `internal/health` | HTTP readiness probe |
