@@ -1,10 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AppEnv, ErrorResponse } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
-import { aDeployment, anApp } from "@/test/fixtures";
+import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
+import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const app = anApp({
@@ -59,12 +60,14 @@ describe("an App's env vars on its page", () => {
     expect(env).toHaveTextContent("No env vars.");
   });
 
-  it("are not on the Apps list, nor asked for by it", async () => {
-    const { calls } = renderApp("/apps", { api: appsListApi([anAppListItem(app)]) });
+  it("are not on the Project's Apps list, nor asked for by it", async () => {
+    const { calls } = renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [anAppListItem(app)]),
+    });
 
     const row = await screen.findByRole("row", { name: /shop/ });
     expect(row).not.toHaveTextContent("DATABASE_URL");
-    expect(calls.map((c) => c.path)).toEqual(["/api/v1/apps"]);
+    expect(calls.map((c) => c.path)).not.toContain("/api/v1/apps/app7/env");
   });
 });
 

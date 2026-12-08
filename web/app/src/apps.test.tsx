@@ -1,60 +1,29 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { AppListItem } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi, appsListApi, unknownAppApi } from "@/test/app-fixtures";
-import { aDeployment, anApp } from "@/test/fixtures";
+import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
+import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
+import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
-describe("the Apps list", () => {
-  it("lists every App with its domain, branch and latest Deployment's status", async () => {
-    renderApp("/apps", {
-      api: appsListApi([
-        anAppListItem({
-          id: "a1",
-          name: "idle",
-          domain: "idle.example.com",
-          latest_deployment: undefined,
-        }),
-        anAppListItem({
-          id: "a2",
-          name: "shop",
-          domain: "shop.example.com",
-          branch: "release",
-          latest_deployment: aDeployment({ app_id: "a2", status: "live" }),
-        }),
-        anAppListItem({
-          id: "a3",
-          name: "blog",
-          domain: "blog.example.com",
-          latest_deployment: aDeployment({ app_id: "a3", status: "failed", error: "build failed" }),
-        }),
-      ]),
-    });
+describe("the old Apps address", () => {
+  it("sends /apps to the Projects page", async () => {
+    renderApp("/apps", { api: projectsListApi([aProject()]) });
 
-    const table = await screen.findByRole("table", { name: "Apps" });
-    const shop = within(table).getByRole("row", { name: /shop/ });
-    expect(within(shop).getByRole("link", { name: "shop" })).toHaveAttribute("href", "/apps/a2");
-    expect(shop).toHaveTextContent("shop.example.com");
-    expect(shop).toHaveTextContent("release");
-    expect(shop).toHaveTextContent("Live");
-    expect(within(table).getByRole("row", { name: /idle/ })).toHaveTextContent("Not deployed");
-    expect(within(table).getByRole("row", { name: /blog/ })).toHaveTextContent("Failed");
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
   });
+});
 
-  it("says so when there are no Apps", async () => {
-    renderApp("/apps", { api: appsListApi([]) });
-
-    expect(await screen.findByText("No Apps yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /example/ })).not.toBeInTheDocument();
-  });
-
-  it("updates the status on its own every 5 s", async () => {
+describe("a Project's Apps", () => {
+  it("update their status on their own every 5 s", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let status = "building";
-    renderApp("/apps", {
+    renderApp("/projects/p1", {
       api: {
+        ...projectPageApi(aProject()),
         "GET /api/v1/apps": () =>
           json<AppListItem[]>([anAppListItem({ latest_deployment: aDeployment({ status }) })]),
       },
@@ -68,9 +37,11 @@ describe("the Apps list", () => {
     expect(screen.getByRole("row", { name: /hello/ })).toHaveTextContent("Live");
   });
 
-  it("pauses while the browser tab is hidden and catches up on return", async () => {
+  it("pause while the browser tab is hidden and catch up on return", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { calls } = renderApp("/apps", { api: appsListApi([anAppListItem()]) });
+    const { calls } = renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [anAppListItem()]),
+    });
     const fetched = () => calls.filter((c) => c.path === "/api/v1/apps").length;
     await screen.findByRole("row", { name: /hello/ });
 
@@ -179,9 +150,20 @@ describe("an App's page", () => {
     );
   });
 
-  it("is reached from the list and left with back and forward", async () => {
-    const { user } = renderApp("/apps", {
-      api: { ...appsListApi([anAppListItem(app)]), ...appPageApi(app, [live]) },
+  it("links up to its Project by name", async () => {
+    renderApp("/apps/app7", {
+      api: appPageApi(app, [live], aProject({ id: "p1", name: "Storefront" })),
+    });
+
+    expect(await screen.findByRole("link", { name: "Storefront" })).toHaveAttribute(
+      "href",
+      "/projects/p1",
+    );
+  });
+
+  it("is reached from its Project's page and left with back and forward", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: { ...projectPageApi(aProject(), [anAppListItem(app)]), ...appPageApi(app, [live]) },
     });
 
     await user.click(await screen.findByRole("link", { name: "shop" }));
@@ -202,6 +184,9 @@ describe("an App's page", () => {
     expect(await screen.findByRole("heading", { name: "App not found" })).toBeInTheDocument();
     expect(screen.getByText(/No App has the ID/)).toHaveTextContent("nosuch");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to Apps" })).toHaveAttribute("href", "/apps");
+    expect(screen.getByRole("link", { name: "Back to Projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
   });
 });

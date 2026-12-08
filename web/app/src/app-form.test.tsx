@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { Project } from "@/api/generated/domain";
 import type { App, AppSettings, CreateAppRequest, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
 import { anApp, aProject } from "@/test/fixtures";
@@ -304,13 +305,17 @@ describe("editing an App", () => {
 
   it("moves the App to another Project with the same PUT", async () => {
     let sent: unknown;
+    let current = app;
     const { user } = renderApp("/apps/app7/edit", {
       api: {
         ...editApi(app),
+        "GET /api/v1/apps/app7": () => json<App>(current),
         "PUT /api/v1/apps/app7": async (req) => {
           sent = await req.json();
-          return json<App>({ ...app, project_id: "p2" });
+          current = { ...app, project_id: "p2" };
+          return json<App>(current);
         },
+        "GET /api/v1/projects/p2": () => json<Project>(blog),
       },
     });
 
@@ -323,6 +328,11 @@ describe("editing an App", () => {
 
     await vi.waitFor(() => expect(window.location.pathname).toBe("/apps/app7"));
     expect(sent).toMatchObject({ project_id: "p2", name: "shop" });
+    // Its page now links up to the Project it moved to.
+    expect(await screen.findByRole("link", { name: "Blog" })).toHaveAttribute(
+      "href",
+      "/projects/p2",
+    );
   });
 
   it("shows a refused move on the Project field and stays open", async () => {

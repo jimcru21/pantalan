@@ -5,9 +5,12 @@ import type { AppListItem } from "@/api/generated/httpapi";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
-/** GET /api/v1/projects answering projects. */
-export function projectsListApi(projects: Project[] = []): Api {
-  return { "GET /api/v1/projects": () => json<Project[]>(projects) };
+/** What the Projects page fetches: the Projects and the Apps list. */
+export function projectsListApi(projects: Project[] = [], apps: AppListItem[] = []): Api {
+  return {
+    "GET /api/v1/projects": () => json<Project[]>(projects),
+    "GET /api/v1/apps": () => json<AppListItem[]>(apps),
+  };
 }
 
 /** What a Project's page fetches: the Project and the Apps list. */

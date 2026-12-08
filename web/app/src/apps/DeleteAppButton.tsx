@@ -41,7 +41,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
     del.mutate(undefined, {
       onSuccess: () => {
         dialog.current?.close();
-        void navigate("/apps", { replace: true });
+        void navigate(`/projects/${encodeURIComponent(app.project_id)}`, { replace: true });
         forgetApp(client, app.id);
       },
     });

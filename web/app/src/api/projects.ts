@@ -21,9 +21,13 @@ export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
   });
 }
 
-/** One Project, by ID. An unknown ID fails at once with a 404 (isNotFound). */
+/**
+ * One Project, by ID. An unknown ID fails at once with a 404 (isNotFound).
+ * An empty ID asks nothing, until it's known.
+ */
 export function useProject(projectId: string) {
   return useQuery({
+    enabled: projectId !== "",
     queryKey: projectKeys.project(projectId),
     queryFn: () => request<Project>(projectPaths.project(projectId)),
     retry: retryUnlessAnswered,

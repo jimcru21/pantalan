@@ -73,15 +73,15 @@ describe("deleting an App", () => {
     expect(button).toBeEnabled();
   });
 
-  it("deletes the App and returns to the Apps list, which no longer has it", async () => {
+  it("deletes the App and returns to its Project's page, which no longer has it", async () => {
     const { user, calls } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
     const dialog = await openDialog(user);
 
     await user.type(within(dialog).getByLabelText(/to confirm/), "shop.example.com");
     await user.click(within(dialog).getByRole("button", { name: "Delete App" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Apps" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/apps");
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects/p1");
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       `/api/v1/apps/${app.id}`,
     ]);
@@ -133,7 +133,7 @@ describe("deleting an App", () => {
 
       await user.keyboard("shop.example.com{Enter}");
 
-      expect(await screen.findByRole("heading", { level: 1, name: "Apps" })).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
       expect(calls.some((c) => c.method === "DELETE")).toBe(true);
     });
 

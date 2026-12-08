@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import type { Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { isNotFound, useApp, useDeployments } from "@/api/apps";
+import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
 import { DeleteAppButton } from "@/apps/DeleteAppButton";
@@ -14,7 +15,7 @@ import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
 import { formatUTCDateTime } from "@/lib/format";
 import { Page } from "@/shell/Page";
 
-const toList = { to: "/apps", label: "All Apps" };
+const toList = { to: "/projects", label: "All Projects" };
 
 /**
  * An App's page, addressed by its ID (names aren't unique): its settings,
@@ -24,6 +25,7 @@ export function AppPage() {
   const { appId = "" } = useParams();
   const app = useApp(appId);
   const deployments = useDeployments(appId);
+  const project = useProject(app.data?.project_id ?? "");
 
   if (isNotFound(app.error)) {
     return <AppNotFound appId={appId} />;
@@ -37,7 +39,13 @@ export function AppPage() {
   }
 
   return (
-    <Page title={app.data.name} up={toList}>
+    <Page
+      title={app.data.name}
+      up={{
+        to: `/projects/${encodeURIComponent(app.data.project_id)}`,
+        label: project.data?.name ?? "Project",
+      }}
+    >
       <Panel
         title="Settings"
         action={

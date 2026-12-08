@@ -7,7 +7,6 @@ import { StreamsProvider } from "@/api/streams";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { loginPath } from "@/lib/return-to";
 import { AppPage } from "@/pages/AppPage";
-import { AppsPage } from "@/pages/AppsPage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { EditAppPage } from "@/pages/EditAppPage";
 import { EnvPage } from "@/pages/EnvPage";
@@ -31,10 +30,10 @@ const routes = [
       { path: "projects", element: <ProjectsPage /> },
       { path: "projects/:projectId", element: <ProjectPage /> },
       { path: "projects/:projectId/apps/new", element: <NewAppPage /> },
-      { path: "apps", element: <AppsPage /> },
       { path: "apps/:appId", element: <AppPage /> },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
-      // New Apps start from a Project.
+      // Apps are listed, and new ones started, on their Project's page.
+      { path: "apps", element: <Navigate to="/projects" replace /> },
       { path: "apps/new", element: <Navigate to="/projects" replace /> },
       { path: "apps/:appId/edit", element: <EditAppPage /> },
       { path: "apps/:appId/env", element: <EnvPage /> },

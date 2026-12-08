@@ -1,9 +1,9 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
 import type { ErrorResponse, ProjectSettings } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aProject } from "@/test/fixtures";
+import { aDeployment, aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -24,6 +24,35 @@ describe("the Projects page", () => {
       "href",
       "/projects/p2",
     );
+  });
+
+  it("shows each Project's number of Apps and how their latest Deployments went", async () => {
+    const app = (id: string, project_id: string, status?: "live" | "failed" | "building") =>
+      anAppListItem({
+        id,
+        project_id,
+        latest_deployment: status && aDeployment({ app_id: id, status }),
+      });
+    renderApp("/projects", {
+      api: projectsListApi(
+        [blog, shop],
+        [
+          app("a1", "p1", "live"),
+          app("a2", "p1", "live"),
+          app("a3", "p1", "failed"),
+          app("a4", "p1"),
+          app("a5", "p2", "building"),
+        ],
+      ),
+    });
+
+    const table = await screen.findByRole("table", { name: "Projects" });
+    const cells = (name: string) =>
+      within(within(table).getByRole("row", { name: new RegExp(name) })).getAllByRole("cell");
+    await vi.waitFor(() => expect(cells("Shop")[1]).toHaveTextContent("4"));
+    expect(cells("Shop")[2]).toHaveTextContent("2 live, 1 failed");
+    expect(cells("Blog")[1]).toHaveTextContent("1");
+    expect(cells("Blog")[2]).toHaveTextContent("None live or failed");
   });
 
   it("shows an empty state with New Project on a fresh Node", async () => {

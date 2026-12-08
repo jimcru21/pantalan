@@ -137,8 +137,8 @@ describe("the App Log", () => {
   it("closes the stream when the Admin leaves the App's page", async () => {
     const { user, stream } = await openAppLog();
 
-    await user.click(screen.getByRole("link", { name: "All Apps" }));
-    await screen.findByRole("heading", { level: 1, name: "Apps" });
+    await user.click(await screen.findByRole("link", { name: "Shop" })); // its Project
+    await screen.findByRole("heading", { level: 1, name: "Shop" });
 
     expect(stream.readyState).toBe(stream.CLOSED);
   });

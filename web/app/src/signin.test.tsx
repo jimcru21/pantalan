@@ -1,10 +1,12 @@
 import { act, screen } from "@testing-library/react";
+import type { Project } from "@/api/generated/domain";
 import { describe, expect, it, vi } from "vitest";
 import type { App, AppEnv, AppListItem, LoginInfo, SignInRequest } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aLoginInfo, anApp } from "@/test/fixtures";
+import { aLoginInfo, anApp, aProject } from "@/test/fixtures";
 import { json, status, type Api, type ApiCall } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
+import { projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
@@ -135,12 +137,13 @@ describe("the sign-in screen", () => {
 describe("an ended session", () => {
   it("sends the browser to sign in on any 401, then back to where it was", async () => {
     let signedIn = false;
-    const { user } = renderApp("/apps?sort=name", {
+    const { user } = renderApp("/projects/p1?sort=name", {
       api: {
         ...signInApi(() => {
           signedIn = true;
           return status(204);
         }),
+        "GET /api/v1/projects/p1": () => json<Project>(aProject()),
         "GET /api/v1/apps": () =>
           signedIn
             ? json<AppListItem[]>([anAppListItem({ name: "hello" })])
@@ -150,12 +153,12 @@ describe("an ended session", () => {
 
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/login");
-    expect(new URLSearchParams(window.location.search).get("next")).toBe("/apps?sort=name");
+    expect(new URLSearchParams(window.location.search).get("next")).toBe("/projects/p1?sort=name");
 
     await signInAs(user, "alice");
 
     expect(await screen.findByText("hello")).toBeInTheDocument();
-    expect(window.location.pathname + window.location.search).toBe("/apps?sort=name");
+    expect(window.location.pathname + window.location.search).toBe("/projects/p1?sort=name");
   });
 });
 
@@ -228,10 +231,10 @@ describe("the session check", () => {
 
 describe("signing out", () => {
   it("ends the session on the server, then shows the sign-in screen", async () => {
-    const { user, calls } = renderApp("/apps", {
+    const { user, calls } = renderApp("/projects", {
       api: {
         ...signInApi(),
-        "GET /api/v1/apps": () => json<AppListItem[]>([]),
+        ...projectsListApi([]),
         "DELETE /api/v1/sessions/current": () => status(204),
       },
     });
@@ -260,14 +263,14 @@ describe("signing out", () => {
 
 describe("signing in", () => {
   it("returns to the address the Admin asked for", async () => {
-    const { user, calls } = renderApp("/login?next=%2Fapps", {
-      api: { ...signInApi(), "GET /api/v1/apps": () => json<AppListItem[]>([]) },
+    const { user, calls } = renderApp("/login?next=%2Fprojects", {
+      api: { ...signInApi(), ...projectsListApi([]) },
     });
 
     await signInAs(user, "alice");
 
-    expect(await screen.findByRole("heading", { name: "Apps" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/apps");
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
     const signIn = calls.find((c) => c.method === "POST")!;
     expect(await signIn.request.json()).toEqual<SignInRequest>({
       username: "alice",

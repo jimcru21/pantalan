@@ -8,8 +8,8 @@ import { status, stubEventSource, stubFetch, type Api } from "./network";
  * Renders the whole app at a path, as a browser opening that address
  * would, with only fetch and EventSource stubbed (see network.ts).
  *
- *   const { user, calls } = renderApp("/apps", {
- *     api: { "GET /api/v1/apps": () => json<App[]>([app]) },
+ *   const { user, calls } = renderApp("/projects", {
+ *     api: { "GET /api/v1/projects": () => json<Project[]>([project]) },
  *   });
  */
 export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
