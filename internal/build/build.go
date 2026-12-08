@@ -16,36 +16,36 @@ import (
 type Dockerfile struct{}
 
 func (Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
-	file, context := dockerPaths(req)
+	file, buildContext := dockerPaths(req)
 	if err := inCheckout(req.Dir, file, "Dockerfile"); err != nil {
 		return err
 	}
-	if err := inCheckout(req.Dir, context, "build context"); err != nil {
+	if err := inCheckout(req.Dir, buildContext, "build context"); err != nil {
 		return err
 	}
 	return execx.Stream(exec.CommandContext(ctx, "docker", dockerBuildArgs(req)...), req.Logs)
 }
 
 // dockerPaths are the Dockerfile and the build context, relative to the checkout.
-func dockerPaths(req service.BuildRequest) (file, context string) {
+func dockerPaths(req service.BuildRequest) (file, buildContext string) {
 	file = req.DockerfilePath
 	if file == "" {
 		file = "Dockerfile"
 	}
-	context = filepath.Dir(file)
+	buildContext = filepath.Dir(file)
 	if req.DockerContext != "" {
-		context = req.DockerContext
+		buildContext = req.DockerContext
 	}
-	return file, context
+	return file, buildContext
 }
 
 func dockerBuildArgs(req service.BuildRequest) []string {
-	file, context := dockerPaths(req)
+	file, buildContext := dockerPaths(req)
 	args := []string{"build", "--file", filepath.Join(req.Dir, file)}
 	if req.BuildStage != "" {
 		args = append(args, "--target="+req.BuildStage)
 	}
-	return append(args, "--tag", req.Image, filepath.Join(req.Dir, context))
+	return append(args, "--tag", req.Image, filepath.Join(req.Dir, buildContext))
 }
 
 // inCheckout refuses path, relative to the checkout dir, when it is
@@ -57,11 +57,11 @@ func inCheckout(dir, path, what string) error {
 	if err != nil {
 		return err
 	}
-	real, err := filepath.EvalSymlinks(filepath.Join(dir, path))
+	resolved, err := filepath.EvalSymlinks(filepath.Join(dir, path))
 	if err != nil {
 		return fmt.Errorf("the %s %s is not in the repository", what, path)
 	}
-	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
+	if rel, err := filepath.Rel(root, resolved); err != nil || !filepath.IsLocal(rel) {
 		return fmt.Errorf("the %s %s leads outside the repository", what, path)
 	}
 	return nil
