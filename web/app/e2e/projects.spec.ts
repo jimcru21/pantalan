@@ -1,6 +1,7 @@
-// Projects in the browser: an App is moved from its Project to another
-// one from its edit form. Moving needs the target Project's network, so
-// this needs docker where the binary runs.
+// Projects in the browser: a Project is created and an App made in it,
+// and an App is moved from its Project to another one from its edit form.
+// Moving needs the target Project's network, so that test needs docker
+// where the binary runs.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { promisify } from "node:util";
@@ -8,6 +9,41 @@ import type { App, Project } from "../src/api/generated/domain";
 import { expect, test } from "./fixtures";
 
 const run = promisify(execFile);
+
+test("creates a Project, then an App in it", async ({ page, admin, api }) => {
+  const suffix = randomBytes(4).toString("hex");
+  await page.goto("/projects");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await page.getByRole("button", { name: "New Project" }).click();
+  const dialog = page.getByRole("dialog", { name: "New Project" });
+  await dialog.getByLabel("Name").fill(`shop-${suffix}`);
+  await dialog.getByRole("button", { name: "Create Project" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: `shop-${suffix}` })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").pop()!;
+
+  let appId = "";
+  try {
+    await page.getByRole("link", { name: "New App" }).click();
+    await page.getByRole("tab", { name: "Git URL" }).click();
+    await page.getByLabel("Name", { exact: true }).fill("web");
+    await page.getByLabel("Repository").fill("https://example.test/acme/web.git");
+    await page.getByLabel("Domain").fill(`web-${suffix}.test`);
+    await page.getByRole("button", { name: "Create App" }).click();
+
+    await expect(page.getByRole("heading", { level: 1, name: "web" })).toBeVisible();
+    appId = new URL(page.url()).pathname.split("/").pop()!;
+    // Up to its Project, which lists it.
+    await page.getByRole("link", { name: `shop-${suffix}` }).click();
+    await expect(page).toHaveURL(`/projects/${projectId}`);
+    await expect(page.getByRole("table", { name: "Apps" })).toContainText(`web-${suffix}.test`);
+  } finally {
+    if (appId) await api.delete(`/api/v1/apps/${appId}`);
+    await api.delete(`/api/v1/projects/${projectId}`);
+  }
+});
 
 test("moves an App to another Project", async ({ page, admin, api }) => {
   const docker = await run("docker", ["version"]).then(
