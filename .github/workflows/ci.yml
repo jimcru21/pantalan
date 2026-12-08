@@ -2,6 +2,8 @@ name: ci
 
 on:
   pull_request:
+    branches: [main]
+  # Keeps the README badge on main's status.
   push:
     branches: [main]
   # release.yml runs this whole workflow as its gate.
