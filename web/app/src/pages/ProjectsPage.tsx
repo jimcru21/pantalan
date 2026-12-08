@@ -1,5 +1,6 @@
 import { Link, useNavigate } from "react-router";
 import { useApps } from "@/api/apps";
+import { DeploymentFailed, DeploymentLive, type DeploymentStatus } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
 import { Alert, Table, Td } from "@/components/panel";
@@ -68,10 +69,10 @@ export function ProjectsPage() {
 
 // How many of apps' latest Deployments are live and how many failed.
 function summary(apps: AppListItem[]): string {
-  const count = (status: string) =>
+  const count = (status: DeploymentStatus) =>
     apps.filter((a) => a.latest_deployment?.status === status).length;
-  const live = count("live");
-  const failed = count("failed");
+  const live = count(DeploymentLive);
+  const failed = count(DeploymentFailed);
   const parts = [live > 0 && `${live} live`, failed > 0 && `${failed} failed`];
   return parts.filter(Boolean).join(", ") || "None live or failed";
 }

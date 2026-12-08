@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { App } from "@/api/generated/domain";
+import { BuildDockerfile, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
 import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
@@ -37,7 +37,7 @@ export const newApp: Values = {
   name: "",
   repo_url: "",
   branch: "main",
-  build_type: "dockerfile",
+  build_type: BuildDockerfile,
   domain: "",
   port: "",
   dockerfile_path: "",
@@ -212,7 +212,7 @@ export function AppForm({
           label="Build type"
           error={byField.build_type}
           hint={
-            values.build_type === "railpack"
+            values.build_type === BuildRailpack
               ? "Builds from the repository root. The build sees the App's env vars, as build secrets."
               : undefined
           }
@@ -226,8 +226,8 @@ export function AppForm({
               value={values.build_type}
               onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
             >
-              <option value="dockerfile">Dockerfile</option>
-              <option value="railpack">Railpack</option>
+              <option value={BuildDockerfile}>Dockerfile</option>
+              <option value={BuildRailpack}>Railpack</option>
             </select>
           )}
         </Field>
@@ -248,7 +248,7 @@ export function AppForm({
           {text("port", { inputMode: "numeric", placeholder: "Detect automatically" })}
         </Field>
       </div>
-      {values.build_type === "dockerfile" && (
+      {values.build_type === BuildDockerfile && (
         <div className="grid gap-4.5 sm:grid-cols-3">
           <Field
             label="Dockerfile path"
