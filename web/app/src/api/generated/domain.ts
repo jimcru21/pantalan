@@ -9,6 +9,10 @@
 export type BuildType = string;
 export const BuildDockerfile: BuildType = "dockerfile";
 /**
+ * BuildRailpack builds a repo with no Dockerfile, from its root.
+ */
+export const BuildRailpack: BuildType = "railpack";
+/**
  * Labels Pantalan puts on every app container it starts. AppLabel's value
  * is the app's ID and DeploymentLabel's the deployment's; the Dashboard
  * badges containers by AppLabel, and install.sh --purge finds them by it.
