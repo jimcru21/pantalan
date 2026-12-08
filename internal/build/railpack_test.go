@@ -13,12 +13,13 @@ import (
 
 // fakeTools puts fake railpack and docker commands first on PATH. Each
 // writes its arguments, one per line, to <tool>.args in the returned
-// directory, and the API_KEY it was given to <tool>.env; railpack also
+// directory, and the API_KEY and PANTALAN_BUILD_SECRET_0 it was given,
+// one per line, to <tool>.env; railpack also
 // writes a build plan and an info file saying it is version.
 func fakeTools(t *testing.T, version string) string {
 	dir := t.TempDir()
 	record := `printf '%s\n' "$@" >"$FAKE_DIR/$(basename "$0").args"
-printf '%s' "$API_KEY" >"$FAKE_DIR/$(basename "$0").env"
+printf '%s\n%s\n' "$API_KEY" "$PANTALAN_BUILD_SECRET_0" >"$FAKE_DIR/$(basename "$0").env"
 `
 	railpack := "#!/bin/sh\n" + record + `while [ $# -gt 0 ]; do
 	case $1 in
@@ -76,8 +77,8 @@ func TestARailpackBuildPreparesAPlanThenBuildsItWithTheFrontendOfTheSameVersion(
 	want := []string{"buildx", "build", "--file", plan,
 		"--build-arg", "BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:v0.46.0",
 		"--build-arg", "secrets-hash=" + hash,
-		"--secret", "id=API_KEY,env=API_KEY",
-		"--secret", "id=RAILPACK_NODE_VERSION,env=RAILPACK_NODE_VERSION",
+		"--secret", "id=API_KEY,env=PANTALAN_BUILD_SECRET_0",
+		"--secret", "id=RAILPACK_NODE_VERSION,env=PANTALAN_BUILD_SECRET_1",
 		"--tag", "app:1", "--load", "/src"}
 	if !slices.Equal(build, want) {
 		t.Errorf("docker %q\nwant   %q", build, want)
@@ -87,9 +88,12 @@ func TestARailpackBuildPreparesAPlanThenBuildsItWithTheFrontendOfTheSameVersion(
 		if args := strings.Join(lines(t, filepath.Join(dir, tool+".args")), " "); strings.Contains(args, "s3cret") {
 			t.Errorf("a value is on %s's command line: %s", tool, args)
 		}
-		if got := lines(t, filepath.Join(dir, tool+".env")); got[0] != "s3cret" {
-			t.Errorf("%s's environment has API_KEY=%q, want s3cret", tool, got[0])
-		}
+	}
+	if got := lines(t, filepath.Join(dir, "railpack.env")); got[0] != "s3cret" {
+		t.Errorf("railpack's environment has API_KEY=%q, want s3cret", got[0])
+	}
+	if got := lines(t, filepath.Join(dir, "docker.env")); got[1] != "s3cret" {
+		t.Errorf("docker's environment has PANTALAN_BUILD_SECRET_0=%q, want s3cret", got[1])
 	}
 
 	railpackBuild(t, map[string]string{"API_KEY": "changed", "RAILPACK_NODE_VERSION": "22"})
@@ -106,7 +110,7 @@ func TestADevelopmentRailpackUsesTheLatestFrontend(t *testing.T) {
 	}
 }
 
-func TestPantalansOwnEnvironmentWinsOverAnAppEnvVarOfTheSameName(t *testing.T) {
+func TestPantalansOwnEnvironmentWinsForTheToolsButTheBuildSecretIsTheApps(t *testing.T) {
 	dir := fakeTools(t, "dev")
 	t.Setenv("API_KEY", "pantalan's")
 
@@ -116,5 +120,8 @@ func TestPantalansOwnEnvironmentWinsOverAnAppEnvVarOfTheSameName(t *testing.T) {
 		if got := lines(t, filepath.Join(dir, tool+".env")); got[0] != "pantalan's" {
 			t.Errorf("%s's environment has API_KEY=%q, want Pantalan's own", tool, got[0])
 		}
+	}
+	if got := lines(t, filepath.Join(dir, "docker.env")); got[1] != "the App's" {
+		t.Errorf("the API_KEY build secret is %q, want the App's", got[1])
 	}
 }

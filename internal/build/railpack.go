@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/execx"
@@ -61,11 +62,16 @@ func (Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 	args = []string{"buildx", "build", "--file", plan,
 		"--build-arg", "BUILDKIT_SYNTAX=" + frontend,
 		"--build-arg", "secrets-hash=" + hex.EncodeToString(hash[:])}
-	for _, name := range names {
-		args = append(args, "--secret", "id="+name+",env="+name)
+	// Each secret reads a variable named by Pantalan, so the build gets the
+	// App's value even for a name Pantalan's own environment has too.
+	buildEnv := os.Environ()
+	for i, name := range names {
+		src := "PANTALAN_BUILD_SECRET_" + strconv.Itoa(i)
+		args = append(args, "--secret", "id="+name+",env="+src)
+		buildEnv = append(buildEnv, src+"="+req.Env[name])
 	}
 	build := exec.CommandContext(ctx, "docker", append(args, "--tag", req.Image, "--load", req.Dir)...)
-	build.Env = env
+	build.Env = buildEnv
 	return execx.Stream(build, req.Logs)
 }
 

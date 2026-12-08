@@ -57,8 +57,9 @@ moves into `service` behind a port.
    the checkout, then `docker buildx build` with the plan and the Railpack
    frontend (`BUILDKIT_SYNTAX`). Only a Railpack build sees the App's env
    vars, all of them, as build secrets: their names on the command lines
-   (`--env NAME`, `--secret id=NAME,env=NAME`), their values in the two
-   processes' environment, and a sha256 of the values as the `secrets-hash`
+   (`--env NAME`; `--secret id=NAME,env=PANTALAN_BUILD_SECRET_<i>`, so
+   the App's value wins even for a name Pantalan's own environment has),
+   their values in the two processes' environment, and a sha256 of the values as the `secrets-hash`
    build argument, so a changed value rebuilds the layers that use it.
    A `https://github.com/owner/repo` whose owner has an installed GitHub
    Connection is fetched with a fresh installation token, which reaches
