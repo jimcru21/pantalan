@@ -70,6 +70,52 @@ export interface Deployment {
 }
 
 //////////
+// source: github.go
+
+/**
+ * GitHubConnection is a private GitHub App on one GitHub account or
+ * organization, through which Pantalan reads that account's repos (ADR
+ * 0005). There is at most one per account. Its private key and webhook
+ * secret never leave the Node: no API answer carries them.
+ */
+export interface GitHubConnection {
+  id: string;
+  account_name: string;
+  account_type: string; // "User" or "Organization", as GitHub says
+  app_id: number /* int64 */;
+  app_url: string; // the App's page on GitHub
+  /**
+   * InstallationID is 0 until the App is installed. InstallationURL is
+   * the installation's settings page, where the Admin picks repos.
+   */
+  installation_id: number /* int64 */;
+  installation_url: string;
+  webhook_url: string; // where GitHub sends the App's pushes
+  created_at: string /* RFC 3339 */;
+}
+/**
+ * GitHubManifest is what GitHub creates a GitHub App from (its manifest
+ * flow): the Dashboard posts it to GitHub as a form field.
+ */
+export interface GitHubManifest {
+  name: string;
+  url: string;
+  hook_attributes: GitHubHook;
+  redirect_url: string; // where GitHub returns once the App exists
+  setup_url: string; // where GitHub returns once it is installed
+  public: boolean;
+  default_permissions: { [key: string]: string};
+  default_events: string[];
+}
+/**
+ * GitHubHook is a manifest's webhook.
+ */
+export interface GitHubHook {
+  url: string;
+  active: boolean;
+}
+
+//////////
 // source: project.go
 
 /**

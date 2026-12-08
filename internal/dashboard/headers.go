@@ -3,11 +3,12 @@ package dashboard
 import "net/http"
 
 // contentSecurityPolicy allows only same-origin scripts, styles and
-// requests: no inline script or style, no eval, no framing. Vite's build
+// requests: no inline script or style, no eval, no framing. Forms may also
+// post to GitHub: connecting GitHub posts a GitHub App's manifest there. Vite's build
 // loads everything from files, and React's style prop writes through the
 // CSSOM, which the policy allows.
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	"connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://github.com"
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

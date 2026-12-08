@@ -45,6 +45,7 @@ var errorStatuses = []struct {
 	{domain.ErrNotFound, http.StatusNotFound, false},
 	{domain.ErrInvalid, http.StatusBadRequest, false},
 	{domain.ErrConflict, http.StatusConflict, false},
+	{service.ErrGitHub, http.StatusBadGateway, false},
 	{service.ErrBadCredentials, http.StatusUnauthorized, true},
 	{service.ErrNoSession, http.StatusUnauthorized, true},
 	{service.ErrNoAdmin, http.StatusForbidden, true},

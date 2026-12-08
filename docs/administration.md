@@ -77,6 +77,16 @@ The app proxy is unaffected: it stays on port 80, and a request there for an
 unknown host (including the Node's bare IP) gets a 404, never a redirect to
 the Dashboard.
 
+## Secrets on the Node
+
+`$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env
+vars, and each GitHub Connection's private key and webhook secret. So do its
+`pantalan.db.bak-*` copies, the snapshots taken before each schema upgrade.
+The service creates them readable by its own user only; keep it that way, and
+treat any copy or backup of these files as you would the secrets themselves.
+The API and the Dashboard never show a Connection's private key or webhook
+secret.
+
 ## Configuration
 
 The service reads `PANTALAN_*` environment variables. An installed Node
