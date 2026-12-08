@@ -223,6 +223,44 @@ func (s *GitHubService) WebhookSecret(ctx context.Context, appID int64) (string,
 	return "", nil
 }
 
+// Repositories returns, as GitHub has them now, the repos the Connection
+// with ID id can read: none while it isn't installed.
+func (s *GitHubService) Repositories(ctx context.Context, id string) ([]domain.GitHubRepository, error) {
+	token, err := s.token(ctx, id)
+	if err != nil || token == "" {
+		return []domain.GitHubRepository{}, err
+	}
+	return s.github.ListRepositories(ctx, token)
+}
+
+// Branches returns, as GitHub has them now, the branches of owner/repo,
+// read through the Connection with ID id: none while it isn't installed.
+func (s *GitHubService) Branches(ctx context.Context, id, owner, repo string) ([]domain.GitHubBranch, error) {
+	token, err := s.token(ctx, id)
+	if err != nil || token == "" {
+		return []domain.GitHubBranch{}, err
+	}
+	return s.github.ListBranches(ctx, token, owner, repo)
+}
+
+// token is a new token of the Connection with ID id, or "" while it isn't
+// installed. It returns domain.ErrNotFound when there is no such Connection.
+func (s *GitHubService) token(ctx context.Context, id string) (string, error) {
+	conns, err := s.conns.ListGitHubConnections(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range conns {
+		if c.ID == id {
+			if c.InstallationID == 0 {
+				return "", nil
+			}
+			return s.github.InstallationToken(ctx, c.AppID, c.PrivateKey, c.InstallationID)
+		}
+	}
+	return "", fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound)
+}
+
 // Delete forgets the Connection. The App stays on GitHub: only its owner
 // can delete it there.
 func (s *GitHubService) Delete(ctx context.Context, id string) error {

@@ -52,4 +52,12 @@ export const githubPaths = {
   connection: (id: string) => `${connections}/${encodeURIComponent(id)}`,
   /** PUT where the Connection's App sends pushes. */
   webhookURL: (id: string) => `${connections}/${encodeURIComponent(id)}/webhook-url`,
+  /** GET the repos a Connection reads, as GitHub has them now. */
+  repositories: (id: string) => `${connections}/${encodeURIComponent(id)}/repositories`,
+  /** GET the branches of a repo ("owner/repo") a Connection reads. */
+  branches: (id: string, fullName: string) =>
+    `${connections}/${encodeURIComponent(id)}/repositories/${fullName
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}/branches`,
 };

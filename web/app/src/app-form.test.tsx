@@ -1,10 +1,16 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
-import type { App, AppSettings, CreateAppRequest, ErrorResponse } from "@/api/generated/httpapi";
+import type {
+  App,
+  AppSettings,
+  CreateAppRequest,
+  ErrorResponse,
+  GitHubConnection,
+} from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
 import { anApp, aProject } from "@/test/fixtures";
-import { json } from "@/test/network";
+import { json, type Api } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -24,7 +30,10 @@ const created = anApp({
 // Fills the create form with created's settings.
 async function fillIn(user: ReturnType<typeof renderApp>["user"]) {
   await user.type(await screen.findByLabelText("Name"), "shop");
-  await user.type(screen.getByLabelText("Repository"), "https://github.com/example/shop.git");
+  await user.type(
+    await screen.findByLabelText("Repository"),
+    "https://github.com/example/shop.git",
+  );
   await user.clear(screen.getByLabelText("Branch"));
   await user.type(screen.getByLabelText("Branch"), "release");
   await user.type(screen.getByLabelText("Domain"), "shop.example.com");
@@ -45,13 +54,18 @@ function expectTyped() {
   expect(screen.getByLabelText("Build stage")).toHaveValue("runtime");
 }
 
+// No GitHub Connection: the form opens on the Git URL tab.
+const noConnections: Api = {
+  "GET /api/v1/github-connections": () => json<GitHubConnection[]>([]),
+};
+
 const fieldError = (status: number, field: string, error: string) => () =>
   json<ErrorResponse>({ error, field }, { status });
 
 describe("creating an App", () => {
   it("is reached from its Project's page", async () => {
     const { user } = renderApp("/projects/p1", {
-      api: projectPageApi(aProject(), [anAppListItem()]),
+      api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
     });
 
     await user.click(await screen.findByRole("link", { name: "New App" }));
@@ -68,7 +82,7 @@ describe("creating an App", () => {
   });
 
   it("starts on branch main and a Dockerfile build", async () => {
-    renderApp("/projects/p1/apps/new");
+    renderApp("/projects/p1/apps/new", { api: noConnections });
 
     expect(await screen.findByLabelText("Branch")).toHaveValue("main");
     expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
@@ -76,7 +90,7 @@ describe("creating an App", () => {
   });
 
   it("says a private GitHub repo needs a GitHub Connection, linking to the GitHub page", async () => {
-    renderApp("/projects/p1/apps/new");
+    renderApp("/projects/p1/apps/new", { api: noConnections });
 
     const repo = await screen.findByLabelText("Repository");
     expect(repo).toHaveAccessibleDescription(
@@ -89,7 +103,7 @@ describe("creating an App", () => {
   });
 
   it("builds from a Dockerfile, with its path, context and stage empty, or with Railpack", async () => {
-    renderApp("/projects/p1/apps/new");
+    renderApp("/projects/p1/apps/new", { api: noConnections });
 
     const buildType = await screen.findByLabelText("Build type");
     expect(
@@ -103,7 +117,7 @@ describe("creating an App", () => {
   });
 
   it("has no fields for Railpack, and says its build sees the App's env vars", async () => {
-    const { user } = renderApp("/projects/p1/apps/new");
+    const { user } = renderApp("/projects/p1/apps/new", { api: noConnections });
 
     await user.selectOptions(await screen.findByLabelText("Build type"), "railpack");
 
@@ -118,6 +132,7 @@ describe("creating an App", () => {
   it("creates the App from the form and lands on its page", async () => {
     const { user, calls } = renderApp("/projects/p1/apps/new", {
       api: {
+        ...noConnections,
         "POST /api/v1/apps": () => json<App>(created, { status: 201 }),
         ...appPageApi(created, []),
       },
@@ -146,7 +161,7 @@ describe("creating an App", () => {
   it("shows a validation error beside its field and keeps what was typed", async () => {
     let answer = fieldError(409, "domain", "domain shop.example.com is used by app blog");
     const { user } = renderApp("/projects/p1/apps/new", {
-      api: { "POST /api/v1/apps": () => answer(), ...appPageApi(created, []) },
+      api: { "POST /api/v1/apps": () => answer(), ...appPageApi(created, []), ...noConnections },
     });
 
     await fillIn(user);
@@ -172,6 +187,7 @@ describe("creating an App", () => {
   it("shows an error that names no field above the form, keeping what was typed", async () => {
     const { user } = renderApp("/projects/p1/apps/new", {
       api: {
+        ...noConnections,
         "POST /api/v1/apps": () =>
           json<ErrorResponse>({ error: "internal error" }, { status: 500 }),
       },
@@ -185,7 +201,9 @@ describe("creating an App", () => {
   });
 
   it("goes back to its Project's page on Cancel", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", { api: projectPageApi(aProject(), []) });
+    const { user } = renderApp("/projects/p1/apps/new", {
+      api: { ...projectPageApi(aProject(), []), ...noConnections },
+    });
 
     await user.click(await screen.findByRole("link", { name: "Cancel" }));
 
@@ -208,7 +226,11 @@ describe("editing an App", () => {
   });
   const blog = aProject({ id: "p2", name: "Blog" });
   // What the edit page fetches: the App's page and the Projects to move it to.
-  const editApi = (a: App) => ({ ...appPageApi(a, []), ...projectsListApi([aProject(), blog]) });
+  const editApi = (a: App) => ({
+    ...appPageApi(a, []),
+    ...projectsListApi([aProject(), blog]),
+    ...noConnections,
+  });
 
   it("is reached from the App's page", async () => {
     const { user } = renderApp("/apps/app7", { api: editApi(app) });
@@ -236,7 +258,9 @@ describe("editing an App", () => {
     });
 
     expect(await screen.findByLabelText("Name")).toHaveValue("shop");
-    expect(screen.getByLabelText("Repository")).toHaveValue("https://github.com/example/shop.git");
+    expect(await screen.findByLabelText("Repository")).toHaveValue(
+      "https://github.com/example/shop.git",
+    );
     expect(screen.getByLabelText("Branch")).toHaveValue("main");
     expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
     expect(screen.getByLabelText("Domain")).toHaveValue("shop.example.com");

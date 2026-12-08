@@ -247,6 +247,12 @@ type GitHub interface {
 	// SetWebhook points the App's webhook at url, skipping TLS
 	// verification: the Dashboard's certificate is often self-signed.
 	SetWebhook(ctx context.Context, appID int64, privateKey, url string) error
+	// ListRepositories returns, every page of it, what the installation
+	// whose token is token can read.
+	ListRepositories(ctx context.Context, token string) ([]domain.GitHubRepository, error)
+	// ListBranches returns, every page of it, the branches of owner/repo,
+	// read with an installation's token.
+	ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error)
 }
 
 // GitHubConnections stores the GitHub Connections.

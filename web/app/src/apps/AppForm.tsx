@@ -2,7 +2,9 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import { Link } from "react-router";
 import type { App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
+import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
+import { GitHubSource } from "@/apps/GitHubSource";
 import {
   buttonClass,
   errorsFor,
@@ -12,6 +14,7 @@ import {
   inputClass,
   type FieldControl,
 } from "@/components/form";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** The settings the form edits, by their API names. */
 const fields = [
@@ -88,6 +91,18 @@ export function AppForm({
   // Without the dropdown, an error about project_id shows above the form.
   const { byField, other } = errorsFor(error, movable ? fields : fields.slice(1));
   const projects = useProjects({ enabled: movable });
+  const connections = useGitHubConnections();
+  const [tab, setTab] = useState<string>();
+  const [connection, setConnection] = useState<string>();
+  // A new App starts on GitHub when there is a Connection; a saved one,
+  // when a Connection covers its repo's owner. Until the Connections
+  // load, neither tab is open.
+  const owner = githubRepoOf(initial.repo_url)?.split("/")[0]?.toLowerCase();
+  const covering = connections.data?.find((c) =>
+    initial.repo_url ? c.account_name.toLowerCase() === owner : true,
+  );
+  const source = tab ?? (connections.isPending ? "" : covering ? "github" : "url");
+  const connectionId = connection ?? covering?.id ?? connections.data?.[0]?.id ?? "";
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -151,25 +166,48 @@ export function AppForm({
       <Field label="Name" error={byField.name}>
         {text("name", { autoComplete: "off" })}
       </Field>
-      <Field
-        label="Repository"
-        error={byField.repo_url}
-        hint={
-          <>
-            The git URL to clone, e.g. https://github.com/you/app.git. Private GitHub repos need a{" "}
-            <Link to="/github-connections" className="font-medium text-primary hover:underline">
-              GitHub Connection
-            </Link>
-            .
-          </>
-        }
-      >
-        {text("repo_url", { inputMode: "url", autoComplete: "off" })}
-      </Field>
+      <Tabs value={source} onValueChange={setTab} className="gap-3">
+        <TabsList aria-label="Source">
+          <TabsTrigger value="github">GitHub</TabsTrigger>
+          <TabsTrigger value="url">Git URL</TabsTrigger>
+        </TabsList>
+        <TabsContent value="github" className="grid gap-4.5">
+          <GitHubSource
+            connections={connections.data ?? []}
+            connectionId={connectionId}
+            onConnection={setConnection}
+            repoURL={values.repo_url}
+            branch={values.branch}
+            errors={byField}
+            onChange={(picked) => setValues((v) => ({ ...v, ...picked }))}
+            onPasteURL={() => setTab("url")}
+          />
+        </TabsContent>
+        <TabsContent value="url" className="grid gap-4.5">
+          <Field
+            label="Repository"
+            error={byField.repo_url}
+            hint={
+              <>
+                The git URL to clone, e.g. https://github.com/you/app.git. Private GitHub repos need
+                a{" "}
+                <Link to="/github-connections" className="font-medium text-primary hover:underline">
+                  GitHub Connection
+                </Link>
+                .
+              </>
+            }
+          >
+            {text("repo_url", { inputMode: "url", autoComplete: "off" })}
+          </Field>
+          <div className="grid gap-4.5 sm:grid-cols-2">
+            <Field label="Branch" error={byField.branch} hint="Pushes to it deploy the App.">
+              {text("branch")}
+            </Field>
+          </div>
+        </TabsContent>
+      </Tabs>
       <div className="grid gap-4.5 sm:grid-cols-2">
-        <Field label="Branch" error={byField.branch} hint="Pushes to it deploy the App.">
-          {text("branch")}
-        </Field>
         <Field
           label="Build type"
           error={byField.build_type}
