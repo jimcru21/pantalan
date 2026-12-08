@@ -50,4 +50,6 @@ export const githubPaths = {
   manifests: `${connections}/manifests`,
   /** DELETE one Connection. */
   connection: (id: string) => `${connections}/${encodeURIComponent(id)}`,
+  /** PUT where the Connection's App sends pushes. */
+  webhookURL: (id: string) => `${connections}/${encodeURIComponent(id)}/webhook-url`,
 };

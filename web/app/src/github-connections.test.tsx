@@ -226,3 +226,42 @@ describe("removing a Connection", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 });
+
+describe("sending a Connection's pushes to this address", () => {
+  it("points the App's webhook at the Dashboard the Admin is using", async () => {
+    const moved = { ...acme, webhook_url: `${window.location.origin}/webhooks/github` };
+    const { user, calls } = renderApp("/github-connections", {
+      api: {
+        ...listApi([acme]),
+        [`PUT /api/v1/github-connections/${acme.id}/webhook-url`]: () => json(moved),
+      },
+    });
+    const row = await screen.findByRole("row", { name: /acme/ });
+
+    await user.click(within(row).getByRole("button", { name: "Send pushes to this address" }));
+
+    expect(await within(row).findByRole("status")).toHaveTextContent(
+      `Pushes now go to ${window.location.origin}`,
+    );
+    const put = calls.find((c) => c.method === "PUT");
+    expect(await put?.request.json()).toEqual({ dashboard_url: window.location.origin });
+  });
+
+  it("shows GitHub's refusal on the row", async () => {
+    const { user } = renderApp("/github-connections", {
+      api: {
+        ...listApi([acme]),
+        [`PUT /api/v1/github-connections/${acme.id}/webhook-url`]: () =>
+          json<ErrorResponse>(
+            { error: "github: PATCH /app/hook/config: 503 Service Unavailable" },
+            { status: 502 },
+          ),
+      },
+    });
+    const row = await screen.findByRole("row", { name: /acme/ });
+
+    await user.click(within(row).getByRole("button", { name: "Send pushes to this address" }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent("503 Service Unavailable");
+  });
+});

@@ -3,6 +3,7 @@ import { deleteAppURL, useGitHubConnections } from "@/api/github";
 import type { GitHubConnection } from "@/api/generated/httpapi";
 import { ConnectGitHubButton } from "@/github/ConnectGitHubButton";
 import { RemoveConnectionButton } from "@/github/RemoveConnectionButton";
+import { SendPushesButton } from "@/github/SendPushesButton";
 import { Alert, Table, Td } from "@/components/panel";
 import { formatUTCDate } from "@/lib/format";
 import { Page } from "@/shell/Page";
@@ -56,7 +57,10 @@ export function GitHubConnectionsPage() {
               </Td>
               <Td>{formatUTCDate(conn.created_at)}</Td>
               <Td>
-                <RemoveConnectionButton conn={conn} onRemoved={setRemoved} />
+                <span className="flex items-start gap-2">
+                  <SendPushesButton conn={conn} />
+                  <RemoveConnectionButton conn={conn} onRemoved={setRemoved} />
+                </span>
               </Td>
             </tr>
           ))}

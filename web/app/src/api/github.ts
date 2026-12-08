@@ -7,6 +7,7 @@ import type {
   GitHubConnection,
   GitHubManifestOffer,
   GitHubManifestRequest,
+  GitHubWebhookURLRequest,
 } from "@/api/generated/httpapi";
 import { githubPaths } from "@/api/paths";
 
@@ -34,6 +35,16 @@ export function useConnectGitHub() {
   return useMutation({
     mutationFn: (req: ConnectGitHubRequest) =>
       request<GitHubConnection>(githubPaths.connections, { method: "POST", json: req }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: githubKeys.list }),
+  });
+}
+
+/** PUT the Dashboard's address as where a Connection's App sends pushes. */
+export function useSetWebhookURL(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (req: GitHubWebhookURLRequest) =>
+      request<GitHubConnection>(githubPaths.webhookURL(id), { method: "PUT", json: req }),
     onSuccess: () => void client.invalidateQueries({ queryKey: githubKeys.list }),
   });
 }
