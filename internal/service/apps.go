@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,13 +23,14 @@ type LiveMover interface {
 }
 
 type AppService struct {
-	apps AppRepository
-	live LiveMover
-	now  func() time.Time
+	apps     AppRepository
+	projects ProjectRepository
+	live     LiveMover
+	now      func() time.Time
 }
 
-func NewAppService(apps AppRepository, live LiveMover) *AppService {
-	return &AppService{apps: apps, live: live, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -62,6 +64,14 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	before, err := s.apps.GetApp(ctx, id)
 	if err != nil {
 		return domain.App{}, err
+	}
+	if before.ProjectID != settings.ProjectID {
+		// Checked before Reconnect, which would make the unknown Project a network.
+		if _, err := s.projects.GetProject(ctx, settings.ProjectID); errors.Is(err, domain.ErrNotFound) {
+			return domain.App{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", settings.ProjectID))
+		} else if err != nil {
+			return domain.App{}, err
+		}
 	}
 	save := func() error { return s.apps.UpdateApp(ctx, settings) }
 	if before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name) {

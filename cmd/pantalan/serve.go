@@ -162,7 +162,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		<-eventsDone
 	}()
 
-	apps := service.NewAppService(store, deployer)
+	apps := service.NewAppService(store, store, deployer)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: admins,
 		Files:    web.Dist(),

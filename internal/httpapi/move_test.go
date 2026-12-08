@@ -67,6 +67,20 @@ func TestRenamingAnAppReconnectsItsLiveContainerUnderItsNewInternalName(t *testi
 	}
 }
 
+func TestMovingAnAppToAProjectThatDoesNotExistIsRefusedBeforeDockerIsTouched(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	s.deploy(app, "")
+	s.runQueued()
+
+	if got := s.editApp(app, "web", "nope", "web"); got.status != http.StatusBadRequest || !strings.Contains(got.body, "no Project has ID nope") {
+		t.Fatalf("PUT the App with an unknown project_id = %d %q, want 400 naming it", got.status, got.body)
+	}
+	if _, made := s.runtime.networkList()["pantalan-nope"]; made {
+		t.Errorf("networks after the refused move = %v, want no network for the unknown Project", s.runtime.networkList())
+	}
+}
+
 func TestMovingAnAppWithNothingLiveCreatesTheTargetProjectsNetwork(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")
