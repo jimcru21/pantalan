@@ -406,8 +406,9 @@ its output and exit status.
 drive a `Substrate` that boots a fresh Node per path, run the script as
 `curl | sh` against a fake release built from the working tree, and check
 the result from outside the Node with shared post-install assertions.
-`ci.yml` runs it on every PR in privileged systemd containers (per-distro
-images in `deploy/installtest/images/`) on Debian 12/13 and Ubuntu
+`ci.yml` runs it on every PR to `main` and every push to `main`, in
+privileged systemd containers (per-distro images
+in `deploy/installtest/images/`) on Debian 12/13 and Ubuntu
 24.04/26.04, on amd64 and arm64. `installer-vm.yml` runs the VM-only paths
 (reboot, `IPV6=no` staging, snap Docker, `ssh.socket`, upgrade from the
 previous published release, and the install → reboot → upgrade →
