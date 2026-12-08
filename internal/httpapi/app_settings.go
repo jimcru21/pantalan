@@ -60,8 +60,10 @@ func (s AppSettings) app() domain.App {
 // CreateAppRequest spells the settings out rather than embedding
 // AppSettings, so a decode error names "port", not "AppSettings.port".
 func (c CreateAppRequest) app() domain.App {
-	app := AppSettings{c.ProjectID, c.Name, c.RepoURL, c.Branch, c.BuildType, c.Domain, c.Port,
-		c.DockerfilePath, c.DockerContext, c.BuildStage}.app()
+	app := AppSettings{
+		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType,
+		Domain: c.Domain, Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
+	}.app()
 	app.Env = c.Env
 	return app
 }
