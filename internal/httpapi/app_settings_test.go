@@ -13,7 +13,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	session := s.signedIn()
 
 	got := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"release","build_type":"nixpacks","domain":"shop.example.test","port":3000}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"release","build_type":"dockerfile","domain":"shop.example.test","port":3000}`,
 		withSession(session))
 
 	if got.status != http.StatusCreated {
@@ -25,7 +25,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	}
 	want := map[string]any{
 		"name": "shop", "repo_url": "https://example.test/acme/shop.git", "branch": "release",
-		"build_type": "nixpacks", "domain": "shop.example.test", "port": 3000.0,
+		"build_type": "dockerfile", "domain": "shop.example.test", "port": 3000.0,
 	}
 	for path, v := range want {
 		if field(t, got, path) != v {
@@ -62,11 +62,11 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 	createdAt := field(t, created, "created_at")
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"nixpacks","domain":"store.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"dockerfile","domain":"store.example.test","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod"}`,
 		withSession(session))
 
 	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
-		`"build_type":"nixpacks","domain":"store.example.test","port":8080,` +
+		`"build_type":"dockerfile","domain":"store.example.test","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod",` +
 		`"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt) + `}`
 	assertJSON(t, "PUT /api/v1/apps/{id}", got, http.StatusOK, want)
 	assertJSON(t, "GET the updated App", s.get("/api/v1/apps/"+id, withSession(session)), http.StatusOK, want)
@@ -145,13 +145,16 @@ func TestAnEditCannotChangeEnvVarsOrTheIDOrCreationTime(t *testing.T) {
 // show the message beside that field.
 func TestEachValidationErrorNamesItsField(t *testing.T) {
 	valid := map[string]string{
-		"project_id": "", // the seam's own (see body)
-		"name":       `"shop"`,
-		"repo_url":   `"https://example.test/acme/shop.git"`,
-		"branch":     `"main"`,
-		"build_type": `"dockerfile"`,
-		"domain":     `"shop.example.test"`,
-		"port":       `8080`,
+		"project_id":      "", // the seam's own (see body)
+		"name":            `"shop"`,
+		"repo_url":        `"https://example.test/acme/shop.git"`,
+		"branch":          `"main"`,
+		"build_type":      `"dockerfile"`,
+		"domain":          `"shop.example.test"`,
+		"port":            `8080`,
+		"dockerfile_path": `"docker/Dockerfile"`,
+		"docker_context":  `"."`,
+		"build_stage":     `"runtime"`,
 	}
 	cases := []struct {
 		name   string
@@ -165,6 +168,12 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		{"a missing repository", "repo_url", `""`, http.StatusBadRequest},
 		{"a branch starting with a dash", "branch", `"-x"`, http.StatusBadRequest},
 		{"an unknown build type", "build_type", `"buildpacks"`, http.StatusBadRequest},
+		{"nixpacks, which is gone", "build_type", `"nixpacks"`, http.StatusBadRequest},
+		{"an absolute Dockerfile path", "dockerfile_path", `"/etc/Dockerfile"`, http.StatusBadRequest},
+		{"a Dockerfile path leaving the checkout", "dockerfile_path", `"../Dockerfile"`, http.StatusBadRequest},
+		{"an absolute context", "docker_context", `"/"`, http.StatusBadRequest},
+		{"a context leaving the checkout", "docker_context", `"app/../.."`, http.StatusBadRequest},
+		{"a build stage starting with a dash", "build_stage", `"-x"`, http.StatusBadRequest},
 		{"a domain with a scheme", "domain", `"https://shop.example.test"`, http.StatusBadRequest},
 		{"a negative port", "port", `-1`, http.StatusBadRequest},
 		{"a port too high", "port", `65536`, http.StatusBadRequest},
@@ -173,7 +182,7 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 	}
 	body := func(s *seam, field, value string) string {
 		out := "{"
-		for _, k := range []string{"project_id", "name", "repo_url", "branch", "build_type", "domain", "port"} {
+		for _, k := range []string{"project_id", "name", "repo_url", "branch", "build_type", "domain", "port", "dockerfile_path", "docker_context", "build_stage"} {
 			v := valid[k]
 			if k == "project_id" {
 				v = `"` + s.project() + `"`

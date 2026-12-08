@@ -40,7 +40,8 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 }
 
 // Update replaces the settings of the App with ID id (name, repository,
-// branch, build type, domain, port; the same defaults as Create apply)
+// branch, build type, domain, port, Dockerfile settings; the same
+// defaults as Create apply)
 // and returns the App. Its ID, creation time and env vars stay as they
 // are, and no Deployment starts: the settings take effect on the next
 // one, but for the domain. A new domain serves the live Deployment at

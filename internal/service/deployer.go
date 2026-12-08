@@ -137,7 +137,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	dep.Image = imageRepository(app.ID) + ":" + dep.ID
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, app.BuildType)
-	if err := builder.Build(ctx, BuildRequest{Dir: dir, Image: dep.Image, Logs: logs}); err != nil {
+	if err := builder.Build(ctx, BuildRequest{
+		Dir: dir, Image: dep.Image, Logs: logs,
+		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
+	}); err != nil {
 		return fmt.Errorf("build: %w", err)
 	}
 

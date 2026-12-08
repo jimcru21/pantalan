@@ -3,34 +3,33 @@ package build
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/pantalan/pantalan/internal/execx"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
-// Dockerfile builds with the Dockerfile at the root of the repository.
+// Dockerfile builds with the App's Dockerfile: by default the one at the
+// root of the repository, with its folder as the build context.
 type Dockerfile struct{}
 
 func (Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
-	return execx.Stream(exec.CommandContext(ctx, "docker", "build", "--tag", req.Image, req.Dir), req.Logs)
+	return execx.Stream(exec.CommandContext(ctx, "docker", dockerBuildArgs(req)...), req.Logs)
 }
 
-// ErrNoNixpacks fails a nixpacks build on a Node without the nixpacks
-// binary. The installer never installs it: v1 Nodes build from
-// Dockerfiles only.
-var ErrNoNixpacks = errors.New("nixpacks not installed on this Node")
-
-// Nixpacks detects the language and builds without a Dockerfile. It needs
-// the nixpacks binary on the PATH, which only a hand-built setup has.
-type Nixpacks struct{}
-
-func (Nixpacks) Build(ctx context.Context, req service.BuildRequest) error {
-	if _, err := exec.LookPath("nixpacks"); err != nil {
-		fmt.Fprintln(req.Logs, ErrNoNixpacks)
-		return ErrNoNixpacks
+func dockerBuildArgs(req service.BuildRequest) []string {
+	file := req.DockerfilePath
+	if file == "" {
+		file = "Dockerfile"
 	}
-	return execx.Stream(exec.CommandContext(ctx, "nixpacks", "build", req.Dir, "--name", req.Image), req.Logs)
+	context := filepath.Dir(file)
+	if req.DockerContext != "" {
+		context = req.DockerContext
+	}
+	args := []string{"build", "--file", filepath.Join(req.Dir, file)}
+	if req.BuildStage != "" {
+		args = append(args, "--target="+req.BuildStage)
+	}
+	return append(args, "--tag", req.Image, filepath.Join(req.Dir, context))
 }
