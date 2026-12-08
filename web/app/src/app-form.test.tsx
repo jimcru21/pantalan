@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { App, AppSettings, CreateAppRequest, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
 import { anApp, aProject } from "@/test/fixtures";
@@ -192,9 +192,12 @@ describe("editing an App", () => {
     dockerfile_path: "web/Dockerfile",
     env_names: ["DATABASE_URL"],
   });
+  const blog = aProject({ id: "p2", name: "Blog" });
+  // What the edit page fetches: the App's page and the Projects to move it to.
+  const editApi = (a: App) => ({ ...appPageApi(a, []), ...projectsListApi([aProject(), blog]) });
 
   it("is reached from the App's page", async () => {
-    const { user } = renderApp("/apps/app7", { api: appPageApi(app, []) });
+    const { user } = renderApp("/apps/app7", { api: editApi(app) });
 
     const settings = await screen.findByRole("region", { name: "Settings" });
     await user.click(within(settings).getByRole("link", { name: "Edit" }));
@@ -208,7 +211,7 @@ describe("editing an App", () => {
     let sent: unknown;
     const { user, calls } = renderApp("/apps/app7/edit", {
       api: {
-        ...appPageApi(app, []),
+        ...editApi(app),
         "GET /api/v1/apps/app7": () => json<App>(current),
         "PUT /api/v1/apps/app7": async (req) => {
           sent = await req.json();
@@ -256,7 +259,7 @@ describe("editing an App", () => {
   });
 
   it("leaves the port empty, to be detected, when the App sets none", async () => {
-    renderApp("/apps/app7/edit", { api: appPageApi({ ...app, port: 0 }, []) });
+    renderApp("/apps/app7/edit", { api: editApi({ ...app, port: 0 }) });
 
     const port = await screen.findByLabelText("Port");
     expect(port).toHaveValue("");
@@ -266,7 +269,7 @@ describe("editing an App", () => {
   it("shows a validation error beside its field and keeps what was typed", async () => {
     const { user } = renderApp("/apps/app7/edit", {
       api: {
-        ...appPageApi(app, []),
+        ...editApi(app),
         "PUT /api/v1/apps/app7": fieldError(400, "port", "port must be between 1 and 65535"),
       },
     });
@@ -286,6 +289,53 @@ describe("editing an App", () => {
     expect(window.location.pathname).toBe("/apps/app7/edit");
   });
 
+  it("moves the App to another Project with the same PUT", async () => {
+    let sent: unknown;
+    const { user } = renderApp("/apps/app7/edit", {
+      api: {
+        ...editApi(app),
+        "PUT /api/v1/apps/app7": async (req) => {
+          sent = await req.json();
+          return json<App>({ ...app, project_id: "p2" });
+        },
+      },
+    });
+
+    const project = await screen.findByLabelText("Project");
+    expect(project).toHaveValue("p1");
+    expect(project).toHaveAccessibleDescription(/live container/);
+    await screen.findByRole("option", { name: "Blog" });
+    await user.selectOptions(project, "Blog");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/apps/app7"));
+    expect(sent).toMatchObject({ project_id: "p2", name: "shop" });
+  });
+
+  it("shows a refused move on the Project field and stays open", async () => {
+    const { user } = renderApp("/apps/app7/edit", {
+      api: {
+        ...editApi(app),
+        "PUT /api/v1/apps/app7": fieldError(
+          409,
+          "project_id",
+          "endpoint with name shop already exists",
+        ),
+      },
+    });
+
+    const project = await screen.findByLabelText("Project");
+    await screen.findByRole("option", { name: "Blog" });
+    await user.selectOptions(project, "Blog");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("endpoint with name shop already exists")).toBeVisible();
+    expect(project).toHaveAttribute("aria-invalid", "true");
+    expect(project).toHaveFocus();
+    expect(project).toHaveValue("p2");
+    expect(window.location.pathname).toBe("/apps/app7/edit");
+  });
+
   it("shows a not-found page for an unknown App ID", async () => {
     renderApp("/apps/nosuch/edit", { api: unknownAppApi("nosuch") });
 
@@ -294,7 +344,7 @@ describe("editing an App", () => {
   });
 
   it("goes back to the App's page on Cancel", async () => {
-    const { user } = renderApp("/apps/app7/edit", { api: appPageApi(app, []) });
+    const { user } = renderApp("/apps/app7/edit", { api: editApi(app) });
 
     await user.click(await screen.findByRole("link", { name: "Cancel" }));
 

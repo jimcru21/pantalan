@@ -8,12 +8,16 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// DomainRoutes moves an App's live route when its domain changes;
-// Deployer provides it, since go-live routes the domain too.
+// DomainRoutes moves an App's live route when its domain changes, and
+// its live container when its network or Internal name does; Deployer
+// provides it, since go-live routes the domain and starts the container.
 type DomainRoutes interface {
 	// MoveDomain serves what the App's old domain, from, served under
 	// the domain the App has now.
 	MoveDomain(ctx context.Context, appID, from string)
+	// Reconnect saves an edit that moves the App from before's Project
+	// or Internal name to after's, and moves its live container along.
+	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
 }
 
 type AppService struct {
@@ -44,8 +48,10 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 // defaults as Create apply)
 // and returns the App. Its ID, creation time and env vars stay as they
 // are, and no Deployment starts: the settings take effect on the next
-// one, but for the domain. A new domain serves the live Deployment at
-// once, and the old one stops serving.
+// one, but for the domain, the Project and the Internal name. A new
+// domain serves the live Deployment at once, and the old one stops
+// serving; a new Project or Internal name moves the live container at
+// once (see Deployer.Reconnect).
 func (s *AppService) Update(ctx context.Context, id string, settings domain.App) (domain.App, error) {
 	withDefaults(&settings)
 	settings.ID, settings.Env = id, nil
@@ -56,7 +62,13 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	if err != nil {
 		return domain.App{}, err
 	}
-	if err := s.apps.UpdateApp(ctx, settings); err != nil {
+	save := func() error { return s.apps.UpdateApp(ctx, settings) }
+	if before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name) {
+		err = s.routes.Reconnect(ctx, before, settings, save)
+	} else {
+		err = save()
+	}
+	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
 	if before.Domain != settings.Domain {

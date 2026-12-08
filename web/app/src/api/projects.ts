@@ -13,8 +13,9 @@ export const projectKeys = {
   project: (projectId: string) => ["projects", projectId] as const,
 };
 
-export function useProjects() {
+export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: projectKeys.list,
     queryFn: () => request<Project[]>(projectPaths.projects),
   });

@@ -76,8 +76,13 @@ func TestAnInternalNameClashWithinAProjectIsAConflict(t *testing.T) {
 			}
 		})
 	}
-	if got := s.do(http.MethodPost, "/api/v1/apps", appBody(elsewhere, "My API", "y.example.test"), withToken(adminToken)); got.status != http.StatusCreated {
-		t.Errorf("POST the same Internal name in another Project = %d %q, want 201", got.status, got.body)
+	moved := s.do(http.MethodPost, "/api/v1/apps", appBody(elsewhere, "My API", "y.example.test"), withToken(adminToken))
+	if moved.status != http.StatusCreated {
+		t.Fatalf("POST the same Internal name in another Project = %d %q, want 201", moved.status, moved.body)
+	}
+	got := s.do(http.MethodPut, "/api/v1/apps/"+field(t, moved, "id").(string), appBody(s.project(), "My API", "y.example.test"), withToken(adminToken))
+	if got.status != http.StatusConflict || field(t, got, "field") != "name" || !strings.Contains(got.body, "my-api") {
+		t.Errorf("PUT a move into a Project with the same Internal name = %d %q, want 409 about name naming my-api", got.status, got.body)
 	}
 }
 

@@ -275,6 +275,7 @@ type fakeRuntime struct {
 	networks   map[string]map[string]string // labels by network name
 	networkErr error                        // non-nil: EnsureNetwork fails with it
 	removeErr  error                        // non-nil: RemoveNetwork fails with it
+	connectErr map[string]error             // by network: Connect to it fails with that
 }
 
 type fakeContainer struct {
@@ -401,6 +402,45 @@ func (r *fakeRuntime) networkList() map[string]map[string]string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return maps.Clone(r.networks)
+}
+
+// Disconnect fails, as docker network disconnect does, when the
+// container isn't on the network.
+func (r *fakeRuntime) Disconnect(_ context.Context, network, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.containers[id]
+	if !ok || c.network != network {
+		return fmt.Errorf("container %s is not connected to network %s", id, network)
+	}
+	c.network, c.alias = "", ""
+	r.containers[id] = c
+	return nil
+}
+
+// Connect fails with what refuseConnect set for the network, or when the
+// network or the container is missing.
+func (r *fakeRuntime) Connect(_ context.Context, network, id, alias string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.containers[id]
+	_, exists := r.networks[network]
+	switch {
+	case r.connectErr[network] != nil:
+		return r.connectErr[network]
+	case !ok || !exists:
+		return fmt.Errorf("no such container %s or network %s", id, network)
+	}
+	c.network, c.alias = network, alias
+	r.containers[id] = c
+	return nil
+}
+
+// refuseConnect makes every Connect to network from now on fail with err.
+func (r *fakeRuntime) refuseConnect(network string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.connectErr = map[string]error{network: err}
 }
 
 // networkOf is the network the container with ID id joined, and its alias there.
