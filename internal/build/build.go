@@ -3,6 +3,7 @@ package build
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 
@@ -15,21 +16,53 @@ import (
 type Dockerfile struct{}
 
 func (Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
+	file, context := dockerPaths(req)
+	if err := inCheckout(req.Dir, file, "Dockerfile"); err != nil {
+		return err
+	}
+	if err := inCheckout(req.Dir, context, "build context"); err != nil {
+		return err
+	}
 	return execx.Stream(exec.CommandContext(ctx, "docker", dockerBuildArgs(req)...), req.Logs)
 }
 
-func dockerBuildArgs(req service.BuildRequest) []string {
-	file := req.DockerfilePath
+// dockerPaths are the Dockerfile and the build context, relative to the checkout.
+func dockerPaths(req service.BuildRequest) (file, context string) {
+	file = req.DockerfilePath
 	if file == "" {
 		file = "Dockerfile"
 	}
-	context := filepath.Dir(file)
+	context = filepath.Dir(file)
 	if req.DockerContext != "" {
 		context = req.DockerContext
 	}
+	return file, context
+}
+
+func dockerBuildArgs(req service.BuildRequest) []string {
+	file, context := dockerPaths(req)
 	args := []string{"build", "--file", filepath.Join(req.Dir, file)}
 	if req.BuildStage != "" {
 		args = append(args, "--target="+req.BuildStage)
 	}
 	return append(args, "--tag", req.Image, filepath.Join(req.Dir, context))
+}
+
+// inCheckout refuses path, relative to the checkout dir, when it is
+// missing or leads outside dir once its symlinks are followed: the App's
+// settings are checked as text when saved, but a repo's symlinks only
+// show here.
+func inCheckout(dir, path, what string) error {
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(filepath.Join(dir, path))
+	if err != nil {
+		return fmt.Errorf("the %s %s is not in the repository", what, path)
+	}
+	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("the %s %s leads outside the repository", what, path)
+	}
+	return nil
 }
