@@ -102,7 +102,7 @@ function EnvVars({ appId, names }: { appId: string; names: string[] }) {
       {names.length > 0 ? (
         <ul className="m-0 flex list-none flex-wrap gap-2 px-4 py-3">
           {names.map((name) => (
-            <li key={name} className="rounded-md bg-secondary px-2 py-0.5 font-mono text-[0.92em]">
+            <li key={name} className="rounded-md bg-secondary px-2 py-0.5 font-mono text-code">
               {name}
             </li>
           ))}
@@ -176,14 +176,14 @@ function History({ deployments }: { deployments: Deployment[] }) {
 function Commit({ sha }: { sha: string }) {
   if (!sha) return <span className="text-muted-foreground">–</span>;
   return (
-    <span title={sha} className="font-mono text-[0.92em]">
+    <span title={sha} className="font-mono text-code">
       {sha.slice(0, 7)}
     </span>
   );
 }
 
 function Mono({ children }: { children: ReactNode }) {
-  return <span className="font-mono text-[0.92em]">{children}</span>;
+  return <span className="font-mono text-code">{children}</span>;
 }
 
 function ErrorCard({ error }: { error: Error }) {

@@ -63,7 +63,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
           <h2 id={titleId} className="m-0 text-base font-semibold">
             Delete {app.name}?
           </h2>
-          <div id={descriptionId} className="grid gap-2 text-[13px]">
+          <div id={descriptionId} className="grid gap-2 text-meta">
             <p className="m-0">Deleting the App removes, from this Node:</p>
             <ul className="m-0 grid list-disc gap-1 pl-5">
               <li>its container, so the App stops running,</li>

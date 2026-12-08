@@ -24,7 +24,7 @@ export function RedeployButton({ appId, deploymentId }: { appId: string; deploym
   return (
     <span className="flex items-center gap-3">
       {deploy.error && (
-        <span role="alert" className="text-[13px] text-destructive">
+        <span role="alert" className="text-meta text-destructive">
           Redeploy failed: {deploy.error.message}
         </span>
       )}

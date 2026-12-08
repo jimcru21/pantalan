@@ -81,7 +81,7 @@ function ContainersTab() {
               {c.app && (
                 <span
                   title="Pantalan App"
-                  className="ml-1.5 inline-block rounded-full bg-accent px-[7px] py-px align-[1px] text-[11px] font-semibold text-primary"
+                  className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary"
                 >
                   {c.app.name ?? c.app.id}
                 </span>
@@ -164,11 +164,11 @@ function DockerTab() {
     ],
     ["Storage driver", data.driver],
     ["Cgroup", `v${data.cgroup_version}${data.cgroup_driver ? ` (${data.cgroup_driver})` : ""}`],
-    ["Root dir", <span className="font-mono text-[0.92em]">{data.root_dir}</span>],
+    ["Root dir", <span className="font-mono text-code">{data.root_dir}</span>],
     [
       "Warnings",
       data.warnings.length ? (
-        <ul className="list-disc pl-[18px] text-warn">
+        <ul className="list-disc pl-4.5 text-warn">
           {data.warnings.map((w) => (
             <li key={w}>{w}</li>
           ))}
@@ -188,7 +188,7 @@ function DockerTab() {
             type="button"
             onClick={() => void refetch()}
             disabled={isFetching}
-            className="cursor-pointer rounded-md border px-2.5 py-[5px] font-medium hover:bg-secondary disabled:cursor-default disabled:opacity-60"
+            className="cursor-pointer rounded-md border px-2.5 py-1.25 font-medium hover:bg-secondary disabled:cursor-default disabled:opacity-60"
           >
             Refresh
           </button>
@@ -311,14 +311,14 @@ function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
       <p className="m-0 text-muted-foreground">{error.message}</p>
       <p className="m-0 text-muted-foreground">
         Check the daemon on the Node with{" "}
-        <code className="font-mono text-[0.92em]">systemctl status docker</code>.
+        <code className="font-mono text-code">systemctl status docker</code>.
       </p>
       {onRetry && (
         <p className="m-0 mt-1.5">
           <button
             type="button"
             onClick={onRetry}
-            className="cursor-pointer rounded-md border px-2.5 py-[5px] font-medium hover:bg-secondary"
+            className="cursor-pointer rounded-md border px-2.5 py-1.25 font-medium hover:bg-secondary"
           >
             Refresh
           </button>

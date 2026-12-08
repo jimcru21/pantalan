@@ -23,7 +23,7 @@ export function DeploymentStatus({ status }: { status?: Status }) {
   return (
     <span
       className={cn(
-        "inline-block rounded-full px-2 py-px text-[11px] font-semibold whitespace-nowrap",
+        "inline-block rounded-full px-2 py-px text-2xs font-semibold whitespace-nowrap",
         look.className,
       )}
     >

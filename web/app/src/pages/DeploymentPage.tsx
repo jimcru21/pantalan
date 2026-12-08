@@ -47,7 +47,7 @@ export function DeploymentPage() {
         }
       >
         No Deployment of this App has the ID{" "}
-        <code className="font-mono text-[0.92em]">{deploymentId}</code>.
+        <code className="font-mono text-code">{deploymentId}</code>.
       </NotFoundPage>
     );
   }
@@ -98,7 +98,7 @@ function DeploymentLog({ appId, deploymentId }: { appId: string; deploymentId: s
           href={appPaths.deploymentLog(appId, deploymentId)}
           target="_blank"
           rel="noreferrer"
-          className="text-[13px]"
+          className="text-meta"
         >
           Full log as plain text
         </a>
@@ -164,5 +164,5 @@ function Pending() {
 }
 
 function Mono({ children }: { children: ReactNode }) {
-  return <span className="font-mono text-[0.92em]">{children}</span>;
+  return <span className="font-mono text-code">{children}</span>;
 }

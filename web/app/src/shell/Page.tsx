@@ -21,7 +21,7 @@ export function Page({
     <main className="grid min-w-0 content-start gap-5 p-6">
       <div className="grid gap-1">
         {up && (
-          <Link to={up.to} className="text-[13px] text-muted-foreground hover:text-foreground">
+          <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
             <span aria-hidden>← </span>
             {up.label}
           </Link>
@@ -51,7 +51,7 @@ export function NotFoundPage({
       <div className="grid gap-2 rounded-lg border bg-card px-4 py-8 text-center shadow-xs">
         <p className="m-0 text-muted-foreground">{children}</p>
         <p className="m-0">
-          <Link to={back.to} className="font-medium">
+          <Link to={back.to} className="font-medium text-primary hover:underline">
             {back.label}
           </Link>
         </p>

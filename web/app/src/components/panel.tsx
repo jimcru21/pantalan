@@ -7,7 +7,7 @@ export function Alert({ children }: { children: ReactNode }) {
   return (
     <p
       role="alert"
-      className="mx-4 my-3 rounded-md bg-destructive-soft px-3 py-2.5 text-[13px] text-destructive"
+      className="mx-4 my-3 rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
     >
       {children}
     </p>
@@ -72,7 +72,7 @@ export function Table({
   children: ReactNode;
 }) {
   const table = (
-    <table aria-label={label} className="w-full border-collapse text-[13px]">
+    <table aria-label={label} className="w-full border-collapse text-meta">
       <thead>
         <tr>
           {head.map((col) => {
@@ -129,7 +129,7 @@ export function Td({
       className={cn(
         "border-b px-4 py-2 text-left align-top whitespace-nowrap",
         num && "text-right tabular-nums",
-        mono && "font-mono text-[0.92em]",
+        mono && "font-mono text-code",
         bad && "text-destructive",
         muted && "text-muted-foreground",
       )}

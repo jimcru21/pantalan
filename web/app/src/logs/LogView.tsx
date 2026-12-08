@@ -54,7 +54,7 @@ export function LogView({
         // Focusable, so the keyboard can scroll it.
         tabIndex={0}
         onScroll={onScroll}
-        className="max-h-[60vh] min-h-24 overflow-auto bg-secondary px-4 py-3 font-mono text-[12px] leading-[1.55]"
+        className="max-h-[60vh] min-h-24 overflow-auto bg-secondary px-4 py-3 font-mono text-xs leading-[1.55]"
       >
         {stream.omitted && (
           <p className="m-0 text-muted-foreground italic">Earlier output omitted</p>

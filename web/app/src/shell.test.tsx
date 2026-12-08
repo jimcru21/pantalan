@@ -17,6 +17,8 @@ describe("the Dashboard shell", () => {
     expect(nav).toContainElement(screen.getByRole("link", { name: "Apps" }));
     expect(screen.getByRole("link", { name: "Apps" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
+    // The nav styling reaches the link through TooltipTrigger's Slot.
+    expect(screen.getByRole("link", { name: "Apps" })).toHaveClass("rounded-md");
   });
 
   it("moves between Overview and Apps without a reload, with back and forward", async () => {

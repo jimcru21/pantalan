@@ -77,7 +77,7 @@ function EnvEditor({
       ref={form}
       noValidate
       onSubmit={submit}
-      className="grid max-w-2xl gap-[18px] rounded-lg border bg-card p-5 shadow-xs"
+      className="grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
     >
       {other && <FormAlert>{other}</FormAlert>}
       <Field
@@ -90,7 +90,7 @@ function EnvEditor({
             {...c}
             name="env"
             rows={14}
-            className={`${inputClass} font-mono text-[13px]`}
+            className={`${inputClass} font-mono text-meta`}
             autoCapitalize="none"
             autoComplete="off"
             spellCheck={false}
@@ -106,7 +106,7 @@ function EnvEditor({
       {saved && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-ok-soft px-3 py-2.5 text-[13px]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-ok-soft px-3 py-2.5 text-meta"
         >
           <span>Saved. The env vars take effect on the next Deployment.</span>
           <DeployButton

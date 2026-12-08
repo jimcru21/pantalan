@@ -6,7 +6,7 @@ import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-// A sidebar entry: a page link or the sign-out button.
+// A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
   "flex items-center gap-3 rounded-md px-3.5 py-2.5 whitespace-nowrap text-sidebar-foreground no-underline outline-none",
   "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent focus-visible:text-sidebar-accent-foreground",
@@ -41,7 +41,7 @@ export function Shell() {
         collapsed ? "[--sidebar-width:4rem]" : "[--sidebar-width:13.75rem]",
       )}
     >
-      <aside className="sticky top-0 flex h-screen flex-col overflow-hidden bg-sidebar text-sidebar-foreground">
+      <aside className="sticky top-0 flex h-screen flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <div className="flex h-14 items-center gap-2.5 px-4 font-extrabold whitespace-nowrap text-sidebar-accent-foreground">
           <span className="grid size-8 flex-none place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
             P
@@ -55,17 +55,22 @@ export function Shell() {
                 <NavLink
                   to={to}
                   end={end}
-                  className={({ isActive }) =>
-                    cn(navItem, isActive && "bg-sidebar-accent text-sidebar-accent-foreground")
-                  }
+                  // Not a className function: TooltipTrigger's Slot would stringify it.
+                  // NavLink marks the current page with aria-current instead.
+                  className={cn(
+                    navItem,
+                    "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
+                  )}
                 >
-                  <Icon aria-hidden className="size-[18px] flex-none" />
+                  <Icon aria-hidden className="size-4.5 flex-none" />
                   <Label collapsed={collapsed}>{label}</Label>
                 </NavLink>
               </TooltipTrigger>
               {collapsed && <TooltipContent side="right">{label}</TooltipContent>}
             </Tooltip>
           ))}
+        </nav>
+        <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -74,26 +79,26 @@ export function Shell() {
                 onClick={() => signOut.mutate()}
                 className={cn(navItem, "w-full cursor-pointer text-left")}
               >
-                <LogOut aria-hidden className="size-[18px] flex-none" />
+                <LogOut aria-hidden className="size-4.5 flex-none" />
                 <Label collapsed={collapsed}>Sign out</Label>
               </button>
             </TooltipTrigger>
             {collapsed && <TooltipContent side="right">Sign out</TooltipContent>}
           </Tooltip>
-        </nav>
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          onClick={() => setCollapsed(!collapsed)}
-          className="mt-auto flex cursor-pointer items-center gap-3 border-t border-sidebar-border px-[1.3rem] py-3.5 whitespace-nowrap text-sidebar-foreground hover:text-sidebar-accent-foreground"
-        >
-          <ChevronLeft
-            aria-hidden
-            className={cn("size-[18px] flex-none transition-transform", collapsed && "rotate-180")}
-          />
-          <Label collapsed={collapsed}>Collapse</Label>
-        </button>
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setCollapsed(!collapsed)}
+            className={cn(navItem, "w-full cursor-pointer text-left")}
+          >
+            <ChevronLeft
+              aria-hidden
+              className={cn("size-4.5 flex-none transition-transform", collapsed && "rotate-180")}
+            />
+            <Label collapsed={collapsed}>Collapse</Label>
+          </button>
+        </div>
       </aside>
       <div className="min-w-0">
         <Outlet />
@@ -101,7 +106,7 @@ export function Shell() {
       {signOut.isError && (
         <div
           role="alert"
-          className="fixed right-4 bottom-4 rounded-md bg-destructive-soft px-3 py-2.5 text-[13px] text-destructive shadow-sm"
+          className="fixed right-4 bottom-4 rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive shadow-sm"
         >
           Sign-out failed: you are still signed in. Try again.
         </div>
