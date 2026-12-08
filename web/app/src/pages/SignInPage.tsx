@@ -21,9 +21,9 @@ export function SignInPage() {
 
   return (
     <main className="grid min-h-screen place-items-center px-4 py-6">
-      <div className="grid w-full max-w-[380px] gap-[18px] rounded-xl border bg-card p-7 shadow-sm">
+      <div className="grid w-full max-w-95 gap-4.5 rounded-xl border bg-card p-7 shadow-sm">
         <div className="flex items-center gap-2.5 text-lg font-bold">
-          <span className="grid size-[30px] flex-none place-items-center rounded-lg bg-primary font-extrabold text-primary-foreground">
+          <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-primary font-extrabold text-primary-foreground">
             P
           </span>
           Pantalan
@@ -31,7 +31,7 @@ export function SignInPage() {
         <div>
           <h1 className="text-base font-semibold">Sign in to the Dashboard</h1>
           {info.data && (
-            <p className="text-[13px] [overflow-wrap:anywhere] text-muted-foreground">
+            <p className="text-meta [overflow-wrap:anywhere] text-muted-foreground">
               {info.data.hostname} · <span className="font-mono">{info.data.address}</span>
             </p>
           )}
@@ -47,8 +47,8 @@ export function SignInPage() {
         )}
         <div className="grid gap-1.5 border-t pt-3.5 text-xs text-muted-foreground">
           <span>
-            <Lock aria-hidden className="inline size-[13px] align-[-2px]" /> Before signing in,
-            check that your browser shows the certificate fingerprint that{" "}
+            <Lock aria-hidden className="inline size-3.25 align-[-2px]" /> Before signing in, check
+            that your browser shows the certificate fingerprint that{" "}
             <Code>sudo pantalan tls fingerprint</Code> prints on the server.
           </span>
           <span>
@@ -88,7 +88,7 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
   }
 
   return (
-    <form className="grid gap-[18px]" method="post" onSubmit={submit}>
+    <form className="grid gap-4.5" method="post" onSubmit={submit}>
       {throttledFor > 0 ? (
         <Alert>
           Too many attempts. Try again in {formatWait(throttledFor)}, or run{" "}
@@ -186,7 +186,7 @@ function Alert({ children }: { children: ReactNode }) {
   return (
     <div
       role="alert"
-      className="rounded-md bg-destructive-soft px-3 py-2.5 text-[13px] text-destructive"
+      className="rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
     >
       {children}
     </div>
@@ -194,7 +194,7 @@ function Alert({ children }: { children: ReactNode }) {
 }
 
 const inputClass =
-  "w-full rounded-md border bg-card px-[11px] py-[9px] outline-none focus:border-primary focus:ring-3 focus:ring-accent";
+  "w-full rounded-md border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent";
 
 function Field({
   label,
@@ -207,7 +207,7 @@ function Field({
 }) {
   return (
     <div className="grid gap-1.5">
-      <label htmlFor={htmlFor} className="text-[13px] font-medium">
+      <label htmlFor={htmlFor} className="text-meta font-medium">
         {label}
       </label>
       {children}
@@ -216,5 +216,5 @@ function Field({
 }
 
 function Code({ children }: { children: ReactNode }) {
-  return <code className="font-mono text-[0.95em]">{children}</code>;
+  return <code className="font-mono text-code">{children}</code>;
 }

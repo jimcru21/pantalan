@@ -8,7 +8,7 @@ import { ApiError } from "@/api/client";
 import { cn } from "@/lib/utils";
 
 const control =
-  "w-full rounded-md border bg-card px-[11px] py-[9px] outline-none focus:border-primary focus:ring-3 focus:ring-accent aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
+  "w-full rounded-md border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
 
 /** Classes for a text <input> (or <select>) inside a Field. */
 export const inputClass = control;
@@ -19,7 +19,7 @@ export const buttonClass = {
   secondary:
     "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-3.5 py-2 font-medium text-foreground no-underline hover:bg-secondary",
   small:
-    "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-2.5 py-1 text-[13px] font-medium text-foreground no-underline hover:bg-secondary",
+    "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline hover:bg-secondary",
 };
 
 /** What a Field hands its control: spread it onto the <input> or <select>. */
@@ -55,7 +55,7 @@ export function Field({
   const describedBy = [error && errorId, hint && hintId].filter(Boolean).join(" ");
   return (
     <div className="grid content-start gap-1.5">
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-meta font-medium">
         {label}
       </label>
       {children({
@@ -64,7 +64,7 @@ export function Field({
         "aria-describedby": describedBy || undefined,
       })}
       {error && (
-        <p id={errorId} className="m-0 text-[13px] text-destructive">
+        <p id={errorId} className="m-0 text-meta text-destructive">
           {error}
         </p>
       )}
@@ -83,7 +83,7 @@ export function FormAlert({ children, className }: { children: ReactNode; classN
     <div
       role="alert"
       className={cn(
-        "rounded-md bg-destructive-soft px-3 py-2.5 text-[13px] text-destructive",
+        "rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive",
         className,
       )}
     >

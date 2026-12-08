@@ -18,7 +18,7 @@ export function TopBar({ node }: { node: Node | undefined }) {
             {host ? (
               <>
                 <b className="whitespace-nowrap">{host.hostname}</b>
-                <span className="truncate font-mono text-[0.92em] text-muted-foreground">
+                <span className="truncate font-mono text-code text-muted-foreground">
                   {node.ip} · {host.os} · {node.arch}
                 </span>
               </>

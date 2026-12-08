@@ -90,7 +90,7 @@ export function AppForm({
       ref={form}
       noValidate
       onSubmit={submit}
-      className="grid max-w-2xl gap-[18px] rounded-lg border bg-card p-5 shadow-xs"
+      className="grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
     >
       {other && <FormAlert>{other}</FormAlert>}
       <Field label="Name" error={byField.name}>
@@ -103,7 +103,7 @@ export function AppForm({
       >
         {text("repo_url", { inputMode: "url", autoComplete: "off" })}
       </Field>
-      <div className="grid gap-[18px] sm:grid-cols-2">
+      <div className="grid gap-4.5 sm:grid-cols-2">
         <Field label="Branch" error={byField.branch} hint="Pushes to it deploy the App.">
           {text("branch")}
         </Field>
@@ -112,7 +112,8 @@ export function AppForm({
             <select
               {...c}
               name="build_type"
-              className={inputClass}
+              // A native select sizes its line box differently: match the inputs' height.
+              className={`${inputClass} h-10`}
               value={values.build_type}
               onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
             >
@@ -122,7 +123,7 @@ export function AppForm({
           )}
         </Field>
       </div>
-      <div className="grid gap-[18px] sm:grid-cols-2">
+      <div className="grid gap-4.5 sm:grid-cols-2">
         <Field
           label="Domain"
           error={byField.domain}
@@ -138,7 +139,7 @@ export function AppForm({
           {text("port", { inputMode: "numeric" })}
         </Field>
       </div>
-      {note && <p className="m-0 text-[13px] text-muted-foreground">{note}</p>}
+      {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">
         <button type="submit" disabled={pending} className={buttonClass.primary}>
           {submitLabel}

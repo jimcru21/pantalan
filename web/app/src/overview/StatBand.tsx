@@ -43,7 +43,7 @@ export function StatBand({ node }: { node: Node | undefined }) {
               <>
                 <Value>
                   {node.docker.containers.running}/{node.docker.containers.total}{" "}
-                  <small className="text-[13px] font-medium text-muted-foreground">running</small>
+                  <small className="text-meta font-medium text-muted-foreground">running</small>
                 </Value>
                 {node.docker.containers.unhealthy > 0 && (
                   <Sub bad>{node.docker.containers.unhealthy} unhealthy</Sub>
@@ -73,7 +73,7 @@ function Disk({ disk }: { disk: DiskTile }) {
     <Tile label={`Disk ${disk.path}`}>
       <Value>
         {formatBytes(disk.free)}{" "}
-        <small className="text-[13px] font-medium text-muted-foreground">free</small>
+        <small className="text-meta font-medium text-muted-foreground">free</small>
       </Value>
       <Sub>of {formatBytes(disk.total)}</Sub>
       <div
@@ -110,7 +110,7 @@ function Tile({
       role="group"
       aria-label={label}
       className={cn(
-        "grid min-w-0 content-start gap-1 px-[18px] py-4 shadow-[1px_0_0_var(--border),0_1px_0_var(--border)]",
+        "grid min-w-0 content-start gap-1 px-4.5 py-4 shadow-[1px_0_0_var(--border),0_1px_0_var(--border)]",
         className,
       )}
     >

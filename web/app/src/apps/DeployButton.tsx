@@ -18,14 +18,14 @@ export function DeployButton({
   return (
     <span className="flex items-center gap-3">
       {deploy.error && (
-        <span role="alert" className="text-[13px] text-destructive">
+        <span role="alert" className="text-meta text-destructive">
           Deploy failed: {deploy.error.message}
         </span>
       )}
       <button
         type="button"
         onClick={() => deploy.mutate({}, { onSuccess: onDeployed })}
-        className="cursor-pointer rounded-md bg-primary px-3 py-[5px] font-semibold text-primary-foreground"
+        className="cursor-pointer rounded-md bg-primary px-3 py-1.25 font-semibold text-primary-foreground"
       >
         Deploy
       </button>

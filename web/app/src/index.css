@@ -26,9 +26,9 @@
   --accent-foreground: #171a1f;
   --destructive: #c2333a;
   --destructive-soft: #fbe6e7;
-  --ok: #1a8a4a;
+  --ok: #157a3f;
   --ok-soft: #e3f4ea;
-  --warn: #b26a00;
+  --warn: #985a00;
   --warn-soft: #fdf1dc;
   --border: #e2e5ea;
   --input: #e2e5ea;
@@ -85,6 +85,13 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+
+  /* Type sizes between Tailwind's: meta is the 13px secondary text (labels,
+     hints, tables, alerts), 2xs the 11px badges and counts; code shrinks
+     inline monospace to sit level with the text around it. */
+  --text-meta: 0.8125rem;
+  --text-2xs: 0.6875rem;
+  --text-code: 0.92em;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
