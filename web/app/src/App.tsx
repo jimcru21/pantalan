@@ -13,6 +13,7 @@ import { EditAppPage } from "@/pages/EditAppPage";
 import { EnvPage } from "@/pages/EnvPage";
 import { NewAppPage } from "@/pages/NewAppPage";
 import { OverviewPage } from "@/pages/OverviewPage";
+import { ProjectsPrototype } from "@/pages/ProjectsPrototype";
 import { SignInPage } from "@/pages/SignInPage";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
@@ -25,6 +26,8 @@ const routes = [
     children: [
       { index: true, element: <OverviewPage /> },
       { path: "apps", element: <AppsPage /> },
+      { path: "projects", element: <ProjectsPrototype /> }, // PROTOTYPE
+      { path: "projects/:projectId", element: <ProjectsPrototype /> }, // PROTOTYPE
       { path: "apps/:appId", element: <AppPage /> },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
       { path: "apps/new", element: <NewAppPage /> },

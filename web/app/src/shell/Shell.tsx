@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Boxes, ChevronLeft, LayoutDashboard, LogOut, type LucideIcon } from "lucide-react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { ChevronLeft, FolderKanban, LayoutDashboard, LogOut, type LucideIcon } from "lucide-react";
+import { NavLink, Outlet, useNavigate, useSearchParams } from "react-router";
+import { useStubProjects } from "@/pages/ProjectsPrototype";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,7 @@ const navItem = cn(
 // on the pages under it (an App, a Deployment).
 const nav: { to: string; label: string; icon: LucideIcon; end: boolean }[] = [
   { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/apps", label: "Apps", icon: Boxes, end: false },
+  { to: "/projects", label: "Projects", icon: FolderKanban, end: false }, // PROTOTYPE: was Apps
 ];
 
 /**
@@ -27,6 +28,9 @@ export function Shell() {
   useSessionCheck();
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
+  const [params] = useSearchParams(); // PROTOTYPE
+  const treeNav = params.get("variant") === "B";
+  const projects = useStubProjects();
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -69,6 +73,30 @@ export function Shell() {
               {collapsed && <TooltipContent side="right">{label}</TooltipContent>}
             </Tooltip>
           ))}
+          {/* PROTOTYPE variant B: the Projects themselves in the sidebar */}
+          {treeNav && !collapsed && (
+            <div className="grid gap-0.5 pl-6">
+              {projects.map((p) => (
+                <NavLink
+                  key={p.id}
+                  to={`/projects/${p.id}?variant=B`}
+                  className={cn(
+                    navItem,
+                    "py-1.5 text-meta aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
+                  )}
+                >
+                  <span className="truncate">{p.name}</span>
+                  <span className="ml-auto text-2xs opacity-60">{p.apps.length}</span>
+                </NavLink>
+              ))}
+              <button
+                type="button"
+                className={cn(navItem, "cursor-pointer py-1.5 text-meta opacity-70")}
+              >
+                + New Project
+              </button>
+            </div>
+          )}
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
           <Tooltip>
