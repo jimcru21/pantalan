@@ -15,6 +15,7 @@ import (
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/dashboard"
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/github"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/httpapi"
@@ -163,6 +164,12 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Apps:          apps,
 		Deployer:      deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
+		GitHub: service.NewGitHubService(service.GitHubDeps{
+			Connections: store,
+			GitHub:      github.New(),
+			Hostname:    hostname,
+			Now:         world.now,
+		}),
 		Sessions:      admins,
 		Hostname:      hostname,
 		Host:          sampler,

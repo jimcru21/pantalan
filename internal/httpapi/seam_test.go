@@ -47,6 +47,7 @@ type seam struct {
 	host      *fakeHost
 	docker    *fakeDocker
 	events    *fakeEvents
+	github    *fakeGitHub
 	stopping  chan struct{} // close it to shut the service down
 	dataDir   string        // the Deployer's: Deployment Logs and build checkouts
 	// store is the services' own, for a scene no service can set up in
@@ -109,6 +110,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		scheduler: &fakeScheduler{},
 		host:      &fakeHost{},
 		events:    &fakeEvents{},
+		github:    newFakeGitHub(),
 		stopping:  make(chan struct{}),
 		store:     store,
 	}
@@ -139,7 +141,13 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Log:      log,
 	})
 	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
-		Apps:          s.apps,
+		Apps: s.apps,
+		GitHub: service.NewGitHubService(service.GitHubDeps{
+			Connections: store,
+			GitHub:      s.github,
+			Hostname:    "node",
+			Now:         s.clock.Now,
+		}),
 		Deployer:      s.deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
 		Sessions:      s.admins,

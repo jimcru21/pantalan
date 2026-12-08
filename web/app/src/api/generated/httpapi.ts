@@ -66,6 +66,45 @@ export interface AppEnv {
 }
 
 //////////
+// source: github_connections.go
+
+/**
+ * GitHubConnection is how every answer shows a GitHub Connection: never
+ * its private key or webhook secret. RepositoriesURL is where on GitHub
+ * the Admin chooses the repos it can read: the installation's settings,
+ * or installing the App when it isn't installed yet.
+ */
+export interface GitHubConnection extends domain.GitHubConnection {
+  repositories_url: string;
+}
+/**
+ * GitHubManifestRequest is POST /api/v1/github-connections/manifests'
+ * body. Organization is empty for the GitHub user's own account;
+ * DashboardURL is the browser's origin, which GitHub returns to.
+ */
+export interface GitHubManifestRequest {
+  organization?: string;
+  dashboard_url: string;
+}
+/**
+ * GitHubManifestOffer is the manifest to post, as the form field
+ * "manifest", to PostURL, which carries State.
+ */
+export interface GitHubManifestOffer {
+  post_url: string;
+  manifest: any /* domain.GitHubManifest */;
+  state: string;
+}
+/**
+ * ConnectGitHubRequest is POST /api/v1/github-connections' body: what
+ * GitHub returned to /github-connections/created.
+ */
+export interface ConnectGitHubRequest {
+  code: string;
+  state: string;
+}
+
+//////////
 // source: node_types.go
 
 /**

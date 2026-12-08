@@ -1,0 +1,146 @@
+package github_test
+
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/github"
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+// A local server stands in for api.github.com.
+func newClient(t *testing.T, handler http.HandlerFunc) *github.Client {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	c := github.New()
+	c.API = srv.URL
+	c.Now = func() time.Time { return time.Unix(1_800_000_000, 0) }
+	return c
+}
+
+func TestConvertManifestReturnsTheAppGitHubCreated(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/app-manifests/the-code/conversions" {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":42,"slug":"pantalan-node-abcd","html_url":"https://github.com/apps/pantalan-node-abcd",
+			"owner":{"login":"acme","type":"Organization"},"pem":"PEM","webhook_secret":"whsec","client_secret":"cs"}`))
+	})
+
+	app, err := c.ConvertManifest(t.Context(), "the-code")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := service.GitHubApp{ID: 42, URL: "https://github.com/apps/pantalan-node-abcd", AccountName: "acme",
+		AccountType: "Organization", PrivateKey: "PEM", WebhookSecret: "whsec"}
+	if app != want {
+		t.Errorf("app = %+v, want %+v", app, want)
+	}
+}
+
+func TestFindInstallationAsksAsTheAppWithAJWTItsKeySigned(t *testing.T) {
+	key, keyPEM := newKey(t)
+	installations := `[{"id":7,"html_url":"https://github.com/settings/installations/7"}]`
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/installations" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := checkJWT(&key.PublicKey, r.Header.Get("Authorization"), "42", 1_800_000_000); err != nil {
+			http.Error(w, `{"message":"`+err.Error()+`"}`, http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(installations))
+	})
+
+	inst, err := c.FindInstallation(t.Context(), 42, keyPEM)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst != (service.GitHubInstallation{ID: 7, URL: "https://github.com/settings/installations/7"}) {
+		t.Errorf("installation = %+v", inst)
+	}
+
+	installations = "[]"
+	if _, err := c.FindInstallation(t.Context(), 42, keyPEM); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("not installed: err = %v, want domain.ErrNotFound", err)
+	}
+}
+
+func TestAGitHubErrorSaysOnlyTheMethodPathStatusAndMessage(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found","documentation_url":"https://docs.github.com/rest","status":"404"}`))
+	})
+
+	_, err := c.ConvertManifest(t.Context(), "gone")
+
+	if !errors.Is(err, service.ErrGitHub) {
+		t.Errorf("err = %v, want it to wrap service.ErrGitHub", err)
+	}
+	if want := "github: POST /app-manifests/gone/conversions: 404 Not Found"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func newKey(t *testing.T) (*rsa.PrivateKey, string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key, string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+}
+
+// checkJWT checks auth is "Bearer <RS256 JWT>" signed by pub, issued by
+// iss, valid at now.
+func checkJWT(pub *rsa.PublicKey, auth, iss string, now int64) error {
+	token, ok := strings.CutPrefix(auth, "Bearer ")
+	parts := strings.Split(token, ".")
+	if !ok || len(parts) != 3 {
+		return errors.New("not a bearer JWT")
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(pub, crypto.SHA256, sum[:], sig); err != nil {
+		return err
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return err
+	}
+	var claims struct {
+		Iss string `json:"iss"`
+		Iat int64  `json:"iat"`
+		Exp int64  `json:"exp"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return err
+	}
+	if claims.Iss != iss || claims.Iat > now || claims.Exp <= now || claims.Exp-claims.Iat > 600 {
+		return errors.New("bad claims " + string(payload))
+	}
+	return nil
+}

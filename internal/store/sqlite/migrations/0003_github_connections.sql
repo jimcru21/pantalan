@@ -1,0 +1,16 @@
+-- GitHub Connections (ADR 0005): one private GitHub App per GitHub account
+-- or organization. The private key and webhook secret are kept in plain
+-- text, like App env vars; the database file is private to the service.
+CREATE TABLE github_connections (
+    id               TEXT PRIMARY KEY,
+    account_name     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    account_type     TEXT NOT NULL,
+    app_id           INTEGER NOT NULL,
+    app_url          TEXT NOT NULL,
+    installation_id  INTEGER NOT NULL DEFAULT 0, -- 0: not installed
+    installation_url TEXT NOT NULL DEFAULT '',
+    webhook_url      TEXT NOT NULL,
+    private_key      TEXT NOT NULL, -- PEM
+    webhook_secret   TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+);
