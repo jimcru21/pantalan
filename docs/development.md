@@ -272,10 +272,13 @@ use the Admin Token it prints (also in `/data/dev-secrets.env`).
 TOKEN=dev
 API=https://localhost:8443/api/v1
 
+# Create a Project to hold it; the response has its id
+curl -sk $API/projects -H "Authorization: Bearer $TOKEN" -d '{"name":"demo"}'
+
 # Register an app (repo needs a Dockerfile at its root)
 curl -sk $API/apps \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"name":"hello","repo_url":"https://github.com/<you>/<repo>.git","domain":"hello.localhost","port":8080}'
+  -d '{"project_id":"<project-id>","name":"hello","repo_url":"https://github.com/<you>/<repo>.git","domain":"hello.localhost","port":8080}'
 
 # Deploy it (body optional: {"ref":"<branch|tag|sha>"})
 curl -sk -X POST $API/apps/<app-id>/deployments -H "Authorization: Bearer $TOKEN"

@@ -1,0 +1,64 @@
+package httpapi
+
+import "net/http"
+
+// ProjectSettings is the body of POST /api/v1/projects and of
+// PUT /api/v1/projects/{id} (a rename).
+type ProjectSettings struct {
+	Name string `json:"name"`
+}
+
+func (h *handler) listProjects(w http.ResponseWriter, r *http.Request) {
+	projects, err := h.deps.Projects.List(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, projects)
+}
+
+func (h *handler) createProject(w http.ResponseWriter, r *http.Request) {
+	var req ProjectSettings
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	p, err := h.deps.Projects.Create(r.Context(), req.Name)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusCreated, p)
+}
+
+func (h *handler) getProject(w http.ResponseWriter, r *http.Request) {
+	p, err := h.deps.Projects.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, p)
+}
+
+func (h *handler) renameProject(w http.ResponseWriter, r *http.Request) {
+	var req ProjectSettings
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	p, err := h.deps.Projects.Rename(r.Context(), r.PathValue("id"), req.Name)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, p)
+}
+
+// deleteProject is refused with a 409 while the Project has Apps.
+func (h *handler) deleteProject(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Projects.Delete(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

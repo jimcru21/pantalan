@@ -132,7 +132,7 @@ func TestAppResponsesListEnvVarNamesButNeverTheirValues(t *testing.T) {
 	session := s.signedIn()
 	const secret = "s3cret-value"
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"STRIPE_KEY":"`+secret+`","DATABASE_URL":"`+secret+`"}}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"STRIPE_KEY":"`+secret+`","DATABASE_URL":"`+secret+`"}}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated {
 		t.Fatalf("create = %d %q, want 201", created.status, created.body)
@@ -146,7 +146,7 @@ func TestAppResponsesListEnvVarNamesButNeverTheirValues(t *testing.T) {
 		"GET /api/v1/apps/{id}": s.get("/api/v1/apps/"+id, withSession(session)),
 		"GET /api/v1/apps":      s.get("/api/v1/apps", withSession(session)),
 		"PUT /api/v1/apps/{id}": s.do(http.MethodPut, "/api/v1/apps/"+id,
-			`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000}`,
+			`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000}`,
 			withSession(session)),
 	} {
 		if got.status/100 != 2 {
@@ -196,7 +196,7 @@ func TestCreateRefusesEnvVarsThatTextCannotHold(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSeam(t)
 			got := s.do(http.MethodPost, "/api/v1/apps",
-				`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":`+env+`}`,
+				`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":`+env+`}`,
 				withToken(adminToken))
 			if got.status != http.StatusBadRequest || fieldOf(t, got) != "env" {
 				t.Errorf("POST with %s = %d %q, want 400 about env", name, got.status, got.body)
@@ -208,7 +208,7 @@ func TestCreateRefusesEnvVarsThatTextCannotHold(t *testing.T) {
 func TestACreatedAppsEnvVarsReadBackAsText(t *testing.T) {
 	s := newSeam(t)
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"PORT":"3000","DATABASE_URL":"postgres://db"}}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"PORT":"3000","DATABASE_URL":"postgres://db"}}`,
 		withToken(adminToken))
 	id := field(t, created, "id").(string)
 

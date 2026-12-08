@@ -10,6 +10,7 @@ import (
 // listedApp is what a test reads from one row of GET /api/v1/apps.
 type listedApp struct {
 	ID               string `json:"id"`
+	ProjectID        string `json:"project_id"`
 	Name             string `json:"name"`
 	Domain           string `json:"domain"`
 	Branch           string `json:"branch"`
@@ -21,10 +22,11 @@ type listedApp struct {
 }
 
 // createApp creates an App named name, served at <name>.example.test,
-// through the API, and returns its ID.
+// in the seam's Project through the API, and returns its ID.
 func (s *seam) createApp(name string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","domain":"%s.example.test","port":8080}`, name, name, name)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","domain":"%s.example.test","port":8080}`,
+		s.project(), name, name, name)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create App %s = %d %q, want 201", name, got.status, got.body)
@@ -105,7 +107,7 @@ func TestAnAppIsReadByItsIDWithItsDeploymentsNewestFirst(t *testing.T) {
 	// Two Apps with the same name: only the ID tells them apart.
 	first := s.createApp("web")
 	other := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
 		withToken(adminToken))
 	if other.status != http.StatusCreated {
 		t.Fatalf("create a second App named web = %d %q, want 201", other.status, other.body)

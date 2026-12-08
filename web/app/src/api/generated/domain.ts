@@ -26,6 +26,7 @@ export const DeploymentLabel = "pantalan.deployment";
  */
 export interface App {
   id: string;
+  project_id: string;
   name: string;
   repo_url: string;
   branch: string;
@@ -66,4 +67,17 @@ export interface Deployment {
   error?: string;
   created_at: string /* RFC 3339 */;
   finished_at?: string /* RFC 3339 */;
+}
+
+//////////
+// source: project.go
+
+/**
+ * Project groups Apps that belong together. Its name is unique without
+ * regard to case.
+ */
+export interface Project {
+  id: string;
+  name: string;
+  created_at: string /* RFC 3339 */;
 }

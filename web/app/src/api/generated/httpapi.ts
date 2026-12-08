@@ -6,11 +6,13 @@ import type * as domain from "./domain";
 
 /**
  * AppSettings is what an Admin chooses for an App, and the body of
- * PUT /api/v1/apps/{id}. Branch defaults to "main" and BuildType to
+ * PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
+ * the App. Branch defaults to "main" and BuildType to
  * "dockerfile". Env vars have their own endpoint, and an App's ID and
  * creation time never change.
  */
 export interface AppSettings {
+  project_id: string;
   name: string;
   repo_url: string;
   branch?: string;
@@ -23,6 +25,7 @@ export interface AppSettings {
  * optionally the App's first env vars.
  */
 export interface CreateAppRequest {
+  project_id: string;
   name: string;
   repo_url: string;
   branch?: string;
@@ -366,6 +369,17 @@ export interface NodeEvent {
    * the stream reconnected and couldn't backfill.
    */
   gap_before: boolean;
+}
+
+//////////
+// source: projects.go
+
+/**
+ * ProjectSettings is the body of POST /api/v1/projects and of
+ * PUT /api/v1/projects/{id} (a rename).
+ */
+export interface ProjectSettings {
+  name: string;
 }
 
 //////////

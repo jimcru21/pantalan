@@ -142,12 +142,14 @@ TOKEN=<your-admin-token>
 API=https://<your-server-ip>:8443/api/v1
 ```
 
-**3. Create the app:**
+**3. Create a Project, then the app in it:**
 
 ```sh
+curl -sk $API/projects -H "Authorization: Bearer $TOKEN" -d '{"name": "demo"}'
 curl -sk $API/apps \
   -H "Authorization: Bearer $TOKEN" \
   -d '{
+    "project_id": "<project-id>",
     "name": "hello",
     "repo_url": "https://github.com/<you>/<repo>.git",
     "branch": "main",
@@ -156,7 +158,7 @@ curl -sk $API/apps \
   }'
 ```
 
-The response includes the app's `id`. Optional fields: `branch` (defaults to
+Each response includes the new `id`. Every app belongs to a Project. Optional fields: `branch` (defaults to
 `main`) and `env`, an object of environment variables such as
 `{"DATABASE_URL": "..."}`. App responses list only the names of the env
 vars (`env_names`), never their values.

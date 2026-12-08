@@ -75,10 +75,12 @@ func TestTheNodeEndpointCountsContainersAndGivesDockersRootDisk(t *testing.T) {
 	}
 }
 
-// createApp creates an app through /api/v1 and returns its ID.
+// createApp creates an app, in a Project of its own, through /api/v1 and
+// returns its ID.
 func createApp(t *testing.T, s *running, name string) string {
 	t.Helper()
-	body := fmt.Sprintf(`{"name":%q,"repo_url":"/nonexistent/%s.git","domain":"%s.example.test","port":8080}`, name, name, name)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"/nonexistent/%s.git","domain":"%s.example.test","port":8080}`,
+		createProject(t, s, name), name, name, name)
 	code, got := apiCall(t, s, http.MethodPost, "/api/v1/apps", body)
 	if code != http.StatusCreated {
 		t.Fatalf("create app = %d %s", code, got)

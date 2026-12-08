@@ -52,6 +52,8 @@ type seam struct {
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
+	// projectID is the Project createApp puts Apps in (see project).
+	projectID string
 }
 
 // The built frontend the seam's Dashboard serves: what `vite build`
@@ -140,6 +142,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	})
 	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
 		Apps:          s.apps,
+		Projects:      service.NewProjectService(store),
 		Deployer:      s.deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
 		Sessions:      s.admins,

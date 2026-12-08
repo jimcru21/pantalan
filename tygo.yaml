@@ -12,6 +12,7 @@ packages:
     include_files:
       - app.go
       - deployment.go
+      - project.go
     preserve_comments: types
     type_mappings:
       time.Time: string /* RFC 3339 */
@@ -22,6 +23,7 @@ packages:
       - app_types.go
       - env.go
       - node_types.go
+      - projects.go
       - respond.go
       - sessions.go
       - stream_events.go

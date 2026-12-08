@@ -160,15 +160,17 @@ type appState struct {
 	Container string
 }
 
-// plantAppState gives a running install an app (through the API), an
+// plantAppState gives a running install an app in a Project (through the API), an
 // image and a container labelled as that app's, and a unit drop-in. The
 // image is an empty import and the container is only created, so nothing
 // is pulled or run.
 func plantAppState(t *testing.T, n Node) appState {
 	t.Helper()
 	out := sh(t, n, `tok=$(sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env)
+		project=$(curl -ksSf -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
+			-d '{"name":"demo"}' https://127.0.0.1:8443/api/v1/projects | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
 		curl -ksSf -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
-			-d '{"name":"demo","repo_url":"https://github.com/jimcru21/pantalan.git","branch":"main","build_type":"dockerfile","domain":"demo.example.com","port":8080}' \
+			-d '{"project_id":"'"$project"'","name":"demo","repo_url":"https://github.com/jimcru21/pantalan.git","branch":"main","build_type":"dockerfile","domain":"demo.example.com","port":8080}' \
 			https://127.0.0.1:8443/api/v1/apps`)
 	var app struct{ ID string }
 	if err := json.Unmarshal([]byte(out), &app); err != nil || app.ID == "" {

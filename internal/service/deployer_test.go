@@ -156,11 +156,16 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
+	project, err := service.NewProjectService(h.store).Create(context.Background(), name)
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
 	app, err := h.apps.Create(context.Background(), domain.App{
-		Name:    name,
-		RepoURL: "https://example.test/acme/" + name + ".git",
-		Domain:  name + ".example.test",
-		Port:    8080,
+		ProjectID: project.ID,
+		Name:      name,
+		RepoURL:   "https://example.test/acme/" + name + ".git",
+		Domain:    name + ".example.test",
+		Port:      8080,
 	})
 	if err != nil {
 		t.Fatalf("create app: %v", err)

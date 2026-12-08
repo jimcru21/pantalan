@@ -13,7 +13,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	session := s.signedIn()
 
 	got := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"release","build_type":"nixpacks","domain":"shop.example.test","port":3000}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"release","build_type":"nixpacks","domain":"shop.example.test","port":3000}`,
 		withSession(session))
 
 	if got.status != http.StatusCreated {
@@ -41,7 +41,7 @@ func TestACreatedAppDefaultsToBranchMainAndADockerfile(t *testing.T) {
 	s := newSeam(t)
 
 	got := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000}`,
 		withToken(adminToken))
 
 	if got.status != http.StatusCreated || field(t, got, "branch") != "main" || field(t, got, "build_type") != "dockerfile" {
@@ -53,7 +53,7 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 	s := newSeam(t)
 	session := s.signedIn()
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"DATABASE_URL":"postgres://db"}}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"DATABASE_URL":"postgres://db"}}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated {
 		t.Fatalf("create = %d %q, want 201", created.status, created.body)
@@ -62,10 +62,10 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 	createdAt := field(t, created, "created_at")
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"nixpacks","domain":"store.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"nixpacks","domain":"store.example.test","port":8080}`,
 		withSession(session))
 
-	want := `{"id":"` + id + `","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
+	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
 		`"build_type":"nixpacks","domain":"store.example.test","port":8080,` +
 		`"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt) + `}`
 	assertJSON(t, "PUT /api/v1/apps/{id}", got, http.StatusOK, want)
@@ -78,7 +78,7 @@ func TestAnUpdateCanKeepTheAppsOwnDomain(t *testing.T) {
 	id := s.createApp("shop")
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","domain":"SHOP.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","domain":"SHOP.example.test","port":8080}`,
 		withToken(adminToken))
 
 	if got.status != http.StatusOK || field(t, got, "branch") != "next" {
@@ -91,7 +91,7 @@ func TestEditingAnAppNeverStartsADeployment(t *testing.T) {
 	id := s.createApp("shop")
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","domain":"shop.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","domain":"shop.example.test","port":8080}`,
 		withToken(adminToken))
 	if got.status != http.StatusOK {
 		t.Fatalf("PUT = %d %q, want 200", got.status, got.body)
@@ -104,7 +104,7 @@ func TestUpdatingAnUnknownAppIsNotFound(t *testing.T) {
 	s := newSeam(t)
 
 	got := s.do(http.MethodPut, "/api/v1/apps/nosuchapp",
-		`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080}`,
 		withSession(s.signedIn()))
 
 	if got.status != http.StatusNotFound {
@@ -130,7 +130,7 @@ func TestAnEditCannotChangeEnvVarsOrTheIDOrCreationTime(t *testing.T) {
 			before := s.get("/api/v1/apps/"+id, withToken(adminToken))
 
 			got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-				`{"name":"store","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080`+extra+`}`,
+				`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080`+extra+`}`,
 				withToken(adminToken))
 
 			if got.status != http.StatusBadRequest {
@@ -145,6 +145,7 @@ func TestAnEditCannotChangeEnvVarsOrTheIDOrCreationTime(t *testing.T) {
 // show the message beside that field.
 func TestEachValidationErrorNamesItsField(t *testing.T) {
 	valid := map[string]string{
+		"project_id": "", // the seam's own (see body)
 		"name":       `"shop"`,
 		"repo_url":   `"https://example.test/acme/shop.git"`,
 		"branch":     `"main"`,
@@ -158,6 +159,7 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		value  string
 		status int
 	}{
+		{"no Project", "project_id", `""`, http.StatusBadRequest},
 		{"a blank name", "name", `"  "`, http.StatusBadRequest},
 		{"a repository starting with a dash", "repo_url", `"-oProxyCommand=x"`, http.StatusBadRequest},
 		{"a missing repository", "repo_url", `""`, http.StatusBadRequest},
@@ -169,10 +171,13 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		{"a port that is not a number", "port", `"8080"`, http.StatusBadRequest},
 		{"another App's domain", "domain", `"taken.example.test"`, http.StatusConflict},
 	}
-	body := func(field, value string) string {
+	body := func(s *seam, field, value string) string {
 		out := "{"
-		for _, k := range []string{"name", "repo_url", "branch", "build_type", "domain", "port"} {
+		for _, k := range []string{"project_id", "name", "repo_url", "branch", "build_type", "domain", "port"} {
 			v := valid[k]
+			if k == "project_id" {
+				v = `"` + s.project() + `"`
+			}
 			if k == field {
 				v = value
 			}
@@ -200,14 +205,14 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		t.Run("create with "+tc.name, func(t *testing.T) {
 			s := newSeam(t)
 			s.createApp("taken")
-			got := s.do(http.MethodPost, "/api/v1/apps", body(tc.field, tc.value), withSession(s.signedIn()))
+			got := s.do(http.MethodPost, "/api/v1/apps", body(s, tc.field, tc.value), withSession(s.signedIn()))
 			check(t, "POST /api/v1/apps", got, tc.status, tc.field)
 		})
 		t.Run("update with "+tc.name, func(t *testing.T) {
 			s := newSeam(t)
 			s.createApp("taken")
 			id := s.createApp("shop")
-			got := s.do(http.MethodPut, "/api/v1/apps/"+id, body(tc.field, tc.value), withSession(s.signedIn()))
+			got := s.do(http.MethodPut, "/api/v1/apps/"+id, body(s, tc.field, tc.value), withSession(s.signedIn()))
 			check(t, "PUT /api/v1/apps/{id}", got, tc.status, tc.field)
 		})
 	}
@@ -215,7 +220,7 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 	t.Run("create with a bad env name", func(t *testing.T) {
 		s := newSeam(t)
 		got := s.do(http.MethodPost, "/api/v1/apps",
-			`{"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080,"env":{"A=B":"1"}}`,
+			`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080,"env":{"A=B":"1"}}`,
 			withToken(adminToken))
 		check(t, "POST /api/v1/apps", got, http.StatusBadRequest, "env")
 	})

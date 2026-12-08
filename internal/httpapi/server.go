@@ -14,6 +14,7 @@ import (
 
 type Deps struct {
 	Apps     *service.AppService
+	Projects *service.ProjectService
 	Deployer *service.Deployer
 	AppLogs  *service.AppLogs
 	Sessions Sessions // signs in and out, and checks the session cookie on /api/v1
@@ -52,6 +53,11 @@ func NewHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
 
 	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/projects", h.listProjects)
+	api.HandleFunc("POST /api/v1/projects", h.createProject)
+	api.HandleFunc("GET /api/v1/projects/{id}", h.getProject)
+	api.HandleFunc("PUT /api/v1/projects/{id}", h.renameProject)
+	api.HandleFunc("DELETE /api/v1/projects/{id}", h.deleteProject)
 	api.HandleFunc("GET /api/v1/apps", h.listApps)
 	api.HandleFunc("POST /api/v1/apps", h.createApp)
 	api.HandleFunc("GET /api/v1/apps/{id}", h.getApp)

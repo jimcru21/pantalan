@@ -13,7 +13,7 @@ import (
 // domain instead.
 func (s *seam) changeDomain(appID, name, domain string) {
 	s.t.Helper()
-	body := `{"name":"` + name + `","repo_url":"https://example.test/acme/` + name + `.git","domain":"` + domain + `","port":8080}`
+	body := `{"project_id":"` + s.project() + `","name":"` + name + `","repo_url":"https://example.test/acme/` + name + `.git","domain":"` + domain + `","port":8080}`
 	if got := s.do(http.MethodPut, "/api/v1/apps/"+appID, body, withToken(adminToken)); got.status != http.StatusOK {
 		s.t.Fatalf("PUT the App with domain %s = %d %q, want 200", domain, got.status, got.body)
 	}

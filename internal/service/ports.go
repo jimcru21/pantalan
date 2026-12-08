@@ -12,11 +12,14 @@ import (
 )
 
 type AppRepository interface {
+	// CreateApp returns a domain.ErrInvalid about project_id when no
+	// Project has app.ProjectID, and a domain.ErrConflict when another
+	// App has the domain.
 	CreateApp(ctx context.Context, app domain.App) error
-	// UpdateApp replaces the settings (name, repository, branch, build
-	// type, domain, port) of the App with app.ID, keeping its env vars and
-	// creation time. It returns domain.ErrNotFound when there is no such
-	// App, and a domain.ErrConflict when another App has the domain.
+	// UpdateApp replaces the settings (Project, name, repository, branch,
+	// build type, domain, port) of the App with app.ID, keeping its env
+	// vars and creation time. It returns domain.ErrNotFound when there is
+	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
 	// domain.ErrNotFound when there is no such App.
@@ -27,6 +30,20 @@ type AppRepository interface {
 	GetApp(ctx context.Context, id string) (domain.App, error)
 	ListApps(ctx context.Context) ([]domain.App, error)
 	FindAppsByRepo(ctx context.Context, repoURL, branch string) ([]domain.App, error)
+}
+
+type ProjectRepository interface {
+	// CreateProject returns a domain.ErrConflict about the name when
+	// another Project has it, whatever its case.
+	CreateProject(ctx context.Context, p domain.Project) error
+	// RenameProject returns domain.ErrNotFound when there is no such
+	// Project, and a domain.ErrConflict as CreateProject does.
+	RenameProject(ctx context.Context, id, name string) error
+	// DeleteProject returns domain.ErrNotFound when there is no such
+	// Project, and domain.ErrConflict while it still has Apps.
+	DeleteProject(ctx context.Context, id string) error
+	GetProject(ctx context.Context, id string) (domain.Project, error)
+	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
 type DeploymentRepository interface {

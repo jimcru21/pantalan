@@ -27,6 +27,7 @@ const (
 // App is a deployable service: one git repository served on one domain.
 type App struct {
 	ID        string    `json:"id"`
+	ProjectID string    `json:"project_id"`
 	Name      string    `json:"name"`
 	RepoURL   string    `json:"repo_url"`
 	Branch    string    `json:"branch"`
@@ -44,6 +45,8 @@ type App struct {
 // The error is a *FieldError naming the first field that breaks a rule.
 func (a App) Validate() error {
 	switch {
+	case a.ProjectID == "":
+		return InvalidField("project_id", "project_id is required")
 	case strings.TrimSpace(a.Name) == "":
 		return InvalidField("name", "name is required")
 	case a.RepoURL == "" || strings.HasPrefix(a.RepoURL, "-"):
