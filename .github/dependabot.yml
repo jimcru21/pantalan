@@ -1,4 +1,5 @@
-# The Dashboard's npm dependencies: one grouped pull request a week. See
+# The Dashboard's npm dependencies: minor and patch bumps in one grouped
+# pull request a week, each major in its own. See
 # "Frontend dependencies" in docs/development.md for the policy on adding
 # one.
 version: 2
@@ -8,8 +9,18 @@ updates:
     schedule:
       interval: weekly
     groups:
+      # Majors get their own pull request so one blocked major cannot hold
+      # back every minor and patch bump.
       npm:
         patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint has no release that accepts TypeScript 7 yet.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Types track the Node major pinned in .nvmrc.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: build
       include: scope

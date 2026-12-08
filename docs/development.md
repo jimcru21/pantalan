@@ -212,7 +212,10 @@ copied by hand.
 ### Frontend dependencies
 
 CI and the release install with `npm ci --ignore-scripts`, so no package
-runs code at install. Dependabot opens one grouped npm update a week. A
+runs code at install. Dependabot opens one grouped npm update a week for
+minor and patch bumps, and a separate pull request for each major. It
+skips TypeScript majors until typescript-eslint supports them, and
+`@types/node` majors until `web/app/.nvmrc` moves to that Node major. A
 pull request that adds a runtime dependency (one in `dependencies`, which
 ends up in the bundle) must say why it's needed and why the platform or an
 existing dependency won't do. Dev tooling in `devDependencies` is exempt.
