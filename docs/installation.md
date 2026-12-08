@@ -207,7 +207,8 @@ sudo sh install.sh --uninstall
 `/etc/pantalan/` (settings and the Admin Token), `/var/lib/pantalan/` (the
 database, TLS certificate and builds), your `pantalan.service.d/` drop-ins,
 the app containers (`label=pantalan.app`, which listen only on loopback),
-the `pantalan/*` images and the `pantalan` user. Running the install command
+the Project networks (`label=pantalan.project`), the `pantalan/*` images
+and the `pantalan` user. Running the install command
 again brings it all back as it was: the same Admin and password, Admin
 Token, certificate and apps, with no `--admin-user` needed.
 
@@ -217,7 +218,7 @@ sudo sh install.sh --purge
 
 `--purge` does what `--uninstall` does and also deletes what it keeps: the
 drop-ins, `/etc/pantalan/`, `/var/lib/pantalan/`, the app containers, the
-`pantalan/*` images and the `pantalan` user. There's no undo, so it asks you
+Project networks, the `pantalan/*` images and the `pantalan` user. There's no undo, so it asks you
 to type `purge` on the terminal. With no terminal it refuses unless you add
 `--yes` (`--purge --yes`); `--yes` is accepted only with `--purge`.
 

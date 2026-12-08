@@ -1376,6 +1376,9 @@ print_kept_ssh_rules() {
 # app_containers: the IDs of Pantalan's app containers, running or not.
 app_containers() { docker ps -aq --filter label=pantalan.app; }
 
+# project_networks: the IDs of the Projects' Docker networks.
+project_networks() { docker network ls -q --filter label=pantalan.project; }
+
 print_uninstalled() {
 	say ""
 	say "Pantalan is uninstalled: its service, unit and $BIN are gone."
@@ -1387,6 +1390,7 @@ print_uninstalled() {
 	if docker_responds; then
 		pu_count=$(app_containers | wc -l)
 		say "  App containers (label pantalan.app, $pu_count now) and pantalan/* images, in Docker"
+		say "  Project networks (label pantalan.project, $(project_networks | wc -l) now), in Docker"
 	fi
 	! getent passwd "$SERVICE_USER" >/dev/null || say "  The $SERVICE_USER user"
 	say "  Docker, ufw and git: the installer never removes them"
@@ -1409,7 +1413,7 @@ purge_preflight() {
 	{
 		say "--purge deletes, for good: $CONFIG_DIR (with the Admin Token), $DATA_DIR (the"
 		say "database, the TLS certificate and builds), $DROPIN_DIR, Pantalan's app"
-		say "containers and pantalan/* images, and the $SERVICE_USER user."
+		say "containers, Project networks and pantalan/* images, and the $SERVICE_USER user."
 	} >/dev/tty
 	pp_answer=$(ask "Type purge to delete all of it: ")
 	[ "$pp_answer" = purge ] || die "the purge wasn't confirmed (typed \"$pp_answer\", not purge). Nothing was changed."
@@ -1422,6 +1426,13 @@ remove_apps() {
 		# shellcheck disable=SC2086 # one word per ID
 		quietly docker rm --force --volumes $ra_ids
 		say "Removed $(printf '%s\n' "$ra_ids" | wc -l) app container(s)."
+	fi
+	# After the containers: Docker won't remove a network one is on.
+	ra_networks=$(project_networks)
+	if [ -n "$ra_networks" ]; then
+		# shellcheck disable=SC2086 # one word per ID
+		quietly docker network rm $ra_networks
+		say "Removed $(printf '%s\n' "$ra_networks" | wc -l) Project network(s)."
 	fi
 	# By name, so an image that is also tagged as something else keeps
 	# that tag.
@@ -1455,7 +1466,7 @@ remove_service_user() {
 print_purged() {
 	say ""
 	say "Pantalan is purged: its service, binary, config, data, unit drop-ins, app"
-	say "containers, pantalan/* images and the $SERVICE_USER user are gone."
+	say "containers, Project networks, pantalan/* images and the $SERVICE_USER user are gone."
 	say "Docker, ufw and git are left as they are: the installer never removes them."
 	print_kept_ssh_rules
 	say "  Install log      $LOG_FILE"

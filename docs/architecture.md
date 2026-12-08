@@ -52,7 +52,10 @@ moves into `service` behind a port.
 
 1. **queued**: `Start` records the deployment and enqueues it.
 2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an image.
-3. **starting**: run the new container next to the old one.
+3. **starting**: create the Project's network `pantalan-<project id>`
+   (label `pantalan.project`) if it is missing, then run the new container
+   next to the old one, on that network under the App's Internal name.
+   Deleting the Project removes the network.
 4. Health-check the new container. On failure, remove it. The old one keeps serving.
 5. **live**: route the App's domain, as it is now, to the new container,
    remove every route to the previous one, then mark the previous
