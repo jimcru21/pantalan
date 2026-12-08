@@ -12,9 +12,17 @@ _Avoid_: Host, server, machine, Swarm node
 
 ### Apps
 
+**Project**:
+A named group of Apps that the Admin manages together. Every App belongs to exactly one Project and can move to another. Apps in the same Project reach each other by name; Apps in different Projects share no private network, though they can still reach each other through their public domains.
+_Avoid_: Workspace, stack, environment
+
 **App**:
 Something the Admin deploys from one git repository and branch, served at one domain.
-_Avoid_: Service, project, application
+_Avoid_: Service, application
+
+**Internal name**:
+The name other Apps in the same Project use to reach an App, derived from the App's name.
+_Avoid_: Network name, alias, hostname
 
 **Deployment**:
 One attempt to put a specific commit of an App live: queued, then building, starting and live, or ending failed or superseded. Rolling back is a new Deployment of an earlier Deployment's commit.
@@ -37,6 +45,10 @@ _Avoid_: User, root, owner
 **Admin Token**:
 The shared secret that authenticates automation against the API, separate from the Admin's password.
 _Avoid_: API key, password
+
+**GitHub Connection**:
+Pantalan's read access to the repositories of one GitHub account or organization, set up once by the Admin. Any App, in any Project, whose repository belongs to that account deploys through it.
+_Avoid_: GitHub App, integration, Git provider
 
 **Dashboard**:
 The browser interface to Pantalan, reached after the Admin signs in.
