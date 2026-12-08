@@ -244,6 +244,9 @@ type GitHub interface {
 	// InstallationToken mints, as the App, a new one-hour token that reads
 	// what installation installationID may read.
 	InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error)
+	// SetWebhook points the App's webhook at url, skipping TLS
+	// verification: the Dashboard's certificate is often self-signed.
+	SetWebhook(ctx context.Context, appID int64, privateKey, url string) error
 }
 
 // GitHubConnections stores the GitHub Connections.
@@ -256,6 +259,9 @@ type GitHubConnections interface {
 	// means none. It returns domain.ErrNotFound when there is no such
 	// Connection.
 	SetGitHubInstallation(ctx context.Context, id string, inst GitHubInstallation) error
+	// SetGitHubWebhookURL returns domain.ErrNotFound when there is no such
+	// Connection.
+	SetGitHubWebhookURL(ctx context.Context, id, url string) error
 	// DeleteGitHubConnection returns domain.ErrNotFound when there is no
 	// such Connection.
 	DeleteGitHubConnection(ctx context.Context, id string) error

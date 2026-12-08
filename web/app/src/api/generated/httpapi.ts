@@ -117,6 +117,14 @@ export interface ConnectGitHubRequest {
   code: string;
   state: string;
 }
+/**
+ * GitHubWebhookURLRequest is PUT
+ * /api/v1/github-connections/{id}/webhook-url's body: the browser's
+ * origin, where the Connection's App sends pushes from now on.
+ */
+export interface GitHubWebhookURLRequest {
+  dashboard_url: string;
+}
 
 //////////
 // source: node_types.go

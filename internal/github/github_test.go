@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -124,6 +125,36 @@ func TestInstallationTokenIsMintedAsTheAppForTheInstallation(t *testing.T) {
 	}
 	if token != "ghs_abc" {
 		t.Errorf("token = %q, want ghs_abc", token)
+	}
+}
+
+func TestSetWebhookPointsTheAppsHookAtTheURLWithoutTLSVerification(t *testing.T) {
+	key, keyPEM := newKey(t)
+	var got map[string]any
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/app/hook/config" {
+			http.NotFound(w, r)
+			return
+		}
+		if err := checkJWT(&key.PublicKey, r.Header.Get("Authorization"), "42", 1_800_000_000); err != nil {
+			http.Error(w, `{"message":"`+err.Error()+`"}`, http.StatusUnauthorized)
+			return
+		}
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			http.Error(w, `{"message":"not JSON"}`, http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"url":"https://example.test/webhooks/github","content_type":"json","insecure_ssl":"1"}`))
+	})
+
+	err := c.SetWebhook(t.Context(), 42, keyPEM, "https://203.0.113.7:8443/webhooks/github")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"url": "https://203.0.113.7:8443/webhooks/github", "content_type": "json", "insecure_ssl": "1"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("body = %v, want %v", got, want)
 	}
 }
 

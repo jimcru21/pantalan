@@ -47,6 +47,13 @@ type ConnectGitHubRequest struct {
 	State string `json:"state"`
 }
 
+// GitHubWebhookURLRequest is PUT
+// /api/v1/github-connections/{id}/webhook-url's body: the browser's
+// origin, where the Connection's App sends pushes from now on.
+type GitHubWebhookURLRequest struct {
+	DashboardURL string `json:"dashboard_url"`
+}
+
 // caller is who a manifest's state is bound to: the browser's session, or
 // the Admin Token, which has none.
 func caller(r *http.Request) string {
@@ -95,6 +102,20 @@ func (h *handler) connectGitHub(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusCreated, connectionOf(c))
+}
+
+func (h *handler) setGitHubWebhookURL(w http.ResponseWriter, r *http.Request) {
+	var req GitHubWebhookURLRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	c, err := h.deps.GitHub.SetWebhookURL(r.Context(), r.PathValue("id"), req.DashboardURL)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, connectionOf(c))
 }
 
 func (h *handler) deleteGitHubConnection(w http.ResponseWriter, r *http.Request) {

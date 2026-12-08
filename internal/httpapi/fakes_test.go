@@ -589,12 +589,13 @@ type fakeGitHub struct {
 	mu            sync.Mutex
 	codes         map[string]service.GitHubApp
 	installations map[int64]service.GitHubInstallation
-	failure       string // non-empty: every call fails with it
-	tokens        int    // minted so far
+	failure       string           // non-empty: every call fails with it
+	tokens        int              // minted so far
+	webhooks      map[int64]string // each App's webhook, set with TLS verification skipped
 }
 
 func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}}
+	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}, webhooks: map[int64]string{}}
 }
 
 // created is GitHub creating app from a manifest: the code it returns.
@@ -616,6 +617,26 @@ func (g *fakeGitHub) uninstall(appID int64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.installations, appID)
+}
+
+// webhook is where the App's webhook points, "" when never set.
+func (g *fakeGitHub) webhook(appID int64) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.webhooks[appID]
+}
+
+func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.failure != "" {
+		return fmt.Errorf("%w: %s", service.ErrGitHub, g.failure)
+	}
+	if !strings.Contains(privateKey, "PRIVATE KEY") {
+		return fmt.Errorf("%w: PATCH /app/hook/config: 401 Unauthorized", service.ErrGitHub)
+	}
+	g.webhooks[appID] = url
+	return nil
 }
 
 func (g *fakeGitHub) fail(failure string) {

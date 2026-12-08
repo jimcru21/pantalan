@@ -77,6 +77,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/github-connections", h.listGitHubConnections)
 	api.HandleFunc("POST /api/v1/github-connections", h.connectGitHub)
 	api.HandleFunc("POST /api/v1/github-connections/manifests", h.gitHubManifest)
+	api.HandleFunc("PUT /api/v1/github-connections/{id}/webhook-url", h.setGitHubWebhookURL)
 	api.HandleFunc("DELETE /api/v1/github-connections/{id}", h.deleteGitHubConnection)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)

@@ -43,6 +43,7 @@ type connection struct {
 	AppURL          string `json:"app_url"`
 	InstallationID  int64  `json:"installation_id"`
 	RepositoriesURL string `json:"repositories_url"`
+	WebhookURL      string `json:"webhook_url"`
 	CreatedAt       string `json:"created_at"`
 }
 
@@ -301,5 +302,76 @@ func TestRemovingAConnectionForgetsIt(t *testing.T) {
 	}
 	if got := s.do(http.MethodDelete, "/api/v1/github-connections/"+c.ID, "", withToken(adminToken)); got.status != http.StatusNotFound {
 		t.Errorf("delete again: %d %s, want 404", got.status, got.body)
+	}
+}
+
+func TestConnectingPointsTheAppsWebhookAtTheDashboardWithoutTLSVerification(t *testing.T) {
+	s := newSeam(t)
+
+	c := s.connect(withToken(adminToken), aliceApp)
+
+	if got := s.github.webhook(aliceApp.ID); got != dashboardURL+"/webhooks/github" {
+		t.Errorf("App's webhook = %q (TLS verification skipped), want %s/webhooks/github", got, dashboardURL)
+	}
+	if c.WebhookURL != dashboardURL+"/webhooks/github" {
+		t.Errorf("webhook_url = %q", c.WebhookURL)
+	}
+}
+
+func (s *seam) sendPushesTo(id, dashboard string) response {
+	s.t.Helper()
+	return s.do(http.MethodPut, "/api/v1/github-connections/"+id+"/webhook-url", fmt.Sprintf(`{"dashboard_url":%q}`, dashboard), withToken(adminToken))
+}
+
+func TestSendingPushesToANewAddressMovesTheAppsWebhook(t *testing.T) {
+	s := newSeam(t)
+	c := s.connect(withToken(adminToken), aliceApp)
+
+	got := s.sendPushesTo(c.ID, "https://pantalan.example.com")
+
+	if got.status != http.StatusOK || decode[connection](t, got).WebhookURL != "https://pantalan.example.com/webhooks/github" {
+		t.Errorf("%d %s, want 200 with the new webhook_url", got.status, got.body)
+	}
+	if hook := s.github.webhook(aliceApp.ID); hook != "https://pantalan.example.com/webhooks/github" {
+		t.Errorf("App's webhook = %q, want the new address without TLS verification", hook)
+	}
+	if list := s.connections(); list[0].WebhookURL != "https://pantalan.example.com/webhooks/github" {
+		t.Errorf("listed webhook_url = %q", list[0].WebhookURL)
+	}
+}
+
+func TestARefusedWebhookAddressChangesNothing(t *testing.T) {
+	s := newSeam(t)
+	c := s.connect(withToken(adminToken), aliceApp)
+	before := dashboardURL + "/webhooks/github"
+
+	tests := []struct {
+		name      string
+		id        string
+		dashboard string
+		github    string // GitHub's failure, if any
+		status    int
+		field     string
+	}{
+		{"not https", c.ID, "http://pantalan.example.com", "", http.StatusBadRequest, "dashboard_url"},
+		{"with a path", c.ID, "https://pantalan.example.com/x", "", http.StatusBadRequest, "dashboard_url"},
+		{"no such Connection", "nope", "https://pantalan.example.com", "", http.StatusNotFound, ""},
+		{"GitHub refuses", c.ID, "https://pantalan.example.com", "PATCH /app/hook/config: 503 Service Unavailable", http.StatusBadGateway, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s.github.fail(tt.github)
+			got := s.sendPushesTo(tt.id, tt.dashboard)
+			s.github.fail("")
+			if got.status != tt.status || (tt.field != "" && field(t, got, "field") != tt.field) {
+				t.Errorf("%d %s, want %d on %q", got.status, got.body, tt.status, tt.field)
+			}
+			if hook := s.github.webhook(aliceApp.ID); hook != before {
+				t.Errorf("App's webhook = %q, want unchanged", hook)
+			}
+			if list := s.connections(); list[0].WebhookURL != before {
+				t.Errorf("listed webhook_url = %q, want unchanged", list[0].WebhookURL)
+			}
+		})
 	}
 }

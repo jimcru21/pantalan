@@ -143,6 +143,9 @@ func (s *GitHubService) Connect(ctx context.Context, caller, code, state string)
 		WebhookSecret: app.WebhookSecret,
 		CreatedAt:     s.now().UTC(),
 	}
+	// Best effort: the App exists on GitHub now, so the Connection is
+	// saved either way; "Send pushes to this address" sets it again.
+	_ = s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL)
 	if inst, err := s.github.FindInstallation(ctx, c.AppID, c.PrivateKey); err == nil {
 		c.InstallationID, c.InstallationURL = inst.ID, inst.URL
 	} // not installed yet is the usual case here; the list asks again
@@ -178,6 +181,31 @@ func (s *GitHubService) List(ctx context.Context) ([]domain.GitHubConnection, er
 		conns[i].InstallationID, conns[i].InstallationURL = inst.ID, inst.URL
 	}
 	return conns, nil
+}
+
+// SetWebhookURL points the webhook of the Connection id's App at the
+// Dashboard at dashboardURL (its https address, as for Manifest), for
+// when the Dashboard has moved. Nothing is saved when GitHub refuses.
+func (s *GitHubService) SetWebhookURL(ctx context.Context, id, dashboardURL string) (domain.GitHubConnection, error) {
+	base, err := dashboardBase(dashboardURL)
+	if err != nil {
+		return domain.GitHubConnection{}, err
+	}
+	conns, err := s.conns.ListGitHubConnections(ctx)
+	if err != nil {
+		return domain.GitHubConnection{}, err
+	}
+	for _, c := range conns {
+		if c.ID != id {
+			continue
+		}
+		c.WebhookURL = base + "/webhooks/github"
+		if err := s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL); err != nil {
+			return domain.GitHubConnection{}, err
+		}
+		return c, s.conns.SetGitHubWebhookURL(ctx, id, c.WebhookURL)
+	}
+	return domain.GitHubConnection{}, fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound)
 }
 
 // WebhookSecret is the webhook secret of the Connection whose GitHub App

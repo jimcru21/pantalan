@@ -3,6 +3,7 @@
 package github
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -48,7 +49,7 @@ func (c *Client) ConvertManifest(ctx context.Context, code string) (service.GitH
 	}
 	// No credential: the one-hour code is the credential. The client
 	// secret in the answer is never kept.
-	if err := c.call(ctx, http.MethodPost, "/app-manifests/"+url.PathEscape(code)+"/conversions", "", &out); err != nil {
+	if err := c.call(ctx, http.MethodPost, "/app-manifests/"+url.PathEscape(code)+"/conversions", "", nil, &out); err != nil {
 		return service.GitHubApp{}, err
 	}
 	return service.GitHubApp{ID: out.ID, URL: out.HTMLURL, AccountName: out.Owner.Login, AccountType: out.Owner.Type,
@@ -64,7 +65,7 @@ func (c *Client) FindInstallation(ctx context.Context, appID int64, privateKey s
 		ID      int64  `json:"id"`
 		HTMLURL string `json:"html_url"`
 	}
-	if err := c.call(ctx, http.MethodGet, "/app/installations", "Bearer "+jwt, &out); err != nil {
+	if err := c.call(ctx, http.MethodGet, "/app/installations", "Bearer "+jwt, nil, &out); err != nil {
 		return service.GitHubInstallation{}, err
 	}
 	if len(out) == 0 {
@@ -82,20 +83,44 @@ func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey 
 		Token string `json:"token"`
 	}
 	path := "/app/installations/" + strconv.FormatInt(installationID, 10) + "/access_tokens"
-	if err := c.call(ctx, http.MethodPost, path, "Bearer "+jwt, &out); err != nil {
+	if err := c.call(ctx, http.MethodPost, path, "Bearer "+jwt, nil, &out); err != nil {
 		return "", err
 	}
 	return out.Token, nil
 }
 
-// call sends method path with auth as its Authorization (none when
-// empty) and decodes the JSON answer into out. Its errors wrap
-// service.ErrGitHub and say only the method, path, status and GitHub's
-// message: never a header or the rest of the body.
-func (c *Client) call(ctx context.Context, method, path, auth string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.API+path, nil)
+// SetWebhook points the App's webhook at url, skipping TLS verification:
+// the Dashboard's certificate is self-signed unless the Admin gave it one.
+func (c *Client) SetWebhook(ctx context.Context, appID int64, privateKey, url string) error {
+	jwt, err := c.appJWT(appID, privateKey)
 	if err != nil {
 		return err
+	}
+	config := map[string]string{"url": url, "content_type": "json", "insecure_ssl": "1"}
+	var out struct{}
+	return c.call(ctx, http.MethodPatch, "/app/hook/config", "Bearer "+jwt, config, &out)
+}
+
+// call sends method path with auth as its Authorization (none when
+// empty) and in as its JSON body (none when nil), and decodes the JSON
+// answer into out. Its errors wrap
+// service.ErrGitHub and say only the method, path, status and GitHub's
+// message: never a header or the rest of the body.
+func (c *Client) call(ctx context.Context, method, path, auth string, in, out any) error {
+	var reqBody io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		reqBody = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.API+path, reqBody)
+	if err != nil {
+		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")

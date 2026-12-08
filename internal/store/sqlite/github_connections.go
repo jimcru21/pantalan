@@ -52,6 +52,14 @@ func (s *Store) SetGitHubInstallation(ctx context.Context, id string, inst servi
 	return touchedRow(res, fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound))
 }
 
+func (s *Store) SetGitHubWebhookURL(ctx context.Context, id, url string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE github_connections SET webhook_url = ? WHERE id = ?`, url, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("github connection %s: %w", id, domain.ErrNotFound))
+}
+
 func (s *Store) DeleteGitHubConnection(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM github_connections WHERE id = ?`, id)
 	if err != nil {
