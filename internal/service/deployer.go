@@ -158,8 +158,8 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentStarting); err != nil {
 		return err
 	}
-	network := networkName(app.ProjectID)
-	if err := d.deps.Runtime.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: app.ProjectID}); err != nil {
+	network, err := d.ensureNetwork(ctx, app.ProjectID)
+	if err != nil {
 		return err
 	}
 	// Every container is told its port, unless the App's env vars say.
@@ -323,8 +323,9 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("find live deployment: %w", err)
 	}
-	from, to := networkName(before.ProjectID), networkName(after.ProjectID)
-	if err := d.deps.Runtime.EnsureNetwork(ctx, to, map[string]string{domain.ProjectLabel: after.ProjectID}); err != nil {
+	from := networkName(before.ProjectID)
+	to, err := d.ensureNetwork(ctx, after.ProjectID)
+	if err != nil {
 		return domain.ConflictingField("project_id", err.Error())
 	}
 	if err := d.moveContainer(ctx, live.ContainerID, from, to, domain.InternalName(before.Name), domain.InternalName(after.Name)); err != nil {
@@ -503,6 +504,13 @@ func (d *Deployer) buildDir(deploymentID string) string {
 // never recorded.
 func containerName(appID, deploymentID string) string {
 	return fmt.Sprintf("pantalan-%s-%s", appID, deploymentID)
+}
+
+// ensureNetwork makes the network of the Project with ID projectID,
+// unless it exists, and returns its name.
+func (d *Deployer) ensureNetwork(ctx context.Context, projectID string) (string, error) {
+	name := networkName(projectID)
+	return name, d.deps.Runtime.EnsureNetwork(ctx, name, map[string]string{domain.ProjectLabel: projectID})
 }
 
 // networkName is the Docker network of the Project with ID projectID,
