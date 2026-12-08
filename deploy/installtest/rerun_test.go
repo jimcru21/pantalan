@@ -5,7 +5,6 @@ package installtest
 import (
 	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -243,7 +242,7 @@ func parseUpgradeSummary(t *testing.T, out string) (from, to string) {
 // signIn signs in to the Dashboard at addr and returns the session cookie.
 func signIn(t *testing.T, addr, fp, user, password string) *http.Cookie {
 	t.Helper()
-	resp, err := pinned(fp).PostForm("https://"+addr+"/login", url.Values{"username": {user}, "password": {password}})
+	resp, err := postSignIn(pinned(fp), addr, user, password)
 	if err != nil {
 		t.Fatalf("sign in: %v", err)
 	}

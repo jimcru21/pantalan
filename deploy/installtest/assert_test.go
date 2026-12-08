@@ -3,15 +3,16 @@
 package installtest
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -332,12 +333,21 @@ func assertPlainHTTPRedirects(t *testing.T, addr string) {
 	}
 }
 
+// postSignIn signs in through the API the Dashboard's sign-in screen uses.
+func postSignIn(client *http.Client, addr, user, password string) (*http.Response, error) {
+	body, err := json.Marshal(map[string]string{"username": user, "password": password})
+	if err != nil {
+		return nil, err
+	}
+	return client.Post("https://"+addr+"/api/v1/sessions", "application/json", bytes.NewReader(body))
+}
+
 // assertAdminSignsIn: the printed credentials sign in over the pinned
 // connection and get a __Host- session cookie that opens the Dashboard.
 func assertAdminSignsIn(t *testing.T, addr string, want installed) {
 	t.Helper()
 	client := pinned(want.Fingerprint)
-	resp, err := client.PostForm("https://"+addr+"/login", url.Values{"username": {want.AdminUser}, "password": {want.AdminPassword}})
+	resp, err := postSignIn(client, addr, want.AdminUser, want.AdminPassword)
 	if err != nil {
 		t.Errorf("sign in: %v", err)
 		return
@@ -349,8 +359,8 @@ func assertAdminSignsIn(t *testing.T, addr string, want installed) {
 			session = c
 		}
 	}
-	if resp.StatusCode != http.StatusSeeOther || session == nil {
-		t.Errorf("sign in as %s got %d with cookies %v, want 303 and a __Host- cookie", want.AdminUser, resp.StatusCode, resp.Cookies())
+	if resp.StatusCode != http.StatusNoContent || session == nil {
+		t.Errorf("sign in as %s got %d with cookies %v, want 204 and a __Host- cookie", want.AdminUser, resp.StatusCode, resp.Cookies())
 		return
 	}
 	if !session.Secure || !session.HttpOnly {
