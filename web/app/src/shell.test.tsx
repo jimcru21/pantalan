@@ -1,34 +1,34 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { AppListItem } from "@/api/generated/httpapi";
-import { json, type Api } from "@/test/network";
+import { type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
+import { projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 // What the pages behind the shell fetch.
-const shellApi: Api = { ...overviewApi(), "GET /api/v1/apps": () => json<AppListItem[]>([]) };
+const shellApi: Api = { ...overviewApi(), ...projectsListApi([]) };
 
 describe("the Dashboard shell", () => {
   it("shows the page the address bar names", async () => {
-    renderApp("/apps", { api: shellApi });
+    renderApp("/projects", { api: shellApi });
 
-    expect(await screen.findByRole("heading", { name: "Apps" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
     const nav = screen.getByRole("navigation", { name: "Dashboard" });
-    expect(nav).toContainElement(screen.getByRole("link", { name: "Apps" }));
-    expect(screen.getByRole("link", { name: "Apps" })).toHaveAttribute("aria-current", "page");
+    expect(nav).toContainElement(screen.getByRole("link", { name: "Projects" }));
+    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
     // The nav styling reaches the link through TooltipTrigger's Slot.
-    expect(screen.getByRole("link", { name: "Apps" })).toHaveClass("rounded-md");
+    expect(screen.getByRole("link", { name: "Projects" })).toHaveClass("rounded-md");
   });
 
-  it("moves between Overview and Apps without a reload, with back and forward", async () => {
+  it("moves between Overview and Projects without a reload, with back and forward", async () => {
     const { user } = renderApp("/", { api: shellApi });
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
     const shell = screen.getByRole("navigation", { name: "Dashboard" });
 
-    await user.click(screen.getByRole("link", { name: "Apps" }));
-    expect(await screen.findByRole("heading", { name: "Apps" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/apps");
+    await user.click(screen.getByRole("link", { name: "Projects" }));
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
     // The same sidebar element: the page swapped its content, not reloaded.
     expect(screen.getByRole("navigation", { name: "Dashboard" })).toBe(shell);
 
@@ -37,7 +37,7 @@ describe("the Dashboard shell", () => {
     expect(window.location.pathname).toBe("/");
 
     window.history.forward();
-    expect(await screen.findByRole("heading", { name: "Apps" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
   });
 
   it("shows a not-found page for an address no page has", async () => {
@@ -86,8 +86,8 @@ describe("the Dashboard shell", () => {
     focusFromTop();
     await user.tab();
     await screen.findByRole("tooltip");
-    await user.click(screen.getByRole("link", { name: "Apps" }));
-    await screen.findByRole("heading", { name: "Apps" });
+    await user.click(screen.getByRole("link", { name: "Projects" }));
+    await screen.findByRole("heading", { name: "Projects" });
 
     expect(document.querySelectorAll("style")).toHaveLength(0);
   });

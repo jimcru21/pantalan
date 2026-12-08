@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Boxes, ChevronLeft, LayoutDashboard, LogOut, type LucideIcon } from "lucide-react";
-import { NavLink, Outlet, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -12,11 +12,11 @@ const navItem = cn(
   "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent focus-visible:text-sidebar-accent-foreground",
 );
 
-// `end`: only that exact address is the entry's page. Apps stays current
-// on the pages under it (an App, a Deployment).
-const nav: { to: string; label: string; icon: LucideIcon; end: boolean }[] = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/apps", label: "Apps", icon: Boxes, end: false },
+// `under`: the addresses, besides `to` itself, whose pages are under the
+// entry. Projects stays current on its own pages and on every App's.
+const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = [
+  { to: "/", label: "Overview", icon: LayoutDashboard, under: [] },
+  { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps"] },
 ];
 
 /**
@@ -27,6 +27,7 @@ export function Shell() {
   useSessionCheck();
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -49,14 +50,16 @@ export function Shell() {
           <Label collapsed={collapsed}>Pantalan</Label>
         </div>
         <nav aria-label="Dashboard" className="grid gap-0.5 p-2">
-          {nav.map(({ to, label, icon: Icon, end }) => (
+          {nav.map(({ to, label, icon: Icon, under }) => (
             <Tooltip key={to}>
               <TooltipTrigger asChild>
-                <NavLink
+                <Link
                   to={to}
-                  end={end}
-                  // Not a className function: TooltipTrigger's Slot would stringify it.
-                  // NavLink marks the current page with aria-current instead.
+                  aria-current={
+                    pathname === to || under.some((p) => pathname.startsWith(p))
+                      ? "page"
+                      : undefined
+                  }
                   className={cn(
                     navItem,
                     "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
@@ -64,7 +67,7 @@ export function Shell() {
                 >
                   <Icon aria-hidden className="size-4.5 flex-none" />
                   <Label collapsed={collapsed}>{label}</Label>
-                </NavLink>
+                </Link>
               </TooltipTrigger>
               {collapsed && <TooltipContent side="right">{label}</TooltipContent>}
             </Tooltip>

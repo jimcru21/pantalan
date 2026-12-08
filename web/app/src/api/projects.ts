@@ -1,0 +1,86 @@
+// Projects: the list, one Project, and creating, renaming and deleting
+// one, as TanStack queries and mutations. A refused create or rename fails
+// with an ApiError whose `field` is "name".
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { retryUnlessAnswered } from "@/api/apps";
+import { request } from "@/api/client";
+import type { Project } from "@/api/generated/domain";
+import type { ProjectSettings } from "@/api/generated/httpapi";
+import { projectPaths } from "@/api/paths";
+
+export const projectKeys = {
+  list: ["projects"] as const,
+  project: (projectId: string) => ["projects", projectId] as const,
+};
+
+export function useProjects() {
+  return useQuery({
+    queryKey: projectKeys.list,
+    queryFn: () => request<Project[]>(projectPaths.projects),
+  });
+}
+
+/** One Project, by ID. An unknown ID fails at once with a 404 (isNotFound). */
+export function useProject(projectId: string) {
+  return useQuery({
+    queryKey: projectKeys.project(projectId),
+    queryFn: () => request<Project>(projectPaths.project(projectId)),
+    retry: retryUnlessAnswered,
+  });
+}
+
+// Caches the Project a create or rename answered, and refreshes the list.
+function saved(client: QueryClient) {
+  return (project: Project) => {
+    client.setQueryData(projectKeys.project(project.id), project);
+    void client.invalidateQueries({ queryKey: projectKeys.list, exact: true });
+  };
+}
+
+/** POST /api/v1/projects. Resolves to the new Project. */
+export function useCreateProject() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      request<Project>(projectPaths.projects, {
+        method: "POST",
+        json: { name } satisfies ProjectSettings,
+      }),
+    onSuccess: saved(client),
+  });
+}
+
+/** PUT /api/v1/projects/{id}: renames the Project, and changes nothing else. */
+export function useRenameProject(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      request<Project>(projectPaths.project(projectId), {
+        method: "PUT",
+        json: { name } satisfies ProjectSettings,
+      }),
+    onSuccess: saved(client),
+  });
+}
+
+/**
+ * DELETE /api/v1/projects/{id}. Refused with a 409 while the Project has
+ * Apps. On success the Project is gone from the cached list; the caller
+ * leaves its page, then drops its query with forgetProject.
+ */
+export function useDeleteProject(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<void>(projectPaths.project(projectId), { method: "DELETE" }),
+    onSuccess: () => {
+      client.setQueryData<Project[]>(projectKeys.list, (projects) =>
+        projects?.filter((p) => p.id !== projectId),
+      );
+      void client.invalidateQueries({ queryKey: projectKeys.list, exact: true });
+    },
+  });
+}
+
+export function forgetProject(client: QueryClient, projectId: string) {
+  client.removeQueries({ queryKey: projectKeys.project(projectId) });
+}

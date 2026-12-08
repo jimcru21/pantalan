@@ -1,9 +1,10 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { App, AppSettings, CreateAppRequest, ErrorResponse } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi, appsListApi, unknownAppApi } from "@/test/app-fixtures";
-import { anApp } from "@/test/fixtures";
+import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
+import { anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
+import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const created = anApp({
@@ -40,24 +41,33 @@ const fieldError = (status: number, field: string, error: string) => () =>
   json<ErrorResponse>({ error, field }, { status });
 
 describe("creating an App", () => {
-  it("is reached from the Apps list", async () => {
-    const { user } = renderApp("/apps", { api: appsListApi([anAppListItem()]) });
+  it("is reached from its Project's page", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [anAppListItem()]),
+    });
 
     await user.click(await screen.findByRole("link", { name: "New App" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "New App" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/apps/new");
+    expect(window.location.pathname).toBe("/projects/p1/apps/new");
+  });
+
+  it("sends /apps/new to the Projects page, where New App starts", async () => {
+    renderApp("/apps/new", { api: projectsListApi([]) });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
   });
 
   it("starts on branch main and a Dockerfile build", async () => {
-    renderApp("/apps/new");
+    renderApp("/projects/p1/apps/new");
 
     expect(await screen.findByLabelText("Branch")).toHaveValue("main");
     expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
   });
 
   it("creates the App from the form and lands on its page", async () => {
-    const { user, calls } = renderApp("/apps/new", {
+    const { user, calls } = renderApp("/projects/p1/apps/new", {
       api: {
         "POST /api/v1/apps": () => json<App>(created, { status: 201 }),
         ...appPageApi(created, []),
@@ -71,6 +81,7 @@ describe("creating an App", () => {
     expect(window.location.pathname).toBe("/apps/app9");
     const post = calls.find((c) => c.method === "POST");
     expect(await post?.request.json()).toEqual({
+      project_id: "p1",
       name: "shop",
       repo_url: "https://github.com/example/shop.git",
       branch: "release",
@@ -82,7 +93,7 @@ describe("creating an App", () => {
 
   it("shows a validation error beside its field and keeps what was typed", async () => {
     let answer = fieldError(409, "domain", "domain shop.example.com is used by app blog");
-    const { user } = renderApp("/apps/new", {
+    const { user } = renderApp("/projects/p1/apps/new", {
       api: { "POST /api/v1/apps": () => answer(), ...appPageApi(created, []) },
     });
 
@@ -97,7 +108,7 @@ describe("creating an App", () => {
     expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid", "true");
     expect(screen.getByLabelText("Port")).not.toHaveAccessibleDescription(/used by app/);
     expectTyped();
-    expect(window.location.pathname).toBe("/apps/new");
+    expect(window.location.pathname).toBe("/projects/p1/apps/new");
 
     answer = () => json<App>({ ...created, domain: "shop2.example.com" }, { status: 201 });
     await user.clear(domain);
@@ -107,7 +118,7 @@ describe("creating an App", () => {
   });
 
   it("shows an error that names no field above the form, keeping what was typed", async () => {
-    const { user } = renderApp("/apps/new", {
+    const { user } = renderApp("/projects/p1/apps/new", {
       api: {
         "POST /api/v1/apps": () =>
           json<ErrorResponse>({ error: "internal error" }, { status: 500 }),
@@ -121,12 +132,13 @@ describe("creating an App", () => {
     expectTyped();
   });
 
-  it("goes back to the Apps list on Cancel", async () => {
-    const { user } = renderApp("/apps/new", { api: appsListApi([]) });
+  it("goes back to its Project's page on Cancel", async () => {
+    const { user } = renderApp("/projects/p1/apps/new", { api: projectPageApi(aProject(), []) });
 
     await user.click(await screen.findByRole("link", { name: "Cancel" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Apps" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects/p1");
   });
 });
 
@@ -188,6 +200,7 @@ describe("editing an App", () => {
     expect(settings).toHaveTextContent("8080");
     // The settings only: never env vars, the ID or the creation time.
     expect(sent).toEqual({
+      project_id: "p1",
       name: "shop",
       repo_url: "https://github.com/example/shop.git",
       branch: "release",

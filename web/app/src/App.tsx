@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { onSignedOut, SignedOutError } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
@@ -13,6 +13,8 @@ import { EditAppPage } from "@/pages/EditAppPage";
 import { EnvPage } from "@/pages/EnvPage";
 import { NewAppPage } from "@/pages/NewAppPage";
 import { OverviewPage } from "@/pages/OverviewPage";
+import { ProjectPage } from "@/pages/ProjectPage";
+import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SignInPage } from "@/pages/SignInPage";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
@@ -24,10 +26,14 @@ const routes = [
     element: <Shell />,
     children: [
       { index: true, element: <OverviewPage /> },
+      { path: "projects", element: <ProjectsPage /> },
+      { path: "projects/:projectId", element: <ProjectPage /> },
+      { path: "projects/:projectId/apps/new", element: <NewAppPage /> },
       { path: "apps", element: <AppsPage /> },
       { path: "apps/:appId", element: <AppPage /> },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
-      { path: "apps/new", element: <NewAppPage /> },
+      // New Apps start from a Project.
+      { path: "apps/new", element: <Navigate to="/projects" replace /> },
       { path: "apps/:appId/edit", element: <EditAppPage /> },
       { path: "apps/:appId/env", element: <EnvPage /> },
       {

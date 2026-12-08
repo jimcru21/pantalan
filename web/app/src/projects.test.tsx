@@ -1,0 +1,205 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { Project } from "@/api/generated/domain";
+import type { ErrorResponse, ProjectSettings } from "@/api/generated/httpapi";
+import { anAppListItem } from "@/test/app-fixtures";
+import { aProject } from "@/test/fixtures";
+import { json, status } from "@/test/network";
+import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
+import { renderApp } from "@/test/render";
+
+const shop = aProject({ id: "p1", name: "Shop" });
+const blog = aProject({ id: "p2", name: "Blog" });
+
+describe("the Projects page", () => {
+  it("lists every Project, each linking to its page", async () => {
+    renderApp("/projects", { api: projectsListApi([blog, shop]) });
+
+    const table = await screen.findByRole("table", { name: "Projects" });
+    expect(within(table).getByRole("link", { name: "Shop" })).toHaveAttribute(
+      "href",
+      "/projects/p1",
+    );
+    expect(within(table).getByRole("link", { name: "Blog" })).toHaveAttribute(
+      "href",
+      "/projects/p2",
+    );
+  });
+
+  it("shows an empty state with New Project on a fresh Node", async () => {
+    renderApp("/projects", { api: projectsListApi([]) });
+
+    expect(await screen.findByText(/No Projects yet/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New Project" })).toBeInTheDocument();
+  });
+
+  it("creates a Project with New Project and lands on its page", async () => {
+    const created = aProject({ id: "p9", name: "Docs" });
+    const { user, calls } = renderApp("/projects", {
+      api: {
+        ...projectsListApi([]),
+        "POST /api/v1/projects": () => json<Project>(created, { status: 201 }),
+        ...projectPageApi(created),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "New Project" }));
+    const dialog = screen.getByRole("dialog", { name: "New Project" });
+    await user.type(within(dialog).getByLabelText("Name"), "Docs");
+    await user.click(within(dialog).getByRole("button", { name: "Create Project" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Docs" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects/p9");
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toEqual({ name: "Docs" } satisfies ProjectSettings);
+  });
+
+  it("shows a name clash beside the name and keeps the dialog open", async () => {
+    const { user } = renderApp("/projects", {
+      api: {
+        ...projectsListApi([shop]),
+        "POST /api/v1/projects": () =>
+          json<ErrorResponse>(
+            { error: "a Project named shop already exists", field: "name" },
+            { status: 409 },
+          ),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "New Project" }));
+    const dialog = screen.getByRole("dialog", { name: "New Project" });
+    const name = within(dialog).getByLabelText("Name");
+    await user.type(name, "shop");
+    await user.click(within(dialog).getByRole("button", { name: "Create Project" }));
+
+    expect(await within(dialog).findByText("a Project named shop already exists")).toBeVisible();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveValue("shop");
+    expect(window.location.pathname).toBe("/projects");
+  });
+});
+
+describe("a Project's page", () => {
+  it("lists its own Apps in the Apps table, under an All Projects link", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({ id: "a1", project_id: "p1", name: "web", domain: "web.example.com" }),
+        anAppListItem({ id: "a2", project_id: "p2", name: "blog-web" }),
+      ]),
+    });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All Projects" })).toHaveAttribute("href", "/projects");
+    const table = await screen.findByRole("table", { name: "Apps" });
+    const web = within(table).getByRole("row", { name: /web\.example\.com/ });
+    expect(within(web).getByRole("link", { name: "web" })).toHaveAttribute("href", "/apps/a1");
+    expect(web).toHaveTextContent("Live");
+    expect(within(table).queryByText("blog-web")).not.toBeInTheDocument();
+  });
+
+  it("says so when it has no Apps", async () => {
+    renderApp("/projects/p1", { api: projectPageApi(shop, []) });
+
+    expect(await screen.findByText("No Apps in this Project yet.")).toBeInTheDocument();
+  });
+
+  it("opens the App form for this Project from New App", async () => {
+    const { user } = renderApp("/projects/p1", { api: projectPageApi(shop, []) });
+
+    await user.click(await screen.findByRole("link", { name: "New App" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "New App" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects/p1/apps/new");
+  });
+
+  it("renames the Project", async () => {
+    let current = shop;
+    let sent: unknown;
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, []),
+        "GET /api/v1/projects/p1": () => json<Project>(current),
+        "PUT /api/v1/projects/p1": async (req) => {
+          sent = await req.json();
+          current = { ...shop, name: (sent as ProjectSettings).name };
+          return json<Project>(current);
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename Shop" });
+    const name = within(dialog).getByLabelText("Name");
+    expect(name).toHaveValue("Shop");
+    await user.clear(name);
+    await user.type(name, "Store");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Store" })).toBeInTheDocument();
+    expect(sent).toEqual({ name: "Store" } satisfies ProjectSettings);
+    expect(dialog).not.toHaveAttribute("open");
+  });
+
+  it("deletes the Project and returns to the Projects list", async () => {
+    let projects = [shop, blog];
+    const { user, calls } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, []),
+        "GET /api/v1/projects": () => json<Project[]>(projects),
+        "DELETE /api/v1/projects/p1": () => {
+          projects = [blog];
+          return status(204);
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Shop?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Project" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
+    const table = await screen.findByRole("table", { name: "Projects" });
+    expect(within(table).queryByText("Shop")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/projects/p1",
+    ]);
+  });
+
+  it("shows why a Project that still has Apps can't be deleted", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, [anAppListItem({ project_id: "p1" })]),
+        "DELETE /api/v1/projects/p1": () =>
+          json<ErrorResponse>(
+            { error: "conflict: the Project still has Apps; delete them first" },
+            { status: 409 },
+          ),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Shop?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Project" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("still has Apps");
+    expect(dialog).toHaveAttribute("open");
+    expect(window.location.pathname).toBe("/projects/p1");
+  });
+
+  it("shows a not-found page for an unknown Project ID", async () => {
+    renderApp("/projects/nosuch", {
+      api: {
+        "GET /api/v1/projects/nosuch": () =>
+          json<ErrorResponse>({ error: "project nosuch: not found" }, { status: 404 }),
+        "GET /api/v1/apps": () => json([]),
+      },
+    });
+
+    expect(await screen.findByRole("heading", { name: "Project not found" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
+  });
+});

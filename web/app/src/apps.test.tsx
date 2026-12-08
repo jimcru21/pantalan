@@ -169,8 +169,8 @@ describe("an App's page", () => {
     await user.click(await screen.findByRole("link", { name: "shop" }));
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/apps/app7");
-    // Still under Apps in the sidebar.
-    expect(screen.getByRole("link", { name: "Apps" })).toHaveAttribute("aria-current", "page");
+    // Under Projects in the sidebar.
+    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
 
     window.history.back();
     expect(await screen.findByRole("table", { name: "Apps" })).toBeInTheDocument();

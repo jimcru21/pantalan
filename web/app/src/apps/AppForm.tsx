@@ -14,10 +14,13 @@ import {
 
 /** The settings the form edits, by their API names. */
 const fields = ["name", "repo_url", "branch", "build_type", "domain", "port"] as const;
-type Values = Record<(typeof fields)[number], string>;
+// project_id has no control yet: the page sets it, and an error about it
+// shows above the form.
+type Values = Record<(typeof fields)[number] | "project_id", string>;
 
-/** A new App's starting values: branch main, a Dockerfile build. */
+/** A new App's starting values: branch main, a Dockerfile build, no Project yet. */
 export const newApp: Values = {
+  project_id: "",
   name: "",
   repo_url: "",
   branch: "main",
@@ -29,6 +32,7 @@ export const newApp: Values = {
 /** An App's settings as the form's starting values. */
 export function valuesOf(app: App): Values {
   return {
+    project_id: app.project_id,
     name: app.name,
     repo_url: app.repo_url,
     branch: app.branch,
@@ -157,6 +161,7 @@ export function AppForm({
 function settingsOf(values: Values): AppSettings {
   const port = Number(values.port.trim());
   return {
+    project_id: values.project_id,
     name: values.name,
     repo_url: values.repo_url,
     branch: values.branch,
