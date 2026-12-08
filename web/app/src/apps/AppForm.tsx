@@ -154,7 +154,15 @@ export function AppForm({
       <Field
         label="Repository"
         error={byField.repo_url}
-        hint="The git URL to clone, e.g. https://github.com/you/app.git."
+        hint={
+          <>
+            The git URL to clone, e.g. https://github.com/you/app.git. Private GitHub repos need a{" "}
+            <Link to="/github-connections" className="font-medium text-primary hover:underline">
+              GitHub Connection
+            </Link>
+            .
+          </>
+        }
       >
         {text("repo_url", { inputMode: "url", autoComplete: "off" })}
       </Field>

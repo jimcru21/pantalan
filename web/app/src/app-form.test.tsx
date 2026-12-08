@@ -74,6 +74,19 @@ describe("creating an App", () => {
     expect(screen.getByLabelText("Port")).toHaveAttribute("placeholder", "Detect automatically");
   });
 
+  it("says a private GitHub repo needs a GitHub Connection, linking to the GitHub page", async () => {
+    renderApp("/projects/p1/apps/new");
+
+    const repo = await screen.findByLabelText("Repository");
+    expect(repo).toHaveAccessibleDescription(
+      expect.stringContaining("Private GitHub repos need a GitHub Connection."),
+    );
+    expect(screen.getByRole("link", { name: "GitHub Connection" })).toHaveAttribute(
+      "href",
+      "/github-connections",
+    );
+  });
+
   it("builds from a Dockerfile only, with its path, context and stage empty", async () => {
     renderApp("/projects/p1/apps/new");
 
