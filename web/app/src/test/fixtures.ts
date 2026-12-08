@@ -17,6 +17,7 @@ export function anApp(fields: Partial<App> = {}): App {
     id: "app1",
     project_id: "p1",
     name: "hello",
+    internal_name: "hello",
     repo_url: "https://github.com/example/hello.git",
     branch: "main",
     build_type: "dockerfile",

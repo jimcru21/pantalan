@@ -12,6 +12,7 @@ type listedApp struct {
 	ID               string `json:"id"`
 	ProjectID        string `json:"project_id"`
 	Name             string `json:"name"`
+	InternalName     string `json:"internal_name"`
 	Domain           string `json:"domain"`
 	Branch           string `json:"branch"`
 	LatestDeployment *struct {
@@ -104,10 +105,10 @@ func TestTheAppsListCarriesEachAppsLatestDeploymentStatus(t *testing.T) {
 func TestAnAppIsReadByItsIDWithItsDeploymentsNewestFirst(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()
-	// Two Apps with the same name: only the ID tells them apart.
+	// Two Apps with the same name, in two Projects: only the ID tells them apart.
 	first := s.createApp("web")
 	other := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
+		`{"project_id":"`+s.createProject("Other")+`","name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
 		withToken(adminToken))
 	if other.status != http.StatusCreated {
 		t.Fatalf("create a second App named web = %d %q, want 201", other.status, other.body)

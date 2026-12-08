@@ -151,15 +151,21 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentStarting); err != nil {
 		return err
 	}
+	network := networkName(app.ProjectID)
+	if err := d.deps.Runtime.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: app.ProjectID}); err != nil {
+		return err
+	}
 	// Every container is told its port, unless the App's env vars say.
 	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
 	maps.Copy(env, app.Env)
 	ctr, err := d.deps.Runtime.Start(ctx, ContainerSpec{
-		Name:   containerName(app.ID, dep.ID),
-		Image:  dep.Image,
-		Port:   dep.Port,
-		Env:    env,
-		Labels: map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
+		Name:    containerName(app.ID, dep.ID),
+		Image:   dep.Image,
+		Port:    dep.Port,
+		Env:     env,
+		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
+		Network: network,
+		Alias:   domain.InternalName(app.Name),
 	})
 	if err != nil {
 		return fmt.Errorf("start container: %w", err)
@@ -386,6 +392,12 @@ func (d *Deployer) buildDir(deploymentID string) string {
 // never recorded.
 func containerName(appID, deploymentID string) string {
 	return fmt.Sprintf("pantalan-%s-%s", appID, deploymentID)
+}
+
+// networkName is the Docker network of the Project with ID projectID,
+// made when a container first needs it and removed with the Project.
+func networkName(projectID string) string {
+	return "pantalan-" + projectID
 }
 
 // imageRepository is the Docker repository of an App's images, one tag

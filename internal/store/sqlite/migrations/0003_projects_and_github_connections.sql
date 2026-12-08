@@ -15,6 +15,8 @@ CREATE TABLE apps (
     id         TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects (id),
     name       TEXT NOT NULL,
+    -- domain.InternalName(name): the App's name on its Project's network
+    internal_name TEXT NOT NULL,
     repo_url   TEXT NOT NULL,
     branch     TEXT NOT NULL,
     build_type TEXT NOT NULL,
@@ -24,10 +26,9 @@ CREATE TABLE apps (
     docker_context  TEXT NOT NULL DEFAULT '', -- '': the Dockerfile's folder
     build_stage     TEXT NOT NULL DEFAULT '', -- '': the last stage
     env        TEXT NOT NULL DEFAULT '{}', -- JSON object, name to value
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    UNIQUE (project_id, internal_name)
 );
-
-CREATE INDEX apps_by_project ON apps (project_id);
 
 CREATE TABLE deployments (
     id           TEXT PRIMARY KEY,

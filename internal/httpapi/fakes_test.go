@@ -268,14 +268,18 @@ func (b *fakeBuilder) fail(reason string) {
 type fakeRuntime struct {
 	mu         sync.Mutex
 	started    int
-	containers map[string]fakeContainer // by ID
-	imageSet   map[string]bool          // by "repository:tag"
-	exposed    []int                    // the ports every image exposes
-	output     fakeOutput               // what they write (app_log_fakes_test.go)
+	containers map[string]fakeContainer     // by ID
+	imageSet   map[string]bool              // by "repository:tag"
+	exposed    []int                        // the ports every image exposes
+	output     fakeOutput                   // what they write (app_log_fakes_test.go)
+	networks   map[string]map[string]string // labels by network name
+	networkErr error                        // non-nil: EnsureNetwork fails with it
+	removeErr  error                        // non-nil: RemoveNetwork fails with it
 }
 
 type fakeContainer struct {
 	name, upstream string
+	network, alias string
 	env            map[string]string
 	labels         map[string]string
 }
@@ -351,15 +355,70 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}}
+	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}}
+}
+
+func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.networkErr != nil {
+		return r.networkErr
+	}
+	if _, ok := r.networks[name]; !ok {
+		r.networks[name] = maps.Clone(labels)
+	}
+	return nil
+}
+
+// RemoveNetwork succeeds when there is no such network, as the real one does.
+func (r *fakeRuntime) RemoveNetwork(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.removeErr != nil {
+		return r.removeErr
+	}
+	delete(r.networks, name)
+	return nil
+}
+
+// failNetworks makes every EnsureNetwork from now on fail with err.
+func (r *fakeRuntime) failNetworks(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.networkErr = err
+}
+
+// refuseNetworkRemoval makes every RemoveNetwork from now on fail with
+// err; nil lets them succeed again.
+func (r *fakeRuntime) refuseNetworkRemoval(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.removeErr = err
+}
+
+// networkList is a copy of the networks Docker has, with their labels.
+func (r *fakeRuntime) networkList() map[string]map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.networks)
+}
+
+// networkOf is the network the container with ID id joined, and its alias there.
+func (r *fakeRuntime) networkOf(id string) (network, alias string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.containers[id].network, r.containers[id].alias
 }
 
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, ok := r.networks[spec.Network]; !ok {
+		return service.Container{}, fmt.Errorf("network %s not found", spec.Network) // as docker run says
+	}
 	r.started++
 	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started), Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started)}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, env: spec.Env, labels: spec.Labels}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, network: spec.Network, alias: spec.Alias, env: spec.Env, labels: spec.Labels}
 	return ctr, nil
 }
 

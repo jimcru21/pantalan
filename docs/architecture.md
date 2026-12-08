@@ -54,9 +54,12 @@ moves into `service` behind a port.
 2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an image.
 3. **starting**: pick the port (the App's, else its `PORT` env var, else
    the image's single exposed port, else 3000; several exposed ports fail
-   the deployment), record it on the deployment, and run the new container
-   next to the old one with `PORT` set unless the App's env vars set it.
-   Startup recovery looks the container up on the recorded port.
+   the deployment), record it on the deployment, create the Project's
+   network `pantalan-<project id>` (label `pantalan.project`) if it is
+   missing, and run the new container next to the old one, on that network
+   under the App's Internal name, with `PORT` set unless the App's env vars
+   set it. Startup recovery looks the container up on the recorded port.
+   Deleting the Project removes the network.
 4. Health-check the new container. On failure, remove it. The old one keeps serving.
 5. **live**: route the App's domain, as it is now, to the new container,
    remove every route to the previous one, then mark the previous

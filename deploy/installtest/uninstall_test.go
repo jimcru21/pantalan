@@ -32,7 +32,7 @@ func TestUninstallKeepsDataAndAReinstallBringsItBack(t *testing.T) {
 		if n.Run(t, Cmd{Script: "getent passwd pantalan"}).Code != 0 {
 			t.Errorf("--uninstall removed the pantalan user, want it kept")
 		}
-		for _, kept := range []string{"/etc/pantalan", "/var/lib/pantalan", "pantalan.service.d", "pantalan.app", "pantalan/*", "pantalan user", "| sudo sh -s -- --purge"} {
+		for _, kept := range []string{"/etc/pantalan", "/var/lib/pantalan", "pantalan.service.d", "pantalan.app", "pantalan.project", "pantalan/*", "pantalan user", "| sudo sh -s -- --purge"} {
 			if !strings.Contains(r.Output(), kept) {
 				t.Errorf("--uninstall's output doesn't mention %q among what it kept", kept)
 			}
@@ -158,10 +158,12 @@ type appState struct {
 	ID        string // the app's ID
 	Image     string
 	Container string
+	Network   string // the Project's
 }
 
 // plantAppState gives a running install an app in a Project (through the API), an
-// image and a container labelled as that app's, and a unit drop-in. The
+// image and a container labelled as that app's, the Project's network,
+// and a unit drop-in. The
 // image is an empty import and the container is only created, so nothing
 // is pulled or run.
 func plantAppState(t *testing.T, n Node) appState {
@@ -176,9 +178,10 @@ func plantAppState(t *testing.T, n Node) appState {
 	if err := json.Unmarshal([]byte(out), &app); err != nil || app.ID == "" {
 		t.Fatalf("creating an app through the API answered %q (%v)", out, err)
 	}
-	s := appState{ID: app.ID, Image: "pantalan/" + app.ID + ":planted", Container: "pantalan-planted-" + app.ID}
-	sh(t, n, "tar -cf - -T /dev/null | docker import - "+s.Image+
-		" >/dev/null && docker create --name "+s.Container+" --label pantalan.app="+s.ID+" "+s.Image+" /app")
+	s := appState{ID: app.ID, Image: "pantalan/" + app.ID + ":planted", Container: "pantalan-planted-" + app.ID, Network: "pantalan-planted-" + app.ID}
+	// The container is on the network, so --purge must remove it first.
+	sh(t, n, "docker network create --label pantalan.project=planted "+s.Network+" >/dev/null && tar -cf - -T /dev/null | docker import - "+s.Image+
+		" >/dev/null && docker create --name "+s.Container+" --network "+s.Network+" --label pantalan.app="+s.ID+" "+s.Image+" /app")
 	sh(t, n, "install -d /etc/systemd/system/pantalan.service.d && printf '[Service]\\nEnvironment=PLANTED=1\\n' > "+dropIn)
 	return s
 }
@@ -190,6 +193,9 @@ func assertAppStatePresent(t *testing.T, n Node, s appState) {
 	}
 	if n.Run(t, Cmd{Script: "docker image inspect " + s.Image}).Code != 0 {
 		t.Errorf("the app image %s is gone, want it kept", s.Image)
+	}
+	if got := sh(t, n, "docker network ls --filter label=pantalan.project --format '{{.Name}}'"); got != s.Network {
+		t.Errorf("Project networks are %q, want the kept %s", got, s.Network)
 	}
 }
 
@@ -249,6 +255,9 @@ func assertPurged(t *testing.T, n Node, s appState) {
 	}
 	if got := sh(t, n, "docker images --format '{{.Repository}}:{{.Tag}}' | grep '^pantalan/' || :"); got != "" {
 		t.Errorf("--purge left images %s", got)
+	}
+	if got := sh(t, n, "docker network ls -q --filter label=pantalan.project"); got != "" {
+		t.Errorf("--purge left Project networks %s", got)
 	}
 	for _, db := range []string{"passwd", "group"} {
 		if n.Run(t, Cmd{Script: "getent " + db + " pantalan"}).Code == 0 {
