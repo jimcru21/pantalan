@@ -26,14 +26,17 @@ type DeployerDeps struct {
 	Source      SourceFetcher
 	// GitHub mints the token a github.com repo is fetched with, when a
 	// GitHub Connection covers its owner.
-	GitHub    *GitHubService
-	Builders  map[domain.BuildType]Builder
-	Runtime   Runtime
-	Health    HealthChecker
-	Router    Router
-	Scheduler Scheduler
-	DataDir   string // holds builds/ (scratch checkouts) and logs/
-	Log       *slog.Logger
+	GitHub   *GitHubService
+	Builders map[domain.BuildType]Builder
+	Runtime  Runtime
+	Health   HealthChecker
+	Router   Router
+	// Certificates stops HTTPS for a deleted App's Domains and deletes
+	// their Certificates.
+	Certificates *CertificateService
+	Scheduler    Scheduler
+	DataDir      string // holds builds/ (scratch checkouts) and logs/
+	Log          *slog.Logger
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 }

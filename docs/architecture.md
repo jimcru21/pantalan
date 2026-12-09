@@ -147,7 +147,10 @@ If that address can't be bound, `serve` logs it and goes on with HTTP only.
   added or changed, and at startup unless its Certificate is on disk;
   `service.CertificateService` keeps how each stands, in memory only. Both
   challenges are answered: tls-alpn-01 on the HTTPS listener, http-01 on the
-  HTTP one.
+  HTTP one. Switching a Domain between the two authorities serves the old
+  Certificate until the new one is issued; none or off stops HTTPS at once
+  but keeps the files, which switching or turning back reuses; removing the
+  Domain, or deleting its App, deletes its files under both authorities.
 
 - `dashtls.RedirectPlainHTTP` peeks at each connection's first byte: a TLS
   handshake (`0x16`) goes on to `http.Server.ServeTLS`, anything else is

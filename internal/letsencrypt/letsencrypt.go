@@ -25,20 +25,26 @@ import (
 
 const stagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
-// Lookup is the authority hostname gets its Certificate from, and whether
-// that Certificate is issued; "" when hostname is to get none.
-type Lookup func(hostname string) (authority domain.CertificateAuthority, issued bool)
+// Domains says which Certificate each hostname gets.
+type Domains interface {
+	// Lookup is the authority whose issued Certificate the HTTPS listener
+	// serves for hostname, and false when it serves none.
+	Lookup(hostname string) (authority domain.CertificateAuthority, issued bool)
+	// Requested is the authority hostname gets its Certificate from, ""
+	// when it is to get none.
+	Requested(hostname string) domain.CertificateAuthority
+}
 
 // Authorities is Let's Encrypt and its staging environment.
 type Authorities struct {
 	managers map[domain.CertificateAuthority]*autocert.Manager
-	lookup   Lookup
+	domains  Domains
 }
 
-// New keeps each authority's files under dir/<authority>, and asks lookup
+// New keeps each authority's files under dir/<authority>, and asks domains
 // which hostnames it may request and serve a Certificate for.
-func New(dir string, lookup Lookup) *Authorities {
-	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, lookup: lookup}
+func New(dir string, domains Domains) *Authorities {
+	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains}
 	for authority, url := range map[domain.CertificateAuthority]string{
 		domain.AuthorityLetsEncrypt:        autocert.DefaultACMEDirectory,
 		domain.AuthorityLetsEncryptStaging: stagingDirectory,
@@ -47,7 +53,7 @@ func New(dir string, lookup Lookup) *Authorities {
 			Prompt: autocert.AcceptTOS, // no contact email: none is sent
 			Cache:  autocert.DirCache(filepath.Join(dir, string(authority))),
 			HostPolicy: func(_ context.Context, host string) error {
-				if got, _ := lookup(host); got != authority {
+				if domains.Requested(host) != authority {
 					return fmt.Errorf("%s gets no Certificate from %s", host, authority)
 				}
 				return nil
@@ -102,15 +108,32 @@ func (a *Authorities) Held(ctx context.Context, hostname string, authority domai
 	return time.Time{}, false
 }
 
+// Forget deletes hostname's Certificates and private keys, ECDSA and RSA,
+// from every authority's directory.
+// shortcut: autocert keeps what it has loaded in memory until restart, so
+// hostname added again before that may get it back with no request.
+func (a *Authorities) Forget(ctx context.Context, hostname string) error {
+	for _, m := range a.managers {
+		for _, key := range []string{hostname, hostname + "+rsa"} {
+			if err := m.Cache.Delete(ctx, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // GetCertificate is the HTTPS listener's lookup: a Domain's Certificate
 // once it is issued, and the tls-alpn-01 challenge's while it is
 // requested. Any other hostname fails the handshake. autocert's own host
 // policy does not cover Certificates it holds already, hence this check.
 func (a *Authorities) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	host := strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))
-	authority, issued := a.lookup(host)
-	challenge := len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto
-	if authority == "" || !issued && !challenge {
+	authority, issued := a.domains.Lookup(host)
+	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto {
+		authority, issued = a.domains.Requested(host), true // the challenge
+	}
+	if authority == "" || !issued {
 		return nil, fmt.Errorf("no Certificate for %q", hello.ServerName)
 	}
 	// shortcut: a client without ECDSA makes autocert request an RSA
@@ -129,8 +152,7 @@ func (a *Authorities) HTTPHandler(fallback http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, _ := strings.Cut(r.Host, ":")
-		authority, _ := a.lookup(strings.ToLower(host))
-		if h, ok := challenges[authority]; ok && strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
+		if h, ok := challenges[a.domains.Requested(strings.ToLower(host))]; ok && strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
 			h.ServeHTTP(w, r)
 			return
 		}

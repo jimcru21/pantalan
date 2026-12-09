@@ -154,21 +154,22 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hostname:    "node",
 		Now:         s.clock.Now,
 	})
-	s.deployer = service.NewDeployer(service.DeployerDeps{
-		Apps:        store,
-		Deployments: store,
-		Source:      s.source,
-		GitHub:      github,
-		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		Runtime:     s.runtime,
-		Health:      s.health,
-		Router:      s.router,
-		Scheduler:   s.scheduler,
-		DataDir:     s.dataDir,
-		Log:         log,
-		After:       s.settleAfter,
-	})
 	s.certificates = service.NewCertificateService(store, s.certs, log)
+	s.deployer = service.NewDeployer(service.DeployerDeps{
+		Apps:         store,
+		Deployments:  store,
+		Source:       s.source,
+		GitHub:       github,
+		Builders:     map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		Runtime:      s.runtime,
+		Health:       s.health,
+		Router:       s.router,
+		Certificates: s.certificates,
+		Scheduler:    s.scheduler,
+		DataDir:      s.dataDir,
+		Log:          log,
+		After:        s.settleAfter,
+	})
 	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
@@ -204,6 +205,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 // restartCertificates simulates a restart of what holds the Domains'
 // Certificate status: a new CertificateService, on the same store and the
 // same certificate files, recovers, and the handler's AppService reads it.
+// The Deployer keeps the one before, so delete no App after it.
 func (s *seam) restartCertificates() {
 	s.t.Helper()
 	s.certificates = service.NewCertificateService(s.store, s.certs, slog.New(slog.DiscardHandler))
