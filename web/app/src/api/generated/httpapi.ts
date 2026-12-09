@@ -81,10 +81,23 @@ export interface AppListItem extends App {
 /**
  * AddDomainRequest is the body of POST /api/v1/apps/{id}/domains: the
  * hostname to serve the App at, bare, in any case (it is stored
- * lowercase).
+ * lowercase), and, to redirect instead of serve, the serving Domain of
+ * the App to redirect to.
  */
 export interface AddDomainRequest {
   hostname: string;
+  redirect_to?: string;
+}
+/**
+ * UpdateDomainRequest is the body of PATCH
+ * /api/v1/apps/{id}/domains/{hostname}. A field left out stays as it is.
+ */
+export interface UpdateDomainRequest {
+  /**
+   * RedirectTo makes the Domain redirect to that serving Domain of the
+   * App, or serve when it is "".
+   */
+  redirect_to?: string;
 }
 
 //////////

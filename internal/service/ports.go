@@ -30,6 +30,10 @@ type AppRepository interface {
 	// domain.ErrConflict about hostname naming the App that has it when
 	// an App already has the hostname, whatever its case.
 	AddDomain(ctx context.Context, appID string, d domain.Domain) error
+	// UpdateDomain writes d's redirect target to the Domain of the App
+	// with ID appID that has d's hostname. It returns domain.ErrNotFound
+	// when the App has no such Domain.
+	UpdateDomain(ctx context.Context, appID string, d domain.Domain) error
 	// RemoveDomain removes hostname, whatever its case, from the App with
 	// ID appID. It returns domain.ErrNotFound when the App has no such
 	// Domain.
@@ -183,8 +187,13 @@ type HealthChecker interface {
 
 type Router interface {
 	SetRoute(host, upstream string)
+	// SetRedirect answers host with a 308 to the same path and query on
+	// target, replacing any route host had.
+	SetRedirect(host, target string)
+	// RemoveRoute removes host's route, whether it proxies or redirects.
 	RemoveRoute(host string)
 	// RemoveRoutesTo removes every route to upstream, whatever its host.
+	// Redirects stay.
 	RemoveRoutesTo(upstream string)
 }
 

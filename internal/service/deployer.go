@@ -314,11 +314,16 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previou
 	return d.serve(app, upstream)
 }
 
-// serve routes each of app's Domains to upstream and remembers that it
-// serves app, then returns the hostnames. The caller holds routing.
+// serve routes each of app's serving Domains to upstream and each
+// redirect to its target, and remembers that it serves app, then returns
+// the serving hostnames. The caller holds routing.
 func (d *Deployer) serve(app domain.App, upstream string) (hosts []string) {
 	d.serving[app.ID] = upstream
 	for _, dom := range app.Domains {
+		if !dom.Serves() {
+			d.deps.Router.SetRedirect(dom.Hostname, dom.RedirectTo)
+			continue
+		}
 		d.deps.Router.SetRoute(dom.Hostname, upstream)
 		hosts = append(hosts, dom.Hostname)
 	}
@@ -326,18 +331,20 @@ func (d *Deployer) serve(app domain.App, upstream string) (hosts []string) {
 }
 
 // ChangeDomains stores a change to the Domains of the App with ID appID
-// (change), then routes them at once, with no redeploy: each Domain the
-// App has now serves its live Deployment, and a removed one serves
-// nothing. AppService calls it to add or remove a Domain. With nothing
-// live, the next go-live routes the Domains the App has then.
-func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func() error) error {
+// (change, given the App as it is before), then routes them at once, with
+// no redeploy: each serving Domain the App has now serves its live
+// Deployment, each redirect redirects, and a removed one serves nothing.
+// AppService calls it to add, change or remove a Domain; no two changes
+// run at once. With nothing live, the next go-live routes the Domains the
+// App has then.
+func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(before domain.App) error) error {
 	d.routing.Lock()
 	defer d.routing.Unlock()
 	before, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return err
 	}
-	if err := change(); err != nil {
+	if err := change(before); err != nil {
 		return err
 	}
 	after, err := d.deps.Apps.GetApp(ctx, appID)

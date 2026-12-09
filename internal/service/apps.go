@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,9 +16,10 @@ import (
 // Internal name does. Deployer provides it, since go-live routes the
 // Domains and starts the container.
 type LiveMover interface {
-	// ChangeDomains stores a change to the App's Domains (change), then
-	// serves its live Deployment at the Domains it has now.
-	ChangeDomains(ctx context.Context, appID string, change func() error) error
+	// ChangeDomains stores a change to the App's Domains (change, given
+	// the App as it is before), then serves its live Deployment at the
+	// Domains it has now.
+	ChangeDomains(ctx context.Context, appID string, change func(before domain.App) error) error
 	// Reconnect moves the App's live container from before's Project or
 	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
@@ -94,14 +96,23 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 }
 
 // AddDomain adds hostname, lowercased, to the Domains of the App with ID
-// appID and returns the App. The App's live Deployment is served there
-// at once; with nothing live, its next go-live serves it.
-func (s *AppService) AddDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
-	d := domain.Domain{Hostname: strings.ToLower(hostname), CreatedAt: s.now().UTC()}
+// appID and returns the App. With redirectTo "" the Domain serves the
+// App's live Deployment at once (with nothing live, its next go-live
+// serves it); otherwise it redirects to redirectTo, which must be a
+// serving Domain of the App.
+func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string) (domain.App, error) {
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), CreatedAt: s.now().UTC()}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
 		return domain.App{}, err
 	}
-	err := s.live.ChangeDomains(ctx, appID, func() error { return s.apps.AddDomain(ctx, appID, d) })
+	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
+		if !d.Serves() {
+			if err := domain.CheckRedirect(app.Domains, d.Hostname, d.RedirectTo); err != nil {
+				return err
+			}
+		}
+		return s.apps.AddDomain(ctx, appID, d)
+	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
 	}
@@ -111,10 +122,47 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname string) (dom
 // RemoveDomain removes hostname, whatever its case, from the Domains of
 // the App with ID appID and returns the App. The hostname stops serving
 // at once, and another App may then add it.
+// It is refused while another Domain redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
-	err := s.live.ChangeDomains(ctx, appID, func() error { return s.apps.RemoveDomain(ctx, appID, hostname) })
+	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
+		if err := domain.RedirectedTo(app.Domains, strings.ToLower(hostname), "hostname"); err != nil {
+			return err
+		}
+		return s.apps.RemoveDomain(ctx, appID, hostname)
+	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
+	}
+	return s.apps.GetApp(ctx, appID)
+}
+
+// UpdateDomain changes the Domain hostname, whatever its case, of the App
+// with ID appID, and returns the App: a non-nil redirectTo makes it
+// redirect there, or serve when it is "". The routes change at once. A
+// Domain that another redirects to can't be made a redirect.
+func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string) (domain.App, error) {
+	hostname = strings.ToLower(hostname)
+	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
+		i := slices.IndexFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname })
+		if i < 0 {
+			return fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+		}
+		d := app.Domains[i]
+		if redirectTo != nil {
+			d.RedirectTo = strings.ToLower(*redirectTo)
+		}
+		if !d.Serves() {
+			if err := domain.CheckRedirect(app.Domains, d.Hostname, d.RedirectTo); err != nil {
+				return err
+			}
+			if err := domain.RedirectedTo(app.Domains, d.Hostname, "redirect_to"); err != nil {
+				return err
+			}
+		}
+		return s.apps.UpdateDomain(ctx, appID, d)
+	})
+	if err != nil {
+		return domain.App{}, fmt.Errorf("update domain: %w", err)
 	}
 	return s.apps.GetApp(ctx, appID)
 }

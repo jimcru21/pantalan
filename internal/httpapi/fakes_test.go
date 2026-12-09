@@ -615,6 +615,13 @@ func (r *fakeRouter) SetRoute(host, upstream string) {
 	r.routes[host] = upstream
 }
 
+// SetRedirect writes the redirect as "redirect:<target>".
+func (r *fakeRouter) SetRedirect(host, target string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes[host] = "redirect:" + target
+}
+
 func (r *fakeRouter) RemoveRoute(host string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

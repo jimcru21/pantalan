@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -69,12 +70,51 @@ type App struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Domain is a public hostname that belongs to one App and serves it.
+// Domain is a public hostname that belongs to one App and either serves
+// it or redirects to another Domain of the App that serves it.
 type Domain struct {
 	// Hostname is lowercase, and no two Domains have the same one, so it
 	// is the Domain's key. It is never edited.
-	Hostname  string    `json:"hostname"`
-	CreatedAt time.Time `json:"created_at"`
+	Hostname string `json:"hostname"`
+	// RedirectTo is the hostname of the Domain this one redirects to, a
+	// serving Domain of the same App; "" when this Domain serves.
+	RedirectTo string    `json:"redirect_to,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Serves reports whether d serves its App rather than redirecting.
+func (d Domain) Serves() bool { return d.RedirectTo == "" }
+
+// CheckRedirect refuses a redirect from hostname to target unless target
+// is another of domains (an App's Domains) that serves, so a redirect
+// never chains or loops.
+func CheckRedirect(domains []Domain, hostname, target string) error {
+	if target == hostname {
+		return InvalidField("redirect_to", "a Domain can't redirect to itself")
+	}
+	i := slices.IndexFunc(domains, func(d Domain) bool { return d.Hostname == target })
+	switch {
+	case i < 0:
+		return InvalidField("redirect_to", fmt.Sprintf("redirect_to must be a Domain of this App that serves it; it has no Domain %s", target))
+	case !domains[i].Serves():
+		return InvalidField("redirect_to", fmt.Sprintf("redirect_to must be a Domain that serves the App; %s redirects to %s", target, domains[i].RedirectTo))
+	}
+	return nil
+}
+
+// RedirectedTo refuses, with a conflict about field, a change that would
+// stop hostname serving while some of domains redirect to it.
+func RedirectedTo(domains []Domain, hostname, field string) error {
+	var from []string
+	for _, d := range domains {
+		if d.RedirectTo == hostname {
+			from = append(from, d.Hostname)
+		}
+	}
+	if len(from) == 0 {
+		return nil
+	}
+	return ConflictingField(field, fmt.Sprintf("%s redirects to %s: change that redirect first", strings.Join(from, ", "), hostname))
 }
 
 // ValidateHostname refuses a hostname that isn't bare: one with a

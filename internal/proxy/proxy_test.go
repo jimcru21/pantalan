@@ -61,3 +61,24 @@ func TestRemoveRoutesToRemovesEveryHostOfThatUpstreamOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestARedirectAnswers308ToTheTargetKeepingThePathAndQuery(t *testing.T) {
+	p := proxy.New(slog.New(slog.DiscardHandler))
+	p.SetRedirect("Example.test", "www.example.test")
+
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://example.TEST:8080/cart/items?id=7&q=a+b", nil))
+	if rec.Code != http.StatusPermanentRedirect {
+		t.Fatalf("status = %d, want 308", rec.Code)
+	}
+	if got, want := rec.Header().Get("Location"), "http://www.example.test/cart/items?id=7&q=a+b"; got != want {
+		t.Errorf("Location = %q, want %q", got, want)
+	}
+
+	p.RemoveRoute("example.test")
+	rec = httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status after RemoveRoute = %d, want 404", rec.Code)
+	}
+}
