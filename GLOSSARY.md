@@ -17,8 +17,12 @@ A named group of Apps that the Admin manages together. Every App belongs to exac
 _Avoid_: Workspace, stack, environment
 
 **App**:
-Something the Admin deploys from one **Source**, served at one domain.
+Something the Admin deploys from one **Source**, served at its **Domains** if it has any. An App with no Domain is private: only Apps in its Project reach it, by its **Internal name**.
 _Avoid_: Service, application
+
+**Domain**:
+A public hostname that belongs to one **App** and either serves it or **redirects** to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
+_Avoid_: Host, URL, route
 
 **Source**:
 Where an **App** comes from: either one git repository and branch, which Pantalan builds, or one **Image**, which it runs as it is. An App has exactly one Source and the Admin can change it.
