@@ -36,13 +36,15 @@ export function ProjectPage() {
   }
 
   const p = project.data;
+  const own = apps.data?.filter((a) => a.project_id === p.id);
   return (
     <Page
       title={p.name}
       up={toList}
       actions={
         <>
-          <NewAppButton projectId={p.id} />
+          {/* With no Apps, New App is in the empty state instead. */}
+          {own?.length !== 0 && <NewAppButton projectId={p.id} />}
           <ProjectNameButton
             key={p.name}
             label="Rename"
@@ -60,7 +62,7 @@ export function ProjectPage() {
           <Alert>{apps.error.message}</Alert>
         </div>
       )}
-      {apps.data && <AppCards apps={apps.data.filter((a) => a.project_id === p.id)} />}
+      {own && <AppCards apps={own} projectId={p.id} />}
     </Page>
   );
 }
