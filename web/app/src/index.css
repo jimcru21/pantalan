@@ -1,16 +1,68 @@
 /* The Dashboard's styles: Tailwind, compiled to a file (the CSP allows no
    inline <style>). The colours are the look prototype's
-   (prototype/login-dashboard-look), under shadcn/ui's token names. Dark
-   mode follows the OS through prefers-color-scheme, which is also what
-   Tailwind's dark: variant means; there's no toggle. The look is A Harbor:
-   blue on slate, radii of 5, 8 and 12 px, two elevations (a resting card,
-   a raised dialog) and one in-progress colour for anything in flight. */
+   (prototype/login-dashboard-look), under shadcn/ui's token names. Dark is
+   the base palette; light applies when the Admin picks it with the theme
+   toggle, which sets data-theme on <html> (src/theme.ts). The OS
+   preference is not consulted, and Tailwind's dark: variant follows the
+   attribute too. The look is A Harbor: blue on slate, radii of 5, 8 and
+   12 px, two elevations (a resting card, a raised dialog) and one
+   in-progress colour for anything in flight. */
 @import "tailwindcss";
 @import "tw-animate-css";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
   --radius: 0.5rem;
+
+  --background: #0d1015;
+  --foreground: #e6e9ee;
+  --card: #151a21;
+  --card-foreground: #e6e9ee;
+  --popover: #151a21;
+  --popover-foreground: #e6e9ee;
+  --primary: #5b8ff9;
+  --primary-foreground: #0b1020;
+  --secondary: #1c222b;
+  --secondary-foreground: #e6e9ee;
+  --muted: #1c222b;
+  --muted-foreground: #8b94a3;
+  --accent: #1b2a47;
+  --accent-foreground: #e6e9ee;
+  --destructive: #f06a70;
+  --destructive-soft: #3c1a1d;
+  --ok: #3ccf7a;
+  --ok-soft: #133222;
+  --warn: #f0a93b;
+  --warn-soft: #3a2a10;
+  --progress: #a48afb;
+  --progress-soft: #2a2045;
+  --border: #2a313c;
+  --input: #2a313c;
+  --ring: #5b8ff9;
+
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.55), 0 4px 10px rgb(0 0 0 / 0.35);
+
+  /* Motion: a hover's change, a dialog or panel opening, a spinner's turn. */
+  --duration-hover: 120ms;
+  --duration-open: 200ms;
+  --duration-spin: 800ms;
+
+  --sidebar: #0a0d11;
+  --sidebar-foreground: #7d8796;
+  --sidebar-primary: #5b8ff9;
+  --sidebar-primary-foreground: #0b1020;
+  --sidebar-accent: rgb(255 255 255 / 0.08);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 0.08);
+  --sidebar-ring: #5b8ff9;
+}
+
+/* Light, when the Admin chose it (theme.ts). */
+:root[data-theme="light"] {
+  color-scheme: light;
 
   --background: #f6f7f9;
   --foreground: #171a1f;
@@ -41,57 +93,10 @@
   --card-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.04);
   --dialog-shadow: 0 16px 40px rgb(16 24 40 / 0.18), 0 4px 10px rgb(16 24 40 / 0.08);
 
-  /* Motion: a hover's change, a dialog or panel opening, a spinner's turn. */
-  --duration-hover: 120ms;
-  --duration-open: 200ms;
-  --duration-spin: 800ms;
-
   --sidebar: #11151b;
   --sidebar-foreground: #aab2bf;
   --sidebar-primary: #2f6fed;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: rgb(255 255 255 / 0.08);
-  --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgb(255 255 255 / 0.08);
-  --sidebar-ring: #5b8ff9;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0d1015;
-    --foreground: #e6e9ee;
-    --card: #151a21;
-    --card-foreground: #e6e9ee;
-    --popover: #151a21;
-    --popover-foreground: #e6e9ee;
-    --primary: #5b8ff9;
-    --primary-foreground: #0b1020;
-    --secondary: #1c222b;
-    --secondary-foreground: #e6e9ee;
-    --muted: #1c222b;
-    --muted-foreground: #8b94a3;
-    --accent: #1b2a47;
-    --accent-foreground: #e6e9ee;
-    --destructive: #f06a70;
-    --destructive-soft: #3c1a1d;
-    --ok: #3ccf7a;
-    --ok-soft: #133222;
-    --warn: #f0a93b;
-    --warn-soft: #3a2a10;
-    --progress: #a48afb;
-    --progress-soft: #2a2045;
-    --border: #2a313c;
-    --input: #2a313c;
-    --ring: #5b8ff9;
-
-    --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-    --dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.55), 0 4px 10px rgb(0 0 0 / 0.35);
-
-    --sidebar: #0a0d11;
-    --sidebar-foreground: #7d8796;
-    --sidebar-primary: #5b8ff9;
-    --sidebar-primary-foreground: #0b1020;
-  }
 }
 
 @theme inline {
