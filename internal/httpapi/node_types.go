@@ -9,6 +9,8 @@ package httpapi
 type Node struct {
 	// IP is the Node address the request came in on.
 	IP string `json:"ip"`
+	// PublicIP is the Node's Public IP, missing while it is unknown.
+	PublicIP string `json:"public_ip,omitempty"`
 	// Arch is the architecture Pantalan runs on, e.g. "amd64".
 	Arch   string     `json:"arch"`
 	Status NodeStatus `json:"status"`

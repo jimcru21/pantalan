@@ -22,6 +22,7 @@ import (
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/proxy"
+	"github.com/pantalan/pantalan/internal/publicip"
 	"github.com/pantalan/pantalan/internal/queue"
 	"github.com/pantalan/pantalan/internal/runtime/docker"
 	"github.com/pantalan/pantalan/internal/service"
@@ -177,6 +178,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Sessions:      admins,
 		Hostname:      hostname,
 		Host:          sampler,
+		PublicIP:      publicip.New(publicip.Deps{Override: cfg.PublicIP}),
 		Docker:        dockerAPI,
 		Events:        events,
 		Now:           world.now,

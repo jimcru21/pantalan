@@ -177,6 +177,10 @@ export interface Node {
    */
   ip: string;
   /**
+   * PublicIP is the Node's Public IP, missing while it is unknown.
+   */
+  public_ip?: string;
+  /**
    * Arch is the architecture Pantalan runs on, e.g. "amd64".
    */
   arch: string;
