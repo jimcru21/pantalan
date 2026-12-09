@@ -9,7 +9,7 @@ import {
   Globe,
   Trash2,
 } from "lucide-react";
-import type { Domain } from "@/api/generated/domain";
+import type { Certificate, Domain } from "@/api/generated/domain";
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
@@ -22,6 +22,7 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
+import { formatUTCDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
@@ -95,7 +96,7 @@ const iconButton =
  * An App's Domains: a map of where each one goes, then the Domains oldest
  * first, each with an on/off toggle, serving (to the App's port) or
  * redirecting to one of the App's serving Domains, with its Certificate
- * authority, Copy and Remove, and a form to add one. A change takes effect at once. With no Domain, it
+ * authority and how its Certificate stands, Copy and Remove, and a form to add one. A change takes effect at once. With no Domain, it
  * says the App is private. When the Node's Public IP is known, it offers a
  * test domain at it. port is the App's, or the one its live Deployment
  * detected; unknown until then.
@@ -161,6 +162,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       {d.hostname}
                     </a>
                     {!d.enabled && <span className="text-meta">Off</span>}
+                    <CertificateBadge certificate={d.certificate} />
                     <select
                       aria-label={`${d.hostname}: Certificate authority`}
                       title="Certificate authority"
@@ -216,6 +218,11 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     >
                       <Trash2 aria-hidden className="size-4" />
                     </button>
+                    {d.certificate.status === "failed" && (
+                      <span className="basis-full pb-1 text-meta text-destructive">
+                        {d.certificate.error}
+                      </span>
+                    )}
                   </div>
                   <ArrowRight
                     aria-hidden
@@ -351,6 +358,34 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
       </form>
     </Panel>
   );
+}
+
+/** How a Domain's Certificate stands; nothing when it gets none. */
+function CertificateBadge({ certificate }: { certificate: Certificate }) {
+  const badge = "shrink-0 rounded-md px-2 py-0.5 text-2xs font-semibold";
+  switch (certificate.status) {
+    case "pending":
+      return (
+        <span className={cn(badge, "bg-foreground/8 text-muted-foreground")}>
+          Certificate pending
+        </span>
+      );
+    case "issued":
+      return (
+        <span
+          title={`Certificate expires ${formatUTCDate(certificate.expires_at!)}`}
+          className={cn(badge, "bg-ok/15 text-ok")}
+        >
+          HTTPS
+        </span>
+      );
+    case "failed":
+      return (
+        <span className={cn(badge, "bg-destructive/10 text-destructive")}>Certificate failed</span>
+      );
+    default:
+      return null;
+  }
 }
 
 function Tag({ children }: { children: string }) {
