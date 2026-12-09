@@ -43,9 +43,9 @@ type World struct {
 	// system/df are timed by; nil means time.Now. Tests move it forward
 	// instead of waiting.
 	Clock func() time.Time
-	// PublicIPLookup is the outside "what's my IP" service the Public IP
+	// WhatsMyIPURL is the outside "what's my IP" service the Public IP
 	// falls back to; "" means never ask, so tests stay off the internet.
-	PublicIPLookup string
+	WhatsMyIPURL string
 }
 
 // now is the process's clock.
@@ -59,11 +59,11 @@ func (w World) now() time.Time {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Environ(), Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, World{
-		ProcRoot:       "/proc",
-		DockerSocket:   "/var/run/docker.sock",
-		Statfs:         syscall.Statfs,
-		Clock:          time.Now,
-		PublicIPLookup: "https://api.ipify.org",
+		ProcRoot:     "/proc",
+		DockerSocket: "/var/run/docker.sock",
+		Statfs:       syscall.Statfs,
+		Clock:        time.Now,
+		WhatsMyIPURL: "https://api.ipify.org",
 	})
 	stop()
 	os.Exit(code)

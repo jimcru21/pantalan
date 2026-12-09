@@ -84,7 +84,7 @@ func TestNonPublicInterfaceAddressesAreSkipped(t *testing.T) {
 }
 
 func TestWithNoOverrideThePublicIPIsUnknown(t *testing.T) {
-	if got := publicip.New(publicip.Deps{}).IP(); got != "" {
+	if got := publicip.New(publicip.Deps{InterfaceAddrs: addrs()}).IP(); got != "" {
 		t.Errorf("IP() = %q, want \"\" (unknown)", got)
 	}
 }
@@ -125,7 +125,7 @@ func (c *clock) advance(d time.Duration) {
 }
 
 func resolver(w *whatsMyIP, c *clock, ifaces func() ([]net.Addr, error)) *publicip.Resolver {
-	return publicip.New(publicip.Deps{InterfaceAddrs: ifaces, LookupURL: w.srv.URL, Client: w.srv.Client(), Now: c.Now})
+	return publicip.New(publicip.Deps{InterfaceAddrs: ifaces, WhatsMyIPURL: w.srv.URL, Client: w.srv.Client(), Now: c.Now})
 }
 
 // eventually asks IP() until it returns want, as a lookup runs in the
@@ -152,7 +152,7 @@ func TestTheOutsideServiceIsAskedOnlyWithoutAPublicInterfaceIPv4(t *testing.T) {
 
 	for _, r := range []*publicip.Resolver{
 		resolver(w, c, addrs("203.0.113.10/24")),
-		publicip.New(publicip.Deps{Override: "192.0.2.1", LookupURL: w.srv.URL, Client: w.srv.Client(), Now: c.Now}),
+		publicip.New(publicip.Deps{Override: "192.0.2.1", WhatsMyIPURL: w.srv.URL, Client: w.srv.Client(), Now: c.Now}),
 	} {
 		r.IP()
 	}
@@ -181,7 +181,7 @@ func TestAnOutsideAnswerThatIsntAnIPv4IsAFailure(t *testing.T) {
 		t.Run(bad, func(t *testing.T) {
 			w := newWhatsMyIP(t, bad, "198.51.100.7")
 			c := &clock{}
-			r := resolver(w, c, nil)
+			r := resolver(w, c, addrs())
 			r.IP()
 			waitForLookups(t, w, 1)
 			if got := r.IP(); got != "" {
@@ -196,7 +196,7 @@ func TestAnOutsideAnswerThatIsntAnIPv4IsAFailure(t *testing.T) {
 func TestASuccessIsKeptForAnHour(t *testing.T) {
 	w := newWhatsMyIP(t, "198.51.100.7", "203.0.113.10")
 	c := &clock{}
-	r := resolver(w, c, nil)
+	r := resolver(w, c, addrs())
 	eventually(t, r, "198.51.100.7")
 
 	c.advance(time.Hour - time.Second)
@@ -215,7 +215,7 @@ func TestASuccessIsKeptForAnHour(t *testing.T) {
 func TestAFailureIsKeptForAMinute(t *testing.T) {
 	w := newWhatsMyIP(t, "nope", "198.51.100.7")
 	c := &clock{}
-	r := resolver(w, c, nil)
+	r := resolver(w, c, addrs())
 	r.IP()
 	waitForLookups(t, w, 1)
 
@@ -229,6 +229,12 @@ func TestAFailureIsKeptForAMinute(t *testing.T) {
 	}
 
 	c.advance(time.Second)
+	eventually(t, r, "198.51.100.7")
+}
+
+func TestWithNoClientTheLookupStillRuns(t *testing.T) {
+	w := newWhatsMyIP(t, "198.51.100.7")
+	r := publicip.New(publicip.Deps{InterfaceAddrs: addrs(), WhatsMyIPURL: w.srv.URL, Now: (&clock{}).Now})
 	eventually(t, r, "198.51.100.7")
 }
 
@@ -248,7 +254,7 @@ func TestAskingNeverWaitsForALookupAndOnlyOneRunsAtATime(t *testing.T) {
 			close(release)
 		}
 	})
-	r := publicip.New(publicip.Deps{LookupURL: srv.URL, Client: srv.Client(), Now: (&clock{}).Now})
+	r := publicip.New(publicip.Deps{InterfaceAddrs: addrs(), WhatsMyIPURL: srv.URL, Client: srv.Client(), Now: (&clock{}).Now})
 
 	for i := range 10 {
 		start := time.Now()

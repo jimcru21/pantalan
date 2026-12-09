@@ -49,6 +49,18 @@ describe("the Node overview", () => {
     expect(top).not.toHaveTextContent("10.0.0.5");
   });
 
+  it("shows the address the request came in on in the top bar when the Public IP is unknown", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node": () => json<Node>(aNode({ ip: "10.0.0.5", public_ip: undefined })),
+      },
+    });
+
+    const top = await screen.findByRole("banner", { name: "Node" });
+    expect(await within(top).findByText(/10\.0\.0\.5 · Linux/)).toBeInTheDocument();
+  });
+
   it("lists the status dot's reasons in its tooltip", async () => {
     const reasons = ["Disk / has under 10% free", "Container web is unhealthy"];
     renderApp("/", {

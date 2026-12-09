@@ -172,8 +172,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	publicIP := publicip.New(publicip.Deps{
 		Override:       cfg.PublicIP,
 		InterfaceAddrs: net.InterfaceAddrs,
-		LookupURL:      world.PublicIPLookup,
-		Client:         &http.Client{Timeout: 5 * time.Second},
+		WhatsMyIPURL:   world.WhatsMyIPURL,
 		Now:            world.now,
 	})
 	api := httpapi.NewHandler(httpapi.Deps{
