@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import type { App, Deployment } from "@/api/generated/domain";
+import { BuildImage, type App, type Deployment } from "@/api/generated/domain";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { appKeys, isInProgress, isNotFound, useApp, useDeployments } from "@/api/apps";
 import { useDeployment } from "@/api/deployments";
@@ -10,7 +10,7 @@ import { useLogStream } from "@/api/streams";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Alert, Facts, Panel } from "@/components/panel";
-import { formatDuration, formatUTCDateTime } from "@/lib/format";
+import { formatDuration, formatRevision, formatUTCDateTime } from "@/lib/format";
 import { LogView } from "@/logs/LogView";
 import { NotFoundPage, Page } from "@/shell/Page";
 
@@ -74,7 +74,7 @@ export function DeploymentPage() {
           isEarlier(deployment.data) && <RedeployButton appId={appId} deploymentId={deploymentId} />
         }
       >
-        <Facts facts={facts(deployment.data)} />
+        <Facts facts={facts(deployment.data, app.data)} />
         {deployment.data.status === "failed" && live && app.data && (
           <StillServing live={live} app={app.data} />
         )}
@@ -124,11 +124,15 @@ function isEarlier(d: Deployment): boolean {
   return (d.status === "superseded" || d.status === "failed") && d.commit !== "";
 }
 
-function facts(d: Deployment): [string, ReactNode][] {
+// An Image App's Deployment resolved a digest, not a commit.
+function facts(d: Deployment, app?: App): [string, ReactNode][] {
   const rows: [string, ReactNode][] = [
     ["Status", <DeploymentStatus status={d.status} />],
     ["Ref", <Mono>{d.ref}</Mono>],
-    ["Commit", d.commit ? <Mono>{d.commit}</Mono> : <Pending />],
+    [
+      app?.build_type === BuildImage ? "Digest" : "Commit",
+      d.commit ? <Mono>{d.commit}</Mono> : <Pending />,
+    ],
     ["Image", d.image ? <Mono>{d.image}</Mono> : <Pending />],
     ["Queued", utc(d.created_at)],
     ["Finished", d.finished_at ? utc(d.finished_at) : <Pending />],
@@ -150,7 +154,8 @@ function StillServing({ live, app }: { live: Deployment; app: App }) {
         {live.id}
       </Link>{" "}
       ({live.ref}
-      {live.commit && <> at {live.commit.slice(0, 7)}</>}) is still live and serving {app.domain}.
+      {live.commit && <> at {formatRevision(live.commit)}</>}) is still live and serving{" "}
+      {app.domain}.
     </p>
   );
 }

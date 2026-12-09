@@ -56,6 +56,42 @@ describe("a Project's Apps", () => {
   });
 });
 
+describe("an Image App", () => {
+  const image = anApp({
+    id: "app8",
+    name: "proxy",
+    repo_url: "",
+    branch: "",
+    build_type: "image",
+    image: "ghcr.io/example/proxy:1.4",
+  });
+  const digest = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+  it("shows its Image in place of repository and branch on its page, and its digest short", async () => {
+    renderApp("/apps/app8", {
+      api: appPageApi(image, [aDeployment({ app_id: "app8", ref: image.image, commit: digest })]),
+    });
+
+    const settings = await screen.findByRole("region", { name: "Settings" });
+    expect(settings).toHaveTextContent(/Image\s*ghcr\.io\/example\/proxy:1\.4/);
+    expect(within(settings).queryByText("Repository")).not.toBeInTheDocument();
+    expect(within(settings).queryByText("Branch")).not.toBeInTheDocument();
+    const live = screen.getByRole("region", { name: "Live Deployment" });
+    expect(live).toHaveTextContent(/Digest\s*9f86d08/);
+    expect(within(live).getByTitle(digest)).toHaveTextContent(/^9f86d08$/);
+  });
+
+  it("shows its Image on its Project's card", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [anAppListItem({ ...image })]),
+    });
+
+    const card = await screen.findByRole("listitem");
+    expect(card).toHaveTextContent(/Image\s*ghcr\.io\/example\/proxy:1\.4/);
+    expect(card).not.toHaveTextContent("Branch");
+  });
+});
+
 describe("an App's page", () => {
   const app = anApp({
     id: "app7",
