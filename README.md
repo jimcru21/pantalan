@@ -322,7 +322,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | Database, builds, logs, certificate |
 | `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | Secret of webhooks added to repos by hand; GitHub Connections don't use it |
 | `PANTALAN_WORKERS` | `2` | How many Deployments run at once |
-| `PANTALAN_PUBLIC_IP` | *(empty)* | The Node's Public IP, an IPv4 address, for test domains and the DNS hint; without it, the first public IPv4 on the Node's interfaces; set it behind NAT, a load balancer or with several public IPs |
+| `PANTALAN_PUBLIC_IP` | *(empty)* | The Node's Public IP, an IPv4 address, for test domains and the DNS hint; without it, the first public IPv4 on the Node's interfaces, else the answer of `https://api.ipify.org`; set it behind NAT, a load balancer or with several public IPs |
 | `PANTALAN_FIREWALL` | `ufw` | Installer only: `off` leaves the firewall alone |
 
 > [!TIP]

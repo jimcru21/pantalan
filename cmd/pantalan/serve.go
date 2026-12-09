@@ -169,6 +169,13 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Files:    web.Dist(),
 		Log:      log,
 	})
+	publicIP := publicip.New(publicip.Deps{
+		Override:       cfg.PublicIP,
+		InterfaceAddrs: net.InterfaceAddrs,
+		LookupURL:      world.PublicIPLookup,
+		Client:         &http.Client{Timeout: 5 * time.Second},
+		Now:            world.now,
+	})
 	api := httpapi.NewHandler(httpapi.Deps{
 		Apps:          apps,
 		Projects:      service.NewProjectService(store, store, runtime),
@@ -178,7 +185,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Sessions:      admins,
 		Hostname:      hostname,
 		Host:          sampler,
-		PublicIP:      publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs}),
+		PublicIP:      publicIP,
 		Docker:        dockerAPI,
 		Events:        events,
 		Now:           world.now,
