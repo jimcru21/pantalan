@@ -1,11 +1,16 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { isInProgress, useApps } from "@/api/apps";
-import type { DeploymentStatus, Project } from "@/api/generated/domain";
+import { isInProgress, troubleRank, useApps } from "@/api/apps";
+import {
+  DeploymentFailed,
+  DeploymentLive,
+  DeploymentQueued,
+  type Project,
+} from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
 import { buttonClass, inputClass } from "@/components/form";
-import { pillClass } from "@/apps/DeploymentStatus";
+import { pillClass, statusClass } from "@/apps/DeploymentStatus";
 import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
@@ -25,13 +30,11 @@ export function ProjectsPage() {
   const [filter, setFilter] = useState("");
   const filterInput = useRef<HTMLInputElement>(null);
   const troubled = new Set(
-    apps.data
-      ?.filter((a) => a.latest_deployment && inTrouble(a.latest_deployment.status))
-      .map((a) => a.project_id),
+    apps.data?.filter((a) => troubleRank(a.latest_deployment?.status) < 2).map((a) => a.project_id),
   );
   // Trouble first, then oldest first: the API lists Projects by name.
   const rank = (p: Project) => (troubled.has(p.id) ? 0 : 1);
-  const shown = data
+  const matching = data
     ?.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
     .sort(
       (a, b) =>
@@ -70,19 +73,16 @@ export function ProjectsPage() {
             onChange={(e) => setFilter(e.target.value)}
             className={cn(inputClass, "max-w-90 flex-[1_1_16rem]")}
           />
-          <span className="text-meta text-muted-foreground">
-            Projects with trouble are listed first.
-          </span>
         </div>
       )}
-      {data && shown && (
+      {data && matching && (
         <Table
           label="Projects"
           head={["Name", "Apps", "Latest Deployments", "Created"]}
           empty={
             data.length === 0
               ? "No Projects yet. Create one with New Project, then add Apps to it."
-              : shown.length === 0 && (
+              : matching.length === 0 && (
                   <span className="flex flex-wrap items-center gap-3">
                     No Project's name contains “{filter}”.
                     <button
@@ -99,7 +99,7 @@ export function ProjectsPage() {
                 )
           }
         >
-          {shown.map((p) => {
+          {matching.map((p) => {
             const own = apps.data?.filter((a) => a.project_id === p.id);
             return (
               <tr key={p.id}>
@@ -120,32 +120,26 @@ export function ProjectsPage() {
   );
 }
 
-// Whether a latest Deployment needs the Admin: failed or still on its way.
-function inTrouble(status: DeploymentStatus): boolean {
-  return status === "failed" || isInProgress(status);
-}
-
 // How many of apps' latest Deployments failed, are on their way and are
 // live, each as a pill in its status's colours, or that there is nothing
 // to count.
 function Pills({ apps }: { apps: AppListItem[] }) {
   const none =
     apps.length === 0 ? "No Apps" : !apps.some((a) => a.latest_deployment) && "Not deployed";
-  if (none)
-    return <span className={cn(pillClass, "bg-secondary text-muted-foreground")}>{none}</span>;
+  if (none) return <span className={cn(pillClass, statusClass(undefined))}>{none}</span>;
   const count = (is: (s: string) => boolean) =>
     apps.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
   const pills = [
-    [count((s) => s === "failed"), "failed", "bg-destructive-soft text-destructive"],
-    [count(isInProgress), "in progress", "bg-progress-soft text-progress"],
-    [count((s) => s === "live"), "live", "bg-ok-soft text-ok"],
+    [count((s) => s === DeploymentFailed), "failed", DeploymentFailed],
+    [count(isInProgress), "in progress", DeploymentQueued],
+    [count((s) => s === DeploymentLive), "live", DeploymentLive],
   ] as const;
   return (
     <span className="flex flex-wrap gap-1.5">
       {pills.map(
-        ([n, label, colours]) =>
+        ([n, label, look]) =>
           n > 0 && (
-            <span key={label} className={cn(pillClass, colours)}>
+            <span key={label} className={cn(pillClass, statusClass(look))}>
               {n} {label}
             </span>
           ),

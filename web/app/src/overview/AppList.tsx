@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { AppListItem } from "@/api/generated/httpapi";
-import { isInProgress, useApps } from "@/api/apps";
-import { useProjects } from "@/api/projects";
+import { troubleRank, useApps } from "@/api/apps";
+import { useProjectName } from "@/api/projects";
 import { DomainLink } from "@/apps/Domains";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { Table, Td } from "@/components/panel";
@@ -16,9 +16,8 @@ export function AppList() {
   const all = [...(useApps().data ?? [])].sort(
     (a, b) => rank(a) - rank(b) || deployed(b) - deployed(a),
   );
-  const apps = all.slice(0, shown);
-  const projects = useProjects({ enabled: all.length > 0 });
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? "";
+  const apps = all.slice(0, maxApps);
+  const projectName = useProjectName({ enabled: all.length > 0 });
   return (
     <section
       aria-label="Apps"
@@ -71,12 +70,9 @@ export function AppList() {
 }
 
 // How many Apps the list shows at most.
-const shown = 8;
+const maxApps = 8;
 
-// Failed first, then on its way, then the rest.
-function rank({ latest_deployment: d }: AppListItem): number {
-  return d?.status === "failed" ? 0 : d && isInProgress(d.status) ? 1 : 2;
-}
+const rank = (app: AppListItem) => troubleRank(app.latest_deployment?.status);
 
 // When the App's latest Deployment started; never deployed sorts last.
 const deployed = ({ latest_deployment: d }: AppListItem) => (d ? Date.parse(d.created_at) : 0);

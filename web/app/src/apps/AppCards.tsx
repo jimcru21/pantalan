@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { Container, GitBranch } from "lucide-react";
-import { BuildImage } from "@/api/generated/domain";
+import { BuildImage, DeploymentFailed } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
@@ -83,7 +83,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                 style={{ "--row": row + 1, "--col": col + 1 } as CSSProperties}
                 className={cn(
                   "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent",
-                  latest?.status === "failed" && "border-destructive/40",
+                  latest?.status === DeploymentFailed && "border-destructive/40",
                 )}
               >
                 <div className="flex min-w-0 items-center gap-3">
@@ -119,7 +119,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                     <span className="text-muted-foreground">Never deployed</span>
                   )}
                 </p>
-                {latest?.status === "failed" && (
+                {latest?.status === DeploymentFailed && (
                   <div className="grid justify-items-start gap-1">
                     {latest.error && <p className="m-0 text-destructive">{latest.error}</p>}
                     {/* Above the name's link, which stretches over the card. */}
@@ -153,7 +153,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
       {linked && (
         <p className="m-0 px-10 pb-6 text-meta text-muted-foreground max-sm:hidden">
           A dashed arrow is a Link: the App at its tail addresses the other by Internal name in its
-          env vars. Apps are laid out left to right in the order they depend on each other.
+          env vars.
         </p>
       )}
     </div>

@@ -1,4 +1,5 @@
 import type { Node, NodeStatus } from "@/api/generated/httpapi";
+import { nodeLevels } from "@/components/node-level";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatLoad, formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -38,12 +39,6 @@ export function TopBar({ node }: { node: Node | undefined }) {
   );
 }
 
-export const dotLevel: Record<string, string> = {
-  ok: "bg-ok ring-ok-soft",
-  warn: "bg-warn ring-warn-soft",
-  down: "bg-destructive ring-destructive-soft",
-};
-
 // Green, amber, red or grey; the reasons are its name and its tooltip, one
 // per line. A button so a keyboard can reach the tooltip.
 function StatusDot({ status }: { status: NodeStatus }) {
@@ -55,7 +50,7 @@ function StatusDot({ status }: { status: NodeStatus }) {
           aria-label={`Status: ${status.reasons.join("; ")}`}
           className={cn(
             "size-2.5 flex-none cursor-help rounded-full ring-3",
-            dotLevel[status.level] ?? "bg-muted-foreground ring-transparent",
+            nodeLevels[status.level]?.dot ?? "bg-muted-foreground ring-transparent",
           )}
         />
       </TooltipTrigger>

@@ -2,11 +2,11 @@ import { isInProgress } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
-import { formatRevision, formatUTCDateTime, formatUTCTime } from "@/lib/format";
+import { formatRevision, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const steps = ["Queued", "Building", "Starting", "Live"] as const;
-const current = { queued: 0, building: 1, starting: 2 } as Partial<
+const stepOf = { queued: 0, building: 1, starting: 2 } as Partial<
   Record<Deployment["status"], number>
 >;
 
@@ -16,18 +16,10 @@ const current = { queued: 0, building: 1, starting: 2 } as Partial<
  * turn rather than race. The running one shows as its steps, the ones
  * behind it as a list. Nothing shows when none is on its way.
  */
-export function Queue({ deployments, port }: { deployments: Deployment[]; port?: number }) {
+export function DeploymentsInProgress({ deployments }: { deployments: Deployment[] }) {
   const [running, ...queue] = deployments.filter((d) => isInProgress(d.status)).reverse();
   if (!running) return null;
-  const at = current[running.status] ?? 0;
-  const live = deployments.find((d) => d.status === "live");
-  const health = port || running.port;
-  const notes = [
-    `${formatUTCTime(running.created_at)} UTC`,
-    "",
-    health ? `Health check on port ${health}` : "",
-    live?.commit ? `Replaces ${formatRevision(live.commit)}` : "",
-  ];
+  const current = stepOf[running.status] ?? 0;
   return (
     <>
       <section
@@ -50,29 +42,24 @@ export function Queue({ deployments, port }: { deployments: Deployment[]; port?:
           {steps.map((step, i) => (
             <li
               key={step}
-              aria-current={i === at ? "step" : undefined}
+              aria-current={i === current ? "step" : undefined}
               className="flex flex-[1_1_130px] items-center gap-2.5"
             >
               <span
                 aria-hidden
                 className={cn(
                   "grid size-6.5 flex-none place-items-center rounded-full border-2 text-meta font-bold",
-                  i < at && "border-progress bg-progress text-card",
-                  i === at && "border-progress bg-card text-progress",
-                  i > at && "border-progress/30 bg-card text-muted-foreground",
+                  i < current && "border-progress bg-progress text-card",
+                  i === current && "border-progress bg-card text-progress",
+                  i > current && "border-progress/30 bg-card text-muted-foreground",
                 )}
               >
-                {i < at ? "✓" : i + 1}
+                {i < current ? "✓" : i + 1}
               </span>
-              <span>
-                <b className={cn("block font-semibold", i > at && "text-muted-foreground")}>
-                  {step}
-                  {i < at && <span className="sr-only">, done</span>}
-                </b>
-                {notes[i] && (
-                  <span className="block text-meta text-muted-foreground">{notes[i]}</span>
-                )}
-              </span>
+              <b className={cn("font-semibold", i > current && "text-muted-foreground")}>
+                {step}
+                {i < current && <span className="sr-only">, done</span>}
+              </b>
             </li>
           ))}
         </ol>

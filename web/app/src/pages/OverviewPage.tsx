@@ -3,7 +3,7 @@ import { useNode } from "@/api/node";
 import { AppList } from "@/overview/AppList";
 import { Attention } from "@/overview/Attention";
 import { NodeHealth } from "@/overview/NodeHealth";
-import { NodeTabs } from "@/overview/NodeTabs";
+import { type NodeTab, NodeTabs } from "@/overview/NodeTabs";
 import { TopBar } from "@/overview/TopBar";
 
 /**
@@ -13,7 +13,7 @@ import { TopBar } from "@/overview/TopBar";
  */
 export function OverviewPage() {
   const node = useNode();
-  const [tab, setTab] = useState("containers");
+  const [tab, setTab] = useState<NodeTab>("containers");
   return (
     <>
       <TopBar node={node.data} />

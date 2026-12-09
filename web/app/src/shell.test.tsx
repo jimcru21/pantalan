@@ -120,11 +120,39 @@ describe("the Dashboard shell", () => {
     await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
 
     const node = await screen.findByRole("link", { name: /^node-1/ });
-    expect(node).toHaveAccessibleName(`node-1, 1 warning: ${reason}`);
+    expect(node).toHaveAccessibleName(`node-1, 1 problem: ${reason}`);
     node.focus();
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent("node-1");
     expect(tip).toHaveTextContent(reason);
+  });
+
+  it("counts nothing and adds no colon while the status carries no reasons", async () => {
+    renderApp("/projects", {
+      api: {
+        ...shellApi,
+        "GET /api/v1/node": () => json<Node>(aNode({ status: { level: "warn", reasons: [] } })),
+      },
+    });
+
+    const node = await screen.findByRole("link", { name: /^node-1/ });
+    expect(node).toHaveAccessibleName("node-1");
+    expect(node).toHaveTextContent(/^node-1$/);
+  });
+
+  it("keeps the Node's tooltip on a phone, where the rail shows without collapsing", async () => {
+    const reason = "Disk / has under 10% free";
+    const { user } = renderApp("/projects", {
+      api: {
+        ...shellApi,
+        "GET /api/v1/node": () =>
+          json<Node>(aNode({ status: { level: "warn", reasons: [reason] } })),
+      },
+    });
+
+    // jsdom has no breakpoints: the sidebar is expanded, as it is on a phone.
+    await user.hover(await screen.findByRole("link", { name: /^node-1/ }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
   });
 
   it("injects no <style> element, which the CSP would block", async () => {
