@@ -7,6 +7,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  Lock,
   Trash2,
 } from "lucide-react";
 import {
@@ -84,20 +85,17 @@ type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
 
 // Each route's look, the same on the map's pills and wires and in the list.
-const tone: Record<Route, { row: string; dot: string; wire: string; dash?: string }> = {
+const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
   serve: {
-    row: "border-ok/40 bg-ok-soft text-ok",
     dot: "bg-ok",
     wire: "stroke-primary border-primary",
   },
   redirect: {
-    row: "border-warn/40 bg-warn-soft text-warn",
     dot: "bg-warn",
     wire: "stroke-warn border-warn border-dashed",
     dash: "5 4",
   },
   off: {
-    row: "bg-card text-muted-foreground",
     dot: "bg-muted-foreground/60",
     wire: "stroke-muted-foreground/50 border-muted-foreground/50 border-dashed",
     dash: "3 5",
@@ -158,13 +156,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           </div>
           <ul aria-label="Domains" className="m-0 grid list-none gap-2 p-0">
             {app.domains.map((d) => {
-              const route = routeOf(d);
               return (
                 <li key={d.hostname} className={columns}>
                   <div
                     className={cn(
-                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-lg border py-1 pr-1.5 pl-4",
-                      tone[route].row,
+                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-lg border bg-card py-1 pr-1.5 pl-4",
+                      // Only the Certificate badge carries colour, so it stands out.
+                      !d.enabled && "text-muted-foreground",
                     )}
                   >
                     <Globe aria-hidden className="size-4.5 shrink-0" />
@@ -227,6 +225,11 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     </a>
                     <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
                     <RemoveDomainButton appId={app.id} hostname={d.hostname} />
+                    {d.certificate.status === CertificatePending && (
+                      <span className="basis-full pb-1 text-meta text-muted-foreground">
+                        Usually under a minute. This page updates on its own.
+                      </span>
+                    )}
                     {d.certificate.status === CertificateFailed && (
                       <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
                         {d.certificate.error}
@@ -399,17 +402,25 @@ function CertificateBadge({
   switch (certificate.status) {
     case CertificatePending:
       return (
-        <span className={cn(badge, "bg-foreground/8 text-muted-foreground")}>
-          Certificate pending
+        <span
+          className={cn(badge, "inline-flex items-center gap-1.5 bg-progress-soft text-progress")}
+        >
+          <Spinner className="size-3" />
+          Getting Certificate…
         </span>
       );
     case CertificateIssued:
       return (
         <span
-          title={`Certificate expires ${formatUTCDate(certificate.expires_at!)}`}
-          className={cn(badge, staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok")}
+          className={cn(
+            badge,
+            "inline-flex items-center gap-1.5",
+            staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok",
+          )}
         >
-          {staging ? "HTTPS, untrusted by browsers" : "HTTPS"}
+          <Lock aria-hidden className="size-3" />
+          HTTPS until {formatUTCDate(certificate.expires_at!)}
+          {staging && ", untrusted by browsers"}
         </span>
       );
     case CertificateFailed:

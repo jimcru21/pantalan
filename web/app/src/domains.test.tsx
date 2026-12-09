@@ -11,7 +11,7 @@ import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json, type Api, type ApiCall } from "@/test/network";
 import { aNode } from "@/test/node-fixtures";
-import { formatUTCDateTime } from "@/lib/format";
+import { formatUTCDate, formatUTCDateTime } from "@/lib/format";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -719,7 +719,7 @@ describe("a Domain's Certificate status", () => {
       .getAllByRole("listitem")
       .find((r) => within(r).queryByRole("link", { name: hostname }))!;
 
-  it("shows a badge for pending, issued with its expiry on hover, and failed with the error", async () => {
+  it("shows a badge for pending with a spinner, issued with its expiry, and failed with the error", async () => {
     renderApp("/apps/app7/domains", {
       api: appPageApi({
         ...app,
@@ -732,17 +732,30 @@ describe("a Domain's Certificate status", () => {
             certificate_authority: "none",
             certificate: { status: "none" },
           }),
+          aDomain({
+            hostname: "off.shop.example.com",
+            enabled: false,
+            certificate: { status: "none" },
+          }),
         ],
       }),
     });
     await screen.findByRole("region", { name: "Domains" });
 
-    const issued = within(row("shop.example.com")).getByText("HTTPS");
-    expect(issued).toHaveAttribute("title", expect.stringMatching(/expires.*2027/));
+    expect(row("shop.example.com")).toHaveTextContent(
+      `HTTPS until ${formatUTCDate("2027-03-04T05:06:07Z")}`,
+    );
+    expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
     expect(row("www.shop.example.com")).toHaveTextContent(/Certificate failed/);
     expect(row("www.shop.example.com")).toHaveTextContent("DNS problem: NXDOMAIN");
-    expect(row("new.shop.example.com")).toHaveTextContent(/Certificate pending/);
-    expect(row("plain.shop.example.com")).not.toHaveTextContent(/Certificate|HTTPS/);
+    const pending = row("new.shop.example.com");
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toHaveTextContent("Getting Certificate…");
+    expect(pending).toHaveTextContent("Usually under a minute. This page updates on its own.");
+    for (const quiet of [row("plain.shop.example.com"), row("off.shop.example.com")]) {
+      expect(quiet).not.toHaveTextContent(/Certificate|HTTPS|under a minute/);
+      expect(within(quiet).queryByRole("img", { name: "In progress" })).toBeNull();
+    }
   });
 
   it("shows when a failed Certificate is retried next, and retries it now", async () => {
@@ -776,7 +789,7 @@ describe("a Domain's Certificate status", () => {
     );
 
     await vi.waitFor(() =>
-      expect(row("www.shop.example.com")).toHaveTextContent(/Certificate pending/),
+      expect(row("www.shop.example.com")).toHaveTextContent("Getting Certificate…"),
     );
     expect(row("www.shop.example.com")).not.toHaveTextContent(/NXDOMAIN|Next retry/);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
@@ -799,13 +812,13 @@ describe("a Domain's Certificate status", () => {
     expect(row("www.shop.example.com")).not.toHaveTextContent(/untrusted/);
   });
 
-  it("reads the App again every few seconds while a Certificate is pending", async () => {
+  it("reads the App again every few seconds while a Certificate is pending, then shows its expiry", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let current: App = { ...app, domains: [{ ...shop, certificate: { status: "pending" } }] };
     const { calls } = renderApp("/apps/app7/domains", {
       api: { ...appPageApi(app), "GET /api/v1/apps/app7": () => json<App>(current) },
     });
-    await screen.findByText(/Certificate pending/);
+    await screen.findByText("Getting Certificate…");
     const reads = () => calls.filter((c) => c.path === "/api/v1/apps/app7").length;
 
     current = {
@@ -813,7 +826,10 @@ describe("a Domain's Certificate status", () => {
       domains: [{ ...shop, certificate: { status: "issued", expires_at: "2027-03-04T05:06:07Z" } }],
     };
     await act(() => vi.advanceTimersByTimeAsync(3_000));
-    expect(within(row("shop.example.com")).getByText("HTTPS")).toBeInTheDocument();
+    const issued = row("shop.example.com");
+    expect(issued).toHaveTextContent(`HTTPS until ${formatUTCDate("2027-03-04T05:06:07Z")}`);
+    expect(issued).not.toHaveTextContent(/Getting Certificate|under a minute/);
+    expect(within(issued).queryByRole("img", { name: "In progress" })).toBeNull();
 
     // Nothing is pending any more: no more reads.
     const settled = reads();
