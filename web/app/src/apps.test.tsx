@@ -69,7 +69,9 @@ describe("an Image App", () => {
 
   it("shows its Image in place of repository and branch on its page, and its digest short", async () => {
     renderApp("/apps/app8", {
-      api: appPageApi(image, [aDeployment({ app_id: "app8", ref: image.image, commit: digest })]),
+      api: appPageApi(image, [
+        aDeployment({ app_id: "app8", ref: image.image, commit: digest, build_type: "image" }),
+      ]),
     });
 
     const settings = await screen.findByRole("region", { name: "Settings" });
@@ -79,6 +81,33 @@ describe("an Image App", () => {
     const live = screen.getByRole("region", { name: "Live Deployment" });
     expect(live).toHaveTextContent(/Digest\s*9f86d08/);
     expect(within(live).getByTitle(digest)).toHaveTextContent(/^9f86d08$/);
+  });
+
+  it("labels each Deployment's revision by the Source it ran, not the App's now", async () => {
+    const git = anApp({
+      ...image,
+      repo_url: "https://github.com/example/proxy.git",
+      branch: "main",
+      build_type: "dockerfile",
+      image: "",
+    });
+    renderApp("/apps/app8", {
+      api: appPageApi(git, [
+        aDeployment({
+          id: "dep2",
+          app_id: "app8",
+          ref: image.image,
+          commit: digest,
+          build_type: "image",
+        }),
+        aDeployment({ id: "dep1", app_id: "app8", status: "superseded" }),
+      ]),
+    });
+
+    const live = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(live).toHaveTextContent(/Digest\s*9f86d08/);
+    const history = screen.getByRole("region", { name: "Deployments" });
+    expect(within(history).getByRole("columnheader", { name: "Revision" })).toBeInTheDocument();
   });
 
   it("shows its Image on its Project's card", async () => {

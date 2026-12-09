@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +34,10 @@ type DeployerDeps struct {
 	Log       *slog.Logger
 }
 
-// Deployer runs the deploy pipeline: fetch → build → start → health check →
-// switch traffic → retire the previous container. The old container keeps
-// serving until the new one is healthy, so a bad deploy never takes an app down.
+// Deployer runs the deploy pipeline: fetch → build (or pull an Image) →
+// start → health check → switch traffic → retire the previous container.
+// The old container keeps serving until the new one is healthy, so a bad
+// deploy never takes an app down.
 type Deployer struct {
 	deps DeployerDeps
 	now  func() time.Time
@@ -68,15 +68,17 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	switch {
-	case app.BuildType == domain.BuildImage && digestRef.MatchString(ref):
-		ref = imageName(app.Image) + "@" + ref
-	case app.BuildType == domain.BuildImage && ref != "":
-		// Any other ref would pull whatever image it names.
-		return domain.Deployment{}, fmt.Errorf("%w: ref is invalid: an Image App deploys its Image or a sha256 digest of it", domain.ErrInvalid)
-	case app.BuildType == domain.BuildImage:
-		ref = app.Image
-	case ref == "":
+	if app.BuildType == domain.BuildImage {
+		switch {
+		case ref == "":
+			ref = app.Image
+		case digestRef.MatchString(ref):
+			ref = pinned(app.Image, ref)
+		default:
+			// Any other ref would pull whatever image it names.
+			return domain.Deployment{}, fmt.Errorf("%w: ref is invalid: an Image App deploys its Image or a sha256 digest of it", domain.ErrInvalid)
+		}
+	} else if ref == "" {
 		ref = app.Branch
 	}
 	return d.enqueue(ctx, domain.Deployment{
@@ -135,9 +137,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return err
 	}
 	if dep.BuildType == domain.BuildImage {
-		dep.Image = imageRepository(app.ID) + ":" + dep.ID
+		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
-		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, RegistryLogin{Username: app.RegistryUsername, Password: app.RegistryPassword}, dep.Image, logs)
+		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
 		if err != nil {
 			return fmt.Errorf("pull: %w", err)
 		}
@@ -219,7 +221,7 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 		return fmt.Errorf("fetch source: %w", err)
 	}
 	dep.Commit = commit
-	dep.Image = imageRepository(app.ID) + ":" + dep.ID
+	dep.Image = localImage(app.ID, dep.ID)
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, dep.BuildType)
 	req := BuildRequest{
@@ -447,7 +449,7 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	}
 	revision, ref := "commit", earlier.Commit
 	if earlier.BuildType == domain.BuildImage {
-		revision, ref = "digest", imageName(earlier.Ref)+"@"+earlier.Commit
+		revision, ref = "digest", pinned(earlier.Ref, earlier.Commit)
 	}
 	if earlier.Commit == "" {
 		return domain.Deployment{}, fmt.Errorf("%w: Deployment %s never resolved a %s, so there is no %[3]s to redeploy",
@@ -567,20 +569,31 @@ func networkName(projectID string) string {
 // digestRef is the one ref an Image App takes: a digest of its Image.
 var digestRef = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// imageName is the repository of the image reference image: image
-// without its tag or digest.
-func imageName(image string) string {
-	image, _, _ = strings.Cut(image, "@")
-	if i := strings.LastIndex(image, ":"); i > strings.LastIndex(image, "/") {
-		image = image[:i]
+// pinned is digest of the repository of the image reference image.
+func pinned(image, digest string) string {
+	return domain.ImageName(image) + "@" + digest
+}
+
+// registryLogin is the login a pull of ref, for app, logs in with: app's
+// own, only while app's Image is on ref's registry. A rollback to an
+// Image app no longer has, on another registry, pulls anonymously, so no
+// registry ever receives a login meant for another.
+func registryLogin(app domain.App, ref string) RegistryLogin {
+	if app.BuildType != domain.BuildImage || domain.ImageRegistry(app.Image) != domain.ImageRegistry(ref) {
+		return RegistryLogin{}
 	}
-	return image
+	return RegistryLogin{Username: app.RegistryUsername, Password: app.RegistryPassword}
 }
 
 // imageRepository is the Docker repository of an App's images, one tag
 // per Deployment.
 func imageRepository(appID string) string {
 	return "pantalan/" + appID
+}
+
+// localImage is the local tag of a Deployment's image.
+func localImage(appID, deploymentID string) string {
+	return imageRepository(appID) + ":" + deploymentID
 }
 
 func (d *Deployer) logPath(deploymentID string) string {

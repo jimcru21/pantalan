@@ -128,18 +128,13 @@ export function AppForm({
           : "url");
   const connectionId = connection ?? covering?.id ?? connections.data?.[0]?.id ?? "";
 
-  // The Docker image tab is the image build type; leaving it goes back to a git one.
+  // The Docker image tab is the image build type; leaving it goes back to
+  // the git build type the form had before.
+  const gitBuild = useRef(initial.build_type === BuildImage ? BuildDockerfile : initial.build_type);
   function pickSource(next: string) {
     setTab(next);
-    setValues((v) => ({
-      ...v,
-      build_type:
-        next === "image"
-          ? BuildImage
-          : v.build_type === BuildImage
-            ? BuildDockerfile
-            : v.build_type,
-    }));
+    if (values.build_type !== BuildImage) gitBuild.current = values.build_type;
+    setValues((v) => ({ ...v, build_type: next === "image" ? BuildImage : gitBuild.current }));
   }
 
   function submit(event: FormEvent) {

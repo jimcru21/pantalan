@@ -48,8 +48,8 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 
 // Update replaces the settings of the App with ID id (name, Source,
 // build type, domain, port, Dockerfile settings, registry login; the
-// same defaults as Create apply, and a blank registry password keeps the
-// saved one)
+// same defaults as Create apply; a blank registry password keeps the
+// saved one, and a blank username removes both)
 // and returns the App. Its ID, creation time and env vars stay as they
 // are, and no Deployment starts: the settings take effect on the next
 // one, but for the domain, the Project and the Internal name. A new
@@ -63,9 +63,11 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	if err != nil {
 		return domain.App{}, err
 	}
-	// The password is write-only: a blank one keeps the saved one, unless
-	// the username is blank too, which removes both.
-	if settings.RegistryUsername != "" && settings.RegistryPassword == "" {
+	// The password is write-only: a blank one keeps the saved one. A blank
+	// username removes both, whatever password is sent.
+	if settings.RegistryUsername == "" {
+		settings.RegistryPassword = ""
+	} else if settings.RegistryPassword == "" {
 		settings.RegistryPassword = before.RegistryPassword
 	}
 	if err := settings.Validate(); err != nil {

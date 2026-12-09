@@ -50,11 +50,25 @@ moves into `service` behind a port.
 
 `service.Deployer` runs a zero-downtime (blue-green) swap:
 
-1. **queued**: `Start` records the deployment and enqueues it.
-2. **building**: fetch the exact ref into `$DATA/builds/<id>`, then build an
-   image with the App's build type: `dockerfile` runs `docker build`;
-   `railpack` runs `railpack prepare`, which writes a build plan outside
-   the checkout, then `docker buildx build` with the plan and the Railpack
+1. **queued**: `Start` records the deployment and enqueues it, with the
+   App's Source as it is then (build type, repository, Dockerfile
+   settings; an Image's reference is the ref), so the run and any later
+   rollback use that Source whatever the App has since. `Redeploy` (a
+   rollback) records a new Deployment of the earlier one's commit or
+   digest, replaying the earlier Deployment's Source.
+2. **building**: for an Image, pull it: `Runtime.Pull` gives every
+   docker command a throwaway `--config` directory, removed afterwards,
+   so the Node's own Docker config is never read or written. With a
+   registry login, `docker login` reads the password on stdin, never
+   its arguments; the App's login is used only while its Source is an
+   Image on the same registry as the reference pulled, so a rollback to
+   an image on another registry pulls anonymously. The pulled image's
+   repo digest is the Deployment's revision (its `commit`); the image is
+   tagged `pantalan/<app>:<deployment>` and the source reference untagged,
+   so deleting the App frees the disk. Otherwise fetch the exact ref into
+   `$DATA/builds/<id>`, then build an image with the Deployment's build
+   type: `dockerfile` runs `docker build`; `railpack` runs `railpack
+   prepare`, which writes a build plan outside the checkout, then `docker buildx build` with the plan and the Railpack
    frontend (`BUILDKIT_SYNTAX`). Only a Railpack build sees the App's env
    vars, all of them, as build secrets: their names on the command lines
    (`--env NAME`; `--secret id=NAME,env=PANTALAN_BUILD_SECRET_<i>`, so

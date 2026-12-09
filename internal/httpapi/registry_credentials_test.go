@@ -56,29 +56,31 @@ func TestTheRegistryPasswordIsInNoResponseButTheUsernameIs(t *testing.T) {
 }
 
 func TestARegistryLoginNeedsBothAUsernameAndAPassword(t *testing.T) {
+	body := func(s *seam, credentials string) string {
+		return `{"project_id":"` + s.project() + `","name":"api","build_type":"image","image":"ghcr.io/acme/api",` + credentials + `,"domain":"api.example.test"}`
+	}
 	for name, tc := range map[string]struct{ credentials, field string }{
 		"a username alone": {`"registry_username":"acme-bot"`, "registry_password"},
 		"a password alone": {`"registry_password":"s3cret"`, "registry_username"},
 	} {
-		body := func(s *seam) string {
-			return `{"project_id":"` + s.project() + `","name":"api","build_type":"image","image":"ghcr.io/acme/api",` + tc.credentials + `,"domain":"api.example.test"}`
-		}
 		t.Run("create with "+name, func(t *testing.T) {
 			s := newSeam(t)
-			got := s.do(http.MethodPost, "/api/v1/apps", body(s), withToken(adminToken))
+			got := s.do(http.MethodPost, "/api/v1/apps", body(s, tc.credentials), withToken(adminToken))
 			if got.status != http.StatusBadRequest || fieldOf(t, got) != tc.field {
 				t.Errorf("POST /api/v1/apps = %d %q, want 400 about %s", got.status, got.body, tc.field)
 			}
 		})
-		t.Run("update with "+name, func(t *testing.T) {
-			s := newSeam(t)
-			id := s.imageApp("api", "ghcr.io/acme/api")
-			got := s.do(http.MethodPut, "/api/v1/apps/"+id, body(s), withToken(adminToken))
-			if got.status != http.StatusBadRequest || fieldOf(t, got) != tc.field {
-				t.Errorf("PUT /api/v1/apps/{id} = %d %q, want 400 about %s", got.status, got.body, tc.field)
-			}
-		})
 	}
+	// An update's empty username clears the login instead (see
+	// TestEditingKeepsReplacesOrRemovesTheSavedRegistryLogin).
+	t.Run("update with a username alone", func(t *testing.T) {
+		s := newSeam(t)
+		id := s.imageApp("api", "ghcr.io/acme/api")
+		got := s.do(http.MethodPut, "/api/v1/apps/"+id, body(s, `"registry_username":"acme-bot"`), withToken(adminToken))
+		if got.status != http.StatusBadRequest || fieldOf(t, got) != "registry_password" {
+			t.Errorf("PUT /api/v1/apps/{id} = %d %q, want 400 about registry_password", got.status, got.body)
+		}
+	})
 }
 
 func TestEachPullLogsInWithItsOwnAppsCredentialsOnly(t *testing.T) {
@@ -125,9 +127,9 @@ func TestEditingKeepsReplacesOrRemovesTheSavedRegistryLogin(t *testing.T) {
 	if got := lastLogin(); got != (service.RegistryLogin{Username: "acme-ci", Password: "second"}) {
 		t.Errorf("after an edit with a new password the pull logged in as %+v, want the new login", got)
 	}
-	edit(`"registry_username":"",`)
+	edit(`"registry_username":"","registry_password":"third",`)
 	if got := lastLogin(); got != (service.RegistryLogin{}) {
-		t.Errorf("after clearing the username the pull logged in as %+v, want an anonymous pull", got)
+		t.Errorf("after clearing the username, a password sent, the pull logged in as %+v, want an anonymous pull", got)
 	}
 	if got := field(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "registry_username"); got != "" {
 		t.Errorf("registry_username = %v, want it removed", got)
@@ -150,5 +152,46 @@ func TestSwitchingAnAppToGitRemovesItsRegistryLogin(t *testing.T) {
 		withToken(adminToken))
 	if back.status != http.StatusBadRequest || fieldOf(t, back) != "registry_password" {
 		t.Errorf("PUT back to the Image without a password = %d %q, want 400 about registry_password", back.status, back.body)
+	}
+}
+
+func TestARollbackLogsInOnlyToTheRegistryOfTheAppsCurrentImage(t *testing.T) {
+	login := service.RegistryLogin{Username: "acme-ci", Password: "second"}
+	toPrivateImage := func(image string) func(s *seam, app string) {
+		return func(s *seam, app string) {
+			got := s.do(http.MethodPut, "/api/v1/apps/"+app,
+				`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"`+image+`","registry_username":"acme-ci","registry_password":"second","domain":"api.example.test"}`,
+				withToken(adminToken))
+			if got.status != http.StatusOK {
+				s.t.Fatalf("PUT to %s = %d %q, want 200", image, got.status, got.body)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		earlier string
+		change  func(s *seam, app string)
+		want    service.RegistryLogin
+	}{
+		"the same registry":                 {"ghcr.io/acme/api:1", toPrivateImage("ghcr.io/acme/other:2"), login},
+		"another registry":                  {"ghcr.io/acme/api:1", toPrivateImage("registry.example.test/acme/api:2"), service.RegistryLogin{}},
+		"Docker Hub, the earlier on GHCR":   {"ghcr.io/acme/api:1", toPrivateImage("acme/api:2"), service.RegistryLogin{}},
+		"GHCR, the earlier on Docker Hub":   {"acme/api:1", toPrivateImage("ghcr.io/acme/api:2"), service.RegistryLogin{}},
+		"Docker Hub, the earlier there too": {"acme/api:1", toPrivateImage("acme/other:2"), login},
+		"git":                               {"ghcr.io/acme/api:1", func(s *seam, app string) { s.toGit(app) }, service.RegistryLogin{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSeam(t)
+			app := s.imageApp("api", tc.earlier)
+			earlier, _, _ := s.deployed(app)
+			tc.change(s, app)
+
+			decodeDeployment(t, "roll back", s.redeploy(app, earlier, withToken(adminToken)), http.StatusAccepted)
+			s.runQueued()
+
+			pulls := s.runtime.pullsWithLogins()
+			if got := pulls[len(pulls)-1]; got.login != tc.want {
+				t.Errorf("the rollback pulled %s logged in as %+v, want %+v", got.ref, got.login, tc.want)
+			}
+		})
 	}
 }
