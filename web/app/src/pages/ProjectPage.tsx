@@ -5,6 +5,7 @@ import { AppCards } from "@/apps/AppCards";
 import { NewAppButton } from "@/apps/NewAppButton";
 import { FormAlert } from "@/components/form";
 import { Alert } from "@/components/panel";
+import { Loading } from "@/components/spinner";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
 import { NotFoundPage, Page } from "@/shell/Page";
@@ -29,7 +30,7 @@ export function ProjectPage() {
   if (!project.data) {
     return (
       <Page title="Project" up={toList}>
-        {project.error && <FormAlert>{project.error.message}</FormAlert>}
+        {project.error ? <FormAlert>{project.error.message}</FormAlert> : <Loading />}
       </Page>
     );
   }
@@ -55,7 +56,7 @@ export function ProjectPage() {
       }
     >
       {apps.error && !apps.data && (
-        <div className="rounded-lg border bg-card shadow-xs">
+        <div className="rounded-lg border bg-card shadow-card">
           <Alert>{apps.error.message}</Alert>
         </div>
       )}

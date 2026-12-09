@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
 import type { Project } from "@/api/generated/domain";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 
 /**
@@ -76,6 +77,7 @@ export function ProjectNameButton({
               Cancel
             </button>
             <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
+              {save.isPending && <Spinner />}
               {submitLabel}
             </button>
           </div>

@@ -5,6 +5,7 @@ import { ConnectGitHubButton } from "@/github/ConnectGitHubButton";
 import { RemoveConnectionButton } from "@/github/RemoveConnectionButton";
 import { SendPushesButton } from "@/github/SendPushesButton";
 import { Alert, Table, Td } from "@/components/panel";
+import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { Page } from "@/shell/Page";
 
@@ -18,15 +19,19 @@ export function GitHubConnectionsPage() {
   return (
     <Page title="GitHub" actions={<ConnectGitHubButton />}>
       {removed && (
-        <p role="status" className="m-0 rounded-md border bg-card px-3 py-2.5 text-meta shadow-xs">
+        <p
+          role="status"
+          className="m-0 rounded-md border bg-card px-3 py-2.5 text-meta shadow-card"
+        >
           Removed the GitHub Connection for {removed.account_name}. Its App is still on GitHub:{" "}
           <a href={deleteAppURL(removed)} target="_blank" rel="noreferrer" className={link}>
             Delete the App on GitHub
           </a>
         </p>
       )}
+      {!data && !error && <Loading />}
       {error && !data && (
-        <div className="rounded-lg border bg-card shadow-xs">
+        <div className="rounded-lg border bg-card shadow-card">
           <Alert>{error.message}</Alert>
         </div>
       )}

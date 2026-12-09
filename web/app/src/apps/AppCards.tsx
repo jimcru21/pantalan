@@ -25,7 +25,7 @@ export function AppCards({ apps }: { apps: AppListItem[] }) {
       {apps.map((app) => (
         <li
           key={app.id}
-          className="relative min-w-0 rounded-lg border bg-card p-4 text-meta shadow-xs hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent"
+          className="relative min-w-0 rounded-lg border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent"
         >
           <div className="flex items-center justify-between gap-3">
             <Link

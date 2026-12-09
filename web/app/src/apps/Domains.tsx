@@ -24,6 +24,7 @@ import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } f
 import { useNode } from "@/api/node";
 import { Dialog } from "@/components/dialog";
 import { Alert, Panel } from "@/components/panel";
+import { Spinner } from "@/components/spinner";
 import {
   buttonClass,
   errorsFor,
@@ -358,6 +359,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
+            {add.isPending && <Spinner />}
             Add Domain
           </button>
           {ip && (
@@ -482,6 +484,7 @@ function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: stri
               onClick={() => remove.mutate(hostname, { onSuccess: close })}
               className={cn(buttonClass.primary, "bg-destructive")}
             >
+              {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Domain"}
             </button>
           </div>
@@ -570,7 +573,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
           ])}
         />
         <div
-          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-xs"
+          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-card"
           style={{ marginTop: nodeTop }}
         >
           <div className="flex h-13 items-center gap-3 border-b px-4 font-semibold">

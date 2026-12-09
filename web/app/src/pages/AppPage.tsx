@@ -16,6 +16,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { Queue } from "@/apps/Queue";
 import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
+import { Loading } from "@/components/spinner";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
@@ -46,7 +47,7 @@ export function AppPage() {
   if (!app.data) {
     return (
       <Page title="App" up={toList}>
-        {app.error && <ErrorCard error={app.error} />}
+        {app.error ? <ErrorCard error={app.error} /> : <Loading />}
       </Page>
     );
   }
@@ -225,7 +226,7 @@ export function AppSettingsTab() {
       </Panel>
       <section
         aria-label="Delete this App"
-        className="rounded-lg border border-destructive/30 bg-card shadow-xs"
+        className="rounded-lg border border-destructive/30 bg-card shadow-card"
       >
         <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
           Delete this App
@@ -391,7 +392,7 @@ function Mono({ children }: { children: ReactNode }) {
 
 function ErrorCard({ error }: { error: Error }) {
   return (
-    <div className="rounded-lg border bg-card shadow-xs">
+    <div className="rounded-lg border bg-card shadow-card">
       <Alert>{error.message}</Alert>
     </div>
   );

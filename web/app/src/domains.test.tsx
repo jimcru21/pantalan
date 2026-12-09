@@ -169,7 +169,8 @@ describe("an App's Domains tab", () => {
       const dialog = within(await openDialog(user));
 
       await user.click(dialog.getByRole("button", { name: "Remove Domain" }));
-      const pending = dialog.getByRole("button", { name: "Removing…" });
+      const pending = dialog.getByRole("button", { name: /Removing…/ });
+      expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
       expect(pending).toBeDisabled();
       await user.click(pending);
       expect(deletes(calls)).toHaveLength(1);

@@ -2,7 +2,9 @@
    inline <style>). The colours are the look prototype's
    (prototype/login-dashboard-look), under shadcn/ui's token names. Dark
    mode follows the OS through prefers-color-scheme, which is also what
-   Tailwind's dark: variant means; there's no toggle. */
+   Tailwind's dark: variant means; there's no toggle. The look is A Harbor:
+   blue on slate, radii of 5, 8 and 12 px, two elevations (a resting card,
+   a raised dialog) and one in-progress colour for anything in flight. */
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -30,9 +32,19 @@
   --ok-soft: #e3f4ea;
   --warn: #985a00;
   --warn-soft: #fdf1dc;
+  --progress: #6941c6;
+  --progress-soft: #f1ebfd;
   --border: #e2e5ea;
   --input: #e2e5ea;
   --ring: #2f6fed;
+
+  --card-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.04);
+  --dialog-shadow: 0 16px 40px rgb(16 24 40 / 0.18), 0 4px 10px rgb(16 24 40 / 0.08);
+
+  /* Motion: a hover's change, a dialog or panel opening, a spinner's turn. */
+  --duration-hover: 120ms;
+  --duration-open: 200ms;
+  --duration-spin: 800ms;
 
   --sidebar: #11151b;
   --sidebar-foreground: #aab2bf;
@@ -66,9 +78,14 @@
     --ok-soft: #133222;
     --warn: #f0a93b;
     --warn-soft: #3a2a10;
+    --progress: #a48afb;
+    --progress-soft: #2a2045;
     --border: #2a313c;
     --input: #2a313c;
     --ring: #5b8ff9;
+
+    --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+    --dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.55), 0 4px 10px rgb(0 0 0 / 0.35);
 
     --sidebar: #0a0d11;
     --sidebar-foreground: #7d8796;
@@ -81,8 +98,8 @@
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 3px);
+  --radius-md: calc(var(--radius) - 3px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 
@@ -92,6 +109,9 @@
   --text-meta: 0.8125rem;
   --text-2xs: 0.6875rem;
   --text-code: 0.92em;
+
+  --shadow-card: var(--card-shadow);
+  --shadow-dialog: var(--dialog-shadow);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -113,6 +133,8 @@
   --color-ok-soft: var(--ok-soft);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
+  --color-progress: var(--progress);
+  --color-progress-soft: var(--progress-soft);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

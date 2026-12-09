@@ -13,7 +13,10 @@ export function Queue({ deployments }: { deployments: Deployment[] }) {
   const queue = deployments.filter((d) => isInProgress(d.status)).reverse();
   if (queue.length === 0) return null;
   return (
-    <section aria-label="Queue" className="rounded-lg border border-warn/30 bg-warn-soft shadow-xs">
+    <section
+      aria-label="Queue"
+      className="rounded-lg border border-warn/30 bg-warn-soft shadow-card"
+    >
       <ol className="m-0 list-none p-0">
         {queue.map((d, i) => (
           <li

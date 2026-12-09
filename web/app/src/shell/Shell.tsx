@@ -117,7 +117,7 @@ export function Shell() {
       {signOut.isError && (
         <div
           role="alert"
-          className="fixed right-4 bottom-4 rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive shadow-sm"
+          className="fixed right-4 bottom-4 rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive shadow-dialog"
         >
           Sign-out failed: you are still signed in. Try again.
         </div>

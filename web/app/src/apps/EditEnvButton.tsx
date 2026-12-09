@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useEnv, useSaveEnv } from "@/api/env";
 import { DeployButton } from "@/apps/DeployButton";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import {
   buttonClass,
   errorsFor,
@@ -124,6 +125,7 @@ function EnvEditor({
       )}
       <div className="flex gap-2.5">
         <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
+          {save.isPending && <Spinner />}
           Save
         </button>
         <button type="button" onClick={close} className={buttonClass.secondary}>

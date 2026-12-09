@@ -14,6 +14,7 @@ import {
   inputClass,
   type FieldControl,
 } from "@/components/form";
+import { Spinner } from "@/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** The settings the form edits, by their API names. */
@@ -161,7 +162,7 @@ export function AppForm({
       noValidate
       onSubmit={submit}
       className={
-        bare ? "grid gap-4.5" : "grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
+        bare ? "grid gap-4.5" : "grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-card"
       }
     >
       {other && <FormAlert>{other}</FormAlert>}
@@ -329,6 +330,7 @@ export function AppForm({
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">
         <button type="submit" disabled={pending} className={buttonClass.primary}>
+          {pending && <Spinner />}
           {submitLabel}
         </button>
         {onCancel ? (

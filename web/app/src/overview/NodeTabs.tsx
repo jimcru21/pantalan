@@ -243,7 +243,7 @@ function EventsTab() {
   if (error) return <LoadError error={error} />;
   if (!data) return null;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-xs">
+    <div className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-card">
       {data.stream_error && (
         <Alert>Not connected to Docker's event stream, retrying: {data.stream_error}</Alert>
       )}
@@ -297,7 +297,7 @@ function eventDetail(ev: NodeEvent): string {
 function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   if (!isDockerUnreachable(error)) {
     return (
-      <div className="rounded-lg border bg-card shadow-xs">
+      <div className="rounded-lg border bg-card shadow-card">
         <Alert>{error.message}</Alert>
       </div>
     );
@@ -305,7 +305,7 @@ function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   return (
     <div
       role="alert"
-      className="grid gap-1.5 rounded-lg border bg-card px-4 py-8 text-center shadow-xs"
+      className="grid gap-1.5 rounded-lg border bg-card px-4 py-8 text-center shadow-card"
     >
       <p className="m-0 font-bold">Docker unreachable</p>
       <p className="m-0 text-muted-foreground">{error.message}</p>
