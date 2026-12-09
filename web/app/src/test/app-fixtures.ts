@@ -2,9 +2,10 @@
 // generated API types.
 import { screen, within } from "@testing-library/react";
 import type { Deployment, Project } from "@/api/generated/domain";
-import type { App, AppListItem } from "@/api/generated/httpapi";
+import type { App, AppListItem, Node } from "@/api/generated/httpapi";
 import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
+import { aNode } from "./node-fixtures";
 import { renderApp } from "./render";
 
 /** A row of GET /api/v1/apps: anApp, live by default. */
@@ -22,8 +23,8 @@ export function appsListApi(items: AppListItem[] = []): Api {
 }
 
 /**
- * What an App's page fetches: the App, its Deployments, newest first, and
- * its Project.
+ * What an App's page fetches: the App, its Deployments, newest first, its
+ * Project, and the Node (with no Public IP) for the Domains tab.
  */
 export function appPageApi(
   app: App = anApp(),
@@ -34,6 +35,7 @@ export function appPageApi(
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     [`GET /api/v1/apps/${app.id}`]: () => json<App>(app),
     [`GET /api/v1/apps/${app.id}/deployments`]: () => json<Deployment[]>(deployments),
+    "GET /api/v1/node": () => json<Node>(aNode()),
   };
 }
 

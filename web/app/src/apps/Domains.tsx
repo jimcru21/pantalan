@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { ExternalLink } from "lucide-react";
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
+import { useNode } from "@/api/node";
 import { Alert, Panel } from "@/components/panel";
 import {
   buttonClass,
@@ -57,8 +58,8 @@ export function DomainLink({
  * An App's Domains, oldest first, each with an on/off toggle, serving or
  * redirecting to one of the App's serving Domains, with Remove, and a
  * form to add one. A change
- * takes effect at once. With no Domain, it says the App is private. At an
- * IPv4 Dashboard address it offers a test domain.
+ * takes effect at once. With no Domain, it says the App is private. When
+ * the Node's Public IP is known, it offers a test domain at it.
  */
 export function DomainsPanel({ app }: { app: App }) {
   const add = useAddDomain(app.id);
@@ -70,11 +71,9 @@ export function DomainsPanel({ app }: { app: App }) {
   const { byField, other } = errorsFor(add.error, ["hostname", "redirect_to"]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
 
-  // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so at an IPv4
-  // Dashboard address a test domain needs no DNS setup.
-  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname)
-    ? window.location.hostname
-    : undefined;
+  // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
+  // the Public IP needs no DNS setup.
+  const ip = useNode().data?.public_ip;
 
   function addDomain(json: AddDomainRequest) {
     add.mutate(json, {
@@ -166,7 +165,8 @@ export function DomainsPanel({ app }: { app: App }) {
           hint={
             <>
               A bare hostname, such as shop.example.com. Point its DNS{" "}
-              <span className="font-mono">A</span> record at this Node's IP address.
+              <span className="font-mono">A</span> record at{" "}
+              {ip ? `${ip}, this Node's Public IP.` : "this Node's Public IP."}
             </>
           }
         >

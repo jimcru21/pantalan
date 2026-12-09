@@ -10,6 +10,10 @@ A self-hosted platform that deploys apps from git or from Docker images as conta
 A server running Docker that Pantalan manages. Today there is exactly one: the host Pantalan is installed on.
 _Avoid_: Host, server, machine, Swarm node
 
+**Public IP**:
+The IPv4 address the internet reaches the **Node** at. A Domain's DNS A record points at it.
+_Avoid_: Node IP, server IP, external IP
+
 ### Apps
 
 **Project**:

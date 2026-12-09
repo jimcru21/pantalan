@@ -49,6 +49,7 @@ type seam struct {
 	timedSettle bool
 	scheduler   *fakeScheduler
 	host        *fakeHost
+	publicIP    *fakePublicIP
 	docker      *fakeDocker
 	events      *fakeEvents
 	github      *fakeGitHub
@@ -127,6 +128,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		health:    &fakeHealth{},
 		scheduler: &fakeScheduler{},
 		host:      &fakeHost{},
+		publicIP:  &fakePublicIP{},
 		events:    &fakeEvents{},
 		github:    newFakeGitHub(),
 		source:    newFakeSource(),
@@ -176,6 +178,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Sessions:      s.admins,
 		Hostname:      "node",
 		Host:          s.host,
+		PublicIP:      s.publicIP,
 		Docker:        s.docker,
 		Events:        s.events,
 		Now:           s.clock.Now,

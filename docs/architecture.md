@@ -20,8 +20,9 @@ Inside, the code follows ports & adapters (hexagonal):
              │  │  store/sqlite  source(git)  build  runtime/docker      │
              │  │  health  proxy (adapters: each implements one          │
              │  │  service/ports.go interface)                           │
-             │  └──► nodeinfo (read-only Node information, through       │
-             │       httpapi's own Host, Docker, Events interfaces)      │
+             │  └──► nodeinfo, publicip (read-only Node information,     │
+             │       through httpapi's own Host, Docker, Events and      │
+             │       PublicIP interfaces)                                │
              └──► dashboard (mounted at /: the embedded SPA from web,    │
                   behind the session gate for pages)                     │
                  └───────────────────────────────────────────────────────┘
@@ -37,10 +38,10 @@ any adapter may import them.
 
 One exception, on purpose: the Node overview's reads skip the service
 layer. `internal/httpapi` declares the small interfaces it reads through
-(`NodeHost`, `NodeDocker`, `NodeEvents`) and imports `internal/nodeinfo`
-for their value types (`Snapshot`, `DockerSummary`, `EventLog`, ...);
-`cmd/pantalan` wires the `nodeinfo` implementations in, and `httpapi`
-never builds one. There is no use case between the two:
+(`NodeHost`, `NodeDocker`, `NodeEvents`, `NodePublicIP`) and imports
+`internal/nodeinfo` for their value types (`Snapshot`, `DockerSummary`,
+`EventLog`, ...); `cmd/pantalan` wires the `nodeinfo` implementations and
+the `publicip` resolver in, and `httpapi` never builds one. There is no use case between the two:
 no rule, no state and no write, only data to render, so a service port
 would be a pass-through that re-declares every `nodeinfo` type. If a
 read ever grows a rule (an alert, a decision a deployment acts on), it
@@ -350,7 +351,12 @@ browser formats with `Intl`. The rules, such as the status level and its
 reasons, are decided in Go (`internal/httpapi`). The wire types are in
 `internal/httpapi/node_types.go`.
 
-- `GET /api/v1/node`: the top bar and the stat band: `ip`, `arch`,
+- `GET /api/v1/node`: the top bar and the stat band: `ip` (the address
+  the request came in on), `public_ip` (the Node's Public IP, from
+  `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces,
+  else the answer of `https://api.ipify.org`, asked in the background
+  and kept an hour, or a minute after a failure; missing while unknown),
+  `arch`,
   `status` (`level` `ok`, `warn`, `down` or `off` before the first host
   reading, and `reasons`), `host` (missing until the sampler has a
   reading: hostname, OS, uptime, load, CPU and memory with the sampler's
@@ -500,6 +506,7 @@ uploads and publishes last.
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |
 | `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets, the "frontend not built" page, and the security and cache headers |
 | `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port) |
+| `internal/publicip` | The Node's Public IP: `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces, else `https://api.ipify.org`'s answer, looked up in the background and cached; it implements `httpapi.NodePublicIP` |
 | `web` | The Dashboard SPA: its source in `web/app` (React, Vite, TypeScript) and the build in `web/dist`, which package `web` embeds into the binary |
 
 ## Decisions

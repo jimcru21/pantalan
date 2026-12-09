@@ -42,6 +42,12 @@ type NodeEvents interface {
 	Recent() nodeinfo.EventLog
 }
 
+// NodePublicIP is the Node's Public IP; package publicip provides it.
+type NodePublicIP interface {
+	// IP is the Public IP, or "" while it is unknown. It never blocks.
+	IP() string
+}
+
 // nodeRead is what one request reads of the Node: the sampler's snapshot
 // and a Docker summary.
 type nodeRead struct {
@@ -83,6 +89,9 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 		Arch:   runtime.GOARCH,
 		Status: NodeStatus{Level: StatusOff, Reasons: []string{"No Node information yet"}},
 		Docker: dockerTile(n),
+	}
+	if h.deps.PublicIP != nil {
+		out.PublicIP = h.deps.PublicIP.IP()
 	}
 	snap := n.host
 	if snap.Err != nil {

@@ -117,6 +117,23 @@ func TestTheNodeEndpointGivesHostFactsTheStatBandAndTheStatusAsRawValues(t *test
 	}`)
 }
 
+func TestTheNodeEndpointGivesThePublicIPWhenItIsKnown(t *testing.T) {
+	s := newSeam(t)
+
+	if got := s.get("/api/v1/node", withToken(adminToken)); field(t, got, "public_ip") != nil {
+		t.Errorf("GET /api/v1/node with no Public IP = %s, want no public_ip", got.body)
+	}
+
+	s.publicIP.set("203.0.113.10")
+	got := s.get("/api/v1/node", withToken(adminToken))
+	if ip := field(t, got, "public_ip"); ip != "203.0.113.10" {
+		t.Errorf("public_ip = %v, want 203.0.113.10", ip)
+	}
+	if ip := field(t, got, "ip"); ip != "127.0.0.1" {
+		t.Errorf("ip = %v, want the address the request came in on, 127.0.0.1", ip)
+	}
+}
+
 // field decodes the JSON body of got and returns the value at path, a
 // dot-separated list of object keys.
 func field(t *testing.T, got response, path string) any {
