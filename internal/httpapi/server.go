@@ -25,6 +25,9 @@ type Deps struct {
 	Host   NodeHost
 	Docker NodeDocker
 	Events NodeEvents
+	// PublicIP is the Node's Public IP for the overview; nil means
+	// unknown.
+	PublicIP PublicIP
 	// Now is the clock disk usage is shared by; nil means time.Now.
 	Now func() time.Time
 	// After times an open stream's session re-checks; nil means

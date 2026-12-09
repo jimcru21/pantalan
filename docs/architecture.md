@@ -350,7 +350,9 @@ browser formats with `Intl`. The rules, such as the status level and its
 reasons, are decided in Go (`internal/httpapi`). The wire types are in
 `internal/httpapi/node_types.go`.
 
-- `GET /api/v1/node`: the top bar and the stat band: `ip`, `arch`,
+- `GET /api/v1/node`: the top bar and the stat band: `ip` (the address
+  the request came in on), `public_ip` (the Node's Public IP, from
+  `PANTALAN_PUBLIC_IP`; missing while unknown), `arch`,
   `status` (`level` `ok`, `warn`, `down` or `off` before the first host
   reading, and `reasons`), `host` (missing until the sampler has a
   reading: hostname, OS, uptime, load, CPU and memory with the sampler's

@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 )
 
@@ -17,6 +18,7 @@ type Config struct {
 	AdminToken    string
 	WebhookSecret string // for hand-added repo hooks; empty refuses them, not GitHub Connections' pushes
 	Workers       int    // concurrent deployments
+	PublicIP      string // the Admin's override of the Node's Public IP; "" finds it
 }
 
 // Load reads the service's settings through getenv, which returns "" for an
@@ -29,6 +31,7 @@ func Load(getenv func(string) string) (Config, error) {
 		AdminToken:    getenv("PANTALAN_ADMIN_TOKEN"),
 		WebhookSecret: getenv("PANTALAN_WEBHOOK_SECRET"),
 		Workers:       2,
+		PublicIP:      getenv("PANTALAN_PUBLIC_IP"),
 	}
 	if v := getenv("PANTALAN_WORKERS"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -36,6 +39,9 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("PANTALAN_WORKERS must be a positive integer, got %q", v)
 		}
 		cfg.Workers = n
+	}
+	if ip, err := netip.ParseAddr(cfg.PublicIP); cfg.PublicIP != "" && (err != nil || !ip.Is4()) {
+		return Config{}, fmt.Errorf("PANTALAN_PUBLIC_IP must be an IPv4 address, got %q", cfg.PublicIP)
 	}
 	if cfg.AdminToken == "" {
 		return Config{}, errors.New("PANTALAN_ADMIN_TOKEN is required")

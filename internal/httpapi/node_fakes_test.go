@@ -30,6 +30,25 @@ func (h *fakeHost) Snapshot() nodeinfo.Snapshot {
 	return h.snap
 }
 
+// fakePublicIP is the Public IP resolver; set ip, or leave it "" for
+// unknown.
+type fakePublicIP struct {
+	mu sync.Mutex
+	ip string
+}
+
+func (p *fakePublicIP) set(ip string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ip = ip
+}
+
+func (p *fakePublicIP) IP() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ip
+}
+
 // fakeDocker is Docker's Engine API. While down is set, every call
 // fails with it, as an unreachable daemon does. DiskUsage answers with
 // diskUsage stamped with the seam clock's time, and counts its calls.
