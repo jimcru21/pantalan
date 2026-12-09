@@ -1,6 +1,6 @@
-import { useId, useRef } from "react";
 import { useRemoveGitHubConnection } from "@/api/github";
 import type { GitHubConnection } from "@/api/generated/httpapi";
+import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
 import { cn } from "@/lib/utils";
 
@@ -16,35 +16,23 @@ export function RemoveConnectionButton({
   onRemoved: (conn: GitHubConnection) => void;
 }) {
   const remove = useRemoveGitHubConnection();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const titleId = useId();
-  const descriptionId = useId();
-
-  const open = () => {
-    remove.reset();
-    dialog.current?.showModal();
-  };
-  const confirm = () =>
+  const confirm = (close: () => void) =>
     remove.mutate(conn.id, {
       onSuccess: () => {
-        dialog.current?.close();
+        close();
         onRemoved(conn);
       },
     });
 
   return (
-    <>
-      <button ref={opener} type="button" onClick={open} className={buttonClass.small}>
-        Remove
-      </button>
-      <dialog
-        ref={dialog}
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        onClose={() => opener.current?.focus()}
-        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border bg-card p-0 text-foreground shadow-lg backdrop:bg-black/40"
-      >
+    <Dialog
+      label="Remove"
+      openerClass={buttonClass.small}
+      width="md"
+      described
+      onOpen={() => remove.reset()}
+    >
+      {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
             Remove the GitHub Connection for {conn.account_name}?
@@ -58,16 +46,12 @@ export function RemoveConnectionButton({
             <FormAlert>Couldn't remove the Connection: {remove.error.message}</FormAlert>
           )}
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => dialog.current?.close()}
-              className={buttonClass.secondary}
-            >
+            <button type="button" onClick={close} className={buttonClass.secondary}>
               Cancel
             </button>
             <button
               type="button"
-              onClick={confirm}
+              onClick={() => confirm(close)}
               disabled={remove.isPending}
               className={cn(buttonClass.primary, "bg-destructive")}
             >
@@ -75,7 +59,7 @@ export function RemoveConnectionButton({
             </button>
           </div>
         </div>
-      </dialog>
-    </>
+      )}
+    </Dialog>
   );
 }

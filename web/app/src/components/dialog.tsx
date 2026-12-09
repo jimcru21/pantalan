@@ -1,0 +1,102 @@
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { cn } from "@/lib/utils";
+
+const widths = {
+  sm: "w-[min(28rem,calc(100vw-2rem))]",
+  md: "w-[min(32rem,calc(100vw-2rem))]",
+  // Tall enough to need scrolling on a short screen.
+  lg: "max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] overflow-y-auto",
+};
+
+/** What a dialog's body needs: ids for its title and description, and a way to close it. */
+export type DialogParts = {
+  titleId: string;
+  descriptionId: string;
+  close: () => void;
+  isOpen: () => boolean;
+};
+
+/**
+ * A button that opens a modal dialog. The body comes from `children`,
+ * which must give its title `titleId` (and its description
+ * `descriptionId` when `described`). `onOpen` runs first, to reset what
+ * the last opening left behind; `initialFocus` gets focus once it shows.
+ * `lazy` mounts the body only while open. Closing returns focus to the
+ * button.
+ *
+ * It is a native <dialog> opened with showModal(): the browser keeps
+ * focus inside it, makes the page behind it inert, closes it on Escape
+ * and gives it the dialog role, and it injects no <style>, which the
+ * CSP would block (Radix Dialog does).
+ */
+export function Dialog({
+  label,
+  openerClass,
+  width,
+  described,
+  lazy,
+  onOpen,
+  initialFocus,
+  children,
+}: {
+  label: ReactNode;
+  openerClass: string;
+  width: keyof typeof widths;
+  described?: boolean;
+  lazy?: boolean;
+  onOpen?: () => void;
+  initialFocus?: RefObject<HTMLElement | null>;
+  children: (parts: DialogParts) => ReactNode;
+}) {
+  // State, not a ref: the body's close and isOpen read it during render.
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  // After the body has rendered, so a lazy body is there to focus.
+  useEffect(() => {
+    if (!open) return;
+    dialog?.showModal();
+    initialFocus?.current?.focus();
+  }, [open, dialog, initialFocus]);
+
+  const parts: DialogParts = {
+    titleId,
+    descriptionId,
+    close: () => dialog?.close(),
+    isOpen: () => !!dialog?.open,
+  };
+
+  return (
+    <>
+      <button
+        ref={opener}
+        type="button"
+        onClick={() => {
+          onOpen?.();
+          setOpen(true);
+        }}
+        className={openerClass}
+      >
+        {label}
+      </button>
+      <dialog
+        ref={setDialog}
+        aria-labelledby={titleId}
+        aria-describedby={described ? descriptionId : undefined}
+        onClose={() => {
+          setOpen(false);
+          opener.current?.focus();
+        }}
+        className={cn(
+          "m-auto rounded-lg border bg-card p-0 text-foreground shadow-lg backdrop:bg-black/40",
+          widths[width],
+        )}
+      >
+        {(!lazy || open) && children(parts)}
+      </dialog>
+    </>
+  );
+}
