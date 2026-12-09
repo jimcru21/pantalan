@@ -38,7 +38,7 @@ export function Page({
           <h1 className="text-xl font-semibold">{title}</h1>
           {badge}
         </div>
-        {actions && <div className="flex gap-2">{actions}</div>}
+        {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
       </div>
       {meta}
     </div>
