@@ -52,7 +52,7 @@ export function DomainLink({
 /**
  * An App's Domains, oldest first, each with Remove, and a form to add one.
  * A change serves, or stops serving, at once. With no Domain, it says the
- * App is private.
+ * App is private. At an IPv4 Dashboard address it offers a test domain.
  */
 export function DomainsPanel({ app }: { app: App }) {
   const add = useAddDomain(app.id);
@@ -61,12 +61,22 @@ export function DomainsPanel({ app }: { app: App }) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(add.error, ["hostname"]);
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so at an IPv4
+  // Dashboard address a test domain needs no DNS setup.
+  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname)
+    ? window.location.hostname
+    : undefined;
+
+  function addDomain(hostname: string) {
     add.mutate(hostname, {
       onSuccess: () => setHostname(""),
       onError: (err) => focusFieldOf(form.current, err),
     });
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    addDomain(hostname);
   }
 
   return (
@@ -127,10 +137,20 @@ export function DomainsPanel({ app }: { app: App }) {
             />
           )}
         </Field>
-        <div>
+        <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
             Add Domain
           </button>
+          {ip && (
+            <button
+              type="button"
+              disabled={add.isPending}
+              onClick={() => addDomain(`${app.internal_name}.${ip}.sslip.io`)}
+              className={buttonClass.secondary}
+            >
+              Use a test domain
+            </button>
+          )}
         </div>
       </form>
     </Panel>
