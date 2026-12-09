@@ -54,6 +54,7 @@ export function deploymentsServer(
       commit: "",
       image: "",
       status: "queued",
+      build_type: app.build_type,
       created_at: new Date(Date.UTC(2026, 10, 9, 12, 0, deploys)).toISOString(),
     };
     deployments.push(dep);

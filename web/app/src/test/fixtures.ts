@@ -51,6 +51,7 @@ export function aDeployment(fields: Partial<Deployment> = {}): Deployment {
     commit: "0123456789abcdef0123456789abcdef01234567",
     image: "pantalan/hello:0123456",
     status: "live",
+    build_type: "dockerfile",
     created_at: "2026-11-01T09:01:00Z",
     finished_at: "2026-11-01T09:02:00Z",
     ...fields,
