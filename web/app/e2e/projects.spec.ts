@@ -85,14 +85,16 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
       `pantalan.project=${to.id}`,
       `pantalan-${to.id}`,
     ]);
-    await page.goto(`/apps/${app.id}/edit`);
+    await page.goto(`/apps/${app.id}`);
     await page.getByLabel("Username").fill(admin.username);
     await page.getByLabel("Password").fill(admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();
 
-    await page.getByLabel("Project").selectOption({ label: to.name });
-    await page.getByRole("button", { name: "Save" }).click();
-    await expect(page).toHaveURL(`/apps/${app.id}`);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit mover" });
+    await dialog.getByLabel("Project").selectOption({ label: to.name });
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
 
     const moved = await api.get(`/api/v1/apps/${app.id}`);
     expect(((await moved.json()) as App).project_id).toBe(to.id);

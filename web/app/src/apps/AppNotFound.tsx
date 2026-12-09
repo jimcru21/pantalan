@@ -1,7 +1,7 @@
 import { NotFoundPage } from "@/shell/Page";
 
 /**
- * What an App's pages (its page, its edit form, its env editor) show for
+ * What an App's pages (its page, its Deployments) show for
  * an ID no App has, e.g. one deleted since the link was made.
  */
 export function AppNotFound({ appId }: { appId: string }) {

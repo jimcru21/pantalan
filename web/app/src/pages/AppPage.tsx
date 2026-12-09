@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { isNotFound, useApp, useDeployments } from "@/api/apps";
@@ -8,9 +8,10 @@ import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
 import { DeleteAppButton } from "@/apps/DeleteAppButton";
 import { DeployButton } from "@/apps/DeployButton";
+import { EditAppButton } from "@/apps/EditAppButton";
+import { EditEnvButton } from "@/apps/EditEnvButton";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink, Queue } from "@/apps/Queue";
-import { buttonClass } from "@/components/form";
 import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
 import { formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
@@ -50,9 +51,7 @@ export function AppPage() {
         title="Settings"
         action={
           <span className="flex items-center gap-2">
-            <Link to={`/apps/${encodeURIComponent(appId)}/edit`} className={buttonClass.small}>
-              Edit
-            </Link>
+            <EditAppButton app={app.data} />
             <DeleteAppButton app={app.data} deployments={deployments.data?.length} />
           </span>
         }
@@ -64,7 +63,7 @@ export function AppPage() {
           )}
         />
       </Panel>
-      <EnvVars appId={appId} names={app.data.env_names} />
+      <EnvVars appId={appId} appName={app.data.name} names={app.data.env_names} />
       {deployments.error ? (
         <ErrorCard error={deployments.error} />
       ) : (
@@ -121,16 +120,9 @@ function settings(app: App, live?: Deployment): [string, ReactNode][] {
 
 // The names of the App's env vars. Their values may be secrets, so they
 // show only on the env editor.
-function EnvVars({ appId, names }: { appId: string; names: string[] }) {
+function EnvVars({ appId, appName, names }: { appId: string; appName: string; names: string[] }) {
   return (
-    <Panel
-      title="Env vars"
-      action={
-        <Link to={`/apps/${encodeURIComponent(appId)}/env`} className={buttonClass.small}>
-          Edit env vars
-        </Link>
-      }
-    >
+    <Panel title="Env vars" action={<EditEnvButton appId={appId} appName={appName} />}>
       {names.length > 0 ? (
         <ul className="m-0 flex list-none flex-wrap gap-2 px-4 py-3">
           {names.map((name) => (
