@@ -15,13 +15,13 @@ export function Queue({ deployments }: { deployments: Deployment[] }) {
   return (
     <section
       aria-label="Queue"
-      className="rounded-lg border border-warn/30 bg-warn-soft shadow-card"
+      className="rounded-md border border-progress/30 bg-progress-soft shadow-card"
     >
       <ol className="m-0 list-none p-0">
         {queue.map((d, i) => (
           <li
             key={d.id}
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warn/20 px-4 py-2.5 text-meta last:border-b-0"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-progress/20 px-4 py-2.5 text-meta last:border-b-0"
           >
             {queue.length > 1 && (
               <span className="text-muted-foreground tabular-nums">{i + 1}</span>
