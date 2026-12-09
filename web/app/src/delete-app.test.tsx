@@ -30,7 +30,7 @@ async function openDialog(user: ReturnType<typeof renderApp>["user"]) {
 
 describe("deleting an App", () => {
   it("opens a dialog from the App page that says what will be removed", async () => {
-    const { user } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+    const { user } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
 
     const dialog = await openDialog(user);
 
@@ -44,7 +44,7 @@ describe("deleting an App", () => {
   });
 
   it("keeps the delete button disabled until the domain is typed exactly", async () => {
-    const { user, calls } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+    const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
     const dialog = await openDialog(user);
     const confirm = within(dialog).getByLabelText("Type shop.example.com to confirm");
     const button = within(dialog).getByRole("button", { name: "Delete App" });
@@ -74,7 +74,7 @@ describe("deleting an App", () => {
   });
 
   it("deletes the App and returns to its Project's page, which no longer has it", async () => {
-    const { user, calls } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+    const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
     const dialog = await openDialog(user);
 
     await user.type(within(dialog).getByLabelText(/to confirm/), "shop.example.com");
@@ -91,7 +91,7 @@ describe("deleting an App", () => {
   });
 
   it("shows a refusal in the dialog and keeps it open with what was typed", async () => {
-    const { user } = renderApp(`/apps/${app.id}`, {
+    const { user } = renderApp(`/apps/${app.id}/settings`, {
       api: {
         ...deletableApi(),
         [`DELETE /api/v1/apps/${app.id}`]: () =>
@@ -115,12 +115,12 @@ describe("deleting an App", () => {
     );
     expect(screen.getByRole("dialog", { name: "Delete shop?" })).toBeInTheDocument();
     expect(confirm).toHaveValue("shop.example.com");
-    expect(window.location.pathname).toBe(`/apps/${app.id}`);
+    expect(window.location.pathname).toBe(`/apps/${app.id}/settings`);
   });
 
   describe("the dialog with a keyboard", () => {
     it("moves focus to the confirmation field when it opens", async () => {
-      const { user } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+      const { user } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
 
       const dialog = await openDialog(user);
 
@@ -128,7 +128,7 @@ describe("deleting an App", () => {
     });
 
     it("deletes with Enter once the domain is typed", async () => {
-      const { user, calls } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+      const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
       await openDialog(user);
 
       await user.keyboard("shop.example.com{Enter}");
@@ -138,7 +138,7 @@ describe("deleting an App", () => {
     });
 
     it("closes on Cancel, and on Escape, deleting nothing and focusing Delete again", async () => {
-      const { user, calls } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+      const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
 
       const dialog = await openDialog(user);
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -155,7 +155,7 @@ describe("deleting an App", () => {
     });
 
     it("starts empty each time it opens", async () => {
-      const { user } = renderApp(`/apps/${app.id}`, { api: deletableApi() });
+      const { user } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
 
       let dialog = await openDialog(user);
       await user.type(within(dialog).getByLabelText(/to confirm/), "shop.example.com");

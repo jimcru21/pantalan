@@ -2,38 +2,45 @@ import { Link } from "react-router";
 import { isInProgress } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
-import { Panel, Table, Td } from "@/components/panel";
-import { formatUTCDateTime } from "@/lib/format";
+import { formatRevision, formatUTCDateTime } from "@/lib/format";
 
 /**
  * An App's Deployments still on their way, in the order the server runs
  * them (oldest first): one at a time per App, so two quick deploys wait in
- * turn rather than race.
+ * turn rather than race. Nothing shows when none is on its way.
  */
 export function Queue({ deployments }: { deployments: Deployment[] }) {
   const queue = deployments.filter((d) => isInProgress(d.status)).reverse();
+  if (queue.length === 0) return null;
   return (
-    <Panel title="Queue">
-      <Table
-        bare
-        head={["#", "Deployment", "Ref", "Status", "Queued (UTC)"]}
-        empty={queue.length === 0 && "Nothing queued."}
-      >
+    <section aria-label="Queue" className="rounded-lg border border-warn/30 bg-warn-soft shadow-xs">
+      <ol className="m-0 list-none p-0">
         {queue.map((d, i) => (
-          <tr key={d.id}>
-            <Td num>{i + 1}</Td>
-            <Td mono>
+          <li
+            key={d.id}
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warn/20 px-4 py-2.5 text-meta last:border-b-0"
+          >
+            {queue.length > 1 && (
+              <span className="text-muted-foreground tabular-nums">{i + 1}</span>
+            )}
+            <span className="font-mono text-code">
               <DeploymentLink deployment={d} />
-            </Td>
-            <Td mono>{d.ref}</Td>
-            <Td>
-              <DeploymentStatus status={d.status} />
-            </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
-          </tr>
+            </span>
+            <DeploymentStatus status={d.status} />
+            <span>
+              <span className="font-mono text-code">{d.ref}</span>
+              {d.commit && (
+                <>
+                  {" "}
+                  at <span className="font-mono text-code">{formatRevision(d.commit)}</span>
+                </>
+              )}
+              , queued {formatUTCDateTime(d.created_at)} UTC
+            </span>
+          </li>
         ))}
-      </Table>
-    </Panel>
+      </ol>
+    </section>
   );
 }
 

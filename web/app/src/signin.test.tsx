@@ -166,7 +166,7 @@ describe("an ended session", () => {
 // even one that never polls, like the env editor.
 describe("the session check", () => {
   const app = anApp({ id: "app7", name: "shop" });
-  // An App's page with its env editor open: it asks the server nothing once it's shown.
+  // An App's Env vars tab with its env editor open: it asks the server nothing once it's shown.
   function envEditorApi(session: () => Response): Api {
     return {
       ...signInApi(),
@@ -175,7 +175,7 @@ describe("the session check", () => {
       "GET /api/v1/sessions/current": session,
     };
   }
-  // Opens the env editor on the App's page.
+  // Opens the env editor on the App's Env vars tab.
   async function openEnvEditor(user: ReturnType<typeof renderApp>["user"]) {
     await user.click(await screen.findByRole("button", { name: "Edit env vars" }));
     expect(await within(screen.getByRole("dialog")).findByLabelText("Env vars")).toBeVisible();
@@ -186,7 +186,7 @@ describe("the session check", () => {
   it("sends a page that never polls to sign in within 30 s of its session ending", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let live = true;
-    const { user } = renderApp("/apps/app7", {
+    const { user } = renderApp("/apps/app7/env", {
       api: envEditorApi(() =>
         live ? status(204) : json({ error: "not signed in" }, { status: 401 }),
       ),
@@ -197,25 +197,25 @@ describe("the session check", () => {
     await act(() => vi.advanceTimersByTimeAsync(30_000));
 
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
-    expect(new URLSearchParams(window.location.search).get("next")).toBe("/apps/app7");
+    expect(new URLSearchParams(window.location.search).get("next")).toBe("/apps/app7/env");
   });
 
   it("leaves a live session's page where it is", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { user, calls } = renderApp("/apps/app7", { api: envEditorApi(() => status(204)) });
+    const { user, calls } = renderApp("/apps/app7/env", { api: envEditorApi(() => status(204)) });
     await openEnvEditor(user);
 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
 
     expect(checks(calls)).toBe(2);
-    expect(window.location.pathname).toBe("/apps/app7");
+    expect(window.location.pathname).toBe("/apps/app7/env");
     expect(screen.getByRole("dialog")).toBeVisible();
   });
 
   it("pauses in a hidden tab and checks again as soon as it's shown", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let live = true;
-    const { user, calls } = renderApp("/apps/app7", {
+    const { user, calls } = renderApp("/apps/app7/env", {
       api: envEditorApi(() =>
         live ? status(204) : json({ error: "not signed in" }, { status: 401 }),
       ),

@@ -85,7 +85,7 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
       `pantalan.project=${to.id}`,
       `pantalan-${to.id}`,
     ]);
-    await page.goto(`/apps/${app.id}`);
+    await page.goto(`/apps/${app.id}/settings`);
     await page.getByLabel("Username").fill(admin.username);
     await page.getByLabel("Password").fill(admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();

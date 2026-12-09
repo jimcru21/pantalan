@@ -6,7 +6,14 @@ import { onSignedOut, SignedOutError } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { loginPath } from "@/lib/return-to";
-import { AppPage } from "@/pages/AppPage";
+import {
+  AppDeploymentsTab,
+  AppEnvTab,
+  AppLogsTab,
+  AppOverviewTab,
+  AppPage,
+  AppSettingsTab,
+} from "@/pages/AppPage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
@@ -26,7 +33,17 @@ const routes = [
       { index: true, element: <OverviewPage /> },
       { path: "projects", element: <ProjectsPage /> },
       { path: "projects/:projectId", element: <ProjectPage /> },
-      { path: "apps/:appId", element: <AppPage /> },
+      {
+        path: "apps/:appId",
+        element: <AppPage />,
+        children: [
+          { index: true, element: <AppOverviewTab /> },
+          { path: "deployments", element: <AppDeploymentsTab /> },
+          { path: "logs", element: <AppLogsTab /> },
+          { path: "env", element: <AppEnvTab /> },
+          { path: "settings", element: <AppSettingsTab /> },
+        ],
+      },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
       // Apps are listed, and new ones started, on their Project's page.
       { path: "apps", element: <Navigate to="/projects" replace /> },

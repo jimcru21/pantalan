@@ -47,18 +47,20 @@ export function unknownAppApi(id: string): Api {
 }
 
 /**
- * Opens app7's page on `api` and clicks `button` in its `region`, which
- * opens a dialog: its Edit or its Edit env vars.
+ * Opens app7's page at `path` (one of its tabs) on `api` and clicks
+ * `button` in its `region`, which opens a dialog: its Edit or its Edit env
+ * vars.
  */
-async function openAppDialog(api: Api, region: string, button: string) {
-  const r = renderApp("/apps/app7", { api });
+async function openAppDialog(api: Api, path: string, region: string, button: string) {
+  const r = renderApp(path, { api });
   const panel = await screen.findByRole("region", { name: region });
   await r.user.click(within(panel).getByRole("button", { name: button }));
   return { ...r, dialog: screen.getByRole("dialog") };
 }
 
-/** app7's page with its Edit dialog open. */
-export const openEdit = (api: Api) => openAppDialog(api, "Settings", "Edit");
+/** app7's Settings tab with its Edit dialog open. */
+export const openEdit = (api: Api) => openAppDialog(api, "/apps/app7/settings", "Settings", "Edit");
 
-/** app7's page with its env editor open. */
-export const openEnv = (api: Api) => openAppDialog(api, "Env vars", "Edit env vars");
+/** app7's Env vars tab with its env editor open. */
+export const openEnv = (api: Api) =>
+  openAppDialog(api, "/apps/app7/env", "Env vars", "Edit env vars");

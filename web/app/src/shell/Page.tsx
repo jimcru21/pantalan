@@ -4,34 +4,60 @@ import { Link } from "react-router";
 /**
  * A page's frame inside the shell: its heading, then its content. `up`
  * links to the page above this one (e.g. the Apps list from an App);
- * `actions` sit at the heading's end (e.g. a "New App" link).
+ * `actions` sit at the heading's end (e.g. a "New App" link), `badge`
+ * beside the title and `meta` under it. With `tabs`, the heading is a
+ * band across the page with the tabs along its bottom edge.
  */
 export function Page({
   title,
   up,
   actions,
+  badge,
+  meta,
+  tabs,
   children,
 }: {
   title: string;
   up?: { to: string; label: string };
   actions?: ReactNode;
+  badge?: ReactNode;
+  meta?: ReactNode;
+  tabs?: ReactNode;
   children?: ReactNode;
 }) {
-  return (
-    <main className="grid min-w-0 content-start gap-5 p-6">
-      <div className="grid gap-1">
-        {up && (
-          <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
-            <span aria-hidden>← </span>
-            {up.label}
-          </Link>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+  const heading = (
+    <div className="grid gap-1">
+      {up && (
+        <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
+          <span aria-hidden>← </span>
+          {up.label}
+        </Link>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">{title}</h1>
-          {actions && <div className="flex gap-2">{actions}</div>}
+          {badge}
         </div>
+        {actions && <div className="flex gap-2">{actions}</div>}
       </div>
-      {children}
+      {meta}
+    </div>
+  );
+  if (!tabs) {
+    return (
+      <main className="grid min-w-0 content-start gap-5 p-6">
+        {heading}
+        {children}
+      </main>
+    );
+  }
+  return (
+    <main className="grid min-w-0 content-start">
+      <div className="grid gap-4 border-b bg-card px-6 pt-5">
+        {heading}
+        {tabs}
+      </div>
+      <div className="grid min-w-0 content-start gap-5 p-6">{children}</div>
     </main>
   );
 }
