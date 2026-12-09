@@ -19,7 +19,7 @@ export const buttonClass = {
   secondary:
     "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-3.5 py-2 font-medium text-foreground no-underline hover:bg-secondary",
   small:
-    "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline hover:bg-secondary",
+    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline hover:bg-secondary",
 };
 
 /** What a Field hands its control: spread it onto the <input> or <select>. */

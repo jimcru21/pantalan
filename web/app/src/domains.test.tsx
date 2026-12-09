@@ -577,6 +577,32 @@ describe("turning a Domain off and on", () => {
     expect(bodies).toEqual([{ enabled: false }, { enabled: true }] satisfies UpdateDomainRequest[]);
   });
 
+  it("shows a spinner on the Domain's row while the change is saved", async () => {
+    let answer!: (r: Response) => void;
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+    const row = (hostname: string) => toggle(hostname).closest("li")!;
+    expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
+
+    await user.click(toggle("shop.example.com"));
+
+    expect(
+      await within(row("shop.example.com")).findByRole("img", { name: "In progress" }),
+    ).toBeInTheDocument();
+    expect(toggle("shop.example.com")).toBeDisabled();
+    expect(within(row("www.shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
+    answer(json<App>({ ...app, domains: [{ ...shop, enabled: false }, www] }));
+    await vi.waitFor(() =>
+      expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull(),
+    );
+  });
+
   it("shows why turning a Domain off was refused", async () => {
     const { user } = renderApp("/apps/app7/domains", {
       api: {
@@ -793,6 +819,37 @@ describe("a Domain's Certificate status", () => {
     );
     expect(row("www.shop.example.com")).not.toHaveTextContent(/NXDOMAIN|Next retry/);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("shows a spinner on Retry now while it is pending and ignores a second press", async () => {
+    const failed = { ...www, certificate: { status: "failed", error: "DNS problem: NXDOMAIN" } };
+    let answer!: (r: Response) => void;
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi({ ...app, domains: [shop, failed] }),
+        "POST /api/v1/apps/app7/domains/www.shop.example.com/certificate/retry": () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(
+      within(row("www.shop.example.com")).getByRole("button", {
+        name: "Retry now: www.shop.example.com",
+      }),
+    );
+
+    const pending = await within(row("www.shop.example.com")).findByRole("button", {
+      name: "Retrying: www.shop.example.com",
+    });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    answer(json<App>({ ...app, domains: [shop, { ...www, certificate: { status: "pending" } }] }));
+    await vi.waitFor(() =>
+      expect(row("www.shop.example.com")).toHaveTextContent("Getting Certificate…"),
+    );
   });
 
   it("marks a staging Certificate untrusted by browsers", async () => {
