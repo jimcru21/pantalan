@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import type { Plugin } from "vite";
+import { build, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 const env = process.env;
@@ -31,6 +31,39 @@ function emptyOutDirButThePlaceholder(): Plugin {
   };
 }
 
+// The head script that applies a saved theme before the first paint
+// (src/theme-head.ts). It must be a classic script, since a module runs only
+// after the page is parsed, and the CSP allows no inline script: so it is
+// bundled on its own as an IIFE into assets/ and linked first in <head>.
+// The dev server leaves it out; the app applies the theme when it starts.
+function themeHeadScript(): Plugin {
+  const entry = fileURLToPath(new URL("./src/theme-head.ts", import.meta.url));
+  return {
+    name: "pantalan:theme-head-script",
+    apply: "build",
+    async buildStart() {
+      const out = await build({
+        configFile: false,
+        logLevel: "warn",
+        build: { write: false, lib: { entry, formats: ["iife"], name: "pantalanTheme" } },
+      });
+      const [result] = Array.isArray(out) ? out : [out];
+      if (!result || !("output" in result)) throw new Error("theme head script: no bundle");
+      this.emitFile({ type: "asset", name: "theme.js", source: result.output[0].code });
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, { bundle }) {
+        const file = Object.values(bundle ?? {}).find(
+          (f) => f.type === "asset" && f.names.includes("theme.js"),
+        );
+        if (!file) throw new Error("theme head script: theme.js not in the bundle");
+        return [{ tag: "script", attrs: { src: `/${file.fileName}` }, injectTo: "head-prepend" }];
+      },
+    },
+  };
+}
+
 // Pantalan's own Dashboard certificate, so the dev server speaks HTTPS: the
 // session cookie is `__Host-` and a remote browser only keeps it over HTTPS.
 // The compose stack mounts the data volume's tls/; `make run` writes
@@ -46,7 +79,7 @@ const https = existsSync(join(tlsDir, "cert.pem"))
 const publishedPort = env.PANTALAN_DEV_WEB_PORT ? Number(env.PANTALAN_DEV_WEB_PORT) : undefined;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), emptyOutDirButThePlaceholder()],
+  plugins: [react(), tailwindcss(), emptyOutDirButThePlaceholder(), themeHeadScript()],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

@@ -8,6 +8,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { formatDuration, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { LogView } from "@/logs/LogView";
 
 /**
@@ -59,12 +60,18 @@ export function PlainLogLink({ appId, deploymentId }: { appId: string; deploymen
  * the page: what was deployed and when on top, the log filling the rest,
  * and a way to the Deployment's own page.
  */
-export function DeploymentLink({ deployment: d }: { deployment: Deployment }) {
+export function DeploymentLink({
+  deployment: d,
+  label,
+}: {
+  deployment: Deployment;
+  label?: string;
+}) {
   const page = `/apps/${encodeURIComponent(d.app_id)}/deployments/${encodeURIComponent(d.id)}`;
   return (
     <Dialog
-      label={d.id}
-      openerClass="cursor-pointer font-mono text-primary hover:underline"
+      label={label ?? d.id}
+      openerClass={cn("cursor-pointer text-primary hover:underline", !label && "font-mono")}
       width="log"
       lazy
     >

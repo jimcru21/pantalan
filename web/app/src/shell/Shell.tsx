@@ -7,11 +7,14 @@ import {
   LayoutDashboard,
   LogOut,
   type LucideIcon,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/use-theme";
 
 // A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
@@ -37,6 +40,9 @@ export function Shell() {
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const { other, switchTheme } = useTheme();
+  const ThemeIcon = other === "light" ? Sun : Moon;
+  const themeName = `Switch to ${other} theme`;
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -85,6 +91,22 @@ export function Shell() {
           ))}
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label={themeName}
+                onClick={switchTheme}
+                className={cn(navItem, "w-full cursor-pointer text-left")}
+              >
+                <ThemeIcon aria-hidden className="size-4.5 flex-none" />
+                <Label collapsed={collapsed}>
+                  {other === "light" ? "Light theme" : "Dark theme"}
+                </Label>
+              </button>
+            </TooltipTrigger>
+            {collapsed && <TooltipContent side="right">{themeName}</TooltipContent>}
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <button
