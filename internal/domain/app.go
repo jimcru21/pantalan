@@ -84,7 +84,31 @@ type Domain struct {
 	Enabled bool `json:"enabled"`
 	// CertificateAuthority is where the Domain's Certificate comes from.
 	CertificateAuthority CertificateAuthority `json:"certificate_authority"`
-	CreatedAt            time.Time            `json:"created_at"`
+	// Certificate is how the Domain's Certificate stands. It is read-only
+	// and never stored: the service fills it in on read.
+	Certificate Certificate `json:"certificate"`
+	CreatedAt   time.Time   `json:"created_at"`
+}
+
+// CertificateStatus is where a Domain's Certificate stands.
+type CertificateStatus string
+
+const (
+	// CertificateNone: the Domain gets no Certificate (it's off, or on
+	// AuthorityNone).
+	CertificateNone    CertificateStatus = "none"
+	CertificatePending CertificateStatus = "pending"
+	CertificateIssued  CertificateStatus = "issued"
+	CertificateFailed  CertificateStatus = "failed"
+)
+
+// Certificate is how a Domain's Certificate stands.
+type Certificate struct {
+	Status CertificateStatus `json:"status"`
+	// ExpiresAt is when the Certificate expires; nil when there is none.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// Error is the authority's latest error while Status is failed.
+	Error string `json:"error,omitempty"`
 }
 
 // CertificateAuthority is where a Domain's Certificate comes from.

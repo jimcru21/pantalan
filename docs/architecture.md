@@ -135,7 +135,19 @@ queue and the listeners.
 One HTTPS listener on `PANTALAN_DASHBOARD_ADDR` (default `:8443`) serves the
 Dashboard, `/api/v1`, `/webhooks/github` and `/healthz`. The app proxy keeps
 its own plain-HTTP listener on `PANTALAN_PROXY_ADDR` (`:80`), and an unknown
-host there, the Node's bare IP included, gets a 404.
+host there, the Node's bare IP included, gets a 404. It also listens for
+HTTPS on `PANTALAN_PROXY_TLS_ADDR` (`:443`, TLS 1.2 or later), serving each
+Domain whose Certificate is issued; any other hostname fails the handshake.
+If that address can't be bound, `serve` logs it and goes on with HTTP only.
+
+- Certificates come from Let's Encrypt through autocert
+  (`internal/letsencrypt`): one manager per authority, files in
+  `$DATA/certs/<authority>/` (ADR 0006), no contact email. A Domain that's on
+  with a Let's Encrypt authority is requested in the background when it is
+  added or changed, and at startup unless its Certificate is on disk;
+  `service.CertificateService` keeps how each stands, in memory only. Both
+  challenges are answered: tls-alpn-01 on the HTTPS listener, http-01 on the
+  HTTP one.
 
 - `dashtls.RedirectPlainHTTP` peeks at each connection's first byte: a TLS
   handshake (`0x16`) goes on to `http.Server.ServeTLS`, anything else is
@@ -573,9 +585,8 @@ them for design:
   Docker restarts the container; upstreams are refreshed only at startup.
   The production fix is a shared Docker network with the proxy reaching
   containers by name.
-- Apps behind the proxy get no TLS yet (add ACME through autocert or
-  certmagic in `proxy`). The Dashboard listener is HTTPS-only with a
-  self-signed certificate; see "Dashboard listener" above.
+- The Dashboard listener is HTTPS-only with a self-signed certificate; see
+  "Dashboard listener" above.
 - One Admin and one shared Admin Token: no other users, roles or scoped API keys.
 - Env values are stored in plaintext. Encrypt them at rest before real use.
 
@@ -583,7 +594,6 @@ them for design:
 
 ```
 cmd/pantalan-agent/        node agent for multi-server (gRPC over WireGuard)
-internal/proxy/acme.go    automatic HTTPS
 internal/compose/         docker-compose stacks
 internal/databases/       managed Postgres/MySQL/Redis templates
 internal/backup/          scheduled dumps to S3-compatible storage

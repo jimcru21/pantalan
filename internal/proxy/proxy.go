@@ -1,7 +1,6 @@
 // Package proxy is the built-in reverse proxy that routes each app's domain to
-// its live container.
-//
-// TODO: automatic HTTPS (golang.org/x/crypto/acme/autocert or certmagic).
+// its live container. It serves the HTTP and the HTTPS listener alike;
+// internal/letsencrypt supplies the HTTPS listener's Certificates.
 package proxy
 
 import (

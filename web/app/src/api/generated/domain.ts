@@ -98,7 +98,38 @@ export interface Domain {
    * CertificateAuthority is where the Domain's Certificate comes from.
    */
   certificate_authority: CertificateAuthority;
+  /**
+   * Certificate is how the Domain's Certificate stands. It is read-only
+   * and never stored: the service fills it in on read.
+   */
+  certificate: Certificate;
   created_at: string /* RFC 3339 */;
+}
+/**
+ * CertificateStatus is where a Domain's Certificate stands.
+ */
+export type CertificateStatus = string;
+/**
+ * CertificateNone: the Domain gets no Certificate (it's off, or on
+ * AuthorityNone).
+ */
+export const CertificateNone: CertificateStatus = "none";
+export const CertificatePending: CertificateStatus = "pending";
+export const CertificateIssued: CertificateStatus = "issued";
+export const CertificateFailed: CertificateStatus = "failed";
+/**
+ * Certificate is how a Domain's Certificate stands.
+ */
+export interface Certificate {
+  status: CertificateStatus;
+  /**
+   * ExpiresAt is when the Certificate expires; nil when there is none.
+   */
+  expires_at?: string /* RFC 3339 */;
+  /**
+   * Error is the authority's latest error while Status is failed.
+   */
+  error?: string;
 }
 /**
  * CertificateAuthority is where a Domain's Certificate comes from.

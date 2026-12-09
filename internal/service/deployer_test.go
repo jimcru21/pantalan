@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -124,8 +125,19 @@ func newHarness(t *testing.T) *harness {
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
-	h.apps = service.NewAppService(h.store, h.store, h.deployer)
+	h.apps = service.NewAppService(h.store, h.store, h.deployer, service.NewCertificateService(h.store, noCertificates{}, slog.New(slog.DiscardHandler)))
 	return h
+}
+
+// noCertificates is certificate authorities that refuse every request.
+type noCertificates struct{}
+
+func (noCertificates) Obtain(context.Context, string, domain.CertificateAuthority) (time.Time, error) {
+	return time.Time{}, errors.New("no certificate authority here")
+}
+
+func (noCertificates) Held(context.Context, string, domain.CertificateAuthority) (time.Time, bool) {
+	return time.Time{}, false
 }
 
 func (h *harness) wire() {

@@ -28,11 +28,12 @@ type AppService struct {
 	apps     AppRepository
 	projects ProjectRepository
 	live     LiveMover
+	certs    *CertificateService
 	now      func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, certs: certs, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -91,7 +92,7 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
-	return s.apps.GetApp(ctx, id)
+	return s.Get(ctx, id)
 }
 
 // AddDomain adds hostname, lowercased, to the Domains of the App with ID
@@ -117,12 +118,16 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 				return err
 			}
 		}
-		return s.apps.AddDomain(ctx, appID, d)
+		if err := s.apps.AddDomain(ctx, appID, d); err != nil {
+			return err
+		}
+		s.certs.Track(ctx, d)
+		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
 	}
-	return s.apps.GetApp(ctx, appID)
+	return s.Get(ctx, appID)
 }
 
 // RemoveDomain removes hostname, whatever its case, from the Domains of
@@ -135,12 +140,16 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 		if err := domain.RefuseIfRedirectTarget(app.Domains, hostname, "hostname"); err != nil {
 			return err
 		}
-		return s.apps.RemoveDomain(ctx, appID, hostname)
+		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
+			return err
+		}
+		s.certs.Drop(hostname)
+		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
 	}
-	return s.apps.GetApp(ctx, appID)
+	return s.Get(ctx, appID)
 }
 
 // UpdateDomain changes the Domain hostname, whatever its case, of the App
@@ -182,12 +191,16 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 				return err
 			}
 		}
-		return s.apps.UpdateDomain(ctx, appID, d)
+		if err := s.apps.UpdateDomain(ctx, appID, d); err != nil {
+			return err
+		}
+		s.certs.Track(ctx, d)
+		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update domain: %w", err)
 	}
-	return s.apps.GetApp(ctx, appID)
+	return s.Get(ctx, appID)
 }
 
 // SetEnv replaces the env vars of the App with ID id. Like an Update, it
@@ -219,12 +232,22 @@ func withDefaults(app *domain.App) {
 	}
 }
 
+// Get returns the App with ID id, with how each Domain's Certificate stands.
 func (s *AppService) Get(ctx context.Context, id string) (domain.App, error) {
-	return s.apps.GetApp(ctx, id)
+	app, err := s.apps.GetApp(ctx, id)
+	if err == nil {
+		s.certs.fill(&app)
+	}
+	return app, err
 }
 
+// List returns every App, with how each Domain's Certificate stands.
 func (s *AppService) List(ctx context.Context) ([]domain.App, error) {
-	return s.apps.ListApps(ctx)
+	apps, err := s.apps.ListApps(ctx)
+	for i := range apps {
+		s.certs.fill(&apps[i])
+	}
+	return apps, err
 }
 
 // FindByRepo returns the apps that track branch of repoURL; webhooks use it

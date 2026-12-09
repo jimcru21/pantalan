@@ -2,6 +2,7 @@ package proxy_test
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,29 @@ func TestProxyRoutesByHostAndPreservesHostHeader(t *testing.T) {
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://unknown.test/", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown host status = %d, want 404", rec.Code)
+	}
+}
+
+func TestAnAppSeesHTTPSAsTheForwardedSchemeOfARequestOverHTTPS(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.Header.Get("X-Forwarded-Proto"))
+	}))
+	defer backend.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler))
+	p.SetRoute("app.example.test", strings.TrimPrefix(backend.URL, "http://"))
+	front := httptest.NewTLSServer(p)
+	defer front.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, front.URL+"/", nil)
+	req.Host = "app.example.test"
+	resp, err := front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, _ := io.ReadAll(resp.Body)
+	if string(got) != "https" {
+		t.Errorf("the App saw X-Forwarded-Proto %q, want https", got)
 	}
 }
 
