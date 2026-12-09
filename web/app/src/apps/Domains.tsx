@@ -9,7 +9,16 @@ import {
   Globe,
   Trash2,
 } from "lucide-react";
-import type { Certificate, Domain } from "@/api/generated/domain";
+import {
+  AuthorityLetsEncrypt,
+  AuthorityLetsEncryptStaging,
+  AuthorityNone,
+  CertificateFailed,
+  CertificateIssued,
+  CertificatePending,
+  type Certificate,
+  type Domain,
+} from "@/api/generated/domain";
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
@@ -65,9 +74,9 @@ export function DomainLink({
   );
 }
 
-// The proxy sends plain HTTP on a Domain with a Certificate to HTTPS.
-const urlOf = (d: Domain) =>
-  `${d.certificate.status === "issued" ? "https" : "http"}://${d.hostname}`;
+// The proxy sends plain HTTP on a Domain with a Certificate to HTTPS: one
+// is served, whatever the status, while it has an expiry.
+const urlOf = (d: Domain) => `${d.certificate.expires_at ? "https" : "http"}://${d.hostname}`;
 
 type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
@@ -169,7 +178,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     {!d.enabled && <span className="text-meta">Off</span>}
                     <CertificateBadge
                       certificate={d.certificate}
-                      staging={d.certificate_authority === "letsencrypt-staging"}
+                      staging={d.certificate_authority === AuthorityLetsEncryptStaging}
                     />
                     <select
                       aria-label={`${d.hostname}: Certificate authority`}
@@ -187,9 +196,9 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                         "h-8 w-auto shrink-0 bg-transparent px-2 text-meta",
                       )}
                     >
-                      <option value="none">None</option>
-                      <option value="letsencrypt">Let's Encrypt</option>
-                      <option value="letsencrypt-staging">Let's Encrypt staging</option>
+                      <option value={AuthorityNone}>None</option>
+                      <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
+                      <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
                     </select>
                     <input
                       type="checkbox"
@@ -215,7 +224,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     >
                       <ExternalLink className="size-4" />
                     </a>
-                    <CopyButton text={d.certificate.status === "issued" ? urlOf(d) : d.hostname} />
+                    <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
                     <button
                       type="button"
                       aria-label={`Remove ${d.hostname}`}
@@ -226,7 +235,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     >
                       <Trash2 aria-hidden className="size-4" />
                     </button>
-                    {d.certificate.status === "failed" && (
+                    {d.certificate.status === CertificateFailed && (
                       <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
                         {d.certificate.error}
                         {d.certificate.next_retry_at && (
@@ -369,7 +378,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                 // Staging: a throwaway Domain shouldn't use up Let's Encrypt's rate limits.
                 addDomain({
                   hostname: `${app.internal_name}.${ip}.sslip.io`,
-                  certificate_authority: "letsencrypt-staging",
+                  certificate_authority: AuthorityLetsEncryptStaging,
                 })
               }
               className={buttonClass.secondary}
@@ -396,13 +405,13 @@ function CertificateBadge({
 }) {
   const badge = "shrink-0 rounded-md px-2 py-0.5 text-2xs font-semibold";
   switch (certificate.status) {
-    case "pending":
+    case CertificatePending:
       return (
         <span className={cn(badge, "bg-foreground/8 text-muted-foreground")}>
           Certificate pending
         </span>
       );
-    case "issued":
+    case CertificateIssued:
       return (
         <span
           title={`Certificate expires ${formatUTCDate(certificate.expires_at!)}`}
@@ -411,7 +420,7 @@ function CertificateBadge({
           {staging ? "HTTPS, untrusted by browsers" : "HTTPS"}
         </span>
       );
-    case "failed":
+    case CertificateFailed:
       return (
         <span className={cn(badge, "bg-destructive/10 text-destructive")}>Certificate failed</span>
       );
