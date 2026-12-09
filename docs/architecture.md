@@ -352,7 +352,8 @@ reasons, are decided in Go (`internal/httpapi`). The wire types are in
 
 - `GET /api/v1/node`: the top bar and the stat band: `ip` (the address
   the request came in on), `public_ip` (the Node's Public IP, from
-  `PANTALAN_PUBLIC_IP`; missing while unknown), `arch`,
+  `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces;
+  missing while unknown), `arch`,
   `status` (`level` `ok`, `warn`, `down` or `off` before the first host
   reading, and `reasons`), `host` (missing until the sampler has a
   reading: hostname, OS, uptime, load, CPU and memory with the sampler's
