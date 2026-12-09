@@ -1,19 +1,21 @@
 import type { DeploymentStatus as Status } from "@/api/generated/domain";
+import { isInProgress } from "@/api/apps";
+import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
 const looks: Record<string, { label: string; className: string }> = {
-  queued: { label: "Queued", className: "bg-warn-soft text-warn" },
-  building: { label: "Building", className: "bg-warn-soft text-warn" },
-  starting: { label: "Starting", className: "bg-warn-soft text-warn" },
+  queued: { label: "Queued", className: "bg-progress-soft text-progress" },
+  building: { label: "Building", className: "bg-progress-soft text-progress" },
+  starting: { label: "Starting", className: "bg-progress-soft text-progress" },
   live: { label: "Live", className: "bg-ok-soft text-ok" },
   failed: { label: "Failed", className: "bg-destructive-soft text-destructive" },
   superseded: { label: "Superseded", className: "bg-secondary text-muted-foreground" },
 };
 
 /**
- * A Deployment's status as a pill: green when live, red when failed,
- * amber on the way there, grey once superseded. With no status, the App
- * has never been deployed.
+ * A Deployment's status as a pill: green when live, red when failed, the
+ * in-progress colour with a spinner on the way there, grey once
+ * superseded. With no status, the App has never been deployed.
  */
 export function DeploymentStatus({ status }: { status?: Status }) {
   const look =
@@ -23,10 +25,11 @@ export function DeploymentStatus({ status }: { status?: Status }) {
   return (
     <span
       className={cn(
-        "inline-block rounded-full px-2 py-px text-2xs font-semibold whitespace-nowrap",
+        "inline-flex items-center gap-1 rounded-full px-2 py-px text-2xs font-semibold whitespace-nowrap",
         look.className,
       )}
     >
+      {status !== undefined && isInProgress(status) && <Spinner className="size-3" />}
       {look.label}
     </span>
   );

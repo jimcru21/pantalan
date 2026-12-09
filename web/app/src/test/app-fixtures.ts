@@ -13,6 +13,7 @@ export function anAppListItem(fields: Partial<AppListItem> = {}): AppListItem {
   return {
     ...anApp(),
     latest_deployment: aDeployment(),
+    links: [],
     ...fields,
   };
 }

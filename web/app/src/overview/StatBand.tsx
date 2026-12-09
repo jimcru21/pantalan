@@ -10,7 +10,7 @@ export function StatBand({ node }: { node: Node | undefined }) {
   return (
     <section
       aria-label="Node health"
-      className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] overflow-hidden rounded-lg border bg-card shadow-xs max-sm:grid-cols-2"
+      className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] overflow-hidden rounded-md border bg-card shadow-card max-sm:grid-cols-2"
     >
       {node && host && (
         <>

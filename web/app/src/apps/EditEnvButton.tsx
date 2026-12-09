@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { useEnv, useSaveEnv } from "@/api/env";
 import { DeployButton } from "@/apps/DeployButton";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import {
   buttonClass,
   errorsFor,
@@ -108,7 +109,7 @@ function EnvEditor({
       {saved && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-ok-soft px-3 py-2.5 text-meta"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-sm bg-ok-soft px-3 py-2.5 text-meta"
         >
           <span>Saved. The env vars take effect on the next Deployment.</span>
           <DeployButton
@@ -124,6 +125,7 @@ function EnvEditor({
       )}
       <div className="flex gap-2.5">
         <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
+          {save.isPending && <Spinner />}
           Save
         </button>
         <button type="button" onClick={close} className={buttonClass.secondary}>

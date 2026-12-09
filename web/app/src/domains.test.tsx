@@ -9,9 +9,9 @@ import type {
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
-import { json, type Api } from "@/test/network";
+import { json, type Api, type ApiCall } from "@/test/network";
 import { aNode } from "@/test/node-fixtures";
-import { formatUTCDateTime } from "@/lib/format";
+import { formatUTCDate, formatUTCDateTime } from "@/lib/format";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -110,23 +110,92 @@ describe("an App's Domains tab", () => {
     expect(hostname).toHaveValue("blog.example.com");
   });
 
-  it("removes a Domain", async () => {
-    const { user, calls } = renderApp("/apps/app7/domains", {
-      api: {
-        ...appPageApi(app),
-        "DELETE /api/v1/apps/app7/domains/shop.example.com": () =>
-          json<App>({ ...app, domains: [www] }),
-      },
+  describe("removing a Domain", () => {
+    const removeApi = (remove: Api[string]): Api => ({
+      ...appPageApi(app),
+      "DELETE /api/v1/apps/app7/domains/shop.example.com": remove,
     });
-    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const deletes = (calls: ApiCall[]) => calls.filter((c) => c.method === "DELETE");
 
-    await user.click(p.getByRole("button", { name: "Remove shop.example.com" }));
+    async function openDialog(user: ReturnType<typeof renderApp>["user"]) {
+      const p = within(await screen.findByRole("region", { name: "Domains" }));
+      await user.click(p.getByRole("button", { name: "Remove shop.example.com" }));
+      return screen.getByRole("dialog", { name: "Remove shop.example.com?" });
+    }
 
-    expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
-    expect(p.queryByRole("link", { name: "shop.example.com" })).not.toBeInTheDocument();
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
-      "DELETE /api/v1/apps/app7/domains/shop.example.com",
-    );
+    it("asks first, naming the Domain, then removes it", async () => {
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: removeApi(() => json<App>({ ...app, domains: [www] })),
+      });
+
+      const dialog = await openDialog(user);
+      expect(dialog).toHaveAccessibleDescription(/stops answering for shop\.example\.com/);
+      expect(deletes(calls)).toEqual([]);
+
+      await user.click(within(dialog).getByRole("button", { name: "Remove Domain" }));
+
+      expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      const list = within(screen.getByRole("list", { name: "Domains" }));
+      expect(list.queryByRole("link", { name: "shop.example.com" })).not.toBeInTheDocument();
+      expect(deletes(calls).map((c) => c.path)).toEqual([
+        "/api/v1/apps/app7/domains/shop.example.com",
+      ]);
+    });
+
+    it("keeps the Domain when cancelled or dismissed with Escape", async () => {
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: removeApi(() => json<App>({ ...app, domains: [www] })),
+      });
+
+      const dialog = await openDialog(user);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(dialog).not.toHaveAttribute("open");
+
+      await openDialog(user);
+      await user.keyboard("{Escape}");
+      expect(dialog).not.toHaveAttribute("open");
+
+      expect(deletes(calls)).toEqual([]);
+      const list = within(screen.getByRole("list", { name: "Domains" }));
+      expect(list.getByRole("link", { name: "shop.example.com" })).toBeInTheDocument();
+    });
+
+    it("shows the removal in flight and refuses a second press", async () => {
+      let answer!: (r: Response) => void;
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: removeApi(() => new Promise<Response>((resolve) => (answer = resolve))),
+      });
+      const dialog = within(await openDialog(user));
+
+      await user.click(dialog.getByRole("button", { name: "Remove Domain" }));
+      const pending = dialog.getByRole("button", { name: /Removing…/ });
+      expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+      expect(pending).toBeDisabled();
+      await user.click(pending);
+      expect(deletes(calls)).toHaveLength(1);
+
+      answer(json<App>({ ...app, domains: [www] }));
+      expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
+    });
+
+    it("shows a refusal in the dialog, which stays open", async () => {
+      const { user } = renderApp("/apps/app7/domains", {
+        api: removeApi(() =>
+          json<ErrorResponse>({ error: "the proxy is reloading" }, { status: 503 }),
+        ),
+      });
+      const dialog = await openDialog(user);
+
+      await user.click(within(dialog).getByRole("button", { name: "Remove Domain" }));
+
+      expect(
+        await within(dialog).findByText(
+          /Couldn't remove shop\.example\.com: the proxy is reloading/,
+        ),
+      ).toBeVisible();
+      expect(dialog).toHaveAttribute("open");
+    });
   });
 });
 
@@ -508,6 +577,36 @@ describe("turning a Domain off and on", () => {
     expect(bodies).toEqual([{ enabled: false }, { enabled: true }] satisfies UpdateDomainRequest[]);
   });
 
+  it("shows a spinner on the Domain's row while the change is saved", async () => {
+    let answer!: (r: Response) => void;
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+    const row = (hostname: string) => toggle(hostname).closest("li")!;
+    expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
+
+    await user.click(toggle("shop.example.com"));
+
+    expect(
+      await within(row("shop.example.com")).findByRole("img", { name: "In progress" }),
+    ).toBeInTheDocument();
+    expect(toggle("shop.example.com")).toBeDisabled();
+    expect(
+      within(row("www.shop.example.com")).queryByRole("img", { name: "In progress" }),
+    ).toBeNull();
+    answer(json<App>({ ...app, domains: [{ ...shop, enabled: false }, www] }));
+    await vi.waitFor(() =>
+      expect(
+        within(row("shop.example.com")).queryByRole("img", { name: "In progress" }),
+      ).toBeNull(),
+    );
+  });
+
   it("shows why turning a Domain off was refused", async () => {
     const { user } = renderApp("/apps/app7/domains", {
       api: {
@@ -650,7 +749,7 @@ describe("a Domain's Certificate status", () => {
       .getAllByRole("listitem")
       .find((r) => within(r).queryByRole("link", { name: hostname }))!;
 
-  it("shows a badge for pending, issued with its expiry on hover, and failed with the error", async () => {
+  it("shows a badge for pending with a spinner, issued with its expiry, and failed with the error", async () => {
     renderApp("/apps/app7/domains", {
       api: appPageApi({
         ...app,
@@ -663,17 +762,30 @@ describe("a Domain's Certificate status", () => {
             certificate_authority: "none",
             certificate: { status: "none" },
           }),
+          aDomain({
+            hostname: "off.shop.example.com",
+            enabled: false,
+            certificate: { status: "none" },
+          }),
         ],
       }),
     });
     await screen.findByRole("region", { name: "Domains" });
 
-    const issued = within(row("shop.example.com")).getByText("HTTPS");
-    expect(issued).toHaveAttribute("title", expect.stringMatching(/expires.*2027/));
+    expect(row("shop.example.com")).toHaveTextContent(
+      `HTTPS until ${formatUTCDate("2027-03-04T05:06:07Z")}`,
+    );
+    expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
     expect(row("www.shop.example.com")).toHaveTextContent(/Certificate failed/);
     expect(row("www.shop.example.com")).toHaveTextContent("DNS problem: NXDOMAIN");
-    expect(row("new.shop.example.com")).toHaveTextContent(/Certificate pending/);
-    expect(row("plain.shop.example.com")).not.toHaveTextContent(/Certificate|HTTPS/);
+    const pending = row("new.shop.example.com");
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toHaveTextContent("Getting Certificate…");
+    expect(pending).toHaveTextContent("Usually under a minute. This page updates on its own.");
+    for (const quiet of [row("plain.shop.example.com"), row("off.shop.example.com")]) {
+      expect(quiet).not.toHaveTextContent(/Certificate|HTTPS|under a minute/);
+      expect(within(quiet).queryByRole("img", { name: "In progress" })).toBeNull();
+    }
   });
 
   it("shows when a failed Certificate is retried next, and retries it now", async () => {
@@ -707,10 +819,41 @@ describe("a Domain's Certificate status", () => {
     );
 
     await vi.waitFor(() =>
-      expect(row("www.shop.example.com")).toHaveTextContent(/Certificate pending/),
+      expect(row("www.shop.example.com")).toHaveTextContent("Getting Certificate…"),
     );
     expect(row("www.shop.example.com")).not.toHaveTextContent(/NXDOMAIN|Next retry/);
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("shows a spinner on Retry now while it is pending and ignores a second press", async () => {
+    const failed = { ...www, certificate: { status: "failed", error: "DNS problem: NXDOMAIN" } };
+    let answer!: (r: Response) => void;
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi({ ...app, domains: [shop, failed] }),
+        "POST /api/v1/apps/app7/domains/www.shop.example.com/certificate/retry": () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(
+      within(row("www.shop.example.com")).getByRole("button", {
+        name: "Retry now: www.shop.example.com",
+      }),
+    );
+
+    const pending = await within(row("www.shop.example.com")).findByRole("button", {
+      name: "Retrying: www.shop.example.com",
+    });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    answer(json<App>({ ...app, domains: [shop, { ...www, certificate: { status: "pending" } }] }));
+    await vi.waitFor(() =>
+      expect(row("www.shop.example.com")).toHaveTextContent("Getting Certificate…"),
+    );
   });
 
   it("marks a staging Certificate untrusted by browsers", async () => {
@@ -730,13 +873,13 @@ describe("a Domain's Certificate status", () => {
     expect(row("www.shop.example.com")).not.toHaveTextContent(/untrusted/);
   });
 
-  it("reads the App again every few seconds while a Certificate is pending", async () => {
+  it("reads the App again every few seconds while a Certificate is pending, then shows its expiry", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let current: App = { ...app, domains: [{ ...shop, certificate: { status: "pending" } }] };
     const { calls } = renderApp("/apps/app7/domains", {
       api: { ...appPageApi(app), "GET /api/v1/apps/app7": () => json<App>(current) },
     });
-    await screen.findByText(/Certificate pending/);
+    await screen.findByText("Getting Certificate…");
     const reads = () => calls.filter((c) => c.path === "/api/v1/apps/app7").length;
 
     current = {
@@ -744,7 +887,10 @@ describe("a Domain's Certificate status", () => {
       domains: [{ ...shop, certificate: { status: "issued", expires_at: "2027-03-04T05:06:07Z" } }],
     };
     await act(() => vi.advanceTimersByTimeAsync(3_000));
-    expect(within(row("shop.example.com")).getByText("HTTPS")).toBeInTheDocument();
+    const issued = row("shop.example.com");
+    expect(issued).toHaveTextContent(`HTTPS until ${formatUTCDate("2027-03-04T05:06:07Z")}`);
+    expect(issued).not.toHaveTextContent(/Getting Certificate|under a minute/);
+    expect(within(issued).queryByRole("img", { name: "In progress" })).toBeNull();
 
     // Nothing is pending any more: no more reads.
     const settled = reads();

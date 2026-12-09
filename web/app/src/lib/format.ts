@@ -132,6 +132,17 @@ export function formatUTCDateTime(rfc3339: string): string {
   return utcDateTime.format(new Date(rfc3339));
 }
 
+const relative = new Intl.RelativeTimeFormat(undefined, { style: "narrow" });
+
+/** How long ago an RFC 3339 time was, in its largest whole unit: "2h ago", "5m ago". */
+export function formatAge(rfc3339: string, now = Date.now()): string {
+  const s = Math.max(0, Math.floor((now - Date.parse(rfc3339)) / 1000));
+  if (s < 60) return relative.format(-s, "second");
+  if (s < 3600) return relative.format(-Math.floor(s / 60), "minute");
+  if (s < 86400) return relative.format(-Math.floor(s / 3600), "hour");
+  return relative.format(-Math.floor(s / 86400), "day");
+}
+
 const shortDuration = new Intl.DurationFormat(undefined, { style: "narrow" });
 
 /** A short span in minutes and seconds, leaving out zero units: "1m 30s", "4s". */

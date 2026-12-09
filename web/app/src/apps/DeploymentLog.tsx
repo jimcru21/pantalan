@@ -82,7 +82,7 @@ export function DeploymentLink({ deployment: d }: { deployment: Deployment }) {
               type="button"
               onClick={close}
               aria-label="Close"
-              className="-mt-1 -mr-2 cursor-pointer rounded-md px-2 text-xl leading-8 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              className="-mt-1 -mr-2 cursor-pointer rounded-sm px-2 text-xl leading-8 text-muted-foreground hover:bg-secondary hover:text-foreground"
             >
               ×
             </button>

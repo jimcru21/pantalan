@@ -33,7 +33,7 @@ export function Sparkline({ label, values }: { label: string; values: number[] }
               const value = payload?.[0]?.value;
               if (!active || typeof value !== "number") return null;
               return (
-                <span className="rounded-md bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
+                <span className="rounded-sm bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
                   {formatPercent(value)}
                 </span>
               );

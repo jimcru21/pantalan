@@ -1,6 +1,7 @@
 import { useSetWebhookURL } from "@/api/github";
 import type { GitHubConnection } from "@/api/generated/httpapi";
 import { buttonClass, FormAlert } from "@/components/form";
+import { Spinner } from "@/components/spinner";
 
 /**
  * Points the Connection's App's webhook at the Dashboard the Admin is
@@ -16,9 +17,10 @@ export function SendPushesButton({ conn }: { conn: GitHubConnection }) {
         type="button"
         onClick={() => send.mutate({ dashboard_url: origin })}
         disabled={send.isPending}
-        className={buttonClass.small}
+        className={`${buttonClass.small} disabled:cursor-default disabled:opacity-70`}
       >
-        Send pushes to this address
+        {send.isPending && <Spinner />}
+        {send.isPending ? "Sending…" : "Send pushes to this address"}
       </button>
       {send.isSuccess && (
         <span role="status" className="text-meta text-muted-foreground">

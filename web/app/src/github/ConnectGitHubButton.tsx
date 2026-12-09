@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useGitHubManifest } from "@/api/github";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 
 /**
@@ -79,6 +80,7 @@ export function ConnectGitHubButton() {
                 disabled={manifest.isPending || !!offer}
                 className={buttonClass.primary}
               >
+                {(manifest.isPending || offer) && <Spinner />}
                 {manifest.isPending || offer ? "Going to GitHub…" : "Continue to GitHub"}
               </button>
             </div>

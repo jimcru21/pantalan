@@ -24,7 +24,7 @@ export function GitHubConnectedPage() {
   const conn = connect.data;
   return (
     <Page title="Connect GitHub" up={{ to: "/github-connections", label: "GitHub" }}>
-      <div className="grid justify-items-start gap-3 rounded-lg border bg-card p-4 shadow-xs">
+      <div className="grid justify-items-start gap-3 rounded-md border bg-card p-4 shadow-card">
         {connect.isPending && <p className="m-0 text-muted-foreground">Saving the Connection…</p>}
         {connect.error && (
           <>

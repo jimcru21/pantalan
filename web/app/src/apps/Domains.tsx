@@ -7,6 +7,7 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  Lock,
   Trash2,
 } from "lucide-react";
 import {
@@ -22,7 +23,9 @@ import {
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
+import { Dialog } from "@/components/dialog";
 import { Alert, Panel } from "@/components/panel";
+import { Spinner } from "@/components/spinner";
 import {
   buttonClass,
   errorsFor,
@@ -82,20 +85,17 @@ type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
 
 // Each route's look, the same on the map's pills and wires and in the list.
-const tone: Record<Route, { row: string; dot: string; wire: string; dash?: string }> = {
+const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
   serve: {
-    row: "border-ok/40 bg-ok-soft text-ok",
     dot: "bg-ok",
     wire: "stroke-primary border-primary",
   },
   redirect: {
-    row: "border-warn/40 bg-warn-soft text-warn",
     dot: "bg-warn",
     wire: "stroke-warn border-warn border-dashed",
     dash: "5 4",
   },
   off: {
-    row: "bg-card text-muted-foreground",
     dot: "bg-muted-foreground/60",
     wire: "stroke-muted-foreground/50 border-muted-foreground/50 border-dashed",
     dash: "3 5",
@@ -103,7 +103,7 @@ const tone: Record<Route, { row: string; dot: string; wire: string; dash?: strin
 };
 
 const iconButton =
-  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60";
+  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60";
 
 /**
  * An App's Domains: a map of where each one goes, then the Domains oldest
@@ -117,7 +117,6 @@ const iconButton =
 export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const add = useAddDomain(app.id);
   const update = useUpdateDomain(app.id);
-  const remove = useRemoveDomain(app.id);
   const retry = useRetryCertificate(app.id);
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
@@ -157,13 +156,15 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           </div>
           <ul aria-label="Domains" className="m-0 grid list-none gap-2 p-0">
             {app.domains.map((d) => {
-              const route = routeOf(d);
+              const saving = update.isPending && update.variables.hostname === d.hostname;
+              const retrying = retry.isPending && retry.variables === d.hostname;
               return (
                 <li key={d.hostname} className={columns}>
                   <div
                     className={cn(
-                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-lg border py-1 pr-1.5 pl-4",
-                      tone[route].row,
+                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-md border bg-card py-1 pr-1.5 pl-4",
+                      // Only the Certificate badge carries colour, so it stands out.
+                      !d.enabled && "text-muted-foreground",
                     )}
                   >
                     <Globe aria-hidden className="size-4.5 shrink-0" />
@@ -212,6 +213,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       }
                       className="relative mx-1.5 h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
                     />
+                    {saving && <Spinner />}
                     {/* The hostname is the link for keyboards and screen readers; this is its icon twin. */}
                     <a
                       aria-hidden
@@ -225,16 +227,12 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       <ExternalLink className="size-4" />
                     </a>
                     <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
-                    <button
-                      type="button"
-                      aria-label={`Remove ${d.hostname}`}
-                      title="Remove"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(d.hostname)}
-                      className={cn(iconButton, "hover:text-destructive")}
-                    >
-                      <Trash2 aria-hidden className="size-4" />
-                    </button>
+                    <RemoveDomainButton appId={app.id} hostname={d.hostname} />
+                    {d.certificate.status === CertificatePending && (
+                      <span className="basis-full pb-1 text-meta text-muted-foreground">
+                        Usually under a minute. This page updates on its own.
+                      </span>
+                    )}
                     {d.certificate.status === CertificateFailed && (
                       <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
                         {d.certificate.error}
@@ -245,12 +243,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                         )}
                         <button
                           type="button"
-                          aria-label={`Retry now: ${d.hostname}`}
+                          aria-label={`${retrying ? "Retrying" : "Retry now"}: ${d.hostname}`}
                           disabled={retry.isPending}
                           onClick={() => retry.mutate(d.hostname)}
-                          className="cursor-pointer font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
+                          className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
                         >
-                          Retry now
+                          {retrying && <Spinner />}
+                          {retrying ? "Retrying…" : "Retry now"}
                         </button>
                       </span>
                     )}
@@ -262,7 +261,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                   {/* The select sits invisible over the target, so the target is what's clicked. */}
                   <div
                     className={cn(
-                      "relative flex h-12 min-w-0 items-center gap-3 rounded-lg bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-accent",
+                      "relative flex h-12 min-w-0 items-center gap-3 rounded-md bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-accent",
                       !d.enabled && "opacity-60",
                     )}
                   >
@@ -309,7 +308,6 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         </p>
       )}
       {update.error && <Alert>Couldn't change the Domain: {update.error.message}</Alert>}
-      {remove.error && <Alert>Couldn't remove the Domain: {remove.error.message}</Alert>}
       {retry.error && <Alert>Couldn't retry the Certificate: {retry.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
@@ -368,6 +366,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
+            {add.isPending && <Spinner />}
             Add Domain
           </button>
           {ip && (
@@ -403,21 +402,29 @@ function CertificateBadge({
   certificate: Certificate;
   staging: boolean;
 }) {
-  const badge = "shrink-0 rounded-md px-2 py-0.5 text-2xs font-semibold";
+  const badge = "shrink-0 rounded-sm px-2 py-0.5 text-2xs font-semibold";
   switch (certificate.status) {
     case CertificatePending:
       return (
-        <span className={cn(badge, "bg-foreground/8 text-muted-foreground")}>
-          Certificate pending
+        <span
+          className={cn(badge, "inline-flex items-center gap-1.5 bg-progress-soft text-progress")}
+        >
+          <Spinner className="size-3" />
+          Getting Certificate…
         </span>
       );
     case CertificateIssued:
       return (
         <span
-          title={`Certificate expires ${formatUTCDate(certificate.expires_at!)}`}
-          className={cn(badge, staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok")}
+          className={cn(
+            badge,
+            "inline-flex items-center gap-1.5",
+            staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok",
+          )}
         >
-          {staging ? "HTTPS, untrusted by browsers" : "HTTPS"}
+          <Lock aria-hidden className="size-3" />
+          HTTPS until {formatUTCDate(certificate.expires_at!)}
+          {staging && ", untrusted by browsers"}
         </span>
       );
     case CertificateFailed:
@@ -431,7 +438,7 @@ function CertificateBadge({
 
 function Tag({ children }: { children: string }) {
   return (
-    <span className="shrink-0 rounded-md bg-foreground/8 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+    <span className="shrink-0 rounded-sm bg-foreground/8 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
       {children}
     </span>
   );
@@ -448,6 +455,57 @@ function Port({ port }: { port?: number }) {
         <span className="truncate text-meta text-muted-foreground">port found on deploy</span>
       )}
     </>
+  );
+}
+
+/**
+ * A Domain's Remove: a dialog to confirm, with Cancel focused. No typed
+ * confirmation: a removed Domain can be added back. A refusal shows in it.
+ */
+function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: string }) {
+  const remove = useRemoveDomain(appId);
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      label={<Trash2 aria-label={`Remove ${hostname}`} className="size-4" />}
+      openerClass={cn(iconButton, "hover:text-destructive")}
+      openerTitle="Remove"
+      width="sm"
+      described
+      lazy
+      onOpen={() => remove.reset()}
+      initialFocus={cancel}
+    >
+      {({ titleId, descriptionId, close }) => (
+        <div className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Remove {hostname}?
+          </h2>
+          <p id={descriptionId} className="m-0 text-meta">
+            The proxy stops answering for {hostname}. You can add it back later.
+          </p>
+          {remove.error && (
+            <FormAlert>
+              Couldn't remove {hostname}: {remove.error.message}
+            </FormAlert>
+          )}
+          <div className="flex justify-end gap-2">
+            <button ref={cancel} type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(hostname, { onSuccess: close })}
+              className={cn(buttonClass.primary, "bg-destructive")}
+            >
+              {remove.isPending && <Spinner />}
+              {remove.isPending ? "Removing…" : "Remove Domain"}
+            </button>
+          </div>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -503,7 +561,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
   return (
     <div
       aria-hidden
-      className="hidden overflow-x-auto rounded-xl border bg-background sm:block bg-[radial-gradient(var(--border)_1px,transparent_1.2px)] bg-size-[20px_20px] px-6 py-8"
+      className="hidden overflow-x-auto rounded-lg border bg-background sm:block bg-[radial-gradient(var(--border)_1px,transparent_1.2px)] bg-size-[20px_20px] px-6 py-8"
     >
       <div className="flex w-max" style={{ height }}>
         {redirects.length > 0 && (
@@ -530,7 +588,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
           ])}
         />
         <div
-          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-xs"
+          className="relative h-fit w-60 shrink-0 rounded-lg border bg-card shadow-card"
           style={{ marginTop: nodeTop }}
         >
           <div className="flex h-13 items-center gap-3 border-b px-4 font-semibold">

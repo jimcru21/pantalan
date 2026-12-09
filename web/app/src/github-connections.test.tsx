@@ -247,6 +247,28 @@ describe("sending a Connection's pushes to this address", () => {
     expect(await put?.request.json()).toEqual({ dashboard_url: window.location.origin });
   });
 
+  it("shows a spinner while it is pending and ignores a second press", async () => {
+    let answer!: (r: Response) => void;
+    const { user, calls } = renderApp("/github-connections", {
+      api: {
+        ...listApi([acme]),
+        [`PUT /api/v1/github-connections/${acme.id}/webhook-url`]: () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    const row = await screen.findByRole("row", { name: /acme/ });
+
+    await user.click(within(row).getByRole("button", { name: "Send pushes to this address" }));
+
+    const pending = await within(row).findByRole("button", { name: /Sending…/ });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
+    answer(json(acme));
+    expect(await within(row).findByRole("status")).toHaveTextContent("Pushes now go to");
+  });
+
   it("shows GitHub's refusal on the row", async () => {
     const { user } = renderApp("/github-connections", {
       api: {
