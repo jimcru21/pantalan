@@ -392,6 +392,53 @@ describe("an App's Domain link", () => {
   });
 });
 
+describe("a Domain with a Certificate", () => {
+  const secure = { ...shop, certificate: { status: "issued", expires_at: "2027-03-04T05:06:07Z" } };
+  const pending = { ...www, certificate: { status: "pending" } };
+  const securedApp = { ...app, domains: [secure, pending] } satisfies App;
+
+  it("is linked and copied over https in the Domains tab, the others over http", async () => {
+    const { user } = renderApp("/apps/app7/domains", { api: appPageApi(securedApp) });
+
+    const [secureRow, pendingRow] = within(
+      await screen.findByRole("list", { name: "Domains" }),
+    ).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    for (const link of within(secureRow).getAllByRole("link", { hidden: true })) {
+      expect(link).toHaveAttribute("href", "https://shop.example.com");
+    }
+    for (const link of within(pendingRow).getAllByRole("link", { hidden: true })) {
+      expect(link).toHaveAttribute("href", "http://www.shop.example.com");
+    }
+
+    await user.click(within(secureRow).getByRole("button", { name: /^Copy/ }));
+    expect(await navigator.clipboard.readText()).toBe("https://shop.example.com");
+    await user.click(within(pendingRow).getByRole("button", { name: /^Copy/ }));
+    expect(await navigator.clipboard.readText()).toBe("www.shop.example.com");
+  });
+
+  it("is linked over https in the header", async () => {
+    renderApp("/apps/app7", { api: appPageApi(securedApp, [aDeployment({ app_id: "app7" })]) });
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "https://shop.example.com",
+    );
+  });
+
+  it("is linked over https on the App cards", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [
+        anAppListItem({ id: "a1", name: "web", domains: [secure] }),
+      ]),
+    });
+    const card = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
+    expect(within(card).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "https://shop.example.com",
+    );
+  });
+});
+
 describe("turning a Domain off and on", () => {
   const toggle = (hostname: string) =>
     within(screen.getByRole("list", { name: "Domains" })).getByRole("switch", {
