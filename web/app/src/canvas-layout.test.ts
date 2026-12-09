@@ -21,6 +21,8 @@ describe("the Project canvas's rows", () => {
   it("breaks a cycle by keeping its Apps in creation order", () => {
     expect(rowsOf([app("a", "b"), app("b", "a")])).toEqual([["a"], ["b"]]);
     expect(rowsOf([app("x", "y"), app("y", "z"), app("z", "x")])).toEqual([["x"], ["y"], ["z"]]);
+    // d reaches the cycle at c, created after b: b still sits above c.
+    expect(rowsOf([app("d", "c"), app("b", "c"), app("c", "b")])).toEqual([["d", "b"], ["c"]]);
   });
 
   it("ignores a Link to an App that isn't on the canvas", () => {

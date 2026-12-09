@@ -7,22 +7,32 @@
  */
 export function rowsOf(apps: { id: string; links: string[] }[]): string[][] {
   const linksOf = new Map(apps.map((a) => [a.id, a.links]));
-  // The Links that count for the rows: a depth-first walk in creation order
-  // drops each Link back to an App still being walked.
-  const linkers = new Map<string, string[]>(apps.map((a) => [a.id, []]));
-  const walking = new Set<string>();
-  const walked = new Set<string>();
-  const walk = (id: string) => {
-    walking.add(id);
-    for (const to of linksOf.get(id) ?? []) {
-      if (!linksOf.has(to) || walking.has(to)) continue;
-      linkers.get(to)!.push(id);
-      if (!walked.has(to)) walk(to);
-    }
-    walking.delete(id);
-    walked.add(id);
+  const order = new Map(apps.map((a, i) => [a.id, i]));
+  // The Apps each App reaches by following Links.
+  const reach = (from: string) => {
+    const seen = new Set<string>();
+    const walk = (id: string) => {
+      for (const to of linksOf.get(id) ?? []) {
+        if (linksOf.has(to) && !seen.has(to)) {
+          seen.add(to);
+          walk(to);
+        }
+      }
+    };
+    walk(from);
+    return seen;
   };
-  for (const a of apps) if (!walked.has(a.id)) walk(a.id);
+  const reaches = new Map(apps.map((a) => [a.id, reach(a.id)]));
+  // The Links that count for the rows: all but those back to an App created
+  // no later that reaches this one, which close a cycle.
+  const linkers = new Map<string, string[]>(apps.map((a) => [a.id, []]));
+  for (const a of apps) {
+    for (const to of a.links) {
+      if (!linksOf.has(to)) continue;
+      if (order.get(to)! <= order.get(a.id)! && reaches.get(to)!.has(a.id)) continue;
+      linkers.get(to)!.push(a.id);
+    }
+  }
 
   const row = new Map<string, number>();
   const rowOf = (id: string): number => {
