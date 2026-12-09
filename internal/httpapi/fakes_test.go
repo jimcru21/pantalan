@@ -2,6 +2,8 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -167,6 +169,7 @@ type fakeSource struct {
 	mu       sync.Mutex
 	privates map[string]bool // repo URLs, lowercase, without ".git"
 	token    string          // the last fetch's
+	repo     string          // the last fetch's
 }
 
 func newFakeSource() *fakeSource { return &fakeSource{privates: map[string]bool{}} }
@@ -184,10 +187,16 @@ func (f *fakeSource) lastToken() string {
 	return f.token
 }
 
+func (f *fakeSource) lastRepo() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.repo
+}
+
 func (f *fakeSource) Fetch(_ context.Context, repoURL, ref, _, token string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token = token
+	f.token, f.repo = token, repoURL
 	switch {
 	case f.privates[strings.TrimSuffix(strings.ToLower(repoURL), ".git")] && token == "":
 		return "", errors.New("could not read Username for 'https://github.com': terminal prompts disabled")
@@ -300,6 +309,83 @@ type fakeRuntime struct {
 	networkErr error                        // non-nil: EnsureNetwork fails with it
 	removeErr  error                        // non-nil: RemoveNetwork fails with it
 	connectErr map[string]error             // by network: Connect to it fails with that
+	pulled     []fakePull                   // every pull, in order
+	pullReason string                       // non-empty: every pull fails with it
+	heldPulls  *heldBuilds
+}
+
+// digestOf is the digest a pull of ref resolves: its own for a
+// digest-pinned ref.
+func (*fakeRuntime) digestOf(ref string) string {
+	if _, digest, ok := strings.Cut(ref, "@"); ok {
+		return digest
+	}
+	sum := sha256.Sum256([]byte(ref))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Pull writes the pull to the Deployment Log, then, unless failPulls says
+// otherwise, has the image as tag and returns digestOf(ref).
+// While a test holds pulls (holdPulls), each waits mid-pull.
+func (r *fakeRuntime) Pull(ctx context.Context, ref string, login service.RegistryLogin, tag string, logs io.Writer) (string, error) {
+	r.mu.Lock()
+	r.pulled = append(r.pulled, fakePull{ref: ref, login: login})
+	reason, held := r.pullReason, r.heldPulls
+	r.mu.Unlock()
+	fmt.Fprintf(logs, "%s: Pulling from registry\n", ref)
+	if held != nil {
+		held.logs <- logs
+		select {
+		case <-held.release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if reason != "" {
+		fmt.Fprintln(logs, reason)
+		return "", errors.New(reason)
+	}
+	r.addImage(tag)
+	return r.digestOf(ref), nil
+}
+
+// holdPulls makes every pull from now on wait until the test calls
+// finish on what it returns, so its Deployment stays building.
+func (r *fakeRuntime) holdPulls() *heldBuilds {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heldPulls = &heldBuilds{logs: make(chan io.Writer, 16), release: make(chan struct{})}
+	return r.heldPulls
+}
+
+// failPulls makes every pull from now on fail with reason, as the
+// registry would say it.
+func (r *fakeRuntime) failPulls(reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pullReason = reason
+}
+
+// fakePull is one pull: the image reference and the login it was given.
+type fakePull struct {
+	ref   string
+	login service.RegistryLogin
+}
+
+// pulls are the image references pulled so far.
+func (r *fakeRuntime) pulls() []string {
+	var refs []string
+	for _, p := range r.pullsWithLogins() {
+		refs = append(refs, p.ref)
+	}
+	return refs
+}
+
+// pullsWithLogins are the pulls so far, with the login each was given.
+func (r *fakeRuntime) pullsWithLogins() []fakePull {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.pulled)
 }
 
 type fakeContainer struct {

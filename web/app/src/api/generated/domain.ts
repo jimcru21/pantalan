@@ -13,6 +13,10 @@ export const BuildDockerfile: BuildType = "dockerfile";
  */
 export const BuildRailpack: BuildType = "railpack";
 /**
+ * BuildImage builds nothing: the App's Image is pulled from its registry.
+ */
+export const BuildImage: BuildType = "image";
+/**
  * Labels Pantalan puts on every app container it starts. AppLabel's value
  * is the app's ID and DeploymentLabel's the deployment's; the Dashboard
  * badges containers by AppLabel, and install.sh --purge finds them by it.
@@ -30,7 +34,8 @@ export const DeploymentLabel = "pantalan.deployment";
  */
 export const ProjectLabel = "pantalan.project";
 /**
- * App is a deployable service: one git repository served on one domain.
+ * App is a deployable service: one Source (a git repository and branch,
+ * or an Image) served on one domain.
  */
 export interface App {
   id: string;
@@ -39,6 +44,17 @@ export interface App {
   repo_url: string;
   branch: string;
   build_type: BuildType;
+  /**
+   * Image is the image reference an App whose BuildType is BuildImage
+   * pulls, as docker pull takes it; "" for any other App.
+   */
+  image: string;
+  /**
+   * The registry login an Image App pulls with, both or neither: ""
+   * pulls anonymously. The password is never written as JSON, so no
+   * response hands it out.
+   */
+  registry_username: string;
   domain: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
   /**
@@ -75,8 +91,8 @@ export const DeploymentSuperseded: DeploymentStatus = "superseded";
 export interface Deployment {
   id: string;
   app_id: string;
-  ref: string; // branch, tag or commit requested
-  commit: string; // commit actually built
+  ref: string; // branch, tag or commit requested; for an Image App, the image reference
+  commit: string; // commit actually built; for an Image App, the digest pulled
   image: string;
   container_id?: string;
   upstream?: string; // host:port the proxy forwards to
@@ -85,6 +101,16 @@ export interface Deployment {
   error?: string;
   created_at: string /* RFC 3339 */;
   finished_at?: string /* RFC 3339 */;
+  /**
+   * The Source the Deployment runs, as its App had it when it was asked
+   * for, so a rollback runs the same Source whatever the App has since.
+   * An Image Deployment's image reference is its Ref.
+   */
+  build_type: BuildType;
+  repo_url?: string;
+  dockerfile_path?: string;
+  docker_context?: string;
+  build_stage?: string;
 }
 
 //////////

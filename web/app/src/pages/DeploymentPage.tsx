@@ -10,7 +10,7 @@ import { useLogStream } from "@/api/streams";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Alert, Facts, Panel } from "@/components/panel";
-import { formatDuration, formatUTCDateTime } from "@/lib/format";
+import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { LogView } from "@/logs/LogView";
 import { NotFoundPage, Page } from "@/shell/Page";
 
@@ -71,7 +71,13 @@ export function DeploymentPage() {
       <Panel
         title="Deployment"
         action={
-          isEarlier(deployment.data) && <RedeployButton appId={appId} deploymentId={deploymentId} />
+          isEarlier(deployment.data) && (
+            <RedeployButton
+              appId={appId}
+              deploymentId={deploymentId}
+              revision={revisionLabel(deployment.data)}
+            />
+          )
         }
       >
         <Facts facts={facts(deployment.data)} />
@@ -128,7 +134,7 @@ function facts(d: Deployment): [string, ReactNode][] {
   const rows: [string, ReactNode][] = [
     ["Status", <DeploymentStatus status={d.status} />],
     ["Ref", <Mono>{d.ref}</Mono>],
-    ["Commit", d.commit ? <Mono>{d.commit}</Mono> : <Pending />],
+    [revisionLabel(d), d.commit ? <Mono>{d.commit}</Mono> : <Pending />],
     ["Image", d.image ? <Mono>{d.image}</Mono> : <Pending />],
     ["Queued", utc(d.created_at)],
     ["Finished", d.finished_at ? utc(d.finished_at) : <Pending />],
@@ -150,7 +156,8 @@ function StillServing({ live, app }: { live: Deployment; app: App }) {
         {live.id}
       </Link>{" "}
       ({live.ref}
-      {live.commit && <> at {live.commit.slice(0, 7)}</>}) is still live and serving {app.domain}.
+      {live.commit && <> at {formatRevision(live.commit)}</>}) is still live and serving{" "}
+      {app.domain}.
     </p>
   );
 }

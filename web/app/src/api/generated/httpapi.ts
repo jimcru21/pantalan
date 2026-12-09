@@ -17,6 +17,14 @@ export interface AppSettings {
   repo_url: string;
   branch?: string;
   build_type?: domain.BuildType;
+  image?: string; // the Source of an App whose build_type is image
+  /**
+   * The registry login an Image App pulls with, both or neither. The
+   * password is write-only: on update, an absent or empty one keeps the
+   * saved password, and an empty username removes both.
+   */
+  registry_username?: string;
+  registry_password?: string;
   domain: string;
   port: number /* int */;
   /**
@@ -36,6 +44,9 @@ export interface CreateAppRequest {
   repo_url: string;
   branch?: string;
   build_type?: domain.BuildType;
+  image?: string;
+  registry_username?: string;
+  registry_password?: string;
   domain: string;
   port: number /* int */;
   dockerfile_path?: string;

@@ -1,6 +1,8 @@
 // Display formats for the API's raw values (bytes, ratios, seconds, RFC
 // 3339 times), in the browser's locale through Intl.
 
+import { BuildImage, type Deployment } from "@/api/generated/domain";
+
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 0 });
 const percentTenths = new Intl.NumberFormat(undefined, {
   style: "percent",
@@ -16,6 +18,19 @@ const twoDecimals = new Intl.NumberFormat(undefined, {
   maximumFractionDigits: 2,
 });
 const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+
+/**
+ * A commit or an image digest as its first 7 characters, after any
+ * "sha256:": "sha256:9f86d08…" is "9f86d08".
+ */
+export function formatRevision(revision: string): string {
+  return revision.replace(/^sha256:/, "").slice(0, 7);
+}
+
+/** What a Deployment resolved, by the Source it ran: an Image's digest or a commit. */
+export function revisionLabel(d: Deployment): "Digest" | "Commit" {
+  return d.build_type === BuildImage ? "Digest" : "Commit";
+}
 
 /** A ratio as a whole percentage: 0.3 is "30%". */
 export function formatPercent(ratio: number): string {

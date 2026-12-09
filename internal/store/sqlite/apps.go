@@ -23,15 +23,15 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, project_id, name, repo_url, branch, build_type, domain, port, dockerfile_path, docker_context, build_stage, env, created_at`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, domain, port, dockerfile_path, docker_context, build_stage, env, created_at`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Domain, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, env,
 		formatTime(app.CreatedAt), domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
@@ -47,9 +47,9 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 // creation time stay as they are.
 func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, domain = ?, port = ?,
+		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, image = ?, registry_username = ?, registry_password = ?, domain = ?, port = ?,
 			dockerfile_path = ?, docker_context = ?, build_stage = ? WHERE id = ?`,
-		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Domain, app.Port,
+		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Domain, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.ID)
 	if isUniqueViolation(err) {
 		return s.appTaken(ctx, app, err)
@@ -206,7 +206,7 @@ func scanApp(row scanner) (domain.App, error) {
 		env       string
 		createdAt string
 	)
-	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Domain, &app.Port,
+	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Domain, &app.Port,
 		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &env, &createdAt); err != nil {
 		return domain.App{}, err
 	}

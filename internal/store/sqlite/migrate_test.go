@@ -225,3 +225,40 @@ func TestUpgradingToProjectsDeletesAppsAndDeploymentsButKeepsTheAdminAndSessions
 		t.Errorf("Projects after the upgrade = %+v, %v; want none yet", projects, err)
 	}
 }
+
+func TestUpgradingToDeploymentSourcesGivesEachDeploymentItsAppsSource(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(t.Context(), dir, releasedMigrations(t, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO projects (id, name, created_at) VALUES ('p1', 'shop', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, domain, port, dockerfile_path, docker_context, build_stage, created_at)
+			VALUES ('app1', 'p1', 'web', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 'web.example.test', 8080, 'docker/Dockerfile', 'src', 'prod', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO deployments (id, app_id, ref, commit_sha, status, created_at)
+			VALUES ('dep1', 'app1', 'main', 'abc123', 'live', '2026-01-01T00:00:00.000000000Z')`,
+	} {
+		if _, err := old.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+
+	dep, err := s.GetDeployment(t.Context(), "dep1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dep.BuildType != "dockerfile" || dep.RepoURL != "https://example.test/web.git" ||
+		dep.DockerfilePath != "docker/Dockerfile" || dep.DockerContext != "src" || dep.BuildStage != "prod" {
+		t.Errorf("the Deployment after the upgrade = %+v, want its App's Source, so it can roll back", dep)
+	}
+}

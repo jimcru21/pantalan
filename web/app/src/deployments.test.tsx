@@ -150,6 +150,33 @@ describe("a Deployment's page", () => {
     }
   });
 
+  it("labels an Image Deployment's revision Digest, even once its App is git", async () => {
+    const digest = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    const pulled = aDeployment({
+      id: "dep-img",
+      app_id: "app7",
+      ref: "nginx",
+      commit: digest,
+      build_type: "image",
+    });
+    renderApp("/apps/app7/deployments/dep-img", { api: deploymentsServer(app, [pulled]).api });
+
+    const facts = await screen.findByRole("region", { name: "Deployment" });
+    await screen.findByRole("link", { name: "shop" });
+    expect(facts).toHaveTextContent(`Digest${digest}`);
+    expect(facts).not.toHaveTextContent("Commit");
+  });
+
+  it("labels a git Deployment's revision Commit, even once its App is an Image", async () => {
+    const image = anApp({ ...app, repo_url: "", branch: "", build_type: "image", image: "nginx" });
+    renderApp("/apps/app7/deployments/dep-bad", { api: deploymentsServer(image, [failed]).api });
+
+    const facts = await screen.findByRole("region", { name: "Deployment" });
+    await screen.findByRole("link", { name: "shop" });
+    expect(facts).toHaveTextContent("Commit2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    expect(facts).not.toHaveTextContent("Digest");
+  });
+
   it("moves its status from queued to live every 2 s and stops polling there", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const queued = aDeployment({

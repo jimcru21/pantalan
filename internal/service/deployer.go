@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -33,9 +34,10 @@ type DeployerDeps struct {
 	Log       *slog.Logger
 }
 
-// Deployer runs the deploy pipeline: fetch → build → start → health check →
-// switch traffic → retire the previous container. The old container keeps
-// serving until the new one is healthy, so a bad deploy never takes an app down.
+// Deployer runs the deploy pipeline: fetch → build (or pull an Image) →
+// start → health check → switch traffic → retire the previous container.
+// The old container keeps serving until the new one is healthy, so a bad
+// deploy never takes an app down.
 type Deployer struct {
 	deps DeployerDeps
 	now  func() time.Time
@@ -57,7 +59,8 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
-// hands it to the scheduler.
+// hands it to the scheduler. An Image App deploys its Image, or with a
+// ref "sha256:<hex>", that digest of its Image's repository.
 func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
@@ -65,19 +68,33 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	if ref == "" {
+	if app.BuildType == domain.BuildImage {
+		switch {
+		case ref == "":
+			ref = app.Image
+		case digestRef.MatchString(ref):
+			ref = pinned(app.Image, ref)
+		default:
+			// Any other ref would pull whatever image it names.
+			return domain.Deployment{}, fmt.Errorf("%w: ref is invalid: an Image App deploys its Image or a sha256 digest of it", domain.ErrInvalid)
+		}
+	} else if ref == "" {
 		ref = app.Branch
 	}
-	if err := domain.ValidateRef(ref); err != nil {
+	return d.enqueue(ctx, domain.Deployment{
+		AppID: app.ID, Ref: ref,
+		BuildType: app.BuildType, RepoURL: app.RepoURL,
+		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
+	})
+}
+
+// enqueue records dep, given its App, ref and Source, as a new queued
+// Deployment and hands it to the scheduler.
+func (d *Deployer) enqueue(ctx context.Context, dep domain.Deployment) (domain.Deployment, error) {
+	if err := domain.ValidateRef(dep.Ref); err != nil {
 		return domain.Deployment{}, err
 	}
-	dep := domain.Deployment{
-		ID:        domain.NewID(),
-		AppID:     app.ID,
-		Ref:       ref,
-		Status:    domain.DeploymentQueued,
-		CreatedAt: d.now().UTC(),
-	}
+	dep.ID, dep.Status, dep.CreatedAt = domain.NewID(), domain.DeploymentQueued, d.now().UTC()
 	if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
 		return domain.Deployment{}, fmt.Errorf("save deployment: %w", err)
 	}
@@ -116,41 +133,22 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
-	builder, ok := d.deps.Builders[app.BuildType]
-	if !ok {
-		return fmt.Errorf("no builder for build type %q", app.BuildType)
-	}
-
-	dir := d.buildDir(dep.ID)
-	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
-			d.deps.Log.Warn("remove build dir", "dir", dir, "err", err)
-		}
-	}()
-
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	fmt.Fprintf(logs, "==> fetching %s at %s\n", app.RepoURL, dep.Ref)
-	commit, err := d.fetch(ctx, app.RepoURL, dep.Ref, dir)
-	if err != nil {
-		return fmt.Errorf("fetch source: %w", err)
-	}
-	dep.Commit = commit
-	dep.Image = imageRepository(app.ID) + ":" + dep.ID
-
-	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, app.BuildType)
-	req := BuildRequest{
-		Dir: dir, Image: dep.Image, Logs: logs,
-		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
-	}
-	if app.BuildType == domain.BuildRailpack {
-		req.Env = app.Env // only Railpack's build sees the App's env vars
-	}
-	if err := builder.Build(ctx, req); err != nil {
-		return fmt.Errorf("build: %w", err)
+	if dep.BuildType == domain.BuildImage {
+		dep.Image = localImage(app.ID, dep.ID)
+		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
+		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
+		if err != nil {
+			return fmt.Errorf("pull: %w", err)
+		}
+		dep.Commit = digest
+	} else if err := d.build(ctx, app, dep, logs); err != nil {
+		return err
 	}
 
+	var err error
 	if dep.Port, err = d.port(ctx, app, dep.Image); err != nil {
 		return err
 	}
@@ -198,6 +196,43 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 
 	if hasPrevious {
 		d.retire(ctx, previous)
+	}
+	return nil
+}
+
+// build fetches dep.Ref of dep's repository and builds it into
+// dep.Image as dep's Source says, recording the commit it built.
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	builder, ok := d.deps.Builders[dep.BuildType]
+	if !ok {
+		return fmt.Errorf("no builder for build type %q", dep.BuildType)
+	}
+
+	dir := d.buildDir(dep.ID)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			d.deps.Log.Warn("remove build dir", "dir", dir, "err", err)
+		}
+	}()
+
+	fmt.Fprintf(logs, "==> fetching %s at %s\n", dep.RepoURL, dep.Ref)
+	commit, err := d.fetch(ctx, dep.RepoURL, dep.Ref, dir)
+	if err != nil {
+		return fmt.Errorf("fetch source: %w", err)
+	}
+	dep.Commit = commit
+	dep.Image = localImage(app.ID, dep.ID)
+
+	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, dep.BuildType)
+	req := BuildRequest{
+		Dir: dir, Image: dep.Image, Logs: logs,
+		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
+	}
+	if dep.BuildType == domain.BuildRailpack {
+		req.Env = app.Env // only Railpack's build sees the App's env vars
+	}
+	if err := builder.Build(ctx, req); err != nil {
+		return fmt.Errorf("build: %w", err)
 	}
 	return nil
 }
@@ -399,20 +434,32 @@ func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.
 	return dep, nil
 }
 
-// Redeploy starts a new Deployment of the exact commit an earlier
-// Deployment of the App resolved, which is how an App rolls back. The
-// earlier Deployment is left as it is, so the history shows the rollback.
-// A Deployment that never got as far as resolving a commit can't be
-// redeployed.
+// Redeploy starts a new Deployment of the exact commit (for an Image, the
+// digest) an earlier Deployment of the App resolved, from the Source that
+// Deployment ran, whatever the App's Source is now. That is how an App
+// rolls back. The earlier Deployment is left as it is, so the history
+// shows the rollback. A Deployment that never got as far as resolving a
+// commit or digest can't be redeployed.
 func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
 	earlier, err := d.Get(ctx, appID, deploymentID)
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	if earlier.Commit == "" {
-		return domain.Deployment{}, fmt.Errorf("%w: Deployment %s never resolved a commit, so there is no commit to redeploy", domain.ErrConflict, earlier.ID)
+	revision, ref := "commit", earlier.Commit
+	if earlier.BuildType == domain.BuildImage {
+		revision, ref = "digest", pinned(earlier.Ref, earlier.Commit)
 	}
-	return d.Start(ctx, appID, earlier.Commit)
+	if earlier.Commit == "" {
+		return domain.Deployment{}, fmt.Errorf("%w: Deployment %s never resolved a %s, so there is no %[3]s to redeploy",
+			domain.ErrConflict, earlier.ID, revision)
+	}
+	return d.enqueue(ctx, domain.Deployment{
+		AppID: earlier.AppID, Ref: ref,
+		BuildType: earlier.BuildType, RepoURL: earlier.RepoURL,
+		DockerfilePath: earlier.DockerfilePath, DockerContext: earlier.DockerContext, BuildStage: earlier.BuildStage,
+	})
 }
 
 // Latest returns every App's newest Deployment, by App ID. An App with no
@@ -519,10 +566,34 @@ func networkName(projectID string) string {
 	return "pantalan-" + projectID
 }
 
+// digestRef is the one ref an Image App takes: a digest of its Image.
+var digestRef = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// pinned is digest of the repository of the image reference image.
+func pinned(image, digest string) string {
+	return domain.ImageName(image) + "@" + digest
+}
+
+// registryLogin is the login a pull of ref, for app, logs in with: app's
+// own, only while app's Image is on ref's registry. A rollback to an
+// Image app no longer has, on another registry, pulls anonymously, so no
+// registry ever receives a login meant for another.
+func registryLogin(app domain.App, ref string) RegistryLogin {
+	if app.BuildType != domain.BuildImage || domain.ImageRegistry(app.Image) != domain.ImageRegistry(ref) {
+		return RegistryLogin{}
+	}
+	return RegistryLogin{Username: app.RegistryUsername, Password: app.RegistryPassword}
+}
+
 // imageRepository is the Docker repository of an App's images, one tag
 // per Deployment.
 func imageRepository(appID string) string {
 	return "pantalan/" + appID
+}
+
+// localImage is the local tag of a Deployment's image.
+func localImage(appID, deploymentID string) string {
+	return imageRepository(appID) + ":" + deploymentID
 }
 
 func (d *Deployer) logPath(deploymentID string) string {

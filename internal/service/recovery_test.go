@@ -18,9 +18,9 @@ func TestRecoverRequeuesQueuedDeploymentsOldestFirst(t *testing.T) {
 	web := h.createApp(t, "web")
 	api := h.createApp(t, "api")
 	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-	third := h.seed(t, domain.Deployment{AppID: web.ID, Ref: "main", Status: domain.DeploymentQueued, CreatedAt: base.Add(2 * time.Minute)})
-	first := h.seed(t, domain.Deployment{AppID: web.ID, Ref: "main", Status: domain.DeploymentQueued, CreatedAt: base})
-	second := h.seed(t, domain.Deployment{AppID: api.ID, Ref: "main", Status: domain.DeploymentQueued, CreatedAt: base.Add(time.Minute)})
+	third := h.seed(t, domain.Deployment{AppID: web.ID, Ref: "main", BuildType: domain.BuildDockerfile, Status: domain.DeploymentQueued, CreatedAt: base.Add(2 * time.Minute)})
+	first := h.seed(t, domain.Deployment{AppID: web.ID, Ref: "main", BuildType: domain.BuildDockerfile, Status: domain.DeploymentQueued, CreatedAt: base})
+	second := h.seed(t, domain.Deployment{AppID: api.ID, Ref: "main", BuildType: domain.BuildDockerfile, Status: domain.DeploymentQueued, CreatedAt: base.Add(time.Minute)})
 
 	h.restart(t)
 

@@ -18,8 +18,9 @@ type AppRepository interface {
 	// App has the domain.
 	CreateApp(ctx context.Context, app domain.App) error
 	// UpdateApp replaces the settings (Project, name, repository, branch,
-	// build type, domain, port, Dockerfile settings) of the App with app.ID, keeping its env
-	// vars and creation time. It returns domain.ErrNotFound when there is
+	// build type, Image, registry username and password, domain, port,
+	// Dockerfile settings) of the App with app.ID, keeping its env vars
+	// and creation time. It returns domain.ErrNotFound when there is
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
@@ -101,6 +102,12 @@ type Container struct {
 	Upstream string // host:port reachable from the proxy
 }
 
+// RegistryLogin is the username and password a pull logs in to its
+// registry with; the zero RegistryLogin pulls anonymously.
+type RegistryLogin struct {
+	Username, Password string
+}
+
 type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
@@ -114,6 +121,11 @@ type Runtime interface {
 	// RemoveLabelled force-removes every container labelled key=value. It
 	// succeeds when there is none.
 	RemoveLabelled(ctx context.Context, key, value string) error
+	// Pull pulls the image reference ref from its registry, logged in
+	// with login (anonymously when it is the zero RegistryLogin), writing
+	// its progress to logs, gives the image the local tag tag, and returns
+	// the digest it pulled. The error carries the registry's message.
+	Pull(ctx context.Context, ref string, login RegistryLogin, tag string, logs io.Writer) (digest string, err error)
 	// RemoveImages removes every tag of repository, and so each image
 	// that has no other tag. It succeeds when there is none.
 	RemoveImages(ctx context.Context, repository string) error

@@ -3,12 +3,20 @@ import { useDeploy } from "@/api/deployments";
 import { buttonClass } from "@/components/form";
 
 /**
- * Rolls back: starts a new Deployment of the exact commit `deploymentId`
- * resolved, then lands on the new Deployment's page so the Admin watches
+ * Rolls back: starts a new Deployment of the exact commit or digest
+ * `deploymentId` resolved (`revision` names which), then lands on the new Deployment's page so the Admin watches
  * it go live. The earlier Deployment stays as it was in the history. A
  * refused redeploy says why next to the button.
  */
-export function RedeployButton({ appId, deploymentId }: { appId: string; deploymentId: string }) {
+export function RedeployButton({
+  appId,
+  deploymentId,
+  revision,
+}: {
+  appId: string;
+  deploymentId: string;
+  revision: "Commit" | "Digest";
+}) {
   const deploy = useDeploy(appId);
   const navigate = useNavigate();
   const redeploy = () =>
@@ -34,7 +42,7 @@ export function RedeployButton({ appId, deploymentId }: { appId: string; deploym
         disabled={deploy.isPending}
         className={`${buttonClass.small} disabled:cursor-default disabled:opacity-70`}
       >
-        Redeploy this commit
+        Redeploy this {revision.toLowerCase()}
       </button>
     </span>
   );

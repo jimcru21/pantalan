@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import { BuildDockerfile, BuildRailpack, type App } from "@/api/generated/domain";
+import { BuildDockerfile, BuildImage, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
 import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
@@ -23,6 +23,9 @@ const fields = [
   "repo_url",
   "branch",
   "build_type",
+  "image",
+  "registry_username",
+  "registry_password",
   "domain",
   "port",
   "dockerfile_path",
@@ -38,6 +41,9 @@ export const newApp: Values = {
   repo_url: "",
   branch: "main",
   build_type: BuildDockerfile,
+  image: "",
+  registry_username: "",
+  registry_password: "",
   domain: "",
   port: "",
   dockerfile_path: "",
@@ -53,6 +59,10 @@ export function valuesOf(app: App): Values {
     repo_url: app.repo_url,
     branch: app.branch,
     build_type: app.build_type,
+    image: app.image,
+    registry_username: app.registry_username,
+    // Write-only: the API never returns it, and a blank one keeps the saved one.
+    registry_password: "",
     domain: app.domain,
     port: app.port ? String(app.port) : "",
     dockerfile_path: app.dockerfile_path,
@@ -101,14 +111,31 @@ export function AppForm({
   const [tab, setTab] = useState<string>();
   const [connection, setConnection] = useState<string>();
   // A new App starts on GitHub when there is a Connection; a saved one,
-  // when a Connection covers its repo's owner. Until the Connections
-  // load, neither tab is open.
+  // when a Connection covers its repo's owner, or on Docker image when
+  // it has an Image. Until the Connections load, no git tab is open.
   const owner = githubRepoOf(initial.repo_url)?.split("/")[0]?.toLowerCase();
   const covering = connections.data?.find((c) =>
     initial.repo_url ? c.account_name.toLowerCase() === owner : true,
   );
-  const source = tab ?? (connections.isPending ? "" : covering ? "github" : "url");
+  const source =
+    tab ??
+    (initial.build_type === BuildImage
+      ? "image"
+      : connections.isPending
+        ? ""
+        : covering
+          ? "github"
+          : "url");
   const connectionId = connection ?? covering?.id ?? connections.data?.[0]?.id ?? "";
+
+  // The Docker image tab is the image build type; leaving it goes back to
+  // the git build type the form had before.
+  const gitBuild = useRef(initial.build_type === BuildImage ? BuildDockerfile : initial.build_type);
+  function pickSource(next: string) {
+    setTab(next);
+    if (values.build_type !== BuildImage) gitBuild.current = values.build_type;
+    setValues((v) => ({ ...v, build_type: next === "image" ? BuildImage : gitBuild.current }));
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -174,10 +201,11 @@ export function AppForm({
       <Field label="Name" error={byField.name}>
         {text("name", { autoComplete: "off" })}
       </Field>
-      <Tabs value={source} onValueChange={setTab} className="gap-3">
+      <Tabs value={source} onValueChange={pickSource} className="gap-3">
         <TabsList aria-label="Source">
           <TabsTrigger value="github">GitHub</TabsTrigger>
           <TabsTrigger value="url">Git URL</TabsTrigger>
+          <TabsTrigger value="image">Docker image</TabsTrigger>
         </TabsList>
         <TabsContent value="github" className="grid gap-4.5">
           <GitHubSource
@@ -188,7 +216,7 @@ export function AppForm({
             branch={values.branch}
             errors={byField}
             onChange={(picked) => setValues((v) => ({ ...v, ...picked }))}
-            onPasteURL={() => setTab("url")}
+            onPasteURL={() => pickSource("url")}
           />
         </TabsContent>
         <TabsContent value="url" className="grid gap-4.5">
@@ -214,32 +242,63 @@ export function AppForm({
             </Field>
           </div>
         </TabsContent>
-      </Tabs>
-      <div className="grid gap-4.5 sm:grid-cols-2">
-        <Field
-          label="Build type"
-          error={byField.build_type}
-          hint={
-            values.build_type === BuildRailpack
-              ? "Builds from the repository root. The build sees the App's env vars, as build secrets."
-              : undefined
-          }
-        >
-          {(c) => (
-            <select
-              {...c}
-              name="build_type"
-              // A native select sizes its line box differently: match the inputs' height.
-              className={`${inputClass} h-10`}
-              value={values.build_type}
-              onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
+        <TabsContent value="image" className="grid gap-4.5">
+          <Field
+            label="Image"
+            error={byField.image}
+            hint="The image to pull, e.g. nginx:1.27 or ghcr.io/you/app:latest. Include the registry unless it is on Docker Hub."
+          >
+            {text("image", { autoComplete: "off" })}
+          </Field>
+          <div className="grid gap-4.5 sm:grid-cols-2">
+            <Field
+              label="Username"
+              error={byField.registry_username}
+              hint="For a private image: the registry login. Leave empty to pull anonymously."
             >
-              <option value={BuildDockerfile}>Dockerfile</option>
-              <option value={BuildRailpack}>Railpack</option>
-            </select>
-          )}
-        </Field>
-      </div>
+              {text("registry_username", { autoComplete: "off" })}
+            </Field>
+            <Field
+              label="Password"
+              error={byField.registry_password}
+              hint={
+                initial.registry_username
+                  ? "Never shown again. Leave it empty to keep the saved one."
+                  : "A password or access token. Never shown again."
+              }
+            >
+              {text("registry_password", { type: "password", autoComplete: "new-password" })}
+            </Field>
+          </div>
+        </TabsContent>
+      </Tabs>
+      {values.build_type !== BuildImage && (
+        <div className="grid gap-4.5 sm:grid-cols-2">
+          <Field
+            label="Build type"
+            error={byField.build_type}
+            hint={
+              values.build_type === BuildRailpack
+                ? "Builds from the repository root. The build sees the App's env vars, as build secrets."
+                : undefined
+            }
+          >
+            {(c) => (
+              <select
+                {...c}
+                name="build_type"
+                // A native select sizes its line box differently: match the inputs' height.
+                className={`${inputClass} h-10`}
+                value={values.build_type}
+                onChange={(e) => setValues((v) => ({ ...v, build_type: e.target.value }))}
+              >
+                <option value={BuildDockerfile}>Dockerfile</option>
+                <option value={BuildRailpack}>Railpack</option>
+              </select>
+            )}
+          </Field>
+        </div>
+      )}
       <div className="grid gap-4.5 sm:grid-cols-2">
         <Field
           label="Domain"
@@ -306,6 +365,9 @@ function settingsOf(values: Values): AppSettings {
     repo_url: values.repo_url,
     branch: values.branch,
     build_type: values.build_type,
+    image: values.image,
+    registry_username: values.registry_username,
+    registry_password: values.registry_password,
     domain: values.domain,
     port: values.port.trim() !== "" && Number.isFinite(port) ? port : 0,
     dockerfile_path: values.dockerfile_path,

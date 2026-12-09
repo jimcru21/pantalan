@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import type { Deployment } from "@/api/generated/domain";
+import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { isNotFound, useApp, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
@@ -12,7 +12,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink, Queue } from "@/apps/Queue";
 import { buttonClass } from "@/components/form";
 import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
-import { formatUTCDateTime } from "@/lib/format";
+import { formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
 
 const toList = { to: "/projects", label: "All Projects" };
@@ -90,8 +90,12 @@ function settings(app: App, live?: Deployment): [string, ReactNode][] {
   return [
     // What other Apps in the Project reach this one by, on its network.
     ["Internal name", <Mono>{app.internal_name}</Mono>],
-    ["Repository", <Mono>{app.repo_url}</Mono>],
-    ["Branch", <Mono>{app.branch}</Mono>],
+    ...(app.build_type === BuildImage
+      ? [["Image", <Mono>{app.image}</Mono>] as [string, ReactNode]]
+      : [
+          ["Repository", <Mono>{app.repo_url}</Mono>] as [string, ReactNode],
+          ["Branch", <Mono>{app.branch}</Mono>] as [string, ReactNode],
+        ]),
     ["Build type", app.build_type],
     [
       "Domain",
@@ -149,7 +153,7 @@ function LiveDeployment({ deployment, action }: { deployment?: Deployment; actio
       {deployment ? (
         <Facts
           facts={[
-            ["Commit", <Commit sha={deployment.commit} />],
+            [revisionLabel(deployment), <Commit sha={deployment.commit} />],
             ["Ref", <Mono>{deployment.ref}</Mono>],
             ["Image", <Mono>{deployment.image}</Mono>],
             [
@@ -168,11 +172,14 @@ function LiveDeployment({ deployment, action }: { deployment?: Deployment; actio
 }
 
 function History({ deployments }: { deployments: Deployment[] }) {
+  // One label when every Deployment resolved the same kind, as a Source change mixes them.
+  const [kind, ...others] = new Set(deployments.map(revisionLabel));
+  const revision = kind && others.length === 0 ? kind : "Revision";
   return (
     <Panel title="Deployments">
       <Table
         bare
-        head={["Status", "Deployment", "Ref", "Commit", "Started (UTC)", "Finished (UTC)", "Error"]}
+        head={["Status", "Deployment", "Ref", revision, "Started (UTC)", "Finished (UTC)", "Error"]}
         empty={deployments.length === 0 && "Not deployed yet."}
       >
         {deployments.map((d) => (
@@ -199,13 +206,13 @@ function History({ deployments }: { deployments: Deployment[] }) {
   );
 }
 
-// A commit as its first 7 characters, the full SHA on hover. Empty until
-// the Deployment has fetched its ref.
+// A commit or digest as its first 7 characters, the full value on hover.
+// Empty until the Deployment has resolved its ref.
 function Commit({ sha }: { sha: string }) {
   if (!sha) return <span className="text-muted-foreground">–</span>;
   return (
     <span title={sha} className="font-mono text-code">
-      {sha.slice(0, 7)}
+      {formatRevision(sha)}
     </span>
   );
 }

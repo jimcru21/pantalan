@@ -25,8 +25,8 @@ const (
 type Deployment struct {
 	ID          string           `json:"id"`
 	AppID       string           `json:"app_id"`
-	Ref         string           `json:"ref"`    // branch, tag or commit requested
-	Commit      string           `json:"commit"` // commit actually built
+	Ref         string           `json:"ref"`    // branch, tag or commit requested; for an Image App, the image reference
+	Commit      string           `json:"commit"` // commit actually built; for an Image App, the digest pulled
 	Image       string           `json:"image"`
 	ContainerID string           `json:"container_id,omitempty"`
 	Upstream    string           `json:"upstream,omitempty"` // host:port the proxy forwards to
@@ -35,6 +35,15 @@ type Deployment struct {
 	Error       string           `json:"error,omitempty"`
 	CreatedAt   time.Time        `json:"created_at"`
 	FinishedAt  *time.Time       `json:"finished_at,omitempty"`
+
+	// The Source the Deployment runs, as its App had it when it was asked
+	// for, so a rollback runs the same Source whatever the App has since.
+	// An Image Deployment's image reference is its Ref.
+	BuildType      BuildType `json:"build_type"`
+	RepoURL        string    `json:"repo_url,omitempty"`
+	DockerfilePath string    `json:"dockerfile_path,omitempty"`
+	DockerContext  string    `json:"docker_context,omitempty"`
+	BuildStage     string    `json:"build_stage,omitempty"`
 }
 
 // ValidateRef rejects refs that git would parse as a flag.

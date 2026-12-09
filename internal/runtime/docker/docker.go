@@ -7,22 +7,32 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/execx"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
-type Runtime struct{ bin string }
+type Runtime struct {
+	bin string
+	// pulling is held from a pull to its untag, so one Deployment never
+	// untags an image another has pulled but not yet tagged.
+	// shortcut: pulls run one at a time, even of different images; lock per image if that gets slow.
+	pulling sync.Mutex
+}
 
 func New() *Runtime { return &Runtime{bin: "docker"} }
 
@@ -175,6 +185,82 @@ func (r *Runtime) Connect(ctx context.Context, network, containerID, alias strin
 func (r *Runtime) Disconnect(ctx context.Context, network, containerID string) error {
 	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "disconnect", network, containerID))
 	return err
+}
+
+// Pull pulls ref, tags it tag, and returns its digest. Every docker
+// command it runs gets a Docker config of its own, empty but for login's
+// and removed afterwards, so the Node's own config (and any login in it)
+// is neither read nor written, and one App's login is never another's.
+// With a login, docker login reads the password from stdin, so it is in
+// no process's arguments; without one the pull is anonymous. The source reference is untagged at the end, so the
+// image is tagged only as tag and RemoveImages of tag's repository frees
+// the disk; that also untags the reference if the Node's operator pulled
+// it by hand.
+func (r *Runtime) Pull(ctx context.Context, ref string, login service.RegistryLogin, tag string, logs io.Writer) (string, error) {
+	config, err := os.MkdirTemp("", "pantalan-docker-config-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(config)
+	docker := func(args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, r.bin, append([]string{"--config", config}, args...)...)
+	}
+
+	r.pulling.Lock()
+	defer r.pulling.Unlock()
+	out := &lockedWriter{w: logs} // stdout and stderr are copied to it from two goroutines
+	if login.Username != "" {
+		args := []string{"login", "--username", login.Username, "--password-stdin"}
+		if host := domain.ImageRegistry(ref); host != "" {
+			args = slices.Insert(args, 1, host)
+		}
+		cmd := docker(args...)
+		cmd.Stdin = strings.NewReader(login.Password)
+		if err := runLogged(cmd, out); err != nil {
+			return "", fmt.Errorf("docker login: %w", err)
+		}
+	}
+	if err := runLogged(docker("pull", ref), out); err != nil {
+		return "", fmt.Errorf("docker pull %s: %w", ref, err)
+	}
+	// The repo digest, not the image ID: on the classic image store the ID is the config's digest.
+	repoDigest, err := execx.Output(docker("image", "inspect", "--format", "{{index .RepoDigests 0}}", ref))
+	if err != nil {
+		return "", fmt.Errorf("read the digest of %s: %w", ref, err)
+	}
+	_, digest, ok := strings.Cut(repoDigest, "@")
+	if !ok || digest == "" {
+		return "", fmt.Errorf("docker named no digest for %s: %q", ref, repoDigest)
+	}
+	if _, err := execx.Output(docker("tag", ref, tag)); err != nil {
+		return "", err
+	}
+	if _, err := execx.Output(docker("image", "rm", ref)); err != nil && !strings.Contains(err.Error(), "No such image") {
+		return "", fmt.Errorf("untag %s: %w", ref, err)
+	}
+	return digest, nil
+}
+
+// runLogged runs cmd with its output copied to out, and on failure returns
+// what it wrote to stderr: the registry's message.
+func runLogged(cmd *exec.Cmd, out io.Writer) error {
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = out, io.MultiWriter(out, &stderr)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // RemoveImages removes repository's tags by name, so an image that is
