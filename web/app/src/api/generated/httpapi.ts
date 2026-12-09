@@ -69,9 +69,11 @@ export interface App extends domain.App {
 /**
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
  * Deployment so the list can show each App's status without a request per
- * App. LatestDeployment is missing for an App never deployed.
+ * App. LatestDeployment is missing for an App never deployed. Links are
+ * the IDs of the Apps it links to (ADR 0007), sorted, empty for none.
  */
 export interface AppListItem extends App {
+  links: string[];
   latest_deployment?: domain.Deployment;
 }
 

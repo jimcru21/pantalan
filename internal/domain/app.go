@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -258,6 +259,33 @@ func InternalName(name string) string {
 		}
 	}
 	return strings.TrimSuffix(b.String(), "-")
+}
+
+// Links returns the IDs of the Apps among apps that app links to, sorted
+// and never nil: those in its Project, other than itself, whose Internal
+// name one of its env var values addresses as a hostname (ADR 0007).
+func Links(app App, apps []App) []string {
+	links := []string{}
+	for _, other := range apps {
+		if other.ID != app.ID && other.ProjectID == app.ProjectID && addressesHost(app.Env, InternalName(other.Name)) {
+			links = append(links, other.ID)
+		}
+	}
+	slices.Sort(links)
+	return links
+}
+
+// addressesHost reports whether a value in env has host as a whole
+// hostname: after the start, "//" or "@", and before the end, ":", "/" or
+// "?".
+func addressesHost(env map[string]string, host string) bool {
+	re := regexp.MustCompile(`(^|//|@)` + regexp.QuoteMeta(host) + `($|[:/?])`)
+	for _, v := range env {
+		if re.MatchString(v) {
+			return true
+		}
+	}
+	return false
 }
 
 // GitHubRepo returns the owner and name of a repo at

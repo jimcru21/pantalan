@@ -9,11 +9,12 @@ import (
 
 // listedApp is what a test reads from one row of GET /api/v1/apps.
 type listedApp struct {
-	ID               string `json:"id"`
-	ProjectID        string `json:"project_id"`
-	Name             string `json:"name"`
-	InternalName     string `json:"internal_name"`
-	Branch           string `json:"branch"`
+	ID               string   `json:"id"`
+	ProjectID        string   `json:"project_id"`
+	Name             string   `json:"name"`
+	InternalName     string   `json:"internal_name"`
+	Branch           string   `json:"branch"`
+	Links            []string `json:"links"`
 	LatestDeployment *struct {
 		ID     string `json:"id"`
 		Status string `json:"status"`
