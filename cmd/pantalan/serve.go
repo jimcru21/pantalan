@@ -178,7 +178,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Sessions:      admins,
 		Hostname:      hostname,
 		Host:          sampler,
-		PublicIP:      publicip.New(publicip.Deps{Override: cfg.PublicIP}),
+		PublicIP:      publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs}),
 		Docker:        dockerAPI,
 		Events:        events,
 		Now:           world.now,
