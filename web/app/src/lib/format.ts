@@ -17,6 +17,14 @@ const twoDecimals = new Intl.NumberFormat(undefined, {
 });
 const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
+/**
+ * A commit or an image digest as its first 7 characters, after any
+ * "sha256:": "sha256:9f86d08…" is "9f86d08".
+ */
+export function formatRevision(revision: string): string {
+  return revision.replace(/^sha256:/, "").slice(0, 7);
+}
+
 /** A ratio as a whole percentage: 0.3 is "30%". */
 export function formatPercent(ratio: number): string {
   return percent.format(ratio);

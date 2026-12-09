@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import type { Deployment } from "@/api/generated/domain";
+import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { isNotFound, useApp, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
@@ -12,7 +12,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink, Queue } from "@/apps/Queue";
 import { buttonClass } from "@/components/form";
 import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
-import { formatUTCDateTime } from "@/lib/format";
+import { formatRevision, formatUTCDateTime } from "@/lib/format";
 import { Page } from "@/shell/Page";
 
 const toList = { to: "/projects", label: "All Projects" };
@@ -72,11 +72,12 @@ export function AppPage() {
           <>
             <LiveDeployment
               deployment={deployments.data.find((d) => d.status === "live")}
+              revision={revisionOf(app.data)}
               action={<DeployButton appId={appId} />}
             />
             <AppLog appId={appId} liveID={deployments.data.find((d) => d.status === "live")?.id} />
             <Queue deployments={deployments.data} />
-            <History deployments={deployments.data} />
+            <History deployments={deployments.data} revision={revisionOf(app.data)} />
           </>
         )
       )}
@@ -90,8 +91,12 @@ function settings(app: App, live?: Deployment): [string, ReactNode][] {
   return [
     // What other Apps in the Project reach this one by, on its network.
     ["Internal name", <Mono>{app.internal_name}</Mono>],
-    ["Repository", <Mono>{app.repo_url}</Mono>],
-    ["Branch", <Mono>{app.branch}</Mono>],
+    ...(app.build_type === BuildImage
+      ? [["Image", <Mono>{app.image}</Mono>] as [string, ReactNode]]
+      : [
+          ["Repository", <Mono>{app.repo_url}</Mono>] as [string, ReactNode],
+          ["Branch", <Mono>{app.branch}</Mono>] as [string, ReactNode],
+        ]),
     ["Build type", app.build_type],
     [
       "Domain",
@@ -142,14 +147,27 @@ function EnvVars({ appId, names }: { appId: string; names: string[] }) {
   );
 }
 
+// What a Deployment of the App resolved: an Image App pulls a digest.
+function revisionOf(app: App) {
+  return app.build_type === BuildImage ? "Digest" : "Commit";
+}
+
 // The Deployment serving the App's domain now, if any.
-function LiveDeployment({ deployment, action }: { deployment?: Deployment; action: ReactNode }) {
+function LiveDeployment({
+  deployment,
+  revision,
+  action,
+}: {
+  deployment?: Deployment;
+  revision: string;
+  action: ReactNode;
+}) {
   return (
     <Panel title="Live Deployment" action={action}>
       {deployment ? (
         <Facts
           facts={[
-            ["Commit", <Commit sha={deployment.commit} />],
+            [revision, <Commit sha={deployment.commit} />],
             ["Ref", <Mono>{deployment.ref}</Mono>],
             ["Image", <Mono>{deployment.image}</Mono>],
             [
@@ -167,12 +185,12 @@ function LiveDeployment({ deployment, action }: { deployment?: Deployment; actio
   );
 }
 
-function History({ deployments }: { deployments: Deployment[] }) {
+function History({ deployments, revision }: { deployments: Deployment[]; revision: string }) {
   return (
     <Panel title="Deployments">
       <Table
         bare
-        head={["Status", "Deployment", "Ref", "Commit", "Started (UTC)", "Finished (UTC)", "Error"]}
+        head={["Status", "Deployment", "Ref", revision, "Started (UTC)", "Finished (UTC)", "Error"]}
         empty={deployments.length === 0 && "Not deployed yet."}
       >
         {deployments.map((d) => (
@@ -199,13 +217,13 @@ function History({ deployments }: { deployments: Deployment[] }) {
   );
 }
 
-// A commit as its first 7 characters, the full SHA on hover. Empty until
-// the Deployment has fetched its ref.
+// A commit or digest as its first 7 characters, the full value on hover.
+// Empty until the Deployment has resolved its ref.
 function Commit({ sha }: { sha: string }) {
   if (!sha) return <span className="text-muted-foreground">–</span>;
   return (
     <span title={sha} className="font-mono text-code">
-      {sha.slice(0, 7)}
+      {formatRevision(sha)}
     </span>
   );
 }
