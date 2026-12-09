@@ -109,27 +109,59 @@ describe("the Projects page", () => {
 });
 
 describe("a Project's page", () => {
-  it("lists its own Apps in the Apps table, under an All Projects link", async () => {
+  it("lists its own Apps as cards, under an All Projects link", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
-        anAppListItem({ id: "a1", project_id: "p1", name: "web", domain: "web.example.com" }),
+        anAppListItem({
+          id: "a1",
+          project_id: "p1",
+          name: "web",
+          domain: "web.example.com",
+          branch: "release",
+        }),
+        anAppListItem({ id: "a3", project_id: "p1", name: "api", latest_deployment: undefined }),
         anAppListItem({ id: "a2", project_id: "p2", name: "blog-web" }),
       ]),
     });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "All Projects" })).toHaveAttribute("href", "/projects");
-    const table = await screen.findByRole("table", { name: "Apps" });
-    const web = within(table).getByRole("row", { name: /web\.example\.com/ });
+    const list = await screen.findByRole("list", { name: "Apps" });
+    const cards = within(list).getAllByRole("listitem");
+    expect(cards).toHaveLength(2);
+    const [web, api] = cards as [HTMLElement, HTMLElement];
+    // The name is the card's only link; the domain is plain text.
+    expect(within(web).getAllByRole("link")).toEqual([
+      within(web).getByRole("link", { name: "web" }),
+    ]);
     expect(within(web).getByRole("link", { name: "web" })).toHaveAttribute("href", "/apps/a1");
-    expect(web).toHaveTextContent("Live");
-    expect(within(table).queryByText("blog-web")).not.toBeInTheDocument();
+    expect(within(web).getByText("web.example.com")).toBeInTheDocument();
+    expect(within(web).getByText("Branch")).toBeInTheDocument();
+    expect(within(web).getByText("release")).toBeInTheDocument();
+    expect(within(web).getByText("Live")).toBeInTheDocument();
+    expect(within(api).getByRole("link", { name: "api" })).toHaveAttribute("href", "/apps/a3");
+    expect(within(api).getByText("Not deployed")).toBeInTheDocument();
+    expect(within(list).queryByText("blog-web")).not.toBeInTheDocument();
   });
 
-  it("says so when it has no Apps", async () => {
+  it("says so in an empty card when it has no Apps", async () => {
     renderApp("/projects/p1", { api: projectPageApi(shop, []) });
 
     expect(await screen.findByText("No Apps in this Project yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Apps" })).not.toBeInTheDocument();
+  });
+
+  it("shows an error loading its Apps", async () => {
+    renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, []),
+        "GET /api/v1/apps": () =>
+          json<ErrorResponse>({ error: "the database is unavailable" }, { status: 500 }),
+      },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("the database is unavailable");
+    expect(screen.queryByText("No Apps in this Project yet.")).not.toBeInTheDocument();
   });
 
   it("opens the App form for this Project from New App", async () => {

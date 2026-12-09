@@ -28,13 +28,15 @@ describe("a Project's Apps", () => {
           json<AppListItem[]>([anAppListItem({ latest_deployment: aDeployment({ status }) })]),
       },
     });
-    expect(await screen.findByRole("row", { name: /hello/ })).toHaveTextContent("Building");
+    const card = () => within(screen.getByRole("list", { name: "Apps" })).getByRole("listitem");
+    await screen.findByRole("list", { name: "Apps" });
+    expect(card()).toHaveTextContent("Building");
 
     status = "live";
     await act(() => vi.advanceTimersByTimeAsync(4_000));
-    expect(screen.getByRole("row", { name: /hello/ })).toHaveTextContent("Building");
+    expect(card()).toHaveTextContent("Building");
     await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(screen.getByRole("row", { name: /hello/ })).toHaveTextContent("Live");
+    expect(card()).toHaveTextContent("Live");
   });
 
   it("pause while the browser tab is hidden and catch up on return", async () => {
@@ -43,7 +45,7 @@ describe("a Project's Apps", () => {
       api: projectPageApi(aProject(), [anAppListItem()]),
     });
     const fetched = () => calls.filter((c) => c.path === "/api/v1/apps").length;
-    await screen.findByRole("row", { name: /hello/ });
+    await screen.findByRole("list", { name: "Apps" });
 
     await act(async () => setHidden(true));
     await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -173,7 +175,7 @@ describe("an App's page", () => {
     expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
 
     window.history.back();
-    expect(await screen.findByRole("table", { name: "Apps" })).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "Apps" })).toBeInTheDocument();
     window.history.forward();
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
   });

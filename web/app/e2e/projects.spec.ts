@@ -38,7 +38,7 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
     // Up to its Project, which lists it.
     await page.getByRole("link", { name: `shop-${suffix}` }).click();
     await expect(page).toHaveURL(`/projects/${projectId}`);
-    await expect(page.getByRole("table", { name: "Apps" })).toContainText(`web-${suffix}.test`);
+    await expect(page.getByRole("list", { name: "Apps" })).toContainText(`web-${suffix}.test`);
   } finally {
     if (appId) await api.delete(`/api/v1/apps/${appId}`);
     await api.delete(`/api/v1/projects/${projectId}`);

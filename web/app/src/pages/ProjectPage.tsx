@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router";
 import { isNotFound, useApps } from "@/api/apps";
 import { useProject, useRenameProject } from "@/api/projects";
-import { AppsTable } from "@/apps/AppsTable";
+import { AppCards } from "@/apps/AppCards";
 import { buttonClass, FormAlert } from "@/components/form";
 import { Alert } from "@/components/panel";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
@@ -64,7 +64,7 @@ export function ProjectPage() {
         </div>
       )}
       {apps.data && (
-        <AppsTable
+        <AppCards
           apps={apps.data.filter((a) => a.project_id === p.id)}
           empty="No Apps in this Project yet."
         />
