@@ -223,7 +223,7 @@ func TestARestartServesEveryDomainOfEachLiveApp(t *testing.T) {
 	// A restart: a new Deployer with an empty route table on the same store.
 	router := newFakeRouter()
 	restarted := service.NewDeployer(service.DeployerDeps{
-		Apps: s.store, Deployments: s.store, Runtime: s.runtime, Health: fakeHealth{},
+		Apps: s.store, Deployments: s.store, Runtime: s.runtime, Health: s.health,
 		Router: router, Scheduler: &fakeScheduler{}, DataDir: s.dataDir, Log: slog.New(slog.DiscardHandler),
 		Builders: map[domain.BuildType]service.Builder{},
 	})

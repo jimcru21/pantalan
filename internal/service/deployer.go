@@ -34,6 +34,8 @@ type DeployerDeps struct {
 	Scheduler Scheduler
 	DataDir   string // holds builds/ (scratch checkouts) and logs/
 	Log       *slog.Logger
+	// After is the clock the settle period is timed on; nil is time.After.
+	After func(time.Duration) <-chan time.Time
 }
 
 // Deployer runs the deploy pipeline: fetch → build (or pull an Image) →
@@ -61,6 +63,9 @@ type Deployer struct {
 }
 
 func NewDeployer(deps DeployerDeps) *Deployer {
+	if deps.After == nil {
+		deps.After = time.After
+	}
 	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, serving: map[string]string{}}
 }
 
@@ -183,10 +188,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
 
-	fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", ctr.Upstream)
-	if err := d.deps.Health.Wait(ctx, ctr.Upstream); err != nil {
+	if err := d.healthy(ctx, app, *dep, logs); err != nil {
 		d.removeContainer(ctx, ctr.ID)
-		return fmt.Errorf("health check on port %d: %w", dep.Port, err)
+		return err
 	}
 
 	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
@@ -206,6 +210,39 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 
 	if hasPrevious {
 		d.retire(ctx, previous)
+	}
+	return nil
+}
+
+// settlePeriod is how long the container of an App with no serving
+// Domain must keep running for its Deployment to go live.
+const settlePeriod = 5 * time.Second
+
+// healthy waits until dep's container is fit to go live. An App with a
+// serving Domain (on or off) must answer HTTP. One with none may never
+// answer HTTP, so its container need only keep running through
+// settlePeriod.
+func (d *Deployer) healthy(ctx context.Context, app domain.App, dep domain.Deployment, logs io.Writer) error {
+	if len(app.Domains) > 0 {
+		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
+		if err := d.deps.Health.Wait(ctx, dep.Upstream); err != nil {
+			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
+		}
+		return nil
+	}
+	fmt.Fprintln(logs, "==> skipping the HTTP health check: the App has no serving Domain")
+	fmt.Fprintf(logs, "==> waiting %s for the container to keep running\n", settlePeriod)
+	select {
+	case <-d.deps.After(settlePeriod):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	running, err := d.deps.Runtime.Running(ctx, dep.ContainerID)
+	if err != nil {
+		return fmt.Errorf("check the container is running: %w", err)
+	}
+	if !running {
+		return fmt.Errorf("the container stopped within %s of starting", settlePeriod)
 	}
 	return nil
 }

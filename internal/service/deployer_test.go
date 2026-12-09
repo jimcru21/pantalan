@@ -297,6 +297,11 @@ func (*fakeRuntime) RemoveNetwork(context.Context, string) error                
 func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
 func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
 
+func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
+	_, ok := r.containers[id]
+	return ok, nil
+}
+
 // run plants a container as an earlier run of the service left it.
 func (r *fakeRuntime) run(id, name, upstream string) {
 	r.containers[id] = fakeContainer{name: name, upstream: upstream}

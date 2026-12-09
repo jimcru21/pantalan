@@ -312,6 +312,7 @@ type fakeRuntime struct {
 	pulled     []fakePull                   // every pull, in order
 	pullReason string                       // non-empty: every pull fails with it
 	heldPulls  *heldBuilds
+	crashes    bool // containers started from now on exit at once
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -393,6 +394,7 @@ type fakeContainer struct {
 	network, alias string
 	env            map[string]string
 	labels         map[string]string
+	exited         bool // it stopped on its own
 }
 
 func (r *fakeRuntime) addImage(image string) {
@@ -568,8 +570,26 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 	}
 	r.started++
 	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started), Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started)}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, network: spec.Network, alias: spec.Alias, env: spec.Env, labels: spec.Labels}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, network: spec.Network, alias: spec.Alias, env: spec.Env, labels: spec.Labels, exited: r.crashes}
 	return ctr, nil
+}
+
+// crash makes every container started from now on exit at once.
+func (r *fakeRuntime) crash() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.crashes = true
+}
+
+// Running answers whether the container is still running.
+func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.containers[id]
+	if !ok {
+		return false, fmt.Errorf("no such container: %s", id)
+	}
+	return !c.exited, nil
 }
 
 // Remove accepts an ID or a name, as docker rm does.
@@ -596,10 +616,25 @@ func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, err
 	return c.upstream, nil
 }
 
-// fakeHealth finds every upstream healthy.
-type fakeHealth struct{}
+// fakeHealth finds every upstream healthy, and records each it checked.
+type fakeHealth struct {
+	mu      sync.Mutex
+	checked []string
+}
 
-func (fakeHealth) Wait(context.Context, string) error { return nil }
+func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.checked = append(h.checked, upstream)
+	return nil
+}
+
+// calls is every upstream checked so far, in order.
+func (h *fakeHealth) calls() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.checked)
+}
 
 // fakeRouter is the proxy's route table.
 type fakeRouter struct {

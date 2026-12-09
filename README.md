@@ -202,7 +202,8 @@ curl -skN $API/apps/<app-id>/log/stream -H "Authorization: Bearer $TOKEN"  # App
 
 A Deployment goes `queued` → `building` → `starting` → `live`. If the new
 version fails its health check, it's marked `failed` and the old one keeps
-serving.
+serving. An app with no domain skips the HTTP health check: it goes live once
+its container has kept running for a few seconds.
 
 **6. Open it:** visit `http://hello.example.com`. 🎉
 

@@ -123,6 +123,9 @@ type Runtime interface {
 	// ExposedPorts returns the TCP ports image declares it listens on
 	// (EXPOSE), sorted; none is an empty list.
 	ExposedPorts(ctx context.Context, image string) ([]int, error)
+	// Running answers whether the container is running now: false once
+	// it has exited.
+	Running(ctx context.Context, containerID string) (bool, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)

@@ -34,23 +34,27 @@ type seam struct {
 	// every 303 and sends exactly the credentials it means to.
 	client *http.Client
 
-	clock     *fakeClock
-	hasher    *fakeHasher
-	hashWait  *fakeTimer // AdminService's wait for a hash slot
-	admins    *service.AdminService
-	apps      *service.AppService
-	deployer  *service.Deployer
-	runtime   *fakeRuntime
-	builder   *fakeBuilder
-	router    *fakeRouter
-	scheduler *fakeScheduler
-	host      *fakeHost
-	docker    *fakeDocker
-	events    *fakeEvents
-	github    *fakeGitHub
-	source    *fakeSource
-	stopping  chan struct{} // close it to shut the service down
-	dataDir   string        // the Deployer's: Deployment Logs and build checkouts
+	clock    *fakeClock
+	hasher   *fakeHasher
+	hashWait *fakeTimer // AdminService's wait for a hash slot
+	admins   *service.AdminService
+	apps     *service.AppService
+	deployer *service.Deployer
+	runtime  *fakeRuntime
+	builder  *fakeBuilder
+	router   *fakeRouter
+	health   *fakeHealth
+	// timedSettle makes the settle period of a Deployment of an App with
+	// no serving Domain run on clock; while false, it passes at once.
+	timedSettle bool
+	scheduler   *fakeScheduler
+	host        *fakeHost
+	docker      *fakeDocker
+	events      *fakeEvents
+	github      *fakeGitHub
+	source      *fakeSource
+	stopping    chan struct{} // close it to shut the service down
+	dataDir     string        // the Deployer's: Deployment Logs and build checkouts
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
@@ -120,6 +124,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		runtime:   newFakeRuntime(),
 		dataDir:   t.TempDir(),
 		router:    newFakeRouter(),
+		health:    &fakeHealth{},
 		scheduler: &fakeScheduler{},
 		host:      &fakeHost{},
 		events:    &fakeEvents{},
@@ -149,11 +154,12 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		GitHub:      github,
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
 		Runtime:     s.runtime,
-		Health:      fakeHealth{},
+		Health:      s.health,
 		Router:      s.router,
 		Scheduler:   s.scheduler,
 		DataDir:     s.dataDir,
 		Log:         log,
+		After:       s.settleAfter,
 	})
 	s.apps = service.NewAppService(store, store, s.deployer)
 	dash := dashboard.New(dashboard.Deps{

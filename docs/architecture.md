@@ -88,7 +88,10 @@ moves into `service` behind a port.
    under the App's Internal name, with `PORT` set unless the App's env vars
    set it. Startup recovery looks the container up on the recorded port.
    Deleting the Project removes the network.
-4. Health-check the new container. On failure, remove it. The old one keeps serving.
+4. Health-check the new container: over HTTP when the App has a serving
+   Domain, on or off; with none, wait a settle period of 5 s on the
+   Deployer's clock and ask the Runtime whether it is still running. On
+   failure, remove it. The old one keeps serving.
 5. **live**: route each of the App's Domains, as they are now, to the new container,
    remove every route to the previous one, then mark the previous
    deployment **superseded** and remove its container.
