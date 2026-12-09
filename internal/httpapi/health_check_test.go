@@ -113,6 +113,29 @@ func TestADeploymentOfAnAppWhoseServingDomainsAreAllOffRunsTheHealthCheck(t *tes
 	}
 }
 
+// The App's Domains are read when its container has started, not when
+// its Deployment began, so a serving Domain added mid-build counts.
+func TestADeploymentOfAnAppGivenAServingDomainWhileItBuildsRunsTheHealthCheck(t *testing.T) {
+	s := newSeam(t)
+	app := s.createPrivateApp("web")
+	builds := s.builder.hold()
+	dep := s.deploy(app, "")
+	ran := s.runQueuedInBackground()
+	builds.started(t)
+
+	s.mustAddDomain(app, "web.example.test")
+	builds.finish()
+	<-ran
+
+	up := s.upstreamOf(app, dep)
+	if got := s.health.calls(); !slices.Equal(got, []string{up}) {
+		t.Errorf("health checks = %v, want one on %s", got, up)
+	}
+	if got := s.deploymentStatus(app, dep); got != "live" {
+		t.Errorf("status = %q, want live", got)
+	}
+}
+
 func TestADeploymentOfAnAppWithADomainRunsTheHealthCheck(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")

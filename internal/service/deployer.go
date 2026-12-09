@@ -188,7 +188,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
 
-	if err := d.healthy(ctx, app, *dep, logs); err != nil {
+	if err := d.healthy(ctx, app.ID, *dep, logs); err != nil {
 		d.removeContainer(ctx, ctr.ID)
 		return err
 	}
@@ -224,8 +224,13 @@ const settlePeriod = 5 * time.Second
 // healthy waits until dep's container is fit to go live. An App with a
 // serving Domain (on or off) must answer HTTP. One with none may never
 // answer HTTP, so its container need only keep running through
-// settlePeriod.
-func (d *Deployer) healthy(ctx context.Context, app domain.App, dep domain.Deployment, logs io.Writer) error {
+// settlePeriod. The Domains are read now, as they may have changed while
+// the Deployment built.
+func (d *Deployer) healthy(ctx context.Context, appID string, dep domain.Deployment, logs io.Writer) error {
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return fmt.Errorf("read the app's domains: %w", err)
+	}
 	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
 		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
 		if err := d.deps.Health.Wait(ctx, dep.Upstream); err != nil {
