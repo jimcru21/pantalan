@@ -226,7 +226,7 @@ const settlePeriod = 5 * time.Second
 // answer HTTP, so its container need only keep running through
 // settlePeriod.
 func (d *Deployer) healthy(ctx context.Context, app domain.App, dep domain.Deployment, logs io.Writer) error {
-	if len(app.Domains) > 0 {
+	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
 		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
 		if err := d.deps.Health.Wait(ctx, dep.Upstream); err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)

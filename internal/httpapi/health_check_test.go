@@ -93,6 +93,26 @@ func TestADeploymentWhoseContainerExitsDuringTheSettlePeriodFailsAndThePreviousS
 	}
 }
 
+// A Domain that's off still serves the App once turned on, so the App
+// must answer HTTP.
+func TestADeploymentOfAnAppWhoseServingDomainsAreAllOffRunsTheHealthCheck(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	if got := s.setEnabled(app, "web.example.test", false); got.status != 200 {
+		t.Fatalf("turn the Domain off = %d %q, want 200", got.status, got.body)
+	}
+	dep := s.deploy(app, "")
+	s.runQueued()
+
+	up := s.upstreamOf(app, dep)
+	if got := s.health.calls(); !slices.Equal(got, []string{up}) {
+		t.Errorf("health checks = %v, want one on %s", got, up)
+	}
+	if got := s.deploymentStatus(app, dep); got != "live" {
+		t.Errorf("status = %q, want live", got)
+	}
+}
+
 func TestADeploymentOfAnAppWithADomainRunsTheHealthCheck(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")
