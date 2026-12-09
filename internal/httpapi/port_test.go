@@ -24,7 +24,7 @@ func TestADeploymentOfAnAppWithNoPortDetectsIt(t *testing.T) {
 			s := newSeam(t)
 			s.runtime.exposes(tc.exposed...)
 			got := s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(
-				`{"project_id":%q,"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":0}`,
+				`{"project_id":%q,"name":"shop","repo_url":"https://example.test/acme/shop.git","port":0}`,
 				s.project()), withToken(adminToken))
 			if got.status != http.StatusCreated {
 				t.Fatalf("create App with port 0 = %d %q, want 201", got.status, got.body)
@@ -72,7 +72,7 @@ func TestAnImageExposingSeveralPortsFailsTheDeploymentAskingForThePort(t *testin
 	s := newSeam(t)
 	s.runtime.exposes(80, 443)
 	got := s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(
-		`{"project_id":%q,"name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test"}`,
+		`{"project_id":%q,"name":"shop","repo_url":"https://example.test/acme/shop.git"}`,
 		s.project()), withToken(adminToken))
 	if got.status != http.StatusCreated {
 		t.Fatalf("create App with no port = %d %q, want 201", got.status, got.body)

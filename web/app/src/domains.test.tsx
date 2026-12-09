@@ -1,0 +1,474 @@
+import { screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type {
+  App,
+  AddDomainRequest,
+  ErrorResponse,
+  UpdateDomainRequest,
+} from "@/api/generated/httpapi";
+import { anAppListItem, appPageApi } from "@/test/app-fixtures";
+import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
+import { json } from "@/test/network";
+import { projectPageApi } from "@/test/project-fixtures";
+import { renderApp } from "@/test/render";
+
+const shop = aDomain({ hostname: "shop.example.com", created_at: "2026-11-01T09:00:00Z" });
+const www = aDomain({ hostname: "www.shop.example.com", created_at: "2026-11-02T09:00:00Z" });
+const app = anApp({
+  id: "app7",
+  name: "shop",
+  internal_name: "shop-internal",
+  domains: [shop, www],
+});
+
+describe("an App's Domains tab", () => {
+  it("sits between Logs and Settings, at its own address, with a count", async () => {
+    const { user } = renderApp("/apps/app7", { api: appPageApi(app) });
+    const tabs = within(await screen.findByRole("navigation", { name: "App" }));
+    const names = tabs.getAllByRole("link").map((l) => l.textContent?.replace(/[\s\d]+$/, ""));
+    expect(names.indexOf("Domains")).toBeGreaterThan(names.indexOf("Logs"));
+    expect(names.indexOf("Domains")).toBeLessThan(names.indexOf("Settings"));
+
+    await user.click(tabs.getByRole("link", { name: "Domains 2" }));
+
+    expect(window.location.pathname).toBe("/apps/app7/domains");
+    expect(await screen.findByRole("region", { name: "Domains" })).toBeInTheDocument();
+  });
+
+  it("lists the Domains oldest first, with a DNS hint", async () => {
+    renderApp("/apps/app7/domains", { api: appPageApi(app) });
+
+    const panel = await screen.findByRole("region", { name: "Domains" });
+    const rows = within(within(panel).getByRole("list", { name: "Domains" })).getAllByRole(
+      "listitem",
+    );
+    expect(rows.map((r) => within(r).getByRole("link").textContent)).toEqual([
+      "shop.example.com",
+      "www.shop.example.com",
+    ]);
+    expect(within(rows[0]!).getByRole("link")).toHaveAttribute("href", "http://shop.example.com");
+    expect(panel).toHaveTextContent(/A record/);
+    expect(panel).not.toHaveTextContent(/private/i);
+  });
+
+  it("says an App with no Domain is private, reached by its Internal name", async () => {
+    renderApp("/apps/app7/domains", { api: appPageApi({ ...app, domains: [] }) });
+
+    const panel = await screen.findByRole("region", { name: "Domains" });
+    expect(panel).toHaveTextContent(/private/i);
+    expect(panel).toHaveTextContent("shop-internal");
+    expect(within(panel).queryByRole("list", { name: "Domains" })).not.toBeInTheDocument();
+  });
+
+  it("adds a Domain", async () => {
+    const added = aDomain({ hostname: "shop.example.net", created_at: "2026-11-03T09:00:00Z" });
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<App>({ ...app, domains: [shop, www, added] }, { status: 201 }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Domains" });
+    const p = within(panel);
+
+    await user.type(p.getByLabelText("Hostname"), "Shop.Example.net");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    expect(await p.findByRole("link", { name: "shop.example.net" })).toBeInTheDocument();
+    expect(p.getByLabelText("Hostname")).toHaveValue("");
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
+    expect(await post?.request.json()).toEqual({
+      hostname: "Shop.Example.net",
+    } satisfies AddDomainRequest);
+  });
+
+  it("shows a refused hostname's error beside it, keeping what was typed", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<ErrorResponse>(
+            { error: "domain blog.example.com is used by app blog", field: "hostname" },
+            { status: 409 },
+          ),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const hostname = p.getByLabelText("Hostname");
+
+    await user.type(hostname, "blog.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    expect(await p.findByText("domain blog.example.com is used by app blog")).toBeVisible();
+    expect(hostname).toHaveAttribute("aria-invalid", "true");
+    expect(hostname).toHaveAccessibleDescription(/used by app blog/);
+    expect(hostname).toHaveFocus();
+    expect(hostname).toHaveValue("blog.example.com");
+  });
+
+  it("removes a Domain", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "DELETE /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<App>({ ...app, domains: [www] }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.click(p.getByRole("button", { name: "Remove shop.example.com" }));
+
+    expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
+    expect(p.queryByRole("link", { name: "shop.example.com" })).not.toBeInTheDocument();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
+      "DELETE /api/v1/apps/app7/domains/shop.example.com",
+    );
+  });
+});
+
+describe("an App's redirects", () => {
+  const old = aDomain({
+    hostname: "old.shop.example.com",
+    redirect_to: "shop.example.com",
+    created_at: "2026-11-03T09:00:00Z",
+  });
+  const withRedirect = { ...app, domains: [shop, www, old] };
+  const choice = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" })).getByRole("combobox", {
+      name: `${hostname}: serve or redirect`,
+    });
+  const optionsOf = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+
+  it("offers serve or redirect per Domain, with only the App's serving Domains as targets", async () => {
+    renderApp("/apps/app7/domains", { api: appPageApi(withRedirect) });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(choice("www.shop.example.com")).toHaveDisplayValue("Serves");
+    expect(optionsOf(choice("www.shop.example.com"))).toEqual([
+      "Serves",
+      "Redirects to shop.example.com",
+    ]);
+    expect(choice("old.shop.example.com")).toHaveDisplayValue("Redirects to shop.example.com");
+    expect(optionsOf(choice("old.shop.example.com"))).toEqual([
+      "Serves",
+      "Redirects to shop.example.com",
+      "Redirects to www.shop.example.com",
+    ]);
+  });
+
+  it("switches a Domain to redirect, and back to serve", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(withRedirect),
+        "PATCH /api/v1/apps/app7/domains/www.shop.example.com": async (request) => {
+          const { redirect_to } = (await request.clone().json()) as UpdateDomainRequest;
+          return json<App>({
+            ...withRedirect,
+            domains: [shop, { ...www, redirect_to: redirect_to || undefined }, old],
+          });
+        },
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.selectOptions(choice("www.shop.example.com"), "Redirects to shop.example.com");
+    await vi.waitFor(() =>
+      expect(choice("www.shop.example.com")).toHaveDisplayValue("Redirects to shop.example.com"),
+    );
+    await user.selectOptions(choice("www.shop.example.com"), "Serves");
+    await vi.waitFor(() => expect(choice("www.shop.example.com")).toHaveDisplayValue("Serves"));
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([
+      { redirect_to: "shop.example.com" },
+      { redirect_to: "" },
+    ] satisfies UpdateDomainRequest[]);
+  });
+
+  it("shows why a change was refused", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(withRedirect),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<ErrorResponse>(
+            {
+              error:
+                "old.shop.example.com redirects to shop.example.com: change that redirect first",
+              field: "redirect_to",
+            },
+            { status: 409 },
+          ),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.selectOptions(choice("shop.example.com"), "Redirects to www.shop.example.com");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "old.shop.example.com redirects to shop.example.com: change that redirect first",
+    );
+    expect(choice("shop.example.com")).toHaveDisplayValue("Serves");
+  });
+
+  it("adds a redirect, choosing its target from the serving Domains", async () => {
+    const added = aDomain({
+      hostname: "shop.example.net",
+      redirect_to: "www.shop.example.com",
+      created_at: "2026-11-04T09:00:00Z",
+    });
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(withRedirect),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<App>({ ...withRedirect, domains: [shop, www, old, added] }, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const mode = p.getByLabelText("Serve or redirect");
+    expect(optionsOf(mode)).toEqual([
+      "Serve the App",
+      "Redirect to shop.example.com",
+      "Redirect to www.shop.example.com",
+    ]);
+
+    await user.type(p.getByLabelText("Hostname"), "shop.example.net");
+    await user.selectOptions(mode, "Redirect to www.shop.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    expect(await p.findByRole("link", { name: "shop.example.net" })).toBeInTheDocument();
+    expect(mode).toHaveDisplayValue("Serve the App");
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
+    expect(await post?.request.json()).toEqual({
+      hostname: "shop.example.net",
+      redirect_to: "www.shop.example.com",
+    } satisfies AddDomainRequest);
+  });
+
+  it("in the header, links the oldest serving Domain and counts only serving ones", async () => {
+    const first = { ...old, created_at: "2026-10-01T09:00:00Z" };
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: [first, shop] }, [aDeployment({ app_id: "app7" })]),
+    });
+
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "shop.example.com" })).toBeInTheDocument();
+    expect(header).not.toHaveTextContent("+");
+  });
+});
+
+// The Dashboard's own address decides whether a test domain is offered.
+// jsdom can't change host through history, so these reconfigure it.
+const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
+
+describe("Use a test domain", () => {
+  const original = window.location.href;
+  afterEach(() => dom.reconfigure({ url: original }));
+
+  it("at an IPv4 Dashboard address, adds <internal-name>.<ip>.sslip.io", async () => {
+    dom.reconfigure({ url: "https://203.0.113.10:8443/" });
+    const test = aDomain({ hostname: "shop-internal.203.0.113.10.sslip.io" });
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<App>({ ...app, domains: [shop, www, test] }, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.click(p.getByRole("button", { name: "Use a test domain" }));
+
+    expect(
+      await p.findByRole("link", { name: "shop-internal.203.0.113.10.sslip.io" }),
+    ).toHaveAttribute("href", "http://shop-internal.203.0.113.10.sslip.io");
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
+    expect(await post?.request.json()).toEqual({
+      hostname: "shop-internal.203.0.113.10.sslip.io",
+    } satisfies AddDomainRequest);
+  });
+
+  it("at a hostname Dashboard address, is not offered", async () => {
+    dom.reconfigure({ url: "https://pantalan.example.com/" });
+    renderApp("/apps/app7/domains", { api: appPageApi(app) });
+
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    expect(p.getByRole("button", { name: "Add Domain" })).toBeInTheDocument();
+    expect(p.queryByRole("button", { name: "Use a test domain" })).not.toBeInTheDocument();
+  });
+
+  it("shows a refused test domain's error on the Hostname field", async () => {
+    dom.reconfigure({ url: "https://203.0.113.10:8443/" });
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<ErrorResponse>(
+            {
+              error: "domain shop-internal.203.0.113.10.sslip.io is already on this app",
+              field: "hostname",
+            },
+            { status: 409 },
+          ),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.click(p.getByRole("button", { name: "Use a test domain" }));
+
+    expect(await p.findByText(/is already on this app/)).toBeVisible();
+    expect(p.getByLabelText("Hostname")).toHaveAttribute("aria-invalid", "true");
+    expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(/is already on this app/);
+  });
+});
+
+describe("an App's Domain link", () => {
+  it("in the header, is the oldest Domain over http, with +N for the rest", async () => {
+    renderApp("/apps/app7", { api: appPageApi(app, [aDeployment({ app_id: "app7" })]) });
+
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "http://shop.example.com",
+    );
+    expect(header).toHaveTextContent("+1");
+  });
+
+  it("in the header, says Private when the App has no Domain", async () => {
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: [] }, [aDeployment({ app_id: "app7" })]),
+    });
+
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(header).toHaveTextContent("Private");
+    expect(within(header).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("on the App cards, follows the same rule", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [
+        anAppListItem({ id: "a1", name: "web", domains: [shop, www] }),
+        anAppListItem({ id: "a2", name: "worker", domains: [] }),
+      ]),
+    });
+
+    const [web, worker] = within(await screen.findByRole("list", { name: "Apps" })).getAllByRole(
+      "listitem",
+    ) as [HTMLElement, HTMLElement];
+    expect(within(web).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "http://shop.example.com",
+    );
+    expect(web).toHaveTextContent("+1");
+    expect(worker).toHaveTextContent("Private");
+    expect(within(worker).getAllByRole("link")).toHaveLength(1); // only its name
+  });
+});
+
+describe("turning a Domain off and on", () => {
+  const toggle = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" })).getByRole("switch", {
+      name: `${hostname} is on`,
+    });
+
+  it("shows each Domain's toggle, on or off", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [shop, { ...www, enabled: false }] }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(toggle("shop.example.com")).toBeChecked();
+    expect(toggle("www.shop.example.com")).not.toBeChecked();
+  });
+
+  it("turns a Domain off, and back on", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": async (request) => {
+          const { enabled } = (await request.clone().json()) as UpdateDomainRequest;
+          return json<App>({ ...app, domains: [{ ...shop, enabled: enabled ?? true }, www] });
+        },
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(toggle("shop.example.com"));
+    await vi.waitFor(() => expect(toggle("shop.example.com")).not.toBeChecked());
+    await user.click(toggle("shop.example.com"));
+    await vi.waitFor(() => expect(toggle("shop.example.com")).toBeChecked());
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([{ enabled: false }, { enabled: true }] satisfies UpdateDomainRequest[]);
+  });
+
+  it("shows why turning a Domain off was refused", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<ErrorResponse>(
+            {
+              error: "shop.example.net redirects to shop.example.com: change that redirect first",
+              field: "enabled",
+            },
+            { status: 409 },
+          ),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(toggle("shop.example.com"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "shop.example.net redirects to shop.example.com: change that redirect first",
+    );
+    expect(toggle("shop.example.com")).toBeChecked();
+  });
+
+  it("in the header, links the oldest serving Domain that's on", async () => {
+    const third = aDomain({ hostname: "shop.example.net", created_at: "2026-11-03T09:00:00Z" });
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: [{ ...shop, enabled: false }, www, third] }, [
+        aDeployment({ app_id: "app7" }),
+      ]),
+    });
+
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "www.shop.example.com" })).toBeInTheDocument();
+    expect(header).toHaveTextContent("+1");
+  });
+
+  it("in the header, says Off when every Domain is off", async () => {
+    const off = [
+      { ...shop, enabled: false },
+      { ...www, enabled: false },
+    ];
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: off }, [aDeployment({ app_id: "app7" })]),
+    });
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(header).toHaveTextContent("Off");
+    expect(header).not.toHaveTextContent("Private");
+    expect(within(header).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("on the App cards, says Off when every Domain is off", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [
+        anAppListItem({ id: "a1", name: "web", domains: [{ ...shop, enabled: false }] }),
+      ]),
+    });
+
+    const card = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
+    expect(card).toHaveTextContent("Off");
+    expect(within(card).getAllByRole("link")).toHaveLength(1); // only its name
+  });
+});

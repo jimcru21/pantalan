@@ -130,7 +130,9 @@ Apps are created through the API for now. You'll need:
   can build without,
 - optionally the **port** your app listens on inside its container (left
   out, it is detected; every container gets it as `PORT`),
-- a **domain** whose DNS `A` record points at your server.
+- a **domain** whose DNS `A` record points at your server, if the app
+  serves the web. An app with no domain is private: only apps in its
+  Project reach it, by its Internal name.
 
 **1. Get your Admin Token** (on the server):
 
@@ -156,12 +158,16 @@ curl -sk $API/apps \
     "name": "hello",
     "repo_url": "https://github.com/<you>/<repo>.git",
     "branch": "main",
-    "domain": "hello.example.com",
     "port": 8080
   }'
+curl -sk $API/apps/<app-id>/domains \
+  -H "Authorization: Bearer $TOKEN" -d '{"hostname": "hello.example.com"}'
 ```
 
-Each response includes the new `id`. Every app belongs to a Project. Optional fields: `branch` (defaults to
+Each response includes the new `id`. Every app belongs to a Project and
+is served at each of its domains (`domains` in app responses, oldest
+first). A domain added or removed later serves, or stops serving, the
+live Deployment at once. Optional fields: `branch` (defaults to
 `main`), `port` (left out or `0`, it is detected) and `env`, an object of environment variables such as
 `{"DATABASE_URL": "..."}`. App responses list only the names of the env
 vars (`env_names`), never their values.
@@ -196,7 +202,10 @@ curl -skN $API/apps/<app-id>/log/stream -H "Authorization: Bearer $TOKEN"  # App
 
 A Deployment goes `queued` → `building` → `starting` → `live`. If the new
 version fails its health check, it's marked `failed` and the old one keeps
-serving.
+serving. An app with no domain that serves it (none at all, or only
+redirects) skips the HTTP health check: it goes live once its container has
+kept running for a few seconds. One whose serving domains are all off is
+still checked.
 
 **6. Open it:** visit `http://hello.example.com`. 🎉
 
@@ -213,8 +222,11 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first); `?project_id=<id>` lists only that Project's |
 | `POST` | `/apps` | Create an app |
 | `GET` | `/apps/{id}` | Get one app |
-| `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `domain`, `port`; env vars, ID and creation time stay). Takes effect on the next Deployment, but a new `domain` serves the live Deployment at once and the old one stops serving; it doesn't start one |
-| `DELETE` | `/apps/{id}` | Delete an app: its container, images, route, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
+| `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `port`; env vars, domains, ID and creation time stay). Takes effect on the next Deployment; it doesn't start one |
+| `DELETE` | `/apps/{id}` | Delete an app: its container, images, routes, domains, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
+| `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `http://<hostname>` and the same path and query; the target must be a domain of the same app that serves it (`400` otherwise) |
+| `PATCH` | `/apps/{id}/domains/{hostname}` | Change a domain and answer the app: `redirect_to` re-points it, or makes it serve when `""`; `enabled` turns it on or off. A domain that's off answers `404` like an unknown host, but stays the app's, so no other app can add it. New domains are on. Takes effect at once. Making a domain that a redirect that's on points to a redirect, or turning it off, is refused with a `409` naming the redirects to change first |
+| `DELETE` | `/apps/{id}/domains/{hostname}` | Remove a domain and answer the app. It stops serving at once, and another app may then add it. Removing a domain that a redirect that's on points to is refused with a `409` naming the redirects to change first |
 | `GET` | `/apps/{id}/env` | An app's env vars, as dotenv text: `{"env": "KEY=value\n..."}`, sorted by name. The only response with env values |
 | `PUT` | `/apps/{id}/env` | Replace an app's env vars (`{"env": "<dotenv text>"}`; blank and `#` lines ignored, a bad line refused with its line number). Takes effect on the next Deployment; it doesn't start one |
 | `GET` | `/apps/{id}/deployments` | List an app's Deployments |
@@ -227,7 +239,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
 
 Errors answer `{"error": "..."}`. When the error is about one field of the
-body (a `400`, or a `409` for a domain another app has), it also names it:
+body (a `400`, or a `409` for a hostname another app has), it also names it:
 `{"error": "port must be between 1 and 65535, or 0 to detect it", "field": "port"}`.
 
 `GET /healthz` needs no credentials and answers `200` when the service is up.

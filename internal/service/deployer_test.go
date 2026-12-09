@@ -30,7 +30,7 @@ func TestDeploySwitchesTrafficAndRetiresPrevious(t *testing.T) {
 	if second.Status != domain.DeploymentLive {
 		t.Errorf("second status = %s, want live", second.Status)
 	}
-	if got := h.router.routes[app.Domain]; got != second.Upstream {
+	if got := h.router.routes[app.Name+".example.test"]; got != second.Upstream {
 		t.Errorf("route = %q, want %q", got, second.Upstream)
 	}
 	if got := h.get(t, first.ID).Status; got != domain.DeploymentSuperseded {
@@ -59,7 +59,7 @@ func TestFailedHealthCheckKeepsCurrentDeploymentLive(t *testing.T) {
 	if second.Status != domain.DeploymentFailed {
 		t.Errorf("second status = %s, want failed", second.Status)
 	}
-	if got := h.router.routes[app.Domain]; got != first.Upstream {
+	if got := h.router.routes[app.Name+".example.test"]; got != first.Upstream {
 		t.Errorf("route = %q, want it to stay on %q", got, first.Upstream)
 	}
 	if got := h.get(t, first.ID).Status; got != domain.DeploymentLive {
@@ -186,11 +186,13 @@ func (h *harness) createApp(t *testing.T, name string) domain.App {
 		ProjectID: project.ID,
 		Name:      name,
 		RepoURL:   "https://example.test/acme/" + name + ".git",
-		Domain:    name + ".example.test",
 		Port:      8080,
 	})
 	if err != nil {
 		t.Fatalf("create app: %v", err)
+	}
+	if app, err = h.apps.AddDomain(context.Background(), app.ID, name+".example.test", ""); err != nil {
+		t.Fatalf("add domain: %v", err)
 	}
 	return app
 }
@@ -295,6 +297,11 @@ func (*fakeRuntime) RemoveNetwork(context.Context, string) error                
 func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
 func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
 
+func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
+	_, ok := r.containers[id]
+	return ok, nil
+}
+
 // run plants a container as an earlier run of the service left it.
 func (r *fakeRuntime) run(id, name, upstream string) {
 	r.containers[id] = fakeContainer{name: name, upstream: upstream}
@@ -321,15 +328,10 @@ func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
 
 type fakeRouter struct{ routes map[string]string }
 
-func (r *fakeRouter) SetRoute(host, upstream string) { r.routes[host] = upstream }
-func (r *fakeRouter) RemoveRoute(host string)        { delete(r.routes, host) }
-func (*fakeRouter) RemoveRoutesTo(string)            {}
-func (r *fakeRouter) MoveRoute(from, to string) {
-	if upstream, ok := r.routes[from]; ok && from != to {
-		delete(r.routes, from)
-		r.routes[to] = upstream
-	}
-}
+func (r *fakeRouter) SetRoute(host, upstream string)  { r.routes[host] = upstream }
+func (r *fakeRouter) SetRedirect(host, target string) { r.routes[host] = "redirect:" + target }
+func (r *fakeRouter) RemoveRoute(host string)         { delete(r.routes, host) }
+func (*fakeRouter) RemoveRoutesTo(string)             {}
 
 // fakeScheduler records jobs; tests call Deployer.Run themselves.
 type fakeScheduler struct{ enqueued []string }

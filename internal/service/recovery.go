@@ -59,7 +59,7 @@ func (d *Deployer) Recover(ctx context.Context) error {
 	return nil
 }
 
-// restoreRoute points the router at app's live deployment, if it has one,
+// restoreRoute routes app's Domains to its live deployment, if it has one,
 // first refreshing the stored upstream from Docker: routes live only in
 // memory, and a reboot or Docker upgrade gives containers new ports.
 func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
@@ -83,7 +83,9 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 			return fmt.Errorf("save deployment: %w", err)
 		}
 	}
-	d.deps.Router.SetRoute(app.Domain, dep.Upstream)
+	d.routing.Lock()
+	defer d.routing.Unlock()
+	d.serve(app, dep.Upstream)
 	return nil
 }
 

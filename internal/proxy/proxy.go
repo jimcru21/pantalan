@@ -20,9 +20,12 @@ type Proxy struct {
 	routes map[string]route // by lowercased host
 }
 
+// route either proxies to upstream or, when redirect is set, answers a
+// 308 to that host.
 type route struct {
 	upstream string
 	proxy    *httputil.ReverseProxy
+	redirect string
 }
 
 func New(log *slog.Logger) *Proxy {
@@ -50,6 +53,15 @@ func (p *Proxy) SetRoute(host, upstream string) {
 	p.routes[strings.ToLower(host)] = route{upstream: upstream, proxy: rp}
 }
 
+// SetRedirect answers requests for host with a 308 to the same path and
+// query on target, over http, replacing any route host had.
+func (p *Proxy) SetRedirect(host, target string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.routes[strings.ToLower(host)] = route{redirect: target}
+}
+
+// RemoveRoute removes host's route, whether it proxies or redirects.
 func (p *Proxy) RemoveRoute(host string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -57,28 +69,15 @@ func (p *Proxy) RemoveRoute(host string) {
 }
 
 // RemoveRoutesTo removes every route to upstream, whatever its host.
+// Redirects stay.
 func (p *Proxy) RemoveRoutesTo(upstream string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for host, r := range p.routes {
-		if r.upstream == upstream {
+		if r.redirect == "" && r.upstream == upstream {
 			delete(p.routes, host)
 		}
 	}
-}
-
-// MoveRoute serves from's upstream under to instead, replacing any route
-// to had, in one step. It does nothing when from has no route.
-func (p *Proxy) MoveRoute(from, to string) {
-	from, to = strings.ToLower(from), strings.ToLower(to)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	r, ok := p.routes[from]
-	if !ok || from == to {
-		return
-	}
-	delete(p.routes, from)
-	p.routes[to] = r
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +90,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.RUnlock()
 	if !ok {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
+		return
+	}
+	if rt.redirect != "" {
+		http.Redirect(w, r, "http://"+rt.redirect+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
 	rt.proxy.ServeHTTP(w, r)

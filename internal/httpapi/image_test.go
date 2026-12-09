@@ -11,23 +11,25 @@ import (
 // An App whose Source is an Image is pulled instead of fetched and built,
 // then started and served like any other App.
 
-// imageApp creates an App named name, in the seam's Project, whose Source
-// is image, and returns its ID. It sets no port, so the port is detected.
+// imageApp creates an App named name, served at <name>.example.test, in
+// the seam's Project, whose Source is image, and returns its ID. It sets no port, so the port is detected.
 func (s *seam) imageApp(name, image string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"build_type":"image","image":%q,"domain":"%s.example.test"}`,
-		s.project(), name, image, name)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"build_type":"image","image":%q}`,
+		s.project(), name, image)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create Image App %s = %d %q, want 201", name, got.status, got.body)
 	}
-	return field(s.t, got, "id").(string)
+	app := field(s.t, got, "id").(string)
+	s.mustAddDomain(app, name+".example.test")
+	return app
 }
 
 func TestAnImageAppNeedsNoRepositoryAndDeploysByPullingTheImage(t *testing.T) {
 	s := newSeam(t)
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"db-ui","build_type":"image","image":"ghcr.io/acme/db-ui:1.4","domain":"db-ui.example.test"}`,
+		`{"project_id":"`+s.project()+`","name":"db-ui","build_type":"image","image":"ghcr.io/acme/db-ui:1.4"}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated {
 		t.Fatalf("POST /api/v1/apps with an Image = %d %q, want 201", created.status, created.body)
@@ -38,6 +40,7 @@ func TestAnImageAppNeedsNoRepositoryAndDeploysByPullingTheImage(t *testing.T) {
 		}
 	}
 	app := field(t, created, "id").(string)
+	s.mustAddDomain(app, "db-ui.example.test")
 
 	id, status, failure := s.deployed(app)
 
@@ -65,7 +68,7 @@ func TestAnImageAppNeedsNoRepositoryAndDeploysByPullingTheImage(t *testing.T) {
 func TestAnImageMustBeOneReferenceThatIsNotAFlag(t *testing.T) {
 	for name, image := range map[string]string{"an empty Image": `""`, "an Image with a space": `"nginx latest"`, "an Image starting with a dash": `"-oProxy"`} {
 		body := func(s *seam) string {
-			return `{"project_id":"` + s.project() + `","name":"shop","build_type":"image","image":` + image + `,"domain":"shop.example.test"}`
+			return `{"project_id":"` + s.project() + `","name":"shop","build_type":"image","image":` + image + `}`
 		}
 		t.Run("create with "+name, func(t *testing.T) {
 			s := newSeam(t)
@@ -101,13 +104,13 @@ func TestAnImageWithNoTagOrPinnedToADigestIsAccepted(t *testing.T) {
 func TestEachSourceStoresNoneOfTheOthersSettings(t *testing.T) {
 	s := newSeam(t)
 	git := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","image":"nginx","domain":"web.example.test"}`,
+		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","image":"nginx"}`,
 		withToken(adminToken))
 	if git.status != http.StatusCreated || field(t, git, "image") != "" || field(t, git, "build_type") != "dockerfile" {
 		t.Errorf("a git App given an Image = %d %q, want 201 with no image", git.status, git.body)
 	}
 	image := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"db","build_type":"image","image":"postgres:17","repo_url":"https://example.test/acme/db.git","branch":"main","dockerfile_path":"Dockerfile","docker_context":".","build_stage":"prod","domain":"db.example.test"}`,
+		`{"project_id":"`+s.project()+`","name":"db","build_type":"image","image":"postgres:17","repo_url":"https://example.test/acme/db.git","branch":"main","dockerfile_path":"Dockerfile","docker_context":".","build_stage":"prod"}`,
 		withToken(adminToken))
 	if image.status != http.StatusCreated {
 		t.Fatalf("an Image App given git settings = %d %q, want 201", image.status, image.body)
@@ -223,7 +226,7 @@ func TestASavedAppSwitchesBetweenGitAndAnImageAtItsNextDeployment(t *testing.T) 
 	route := s.router.table()["web.example.test"]
 
 	toImage := s.do(http.MethodPut, "/api/v1/apps/"+app,
-		`{"project_id":"`+s.project()+`","name":"web","build_type":"image","image":"nginx","domain":"web.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"web","build_type":"image","image":"nginx","port":8080}`,
 		withToken(adminToken))
 	if toImage.status != http.StatusOK || field(t, toImage, "image") != "nginx" || field(t, toImage, "repo_url") != "" || field(t, toImage, "branch") != "" {
 		t.Fatalf("PUT to an Image = %d %q, want 200 with the Image and no repository or branch", toImage.status, toImage.body)
@@ -236,7 +239,7 @@ func TestASavedAppSwitchesBetweenGitAndAnImageAtItsNextDeployment(t *testing.T) 
 	}
 
 	toGit := s.do(http.MethodPut, "/api/v1/apps/"+app,
-		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","build_type":"railpack","domain":"web.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","build_type":"railpack","port":8080}`,
 		withToken(adminToken))
 	if toGit.status != http.StatusOK || field(t, toGit, "image") != "" || field(t, toGit, "branch") != "main" {
 		t.Fatalf("PUT back to git = %d %q, want 200 with no Image and branch main", toGit.status, toGit.body)

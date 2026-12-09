@@ -9,7 +9,7 @@ import (
 
 // newApp is the body of a POST /api/v1/apps that creates an App.
 func (s *seam) newApp() string {
-	return `{"project_id":"` + s.project() + `","name":"web","repo_url":"https://example.test/acme/web.git","domain":"web.example.test","port":8080}`
+	return `{"project_id":"` + s.project() + `","name":"web","repo_url":"https://example.test/acme/web.git","port":8080}`
 }
 
 func TestTheAPIAcceptsTheAdminToken(t *testing.T) {

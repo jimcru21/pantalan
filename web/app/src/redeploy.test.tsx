@@ -6,7 +6,7 @@ import { BuildImage } from "@/api/generated/domain";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
 
-const app = anApp({ id: "app7", name: "shop", branch: "release", domain: "shop.example.com" });
+const app = anApp({ id: "app7", name: "shop", branch: "release" });
 const good = aDeployment({
   id: "dep-good",
   app_id: "app7",

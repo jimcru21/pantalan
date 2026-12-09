@@ -8,8 +8,8 @@ import type * as domain from "./domain";
  * AppSettings is what an Admin chooses for an App, and the body of
  * PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
  * the App. Branch defaults to "main" and BuildType to
- * "dockerfile". Env vars have their own endpoint, and an App's ID and
- * creation time never change.
+ * "dockerfile". Env vars and Domains have their own endpoints, and an
+ * App's ID and creation time never change.
  */
 export interface AppSettings {
   project_id: string;
@@ -25,7 +25,6 @@ export interface AppSettings {
    */
   registry_username?: string;
   registry_password?: string;
-  domain: string;
   port: number /* int */;
   /**
    * The Dockerfile build's settings; see domain.App.
@@ -47,7 +46,6 @@ export interface CreateAppRequest {
   image?: string;
   registry_username?: string;
   registry_password?: string;
-  domain: string;
   port: number /* int */;
   dockerfile_path?: string;
   docker_context?: string;
@@ -75,6 +73,36 @@ export interface App extends domain.App {
  */
 export interface AppListItem extends App {
   latest_deployment?: domain.Deployment;
+}
+
+//////////
+// source: domains.go
+
+/**
+ * AddDomainRequest is the body of POST /api/v1/apps/{id}/domains: the
+ * hostname to serve the App at, bare, in any case (it is stored
+ * lowercase), and, to redirect instead of serve, the serving Domain of
+ * the App to redirect to.
+ */
+export interface AddDomainRequest {
+  hostname: string;
+  redirect_to?: string;
+}
+/**
+ * UpdateDomainRequest is the body of PATCH
+ * /api/v1/apps/{id}/domains/{hostname}. A field left out stays as it is.
+ */
+export interface UpdateDomainRequest {
+  /**
+   * RedirectTo makes the Domain redirect to that serving Domain of the
+   * App, or serve when it is "".
+   */
+  redirect_to?: string;
+  /**
+   * Enabled turns the Domain on, or off: the proxy stops answering for
+   * it, but its hostname stays the App's.
+   */
+  enabled?: boolean;
 }
 
 //////////

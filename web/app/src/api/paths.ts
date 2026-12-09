@@ -24,6 +24,11 @@ export const appPaths = {
   apps,
   /** GET, PUT (settings) and DELETE one App. */
   app,
+  /** POST a Domain to the App. */
+  domains: (appId: string) => `${app(appId)}/domains`,
+  /** PATCH or DELETE one Domain of the App. */
+  domain: (appId: string, hostname: string) =>
+    `${app(appId)}/domains/${encodeURIComponent(hostname)}`,
   /** GET and PUT the App's env vars as dotenv text. */
   env: (appId: string) => `${app(appId)}/env`,
   /** GET the App's Deployments, POST to deploy. */

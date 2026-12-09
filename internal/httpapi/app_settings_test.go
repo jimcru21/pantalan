@@ -13,7 +13,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	session := s.signedIn()
 
 	got := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"release","build_type":"dockerfile","domain":"shop.example.test","port":3000}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"release","build_type":"dockerfile","port":3000}`,
 		withSession(session))
 
 	if got.status != http.StatusCreated {
@@ -25,7 +25,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	}
 	want := map[string]any{
 		"name": "shop", "repo_url": "https://example.test/acme/shop.git", "branch": "release",
-		"build_type": "dockerfile", "domain": "shop.example.test", "port": 3000.0,
+		"build_type": "dockerfile", "port": 3000.0,
 	}
 	for path, v := range want {
 		if field(t, got, path) != v {
@@ -41,7 +41,7 @@ func TestACreatedAppDefaultsToBranchMainAndADockerfile(t *testing.T) {
 	s := newSeam(t)
 
 	got := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","port":3000}`,
 		withToken(adminToken))
 
 	if got.status != http.StatusCreated || field(t, got, "branch") != "main" || field(t, got, "build_type") != "dockerfile" {
@@ -53,7 +53,7 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 	s := newSeam(t)
 	session := s.signedIn()
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":3000,"env":{"DATABASE_URL":"postgres://db"}}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","port":3000,"env":{"DATABASE_URL":"postgres://db"}}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated {
 		t.Fatalf("create = %d %q, want 201", created.status, created.body)
@@ -62,28 +62,15 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 	createdAt := field(t, created, "created_at")
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"dockerfile","domain":"store.example.test","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod"}`,
+		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"dockerfile","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod"}`,
 		withSession(session))
 
 	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","internal_name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
-		`"build_type":"dockerfile","image":"","registry_username":"","domain":"store.example.test","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod",` +
-		`"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt) + `}`
+		`"build_type":"dockerfile","image":"","registry_username":"","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod",` +
+		`"domains":[],"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt) + `}`
 	assertJSON(t, "PUT /api/v1/apps/{id}", got, http.StatusOK, want)
 	assertJSON(t, "GET the updated App", s.get("/api/v1/apps/"+id, withSession(session)), http.StatusOK, want)
 	assertJSON(t, "GET the updated App's env", s.get("/api/v1/apps/"+id+"/env", withSession(session)), http.StatusOK, `{"env":"DATABASE_URL=postgres://db\n"}`)
-}
-
-func TestAnUpdateCanKeepTheAppsOwnDomain(t *testing.T) {
-	s := newSeam(t)
-	id := s.createApp("shop")
-
-	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","domain":"SHOP.example.test","port":8080}`,
-		withToken(adminToken))
-
-	if got.status != http.StatusOK || field(t, got, "branch") != "next" {
-		t.Errorf("PUT keeping the App's own domain = %d %q, want 200", got.status, got.body)
-	}
 }
 
 func TestEditingAnAppNeverStartsADeployment(t *testing.T) {
@@ -91,7 +78,7 @@ func TestEditingAnAppNeverStartsADeployment(t *testing.T) {
 	id := s.createApp("shop")
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","domain":"shop.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","branch":"next","port":8080}`,
 		withToken(adminToken))
 	if got.status != http.StatusOK {
 		t.Fatalf("PUT = %d %q, want 200", got.status, got.body)
@@ -104,7 +91,7 @@ func TestUpdatingAnUnknownAppIsNotFound(t *testing.T) {
 	s := newSeam(t)
 
 	got := s.do(http.MethodPut, "/api/v1/apps/nosuchapp",
-		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","port":8080}`,
 		withSession(s.signedIn()))
 
 	if got.status != http.StatusNotFound {
@@ -130,7 +117,7 @@ func TestAnEditCannotChangeEnvVarsOrTheIDOrCreationTime(t *testing.T) {
 			before := s.get("/api/v1/apps/"+id, withToken(adminToken))
 
 			got := s.do(http.MethodPut, "/api/v1/apps/"+id,
-				`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080`+extra+`}`,
+				`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/shop.git","port":8080`+extra+`}`,
 				withToken(adminToken))
 
 			if got.status != http.StatusBadRequest {
@@ -150,7 +137,6 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		"repo_url":        `"https://example.test/acme/shop.git"`,
 		"branch":          `"main"`,
 		"build_type":      `"dockerfile"`,
-		"domain":          `"shop.example.test"`,
 		"port":            `8080`,
 		"dockerfile_path": `"docker/Dockerfile"`,
 		"docker_context":  `"."`,
@@ -174,15 +160,13 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 		{"an absolute context", "docker_context", `"/"`, http.StatusBadRequest},
 		{"a context leaving the checkout", "docker_context", `"app/../.."`, http.StatusBadRequest},
 		{"a build stage starting with a dash", "build_stage", `"-x"`, http.StatusBadRequest},
-		{"a domain with a scheme", "domain", `"https://shop.example.test"`, http.StatusBadRequest},
 		{"a negative port", "port", `-1`, http.StatusBadRequest},
 		{"a port too high", "port", `65536`, http.StatusBadRequest},
 		{"a port that is not a number", "port", `"8080"`, http.StatusBadRequest},
-		{"another App's domain", "domain", `"taken.example.test"`, http.StatusConflict},
 	}
 	body := func(s *seam, field, value string) string {
 		out := "{"
-		for _, k := range []string{"project_id", "name", "repo_url", "branch", "build_type", "domain", "port", "dockerfile_path", "docker_context", "build_stage"} {
+		for _, k := range []string{"project_id", "name", "repo_url", "branch", "build_type", "port", "dockerfile_path", "docker_context", "build_stage"} {
 			v := valid[k]
 			if k == "project_id" {
 				v = `"` + s.project() + `"`
@@ -229,7 +213,7 @@ func TestEachValidationErrorNamesItsField(t *testing.T) {
 	t.Run("create with a bad env name", func(t *testing.T) {
 		s := newSeam(t)
 		got := s.do(http.MethodPost, "/api/v1/apps",
-			`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","domain":"shop.example.test","port":8080,"env":{"A=B":"1"}}`,
+			`{"project_id":"`+s.project()+`","name":"shop","repo_url":"https://example.test/acme/shop.git","port":8080,"env":{"A=B":"1"}}`,
 			withToken(adminToken))
 		check(t, "POST /api/v1/apps", got, http.StatusBadRequest, "env")
 	})

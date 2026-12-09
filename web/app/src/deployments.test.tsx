@@ -5,7 +5,7 @@ import { aDeployment, anApp } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
 
-const app = anApp({ id: "app7", name: "shop", branch: "release", domain: "shop.example.com" });
+const app = anApp({ id: "app7", name: "shop", branch: "release" });
 const live = aDeployment({
   id: "dep-live",
   app_id: "app7",
@@ -246,9 +246,9 @@ describe("a Deployment's page", () => {
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(page).toHaveTextContent("Failed");
     expect(page).toHaveTextContent("health check: no answer on port 8080");
-    expect(
-      await within(page).findByText(/still live and serving shop\.example\.com/),
-    ).toHaveTextContent("Deployment dep-live (v1 at 1111111)");
+    expect(await within(page).findByText(/still live/)).toHaveTextContent(
+      "Deployment dep-live (v1 at 1111111)",
+    );
     expect(within(page).getByRole("link", { name: "dep-live" })).toHaveAttribute(
       "href",
       "/apps/app7/deployments/dep-live",

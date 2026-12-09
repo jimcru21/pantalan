@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +34,8 @@ type DeployerDeps struct {
 	Scheduler Scheduler
 	DataDir   string // holds builds/ (scratch checkouts) and logs/
 	Log       *slog.Logger
+	// After is the clock the settle period is timed on; nil is time.After.
+	After func(time.Duration) <-chan time.Time
 }
 
 // Deployer runs the deploy pipeline: fetch → build (or pull an Image) →
@@ -48,14 +52,14 @@ type Deployer struct {
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
 	starting sync.RWMutex
-	// routing is held while a route changes along with the App's domain
-	// it is read for: at go-live and when an edit moves the domain. So a
-	// go-live never routes a domain an edit has just moved away from.
-	routing sync.Mutex
+	domainRouting
 }
 
 func NewDeployer(deps DeployerDeps) *Deployer {
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}}
+	if deps.After == nil {
+		deps.After = time.After
+	}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, domainRouting: domainRouting{serving: map[string]string{}}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -177,10 +181,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
 
-	fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", ctr.Upstream)
-	if err := d.deps.Health.Wait(ctx, ctr.Upstream); err != nil {
+	if err := d.healthy(ctx, app.ID, *dep, logs); err != nil {
 		d.removeContainer(ctx, ctr.ID)
-		return fmt.Errorf("health check on port %d: %w", dep.Port, err)
+		return err
 	}
 
 	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
@@ -190,12 +193,57 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return fmt.Errorf("find live deployment: %w", err)
 	}
 
-	host := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
+	hostnames, app := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
 	dep.Status = domain.DeploymentLive
-	fmt.Fprintf(logs, "==> live at %s\n", host)
+	switch {
+	case len(hostnames) > 0:
+		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
+	case slices.ContainsFunc(app.Domains, domain.Domain.Serves):
+		fmt.Fprintln(logs, "==> live, but every Domain that serves the App is off")
+	default:
+		fmt.Fprintln(logs, "==> live, private: the App has no Domain")
+	}
 
 	if hasPrevious {
 		d.retire(ctx, previous)
+	}
+	return nil
+}
+
+// settlePeriod is how long the container of an App with no serving
+// Domain must keep running for its Deployment to go live.
+const settlePeriod = 5 * time.Second
+
+// healthy waits until dep's container is fit to go live. An App with a
+// serving Domain (on or off) must answer HTTP. One with none may never
+// answer HTTP, so its container need only keep running through
+// settlePeriod. The Domains are read now, as they may have changed while
+// the Deployment built.
+func (d *Deployer) healthy(ctx context.Context, appID string, dep domain.Deployment, logs io.Writer) error {
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return fmt.Errorf("read the app's domains: %w", err)
+	}
+	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
+		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
+		if err := d.deps.Health.Wait(ctx, dep.Upstream); err != nil {
+			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
+		}
+		return nil
+	}
+	fmt.Fprintln(logs, "==> skipping the HTTP health check: the App has no serving Domain")
+	fmt.Fprintf(logs, "==> waiting %s for the container to keep running\n", settlePeriod)
+	select {
+	case <-d.deps.After(settlePeriod):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	running, err := d.deps.Runtime.Running(ctx, dep.ContainerID)
+	if err != nil {
+		return fmt.Errorf("check the container is running: %w", err)
+	}
+	if !running {
+		return fmt.Errorf("the container stopped within %s of starting", settlePeriod)
 	}
 	return nil
 }
@@ -284,44 +332,6 @@ func (d *Deployer) port(ctx context.Context, app domain.App, image string) (int,
 		return exposed[0], nil
 	}
 	return 0, fmt.Errorf("the image exposes ports %v: set the App's port", exposed)
-}
-
-// goLive routes the App's domain to upstream and stops routing anything
-// to the previous live Deployment's upstream (none when empty), and
-// returns the domain. The domain is read again here, because an edit may
-// have changed it while the Deployment built; removing every route to
-// the previous upstream also removes one left under an older domain.
-func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previous string) (host string) {
-	d.routing.Lock()
-	defer d.routing.Unlock()
-	host = app.Domain
-	if current, err := d.deps.Apps.GetApp(ctx, app.ID); err == nil {
-		host = current.Domain
-	} else {
-		d.deps.Log.Warn("read app domain at go-live", "app", app.ID, "err", err)
-	}
-	d.deps.Router.SetRoute(host, upstream)
-	if previous != "" && previous != upstream {
-		d.deps.Router.RemoveRoutesTo(previous)
-	}
-	return host
-}
-
-// MoveDomain moves the route of the App with ID appID from its domain
-// before an edit, from, to the domain it has now, so its live Deployment
-// is served under the new domain at once and the old one serves nothing.
-// AppService.Update calls it once the edit is stored. With nothing live,
-// there is no route to move.
-func (d *Deployer) MoveDomain(ctx context.Context, appID, from string) {
-	d.routing.Lock()
-	defer d.routing.Unlock()
-	app, err := d.deps.Apps.GetApp(ctx, appID)
-	if err != nil {
-		// The next go-live routes the domain the App has then.
-		d.deps.Log.Warn("move route to the app's new domain", "app", appID, "err", err)
-		return
-	}
-	d.deps.Router.MoveRoute(from, app.Domain)
 }
 
 // Reconnect moves an App's live container to match an edit that moves

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"modernc.org/sqlite"
@@ -23,19 +22,19 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, domain, port, dockerfile_path, docker_context, build_stage, env, created_at`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, env, created_at`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Domain, app.Port,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, env,
 		formatTime(app.CreatedAt), domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
-		return s.appTaken(ctx, app, err)
+		return s.appTaken(ctx, app)
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
@@ -43,16 +42,16 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	return err
 }
 
-// UpdateApp writes the settings columns only, so env vars and the
-// creation time stay as they are.
+// UpdateApp writes the settings columns only, so env vars, Domains and
+// the creation time stay as they are.
 func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, image = ?, registry_username = ?, registry_password = ?, domain = ?, port = ?,
+		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, image = ?, registry_username = ?, registry_password = ?, port = ?,
 			dockerfile_path = ?, docker_context = ?, build_stage = ? WHERE id = ?`,
-		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Domain, app.Port,
+		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.ID)
 	if isUniqueViolation(err) {
-		return s.appTaken(ctx, app, err)
+		return s.appTaken(ctx, app)
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
@@ -76,7 +75,41 @@ func (s *Store) SetAppEnv(ctx context.Context, id string, env map[string]string)
 	return touchedRow(res, appNotFound(id))
 }
 
-// DeleteApp deletes the App with ID id and its Deployments, at once.
+// AddDomain adds d to the Domains of the App with ID appID.
+func (s *Store) AddDomain(ctx context.Context, appID string, d domain.Domain) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO domains (hostname, app_id, redirect_to, enabled, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?)`,
+		d.Hostname, appID, d.RedirectTo, d.Enabled, formatTime(d.CreatedAt))
+	if isUniqueViolation(err) {
+		return s.domainTaken(ctx, d.Hostname)
+	}
+	if isForeignKeyViolation(err) {
+		return appNotFound(appID)
+	}
+	return err
+}
+
+// UpdateDomain writes d's redirect target and on/off flag to the Domain of the App with
+// ID appID that has d's hostname.
+func (s *Store) UpdateDomain(ctx context.Context, appID string, d domain.Domain) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE domains SET redirect_to = NULLIF(?, ''), enabled = ? WHERE app_id = ? AND hostname = ?`, d.RedirectTo, d.Enabled, appID, d.Hostname)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("domain %s of app %s: %w", d.Hostname, appID, domain.ErrNotFound))
+}
+
+// RemoveDomain removes hostname, in any case, from the Domains of the App
+// with ID appID.
+func (s *Store) RemoveDomain(ctx context.Context, appID, hostname string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM domains WHERE app_id = ? AND hostname = ?`, appID, hostname)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound))
+}
+
+// DeleteApp deletes the App with ID id, its Deployments and its Domains,
+// at once.
 func (s *Store) DeleteApp(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM deployments WHERE app_id = ?`, id); err != nil {
@@ -114,12 +147,9 @@ func marshalEnv(env map[string]string) (string, error) {
 	return string(data), err
 }
 
-// appTaken is the conflict for app's unique violation err: its Internal
-// name, which another App in its Project has, or its domain.
-func (s *Store) appTaken(ctx context.Context, app domain.App, err error) error {
-	if !strings.Contains(err.Error(), "apps.internal_name") {
-		return s.domainTaken(ctx, app.Domain)
-	}
+// appTaken is the conflict for app's unique violation: its Internal
+// name, which another App in its Project has.
+func (s *Store) appTaken(ctx context.Context, app domain.App) error {
 	name := domain.InternalName(app.Name)
 	var holder string
 	if err := s.db.QueryRowContext(ctx, `SELECT name FROM apps WHERE project_id = ? AND internal_name = ?`, app.ProjectID, name).Scan(&holder); err != nil {
@@ -128,18 +158,19 @@ func (s *Store) appTaken(ctx context.Context, app domain.App, err error) error {
 	return domain.ConflictingField("name", fmt.Sprintf("app %s in this Project has the Internal name %s", holder, name))
 }
 
-// domainTaken is the conflict for a domain another App already has.
+// domainTaken is the conflict for a hostname an App already has.
 func (s *Store) domainTaken(ctx context.Context, host string) error {
 	var holder string
-	if err := s.db.QueryRowContext(ctx, `SELECT name FROM apps WHERE domain = ?`, host).Scan(&holder); err != nil {
-		return domain.ConflictingField("domain", fmt.Sprintf("domain %s is already in use", host))
+	if err := s.db.QueryRowContext(ctx, `SELECT apps.name FROM domains JOIN apps ON apps.id = domains.app_id WHERE domains.hostname = ?`, host).Scan(&holder); err != nil {
+		return domain.ConflictingField("hostname", fmt.Sprintf("domain %s is already in use", host))
 	}
-	return domain.ConflictingField("domain", fmt.Sprintf("domain %s is used by app %s", host, holder))
+	return domain.ConflictingField("hostname", fmt.Sprintf("domain %s is used by app %s", host, holder))
 }
 
+// isUniqueViolation is true for a UNIQUE or PRIMARY KEY constraint's error.
 func isUniqueViolation(err error) bool {
 	var e *sqlite.Error
-	return errors.As(err, &e) && e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
 }
 
 func isForeignKeyViolation(err error) bool {
@@ -157,7 +188,38 @@ func (s *Store) GetApp(ctx context.Context, id string) (domain.App, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.App{}, fmt.Errorf("app %s: %w", id, domain.ErrNotFound)
 	}
-	return app, err
+	if err != nil {
+		return domain.App{}, err
+	}
+	domains, err := s.domains(ctx, `WHERE app_id = ?`, id)
+	if err != nil {
+		return domain.App{}, err
+	}
+	app.Domains = append(app.Domains, domains[id]...)
+	return app, nil
+}
+
+// domains reads the Domains that where (a WHERE clause, or "") selects,
+// by App ID, each App's oldest first.
+func (s *Store) domains(ctx context.Context, where string, args ...any) (map[string][]domain.Domain, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT app_id, hostname, coalesce(redirect_to, ''), enabled, created_at FROM domains `+where+` ORDER BY created_at, rowid`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byApp := map[string][]domain.Domain{}
+	for rows.Next() {
+		var appID, createdAt string
+		var d domain.Domain
+		if err := rows.Scan(&appID, &d.Hostname, &d.RedirectTo, &d.Enabled, &createdAt); err != nil {
+			return nil, err
+		}
+		if d.CreatedAt, err = parseTime(createdAt); err != nil {
+			return nil, fmt.Errorf("domain %s created_at: %w", d.Hostname, err)
+		}
+		byApp[appID] = append(byApp[appID], d)
+	}
+	return byApp, rows.Err()
 }
 
 func (s *Store) ListApps(ctx context.Context) ([]domain.App, error) {
@@ -194,19 +256,29 @@ func (s *Store) queryApps(ctx context.Context, query string, args ...any) ([]dom
 		}
 		apps = append(apps, app)
 	}
-	return apps, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	domains, err := s.domains(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range apps {
+		apps[i].Domains = append(apps[i].Domains, domains[apps[i].ID]...)
+	}
+	return apps, nil
 }
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanApp(row scanner) (domain.App, error) {
 	var (
-		app       domain.App
+		app       = domain.App{Domains: []domain.Domain{}}
 		buildType string
 		env       string
 		createdAt string
 	)
-	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Domain, &app.Port,
+	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
 		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &env, &createdAt); err != nil {
 		return domain.App{}, err
 	}

@@ -135,9 +135,9 @@ func TestAnAppIsCreatedInAProjectAndCarriesItsProjectID(t *testing.T) {
 func TestAnAppNeedsAnExistingProject(t *testing.T) {
 	s := newSeam(t)
 	id := s.createApp("web")
-	const settings = `"name":"web","repo_url":"https://example.test/acme/web.git","domain":"web.example.test","port":8080`
+	const settings = `"name":"web","repo_url":"https://example.test/acme/web.git","port":8080`
 	// Its own domain, so only the Project can be wrong.
-	const fresh = `"name":"api","repo_url":"https://example.test/acme/api.git","domain":"api.example.test","port":8080`
+	const fresh = `"name":"api","repo_url":"https://example.test/acme/api.git","port":8080`
 
 	for _, tc := range []struct{ name, method, path, body, msg string }{
 		{"create with none", http.MethodPost, "/api/v1/apps", "{" + fresh + "}", "project_id is required"},

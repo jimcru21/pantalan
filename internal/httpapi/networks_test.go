@@ -17,7 +17,7 @@ import (
 
 func TestAnAppsInternalNameComesFromItsNameAndIsReadOnly(t *testing.T) {
 	s := newSeam(t)
-	body := fmt.Sprintf(`{"project_id":%q,"name":"  My  API! v2 ","repo_url":"https://example.test/acme/api.git","domain":"api.example.test","port":8080}`, s.project())
+	body := fmt.Sprintf(`{"project_id":%q,"name":"  My  API! v2 ","repo_url":"https://example.test/acme/api.git","port":8080}`, s.project())
 	created := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if created.status != http.StatusCreated || field(t, created, "internal_name") != "my-api-v2" {
 		t.Fatalf("POST an App named \"  My  API! v2 \" = %d %q, want 201 with internal_name my-api-v2", created.status, created.body)
@@ -27,7 +27,7 @@ func TestAnAppsInternalNameComesFromItsNameAndIsReadOnly(t *testing.T) {
 		t.Errorf("GET /api/v1/apps = %+v, want the App with internal_name my-api-v2", apps)
 	}
 
-	settable := fmt.Sprintf(`{"project_id":%q,"name":"api","internal_name":"other","repo_url":"https://example.test/acme/api.git","domain":"api.example.test","port":8080}`, s.project())
+	settable := fmt.Sprintf(`{"project_id":%q,"name":"api","internal_name":"other","repo_url":"https://example.test/acme/api.git","port":8080}`, s.project())
 	if got := s.do(http.MethodPut, "/api/v1/apps/"+id, settable, withToken(adminToken)); got.status != http.StatusBadRequest {
 		t.Errorf("PUT with an internal_name = %d %q, want 400", got.status, got.body)
 	}
@@ -43,7 +43,7 @@ func TestANameThatGivesNoUsableInternalNameIsRefused(t *testing.T) {
 		{"64 characters once lowercased and joined", strings.Repeat("ab ", 21) + "a"},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
-			settings := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/x.git","domain":"x.example.test","port":8080}`, s.project(), tc.name)
+			settings := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/x.git","port":8080}`, s.project(), tc.name)
 			for _, req := range []struct{ method, path string }{{http.MethodPost, "/api/v1/apps"}, {http.MethodPut, "/api/v1/apps/" + id}} {
 				if got := s.do(req.method, req.path, settings, withToken(adminToken)); got.status != http.StatusBadRequest || field(t, got, "field") != "name" {
 					t.Errorf("%s %s named %q = %d %q, want 400 about name", req.method, req.path, tc.name, got.status, got.body)
@@ -51,7 +51,7 @@ func TestANameThatGivesNoUsableInternalNameIsRefused(t *testing.T) {
 			}
 		})
 	}
-	if got := s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/x.git","domain":"x.example.test","port":8080}`, s.project(), longest), withToken(adminToken)); got.status != http.StatusCreated {
+	if got := s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/x.git","port":8080}`, s.project(), longest), withToken(adminToken)); got.status != http.StatusCreated {
 		t.Errorf("POST an App whose Internal name has 63 characters = %d %q, want 201", got.status, got.body)
 	}
 }
@@ -61,13 +61,13 @@ func TestAnInternalNameClashWithinAProjectIsAConflict(t *testing.T) {
 	s.createApp("my-api")
 	other := s.createApp("web")
 	elsewhere := s.createProject("Elsewhere")
-	appBody := func(project, name, host string) string {
-		return fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/x.git","domain":%q,"port":8080}`, project, name, host)
+	appBody := func(project, name string) string {
+		return fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/x.git","port":8080}`, project, name)
 	}
 
 	for _, tc := range []struct{ desc, method, path, body string }{
-		{"create", http.MethodPost, "/api/v1/apps", appBody(s.project(), "My API", "x.example.test")},
-		{"rename", http.MethodPut, "/api/v1/apps/" + other, appBody(s.project(), "MY_API", "web.example.test")},
+		{"create", http.MethodPost, "/api/v1/apps", appBody(s.project(), "My API")},
+		{"rename", http.MethodPut, "/api/v1/apps/" + other, appBody(s.project(), "MY_API")},
 	} {
 		t.Run(tc.desc, func(t *testing.T) {
 			got := s.do(tc.method, tc.path, tc.body, withToken(adminToken))
@@ -76,11 +76,11 @@ func TestAnInternalNameClashWithinAProjectIsAConflict(t *testing.T) {
 			}
 		})
 	}
-	moved := s.do(http.MethodPost, "/api/v1/apps", appBody(elsewhere, "My API", "y.example.test"), withToken(adminToken))
+	moved := s.do(http.MethodPost, "/api/v1/apps", appBody(elsewhere, "My API"), withToken(adminToken))
 	if moved.status != http.StatusCreated {
 		t.Fatalf("POST the same Internal name in another Project = %d %q, want 201", moved.status, moved.body)
 	}
-	got := s.do(http.MethodPut, "/api/v1/apps/"+field(t, moved, "id").(string), appBody(s.project(), "My API", "y.example.test"), withToken(adminToken))
+	got := s.do(http.MethodPut, "/api/v1/apps/"+field(t, moved, "id").(string), appBody(s.project(), "My API"), withToken(adminToken))
 	if got.status != http.StatusConflict || field(t, got, "field") != "name" || !strings.Contains(got.body, "my-api") {
 		t.Errorf("PUT a move into a Project with the same Internal name = %d %q, want 409 about name naming my-api", got.status, got.body)
 	}
@@ -109,7 +109,7 @@ func TestAContainerStartsOnItsProjectsNetworkUnderItsInternalName(t *testing.T) 
 		t.Errorf("container joined %q as %q, want %s as web-app", net, alias, network)
 	}
 	d := decodeDeployment(t, "GET the Deployment", s.get("/api/v1/apps/"+app+"/deployments/"+dep, withToken(adminToken)), http.StatusOK)
-	if routes := s.router.table(); d.Status != string(domain.DeploymentLive) || !strings.HasPrefix(routes["Web_App.example.test"], "127.0.0.1:") {
+	if routes := s.router.table(); d.Status != string(domain.DeploymentLive) || !strings.HasPrefix(routes["web_app.example.test"], "127.0.0.1:") {
 		t.Errorf("Deployment %s with routes %v, want live and routed through its published loopback port", d.Status, routes)
 	}
 

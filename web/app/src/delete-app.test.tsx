@@ -2,12 +2,20 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AppListItem, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
-import { aDeployment, anApp } from "@/test/fixtures";
+import { aDeployment, aDomain, anApp } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { renderApp } from "@/test/render";
 
-const app = anApp({ id: "app7", name: "shop", domain: "shop.example.com" });
-const other = anAppListItem({ id: "app8", name: "blog", domain: "blog.example.com" });
+const app = anApp({
+  id: "app7",
+  name: "shop",
+  domains: [aDomain({ hostname: "shop.example.com" })],
+});
+const other = anAppListItem({
+  id: "app8",
+  name: "blog",
+  domains: [aDomain({ hostname: "blog.example.com" })],
+});
 
 // The App page of app, and a DELETE that succeeds: afterwards the Apps
 // list no longer has it.
@@ -43,25 +51,23 @@ describe("deleting an App", () => {
     expect(dialog).toHaveAccessibleDescription(/can't be undone/);
   });
 
-  it("keeps the delete button disabled until the domain is typed exactly", async () => {
+  it("keeps the delete button disabled until the App's name is typed exactly", async () => {
     const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
     const dialog = await openDialog(user);
-    const confirm = within(dialog).getByLabelText("Type shop.example.com to confirm");
+    const confirm = within(dialog).getByLabelText("Type shop to confirm");
     const button = within(dialog).getByRole("button", { name: "Delete App" });
 
     expect(button).toBeDisabled();
-    await user.type(confirm, "shop.example");
-    expect(button).toBeDisabled();
-    await user.type(confirm, ".co");
+    await user.type(confirm, "sho");
     expect(button).toBeDisabled();
     await user.clear(confirm);
-    await user.type(confirm, "SHOP.example.com");
+    await user.type(confirm, "SHOP");
     expect(button).toBeDisabled();
     await user.clear(confirm);
-    await user.type(confirm, "shop.example.com ");
+    await user.type(confirm, "shop ");
     expect(button).toBeDisabled();
     await user.clear(confirm);
-    await user.type(confirm, "blog.example.com");
+    await user.type(confirm, "shop.example.com");
     expect(button).toBeDisabled();
 
     // Enter in the field doesn't delete either while it doesn't match.
@@ -69,7 +75,7 @@ describe("deleting an App", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
 
     await user.clear(confirm);
-    await user.type(confirm, "shop.example.com");
+    await user.type(confirm, "shop");
     expect(button).toBeEnabled();
   });
 
@@ -77,7 +83,7 @@ describe("deleting an App", () => {
     const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
     const dialog = await openDialog(user);
 
-    await user.type(within(dialog).getByLabelText(/to confirm/), "shop.example.com");
+    await user.type(within(dialog).getByLabelText(/to confirm/), "shop");
     await user.click(within(dialog).getByRole("button", { name: "Delete App" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
@@ -107,14 +113,14 @@ describe("deleting an App", () => {
     const dialog = await openDialog(user);
     const confirm = within(dialog).getByLabelText(/to confirm/);
 
-    await user.type(confirm, "shop.example.com");
+    await user.type(confirm, "shop");
     await user.click(within(dialog).getByRole("button", { name: "Delete App" }));
 
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Deployment dep2 of shop is building",
     );
     expect(screen.getByRole("dialog", { name: "Delete shop?" })).toBeInTheDocument();
-    expect(confirm).toHaveValue("shop.example.com");
+    expect(confirm).toHaveValue("shop");
     expect(window.location.pathname).toBe(`/apps/${app.id}/settings`);
   });
 
@@ -127,11 +133,11 @@ describe("deleting an App", () => {
       expect(within(dialog).getByLabelText(/to confirm/)).toHaveFocus();
     });
 
-    it("deletes with Enter once the domain is typed", async () => {
+    it("deletes with Enter once the App's name is typed", async () => {
       const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
       await openDialog(user);
 
-      await user.keyboard("shop.example.com{Enter}");
+      await user.keyboard("shop{Enter}");
 
       expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
       expect(calls.some((c) => c.method === "DELETE")).toBe(true);
@@ -158,7 +164,7 @@ describe("deleting an App", () => {
       const { user } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
 
       let dialog = await openDialog(user);
-      await user.type(within(dialog).getByLabelText(/to confirm/), "shop.example.com");
+      await user.type(within(dialog).getByLabelText(/to confirm/), "shop");
       await user.keyboard("{Escape}");
       dialog = await openDialog(user);
 

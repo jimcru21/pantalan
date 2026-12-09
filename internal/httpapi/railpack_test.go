@@ -12,7 +12,7 @@ import (
 func TestARailpackBuildGetsAllTheAppsEnvVars(t *testing.T) {
 	s := newSeam(t)
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","domain":"web.example.test","build_type":"railpack"}`,
+		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","build_type":"railpack"}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated || field(t, created, "build_type") != "railpack" {
 		t.Fatalf("POST /api/v1/apps with build_type railpack = %d %q, want 201 with railpack", created.status, created.body)

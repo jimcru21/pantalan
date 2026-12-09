@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { loginPath } from "@/lib/return-to";
 import {
   AppDeploymentsTab,
+  AppDomainsTab,
   AppEnvTab,
   AppLogsTab,
   AppOverviewTab,
@@ -41,6 +42,7 @@ const routes = [
           { path: "env", element: <AppEnvTab /> },
           { path: "deployments", element: <AppDeploymentsTab /> },
           { path: "logs", element: <AppLogsTab /> },
+          { path: "domains", element: <AppDomainsTab /> },
           { path: "settings", element: <AppSettingsTab /> },
         ],
       },

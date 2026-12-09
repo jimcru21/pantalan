@@ -32,11 +32,16 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
     await newApp.getByRole("tab", { name: "Git URL" }).click();
     await newApp.getByLabel("Name", { exact: true }).fill("web");
     await newApp.getByLabel("Repository").fill("https://example.test/acme/web.git");
-    await newApp.getByLabel("Domain").fill(`web-${suffix}.test`);
     await newApp.getByRole("button", { name: "Create App" }).click();
 
     await expect(page.getByRole("heading", { level: 1, name: "web" })).toBeVisible();
     appId = new URL(page.url()).pathname.split("/").pop()!;
+    // Its Domains tab adds a Domain.
+    await page.getByRole("link", { name: /^Domains/ }).click();
+    const domains = page.getByRole("region", { name: "Domains" });
+    await domains.getByLabel("Hostname").fill(`web-${suffix}.test`);
+    await domains.getByRole("button", { name: "Add Domain" }).click();
+    await expect(domains.getByRole("link", { name: `web-${suffix}.test` })).toBeVisible();
     // Up to its Project, which lists it.
     await page.getByRole("link", { name: `shop-${suffix}` }).click();
     await expect(page).toHaveURL(`/projects/${projectId}`);
@@ -68,7 +73,6 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
       project_id: from.id,
       name: "mover",
       repo_url: "https://example.test/acme/mover.git",
-      domain: `mover-${suffix}.test`,
     },
   });
   expect(created.status(), await created.text()).toBe(201);

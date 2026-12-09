@@ -9,8 +9,8 @@ import (
 // AppSettings is what an Admin chooses for an App, and the body of
 // PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
 // the App. Branch defaults to "main" and BuildType to
-// "dockerfile". Env vars have their own endpoint, and an App's ID and
-// creation time never change.
+// "dockerfile". Env vars and Domains have their own endpoints, and an
+// App's ID and creation time never change.
 type AppSettings struct {
 	ProjectID string           `json:"project_id"`
 	Name      string           `json:"name"`
@@ -23,7 +23,6 @@ type AppSettings struct {
 	// saved password, and an empty username removes both.
 	RegistryUsername string `json:"registry_username,omitempty"`
 	RegistryPassword string `json:"registry_password,omitempty"`
-	Domain           string `json:"domain"`
 	Port             int    `json:"port"`
 	// The Dockerfile build's settings; see domain.App.
 	DockerfilePath string `json:"dockerfile_path,omitempty"`
@@ -42,7 +41,6 @@ type CreateAppRequest struct {
 	Image            string            `json:"image,omitempty"`
 	RegistryUsername string            `json:"registry_username,omitempty"`
 	RegistryPassword string            `json:"registry_password,omitempty"`
-	Domain           string            `json:"domain"`
 	Port             int               `json:"port"`
 	DockerfilePath   string            `json:"dockerfile_path,omitempty"`
 	DockerContext    string            `json:"docker_context,omitempty"`
@@ -61,7 +59,6 @@ func (s AppSettings) app() domain.App {
 
 		RegistryUsername: s.RegistryUsername,
 		RegistryPassword: s.RegistryPassword,
-		Domain:           s.Domain,
 		Port:             s.Port,
 
 		DockerfilePath: s.DockerfilePath,
@@ -76,7 +73,7 @@ func (c CreateAppRequest) app() domain.App {
 	app := AppSettings{
 		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType, Image: c.Image,
 		RegistryUsername: c.RegistryUsername, RegistryPassword: c.RegistryPassword,
-		Domain: c.Domain, Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
+		Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
 	}.app()
 	app.Env = c.Env
 	return app

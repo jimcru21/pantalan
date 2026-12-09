@@ -8,8 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // These tests open the store with stand-in migrations: the snapshot rules
@@ -260,5 +264,57 @@ func TestUpgradingToDeploymentSourcesGivesEachDeploymentItsAppsSource(t *testing
 	if dep.BuildType != "dockerfile" || dep.RepoURL != "https://example.test/web.git" ||
 		dep.DockerfilePath != "docker/Dockerfile" || dep.DockerContext != "src" || dep.BuildStage != "prod" {
 		t.Errorf("the Deployment after the upgrade = %+v, want its App's Source, so it can roll back", dep)
+	}
+}
+
+func TestUpgradingToDomainsGivesEachAppOneDomainWithItsOldHostname(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(t.Context(), dir, releasedMigrations(t, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO projects (id, name, created_at) VALUES ('p1', 'shop', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, domain, port, env, created_at)
+			VALUES ('app1', 'p1', 'web', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 'Web.Example.Test', 8080, '{"A":"1"}', '2026-01-02T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, domain, port, created_at)
+			VALUES ('app2', 'p1', 'api', 'api', 'https://example.test/api.git', 'main', 'dockerfile', 'api.example.test', 0, '2026-01-03T00:00:00.000000000Z')`,
+		`INSERT INTO deployments (id, app_id, ref, commit_sha, status, created_at, build_type)
+			VALUES ('dep1', 'app1', 'main', 'abc123', 'live', '2026-01-04T00:00:00.000000000Z', 'dockerfile')`,
+	} {
+		if _, err := old.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+
+	app, err := s.GetApp(t.Context(), "app1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.Domain{{Hostname: "web.example.test", Enabled: true, CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}
+	if !slices.Equal(app.Domains, want) || app.Port != 8080 || app.Env["A"] != "1" {
+		t.Errorf("app1 after the upgrade = %+v, want its settings kept and Domains %v", app, want)
+	}
+	if dep, err := s.GetDeployment(t.Context(), "dep1"); err != nil || dep.Commit != "abc123" || dep.BuildType != "dockerfile" {
+		t.Errorf("dep1 after the upgrade = %+v, %v; want it kept", dep, err)
+	}
+	err = s.AddDomain(t.Context(), "app2", domain.Domain{Hostname: "WEB.example.test", CreatedAt: time.Now()})
+	if !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "used by app web") {
+		t.Errorf("add app1's hostname to app2 = %v, want a conflict naming web", err)
+	}
+	if err := s.DeleteApp(t.Context(), "app1"); err != nil {
+		t.Fatalf("delete app1: %v", err)
+	}
+	if err := s.AddDomain(t.Context(), "app2", domain.Domain{Hostname: "web.example.test", CreatedAt: time.Now()}); err != nil {
+		t.Errorf("add app1's hostname to app2 once app1 is deleted: %v", err)
 	}
 }

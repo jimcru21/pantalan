@@ -285,7 +285,10 @@ curl -sk $API/projects -H "Authorization: Bearer $TOKEN" -d '{"name":"demo"}'
 # Register an app (repo needs a Dockerfile at its root)
 curl -sk $API/apps \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"project_id":"<project-id>","name":"hello","repo_url":"https://github.com/<you>/<repo>.git","domain":"hello.localhost","port":8080}'
+  -d '{"project_id":"<project-id>","name":"hello","repo_url":"https://github.com/<you>/<repo>.git","port":8080}'
+
+# Serve it at a domain (the app proxy reads the Host header)
+curl -sk $API/apps/<app-id>/domains -H "Authorization: Bearer $TOKEN" -d '{"hostname":"hello.localhost"}'
 
 # Deploy it (body optional: {"ref":"<branch|tag|sha>"})
 curl -sk -X POST $API/apps/<app-id>/deployments -H "Authorization: Bearer $TOKEN"

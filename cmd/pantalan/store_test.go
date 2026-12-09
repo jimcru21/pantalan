@@ -52,7 +52,7 @@ func stopServe(t *testing.T, s *running) {
 // A repo path that doesn't exist makes the deployment fail at checkout
 // without touching the network or Docker.
 func appJSON(projectID string) string {
-	return `{"project_id":"` + projectID + `","name":"web","repo_url":"/nonexistent/web.git","domain":"web.example.test","port":8080,"env":{"GREETING":"hi"}}`
+	return `{"project_id":"` + projectID + `","name":"web","repo_url":"/nonexistent/web.git","port":8080,"env":{"GREETING":"hi"}}`
 }
 
 // createProject creates a Project through /api/v1 and returns its ID.
@@ -83,6 +83,9 @@ func TestAppsAndDeploymentsSurviveARestart(t *testing.T) {
 	if err := json.Unmarshal(body, &app); err != nil {
 		t.Fatal(err)
 	}
+	if code, body := apiCall(t, first, http.MethodPost, "/api/v1/apps/"+app.ID+"/domains", `{"hostname":"web.example.test"}`); code != http.StatusCreated {
+		t.Fatalf("add domain = %d %s", code, body)
+	}
 	code, body = apiCall(t, first, http.MethodPost, "/api/v1/apps/"+app.ID+"/deployments", "")
 	if code != http.StatusAccepted {
 		t.Fatalf("deploy = %d %s", code, body)
@@ -101,13 +104,15 @@ func TestAppsAndDeploymentsSurviveARestart(t *testing.T) {
 		t.Fatalf("get app after restart = %d %s", code, body)
 	}
 	var got struct {
-		Name   string `json:"name"`
-		Domain string `json:"domain"`
+		Name    string `json:"name"`
+		Domains []struct {
+			Hostname string `json:"hostname"`
+		} `json:"domains"`
 	}
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Name != "web" || got.Domain != "web.example.test" {
+	if got.Name != "web" || len(got.Domains) != 1 || got.Domains[0].Hostname != "web.example.test" {
 		t.Errorf("app after restart = %s, want the app as created", body)
 	}
 	code, body = apiCall(t, second, http.MethodGet, "/api/v1/apps/"+app.ID+"/env", "")
@@ -172,22 +177,30 @@ func TestStartupRecoversDeploymentsBeforeTheCertificateAndSessionPruning(t *test
 func TestDomainsThatDifferOnlyInCaseConflict(t *testing.T) {
 	s := startServe(t, serveEnv(t))
 	project := createProject(t, s, "shop")
-	if code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps", appJSON(project)); code != http.StatusCreated {
-		t.Fatalf("create first app = %d %s", code, body)
+	ids := map[string]string{}
+	for _, name := range []string{"web", "shouty"} {
+		code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps",
+			`{"project_id":"`+project+`","name":"`+name+`","repo_url":"/nonexistent/`+name+`.git","port":8080}`)
+		if code != http.StatusCreated {
+			t.Fatalf("create app %s = %d %s", name, code, body)
+		}
+		var app struct{ ID string }
+		if err := json.Unmarshal(body, &app); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = app.ID
+	}
+	if code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps/"+ids["web"]+"/domains", `{"hostname":"web.example.test"}`); code != http.StatusCreated {
+		t.Fatalf("add web.example.test to web = %d %s", code, body)
 	}
 
-	code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+project+`","name":"shouty","repo_url":"/nonexistent/shouty.git","domain":"WEB.Example.TEST","port":8080}`)
+	code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps/"+ids["shouty"]+"/domains", `{"hostname":"WEB.Example.TEST"}`)
 
 	if code != http.StatusConflict {
-		t.Errorf("create app on WEB.Example.TEST = %d %s, want 409", code, body)
+		t.Errorf("add WEB.Example.TEST to shouty = %d %s, want 409", code, body)
 	}
 	if !strings.Contains(string(body), "used by app web") {
 		t.Errorf("conflict body = %s, want it to name the app holding the domain", body)
-	}
-	_, body = apiCall(t, s, http.MethodGet, "/api/v1/apps", "")
-	if n := strings.Count(string(body), `"id"`); n != 1 {
-		t.Errorf("apps after the conflict = %s, want only the first", body)
 	}
 }
 

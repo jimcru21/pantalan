@@ -108,6 +108,15 @@ func exposedPorts(config string) ([]int, error) {
 	return ports, nil
 }
 
+// Running asks Docker whether the container is running now.
+func (r *Runtime) Running(ctx context.Context, containerID string) (bool, error) {
+	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "container", "inspect", "--format", "{{.State.Running}}", containerID))
+	if err != nil {
+		return false, fmt.Errorf("inspect container: %w", err)
+	}
+	return strings.TrimSpace(out) == "true", nil
+}
+
 // Upstream asks Docker where the container's port is published now. Docker
 // picks a new ephemeral port whenever it restarts the container.
 func (r *Runtime) Upstream(ctx context.Context, containerID string, port int) (string, error) {

@@ -11,7 +11,7 @@ import (
 func TestADeploymentBuildsWithTheAppsDockerfilePathContextAndStage(t *testing.T) {
 	s := newSeam(t)
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"api","repo_url":"https://example.test/acme/mono.git","domain":"api.example.test","port":8080,`+
+		`{"project_id":"`+s.project()+`","name":"api","repo_url":"https://example.test/acme/mono.git","port":8080,`+
 			`"dockerfile_path":"services/api/Dockerfile","docker_context":".","build_stage":"runtime"}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated {

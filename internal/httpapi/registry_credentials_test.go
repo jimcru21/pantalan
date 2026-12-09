@@ -17,8 +17,8 @@ import (
 // username and password, and returns its ID.
 func (s *seam) privateImageApp(name, image, username, password string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"build_type":"image","image":%q,"registry_username":%q,"registry_password":%q,"domain":"%s.example.test"}`,
-		s.project(), name, image, username, password, name)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"build_type":"image","image":%q,"registry_username":%q,"registry_password":%q}`,
+		s.project(), name, image, username, password)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create private Image App %s = %d %q, want 201", name, got.status, got.body)
@@ -30,7 +30,7 @@ func TestTheRegistryPasswordIsInNoResponseButTheUsernameIs(t *testing.T) {
 	s := newSeam(t)
 	const password = "ghp_s3cret-registry-token"
 	created := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:1","registry_username":"acme-bot","registry_password":"`+password+`","domain":"api.example.test"}`,
+		`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:1","registry_username":"acme-bot","registry_password":"`+password+`"}`,
 		withToken(adminToken))
 	if created.status != http.StatusCreated {
 		t.Fatalf("POST /api/v1/apps with credentials = %d %q, want 201", created.status, created.body)
@@ -46,7 +46,7 @@ func TestTheRegistryPasswordIsInNoResponseButTheUsernameIs(t *testing.T) {
 		s.get("/api/v1/apps", withToken(adminToken)),
 		s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken)),
 		s.do(http.MethodPut, "/api/v1/apps/"+app,
-			`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:2","registry_username":"acme-bot","domain":"api.example.test"}`,
+			`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:2","registry_username":"acme-bot"}`,
 			withToken(adminToken)),
 	} {
 		if strings.Contains(got.body, password) {
@@ -57,7 +57,7 @@ func TestTheRegistryPasswordIsInNoResponseButTheUsernameIs(t *testing.T) {
 
 func TestARegistryLoginNeedsBothAUsernameAndAPassword(t *testing.T) {
 	body := func(s *seam, credentials string) string {
-		return `{"project_id":"` + s.project() + `","name":"api","build_type":"image","image":"ghcr.io/acme/api",` + credentials + `,"domain":"api.example.test"}`
+		return `{"project_id":"` + s.project() + `","name":"api","build_type":"image","image":"ghcr.io/acme/api",` + credentials + `}`
 	}
 	for name, tc := range map[string]struct{ credentials, field string }{
 		"a username alone": {`"registry_username":"acme-bot"`, "registry_password"},
@@ -106,7 +106,7 @@ func TestEditingKeepsReplacesOrRemovesTheSavedRegistryLogin(t *testing.T) {
 	edit := func(credentials string) {
 		t.Helper()
 		got := s.do(http.MethodPut, "/api/v1/apps/"+app,
-			`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:1",`+credentials+`"domain":"api.example.test"}`,
+			`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:1",`+credentials+`"port":0}`,
 			withToken(adminToken))
 		if got.status != http.StatusOK {
 			t.Fatalf("PUT with %s = %d %q, want 200", credentials, got.status, got.body)
@@ -141,14 +141,14 @@ func TestSwitchingAnAppToGitRemovesItsRegistryLogin(t *testing.T) {
 	app := s.privateImageApp("api", "ghcr.io/acme/api:1", "acme-bot", "s3cret")
 
 	toGit := s.do(http.MethodPut, "/api/v1/apps/"+app,
-		`{"project_id":"`+s.project()+`","name":"api","repo_url":"https://example.test/acme/api.git","registry_username":"acme-bot","domain":"api.example.test"}`,
+		`{"project_id":"`+s.project()+`","name":"api","repo_url":"https://example.test/acme/api.git","registry_username":"acme-bot"}`,
 		withToken(adminToken))
 	if toGit.status != http.StatusOK || field(t, toGit, "registry_username") != "" {
 		t.Fatalf("PUT to git = %d %q, want 200 with no registry_username", toGit.status, toGit.body)
 	}
 	// Back to the Image with the username alone: no password was kept to reuse.
 	back := s.do(http.MethodPut, "/api/v1/apps/"+app,
-		`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:1","registry_username":"acme-bot","domain":"api.example.test"}`,
+		`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"ghcr.io/acme/api:1","registry_username":"acme-bot"}`,
 		withToken(adminToken))
 	if back.status != http.StatusBadRequest || fieldOf(t, back) != "registry_password" {
 		t.Errorf("PUT back to the Image without a password = %d %q, want 400 about registry_password", back.status, back.body)
@@ -160,7 +160,7 @@ func TestARollbackLogsInOnlyToTheRegistryOfTheAppsCurrentImage(t *testing.T) {
 	toPrivateImage := func(image string) func(s *seam, app string) {
 		return func(s *seam, app string) {
 			got := s.do(http.MethodPut, "/api/v1/apps/"+app,
-				`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"`+image+`","registry_username":"acme-ci","registry_password":"second","domain":"api.example.test"}`,
+				`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"`+image+`","registry_username":"acme-ci","registry_password":"second"}`,
 				withToken(adminToken))
 			if got.status != http.StatusOK {
 				s.t.Fatalf("PUT to %s = %d %q, want 200", image, got.status, got.body)

@@ -114,12 +114,14 @@ test.describe("the Deployment Log", () => {
         name: "smoke",
         repo_url: repo,
         branch: "main",
-        domain: `smoke-${randomBytes(4).toString("hex")}.test`,
         port: 8080,
       },
     });
     expect(created.status(), await created.text()).toBe(201);
     const app = (await created.json()) as App;
+    const hostname = `smoke-${randomBytes(4).toString("hex")}.test`;
+    const domain = await api.post(`/api/v1/apps/${app.id}/domains`, { data: { hostname } });
+    expect(domain.status(), await domain.text()).toBe(201);
     const queued = await api.post(`/api/v1/apps/${app.id}/deployments`);
     expect(queued.status(), await queued.text()).toBe(202);
     deployed = (await queued.json()) as Deployment;
@@ -132,7 +134,7 @@ test.describe("the Deployment Log", () => {
     const log = page.getByRole("log", { name: "Deployment Log" });
     await expect(log).toContainText(`==> fetching ${repo} at main`);
     await expect(log).toContainText("building the smoke App", { timeout: 150_000 });
-    await expect(log).toContainText(`==> live at ${app.domain}`, { timeout: 150_000 });
+    await expect(log).toContainText(`==> live at ${hostname}`, { timeout: 150_000 });
     await expect(log).toContainText("End of the log.");
     await expect(page.getByRole("region", { name: "Deployment", exact: true })).toContainText(
       "Live",
@@ -141,7 +143,7 @@ test.describe("the Deployment Log", () => {
     // The plain-text log is the same output, whole.
     const whole = await page.request.get(`/api/v1/apps/${app.id}/deployments/${deployed.id}/log`);
     expect(whole.headers()["content-type"]).toBe("text/plain; charset=utf-8");
-    expect(await whole.text()).toContain(`==> live at ${app.domain}\n`);
+    expect(await whole.text()).toContain(`==> live at ${hostname}\n`);
   });
 
   test("then the App's page follows its App Log, to the next Deployment", async ({

@@ -1,6 +1,6 @@
 // API fixtures, typed by the types generated from the Go structs: a field
 // renamed in Go breaks these at the type check, not at runtime.
-import type { Deployment, Project } from "@/api/generated/domain";
+import type { Deployment, Domain, Project } from "@/api/generated/domain";
 import type { App, GitHubConnection, LoginInfo } from "@/api/generated/httpapi";
 
 export function aLoginInfo(fields: Partial<LoginInfo> = {}): LoginInfo {
@@ -23,12 +23,21 @@ export function anApp(fields: Partial<App> = {}): App {
     build_type: "dockerfile",
     image: "",
     registry_username: "",
-    domain: "hello.example.com",
+    domains: [aDomain()],
     port: 8080,
     dockerfile_path: "",
     docker_context: "",
     build_stage: "",
     env_names: [],
+    created_at: "2026-11-01T09:00:00Z",
+    ...fields,
+  };
+}
+
+export function aDomain(fields: Partial<Domain> = {}): Domain {
+  return {
+    hostname: "hello.example.com",
+    enabled: true,
     created_at: "2026-11-01T09:00:00Z",
     ...fields,
   };

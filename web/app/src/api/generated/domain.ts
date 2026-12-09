@@ -35,7 +35,9 @@ export const DeploymentLabel = "pantalan.deployment";
 export const ProjectLabel = "pantalan.project";
 /**
  * App is a deployable service: one Source (a git repository and branch,
- * or an Image) served on one domain.
+ * or an Image), served at its Domains if it has any. An App with no
+ * Domain is private: only Apps in its Project reach it, by its Internal
+ * name.
  */
 export interface App {
   id: string;
@@ -55,7 +57,6 @@ export interface App {
    * response hands it out.
    */
   registry_username: string;
-  domain: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
   /**
    * The Dockerfile build's settings, all optional: the Dockerfile's path
@@ -66,6 +67,33 @@ export interface App {
   dockerfile_path: string;
   docker_context: string;
   build_stage: string;
+  /**
+   * Domains are the App's own, oldest first. Its settings never change
+   * them: each Domain is added and removed on its own.
+   */
+  domains: Domain[];
+  created_at: string /* RFC 3339 */;
+}
+/**
+ * Domain is a public hostname that belongs to one App and either serves
+ * it or redirects to another Domain of the App that serves it.
+ */
+export interface Domain {
+  /**
+   * Hostname is lowercase, and no two Domains have the same one, so it
+   * is the Domain's key. It is never edited.
+   */
+  hostname: string;
+  /**
+   * RedirectTo is the hostname of the Domain this one redirects to, a
+   * serving Domain of the same App; "" when this Domain serves.
+   */
+  redirect_to?: string;
+  /**
+   * Enabled is false for a Domain that's off: the proxy doesn't answer
+   * for it, but its hostname stays the App's.
+   */
+  enabled: boolean;
   created_at: string /* RFC 3339 */;
 }
 
