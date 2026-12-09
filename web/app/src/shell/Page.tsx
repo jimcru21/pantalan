@@ -74,7 +74,7 @@ export function NotFoundPage({
 }) {
   return (
     <Page title={title}>
-      <div className="grid gap-2 rounded-lg border bg-card px-4 py-8 text-center shadow-xs">
+      <div className="grid gap-2 rounded-lg border bg-card px-4 py-8 text-center shadow-card">
         <p className="m-0 text-muted-foreground">{children}</p>
         <p className="m-0">
           <Link to={back.to} className="font-medium text-primary hover:underline">

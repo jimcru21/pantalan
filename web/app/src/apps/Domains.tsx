@@ -23,6 +23,7 @@ import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
 import { Alert, Panel } from "@/components/panel";
+import { Spinner } from "@/components/spinner";
 import {
   buttonClass,
   errorsFor,
@@ -368,6 +369,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
+            {add.isPending && <Spinner />}
             Add Domain
           </button>
           {ip && (
@@ -530,7 +532,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
           ])}
         />
         <div
-          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-xs"
+          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-card"
           style={{ marginTop: nodeTop }}
         >
           <div className="flex h-13 items-center gap-3 border-b px-4 font-semibold">

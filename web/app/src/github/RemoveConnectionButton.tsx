@@ -1,6 +1,7 @@
 import { useRemoveGitHubConnection } from "@/api/github";
 import type { GitHubConnection } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import { buttonClass, FormAlert } from "@/components/form";
 import { cn } from "@/lib/utils";
 
@@ -55,6 +56,7 @@ export function RemoveConnectionButton({
               disabled={remove.isPending}
               className={cn(buttonClass.primary, "bg-destructive")}
             >
+              {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Connection"}
             </button>
           </div>

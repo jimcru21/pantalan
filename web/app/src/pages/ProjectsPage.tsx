@@ -4,6 +4,7 @@ import { DeploymentFailed, DeploymentLive, type DeploymentStatus } from "@/api/g
 import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
 import { Alert, Table, Td } from "@/components/panel";
+import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
 import { Page } from "@/shell/Page";
@@ -32,8 +33,9 @@ export function ProjectsPage() {
         />
       }
     >
+      {!data && !error && <Loading />}
       {error && !data && (
-        <div className="rounded-lg border bg-card shadow-xs">
+        <div className="rounded-lg border bg-card shadow-card">
           <Alert>{error.message}</Alert>
         </div>
       )}

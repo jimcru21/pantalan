@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import type { Project } from "@/api/generated/domain";
 import { forgetProject, useDeleteProject } from "@/api/projects";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import { buttonClass, FormAlert } from "@/components/form";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +60,7 @@ export function DeleteProjectButton({ project }: { project: Project }) {
               disabled={del.isPending}
               className={cn(buttonClass.primary, "bg-destructive")}
             >
+              {del.isPending && <Spinner />}
               {del.isPending ? "Deleting…" : "Delete Project"}
             </button>
           </div>

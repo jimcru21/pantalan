@@ -8,6 +8,7 @@ import { DeploymentLog, PlainLogLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Alert, Facts, Panel } from "@/components/panel";
+import { Loading } from "@/components/spinner";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 
@@ -53,10 +54,12 @@ export function DeploymentPage() {
   if (!deployment.data) {
     return (
       <Page title={title} up={up}>
-        {deployment.error && (
-          <div className="rounded-lg border bg-card shadow-xs">
+        {deployment.error ? (
+          <div className="rounded-lg border bg-card shadow-card">
             <Alert>{deployment.error.message}</Alert>
           </div>
+        ) : (
+          <Loading />
         )}
       </Page>
     );

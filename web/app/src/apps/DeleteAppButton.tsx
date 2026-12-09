@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { forgetApp, useDeleteApp } from "@/api/app-mutations";
 import type { App } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
+import { Spinner } from "@/components/spinner";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { cn } from "@/lib/utils";
 
@@ -100,6 +101,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
               disabled={!matches || del.isPending}
               className={cn(buttonClass.primary, "bg-destructive")}
             >
+              {del.isPending && <Spinner />}
               {del.isPending ? "Deleting…" : "Delete App"}
             </button>
           </div>

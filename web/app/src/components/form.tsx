@@ -15,7 +15,7 @@ export const inputClass = control;
 
 export const buttonClass = {
   primary:
-    "inline-flex cursor-pointer items-center justify-center rounded-md bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline disabled:cursor-default disabled:opacity-70",
+    "inline-flex cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70",
   secondary:
     "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-3.5 py-2 font-medium text-foreground no-underline hover:bg-secondary",
   small:

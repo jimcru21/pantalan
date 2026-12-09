@@ -144,6 +144,50 @@ describe("a Project's page", () => {
     expect(within(list).queryByText("blog-web")).not.toBeInTheDocument();
   });
 
+  it("shows an in-progress spinner beside a queued, building or starting Deployment only", async () => {
+    const statuses = ["queued", "building", "starting", "live", "failed", "superseded"] as const;
+    renderApp("/projects/p1", {
+      api: projectPageApi(
+        shop,
+        statuses.map((s) =>
+          anAppListItem({
+            id: s,
+            project_id: "p1",
+            name: s,
+            latest_deployment: aDeployment({ app_id: s, status: s }),
+          }),
+        ),
+      ),
+    });
+
+    const list = await screen.findByRole("list", { name: "Apps" });
+    const card = (name: string) =>
+      within(list)
+        .getAllByRole("listitem")
+        .find((c) => within(c).queryByRole("link", { name }))!;
+    for (const s of ["queued", "building", "starting"]) {
+      expect(within(card(s)).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    }
+    for (const s of ["live", "failed", "superseded"]) {
+      expect(within(card(s)).queryByRole("img", { name: "In progress" })).not.toBeInTheDocument();
+    }
+  });
+
+  it("shows a spinner, not a bare title, while it first loads", async () => {
+    let answer: (r: Response) => void = () => {};
+    renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, []),
+        "GET /api/v1/projects/p1": () => new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+
+    expect(await screen.findByRole("img", { name: "In progress" })).toBeInTheDocument();
+    answer(json<Project>(shop));
+    expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "In progress" })).not.toBeInTheDocument();
+  });
+
   it("says so in an empty card when it has no Apps", async () => {
     renderApp("/projects/p1", { api: projectPageApi(shop, []) });
 
@@ -231,6 +275,27 @@ describe("a Project's page", () => {
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       "/api/v1/projects/p1",
     ]);
+  });
+
+  it("shows a spinner on Delete while it is pending and ignores a second press", async () => {
+    let answer: (r: Response) => void = () => {};
+    const { user, calls } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, []),
+        "DELETE /api/v1/projects/p1": () => new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Shop?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Project" }));
+
+    const pending = await within(dialog).findByRole("button", { name: /Deleting…/ });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+    answer(status(204));
   });
 
   it("shows why a Project that still has Apps can't be deleted", async () => {

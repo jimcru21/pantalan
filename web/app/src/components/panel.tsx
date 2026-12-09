@@ -27,7 +27,7 @@ export function Panel({
   return (
     <section
       aria-label={title}
-      className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-xs"
+      className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-card"
     >
       <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
         <h2 className="m-0 text-sm font-semibold">{title}</h2>
@@ -105,7 +105,9 @@ export function Table({
     </table>
   );
   if (bare) return table;
-  return <div className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-xs">{table}</div>;
+  return (
+    <div className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-card">{table}</div>
+  );
 }
 
 export function Td({

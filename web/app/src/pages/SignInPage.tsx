@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "@/api/client";
 import { fetchLoginInfo, signIn } from "@/api/sessions";
+import { Spinner } from "@/components/spinner";
 import { returnPath } from "@/lib/return-to";
 
 /**
@@ -21,7 +22,7 @@ export function SignInPage() {
 
   return (
     <main className="grid min-h-screen place-items-center px-4 py-6">
-      <div className="grid w-full max-w-95 gap-4.5 rounded-xl border bg-card p-7 shadow-sm">
+      <div className="grid w-full max-w-95 gap-4.5 rounded-xl border bg-card p-7 shadow-card">
         <div className="flex items-center gap-2.5 text-lg font-bold">
           <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-primary font-extrabold text-primary-foreground">
             P
@@ -127,8 +128,9 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
       <button
         type="submit"
         disabled={mutation.isPending || throttledFor > 0}
-        className="inline-flex cursor-pointer items-center justify-center rounded-md bg-primary px-3.5 py-2.5 font-semibold text-primary-foreground disabled:cursor-default disabled:opacity-70"
+        className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-3.5 py-2.5 font-semibold text-primary-foreground transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70"
       >
+        {mutation.isPending && <Spinner />}
         Sign in
       </button>
     </form>
