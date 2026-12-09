@@ -1,11 +1,11 @@
-// Adding and removing an App's Domains (POST and DELETE under
-// /api/v1/apps/{id}/domains). Both answer the App, which goes straight
-// into the cache. A refused hostname fails with an ApiError on field
-// "hostname".
+// Adding, changing and removing an App's Domains (POST, PATCH and DELETE
+// under /api/v1/apps/{id}/domains). Each answers the App, which goes
+// straight into the cache. A refused hostname fails with an ApiError on
+// field "hostname", a refused redirect target on "redirect_to".
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { appKeys } from "@/api/apps";
-import type { AddDomainRequest, App } from "@/api/generated/httpapi";
+import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 
 function useAppMutation<T>(appId: string, send: (arg: T) => Promise<App>) {
@@ -19,13 +19,22 @@ function useAppMutation<T>(appId: string, send: (arg: T) => Promise<App>) {
   });
 }
 
-/** Adds a Domain, which serves the live Deployment at once. */
+/** Adds a Domain, which serves (or redirects) at once. */
 export function useAddDomain(appId: string) {
-  return useAppMutation(appId, (hostname: string) =>
-    request<App>(appPaths.domains(appId), {
-      method: "POST",
-      json: { hostname } satisfies AddDomainRequest,
-    }),
+  return useAppMutation(appId, (json: AddDomainRequest) =>
+    request<App>(appPaths.domains(appId), { method: "POST", json }),
+  );
+}
+
+/**
+ * Makes a Domain redirect to `redirect_to`, or serve when it is "", and
+ * turns it on or off with `enabled`.
+ */
+export function useUpdateDomain(appId: string) {
+  return useAppMutation(
+    appId,
+    ({ hostname, ...json }: UpdateDomainRequest & { hostname: string }) =>
+      request<App>(appPaths.domain(appId, hostname), { method: "PATCH", json }),
   );
 }
 

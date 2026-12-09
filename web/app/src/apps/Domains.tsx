@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ExternalLink } from "lucide-react";
-import type { App } from "@/api/generated/httpapi";
-import { useAddDomain, useRemoveDomain } from "@/api/domains";
+import type { AddDomainRequest, App } from "@/api/generated/httpapi";
+import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
 import { Alert, Panel } from "@/components/panel";
 import {
   buttonClass,
@@ -14,9 +14,10 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * How an App is reached from outside: its oldest Domain as a link, with
- * "+N" for its others, or "Private" when it has none. Links use http://,
- * as the proxy serves only HTTP.
+ * How an App is reached from outside: its oldest serving Domain that's
+ * on as a link, with "+N" for its other serving ones that are on, "Off"
+ * when it has Domains but none of them is on, or "Private" when it has
+ * none. Links use http://, as the proxy serves only HTTP.
  */
 export function DomainLink({
   app,
@@ -27,8 +28,11 @@ export function DomainLink({
   className?: string;
   icon?: boolean;
 }) {
-  const [first, ...others] = app.domains;
-  if (!first) return <span className="text-muted-foreground">Private</span>;
+  const [first, ...others] = app.domains.filter((d) => !d.redirect_to && d.enabled);
+  if (!first)
+    return (
+      <span className="text-muted-foreground">{app.domains.length > 0 ? "Off" : "Private"}</span>
+    );
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1.5">
       <a
@@ -50,23 +54,41 @@ export function DomainLink({
 }
 
 /**
- * An App's Domains, oldest first, each with Remove, and a form to add one.
- * A change serves, or stops serving, at once. With no Domain, it says the
- * App is private.
+ * An App's Domains, oldest first, each with an on/off toggle, serving or
+ * redirecting to one of the App's serving Domains, with Remove, and a
+ * form to add one. A change
+ * takes effect at once. With no Domain, it says the App is private. At an
+ * IPv4 Dashboard address it offers a test domain.
  */
 export function DomainsPanel({ app }: { app: App }) {
   const add = useAddDomain(app.id);
+  const update = useUpdateDomain(app.id);
   const remove = useRemoveDomain(app.id);
   const [hostname, setHostname] = useState("");
+  const [redirectTo, setRedirectTo] = useState("");
   const form = useRef<HTMLFormElement>(null);
-  const { byField, other } = errorsFor(add.error, ["hostname"]);
+  const { byField, other } = errorsFor(add.error, ["hostname", "redirect_to"]);
+  const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
+
+  // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so at an IPv4
+  // Dashboard address a test domain needs no DNS setup.
+  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname)
+    ? window.location.hostname
+    : undefined;
+
+  function addDomain(json: AddDomainRequest) {
+    add.mutate(json, {
+      onSuccess: () => {
+        setHostname("");
+        setRedirectTo("");
+      },
+      onError: (err) => focusFieldOf(form.current, err),
+    });
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    add.mutate(hostname, {
-      onSuccess: () => setHostname(""),
-      onError: (err) => focusFieldOf(form.current, err),
-    });
+    addDomain({ hostname, ...(redirectTo && { redirect_to: redirectTo }) });
   }
 
   return (
@@ -83,15 +105,48 @@ export function DomainsPanel({ app }: { app: App }) {
               >
                 {d.hostname}
               </a>
-              <button
-                type="button"
-                aria-label={`Remove ${d.hostname}`}
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(d.hostname)}
-                className={buttonClass.small}
-              >
-                Remove
-              </button>
+              <span className="flex shrink-0 items-center gap-2">
+                <label className="flex items-center gap-1.5 text-meta text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`${d.hostname} is on`}
+                    checked={d.enabled}
+                    disabled={update.isPending}
+                    onChange={(e) =>
+                      update.mutate({ hostname: d.hostname, enabled: e.target.checked })
+                    }
+                  />
+                  On
+                </label>
+                <select
+                  aria-label={`${d.hostname}: serve or redirect`}
+                  value={d.redirect_to ?? ""}
+                  disabled={update.isPending}
+                  onChange={(e) =>
+                    update.mutate({ hostname: d.hostname, redirect_to: e.target.value })
+                  }
+                  className={cn(inputClass, "w-auto py-1")}
+                >
+                  <option value="">Serves</option>
+                  {serving
+                    .filter((h) => h !== d.hostname)
+                    .map((h) => (
+                      <option key={h} value={h}>
+                        Redirects to {h}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  aria-label={`Remove ${d.hostname}`}
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(d.hostname)}
+                  className={buttonClass.small}
+                >
+                  Remove
+                </button>
+              </span>
             </li>
           ))}
         </ul>
@@ -101,6 +156,7 @@ export function DomainsPanel({ app }: { app: App }) {
           <span className="font-mono text-code text-foreground">{app.internal_name}</span>.
         </p>
       )}
+      {update.error && <Alert>Couldn't change the Domain: {update.error.message}</Alert>}
       {remove.error && <Alert>Couldn't remove the Domain: {remove.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
@@ -127,10 +183,42 @@ export function DomainsPanel({ app }: { app: App }) {
             />
           )}
         </Field>
-        <div>
+        <Field
+          label="Serve or redirect"
+          error={byField.redirect_to}
+          hint="A redirect answers with a 308 to the same path on a Domain that serves the App."
+        >
+          {(c) => (
+            <select
+              {...c}
+              name="redirect_to"
+              value={redirectTo}
+              onChange={(e) => setRedirectTo(e.target.value)}
+              className={`${inputClass} max-w-md`}
+            >
+              <option value="">Serve the App</option>
+              {serving.map((h) => (
+                <option key={h} value={h}>
+                  Redirect to {h}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
             Add Domain
           </button>
+          {ip && (
+            <button
+              type="button"
+              disabled={add.isPending}
+              onClick={() => addDomain({ hostname: `${app.internal_name}.${ip}.sslip.io` })}
+              className={buttonClass.secondary}
+            >
+              Use a test domain
+            </button>
+          )}
         </div>
       </form>
     </Panel>

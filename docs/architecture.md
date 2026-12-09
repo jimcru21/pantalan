@@ -92,16 +92,20 @@ moves into `service` behind a port.
    Domain, on or off; with none, wait a settle period of 5 s on the
    Deployer's clock and ask the Runtime whether it is still running. On
    failure, remove it. The old one keeps serving.
-5. **live**: route each of the App's Domains, as they are now, to the new container,
+5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
    remove every route to the previous one, then mark the previous
    deployment **superseded** and remove its container.
 
 Deployments of the same app are serialised. Different apps build in parallel,
 up to `PANTALAN_WORKERS` at a time.
 
-Adding or removing a Domain (`AppService.AddDomain`, `RemoveDomain`)
-re-routes at once through `Deployer.ChangeDomains`: each Domain the App
-has then serves the live Deployment, and a removed one serves nothing.
+Adding, changing or removing a Domain (`AppService.AddDomain`,
+`UpdateDomain`, `RemoveDomain`) re-routes at once through
+`Deployer.ChangeDomains`: each serving Domain the App has then serves the
+live Deployment, each redirect answers a 308 to its target (a serving
+Domain of the same App, so redirects never chain), and one removed or
+turned off gets no route, so the proxy answers it 404 like an unknown host.
+A Domain that's off stays in the store, so its hostname stays the App's.
 Go-live, recovery and that change hold the same lock, and read the Domains
 under it, so a Deployment that was building during the change goes live on
 the Domains the App has at go-live. An App with no Domain is private: it is

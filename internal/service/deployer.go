@@ -200,12 +200,15 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return fmt.Errorf("find live deployment: %w", err)
 	}
 
-	hosts := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
+	hosts, app := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
 	dep.Status = domain.DeploymentLive
-	if len(hosts) == 0 {
-		fmt.Fprintln(logs, "==> live, private: the App has no Domain")
-	} else {
+	switch {
+	case len(hosts) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hosts, ", "))
+	case slices.ContainsFunc(app.Domains, domain.Domain.Serves):
+		fmt.Fprintln(logs, "==> live, but every Domain that serves the App is off")
+	default:
+		fmt.Fprintln(logs, "==> live, private: the App has no Domain")
 	}
 
 	if hasPrevious {
@@ -333,11 +336,12 @@ func (d *Deployer) port(ctx context.Context, app domain.App, image string) (int,
 	return 0, fmt.Errorf("the image exposes ports %v: set the App's port", exposed)
 }
 
-// goLive routes each of the App's Domains to upstream and stops routing
-// anything to the previous live Deployment's upstream (none when empty),
-// and returns the hostnames it routed. The Domains are read again here,
-// because they may have changed while the Deployment built.
-func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previous string) (hosts []string) {
+// goLive routes each of the App's Domains that's on to upstream and stops
+// routing anything to the previous live Deployment's upstream (none when
+// empty), and returns the hostnames it routed and the App as it read it.
+// The Domains are read again here, because they may have changed while
+// the Deployment built.
+func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previous string) ([]string, domain.App) {
 	d.routing.Lock()
 	defer d.routing.Unlock()
 	if current, err := d.deps.Apps.GetApp(ctx, app.ID); err == nil {
@@ -348,14 +352,23 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previou
 	if previous != "" && previous != upstream {
 		d.deps.Router.RemoveRoutesTo(previous)
 	}
-	return d.serve(app, upstream)
+	return d.serve(app, upstream), app
 }
 
-// serve routes each of app's Domains to upstream and remembers that it
-// serves app, then returns the hostnames. The caller holds routing.
+// serve routes each of app's serving Domains that's on to upstream and
+// each redirect that's on to its target, and remembers that it serves
+// app, then returns the serving hostnames it routed. A Domain that's off
+// gets no route. The caller holds routing.
 func (d *Deployer) serve(app domain.App, upstream string) (hosts []string) {
 	d.serving[app.ID] = upstream
 	for _, dom := range app.Domains {
+		if !dom.Enabled {
+			continue
+		}
+		if !dom.Serves() {
+			d.deps.Router.SetRedirect(dom.Hostname, dom.RedirectTo)
+			continue
+		}
 		d.deps.Router.SetRoute(dom.Hostname, upstream)
 		hosts = append(hosts, dom.Hostname)
 	}
@@ -363,18 +376,21 @@ func (d *Deployer) serve(app domain.App, upstream string) (hosts []string) {
 }
 
 // ChangeDomains stores a change to the Domains of the App with ID appID
-// (change), then routes them at once, with no redeploy: each Domain the
-// App has now serves its live Deployment, and a removed one serves
-// nothing. AppService calls it to add or remove a Domain. With nothing
-// live, the next go-live routes the Domains the App has then.
-func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func() error) error {
+// (change, given the App as it is before), then routes them at once, with
+// no redeploy: each serving Domain the App has now serves its live
+// Deployment, each redirect redirects, and one removed or turned off
+// gets no route.
+// AppService calls it to add, change or remove a Domain; no two changes
+// run at once. With nothing live, the next go-live routes the Domains the
+// App has then.
+func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(before domain.App) error) error {
 	d.routing.Lock()
 	defer d.routing.Unlock()
 	before, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return err
 	}
-	if err := change(); err != nil {
+	if err := change(before); err != nil {
 		return err
 	}
 	after, err := d.deps.Apps.GetApp(ctx, appID)
@@ -382,7 +398,7 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 		return fmt.Errorf("read the app's domains: %w", err)
 	}
 	for _, dom := range before.Domains {
-		if !slices.ContainsFunc(after.Domains, func(a domain.Domain) bool { return a.Hostname == dom.Hostname }) {
+		if !slices.ContainsFunc(after.Domains, func(a domain.Domain) bool { return a.Hostname == dom.Hostname && a.Enabled }) {
 			d.deps.Router.RemoveRoute(dom.Hostname)
 		}
 	}

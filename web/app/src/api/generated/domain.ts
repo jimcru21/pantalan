@@ -75,7 +75,8 @@ export interface App {
   created_at: string /* RFC 3339 */;
 }
 /**
- * Domain is a public hostname that belongs to one App and serves it.
+ * Domain is a public hostname that belongs to one App and either serves
+ * it or redirects to another Domain of the App that serves it.
  */
 export interface Domain {
   /**
@@ -83,6 +84,16 @@ export interface Domain {
    * is the Domain's key. It is never edited.
    */
   hostname: string;
+  /**
+   * RedirectTo is the hostname of the Domain this one redirects to, a
+   * serving Domain of the same App; "" when this Domain serves.
+   */
+  redirect_to?: string;
+  /**
+   * Enabled is false for a Domain that's off: the proxy doesn't answer
+   * for it, but its hostname stays the App's.
+   */
+  enabled: boolean;
   created_at: string /* RFC 3339 */;
 }
 

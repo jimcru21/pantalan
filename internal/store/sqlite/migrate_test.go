@@ -300,7 +300,7 @@ func TestUpgradingToDomainsGivesEachAppOneDomainWithItsOldHostname(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []domain.Domain{{Hostname: "web.example.test", CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}
+	want := []domain.Domain{{Hostname: "web.example.test", Enabled: true, CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}
 	if !slices.Equal(app.Domains, want) || app.Port != 8080 || app.Env["A"] != "1" {
 		t.Errorf("app1 after the upgrade = %+v, want its settings kept and Domains %v", app, want)
 	}
