@@ -98,6 +98,11 @@ export interface UpdateDomainRequest {
    * App, or serve when it is "".
    */
   redirect_to?: string;
+  /**
+   * Enabled turns the Domain on, or off: the proxy stops answering for
+   * it, but its hostname stays the App's.
+   */
+  enabled?: boolean;
 }
 
 //////////

@@ -78,17 +78,21 @@ type Domain struct {
 	Hostname string `json:"hostname"`
 	// RedirectTo is the hostname of the Domain this one redirects to, a
 	// serving Domain of the same App; "" when this Domain serves.
-	RedirectTo string    `json:"redirect_to,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	RedirectTo string `json:"redirect_to,omitempty"`
+	// Enabled is false for a Domain that's off: the proxy doesn't answer
+	// for it, but its hostname stays the App's.
+	Enabled   bool      `json:"enabled"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Serves reports whether d serves its App rather than redirecting.
 func (d Domain) Serves() bool { return d.RedirectTo == "" }
 
-// CheckRedirect refuses a redirect from hostname to target unless target
-// is another of domains (an App's Domains) that serves, so a redirect
-// never chains or loops.
-func CheckRedirect(domains []Domain, hostname, target string) error {
+// CheckRedirect refuses the redirect d unless its target is another of
+// domains (an App's Domains) that serves, so a redirect never chains or
+// loops, and, while d is on, one that's on, so it never points at a 404.
+func CheckRedirect(domains []Domain, d Domain) error {
+	hostname, target := d.Hostname, d.RedirectTo
 	if target == hostname {
 		return InvalidField("redirect_to", "a Domain can't redirect to itself")
 	}
@@ -98,16 +102,18 @@ func CheckRedirect(domains []Domain, hostname, target string) error {
 		return InvalidField("redirect_to", fmt.Sprintf("redirect_to must be a Domain of this App that serves it; it has no Domain %s", target))
 	case !domains[i].Serves():
 		return InvalidField("redirect_to", fmt.Sprintf("redirect_to must be a Domain that serves the App; %s redirects to %s", target, domains[i].RedirectTo))
+	case d.Enabled && !domains[i].Enabled:
+		return InvalidField("redirect_to", fmt.Sprintf("redirect_to must be a Domain that's on; turn %s on first", target))
 	}
 	return nil
 }
 
 // RedirectedTo refuses, with a conflict about field, a change that would
-// stop hostname serving while some of domains redirect to it.
+// stop hostname serving while some of domains that are on redirect to it.
 func RedirectedTo(domains []Domain, hostname, field string) error {
 	var from []string
 	for _, d := range domains {
-		if d.RedirectTo == hostname {
+		if d.Enabled && d.RedirectTo == hostname {
 			from = append(from, d.Hostname)
 		}
 	}

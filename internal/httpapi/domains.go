@@ -17,6 +17,9 @@ type UpdateDomainRequest struct {
 	// RedirectTo makes the Domain redirect to that serving Domain of the
 	// App, or serve when it is "".
 	RedirectTo *string `json:"redirect_to,omitempty"`
+	// Enabled turns the Domain on, or off: the proxy stops answering for
+	// it, but its hostname stays the App's.
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 // addDomain adds a Domain to an App and answers the App. The live
@@ -43,7 +46,7 @@ func (h *handler) updateDomain(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.UpdateDomain(r.Context(), r.PathValue("id"), r.PathValue("hostname"), req.RedirectTo)
+	app, err := h.deps.Apps.UpdateDomain(r.Context(), r.PathValue("id"), r.PathValue("hostname"), req.RedirectTo, req.Enabled)
 	if err != nil {
 		h.writeError(w, err)
 		return

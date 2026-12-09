@@ -101,13 +101,13 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 // serves it); otherwise it redirects to redirectTo, which must be a
 // serving Domain of the App.
 func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string) (domain.App, error) {
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), CreatedAt: s.now().UTC()}
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CreatedAt: s.now().UTC()}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
 		return domain.App{}, err
 	}
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		if !d.Serves() {
-			if err := domain.CheckRedirect(app.Domains, d.Hostname, d.RedirectTo); err != nil {
+			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
 			}
 		}
@@ -122,7 +122,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 // RemoveDomain removes hostname, whatever its case, from the Domains of
 // the App with ID appID and returns the App. The hostname stops serving
 // at once, and another App may then add it.
-// It is refused while another Domain redirects to it.
+// It is refused while another Domain that's on redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		if err := domain.RedirectedTo(app.Domains, strings.ToLower(hostname), "hostname"); err != nil {
@@ -138,9 +138,10 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 
 // UpdateDomain changes the Domain hostname, whatever its case, of the App
 // with ID appID, and returns the App: a non-nil redirectTo makes it
-// redirect there, or serve when it is "". The routes change at once. A
-// Domain that another redirects to can't be made a redirect.
-func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string) (domain.App, error) {
+// redirect there, or serve when it is "", and a non-nil enabled turns it
+// on or off. The routes change at once. A Domain that another Domain
+// that's on redirects to can't be made a redirect or turned off.
+func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		i := slices.IndexFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname })
@@ -151,11 +152,18 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		if redirectTo != nil {
 			d.RedirectTo = strings.ToLower(*redirectTo)
 		}
+		if enabled != nil {
+			d.Enabled = *enabled
+		}
 		if !d.Serves() {
-			if err := domain.CheckRedirect(app.Domains, d.Hostname, d.RedirectTo); err != nil {
+			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
 			}
 			if err := domain.RedirectedTo(app.Domains, d.Hostname, "redirect_to"); err != nil {
+				return err
+			}
+		} else if !d.Enabled {
+			if err := domain.RedirectedTo(app.Domains, d.Hostname, "enabled"); err != nil {
 				return err
 			}
 		}

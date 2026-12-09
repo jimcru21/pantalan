@@ -89,6 +89,11 @@ export interface Domain {
    * serving Domain of the same App; "" when this Domain serves.
    */
   redirect_to?: string;
+  /**
+   * Enabled is false for a Domain that's off: the proxy doesn't answer
+   * for it, but its hostname stays the App's.
+   */
+  enabled: boolean;
   created_at: string /* RFC 3339 */;
 }
 
