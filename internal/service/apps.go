@@ -143,8 +143,7 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
 			return err
 		}
-		s.certs.Drop(hostname)
-		return nil
+		return s.certs.Drop(ctx, hostname)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)

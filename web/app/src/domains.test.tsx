@@ -646,6 +646,23 @@ describe("a Domain's Certificate status", () => {
     expect(row("plain.shop.example.com")).not.toHaveTextContent(/Certificate|HTTPS/);
   });
 
+  it("marks a staging Certificate untrusted by browsers", async () => {
+    const issued = { status: "issued", expires_at: "2027-03-04T05:06:07Z" } as const;
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          { ...shop, certificate_authority: "letsencrypt-staging", certificate: issued },
+          { ...www, certificate: issued },
+        ],
+      }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(row("shop.example.com")).toHaveTextContent(/untrusted by browsers/);
+    expect(row("www.shop.example.com")).not.toHaveTextContent(/untrusted/);
+  });
+
   it("reads the App again every few seconds while a Certificate is pending", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let current: App = { ...app, domains: [{ ...shop, certificate: { status: "pending" } }] };
