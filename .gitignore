@@ -7,3 +7,4 @@
 /web/app/playwright-report/
 /web/dist/*
 !/web/dist/.gitkeep
+/web/app/tsconfig.tsbuildinfo
