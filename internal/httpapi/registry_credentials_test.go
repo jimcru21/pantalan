@@ -56,29 +56,31 @@ func TestTheRegistryPasswordIsInNoResponseButTheUsernameIs(t *testing.T) {
 }
 
 func TestARegistryLoginNeedsBothAUsernameAndAPassword(t *testing.T) {
+	body := func(s *seam, credentials string) string {
+		return `{"project_id":"` + s.project() + `","name":"api","build_type":"image","image":"ghcr.io/acme/api",` + credentials + `,"domain":"api.example.test"}`
+	}
 	for name, tc := range map[string]struct{ credentials, field string }{
 		"a username alone": {`"registry_username":"acme-bot"`, "registry_password"},
 		"a password alone": {`"registry_password":"s3cret"`, "registry_username"},
 	} {
-		body := func(s *seam) string {
-			return `{"project_id":"` + s.project() + `","name":"api","build_type":"image","image":"ghcr.io/acme/api",` + tc.credentials + `,"domain":"api.example.test"}`
-		}
 		t.Run("create with "+name, func(t *testing.T) {
 			s := newSeam(t)
-			got := s.do(http.MethodPost, "/api/v1/apps", body(s), withToken(adminToken))
+			got := s.do(http.MethodPost, "/api/v1/apps", body(s, tc.credentials), withToken(adminToken))
 			if got.status != http.StatusBadRequest || fieldOf(t, got) != tc.field {
 				t.Errorf("POST /api/v1/apps = %d %q, want 400 about %s", got.status, got.body, tc.field)
 			}
 		})
-		t.Run("update with "+name, func(t *testing.T) {
-			s := newSeam(t)
-			id := s.imageApp("api", "ghcr.io/acme/api")
-			got := s.do(http.MethodPut, "/api/v1/apps/"+id, body(s), withToken(adminToken))
-			if got.status != http.StatusBadRequest || fieldOf(t, got) != tc.field {
-				t.Errorf("PUT /api/v1/apps/{id} = %d %q, want 400 about %s", got.status, got.body, tc.field)
-			}
-		})
 	}
+	// An update's empty username clears the login instead (see
+	// TestEditingKeepsReplacesOrRemovesTheSavedRegistryLogin).
+	t.Run("update with a username alone", func(t *testing.T) {
+		s := newSeam(t)
+		id := s.imageApp("api", "ghcr.io/acme/api")
+		got := s.do(http.MethodPut, "/api/v1/apps/"+id, body(s, `"registry_username":"acme-bot"`), withToken(adminToken))
+		if got.status != http.StatusBadRequest || fieldOf(t, got) != "registry_password" {
+			t.Errorf("PUT /api/v1/apps/{id} = %d %q, want 400 about registry_password", got.status, got.body)
+		}
+	})
 }
 
 func TestEachPullLogsInWithItsOwnAppsCredentialsOnly(t *testing.T) {
@@ -125,9 +127,9 @@ func TestEditingKeepsReplacesOrRemovesTheSavedRegistryLogin(t *testing.T) {
 	if got := lastLogin(); got != (service.RegistryLogin{Username: "acme-ci", Password: "second"}) {
 		t.Errorf("after an edit with a new password the pull logged in as %+v, want the new login", got)
 	}
-	edit(`"registry_username":"",`)
+	edit(`"registry_username":"","registry_password":"third",`)
 	if got := lastLogin(); got != (service.RegistryLogin{}) {
-		t.Errorf("after clearing the username the pull logged in as %+v, want an anonymous pull", got)
+		t.Errorf("after clearing the username, a password sent, the pull logged in as %+v, want an anonymous pull", got)
 	}
 	if got := field(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "registry_username"); got != "" {
 		t.Errorf("registry_username = %v, want it removed", got)
