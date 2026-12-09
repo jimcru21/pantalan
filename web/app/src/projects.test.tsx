@@ -134,6 +134,22 @@ describe("a Project's page", () => {
     expect(within(list).queryByText("blog-web")).not.toBeInTheDocument();
   });
 
+  it("says on each card which Apps it links to, and nothing about Links when it has none", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({ id: "a1", project_id: "p1", name: "web", links: ["a2", "a3"] }),
+        anAppListItem({ id: "a2", project_id: "p1", name: "api", links: ["a3"] }),
+        anAppListItem({ id: "a3", project_id: "p1", name: "redis" }),
+      ]),
+    });
+
+    const list = await screen.findByRole("list", { name: "Apps" });
+    const [web, api, redis] = within(list).getAllByRole("listitem");
+    expect(web).toHaveTextContent("Links to api, redis");
+    expect(api).toHaveTextContent("Links to redis");
+    expect(redis).not.toHaveTextContent(/links/i);
+  });
+
   it("shows a git App's card: its Source, Domain, status, age, branch and revision", async () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
     renderApp("/projects/p1", {

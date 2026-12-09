@@ -11,7 +11,8 @@ import { formatAge, formatRevision } from "@/lib/format";
 /**
  * Apps as cards, each with its Source's icon, name and Domain, the status
  * of its latest Deployment and how long ago it was, and its branch (or
- * Image, for an Image App) with the revision that Deployment resolved. The
+ * Image, for an Image App) with the revision that Deployment resolved, and
+ * the Apps it links to, in words. The
  * name's link stretches over the whole card; the Domain's sits above it.
  * With no Apps, it offers New App in the Project.
  */
@@ -30,6 +31,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
       </section>
     );
   }
+  const names = new Map(apps.map((a) => [a.id, a.name]));
   return (
     <ul
       aria-label="Apps"
@@ -75,6 +77,11 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                 <span className="text-muted-foreground">Never deployed</span>
               )}
             </p>
+            {app.links.length > 0 && (
+              <p className="m-0 text-muted-foreground">
+                Links to {app.links.map((id) => names.get(id) ?? id).join(", ")}
+              </p>
+            )}
             <p className="m-0 flex min-w-0 gap-2 border-t pt-3">
               <span className="text-muted-foreground">{image ? "Image" : "Branch"}</span>
               <span className="truncate font-mono text-code">{image ? app.image : app.branch}</span>

@@ -26,7 +26,7 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]AppListItem, len(apps))
 	for i, app := range apps {
-		items[i] = AppListItem{App: appOf(app)}
+		items[i] = AppListItem{App: appOf(app), Links: domain.Links(app, apps)}
 		if dep, ok := latest[app.ID]; ok {
 			items[i].LatestDeployment = &dep
 		}
