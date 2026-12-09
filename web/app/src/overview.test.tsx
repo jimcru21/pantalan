@@ -97,7 +97,7 @@ describe("the Node overview", () => {
     expect(document.querySelectorAll("style")).toHaveLength(0);
   });
 
-  it("shows the Node's health as tiles", async () => {
+  it("shows the Node's health in its panel", async () => {
     renderApp("/", { api: overviewApi() });
 
     const band = await screen.findByRole("region", { name: "Node health" });

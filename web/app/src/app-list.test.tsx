@@ -1,0 +1,150 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { Project } from "@/api/generated/domain";
+import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
+import { aDeployment, aProject } from "@/test/fixtures";
+import { json } from "@/test/network";
+import { overviewApi } from "@/test/node-fixtures";
+import { renderApp } from "@/test/render";
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+const projects = [aProject({ id: "p1", name: "Shop" }), aProject({ id: "p2", name: "storefront" })];
+const projectsApi = { "GET /api/v1/projects": () => json<Project[]>(projects) };
+
+const list = () => screen.findByRole("region", { name: "Apps" });
+
+// The App rows of the list, after its header row.
+async function rows() {
+  const region = await list();
+  await within(region).findAllByText(/Shop|storefront/);
+  return within(region).getAllByRole("row").slice(1);
+}
+
+describe("the Overview's App list", () => {
+  it("lists Apps from every Project with their Project, Domain, revision and age", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...projectsApi,
+        ...appsListApi([
+          anAppListItem({
+            latest_deployment: aDeployment({ created_at: minutesAgo(12), finished_at: undefined }),
+          }),
+          anAppListItem({
+            id: "app2",
+            project_id: "p2",
+            name: "api",
+            domains: [],
+            latest_deployment: aDeployment({
+              id: "dep2",
+              app_id: "app2",
+              created_at: minutesAgo(90),
+              finished_at: undefined,
+            }),
+          }),
+        ]),
+      },
+    });
+
+    const [hello, api] = await rows();
+    expect(hello).toHaveTextContent("hello");
+    expect(hello).toHaveTextContent("hello.example.com");
+    expect(hello).toHaveTextContent("Shop");
+    expect(hello).toHaveTextContent("main @ 0123456");
+    expect(hello).toHaveTextContent("12m ago");
+    expect(api).toHaveTextContent("api");
+    expect(api).toHaveTextContent("Private");
+    expect(api).toHaveTextContent("storefront");
+    expect(api).toHaveTextContent("1h ago");
+  });
+
+  it("lists failed Apps first, then those in progress, then the rest by newest Deployment", async () => {
+    const app = (name: string, status: string, ago: number) =>
+      anAppListItem({
+        id: name,
+        name,
+        latest_deployment: aDeployment({
+          id: `dep-${name}`,
+          app_id: name,
+          status: status as "live",
+          created_at: minutesAgo(ago),
+        }),
+      });
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...projectsApi,
+        ...appsListApi([
+          app("old-live", "live", 300),
+          app("new-live", "live", 5),
+          app("building", "building", 60),
+          anAppListItem({ id: "never", name: "never", latest_deployment: undefined }),
+          app("failed", "failed", 200),
+          app("mid-live", "superseded", 30),
+        ]),
+        "GET /api/v1/apps/failed/deployments": () => json([]),
+      },
+    });
+
+    const names = (await rows()).map((r) => within(r).getAllByRole("link")[0]!.textContent);
+    expect(names).toEqual(["failed", "building", "new-live", "mid-live", "old-live", "never"]);
+  });
+
+  it("shows at most 8 Apps with 12 Projects, says how many, and links to all Projects", async () => {
+    const many = Array.from({ length: 12 }, (_, p) =>
+      aProject({ id: `p${p}`, name: `project-${p}` }),
+    );
+    const apps = many.flatMap((p, i) =>
+      [0, 1].map((j) =>
+        anAppListItem({
+          id: `app-${i}-${j}`,
+          project_id: p.id,
+          name: `app-${i}-${j}`,
+          latest_deployment: aDeployment({ created_at: minutesAgo(i * 2 + j) }),
+        }),
+      ),
+    );
+    const { user } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...appsListApi(apps),
+        "GET /api/v1/projects": () => json<Project[]>(many),
+      },
+    });
+
+    const region = await list();
+    await within(region).findAllByText(/project-0/);
+    expect(within(region).getAllByRole("row").slice(1)).toHaveLength(8);
+    expect(region).toHaveTextContent("Showing 8 of 24 Apps");
+    await user.click(within(region).getByRole("link", { name: "All Projects" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+  });
+
+  it("opens an App from its row", async () => {
+    const { user } = renderApp("/", {
+      api: { ...overviewApi(), ...projectsApi, ...appsListApi([anAppListItem()]), ...appPageApi() },
+    });
+
+    const [row] = await rows();
+    await user.click(within(row!).getByRole("link", { name: "hello" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "hello" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/apps/app1");
+  });
+});
+
+describe("the Overview's Node health panel", () => {
+  it("sits beside the App list, after it in reading order so it stacks under it, above the Docker tabs", async () => {
+    renderApp("/", {
+      api: { ...overviewApi(), ...projectsApi, ...appsListApi([anAppListItem()]) },
+    });
+
+    const health = await screen.findByRole("region", { name: "Node health" });
+    expect(within(health).getByRole("heading", { name: "Node health" })).toBeInTheDocument();
+    expect(within(health).getByText("last 10 minutes")).toBeInTheDocument();
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(await list(), health)).toBe(true);
+    expect(follows(health, screen.getByRole("tablist"))).toBe(true);
+  });
+});
