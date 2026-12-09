@@ -28,6 +28,7 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
     /** Reloads the page: a fresh app at the current address; localStorage survives. */
     reload() {
       view.unmount();
+      delete document.documentElement.dataset.theme; // a reload is a new document
       view = render(<App queryClient={testQueryClient()} />);
     },
   };

@@ -30,5 +30,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   window.localStorage.clear();
+  delete document.documentElement.dataset.theme;
   expect(takeUnhandled(), "requests no test handler answered").toEqual([]);
 });
