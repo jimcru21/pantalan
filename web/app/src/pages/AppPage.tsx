@@ -204,8 +204,9 @@ export function AppEnvTab() {
 
 /** The Domains tab: where the App is served, and adding and removing Domains. */
 export function AppDomainsTab() {
-  const { app } = useTab();
-  return <DomainsPanel app={app} />;
+  const { app, deployments } = useTab();
+  const live = deployments?.find((d) => d.status === "live");
+  return <DomainsPanel app={app} port={app.port || live?.port} />;
 }
 
 /** The Settings tab: the App's settings, then deleting it, set apart. */

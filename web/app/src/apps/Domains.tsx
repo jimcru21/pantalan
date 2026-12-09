@@ -1,5 +1,15 @@
 import { useRef, useState, type FormEvent } from "react";
-import { ExternalLink } from "lucide-react";
+import {
+  ArrowRight,
+  Box,
+  Check,
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Globe,
+  Trash2,
+} from "lucide-react";
+import type { Domain } from "@/api/generated/domain";
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
@@ -54,14 +64,43 @@ export function DomainLink({
   );
 }
 
+type Route = "serve" | "redirect" | "off";
+const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
+
+// Each route's look, the same on the map's pills and wires and in the list.
+const tone: Record<Route, { row: string; dot: string; wire: string; dash?: string }> = {
+  serve: {
+    row: "border-ok/40 bg-ok-soft text-ok",
+    dot: "bg-ok",
+    wire: "stroke-primary border-primary",
+  },
+  redirect: {
+    row: "border-warn/40 bg-warn-soft text-warn",
+    dot: "bg-warn",
+    wire: "stroke-warn border-warn border-dashed",
+    dash: "5 4",
+  },
+  off: {
+    row: "bg-card text-muted-foreground",
+    dot: "bg-muted-foreground/60",
+    wire: "stroke-muted-foreground/50 border-muted-foreground/50 border-dashed",
+    dash: "3 5",
+  },
+};
+
+const iconButton =
+  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60";
+
 /**
- * An App's Domains, oldest first, each with an on/off toggle, serving or
- * redirecting to one of the App's serving Domains, with Remove, and a
- * form to add one. A change
- * takes effect at once. With no Domain, it says the App is private. When
- * the Node's Public IP is known, it offers a test domain at it.
+ * An App's Domains: a map of where each one goes, then the Domains oldest
+ * first, each with an on/off toggle, serving (to the App's port) or
+ * redirecting to one of the App's serving Domains, with Copy and Remove,
+ * and a form to add one. A change takes effect at once. With no Domain, it
+ * says the App is private. When the Node's Public IP is known, it offers a
+ * test domain at it. port is the App's, or the one its live Deployment
+ * detected; unknown until then.
  */
-export function DomainsPanel({ app }: { app: App }) {
+export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const add = useAddDomain(app.id);
   const update = useUpdateDomain(app.id);
   const remove = useRemoveDomain(app.id);
@@ -90,65 +129,121 @@ export function DomainsPanel({ app }: { app: App }) {
     addDomain({ hostname, ...(redirectTo && { redirect_to: redirectTo }) });
   }
 
+  const columns = "grid gap-2 sm:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,15rem)] sm:items-center";
+
   return (
     <Panel title="Domains">
       {app.domains.length > 0 ? (
-        <ul aria-label="Domains" className="m-0 list-none divide-y p-0">
-          {app.domains.map((d) => (
-            <li key={d.hostname} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <a
-                href={`http://${d.hostname}`}
-                target="_blank"
-                rel="noreferrer"
-                className="min-w-0 truncate font-mono text-code"
-              >
-                {d.hostname}
-              </a>
-              <span className="flex shrink-0 items-center gap-2">
-                <label className="flex items-center gap-1.5 text-meta text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label={`${d.hostname} is on`}
-                    checked={d.enabled}
-                    disabled={update.isPending}
-                    onChange={(e) =>
-                      update.mutate({ hostname: d.hostname, enabled: e.target.checked })
-                    }
+        <div className="grid gap-4 p-4">
+          <RouteMap app={app} port={port} />
+          <div aria-hidden className={cn(columns, "hidden text-meta font-semibold sm:grid")}>
+            <span>Domain</span>
+            <span className="col-start-3">Goes to</span>
+          </div>
+          <ul aria-label="Domains" className="m-0 grid list-none gap-2 p-0">
+            {app.domains.map((d) => {
+              const route = routeOf(d);
+              return (
+                <li key={d.hostname} className={columns}>
+                  <div
+                    className={cn(
+                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-lg border py-1 pr-1.5 pl-4",
+                      tone[route].row,
+                    )}
+                  >
+                    <Globe aria-hidden className="size-4.5 shrink-0" />
+                    <a
+                      href={`http://${d.hostname}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-1 min-w-[min(100%,12rem)] flex-1 truncate font-mono text-inherit no-underline hover:underline"
+                    >
+                      {d.hostname}
+                    </a>
+                    {!d.enabled && <span className="text-meta">Off</span>}
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label={`${d.hostname} is on`}
+                      title={d.enabled ? "Turn off" : "Turn on"}
+                      checked={d.enabled}
+                      disabled={update.isPending}
+                      onChange={(e) =>
+                        update.mutate({ hostname: d.hostname, enabled: e.target.checked })
+                      }
+                      className="relative mx-1.5 h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
+                    />
+                    {/* The hostname is the link for keyboards and screen readers; this is its icon twin. */}
+                    <a
+                      aria-hidden
+                      tabIndex={-1}
+                      href={`http://${d.hostname}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open"
+                      className={iconButton}
+                    >
+                      <ExternalLink className="size-4" />
+                    </a>
+                    <CopyButton text={d.hostname} />
+                    <button
+                      type="button"
+                      aria-label={`Remove ${d.hostname}`}
+                      title="Remove"
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(d.hostname)}
+                      className={cn(iconButton, "hover:text-destructive")}
+                    >
+                      <Trash2 aria-hidden className="size-4" />
+                    </button>
+                  </div>
+                  <ArrowRight
+                    aria-hidden
+                    className="hidden size-5 text-muted-foreground sm:block"
                   />
-                  On
-                </label>
-                <select
-                  aria-label={`${d.hostname}: serve or redirect`}
-                  value={d.redirect_to ?? ""}
-                  disabled={update.isPending}
-                  onChange={(e) =>
-                    update.mutate({ hostname: d.hostname, redirect_to: e.target.value })
-                  }
-                  className={cn(inputClass, "w-auto py-1")}
-                >
-                  <option value="">Serves</option>
-                  {serving
-                    .filter((h) => h !== d.hostname)
-                    .map((h) => (
-                      <option key={h} value={h}>
-                        Redirects to {h}
-                      </option>
-                    ))}
-                </select>
-                <button
-                  type="button"
-                  aria-label={`Remove ${d.hostname}`}
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(d.hostname)}
-                  className={buttonClass.small}
-                >
-                  Remove
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
+                  {/* The select sits invisible over the target, so the target is what's clicked. */}
+                  <div
+                    className={cn(
+                      "relative flex h-12 min-w-0 items-center gap-3 rounded-lg bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-accent",
+                      !d.enabled && "opacity-60",
+                    )}
+                  >
+                    {d.redirect_to ? (
+                      <>
+                        <Tag>308</Tag>
+                        <span className="min-w-0 truncate font-mono">{d.redirect_to}</span>
+                      </>
+                    ) : (
+                      <Port port={port} />
+                    )}
+                    <ChevronDown
+                      aria-hidden
+                      className="ml-auto size-4 shrink-0 text-muted-foreground"
+                    />
+                    <select
+                      aria-label={`${d.hostname}: serve or redirect`}
+                      value={d.redirect_to ?? ""}
+                      disabled={update.isPending}
+                      onChange={(e) =>
+                        update.mutate({ hostname: d.hostname, redirect_to: e.target.value })
+                      }
+                      className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
+                    >
+                      <option value="">Serves</option>
+                      {serving
+                        .filter((h) => h !== d.hostname)
+                        .map((h) => (
+                          <option key={h} value={h}>
+                            Redirects to {h}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       ) : (
         <p className="m-0 px-4 py-3 text-muted-foreground">
           No Domains, so the App is private: only Apps in its Project reach it, by its Internal name{" "}
@@ -159,52 +254,59 @@ export function DomainsPanel({ app }: { app: App }) {
       {remove.error && <Alert>Couldn't remove the Domain: {remove.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
-        <Field
-          label="Hostname"
-          error={byField.hostname}
-          hint={
-            <>
-              A bare hostname, such as shop.example.com. Point its DNS{" "}
-              <span className="font-mono">A</span> record at{" "}
-              {ip ? `${ip}, this Node's Public IP.` : "this Node's Public IP."}
-            </>
-          }
-        >
-          {(c) => (
-            <input
-              {...c}
-              name="hostname"
-              value={hostname}
-              onChange={(e) => setHostname(e.target.value)}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              className={`${inputClass} max-w-md font-mono`}
-            />
-          )}
-        </Field>
-        <Field
-          label="Serve or redirect"
-          error={byField.redirect_to}
-          hint="A redirect answers with a 308 to the same path on a Domain that serves the App."
-        >
-          {(c) => (
-            <select
-              {...c}
-              name="redirect_to"
-              value={redirectTo}
-              onChange={(e) => setRedirectTo(e.target.value)}
-              className={`${inputClass} max-w-md`}
-            >
-              <option value="">Serve the App</option>
-              {serving.map((h) => (
-                <option key={h} value={h}>
-                  Redirect to {h}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
+        <div className={cn(columns, "sm:items-start")}>
+          <Field
+            label="Hostname"
+            error={byField.hostname}
+            hint={
+              <>
+                A bare hostname, such as shop.example.com. Point its DNS{" "}
+                <span className="font-mono">A</span> record at{" "}
+                {ip ? `${ip}, this Node's Public IP.` : "this Node's Public IP."}
+              </>
+            }
+          >
+            {(c) => (
+              <input
+                {...c}
+                name="hostname"
+                value={hostname}
+                onChange={(e) => setHostname(e.target.value)}
+                placeholder="shop.example.com"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className={cn(inputClass, "h-12 border-dashed bg-transparent px-4 font-mono")}
+              />
+            )}
+          </Field>
+          <ArrowRight
+            aria-hidden
+            className="mt-10.5 hidden size-5 text-muted-foreground sm:block"
+          />
+          <Field
+            label="Serve or redirect"
+            error={byField.redirect_to}
+            hint="A redirect answers with a 308 to the same path on a Domain that serves the App."
+          >
+            {(c) => (
+              <select
+                {...c}
+                name="redirect_to"
+                value={redirectTo}
+                onChange={(e) => setRedirectTo(e.target.value)}
+                className={cn(inputClass, "h-12 bg-secondary")}
+              >
+                <option value="">Serve the App</option>
+                {serving.map((h) => (
+                  <option key={h} value={h}>
+                    Redirect to {h}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </div>
         <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
             Add Domain
@@ -222,5 +324,185 @@ export function DomainsPanel({ app }: { app: App }) {
         </div>
       </form>
     </Panel>
+  );
+}
+
+function Tag({ children }: { children: string }) {
+  return (
+    <span className="shrink-0 rounded-md bg-foreground/8 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+      {children}
+    </span>
+  );
+}
+
+// The proxy serves only HTTP, so a serving Domain always goes to HTTP on the App's port.
+function Port({ port }: { port?: number }) {
+  return (
+    <>
+      <Tag>HTTP</Tag>
+      {port ? (
+        <span className="font-mono text-base">:{port}</span>
+      ) : (
+        <span className="truncate text-meta text-muted-foreground">port found on deploy</span>
+      )}
+    </>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  // The Clipboard API exists only over HTTPS or on localhost.
+  if (!navigator.clipboard) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`Copy ${text}`}
+      title={copied ? "Copied" : "Copy"}
+      onClick={() =>
+        navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        })
+      }
+      className={iconButton}
+    >
+      {copied ? (
+        <Check aria-hidden className="size-4 text-ok" />
+      ) : (
+        <Copy aria-hidden className="size-4" />
+      )}
+    </button>
+  );
+}
+
+// The map's geometry, in px: a pill row is h-10 plus a 12px gap, and the
+// App node is 100 tall (h-13 header, h-12 port row) with its port 76 down.
+const pitch = 52;
+const nodeHeight = 100;
+const portCentre = 76;
+const wireWidth = 72;
+
+/**
+ * Where each Domain goes, drawn: redirecting Domains on the left, wired to
+ * the serving Domains they redirect to, wired to the App and its port.
+ * Decoration only: the list below says the same in words.
+ */
+function RouteMap({ app, port }: { app: App; port?: number }) {
+  const redirects = app.domains.filter((d) => d.redirect_to);
+  const serving = app.domains.filter((d) => !d.redirect_to);
+  const height = Math.max(redirects.length * pitch, serving.length * pitch, 120);
+  const nodeTop = (height - nodeHeight) / 2;
+  const centre = (n: number, i: number) => (height - n * pitch) / 2 + i * pitch + pitch / 2;
+  const toServing = (hostname?: string) =>
+    centre(
+      serving.length,
+      serving.findIndex((s) => s.hostname === hostname),
+    );
+  return (
+    <div
+      aria-hidden
+      className="hidden overflow-x-auto rounded-xl border bg-background sm:block bg-[radial-gradient(var(--border)_1px,transparent_1.2px)] bg-size-[20px_20px] px-6 py-8"
+    >
+      <div className="flex w-max" style={{ height }}>
+        {redirects.length > 0 && (
+          <>
+            <Pills domains={redirects} top={(height - redirects.length * pitch) / 2} />
+            <Wires
+              height={height}
+              wires={redirects.map((d, i) => [
+                centre(redirects.length, i),
+                toServing(d.redirect_to),
+                routeOf(d),
+              ])}
+              label="308"
+            />
+          </>
+        )}
+        <Pills domains={serving} top={(height - serving.length * pitch) / 2} />
+        <Wires
+          height={height}
+          wires={serving.map((d, i) => [
+            centre(serving.length, i),
+            nodeTop + portCentre,
+            routeOf(d),
+          ])}
+        />
+        <div
+          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-xs"
+          style={{ marginTop: nodeTop }}
+        >
+          <div className="flex h-13 items-center gap-3 border-b px-4 font-semibold">
+            <span className="grid size-7 shrink-0 place-items-center rounded-full bg-accent text-primary">
+              <Box className="size-4" />
+            </span>
+            <span className="truncate">{app.name}</span>
+          </div>
+          <div className="flex h-12 items-center gap-3 px-4">
+            <Port port={port} />
+          </div>
+          <span className="absolute top-[72px] -left-1 size-2 rounded-full bg-primary" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Pills({ domains, top }: { domains: Domain[]; top: number }) {
+  return (
+    <div className="grid h-fit gap-3" style={{ marginTop: top + 6 }}>
+      {domains.map((d) => {
+        const route = routeOf(d);
+        return (
+          <div key={d.hostname} className="flex h-10 items-center">
+            <span
+              className={cn(
+                "inline-flex h-10 items-center gap-2.5 rounded-full border bg-card px-4 font-mono text-code whitespace-nowrap",
+                route === "off" && "text-muted-foreground",
+              )}
+            >
+              <span className={cn("size-2 rounded-full", tone[route].dot)} />
+              {d.hostname}
+            </span>
+            <span className={cn("h-0 min-w-2 flex-1 border-t-[1.5px]", tone[route].wire)} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Wires({
+  height,
+  wires,
+  label,
+}: {
+  height: number;
+  wires: [from: number, to: number, route: Route][];
+  label?: string;
+}) {
+  const mid = wireWidth / 2;
+  return (
+    <svg width={wireWidth} height={height} className="shrink-0 fill-none">
+      {wires.map(([from, to, route], i) => (
+        <g key={i}>
+          <path
+            d={`M0 ${from} C ${mid} ${from}, ${mid} ${to}, ${wireWidth} ${to}`}
+            strokeWidth={1.5}
+            strokeDasharray={tone[route].dash}
+            className={tone[route].wire}
+          />
+          {label && (
+            <text
+              x={mid}
+              y={(from + to) / 2 - 6}
+              textAnchor="middle"
+              className="fill-warn font-mono text-2xs"
+            >
+              {label}
+            </text>
+          )}
+        </g>
+      ))}
+    </svg>
   );
 }
