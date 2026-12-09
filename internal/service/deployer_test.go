@@ -191,7 +191,7 @@ func (h *harness) createApp(t *testing.T, name string) domain.App {
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	if app, err = h.apps.AddDomain(context.Background(), app.ID, name+".example.test", ""); err != nil {
+	if app, err = h.apps.AddDomain(context.Background(), app.ID, name+".example.test", "", ""); err != nil {
 		t.Fatalf("add domain: %v", err)
 	}
 	return app

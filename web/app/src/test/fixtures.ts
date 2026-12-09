@@ -38,6 +38,7 @@ export function aDomain(fields: Partial<Domain> = {}): Domain {
   return {
     hostname: "hello.example.com",
     enabled: true,
+    certificate_authority: "letsencrypt",
     created_at: "2026-11-01T09:00:00Z",
     ...fields,
   };

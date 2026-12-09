@@ -291,6 +291,7 @@ describe("Use a test domain", () => {
     const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
     expect(await post?.request.json()).toEqual({
       hostname: "shop-internal.198.51.100.7.sslip.io",
+      certificate_authority: "letsencrypt-staging",
     } satisfies AddDomainRequest);
   });
 
@@ -491,5 +492,77 @@ describe("turning a Domain off and on", () => {
     const card = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
     expect(card).toHaveTextContent("Off");
     expect(within(card).getAllByRole("link")).toHaveLength(1); // only its name
+  });
+});
+
+describe("a Domain's Certificate authority", () => {
+  const authority = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" })).getByRole("combobox", {
+      name: `${hostname}: Certificate authority`,
+    });
+
+  it("shows each Domain's, with None, Let's Encrypt and Let's Encrypt staging to pick from", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [shop, { ...www, certificate_authority: "none" }] }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(authority("shop.example.com")).toHaveDisplayValue("Let's Encrypt");
+    expect(authority("www.shop.example.com")).toHaveDisplayValue("None");
+    expect(
+      within(authority("shop.example.com"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["None", "Let's Encrypt", "Let's Encrypt staging"]);
+  });
+
+  it("saves a change at once", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": async (request) => {
+          const { certificate_authority } = (await request.clone().json()) as UpdateDomainRequest;
+          return json<App>({
+            ...app,
+            domains: [{ ...shop, certificate_authority: certificate_authority! }, www],
+          });
+        },
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.selectOptions(authority("shop.example.com"), "Let's Encrypt staging");
+    await vi.waitFor(() =>
+      expect(authority("shop.example.com")).toHaveDisplayValue("Let's Encrypt staging"),
+    );
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([
+      { certificate_authority: "letsencrypt-staging" },
+    ] satisfies UpdateDomainRequest[]);
+  });
+
+  it("is not asked for when adding a Domain", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const form = p.getByRole("button", { name: "Add Domain" }).closest("form")!;
+    expect(within(form).queryByText(/certificate/i)).not.toBeInTheDocument();
+    expect(within(form).getAllByRole("combobox")).toHaveLength(1); // serve or redirect
+
+    await user.type(p.getByLabelText("Hostname"), "new.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toEqual({
+      hostname: "new.example.com",
+    } satisfies AddDomainRequest);
   });
 });

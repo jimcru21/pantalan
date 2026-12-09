@@ -94,8 +94,8 @@ const iconButton =
 /**
  * An App's Domains: a map of where each one goes, then the Domains oldest
  * first, each with an on/off toggle, serving (to the App's port) or
- * redirecting to one of the App's serving Domains, with Copy and Remove,
- * and a form to add one. A change takes effect at once. With no Domain, it
+ * redirecting to one of the App's serving Domains, with its Certificate
+ * authority, Copy and Remove, and a form to add one. A change takes effect at once. With no Domain, it
  * says the App is private. When the Node's Public IP is known, it offers a
  * test domain at it. port is the App's, or the one its live Deployment
  * detected; unknown until then.
@@ -161,6 +161,26 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       {d.hostname}
                     </a>
                     {!d.enabled && <span className="text-meta">Off</span>}
+                    <select
+                      aria-label={`${d.hostname}: Certificate authority`}
+                      title="Certificate authority"
+                      value={d.certificate_authority}
+                      disabled={update.isPending}
+                      onChange={(e) =>
+                        update.mutate({
+                          hostname: d.hostname,
+                          certificate_authority: e.target.value,
+                        })
+                      }
+                      className={cn(
+                        inputClass,
+                        "h-8 w-auto shrink-0 bg-transparent px-2 text-meta",
+                      )}
+                    >
+                      <option value="none">None</option>
+                      <option value="letsencrypt">Let's Encrypt</option>
+                      <option value="letsencrypt-staging">Let's Encrypt staging</option>
+                    </select>
                     <input
                       type="checkbox"
                       role="switch"
@@ -315,7 +335,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
             <button
               type="button"
               disabled={add.isPending}
-              onClick={() => addDomain({ hostname: `${app.internal_name}.${ip}.sslip.io` })}
+              onClick={() =>
+                // Staging: a throwaway Domain shouldn't use up Let's Encrypt's rate limits.
+                addDomain({
+                  hostname: `${app.internal_name}.${ip}.sslip.io`,
+                  certificate_authority: "letsencrypt-staging",
+                })
+              }
               className={buttonClass.secondary}
             >
               Use a test domain

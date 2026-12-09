@@ -82,11 +82,13 @@ export interface AppListItem extends App {
  * AddDomainRequest is the body of POST /api/v1/apps/{id}/domains: the
  * hostname to serve the App at, bare, in any case (it is stored
  * lowercase), and, to redirect instead of serve, the serving Domain of
- * the App to redirect to.
+ * the App to redirect to. With no Certificate authority, the Domain
+ * gets Let's Encrypt.
  */
 export interface AddDomainRequest {
   hostname: string;
   redirect_to?: string;
+  certificate_authority?: domain.CertificateAuthority;
 }
 /**
  * UpdateDomainRequest is the body of PATCH
@@ -103,6 +105,10 @@ export interface UpdateDomainRequest {
    * it, but its hostname stays the App's.
    */
   enabled?: boolean;
+  /**
+   * CertificateAuthority is where the Domain's Certificate comes from.
+   */
+  certificate_authority?: domain.CertificateAuthority;
 }
 
 //////////
