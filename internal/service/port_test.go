@@ -15,7 +15,7 @@ func (h *harness) createAppOn(t *testing.T, name string, port int, env map[strin
 	t.Helper()
 	app := h.createApp(t, name)
 	app, err := h.apps.Update(context.Background(), app.ID, domain.App{
-		ProjectID: app.ProjectID, Name: app.Name, RepoURL: app.RepoURL, Domain: app.Domain, Port: port,
+		ProjectID: app.ProjectID, Name: app.Name, RepoURL: app.RepoURL, Port: port,
 	})
 	if err != nil {
 		t.Fatalf("set port: %v", err)
@@ -123,7 +123,7 @@ func TestRecoveryLooksUpTheContainerOnThePortItsDeploymentUsed(t *testing.T) {
 
 	h.restart(t)
 
-	if got := h.router.routes[app.Domain]; got != "127.0.0.1:9500" {
+	if got := h.router.routes[app.Name+".example.test"]; got != "127.0.0.1:9500" {
 		t.Errorf("route = %q, want the container's new upstream 127.0.0.1:9500", got)
 	}
 }

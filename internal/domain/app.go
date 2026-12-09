@@ -34,7 +34,9 @@ const (
 )
 
 // App is a deployable service: one Source (a git repository and branch,
-// or an Image) served on one domain.
+// or an Image), served at its Domains if it has any. An App with no
+// Domain is private: only Apps in its Project reach it, by its Internal
+// name.
 type App struct {
 	ID        string    `json:"id"`
 	ProjectID string    `json:"project_id"`
@@ -50,7 +52,6 @@ type App struct {
 	// response hands it out.
 	RegistryUsername string `json:"registry_username"`
 	RegistryPassword string `json:"-"`
-	Domain           string `json:"domain"`
 	Port             int    `json:"port"` // port the app listens on inside its container; 0 detects it
 	// The Dockerfile build's settings, all optional: the Dockerfile's path
 	// ("" is "Dockerfile"), the build context ("" is the Dockerfile's
@@ -61,8 +62,28 @@ type App struct {
 	BuildStage     string `json:"build_stage"`
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
-	Env       map[string]string `json:"-"`
-	CreatedAt time.Time         `json:"created_at"`
+	Env map[string]string `json:"-"`
+	// Domains are the App's own, oldest first. Its settings never change
+	// them: each Domain is added and removed on its own.
+	Domains   []Domain  `json:"domains"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Domain is a public hostname that belongs to one App and serves it.
+type Domain struct {
+	// Hostname is lowercase, and no two Domains have the same one, so it
+	// is the Domain's key. It is never edited.
+	Hostname  string    `json:"hostname"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ValidateHostname refuses a hostname that isn't bare: one with a
+// scheme, a path, a port or spaces would never match a request's host.
+func ValidateHostname(host string) error {
+	if host == "" || strings.ContainsAny(host, "/:") || strings.ContainsFunc(host, unicode.IsSpace) {
+		return InvalidField("hostname", "hostname must be a bare hostname, such as shop.example.com")
+	}
+	return nil
 }
 
 // Validate checks user-supplied fields. Values that become command-line
@@ -91,8 +112,6 @@ func (a App) Validate() error {
 		return InvalidField("repo_url", fmt.Sprintf("Pantalan reads GitHub repos over https: use %s", sshGitHub(a.RepoURL)))
 	case a.BuildType != BuildImage && (a.Branch == "" || strings.HasPrefix(a.Branch, "-")):
 		return InvalidField("branch", "branch is invalid")
-	case a.Domain == "" || strings.ContainsAny(a.Domain, "/: "):
-		return InvalidField("domain", "domain must be a bare hostname")
 	case a.Port < 0 || a.Port > 65535:
 		return InvalidField("port", "port must be between 1 and 65535, or 0 to detect it")
 	case a.DockerfilePath != "" && !filepath.IsLocal(a.DockerfilePath):

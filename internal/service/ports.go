@@ -14,20 +14,28 @@ import (
 
 type AppRepository interface {
 	// CreateApp returns a domain.ErrInvalid about project_id when no
-	// Project has app.ProjectID, and a domain.ErrConflict when another
-	// App has the domain.
+	// Project has app.ProjectID. It stores no Domains.
 	CreateApp(ctx context.Context, app domain.App) error
 	// UpdateApp replaces the settings (Project, name, repository, branch,
-	// build type, Image, registry username and password, domain, port,
-	// Dockerfile settings) of the App with app.ID, keeping its env vars
-	// and creation time. It returns domain.ErrNotFound when there is
+	// build type, Image, registry username and password, port,
+	// Dockerfile settings) of the App with app.ID, keeping its env vars,
+	// Domains and creation time. It returns domain.ErrNotFound when there is
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
 	// domain.ErrNotFound when there is no such App.
 	SetAppEnv(ctx context.Context, id string, env map[string]string) error
-	// DeleteApp deletes the App with ID id and its Deployments, all at
-	// once. It returns domain.ErrNotFound when there is no such App.
+	// AddDomain adds d to the App with ID appID. It returns
+	// domain.ErrNotFound when there is no such App, and a
+	// domain.ErrConflict about hostname naming the App that has it when
+	// an App already has the hostname, whatever its case.
+	AddDomain(ctx context.Context, appID string, d domain.Domain) error
+	// RemoveDomain removes hostname, whatever its case, from the App with
+	// ID appID. It returns domain.ErrNotFound when the App has no such
+	// Domain.
+	RemoveDomain(ctx context.Context, appID, hostname string) error
+	// DeleteApp deletes the App with ID id, its Deployments and its
+	// Domains, all at once. It returns domain.ErrNotFound when there is no such App.
 	DeleteApp(ctx context.Context, id string) error
 	GetApp(ctx context.Context, id string) (domain.App, error)
 	ListApps(ctx context.Context) ([]domain.App, error)
@@ -178,9 +186,6 @@ type Router interface {
 	RemoveRoute(host string)
 	// RemoveRoutesTo removes every route to upstream, whatever its host.
 	RemoveRoutesTo(upstream string)
-	// MoveRoute serves what from serves under to instead, in one step.
-	// It does nothing when from has no route.
-	MoveRoute(from, to string)
 }
 
 // Scheduler hands a queued deployment to whatever runs it.

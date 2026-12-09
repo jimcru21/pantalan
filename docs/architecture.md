@@ -89,18 +89,20 @@ moves into `service` behind a port.
    set it. Startup recovery looks the container up on the recorded port.
    Deleting the Project removes the network.
 4. Health-check the new container. On failure, remove it. The old one keeps serving.
-5. **live**: route the App's domain, as it is now, to the new container,
+5. **live**: route each of the App's Domains, as they are now, to the new container,
    remove every route to the previous one, then mark the previous
    deployment **superseded** and remove its container.
 
 Deployments of the same app are serialised. Different apps build in parallel,
 up to `PANTALAN_WORKERS` at a time.
 
-Editing an App's domain (`AppService.Update`) moves its live route at once
-through `Deployer.MoveDomain`: the new domain serves the live Deployment and
-the old one serves nothing. Go-live and that move hold the same lock, and
-both read the domain under it, so a Deployment that was building during
-the edit goes live on the new domain.
+Adding or removing a Domain (`AppService.AddDomain`, `RemoveDomain`)
+re-routes at once through `Deployer.ChangeDomains`: each Domain the App
+has then serves the live Deployment, and a removed one serves nothing.
+Go-live, recovery and that change hold the same lock, and read the Domains
+under it, so a Deployment that was building during the change goes live on
+the Domains the App has at go-live. An App with no Domain is private: it is
+routed nowhere.
 
 ### Startup recovery
 

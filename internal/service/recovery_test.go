@@ -91,7 +91,7 @@ func TestRecoverRoutesLiveAppToItsContainersNewPort(t *testing.T) {
 
 	h.restart(t)
 
-	if got := h.router.routes[app.Domain]; got != "127.0.0.1:9555" {
+	if got := h.router.routes[app.Name+".example.test"]; got != "127.0.0.1:9555" {
 		t.Errorf("route = %q, want the new upstream 127.0.0.1:9555", got)
 	}
 	if got := h.get(t, live.ID).Upstream; got != "127.0.0.1:9555" {
@@ -110,7 +110,7 @@ func TestRecoverKeepsStoredUpstreamWhenDockerCannotSay(t *testing.T) {
 
 	h.restart(t)
 
-	if got := h.router.routes[app.Domain]; got != live.Upstream {
+	if got := h.router.routes[app.Name+".example.test"]; got != live.Upstream {
 		t.Errorf("route = %q, want the stored upstream %q", got, live.Upstream)
 	}
 }

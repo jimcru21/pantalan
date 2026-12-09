@@ -22,6 +22,7 @@ packages:
     include_files:
       - app_settings.go
       - app_types.go
+      - domains.go
       - env.go
       - github_connections.go
       - node_types.go

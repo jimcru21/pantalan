@@ -124,7 +124,7 @@ func TestAfterASourceChangeAnEarlierDeploymentRollsBackToWhatItRan(t *testing.T)
 	t.Run("a git Deployment, once the App is an Image", func(t *testing.T) {
 		s := newSeam(t)
 		created := s.do(http.MethodPost, "/api/v1/apps",
-			`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","branch":"main","dockerfile_path":"docker/Dockerfile","docker_context":"src","build_stage":"prod","domain":"web.example.test","port":8080}`,
+			`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/web.git","branch":"main","dockerfile_path":"docker/Dockerfile","docker_context":"src","build_stage":"prod","port":8080}`,
 			withToken(adminToken))
 		if created.status != http.StatusCreated {
 			t.Fatalf("create = %d %q", created.status, created.body)
@@ -186,7 +186,7 @@ func TestAfterASourceChangeAnEarlierDeploymentRollsBackToWhatItRan(t *testing.T)
 func (s *seam) toImage(app, image string) {
 	s.t.Helper()
 	got := s.do(http.MethodPut, "/api/v1/apps/"+app,
-		`{"project_id":"`+s.project()+`","name":"web","build_type":"image","image":"`+image+`","domain":"web.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"web","build_type":"image","image":"`+image+`","port":8080}`,
 		withToken(adminToken))
 	if got.status != http.StatusOK {
 		s.t.Fatalf("PUT to an Image = %d %q, want 200", got.status, got.body)
@@ -197,7 +197,7 @@ func (s *seam) toImage(app, image string) {
 func (s *seam) toGit(app string) {
 	s.t.Helper()
 	got := s.do(http.MethodPut, "/api/v1/apps/"+app,
-		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/other.git","domain":"web.example.test","port":8080}`,
+		`{"project_id":"`+s.project()+`","name":"web","repo_url":"https://example.test/acme/other.git","port":8080}`,
 		withToken(adminToken))
 	if got.status != http.StatusOK {
 		s.t.Fatalf("PUT to git = %d %q, want 200", got.status, got.body)

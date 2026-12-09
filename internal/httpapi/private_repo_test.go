@@ -11,8 +11,8 @@ import (
 // repository is repoURL, and returns its ID.
 func (s *seam) appOn(name, repoURL string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":%q,"branch":"main","domain":"%s.example.test","port":8080}`,
-		s.project(), name, repoURL, name)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":%q,"branch":"main","port":8080}`,
+		s.project(), name, repoURL)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create App %s = %d %q, want 201", name, got.status, got.body)
@@ -144,7 +144,7 @@ func TestAGitHubRepoThatCannotBeReadFailsNamingTheRepo(t *testing.T) {
 func TestAnSSHGitHubAddressIsRefusedWithItsHTTPSForm(t *testing.T) {
 	s := newSeam(t)
 	for _, repo := range []string{"git@github.com:alice/api.git", "ssh://git@github.com/alice/api.git"} {
-		body := fmt.Sprintf(`{"project_id":%q,"name":"api","repo_url":%q,"domain":"api.example.test"}`, s.project(), repo)
+		body := fmt.Sprintf(`{"project_id":%q,"name":"api","repo_url":%q}`, s.project(), repo)
 
 		got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 

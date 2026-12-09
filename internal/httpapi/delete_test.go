@@ -114,25 +114,6 @@ func TestDeletingAnAppRemovesItsContainerImagesRouteLogsAndRecords(t *testing.T)
 	})
 }
 
-func TestDeletingAnAppRemovesItsLiveRouteAfterItsDomainChanged(t *testing.T) {
-	s := newSeam(t)
-	session := s.signedIn()
-	app := s.createApp("moved")
-	s.deploy(app, "")
-	s.runQueued()
-	s.changeDomain(app, "moved", "elsewhere.example.test")
-	if routes := s.router.table(); routes["elsewhere.example.test"] == "" {
-		t.Fatalf("routes before the delete = %v, want the new domain routed", routes)
-	}
-
-	if got := s.do(http.MethodDelete, "/api/v1/apps/"+app, "", withSession(session)); got.status != http.StatusNoContent {
-		t.Fatalf("DELETE the App = %d %q, want 204", got.status, got.body)
-	}
-	if routes := s.router.table(); len(routes) != 0 {
-		t.Errorf("routes after the delete = %v, want none", routes)
-	}
-}
-
 func TestDeletingAnAppWhileADeploymentOfItIsInFlightIsAConflictThatChangesNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

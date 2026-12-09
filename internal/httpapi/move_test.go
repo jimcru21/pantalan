@@ -19,8 +19,8 @@ import (
 // and name instead.
 func (s *seam) editApp(appID, from, project, name string) response {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","domain":"%s.example.test","port":8080}`,
-		project, name, from, from)
+	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","port":8080}`,
+		project, name, from)
 	return s.do(http.MethodPut, "/api/v1/apps/"+appID, body, withToken(adminToken))
 }
 
@@ -126,24 +126,6 @@ func TestAMoveDockerRefusesSavesNothing(t *testing.T) {
 				t.Errorf("the live container after the refusal is on %q as %q, want its old network as web", net, alias)
 			}
 		})
-	}
-}
-
-func TestAMoveThatCannotBeSavedPutsTheContainerBack(t *testing.T) {
-	s := newSeam(t)
-	s.createApp("taken")
-	app := s.createApp("web")
-	s.deploy(app, "")
-	s.runQueued()
-	ctr := s.runtime.containersOf(app)[0]
-	target := s.createProject("Elsewhere")
-
-	got := s.editApp(app, "taken", target, "web") // and the domain taken.example.test, which another App has
-	if got.status != http.StatusConflict || field(t, got, "field") != "domain" {
-		t.Fatalf("PUT a move onto a taken domain = %d %q, want 409 about domain", got.status, got.body)
-	}
-	if net, alias := s.runtime.networkOf(ctr); net != "pantalan-"+s.project() || alias != "web" {
-		t.Errorf("the live container after the failed save is on %q as %q, want its old network as web", net, alias)
 	}
 }
 

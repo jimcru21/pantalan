@@ -11,7 +11,7 @@ import (
 )
 
 // DeleteApp removes the App with ID appID and everything its Deployments
-// left on the Node: its route, its containers, its images and its
+// left on the Node: its routes, its containers, its images and its
 // Deployment Logs, then the App and its Deployments.
 //
 // It refuses with domain.ErrConflict, and changes nothing, while a
@@ -41,15 +41,19 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		}
 	}
 
-	// Stop serving first: the current domain's route, and any other
-	// route to the live container (a domain edit moves the route, but
-	// one whose move failed would be left under the old domain).
-	d.deps.Router.RemoveRoute(app.Domain)
+	// Stop serving first: each Domain's route, and any other route to
+	// the live container.
+	d.routing.Lock()
+	delete(d.serving, app.ID)
+	for _, dom := range app.Domains {
+		d.deps.Router.RemoveRoute(dom.Hostname)
+	}
 	for _, dep := range deps {
 		if dep.Status == domain.DeploymentLive && dep.Upstream != "" {
 			d.deps.Router.RemoveRoutesTo(dep.Upstream)
 		}
 	}
+	d.routing.Unlock()
 	if err := d.deps.Runtime.RemoveLabelled(ctx, domain.AppLabel, app.ID); err != nil {
 		return fmt.Errorf("remove containers of %s: %w", app.ID, err)
 	}

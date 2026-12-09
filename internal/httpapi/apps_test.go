@@ -13,7 +13,6 @@ type listedApp struct {
 	ProjectID        string `json:"project_id"`
 	Name             string `json:"name"`
 	InternalName     string `json:"internal_name"`
-	Domain           string `json:"domain"`
 	Branch           string `json:"branch"`
 	LatestDeployment *struct {
 		ID     string `json:"id"`
@@ -22,17 +21,14 @@ type listedApp struct {
 	} `json:"latest_deployment"`
 }
 
-// createApp creates an App named name, served at <name>.example.test,
-// in the seam's Project through the API, and returns its ID.
+// createApp creates an App named name, served at its one Domain
+// <name>.example.test, in the seam's Project through the API, and
+// returns its ID.
 func (s *seam) createApp(name string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","domain":"%s.example.test","port":8080}`,
-		s.project(), name, name, name)
-	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
-	if got.status != http.StatusCreated {
-		s.t.Fatalf("create App %s = %d %q, want 201", name, got.status, got.body)
-	}
-	return field(s.t, got, "id").(string)
+	app := s.createPrivateApp(name)
+	s.mustAddDomain(app, name+".example.test")
+	return app
 }
 
 // deploy starts a Deployment of ref (the App's branch when empty) through
@@ -108,7 +104,7 @@ func TestTheAppsListFiltersByProject(t *testing.T) {
 	api := s.createApp("api")
 	other := s.createProject("Other")
 	elsewhere := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+other+`","name":"blog","repo_url":"https://example.test/acme/blog.git","domain":"blog.example.test"}`,
+		`{"project_id":"`+other+`","name":"blog","repo_url":"https://example.test/acme/blog.git"}`,
 		withToken(adminToken))
 	if elsewhere.status != http.StatusCreated {
 		t.Fatalf("create an App in another Project = %d %q, want 201", elsewhere.status, elsewhere.body)
@@ -143,7 +139,7 @@ func TestAnAppIsReadByItsIDWithItsDeploymentsNewestFirst(t *testing.T) {
 	// Two Apps with the same name, in two Projects: only the ID tells them apart.
 	first := s.createApp("web")
 	other := s.do(http.MethodPost, "/api/v1/apps",
-		`{"project_id":"`+s.createProject("Other")+`","name":"web","repo_url":"https://example.test/acme/other.git","domain":"other.example.test","port":8080}`,
+		`{"project_id":"`+s.createProject("Other")+`","name":"web","repo_url":"https://example.test/acme/other.git","port":8080}`,
 		withToken(adminToken))
 	if other.status != http.StatusCreated {
 		t.Fatalf("create a second App named web = %d %q, want 201", other.status, other.body)
@@ -153,7 +149,7 @@ func TestAnAppIsReadByItsIDWithItsDeploymentsNewestFirst(t *testing.T) {
 	newer := s.deploy(first, "v2")
 
 	got := s.get("/api/v1/apps/"+first, withSession(session))
-	if got.status != http.StatusOK || field(t, got, "id") != first || field(t, got, "domain") != "web.example.test" {
+	if got.status != http.StatusOK || field(t, got, "id") != first || field(t, got, "name") != "web" {
 		t.Errorf("GET /api/v1/apps/%s = %d %q, want 200 with that App", first, got.status, got.body)
 	}
 
