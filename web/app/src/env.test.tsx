@@ -1,7 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AppEnv, ErrorResponse } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi, openEnv } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi, appsListApi, openEnv } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
 import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
@@ -15,13 +15,17 @@ const app = anApp({
 });
 const envText = "DATABASE_URL=postgres://db/shop\nSTRIPE_KEY=sk_live_secret\n";
 
-/** GET and PUT of app7's env vars; PUT answers `put` (by default, it stores them). */
+/**
+ * GET and PUT of app7's env vars; PUT answers `put` (by default, it stores
+ * them). The App list, which the editor asks for, holds app7 alone.
+ */
 function envApi(initial = envText, put?: (body: AppEnv) => Response) {
   let stored = initial;
   const sent: AppEnv[] = [];
   return {
     sent,
     api: {
+      ...appsListApi([anAppListItem(app)]),
       "GET /api/v1/apps/app7/env": () => json<AppEnv>({ env: stored }),
       "PUT /api/v1/apps/app7/env": async (req: Request) => {
         const body = (await req.json()) as AppEnv;
@@ -73,6 +77,17 @@ describe("an App's Env vars tab", () => {
     expect(env).toHaveTextContent("No env vars.");
   });
 
+  it("don't ask for the App list: only the editor does", async () => {
+    const { calls } = renderApp("/apps/app7/env", {
+      api: { ...appPageApi(app, []), ...envApi().api },
+    });
+
+    const env = await screen.findByRole("region", { name: "Env vars" });
+    expect(await within(env).findByText("postgres://db/shop")).toBeVisible();
+    expect(env).not.toHaveTextContent("Apps in this Project");
+    expect(calls.map((c) => c.path)).not.toContain("/api/v1/apps");
+  });
+
   it("are not on the Project's Apps list, nor asked for by it", async () => {
     const { calls } = renderApp("/projects/p1", {
       api: projectPageApi(aProject(), [anAppListItem(app)]),
@@ -86,6 +101,117 @@ describe("an App's Env vars tab", () => {
 });
 
 describe("the env editor", () => {
+  it("lists the other Apps of its Project by name, with the address to reach each at", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([
+        anAppListItem({ id: "app9", name: "worker", internal_name: "shop-worker" }),
+        anAppListItem(app),
+        anAppListItem({ id: "app8", name: "api", internal_name: "shop-api", port: 3000 }),
+        anAppListItem({ id: "app3", project_id: "p2", name: "blog", internal_name: "blog" }),
+      ]),
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
+    expect(within(list).getAllByRole("listitem")).toEqual([
+      expect.toHaveTextContent(/^api\s*shop-api:3000$/),
+      expect.toHaveTextContent(/^worker\s*shop-worker:8080$/),
+    ]);
+  });
+
+  it("takes the port from the latest Deployment when it's set to detect, and leaves it off when unknown", async () => {
+    const detect = { port: 0 };
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([
+        anAppListItem(app),
+        anAppListItem({ id: "a1", name: "a-set", internal_name: "set", port: 3000 }),
+        anAppListItem({
+          id: "a2",
+          name: "b-detected",
+          internal_name: "detected",
+          ...detect,
+          latest_deployment: aDeployment({ port: 5173 }),
+        }),
+        anAppListItem({ id: "a3", name: "c-failed-early", internal_name: "failed", ...detect }),
+        anAppListItem({
+          id: "a4",
+          name: "d-never-deployed",
+          internal_name: "fresh",
+          ...detect,
+          latest_deployment: undefined,
+        }),
+      ]),
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
+    expect(within(list).getAllByRole("listitem")).toEqual([
+      expect.toHaveTextContent(/^a-set\s*set:3000$/),
+      expect.toHaveTextContent(/^b-detected\s*detected:5173$/),
+      expect.toHaveTextContent(/^c-failed-early\s*failed$/),
+      expect.toHaveTextContent(/^d-never-deployed\s*fresh$/),
+    ]);
+  });
+
+  it("says so when the App is alone in its Project", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([
+        anAppListItem(app),
+        anAppListItem({ id: "app3", project_id: "p2", name: "blog", internal_name: "blog" }),
+      ]),
+    });
+
+    expect(
+      await within(dialog).findByText("No other Apps in this Project to reach by name"),
+    ).toBeVisible();
+    expect(within(dialog).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  it("lists them by the edited App's Project even when the App list doesn't hold it yet", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([anAppListItem({ id: "app8", name: "api", internal_name: "shop-api" })]),
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
+    expect(list).toHaveTextContent(/^api\s*shop-api:8080$/);
+  });
+
+  it("lists them without waiting for the env vars to load", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...appsListApi([anAppListItem({ id: "app8", name: "api", internal_name: "shop-api" })]),
+      "GET /api/v1/apps/app7/env": () => new Promise<Response>(() => {}),
+    });
+    const d = within(dialog);
+
+    const list = await d.findByRole("list", { name: "Apps in this Project" });
+    expect(list).toHaveTextContent(/^api\s*shop-api:8080$/);
+    expect(d.queryByLabelText("Env vars")).not.toBeInTheDocument();
+  });
+
+  it("copies an App's address and leaves the env vars text as it was", async () => {
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([
+        anAppListItem(app),
+        anAppListItem({ id: "app8", name: "api", internal_name: "shop-api", port: 3000 }),
+      ]),
+    });
+    const d = within(dialog);
+
+    await user.click(await d.findByRole("button", { name: "Copy shop-api:3000" }));
+
+    expect(await navigator.clipboard.readText()).toBe("shop-api:3000");
+    expect(d.getByLabelText("Env vars")).toHaveValue(envText);
+  });
+
   it("loads the App's env vars as text", async () => {
     const env = envApi();
     const { dialog } = await openEnv({ ...appPageApi(app, []), ...env.api });

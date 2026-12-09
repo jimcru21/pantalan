@@ -2,7 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import type { Project } from "@/api/generated/domain";
 import { describe, expect, it, vi } from "vitest";
 import type { AppEnv, AppListItem, LoginInfo, SignInRequest } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo, anApp, aProject } from "@/test/fixtures";
 import { json, status, type Api, type ApiCall } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
@@ -171,6 +171,7 @@ describe("the session check", () => {
     return {
       ...signInApi(),
       ...appPageApi(app, []),
+      ...appsListApi([anAppListItem(app)]),
       "GET /api/v1/apps/app7/env": () => json<AppEnv>({ env: "A=1\n" }),
       "GET /api/v1/sessions/current": session,
     };
