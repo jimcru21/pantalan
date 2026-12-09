@@ -2,7 +2,7 @@ import { isInProgress } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
-import { formatRevision, formatUTCDateTime, formatUTCTime } from "@/lib/format";
+import { formatRevision, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const steps = ["Queued", "Building", "Starting", "Live"] as const;
@@ -16,18 +16,10 @@ const current = { queued: 0, building: 1, starting: 2 } as Partial<
  * turn rather than race. The running one shows as its steps, the ones
  * behind it as a list. Nothing shows when none is on its way.
  */
-export function Queue({ deployments, port }: { deployments: Deployment[]; port?: number }) {
+export function Queue({ deployments }: { deployments: Deployment[] }) {
   const [running, ...queue] = deployments.filter((d) => isInProgress(d.status)).reverse();
   if (!running) return null;
   const at = current[running.status] ?? 0;
-  const live = deployments.find((d) => d.status === "live");
-  const health = port || running.port;
-  const notes = [
-    `${formatUTCTime(running.created_at)} UTC`,
-    "",
-    health ? `Health check on port ${health}` : "",
-    live?.commit ? `Replaces ${formatRevision(live.commit)}` : "",
-  ];
   return (
     <>
       <section
@@ -64,15 +56,10 @@ export function Queue({ deployments, port }: { deployments: Deployment[]; port?:
               >
                 {i < at ? "✓" : i + 1}
               </span>
-              <span>
-                <b className={cn("block font-semibold", i > at && "text-muted-foreground")}>
-                  {step}
-                  {i < at && <span className="sr-only">, done</span>}
-                </b>
-                {notes[i] && (
-                  <span className="block text-meta text-muted-foreground">{notes[i]}</span>
-                )}
-              </span>
+              <b className={cn("font-semibold", i > at && "text-muted-foreground")}>
+                {step}
+                {i < at && <span className="sr-only">, done</span>}
+              </b>
             </li>
           ))}
         </ol>

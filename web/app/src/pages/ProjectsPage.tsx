@@ -69,10 +69,7 @@ export function ProjectsPage() {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             className={cn(inputClass, "max-w-90 flex-[1_1_16rem]")}
-          />
-          <span className="text-meta text-muted-foreground">
-            Projects with trouble are listed first.
-          </span>
+          />{" "}
         </div>
       )}
       {data && shown && (

@@ -175,7 +175,7 @@ describe("a Deployment in progress", () => {
       expect.stringMatching(/^✓Queued, done/),
       expect.stringMatching(/^2Building/),
       expect.stringMatching(/^3Starting/),
-      expect.stringMatching(/^4Live.*Replaces 1111111/),
+      expect.stringMatching(/^4Live$/),
     ]);
     expect(steps().map((s) => s.getAttribute("aria-current"))).toEqual([null, "step", null, null]);
   });

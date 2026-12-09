@@ -153,7 +153,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
       {linked && (
         <p className="m-0 px-10 pb-6 text-meta text-muted-foreground max-sm:hidden">
           A dashed arrow is a Link: the App at its tail addresses the other by Internal name in its
-          env vars. Apps are laid out left to right in the order they depend on each other.
+          env vars.
         </p>
       )}
     </div>

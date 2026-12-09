@@ -166,7 +166,7 @@ export function AppOverviewTab() {
   const base = `/apps/${encodeURIComponent(app.id)}`;
   return (
     <>
-      <Queue deployments={deployments} port={app.port} />
+      <Queue deployments={deployments} />
       <AppLog
         appId={app.id}
         liveID={deployments.find((d) => d.status === "live")?.id}
