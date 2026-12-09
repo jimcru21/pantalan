@@ -48,6 +48,10 @@ _Avoid_: Docker provider, container image, prebuilt app
 The name other Apps in the same Project use to reach an App, derived from the App's name.
 _Avoid_: Network name, alias, hostname
 
+**Link**:
+What joins two **Apps** of one **Project** when one's env vars address the other by its **Internal name**. Pantalan works it out from the env vars; the Admin never declares one.
+_Avoid_: Connection, dependency, wire
+
 **Deployment**:
 One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed or superseded. Rolling back is a new Deployment of an earlier Deployment's revision.
 _Avoid_: Release, build, rollout
