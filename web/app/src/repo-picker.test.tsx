@@ -37,10 +37,10 @@ function githubApi(conns: GitHubConnection[], repos: GitHubRepository[] = [shop,
   return api;
 }
 
-// The suggestions a searchable input offers: its datalist's options.
+// The suggestions a combobox offers: its listbox's options.
 function offered(input: HTMLElement): string[] {
-  const list = document.getElementById(input.getAttribute("list") ?? "");
-  return [...(list?.querySelectorAll("option") ?? [])].map((o) => o.value);
+  const list = document.getElementById(input.getAttribute("aria-controls") ?? "");
+  return [...(list?.querySelectorAll("[role=option]") ?? [])].map((o) => o.textContent ?? "");
 }
 
 const gitHubFails = () =>
@@ -88,6 +88,26 @@ describe("the App form's GitHub source", () => {
       repo_url: "https://github.com/acme/blog",
       branch: "release",
     });
+  });
+
+  it("filters the repo list as you type and picks by keyboard or click", async () => {
+    const { user, dialog } = await openNewApp(githubApi([acme]));
+    const d = within(dialog);
+    const repo = await d.findByRole("combobox", { name: "Repository" });
+    await vi.waitFor(() => expect(offered(repo)).toEqual(["acme/shop", "acme/blog"]));
+
+    await user.type(repo, "blo");
+    expect(d.getByRole("listbox", { name: "Repositories" })).toBeVisible();
+    expect(offered(repo)).toEqual(["acme/blog"]);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(repo).toHaveValue("acme/blog");
+    expect(d.getByLabelText("Branch")).toHaveValue("trunk");
+    expect(dialog).toHaveAttribute("open"); // Enter picked, it didn't submit
+
+    await user.click(repo);
+    await user.click(d.getByRole("option", { name: "acme/shop" }));
+    expect(repo).toHaveValue("acme/shop");
+    expect(d.queryByRole("listbox", { name: "Repositories" })).not.toBeInTheDocument();
   });
 
   it("has a Git URL tab with the pasted URL and free-text branch, as before", async () => {
