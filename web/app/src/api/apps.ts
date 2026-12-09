@@ -2,7 +2,7 @@
 // queries. Apps are addressed by ID: names aren't unique.
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
-import type { Deployment } from "@/api/generated/domain";
+import { CertificatePending, type Deployment } from "@/api/generated/domain";
 import type { App, AppListItem } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 
@@ -54,7 +54,9 @@ export function useApp(appId: string) {
     queryFn: () => request<App>(appPaths.app(appId)),
     retry: retryUnlessAnswered,
     refetchInterval: (query) =>
-      query.state.data?.domains.some((d) => d.certificate.status === "pending") ? 3_000 : false,
+      query.state.data?.domains.some((d) => d.certificate.status === CertificatePending)
+        ? 3_000
+        : false,
   });
 }
 

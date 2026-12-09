@@ -417,6 +417,35 @@ describe("a Domain with a Certificate", () => {
     expect(await navigator.clipboard.readText()).toBe("www.shop.example.com");
   });
 
+  it("is linked and copied over https while a Certificate is still served, whatever its status", async () => {
+    // Switching authority (pending) or failing to renew (failed): the old
+    // Certificate is served meanwhile, and the proxy sends http to https.
+    const served = { expires_at: "2027-03-04T05:06:07Z" };
+    const { user } = renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          { ...shop, certificate: { status: "pending", ...served } },
+          { ...www, certificate: { status: "failed", error: "DNS problem", ...served } },
+        ],
+      }),
+    });
+
+    const rows = within(await screen.findByRole("list", { name: "Domains" })).getAllByRole(
+      "listitem",
+    );
+    for (const [row, hostname] of [
+      [rows[0]!, "shop.example.com"],
+      [rows[1]!, "www.shop.example.com"],
+    ] as const) {
+      for (const link of within(row).getAllByRole("link", { hidden: true })) {
+        expect(link).toHaveAttribute("href", `https://${hostname}`);
+      }
+      await user.click(within(row).getByRole("button", { name: /^Copy/ }));
+      expect(await navigator.clipboard.readText()).toBe(`https://${hostname}`);
+    }
+  });
+
   it("is linked over https in the header", async () => {
     renderApp("/apps/app7", { api: appPageApi(securedApp, [aDeployment({ app_id: "app7" })]) });
     const header = await screen.findByRole("region", { name: "Live Deployment" });

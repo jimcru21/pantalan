@@ -47,6 +47,7 @@ type seam struct {
 	// certificates is the services' Certificate status, for a simulated
 	// restart (see restartCertificates).
 	certificates *service.CertificateService
+	noHTTPS      error // see withoutHTTPS
 	health       *fakeHealth
 	// timedSettle makes the settle period of a Deployment of an App with
 	// no serving Domain run on clock; while false, it passes at once.
@@ -92,6 +93,7 @@ type seamOption func(*seamConfig)
 type seamConfig struct {
 	frontend      fs.FS  // the Dashboard's built SPA
 	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
+	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -103,6 +105,11 @@ func withFrontend(files fs.FS) seamOption {
 // none) instead of nodeWebhookSecret.
 func withNodeWebhookSecret(secret string) seamOption {
 	return func(c *seamConfig) { c.webhookSecret = secret }
+}
+
+// withoutHTTPS runs the Node with its HTTPS listener down, for err.
+func withoutHTTPS(err error) seamOption {
+	return func(c *seamConfig) { c.noHTTPS = err }
 }
 
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.
@@ -154,7 +161,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hostname:    "node",
 		Now:         s.clock.Now,
 	})
-	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After})
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After, NoHTTPS: cfg.noHTTPS})
+	s.noHTTPS = cfg.noHTTPS
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:         store,
 		Deployments:  store,
@@ -208,7 +216,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 // The Deployer keeps the one before, so delete no App after it.
 func (s *seam) restartCertificates() {
 	s.t.Helper()
-	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After, NoHTTPS: s.noHTTPS})
 	if err := s.certificates.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover certificates: %v", err)
 	}

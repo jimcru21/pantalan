@@ -26,7 +26,9 @@ type Certificates interface {
 }
 
 // Retries of a failed Certificate request: after firstRetry, then each
-// time twice as long, up to lastRetry, forever. That stays under Let's
+// time twice as long, up to lastRetry, forever. That is at most 4
+// requests in any hour, each costing at most one failed validation (only
+// tls-alpn-01 is tried, see internal/letsencrypt), so it stays under Let's
 // Encrypt's 5 failed validations per hostname per hour.
 const (
 	firstRetry = 5 * time.Minute
@@ -49,6 +51,8 @@ type CertificateService struct {
 	now   func() time.Time
 	after func(time.Duration) <-chan time.Time
 
+	noHTTPS error
+
 	mu sync.Mutex
 	// hosts is, by hostname, each Domain that is to get a Certificate.
 	hosts map[string]*certificateRequest
@@ -58,11 +62,12 @@ type CertificateService struct {
 // Guarded by CertificateService.mu.
 type certificateRequest struct {
 	authority domain.CertificateAuthority
-	cert      domain.Certificate
-	delay     time.Duration // before the last retry scheduled; 0 before any
+	// cert is how it stands; its ExpiresAt is the served Certificate's.
+	cert  domain.Certificate
+	delay time.Duration // before the last retry scheduled; 0 before any
 	// served is the authority whose issued Certificate the HTTPS listener
 	// serves: authority once it is issued, the previous authority while
-	// a switch waits for it, "" for none.
+	// a switch waits for it, AuthorityNone for none.
 	served domain.CertificateAuthority
 }
 
@@ -74,10 +79,13 @@ type CertificateDeps struct {
 	// means time.Now and time.After.
 	Now   func() time.Time
 	After func(time.Duration) <-chan time.Time
+	// NoHTTPS is why the HTTPS listener isn't up, nil when it is: without
+	// it, every Let's Encrypt Domain is failed and none is requested.
+	NoHTTPS error
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, certs: deps.Certificates, log: deps.Log, now: deps.Now, after: deps.After, hosts: map[string]*certificateRequest{}}
+	c := &CertificateService{apps: deps.Apps, certs: deps.Certificates, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -104,14 +112,15 @@ func (c *CertificateService) Recover(ctx context.Context) error {
 }
 
 // Track takes up d as it is stored now. A Domain that's on with a Let's
-// Encrypt authority is issued when its Certificate is held, or else
-// requested in the background; Track never waits for that. A failed one
-// is requested again at once, its retries starting over. Any other
-// Domain gets no Certificate.
+// Encrypt authority is issued when its Certificate is held, however near
+// its expiry (the daily CheckExpiry judges that), or else requested in
+// the background; Track never waits for that. A failed one is requested
+// again at once, its retries starting over. Any other Domain gets no
+// Certificate. Without HTTPS, every Domain that would get one is failed.
 func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !d.Enabled || d.CertificateAuthority == domain.AuthorityNone {
+	if !d.GetsCertificate() {
 		// Its files stay, for when it's back. Accepted limit (#113): a
 		// Domain turned off after its Certificate was loaded may still
 		// renew until the next restart, as autocert renews whatever it has
@@ -119,33 +128,36 @@ func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
 		delete(c.hosts, d.Hostname)
 		return
 	}
-	r := &certificateRequest{authority: d.CertificateAuthority}
-	if previous, ok := c.hosts[d.Hostname]; ok {
-		if previous.authority == r.authority && previous.cert.Status != domain.CertificateFailed {
-			return
-		}
-		r.served = previous.served // a switch or a retry: HTTPS keeps working meanwhile
+	r := &certificateRequest{authority: d.CertificateAuthority, served: domain.AuthorityNone}
+	previous, tracked := c.hosts[d.Hostname]
+	retry := tracked && previous.authority == r.authority
+	if retry && previous.cert.Status != domain.CertificateFailed {
+		return
 	}
 	c.hosts[d.Hostname] = r
-	expires, ok := c.certs.Held(ctx, d.Hostname, r.authority)
-	if ok && expires.Sub(c.now()) > nearExpiry {
+	if c.noHTTPS != nil {
+		r.cert = domain.Certificate{Status: domain.CertificateFailed, Error: fmt.Sprintf("Pantalan isn't serving HTTPS: %v", c.noHTTPS)}
+		return
+	}
+	if tracked { // a switch or a retry: HTTPS keeps working meanwhile
+		r.served, r.cert.ExpiresAt = previous.served, previous.cert.ExpiresAt
+	}
+	// A retry asks again even with one held: that one is near expiry.
+	if expires, ok := c.certs.Held(ctx, d.Hostname, r.authority); ok && !retry {
 		r.cert, r.served = issued(expires), r.authority
 		return
 	}
-	r.cert = domain.Certificate{Status: domain.CertificatePending}
-	if ok { // near expiry: still served meanwhile
-		r.cert.ExpiresAt, r.served = issued(expires).ExpiresAt, r.authority
-	}
+	r.cert.Status = domain.CertificatePending
 	go c.obtain(context.WithoutCancel(ctx), d.Hostname, r)
 }
 
 // Retry requests d's failed Certificate again at once, its retries
 // starting over. It is refused for a Domain that's off or on none.
 func (c *CertificateService) Retry(ctx context.Context, d domain.Domain) error {
-	if !d.Enabled {
+	switch {
+	case !d.Enabled:
 		return domain.ConflictingField("enabled", "the Domain is off: turn it on to get its Certificate")
-	}
-	if d.CertificateAuthority == domain.AuthorityNone {
+	case !d.GetsCertificate():
 		return domain.ConflictingField("certificate_authority", "the Domain gets no Certificate: pick a Let's Encrypt authority")
 	}
 	c.Track(ctx, d)
@@ -247,22 +259,22 @@ func issued(expires time.Time) domain.Certificate {
 func (c *CertificateService) Lookup(hostname string) (authority domain.CertificateAuthority, issued bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r, ok := c.hosts[hostname]; ok && r.served != "" {
+	if r, ok := c.hosts[hostname]; ok && r.served != domain.AuthorityNone {
 		return r.served, true
 	}
-	return "", false
+	return domain.AuthorityNone, false
 }
 
-// Requested is the authority hostname gets its Certificate from, "" when
-// it is to get none (it is unknown, off or on none): only that authority
-// may request it and answer its challenges.
+// Requested is the authority hostname gets its Certificate from,
+// AuthorityNone when it is to get none (it is unknown, off or on none):
+// only that authority may request it and answer its challenge.
 func (c *CertificateService) Requested(hostname string) domain.CertificateAuthority {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r, ok := c.hosts[hostname]; ok {
 		return r.authority
 	}
-	return ""
+	return domain.AuthorityNone
 }
 
 // fill sets how each of app's Domains' Certificate stands.

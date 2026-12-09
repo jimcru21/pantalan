@@ -2,8 +2,10 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -123,6 +125,10 @@ func TestARestartKeepsEachCertificateHeldAndRequestsTheRest(t *testing.T) {
 	s.mustAddDomain(app, "kept.shop.test")
 	s.certs.issue(t, "kept.shop.test", "letsencrypt", expires)
 	s.waitForCertificate(app, "kept.shop.test", "issued")
+	s.mustAddDomain(app, "old.shop.test")
+	old := s.clock.Now().Add(3 * 24 * time.Hour) // renewal has been failing for weeks
+	s.certs.issue(t, "old.shop.test", "letsencrypt", old)
+	s.waitForCertificate(app, "old.shop.test", "failed")
 	s.addDomainOn(app, "fresh.shop.test", "letsencrypt-staging")
 	s.addDomainOn(app, "plain.shop.test", "none")
 	s.addDomainOn(app, "parked.shop.test", "none")
@@ -134,6 +140,12 @@ func TestARestartKeepsEachCertificateHeldAndRequestsTheRest(t *testing.T) {
 	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
 	if cert := certificateOf(t, got, "kept.shop.test"); cert["status"] != "issued" || cert["expires_at"] != expires.Format(time.RFC3339) {
 		t.Errorf("certificate held before the restart = %v, want issued at once, expiring %s", cert, expires.Format(time.RFC3339))
+	}
+	if cert := certificateOf(t, got, "old.shop.test"); cert["status"] != "issued" || cert["expires_at"] != old.Format(time.RFC3339) {
+		t.Errorf("certificate held near expiry before the restart = %v, want issued, expiring %s: the daily check judges expiry", cert, old.Format(time.RFC3339))
+	}
+	if s.certs.requested("old.shop.test") {
+		t.Error("a Certificate held near expiry was requested again at the restart")
 	}
 	for _, host := range []string{"plain.shop.test", "parked.shop.test"} {
 		if cert := certificateOf(t, got, host); cert["status"] != "none" {
@@ -169,4 +181,36 @@ func TestADomainAddedToAnAppNeverDeployedGetsItsCertificateInTheBackground(t *te
 			}
 		})
 	}
+}
+
+// Without its HTTPS listener (its address couldn't be bound), Pantalan
+// serves Apps over plain HTTP only: a Let's Encrypt Domain shows failed,
+// is never requested, and has no Certificate, so the proxy neither sends
+// it to https nor redirects to it over https.
+func TestWithoutHTTPSALetsEncryptDomainFailsAndIsNeverRequested(t *testing.T) {
+	s := newSeam(t, withoutHTTPS(errors.New("listen tcp :443: bind: address already in use")))
+	app := s.createPrivateApp("shop")
+	s.certs.renew("held.shop.test", "letsencrypt", time.Date(2026, 4, 2, 3, 4, 5, 0, time.UTC))
+
+	for _, host := range []string{"shop.test", "held.shop.test"} {
+		got := s.addDomainOn(app, host, "letsencrypt")
+		cert := certificateOf(t, got, host)
+		if got.status != http.StatusCreated || cert["status"] != "failed" || cert["expires_at"] != nil {
+			t.Errorf("add %s without HTTPS = %d %v, want 201 with its certificate failed and no expires_at", host, got.status, cert)
+		}
+		if msg, _ := cert["error"].(string); !strings.Contains(msg, "HTTPS") || !strings.Contains(msg, "address already in use") {
+			t.Errorf("error of %s without HTTPS = %q, want it to say HTTPS isn't served, and why", host, msg)
+		}
+		s.wantNoRequest(host, "without HTTPS")
+		if served := s.servedOverHTTPS(host); served != "" {
+			t.Errorf("HTTPS serves %q for %s while there is no HTTPS listener, want nothing", served, host)
+		}
+	}
+
+	s.restartCertificates()
+	cert := certificateOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "held.shop.test")
+	if cert["status"] != "failed" || s.servedOverHTTPS("held.shop.test") != "" {
+		t.Errorf("certificate held at a restart without HTTPS = %v, want failed and not served", cert)
+	}
+	s.wantNoRequest("shop.test", "a restart without HTTPS")
 }

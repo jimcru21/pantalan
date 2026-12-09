@@ -123,7 +123,9 @@ export const CertificateFailed: CertificateStatus = "failed";
 export interface Certificate {
   status: CertificateStatus;
   /**
-   * ExpiresAt is when the Certificate expires; nil when there is none.
+   * ExpiresAt is when the Certificate served for the Domain expires,
+   * whatever Status says (one is served while a switch or a renewal is
+   * pending or failing); nil when none is served.
    */
   expires_at?: string /* RFC 3339 */;
   /**

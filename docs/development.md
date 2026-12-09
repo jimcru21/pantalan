@@ -347,6 +347,7 @@ internal/build/         dockerfile and railpack builders
 internal/runtime/docker container lifecycle
 internal/health/        readiness probe
 internal/proxy/         reverse proxy
+internal/letsencrypt/   Domains' Certificates from Let's Encrypt (autocert)
 internal/queue/         deploy job queue
 web/                    embeds web/dist into the binary (web/embed.go)
 web/app/                the Dashboard SPA (React, Vite, TypeScript)
