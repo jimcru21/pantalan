@@ -274,7 +274,11 @@ describe("a Deployment's page", () => {
     });
 
     const history = await screen.findByRole("region", { name: "Deployments" });
-    await user.click(within(history).getByRole("link", { name: "dep-bad" }));
+    await user.click(within(history).getByRole("button", { name: "dep-bad" }));
+    const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
+    expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent("build: exit status 1");
+    await user.click(within(dialog).getByRole("link", { name: "Open Deployment page" }));
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Deployment dep-bad" }),

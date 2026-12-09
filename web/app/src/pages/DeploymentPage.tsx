@@ -2,16 +2,13 @@ import { useEffect, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import type { App, Deployment } from "@/api/generated/domain";
-import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { appKeys, isInProgress, isNotFound, useApp, useDeployments } from "@/api/apps";
 import { useDeployment } from "@/api/deployments";
-import { appPaths } from "@/api/paths";
-import { useLogStream } from "@/api/streams";
+import { DeploymentLog, PlainLogLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Alert, Facts, Panel } from "@/components/panel";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
-import { LogView } from "@/logs/LogView";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 /**
@@ -85,40 +82,18 @@ export function DeploymentPage() {
           <StillServing live={live} app={app.data} />
         )}
       </Panel>
-      <DeploymentLog appId={appId} deploymentId={deploymentId} />
+      <DeploymentLogPanel appId={appId} deploymentId={deploymentId} />
     </Page>
   );
 }
 
-// The Deployment's own output, streamed live while it runs. The stream
-// keeps going while the Admin is on another page, until it's done.
-function DeploymentLog({ appId, deploymentId }: { appId: string; deploymentId: string }) {
-  const stream = useLogStream(appPaths.deploymentLogStream(appId, deploymentId), {
-    keepRunning: true,
-  });
+function DeploymentLogPanel({ appId, deploymentId }: { appId: string; deploymentId: string }) {
   return (
     <Panel
       title="Deployment Log"
-      action={
-        <a
-          href={appPaths.deploymentLog(appId, deploymentId)}
-          target="_blank"
-          rel="noreferrer"
-          className="text-meta"
-        >
-          Full log as plain text
-        </a>
-      }
+      action={<PlainLogLink appId={appId} deploymentId={deploymentId} />}
     >
-      <LogView
-        stream={stream}
-        label="Deployment Log"
-        end={
-          stream.done === DeploymentLogDeleted
-            ? "The Deployment was deleted with its App."
-            : undefined
-        }
-      />
+      <DeploymentLog appId={appId} deploymentId={deploymentId} />
     </Panel>
   );
 }

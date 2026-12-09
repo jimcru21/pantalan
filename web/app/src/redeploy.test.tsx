@@ -67,7 +67,7 @@ describe("Redeploy this commit", () => {
     await user.click(screen.getByRole("link", { name: "shop" }));
 
     const history = await screen.findByRole("region", { name: "Recent Deployments" });
-    await within(history).findByRole("link", { name: "dep-1" });
+    await within(history).findByRole("button", { name: "dep-1" });
     const rows = within(history).getAllByRole("row");
     expect(rows).toHaveLength(4);
     expect(rows[1]).toHaveTextContent(/dep-1.*Queued|Queued.*dep-1/);
