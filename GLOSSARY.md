@@ -1,6 +1,6 @@
 # Pantalan
 
-A self-hosted platform that deploys apps from git as containers on servers the operator owns.
+A self-hosted platform that deploys apps from git or from Docker images as containers on servers the operator owns.
 
 ## Language
 
@@ -17,19 +17,27 @@ A named group of Apps that the Admin manages together. Every App belongs to exac
 _Avoid_: Workspace, stack, environment
 
 **App**:
-Something the Admin deploys from one git repository and branch, served at one domain.
+Something the Admin deploys from one **Source**, served at one domain.
 _Avoid_: Service, application
+
+**Source**:
+Where an **App** comes from: either one git repository and branch, which Pantalan builds, or one **Image**, which it runs as it is. An App has exactly one Source and the Admin can change it.
+_Avoid_: Provider, origin
+
+**Image**:
+A Docker image an **App** is deployed from without a build, named by its reference in a registry and read with a username and password of the App's own when the registry asks for them.
+_Avoid_: Docker provider, container image, prebuilt app
 
 **Internal name**:
 The name other Apps in the same Project use to reach an App, derived from the App's name.
 _Avoid_: Network name, alias, hostname
 
 **Deployment**:
-One attempt to put a specific commit of an App live: queued, then building, starting and live, or ending failed or superseded. Rolling back is a new Deployment of an earlier Deployment's commit.
+One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed or superseded. Rolling back is a new Deployment of an earlier Deployment's revision.
 _Avoid_: Release, build, rollout
 
 **Deployment Log**:
-A Deployment's own output, from fetching the commit until it is live or has failed.
+A Deployment's own output, from fetching the commit or pulling the **Image** until it is live or has failed.
 _Avoid_: Build log
 
 **App Log**:
