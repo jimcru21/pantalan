@@ -14,8 +14,7 @@ import {
 
 /**
  * The env editor: a modal dialog holding an App's env vars as one block of
- * KEY=value lines, the only place that shows their values. They are
- * fetched only once it opens. Saving starts no Deployment; it says so and
+ * KEY=value lines. Saving starts no Deployment; it says so and
  * offers one right there.
  */
 export function EditEnvButton({ appId, appName }: { appId: string; appName: string }) {

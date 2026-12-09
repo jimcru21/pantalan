@@ -38,9 +38,9 @@ const routes = [
         element: <AppPage />,
         children: [
           { index: true, element: <AppOverviewTab /> },
+          { path: "env", element: <AppEnvTab /> },
           { path: "deployments", element: <AppDeploymentsTab /> },
           { path: "logs", element: <AppLogsTab /> },
-          { path: "env", element: <AppEnvTab /> },
           { path: "settings", element: <AppSettingsTab /> },
         ],
       },
