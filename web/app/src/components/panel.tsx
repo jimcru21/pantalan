@@ -14,6 +14,15 @@ export function Alert({ children }: { children: ReactNode }) {
   );
 }
 
+/** An error message in a card of its own, e.g. where a page's data would be. */
+export function ErrorCard({ error }: { error: Error }) {
+  return (
+    <div className="rounded-md border bg-card shadow-card">
+      <Alert>{error.message}</Alert>
+    </div>
+  );
+}
+
 /** A card with a titled header: a region named by its title. */
 export function Panel({
   title,

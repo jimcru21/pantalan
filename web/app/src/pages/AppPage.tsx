@@ -15,7 +15,7 @@ import { EnvVars } from "@/apps/EnvVars";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { Queue } from "@/apps/Queue";
-import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
+import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -390,10 +390,3 @@ function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-code">{children}</span>;
 }
 
-function ErrorCard({ error }: { error: Error }) {
-  return (
-    <div className="rounded-md border bg-card shadow-card">
-      <Alert>{error.message}</Alert>
-    </div>
-  );
-}

@@ -7,7 +7,7 @@ import { useDeployment } from "@/api/deployments";
 import { DeploymentLog, PlainLogLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
-import { Alert, Facts, Panel } from "@/components/panel";
+import { ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
@@ -55,9 +55,7 @@ export function DeploymentPage() {
     return (
       <Page title={title} up={up}>
         {deployment.error ? (
-          <div className="rounded-md border bg-card shadow-card">
-            <Alert>{deployment.error.message}</Alert>
-          </div>
+          <ErrorCard error={deployment.error} />
         ) : (
           <Loading />
         )}

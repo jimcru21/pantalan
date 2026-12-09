@@ -4,7 +4,7 @@ import type { GitHubConnection } from "@/api/generated/httpapi";
 import { ConnectGitHubButton } from "@/github/ConnectGitHubButton";
 import { RemoveConnectionButton } from "@/github/RemoveConnectionButton";
 import { SendPushesButton } from "@/github/SendPushesButton";
-import { Alert, Table, Td } from "@/components/panel";
+import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { Page } from "@/shell/Page";
@@ -31,9 +31,7 @@ export function GitHubConnectionsPage() {
       )}
       {!data && !error && <Loading />}
       {error && !data && (
-        <div className="rounded-md border bg-card shadow-card">
-          <Alert>{error.message}</Alert>
-        </div>
+        <ErrorCard error={error} />
       )}
       {data && (
         <Table

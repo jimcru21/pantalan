@@ -9,7 +9,7 @@ import {
   useNodeEvents,
   useNodeImages,
 } from "@/api/node";
-import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
+import { Alert, ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   formatBytes,
@@ -297,9 +297,7 @@ function eventDetail(ev: NodeEvent): string {
 function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   if (!isDockerUnreachable(error)) {
     return (
-      <div className="rounded-md border bg-card shadow-card">
-        <Alert>{error.message}</Alert>
-      </div>
+      <ErrorCard error={error} />
     );
   }
   return (
