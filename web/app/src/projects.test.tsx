@@ -190,7 +190,7 @@ describe("the Projects page", () => {
 });
 
 describe("a Project's page", () => {
-  it("lists its own Apps as cards, under an All Projects link", async () => {
+  it("lists its own Apps as cards, under breadcrumbs: Projects, the Project", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
         anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
@@ -200,7 +200,10 @@ describe("a Project's page", () => {
     });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "All Projects" })).toHaveAttribute("href", "/projects");
+    const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+    expect(crumbs.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/projects");
+    expect(crumbs.getAllByRole("link")).toHaveLength(1);
+    expect(crumbs.getByText("Shop")).toHaveAttribute("aria-current", "page");
     const list = await screen.findByRole("list", { name: "Apps" });
     const cards = within(list).getAllByRole("listitem");
     expect(cards).toHaveLength(2);
