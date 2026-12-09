@@ -34,6 +34,7 @@ export type DialogParts = {
 export function Dialog({
   label,
   openerClass,
+  openerTitle,
   width,
   described,
   lazy,
@@ -43,6 +44,7 @@ export function Dialog({
 }: {
   label: ReactNode;
   openerClass: string;
+  openerTitle?: string;
   width: keyof typeof widths;
   described?: boolean;
   lazy?: boolean;
@@ -80,6 +82,7 @@ export function Dialog({
           onOpen?.();
           setOpen(true);
         }}
+        title={openerTitle}
         className={openerClass}
       >
         {label}

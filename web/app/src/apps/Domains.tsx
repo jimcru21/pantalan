@@ -22,6 +22,7 @@ import {
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
+import { Dialog } from "@/components/dialog";
 import { Alert, Panel } from "@/components/panel";
 import {
   buttonClass,
@@ -117,7 +118,6 @@ const iconButton =
 export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const add = useAddDomain(app.id);
   const update = useUpdateDomain(app.id);
-  const remove = useRemoveDomain(app.id);
   const retry = useRetryCertificate(app.id);
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
@@ -225,16 +225,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       <ExternalLink className="size-4" />
                     </a>
                     <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
-                    <button
-                      type="button"
-                      aria-label={`Remove ${d.hostname}`}
-                      title="Remove"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(d.hostname)}
-                      className={cn(iconButton, "hover:text-destructive")}
-                    >
-                      <Trash2 aria-hidden className="size-4" />
-                    </button>
+                    <RemoveDomainButton appId={app.id} hostname={d.hostname} />
                     {d.certificate.status === CertificateFailed && (
                       <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
                         {d.certificate.error}
@@ -309,7 +300,6 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         </p>
       )}
       {update.error && <Alert>Couldn't change the Domain: {update.error.message}</Alert>}
-      {remove.error && <Alert>Couldn't remove the Domain: {remove.error.message}</Alert>}
       {retry.error && <Alert>Couldn't retry the Certificate: {retry.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
@@ -448,6 +438,56 @@ function Port({ port }: { port?: number }) {
         <span className="truncate text-meta text-muted-foreground">port found on deploy</span>
       )}
     </>
+  );
+}
+
+/**
+ * A Domain's Remove: a dialog to confirm, with Cancel focused. No typed
+ * confirmation: a removed Domain can be added back. A refusal shows in it.
+ */
+function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: string }) {
+  const remove = useRemoveDomain(appId);
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Dialog
+      label={<Trash2 aria-label={`Remove ${hostname}`} className="size-4" />}
+      openerClass={cn(iconButton, "hover:text-destructive")}
+      openerTitle="Remove"
+      width="sm"
+      described
+      lazy
+      onOpen={() => remove.reset()}
+      initialFocus={cancel}
+    >
+      {({ titleId, descriptionId, close }) => (
+        <div className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Remove {hostname}?
+          </h2>
+          <p id={descriptionId} className="m-0 text-meta">
+            The proxy stops answering for {hostname}. You can add it back later.
+          </p>
+          {remove.error && (
+            <FormAlert>
+              Couldn't remove {hostname}: {remove.error.message}
+            </FormAlert>
+          )}
+          <div className="flex justify-end gap-2">
+            <button ref={cancel} type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(hostname, { onSuccess: close })}
+              className={cn(buttonClass.primary, "bg-destructive")}
+            >
+              {remove.isPending ? "Removing…" : "Remove Domain"}
+            </button>
+          </div>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
