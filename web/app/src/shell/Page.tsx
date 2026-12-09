@@ -2,8 +2,9 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 /**
- * A page's frame inside the shell: its heading, then its content. `up`
- * links to the page above this one (e.g. the Apps list from an App);
+ * A page's frame inside the shell: its heading, then its content. `crumbs`
+ * are the pages above this one, outermost first, shown as breadcrumbs ending
+ * in this page's title; `up` links to the page above this one instead;
  * `actions` sit at the heading's end (e.g. a "New App" link), `badge`
  * beside the title and `meta` under it. With `tabs`, the heading is a
  * band across the page with the tabs along its bottom edge.
@@ -11,6 +12,7 @@ import { Link } from "react-router";
 export function Page({
   title,
   up,
+  crumbs,
   actions,
   badge,
   meta,
@@ -19,6 +21,7 @@ export function Page({
 }: {
   title: string;
   up?: { to: string; label: string };
+  crumbs?: { to: string; label: string }[];
   actions?: ReactNode;
   badge?: ReactNode;
   meta?: ReactNode;
@@ -33,6 +36,7 @@ export function Page({
           {up.label}
         </Link>
       )}
+      {crumbs && <Breadcrumb crumbs={crumbs} current={title} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">{title}</h1>
@@ -59,6 +63,30 @@ export function Page({
       </div>
       <div className="grid min-w-0 content-start gap-5 p-6">{children}</div>
     </main>
+  );
+}
+
+function Breadcrumb({
+  crumbs,
+  current,
+}: {
+  crumbs: { to: string; label: string }[];
+  current: string;
+}) {
+  return (
+    <nav aria-label="Breadcrumb" className="text-meta">
+      <ol className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+        {crumbs.map((c) => (
+          <li key={c.to} className="flex gap-1.5 text-muted-foreground">
+            <Link to={c.to} className="text-muted-foreground no-underline hover:text-foreground">
+              {c.label}
+            </Link>
+            <span aria-hidden>/</span>
+          </li>
+        ))}
+        <li aria-current="page">{current}</li>
+      </ol>
+    </nav>
   );
 }
 
