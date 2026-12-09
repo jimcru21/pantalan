@@ -175,7 +175,9 @@ describe("an App's page", () => {
 
     const tabs = within(await screen.findByRole("navigation", { name: "App" }));
     expect(tabs.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("region", { name: "Queue" })).toHaveTextContent(/dep3.*Queued.*v3/);
+    expect(screen.getByRole("region", { name: "Deployment in progress" })).toHaveTextContent(
+      "Deploying v3",
+    );
     const recent = within(screen.getByRole("region", { name: "Recent Deployments" })).getAllByRole(
       "row",
     );
@@ -264,7 +266,9 @@ describe("an App's page", () => {
       "Not deployed yet.",
     );
     expect(screen.getByText("Not deployed")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Deployment in progress" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows where it is as breadcrumbs: Projects, its Project, the App", async () => {
