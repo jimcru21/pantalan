@@ -1,15 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import {
-  ArrowRight,
-  Box,
-  Check,
-  ChevronDown,
-  Copy,
-  ExternalLink,
-  Globe,
-  Lock,
-  Trash2,
-} from "lucide-react";
+import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Lock, Trash2 } from "lucide-react";
 import {
   AuthorityLetsEncrypt,
   AuthorityLetsEncryptStaging,
@@ -23,6 +13,7 @@ import {
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
+import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Alert, Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
@@ -101,9 +92,6 @@ const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
     dash: "3 5",
   },
 };
-
-const iconButton =
-  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60";
 
 /**
  * An App's Domains: a map of where each one goes, then the Domains oldest
@@ -222,7 +210,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       target="_blank"
                       rel="noreferrer"
                       title="Open"
-                      className={iconButton}
+                      className={buttonClass.icon}
                     >
                       <ExternalLink className="size-4" />
                     </a>
@@ -468,7 +456,7 @@ function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: stri
   return (
     <Dialog
       label={<Trash2 aria-label={`Remove ${hostname}`} className="size-4" />}
-      openerClass={cn(iconButton, "hover:text-destructive")}
+      openerClass={cn(buttonClass.icon, "hover:text-destructive")}
       openerTitle="Remove"
       width="sm"
       described
@@ -506,32 +494,6 @@ function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: stri
         </div>
       )}
     </Dialog>
-  );
-}
-
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  // The Clipboard API exists only over HTTPS or on localhost.
-  if (!navigator.clipboard) return null;
-  return (
-    <button
-      type="button"
-      aria-label={`Copy ${text}`}
-      title={copied ? "Copied" : "Copy"}
-      onClick={() =>
-        navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        })
-      }
-      className={iconButton}
-    >
-      {copied ? (
-        <Check aria-hidden className="size-4 text-ok" />
-      ) : (
-        <Copy aria-hidden className="size-4" />
-      )}
-    </button>
   );
 }
 
