@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ExternalLink } from "lucide-react";
-import type { App } from "@/api/generated/httpapi";
+import type { AddDomainRequest, App } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
 import { Alert, Panel } from "@/components/panel";
 import {
@@ -52,7 +52,8 @@ export function DomainLink({
 /**
  * An App's Domains, oldest first, each serving or redirecting to one of
  * the App's serving Domains, with Remove, and a form to add one. A change
- * takes effect at once. With no Domain, it says the App is private.
+ * takes effect at once. With no Domain, it says the App is private. At an
+ * IPv4 Dashboard address it offers a test domain.
  */
 export function DomainsPanel({ app }: { app: App }) {
   const add = useAddDomain(app.id);
@@ -64,18 +65,25 @@ export function DomainsPanel({ app }: { app: App }) {
   const { byField, other } = errorsFor(add.error, ["hostname", "redirect_to"]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
 
+  // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so at an IPv4
+  // Dashboard address a test domain needs no DNS setup.
+  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(window.location.hostname)
+    ? window.location.hostname
+    : undefined;
+
+  function addDomain(json: AddDomainRequest) {
+    add.mutate(json, {
+      onSuccess: () => {
+        setHostname("");
+        setRedirectTo("");
+      },
+      onError: (err) => focusFieldOf(form.current, err),
+    });
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    add.mutate(
-      { hostname, ...(redirectTo && { redirect_to: redirectTo }) },
-      {
-        onSuccess: () => {
-          setHostname("");
-          setRedirectTo("");
-        },
-        onError: (err) => focusFieldOf(form.current, err),
-      },
-    );
+    addDomain({ hostname, ...(redirectTo && { redirect_to: redirectTo }) });
   }
 
   return (
@@ -179,10 +187,20 @@ export function DomainsPanel({ app }: { app: App }) {
             </select>
           )}
         </Field>
-        <div>
+        <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
             Add Domain
           </button>
+          {ip && (
+            <button
+              type="button"
+              disabled={add.isPending}
+              onClick={() => addDomain({ hostname: `${app.internal_name}.${ip}.sslip.io` })}
+              className={buttonClass.secondary}
+            >
+              Use a test domain
+            </button>
+          )}
         </div>
       </form>
     </Panel>

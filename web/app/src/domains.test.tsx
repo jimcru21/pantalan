@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   App,
   AddDomainRequest,
@@ -259,6 +259,71 @@ describe("an App's redirects", () => {
     const header = await screen.findByRole("region", { name: "Live Deployment" });
     expect(within(header).getByRole("link", { name: "shop.example.com" })).toBeInTheDocument();
     expect(header).not.toHaveTextContent("+");
+  });
+});
+
+// The Dashboard's own address decides whether a test domain is offered.
+// jsdom can't change host through history, so these reconfigure it.
+const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
+
+describe("Use a test domain", () => {
+  const original = window.location.href;
+  afterEach(() => dom.reconfigure({ url: original }));
+
+  it("at an IPv4 Dashboard address, adds <internal-name>.<ip>.sslip.io", async () => {
+    dom.reconfigure({ url: "https://203.0.113.10:8443/" });
+    const test = aDomain({ hostname: "shop-internal.203.0.113.10.sslip.io" });
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<App>({ ...app, domains: [shop, www, test] }, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.click(p.getByRole("button", { name: "Use a test domain" }));
+
+    expect(
+      await p.findByRole("link", { name: "shop-internal.203.0.113.10.sslip.io" }),
+    ).toHaveAttribute("href", "http://shop-internal.203.0.113.10.sslip.io");
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
+    expect(await post?.request.json()).toEqual({
+      hostname: "shop-internal.203.0.113.10.sslip.io",
+    } satisfies AddDomainRequest);
+  });
+
+  it("at a hostname Dashboard address, is not offered", async () => {
+    dom.reconfigure({ url: "https://pantalan.example.com/" });
+    renderApp("/apps/app7/domains", { api: appPageApi(app) });
+
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    expect(p.getByRole("button", { name: "Add Domain" })).toBeInTheDocument();
+    expect(p.queryByRole("button", { name: "Use a test domain" })).not.toBeInTheDocument();
+  });
+
+  it("shows a refused test domain's error on the Hostname field", async () => {
+    dom.reconfigure({ url: "https://203.0.113.10:8443/" });
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<ErrorResponse>(
+            {
+              error: "domain shop-internal.203.0.113.10.sslip.io is already on this app",
+              field: "hostname",
+            },
+            { status: 409 },
+          ),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.click(p.getByRole("button", { name: "Use a test domain" }));
+
+    expect(await p.findByText(/is already on this app/)).toBeVisible();
+    expect(p.getByLabelText("Hostname")).toHaveAttribute("aria-invalid", "true");
+    expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(/is already on this app/);
   });
 });
 
