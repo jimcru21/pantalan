@@ -198,7 +198,10 @@ export function AppLogsTab() {
 export function AppEnvTab() {
   const { app } = useTab();
   return (
-    <Panel title="Env vars" action={<EditEnvButton appId={app.id} appName={app.name} />}>
+    <Panel
+      title="Env vars"
+      action={<EditEnvButton appId={app.id} appName={app.name} projectId={app.project_id} />}
+    >
       <EnvVars appId={app.id} names={app.env_names} />
     </Panel>
   );

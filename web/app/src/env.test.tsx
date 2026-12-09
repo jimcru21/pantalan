@@ -171,6 +171,30 @@ describe("the env editor", () => {
     expect(within(dialog).queryByRole("list")).not.toBeInTheDocument();
   });
 
+  it("lists them by the edited App's Project even when the App list doesn't hold it yet", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([anAppListItem({ id: "app8", name: "api", internal_name: "shop-api" })]),
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
+    expect(list).toHaveTextContent(/^api\s*shop-api:8080$/);
+  });
+
+  it("lists them without waiting for the env vars to load", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...appsListApi([anAppListItem({ id: "app8", name: "api", internal_name: "shop-api" })]),
+      "GET /api/v1/apps/app7/env": () => new Promise<Response>(() => {}),
+    });
+    const d = within(dialog);
+
+    const list = await d.findByRole("list", { name: "Apps in this Project" });
+    expect(list).toHaveTextContent(/^api\s*shop-api:8080$/);
+    expect(d.queryByLabelText("Env vars")).not.toBeInTheDocument();
+  });
+
   it("copies an App's address and leaves the env vars text as it was", async () => {
     const { user, dialog } = await openEnv({
       ...appPageApi(app, []),
