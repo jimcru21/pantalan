@@ -10,7 +10,7 @@ import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
 import { NotFoundPage, Page } from "@/shell/Page";
 
-const toList = { to: "/projects", label: "All Projects" };
+const toList = { to: "/projects", label: "Projects" };
 
 /** One Project: its Apps, New App, Rename and Delete. */
 export function ProjectPage() {
@@ -29,7 +29,7 @@ export function ProjectPage() {
   }
   if (!project.data) {
     return (
-      <Page title="Project" up={toList}>
+      <Page title="Project" crumbs={[toList]}>
         {project.error ? <FormAlert>{project.error.message}</FormAlert> : <Loading />}
       </Page>
     );
@@ -40,7 +40,7 @@ export function ProjectPage() {
   return (
     <Page
       title={p.name}
-      up={toList}
+      crumbs={[toList]}
       actions={
         <>
           {/* With no Apps, New App is in the empty state instead. */}

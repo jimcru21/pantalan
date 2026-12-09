@@ -90,7 +90,7 @@ describe("the Overview's needs-attention block", () => {
     await user.click(within(attention).getByRole("button", { name: "View Deployment Log" }));
     const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
     expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
-    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
 
     await user.click(within(attention).getByRole("button", { name: "Redeploy this commit" }));
     expect(

@@ -21,7 +21,7 @@ import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from
 import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
 
-const toList = { to: "/projects", label: "All Projects" };
+const toList = { to: "/projects", label: "Projects" };
 
 // What the App page hands its tabs: the App, and its Deployments (newest
 // first) once they've loaded.
@@ -32,8 +32,8 @@ const useTab = () => useOutletContext<AppTab>();
 /**
  * An App's page, addressed by its ID (names aren't unique): a header band
  * with its status, its Domain, what's live and Deploy, then its tabs, each
- * at its own address under the App's: Overview, Env vars, Deployments,
- * Logs, Domains and Settings.
+ * at its own address under the App's, ordered by use: Overview,
+ * Deployments, Logs, Env vars, Domains and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
@@ -46,7 +46,7 @@ export function AppPage() {
   }
   if (!app.data) {
     return (
-      <Page title="App" up={toList}>
+      <Page title="App" crumbs={[toList]}>
         {app.error ? <ErrorCard error={app.error} /> : <Loading />}
       </Page>
     );
@@ -56,10 +56,13 @@ export function AppPage() {
   return (
     <Page
       title={app.data.name}
-      up={{
-        to: `/projects/${encodeURIComponent(app.data.project_id)}`,
-        label: project.data?.name ?? "Project",
-      }}
+      crumbs={[
+        toList,
+        {
+          to: `/projects/${encodeURIComponent(app.data.project_id)}`,
+          label: project.data?.name ?? "Project",
+        },
+      ]}
       // Live while one serves, else how the newest Deployment went.
       badge={
         deployments.data && <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
@@ -80,9 +83,9 @@ function Tabs({ app, deployments }: AppTab) {
   const base = `/apps/${encodeURIComponent(app.id)}`;
   const tabs: [string, string, number?][] = [
     [base, "Overview"],
-    [`${base}/env`, "Env vars", app.env_names.length],
     [`${base}/deployments`, "Deployments", deployments?.length],
     [`${base}/logs`, "Logs"],
+    [`${base}/env`, "Env vars", app.env_names.length],
     [`${base}/domains`, "Domains", app.domains.length],
     [`${base}/settings`, "Settings"],
   ];

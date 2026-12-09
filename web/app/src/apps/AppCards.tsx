@@ -10,20 +10,25 @@ import { Link } from "react-router";
 import { Container, GitBranch } from "lucide-react";
 import { BuildImage } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
+import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DomainLink } from "@/apps/Domains";
 import { NewAppButton } from "@/apps/NewAppButton";
-import { rowsOf } from "@/apps/canvas-layout";
+import { columnsOf } from "@/apps/canvas-layout";
 import { formatAge, formatRevision } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 /**
- * Apps as cards, each with its Source's icon, name and Domain, the status
+ * Apps as cards, each with its Source's icon, name and Domain (or, for a
+ * private App, the Internal name other Apps reach it by), the status
  * of its latest Deployment and how long ago it was, and its branch (or
  * Image, for an Image App) with the revision that Deployment resolved, and
- * the Apps it links to, in words. The
+ * the Apps it links to, in words. A failed App's card shows the error and
+ * opens its Deployment Log. The
  * name's link stretches over the whole card; the Domain's sits above it.
- * From the small breakpoint up, the cards sit on a canvas in rows (see
- * rowsOf), with a dashed arrow for each Link; below it they stack. Either
+ * From the small breakpoint up, the cards sit on a canvas in columns (see
+ * columnsOf), with a dashed arrow for each Link and a caption saying what
+ * one is; below it they stack. Either
  * way the list stays in creation order.
  * With no Apps, it offers New App in the Project.
  */
@@ -45,15 +50,16 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
   }
   const names = new Map(apps.map((a) => [a.id, a.name]));
   const place: Place = new Map();
-  const rows = rowsOf(apps);
-  rows.forEach((ids, row) => ids.forEach((id, col) => place.set(id, [row, col])));
+  const columns = columnsOf(apps);
+  columns.forEach((ids, col) => ids.forEach((id, row) => place.set(id, [col, row])));
+  const linked = apps.some((a) => a.links.some((id) => names.has(id) && id !== a.id));
   return (
     <div className="sm:overflow-x-auto sm:rounded-md sm:border sm:bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] sm:bg-size-[16px_16px]">
       <div className="relative sm:w-max">
         <ul
           aria-label="Apps"
-          style={{ "--cols": Math.max(...rows.map((r) => r.length)) } as CSSProperties}
-          className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-[repeat(var(--cols),18rem)] sm:gap-10 sm:p-10"
+          style={{ "--cols": columns.length } as CSSProperties}
+          className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-[repeat(var(--cols),18rem)] sm:gap-x-20 sm:gap-y-10 sm:p-10"
         >
           {apps.map((app) => {
             const latest = app.latest_deployment;
@@ -66,7 +72,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                     refLabel: "Branch",
                     refValue: app.branch,
                   };
-            const [row, col] = place.get(app.id)!;
+            const [col, row] = place.get(app.id)!;
             return (
               <li
                 key={app.id}
@@ -75,7 +81,10 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                   else cards.current.delete(app.id);
                 }}
                 style={{ "--row": row + 1, "--col": col + 1 } as CSSProperties}
-                className="relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent"
+                className={cn(
+                  "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent",
+                  latest?.status === "failed" && "border-destructive/40",
+                )}
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">
@@ -89,7 +98,13 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                       {app.name}
                     </Link>
                     <span className="flex min-w-0 font-mono text-code">
-                      <DomainLink app={app} className="relative z-10" />
+                      {app.domains.length === 0 ? (
+                        <span className="truncate text-muted-foreground">
+                          Private: {app.internal_name}
+                        </span>
+                      ) : (
+                        <DomainLink app={app} className="relative z-10" />
+                      )}
                     </span>
                   </div>
                 </div>
@@ -104,6 +119,15 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                     <span className="text-muted-foreground">Never deployed</span>
                   )}
                 </p>
+                {latest?.status === "failed" && (
+                  <div className="grid justify-items-start gap-1">
+                    {latest.error && <p className="m-0 text-destructive">{latest.error}</p>}
+                    {/* Above the name's link, which stretches over the card. */}
+                    <div className="relative z-10">
+                      <DeploymentLink deployment={latest} label="View Deployment Log" />
+                    </div>
+                  </div>
+                )}
                 {app.links.length > 0 && (
                   <p className="m-0 text-muted-foreground">
                     Links to {app.links.map((id) => names.get(id) ?? id).join(", ")}
@@ -125,19 +149,27 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
         {/* After the list, so its cards are in the lookup when the arrows measure them. */}
         <LinkArrows apps={apps} place={place} cards={cards} />
       </div>
+      {/* Only where the arrows are drawn: inside the canvas, under its cards. */}
+      {linked && (
+        <p className="m-0 px-10 pb-6 text-meta text-muted-foreground max-sm:hidden">
+          A dashed arrow is a Link: the App at its tail addresses the other by Internal name in its
+          env vars. Apps are laid out left to right in the order they depend on each other.
+        </p>
+      )}
     </div>
   );
 }
 
 /** Where each App's card sits on the canvas, by App ID. */
-type Place = Map<string, [row: number, col: number]>;
+type Place = Map<string, [col: number, row: number]>;
 
 /**
  * A dashed arrow for each Link, drawn over the canvas from the cards' measured
- * boxes. An arrow runs in the gaps between rows, and down the gap left of the
- * linked App's column when it spans more than one row, so it never crosses a
- * card it doesn't join. Arrows going up sit a little right of those going down.
- * Decoration: the cards say their Links in words.
+ * boxes. An arrow leaves its card's side into the gap beside its column, and
+ * when the linked App isn't in the next column it runs along the gap above
+ * the linked App's row to the gap beside that App's column, so it never
+ * crosses a card it doesn't join. Arrows going left sit a little below those
+ * going right. Decoration: the cards say their Links in words.
  */
 function LinkArrows({
   apps,
@@ -153,40 +185,53 @@ function LinkArrows({
   useLayoutEffect(() => {
     const measure = () => {
       const box = cards.current;
-      const top: number[] = [];
-      const bottom: number[] = [];
-      for (const [id, [row]] of place) {
+      const left: number[] = [];
+      const right: number[] = [];
+      for (const [id, [col]] of place) {
         const li = box.get(id)!;
-        top[row] = Math.min(top[row] ?? Infinity, li.offsetTop);
-        bottom[row] = Math.max(bottom[row] ?? -Infinity, li.offsetTop + li.offsetHeight);
+        left[col] = Math.min(left[col] ?? Infinity, li.offsetLeft);
+        right[col] = Math.max(right[col] ?? -Infinity, li.offsetLeft + li.offsetWidth);
       }
-      // The middle of the gap between row r and the row below it.
-      const below = (r: number) => (bottom[r]! + top[r + 1]!) / 2;
+      const grid = box.values().next().value?.parentElement;
+      if (!grid) return;
+      const { columnGap, rowGap } = getComputedStyle(grid);
+      const last = left.length - 1;
+      // The middle of gap g, left of column g; gap last + 1 is right of the last column.
+      const gap = (g: number) =>
+        g === 0
+          ? left[0]! - parseFloat(columnGap) / 2
+          : g > last
+            ? right[last]! + parseFloat(columnGap) / 2
+            : (right[g - 1]! + left[g]!) / 2;
       const next: string[] = [];
       for (const app of apps) {
         for (const id of app.links) {
           const to = place.get(id);
-          if (!to) continue;
+          if (!to || id === app.id) continue;
           const [from] = place.get(app.id)!;
           const a = box.get(app.id)!;
           const b = box.get(id)!;
-          const down = to[0] > from;
-          const shift = down ? -6 : 6;
-          const x1 = a.offsetLeft + a.offsetWidth / 2 + shift;
-          const x2 = b.offsetLeft + b.offsetWidth / 2 + shift;
-          const y1 = down ? bottom[from]! : top[from]!;
-          const y2 = down ? top[to[0]]! : bottom[to[0]]!;
-          // The gaps it leaves its row by and enters the linked App's row by.
-          const leave = below(down ? from : from - 1);
-          const enter = below(down ? to[0] - 1 : to[0]);
+          // Right to a column further right; otherwise back left, or round
+          // through the gap right of a shared column.
+          const ahead = to[0] > from;
+          const back = to[0] < from;
+          const shift = ahead ? -6 : 6;
+          const x1 = back ? a.offsetLeft : a.offsetLeft + a.offsetWidth;
+          const x2 = ahead ? b.offsetLeft : b.offsetLeft + b.offsetWidth;
+          const y1 = a.offsetTop + a.offsetHeight / 2 + shift;
+          const y2 = b.offsetTop + b.offsetHeight / 2 + shift;
+          // The gaps it leaves its column by and enters the linked App's column by.
+          const leave = back ? from : from + 1;
+          const enter = ahead ? to[0] : to[0] + 1;
           if (leave === enter) {
-            next.push(`M${x1} ${y1} C${x1} ${leave}, ${x2} ${leave}, ${x2} ${y2}`);
+            const x = gap(leave);
+            next.push(`M${x1} ${y1} C${x} ${y1}, ${x} ${y2}, ${x2} ${y2}`);
           } else {
-            // Down the middle of the gap left of the linked App's column.
-            const lane =
-              b.offsetLeft - parseFloat(getComputedStyle(b.parentElement!).columnGap) / 2;
+            // Along the middle of the gap above the linked App's row.
+            const lane = b.offsetTop - parseFloat(rowGap) / 2 + shift;
+            const [l, e] = [gap(leave), gap(enter)];
             next.push(
-              `M${x1} ${y1} Q${x1} ${leave}, ${lane} ${leave} L${lane} ${enter} Q${x2} ${enter}, ${x2} ${y2}`,
+              `M${x1} ${y1} Q${l} ${y1}, ${l} ${lane} L${e} ${lane} Q${e} ${y2}, ${x2} ${y2}`,
             );
           }
         }
@@ -222,8 +267,9 @@ function LinkArrows({
         <path
           key={i}
           d={path}
-          strokeWidth={1.5}
-          strokeDasharray="5 4"
+          strokeWidth={2}
+          strokeDasharray="6 6"
+          strokeLinecap="round"
           markerEnd="url(#app-link-arrow)"
           className="stroke-muted-foreground"
         />

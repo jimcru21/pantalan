@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import type { App, Deployment } from "@/api/generated/domain";
+import type { Deployment } from "@/api/generated/domain";
 import { appKeys, isInProgress, isNotFound, useApp, useDeployments } from "@/api/apps";
 import { useDeployment } from "@/api/deployments";
 import { DeploymentLog, PlainLogLink } from "@/apps/DeploymentLog";
@@ -75,8 +75,10 @@ export function DeploymentPage() {
         }
       >
         <Facts facts={facts(deployment.data)} />
-        {deployment.data.status === "failed" && live && app.data && (
-          <StillServing live={live} app={app.data} />
+        {deployment.data.status === "failed" && live && (
+          <p className="m-0 border-t px-4 py-3">
+            <StillServing live={live} />
+          </p>
         )}
       </Panel>
       <DeploymentLogPanel appId={appId} deploymentId={deploymentId} />
@@ -120,16 +122,18 @@ function facts(d: Deployment): [string, ReactNode][] {
 }
 
 // A failed Deployment never takes the App down: the live one keeps serving.
-function StillServing({ live, app }: { live: Deployment; app: App }) {
+export function StillServing({ live }: { live: Deployment }) {
   return (
-    <p className="m-0 border-t px-4 py-3">
+    <>
       The App is still up: Deployment{" "}
-      <Link to={`/apps/${encodeURIComponent(app.id)}/deployments/${encodeURIComponent(live.id)}`}>
+      <Link
+        to={`/apps/${encodeURIComponent(live.app_id)}/deployments/${encodeURIComponent(live.id)}`}
+      >
         {live.id}
       </Link>{" "}
       ({live.ref}
       {live.commit && <> at {formatRevision(live.commit)}</>}) is still live.
-    </p>
+    </>
   );
 }
 

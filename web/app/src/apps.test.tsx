@@ -115,7 +115,8 @@ describe("an Image App", () => {
       api: projectPageApi(aProject(), [anAppListItem({ ...image })]),
     });
 
-    const card = await screen.findByRole("listitem");
+    const list = await screen.findByRole("list", { name: "Apps" });
+    const card = within(list).getByRole("listitem");
     expect(card).toHaveTextContent(/Image\s*ghcr\.io\/example\/proxy:1\.4/);
     expect(card).not.toHaveTextContent("Branch");
   });
@@ -188,6 +189,19 @@ describe("an App's page", () => {
     const { user } = renderApp("/apps/app7", { api: appPageApi(app, [failed, live]) });
     const tabs = within(await screen.findByRole("navigation", { name: "App" }));
 
+    // Ordered by use, each at its own address.
+    expect(
+      tabs
+        .getAllByRole("link")
+        .map((l) => [l.textContent?.replace(/\s*\d*$/, ""), l.getAttribute("href")]),
+    ).toEqual([
+      ["Overview", "/apps/app7"],
+      ["Deployments", "/apps/app7/deployments"],
+      ["Logs", "/apps/app7/logs"],
+      ["Env vars", "/apps/app7/env"],
+      ["Domains", "/apps/app7/domains"],
+      ["Settings", "/apps/app7/settings"],
+    ]);
     // The counts say what's inside.
     expect(tabs.getByRole("link", { name: "Deployments 2" })).toBeInTheDocument();
     await user.click(tabs.getByRole("link", { name: "Settings" }));
@@ -253,15 +267,20 @@ describe("an App's page", () => {
     expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
   });
 
-  it("links up to its Project by name", async () => {
+  it("shows where it is as breadcrumbs: Projects, its Project, the App", async () => {
     renderApp("/apps/app7", {
       api: appPageApi(app, [live], aProject({ id: "p1", name: "Storefront" })),
     });
 
-    expect(await screen.findByRole("link", { name: "Storefront" })).toHaveAttribute(
+    await screen.findByRole("heading", { level: 1, name: app.name });
+    const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+    expect(await crumbs.findByRole("link", { name: "Storefront" })).toHaveAttribute(
       "href",
       "/projects/p1",
     );
+    expect(crumbs.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/projects");
+    expect(crumbs.getAllByRole("link")).toHaveLength(2);
+    expect(crumbs.getByText(app.name)).toHaveAttribute("aria-current", "page");
   });
 
   it("is reached from its Project's page and left with back and forward", async () => {
@@ -273,7 +292,8 @@ describe("an App's page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/apps/app7");
     // Under Projects in the sidebar.
-    expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
+    const sidebar = within(screen.getByRole("navigation", { name: "Dashboard" }));
+    expect(sidebar.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
 
     window.history.back();
     expect(await screen.findByRole("list", { name: "Apps" })).toBeInTheDocument();
