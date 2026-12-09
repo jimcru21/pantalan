@@ -11,9 +11,12 @@ import {
   Sun,
 } from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import type { Node } from "@/api/generated/httpapi";
+import { useNode } from "@/api/node";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { dotLevel } from "@/overview/TopBar";
 import { useTheme } from "@/use-theme";
 
 // A sidebar entry: a page link, or a button in the footer.
@@ -41,6 +44,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { other, switchTheme } = useTheme();
+  const node = useNode();
   const ThemeIcon = other === "light" ? Sun : Moon;
   const themeName = `Switch to ${other} theme`;
   // Ends the session on the server, so the cookie can't be reused; only
@@ -91,6 +95,7 @@ export function Shell() {
           ))}
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
+          {node.data && <NodeStatus node={node.data} collapsed={collapsed} />}
           <Tooltip>
             <TooltipTrigger asChild>
               <button
@@ -148,6 +153,42 @@ export function Shell() {
         </div>
       )}
     </div>
+  );
+}
+
+// The Node's hostname and status dot, with its count of reasons unless it
+// is ok; the reasons are in its name, and its tooltip on the rail.
+function NodeStatus({ node, collapsed }: { node: Node; collapsed: boolean }) {
+  const { level, reasons } = node.status;
+  const host = node.host?.hostname ?? "Node";
+  const count = level === "ok" ? "" : `${reasons.length} warning${reasons.length === 1 ? "" : "s"}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link
+          to="/"
+          aria-label={`${host}${count && `, ${count}`}: ${reasons.join("; ")}`}
+          className={navItem}
+        >
+          <span className="grid size-4.5 flex-none place-items-center">
+            <span
+              className={cn("size-2 rounded-full", dotLevel[level] ?? "bg-sidebar-foreground")}
+            />
+          </span>
+          <Label collapsed={collapsed}>{host}</Label>
+          {count && (
+            <span className={cn("ml-auto text-xs max-sm:sr-only", collapsed && "sr-only")}>
+              {count}
+            </span>
+          )}
+        </Link>
+      </TooltipTrigger>
+      {collapsed && (
+        <TooltipContent side="right" className="whitespace-pre-line">
+          {[host, ...reasons].join("\n")}
+        </TooltipContent>
+      )}
+    </Tooltip>
   );
 }
 

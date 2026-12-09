@@ -38,7 +38,7 @@ export function TopBar({ node }: { node: Node | undefined }) {
   );
 }
 
-const dotLevel: Record<string, string> = {
+export const dotLevel: Record<string, string> = {
   ok: "bg-ok ring-ok-soft",
   warn: "bg-warn ring-warn-soft",
   down: "bg-destructive ring-destructive-soft",
