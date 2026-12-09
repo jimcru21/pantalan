@@ -1,6 +1,6 @@
 // The overview's tabs. Radix mounts only the open tab's panel, and each
 // panel owns its query, so only the open tab is fetched and polled.
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ContainerPort, NodeContainer, NodeEvent } from "@/api/generated/httpapi";
 import {
   isDockerUnreachable,
@@ -27,10 +27,10 @@ const tabs = [
   { value: "events", label: "Events", panel: EventsTab },
 ];
 
-export function NodeTabs() {
-  const [open, setOpen] = useState("containers");
+/** The tabs, open on `open`; the page keeps it, so a fix elsewhere can open the Docker tab. */
+export function NodeTabs({ open, onOpen }: { open: string; onOpen: (tab: string) => void }) {
   return (
-    <Tabs value={open} onValueChange={setOpen} className="min-w-0 gap-3">
+    <Tabs id="docker" value={open} onValueChange={onOpen} className="min-w-0 gap-3">
       <TabsList
         variant="line"
         aria-label="Node overview tabs"
