@@ -1,15 +1,18 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { useDeployments } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 import { useLogStream } from "@/api/streams";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { RedeployButton } from "@/apps/RedeployButton";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { formatDuration, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { LogView } from "@/logs/LogView";
+import { isEarlier, StillServing } from "@/pages/DeploymentPage";
 
 /**
  * A Deployment's own output, streamed live while it runs. The stream
@@ -57,8 +60,8 @@ export function PlainLogLink({ appId, deploymentId }: { appId: string; deploymen
 
 /**
  * A Deployment's ID that opens its Deployment Log in a modal dialog, over
- * the page: what was deployed and when on top, the log filling the rest,
- * and a way to the Deployment's own page.
+ * the page: a failed one's error first, then what was deployed and when,
+ * the log filling the rest, and ways to redeploy it or open its own page.
  */
 export function DeploymentLink({
   deployment: d,
@@ -73,9 +76,10 @@ export function DeploymentLink({
       label={label ?? d.id}
       openerClass={cn("cursor-pointer text-primary hover:underline", !label && "font-mono")}
       width="log"
+      described={d.status === "failed"}
       lazy
     >
-      {({ titleId, close }) => (
+      {({ titleId, descriptionId, close }) => (
         <div>
           <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
             <h2
@@ -94,6 +98,7 @@ export function DeploymentLink({
               ×
             </button>
           </div>
+          {d.status === "failed" && <Failure id={descriptionId} deployment={d} />}
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2 border-b px-5 pb-3.5 text-meta">
             <Fact term="Ref" mono>
               {d.ref}
@@ -109,11 +114,6 @@ export function DeploymentLink({
                 <Pending />
               )}
             </Fact>
-            {d.error && (
-              <Fact term="Error">
-                <span className="text-destructive">{d.error}</span>
-              </Fact>
-            )}
           </dl>
           <DeploymentLog
             appId={d.app_id}
@@ -122,7 +122,15 @@ export function DeploymentLink({
           />
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
             <PlainLogLink appId={d.app_id} deploymentId={d.id} />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              {isEarlier(d) && (
+                <RedeployButton
+                  appId={d.app_id}
+                  deploymentId={d.id}
+                  revision={revisionLabel(d)}
+                  className={buttonClass.primary}
+                />
+              )}
               <Link to={page} className={buttonClass.secondary}>
                 Open Deployment page
               </Link>
@@ -134,6 +142,25 @@ export function DeploymentLink({
         </div>
       )}
     </Dialog>
+  );
+}
+
+// Why it failed, and whether the App is still up: the App's own list says
+// which Deployment is live.
+function Failure({ id, deployment: d }: { id: string; deployment: Deployment }) {
+  const live = useDeployments(d.app_id).data?.find((dep) => dep.status === "live");
+  return (
+    <div
+      id={id}
+      className="mx-5 mb-3.5 rounded-sm border border-destructive/40 bg-destructive-soft px-3.5 py-3"
+    >
+      <b className="block font-semibold text-destructive">{d.error || "The Deployment failed."}</b>
+      {live && (
+        <span className="mt-0.5 block">
+          <StillServing live={live} />
+        </span>
+      )}
+    </div>
   );
 }
 

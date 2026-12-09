@@ -1,6 +1,7 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { deploymentsServer, unknownDeploymentApi } from "@/test/deployment-fixtures";
+import type { Deployment } from "@/api/generated/domain";
 import { aDeployment, anApp } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
@@ -301,5 +302,104 @@ describe("a Deployment's page", () => {
       "href",
       "/apps/app7",
     );
+  });
+});
+
+describe("the Deployment Log dialog", () => {
+  const failed = aDeployment({
+    id: "dep-bad",
+    app_id: "app7",
+    ref: "v2",
+    commit: "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    status: "failed",
+    error: "build: exit status 1",
+  });
+
+  // The App's Deployments tab, with the dialog of Deployment `id` open.
+  async function openDialog(deployments: Deployment[], id: string) {
+    const server = deploymentsServer(app, deployments);
+    const view = renderApp("/apps/app7/deployments", { api: server.api });
+    const history = await screen.findByRole("region", { name: "Deployments" });
+    const opener = within(history).getByRole("button", { name: id });
+    await view.user.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: new RegExp(`Deployment ${id}`) });
+    return { ...view, opener, dialog };
+  }
+
+  it("leads a failed Deployment with its error, above the facts, and names the live one", async () => {
+    const { dialog } = await openDialog([live, failed], "dep-bad");
+
+    await waitFor(() =>
+      expect(dialog).toHaveAccessibleDescription(
+        /^build: exit status 1.*The App is still up: Deployment dep-live \(v1 at 1111111\) is still live\.$/,
+      ),
+    );
+    expect(dialog.textContent).toMatch(/build: exit status 1.*Ref/);
+    expect(dialog.textContent?.match(/build: exit status 1/g)).toHaveLength(1);
+  });
+
+  it("doesn't say the App is up when nothing is live", async () => {
+    const { dialog } = await openDialog([failed], "dep-bad");
+
+    expect(dialog).toHaveAccessibleDescription("build: exit status 1");
+    await screen.findByRole("heading", { level: 1, name: "shop" });
+    expect(dialog).not.toHaveTextContent(/still/);
+  });
+
+  it("redeploys a failed Deployment's commit from its footer", async () => {
+    const { dialog, user, calls } = await openDialog([live, failed], "dep-bad");
+
+    await user.click(within(dialog).getByRole("button", { name: "Redeploy this commit" }));
+
+    const posts = calls.filter((c) => c.method === "POST").map((c) => c.path);
+    expect(posts).toEqual(["/api/v1/apps/app7/deployments/dep-bad/redeploy"]);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Deployment dep-1" }),
+    ).toBeInTheDocument();
+  });
+
+  it("offers Redeploy for a superseded Deployment, with no callout", async () => {
+    const old = aDeployment({ id: "dep-old", app_id: "app7", status: "superseded" });
+    const { dialog } = await openDialog([old, live], "dep-old");
+
+    expect(within(dialog).getByRole("button", { name: "Redeploy this commit" })).toBeVisible();
+    expect(dialog).not.toHaveAccessibleDescription();
+  });
+
+  it("offers no Redeploy for a failed Deployment that never resolved a commit", async () => {
+    const { dialog } = await openDialog([live, { ...failed, commit: "" }], "dep-bad");
+
+    expect(dialog).toHaveAccessibleDescription(/^build: exit status 1/);
+    expect(within(dialog).queryByRole("button", { name: /Redeploy/ })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["live", live],
+    [
+      "in progress",
+      aDeployment({
+        id: "dep-new",
+        app_id: "app7",
+        status: "building",
+        commit: "",
+        finished_at: undefined,
+      }),
+    ],
+  ])("shows no callout and no Redeploy for a %s Deployment", async (_, d) => {
+    const { dialog } = await openDialog(d === live ? [live] : [live, d], d.id);
+
+    expect(dialog).not.toHaveAccessibleDescription();
+    expect(within(dialog).queryByRole("button", { name: /Redeploy/ })).not.toBeInTheDocument();
+  });
+
+  it("is modal: Escape closes it and focus returns to the opener", async () => {
+    const { dialog, user, opener } = await openDialog([live, failed], "dep-bad");
+    expect(dialog).toHaveAttribute("open");
+
+    within(dialog).getByRole("link", { name: "Open Deployment page" }).focus();
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
   });
 });
