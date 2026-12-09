@@ -1,0 +1,209 @@
+// Package letsencrypt gets Domains their Certificates from Let's Encrypt,
+// with autocert: one Manager per certificate authority, each caching its
+// Certificates, private keys and ACME account key in its own directory
+// (ADR 0006). It also supplies the HTTPS listener's certificate lookup,
+// which answers the tls-alpn-01 challenge. Only a hand check against
+// Let's Encrypt staging covers the ACME conversation: CI has no ACME
+// server.
+//
+// http-01 is not offered: autocert tries tls-alpn-01 first and, if it
+// fails, http-01 in the same request, so one request could cost two of
+// Let's Encrypt's 5 failed validations per hostname per hour, and the
+// retry schedule would break that limit. A Domain whose port 443 Let's
+// Encrypt can't reach is one visitors can't reach either, once its plain
+// HTTP is sent to HTTPS.
+package letsencrypt
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/acme"
+	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+const stagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
+
+// Domains says which Certificate each hostname gets.
+type Domains interface {
+	// Lookup is the authority whose issued Certificate the HTTPS listener
+	// serves for hostname, and false when it serves none.
+	Lookup(hostname string) (authority domain.CertificateAuthority, issued bool)
+	// Requested is the authority hostname gets its Certificate from,
+	// AuthorityNone when it is to get none.
+	Requested(hostname string) domain.CertificateAuthority
+}
+
+// Authorities is Let's Encrypt and its staging environment.
+type Authorities struct {
+	managers map[domain.CertificateAuthority]*autocert.Manager
+	domains  Domains
+
+	mu       sync.Mutex
+	failedAt map[string]time.Time // by authority and hostname
+}
+
+// autocert answers a request made within a minute of a failed one with
+// "missing certificate", without asking the authority again.
+const failureRemembered = time.Minute + time.Second
+
+// New keeps each authority's files under dir/<authority>, and asks domains
+// which hostnames it may request and serve a Certificate for.
+func New(dir string, domains Domains) *Authorities {
+	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains, failedAt: map[string]time.Time{}}
+	for authority, url := range map[domain.CertificateAuthority]string{
+		domain.AuthorityLetsEncrypt:        autocert.DefaultACMEDirectory,
+		domain.AuthorityLetsEncryptStaging: stagingDirectory,
+	} {
+		a.managers[authority] = &autocert.Manager{
+			Prompt: autocert.AcceptTOS, // no contact email: none is sent
+			Cache:  autocert.DirCache(filepath.Join(dir, string(authority))),
+			HostPolicy: func(_ context.Context, host string) error {
+				if domains.Requested(host) != authority {
+					return fmt.Errorf("%s gets no Certificate from %s", host, authority)
+				}
+				return nil
+			},
+			Client: &acme.Client{DirectoryURL: url},
+		} // never its HTTPHandler: that turns http-01 on (see the package doc)
+	}
+	return a
+}
+
+// Obtain requests hostname's Certificate from authority, unless it is
+// held already, and returns when it expires.
+func (a *Authorities) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+	m, ok := a.managers[authority]
+	if !ok {
+		return time.Time{}, fmt.Errorf("no certificate authority %q", authority)
+	}
+	// A retry right after a failure would get autocert's remembered
+	// failure: wait it out so the authority is asked again.
+	key := string(authority) + " " + hostname
+	a.mu.Lock()
+	wait := time.Until(a.failedAt[key].Add(failureRemembered))
+	a.mu.Unlock()
+	if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		}
+	}
+	// autocert issues on a handshake only: make one up, from a client that
+	// takes the ECDSA Certificate browsers get.
+	cert, err := m.GetCertificate(&tls.ClientHelloInfo{
+		ServerName:       hostname,
+		SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256},
+		CipherSuites:     []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
+	})
+	if err != nil {
+		a.mu.Lock()
+		a.failedAt[key] = time.Now()
+		a.mu.Unlock()
+		return time.Time{}, explain(ctx, m.Client, err)
+	}
+	return cert.Leaf.NotAfter, nil
+}
+
+var authorizationURL = regexp.MustCompile(`unable to satisfy "([^"]+)"`)
+
+// explain swaps autocert's "no viable challenge type found", which it
+// returns once every challenge has failed, for the authority's own reason
+// (DNS, firewall, ...), read back from the failed authorization.
+// shortcut: parses autocert's error text; if its wording changes, the
+// Admin sees autocert's error as is.
+func explain(ctx context.Context, client *acme.Client, err error) error {
+	m := authorizationURL.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	z, zerr := client.GetAuthorization(ctx, m[1])
+	if zerr != nil {
+		return err
+	}
+	for _, c := range z.Challenges {
+		var problem *acme.Error
+		if errors.As(c.Error, &problem) && problem.Detail != "" {
+			return fmt.Errorf("%s challenge failed: %s", c.Type, problem.Detail)
+		}
+		if c.Error != nil {
+			return fmt.Errorf("%s challenge failed: %w", c.Type, c.Error)
+		}
+	}
+	return err
+}
+
+// Held reads when the Certificate autocert keeps for hostname from
+// authority expires.
+func (a *Authorities) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+	m, ok := a.managers[authority]
+	if !ok {
+		return time.Time{}, false
+	}
+	data, err := m.Cache.Get(ctx, hostname) // the private key, then the chain, leaf first
+	if err != nil {
+		return time.Time{}, false
+	}
+	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		leaf, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return leaf.NotAfter, true
+	}
+	return time.Time{}, false
+}
+
+// Forget deletes hostname's Certificates and private keys, ECDSA and RSA,
+// from every authority's directory.
+// shortcut: autocert keeps what it has loaded in memory until restart, so
+// hostname added again before that may get it back with no request.
+func (a *Authorities) Forget(ctx context.Context, hostname string) error {
+	for _, m := range a.managers {
+		for _, key := range []string{hostname, hostname + "+rsa"} {
+			if err := m.Cache.Delete(ctx, key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// GetCertificate is the HTTPS listener's lookup: a Domain's Certificate
+// once it is issued, and the tls-alpn-01 challenge's while it is
+// requested. Any other hostname fails the handshake. autocert's own host
+// policy does not cover Certificates it holds already, hence this check.
+func (a *Authorities) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	host := strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))
+	authority, issued := a.domains.Lookup(host)
+	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto {
+		authority, issued = a.domains.Requested(host), true // the challenge
+	}
+	m, ok := a.managers[authority] // none for AuthorityNone
+	if !ok || !issued {
+		return nil, fmt.Errorf("no Certificate for %q", hello.ServerName)
+	}
+	// shortcut: a client without ECDSA makes autocert request an RSA
+	// Certificate in the handshake; refuse such clients if that ever
+	// strains the rate limits.
+	return m.GetCertificate(hello)
+}
+
+// NextProtos is what the HTTPS listener offers: HTTP/2, HTTP/1.1 and the
+// tls-alpn-01 challenge.
+var NextProtos = []string{"h2", "http/1.1", acme.ALPNProto}

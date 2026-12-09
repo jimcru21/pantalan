@@ -28,6 +28,14 @@ _Avoid_: Service, application
 A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
 _Avoid_: Host, URL, route
 
+**Certificate**:
+What lets a **Domain** be served over HTTPS. Pantalan gets it from the Domain's **Certificate authority** and renews it before it expires; each Certificate covers exactly one Domain.
+_Avoid_: SSL, cert, TLS cert
+
+**Certificate authority**:
+Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), or none, which leaves the Domain on plain HTTP.
+_Avoid_: Issuer, provider, SSL mode
+
 **Source**:
 Where an **App** comes from: either one git repository and branch, which Pantalan builds, or one **Image**, which it runs as it is. An App has exactly one Source and the Admin can change it.
 _Avoid_: Provider, origin

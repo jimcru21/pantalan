@@ -28,11 +28,12 @@ type AppService struct {
 	apps     AppRepository
 	projects ProjectRepository
 	live     LiveMover
+	certs    *CertificateService
 	now      func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, certs: certs, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -91,17 +92,24 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
-	return s.apps.GetApp(ctx, id)
+	return s.Get(ctx, id)
 }
 
 // AddDomain adds hostname, lowercased, to the Domains of the App with ID
 // appID and returns the App. With redirectTo "" the Domain serves the
 // App's live Deployment at once (with nothing live, its next go-live
 // serves it); otherwise it redirects to redirectTo, which must be a
-// serving Domain of the App.
-func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string) (domain.App, error) {
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CreatedAt: s.now().UTC()}
+// serving Domain of the App. Its Certificate authority is authority,
+// Let's Encrypt when that is "".
+func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority) (domain.App, error) {
+	if authority == "" {
+		authority = domain.AuthorityLetsEncrypt
+	}
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority, CreatedAt: s.now().UTC()}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
+		return domain.App{}, err
+	}
+	if err := domain.ValidateCertificateAuthority(authority); err != nil {
 		return domain.App{}, err
 	}
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
@@ -110,12 +118,16 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 				return err
 			}
 		}
-		return s.apps.AddDomain(ctx, appID, d)
+		if err := s.apps.AddDomain(ctx, appID, d); err != nil {
+			return err
+		}
+		s.certs.Track(ctx, d)
+		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
 	}
-	return s.apps.GetApp(ctx, appID)
+	return s.Get(ctx, appID)
 }
 
 // RemoveDomain removes hostname, whatever its case, from the Domains of
@@ -128,21 +140,30 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 		if err := domain.RefuseIfRedirectTarget(app.Domains, hostname, "hostname"); err != nil {
 			return err
 		}
-		return s.apps.RemoveDomain(ctx, appID, hostname)
+		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
+			return err
+		}
+		return s.certs.Drop(ctx, hostname)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
 	}
-	return s.apps.GetApp(ctx, appID)
+	return s.Get(ctx, appID)
 }
 
 // UpdateDomain changes the Domain hostname, whatever its case, of the App
 // with ID appID, and returns the App: a non-nil redirectTo makes it
 // redirect there, or serve when it is "", and a non-nil enabled turns it
-// on or off. The routes change at once. A Domain that another Domain
-// that's on redirects to can't be made a redirect or turned off.
-func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool) (domain.App, error) {
+// on or off, and a non-nil authority sets its Certificate authority. The
+// routes change at once. A Domain that another Domain that's on
+// redirects to can't be made a redirect or turned off.
+func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool, authority *domain.CertificateAuthority) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
+	if authority != nil {
+		if err := domain.ValidateCertificateAuthority(*authority); err != nil {
+			return domain.App{}, err
+		}
+	}
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
 		if !ok {
@@ -153,6 +174,9 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		}
 		if enabled != nil {
 			d.Enabled = *enabled
+		}
+		if authority != nil {
+			d.CertificateAuthority = *authority
 		}
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
@@ -166,12 +190,35 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 				return err
 			}
 		}
-		return s.apps.UpdateDomain(ctx, appID, d)
+		if err := s.apps.UpdateDomain(ctx, appID, d); err != nil {
+			return err
+		}
+		s.certs.Track(ctx, d)
+		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update domain: %w", err)
 	}
-	return s.apps.GetApp(ctx, appID)
+	return s.Get(ctx, appID)
+}
+
+// RetryCertificate requests the Certificate of the Domain hostname,
+// whatever its case, of the App with ID appID again at once when it
+// failed, its retries starting over, and returns the App. It is refused
+// for a Domain that's off or on none.
+func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname string) (domain.App, error) {
+	app, err := s.apps.GetApp(ctx, appID)
+	if err != nil {
+		return domain.App{}, err
+	}
+	d, ok := domain.FindDomain(app.Domains, strings.ToLower(hostname))
+	if !ok {
+		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+	}
+	if err := s.certs.Retry(ctx, d); err != nil {
+		return domain.App{}, err
+	}
+	return s.Get(ctx, appID)
 }
 
 // SetEnv replaces the env vars of the App with ID id. Like an Update, it
@@ -203,12 +250,22 @@ func withDefaults(app *domain.App) {
 	}
 }
 
+// Get returns the App with ID id, with how each Domain's Certificate stands.
 func (s *AppService) Get(ctx context.Context, id string) (domain.App, error) {
-	return s.apps.GetApp(ctx, id)
+	app, err := s.apps.GetApp(ctx, id)
+	if err == nil {
+		s.certs.fill(&app)
+	}
+	return app, err
 }
 
+// List returns every App, with how each Domain's Certificate stands.
 func (s *AppService) List(ctx context.Context) ([]domain.App, error) {
-	return s.apps.ListApps(ctx)
+	apps, err := s.apps.ListApps(ctx)
+	for i := range apps {
+		s.certs.fill(&apps[i])
+	}
+	return apps, err
 }
 
 // FindByRepo returns the apps that track branch of repoURL; webhooks use it

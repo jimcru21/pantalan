@@ -57,8 +57,9 @@ run.
 > [!NOTE]
 > Pantalan is young (v0.x). Today it manages **one server**, apps are
 > created through the **API** (the Dashboard shows the server's health), and
-> apps are served over **plain HTTP** on port 80. Automatic HTTPS for apps
-> and app management in the Dashboard are on the way.
+> apps are served over HTTP on port 80, and over HTTPS on port 443 once a
+> domain has its Let's Encrypt certificate. App management in the Dashboard
+> is on the way.
 
 ## 📋 Requirements
 
@@ -224,8 +225,9 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps/{id}` | Get one app |
 | `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `port`; env vars, domains, ID and creation time stay). Takes effect on the next Deployment; it doesn't start one |
 | `DELETE` | `/apps/{id}` | Delete an app: its container, images, routes, domains, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
-| `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `http://<hostname>` and the same path and query; the target must be a domain of the same app that serves it (`400` otherwise) |
+| `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `<hostname>` and the same path and query, over `https://` when that domain has a Certificate and `http://` otherwise; the target must be a domain of the same app that serves it (`400` otherwise) |
 | `PATCH` | `/apps/{id}/domains/{hostname}` | Change a domain and answer the app: `redirect_to` re-points it, or makes it serve when `""`; `enabled` turns it on or off. A domain that's off answers `404` like an unknown host, but stays the app's, so no other app can add it. New domains are on. Takes effect at once. Making a domain that a redirect that's on points to a redirect, or turning it off, is refused with a `409` naming the redirects to change first |
+| `POST` | `/apps/{id}/domains/{hostname}/certificate/retry` | Request a domain's failed certificate again now and answer the app. A failed request is retried on its own after 5 minutes, then each time twice as long, up to an hour, forever (`certificate.next_retry_at` says when); this and any change that should yield a certificate retry at once and start the delays over. Refused with a `409` for a domain that's off or on `none` |
 | `DELETE` | `/apps/{id}/domains/{hostname}` | Remove a domain and answer the app. It stops serving at once, and another app may then add it. Removing a domain that a redirect that's on points to is refused with a `409` naming the redirects to change first |
 | `GET` | `/apps/{id}/env` | An app's env vars, as dotenv text: `{"env": "KEY=value\n..."}`, sorted by name. The only response with env values |
 | `PUT` | `/apps/{id}/env` | Replace an app's env vars (`{"env": "<dotenv text>"}`; blank and `#` lines ignored, a bad line refused with its line number). Takes effect on the next Deployment; it doesn't start one |
@@ -319,6 +321,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 | `PANTALAN_ADMIN_TOKEN` | *(generated)* | Bearer token for the API |
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | Dashboard, API, webhooks (HTTPS) |
 | `PANTALAN_PROXY_ADDR` | `:80` | Where apps are served |
+| `PANTALAN_PROXY_TLS_ADDR` | `:443` | Where apps are served over HTTPS, for Domains with a Certificate; if it can't be bound, apps are served over HTTP only |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | Database, builds, logs, certificate |
 | `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | Secret of webhooks added to repos by hand; GitHub Connections don't use it |
 | `PANTALAN_WORKERS` | `2` | How many Deployments run at once |

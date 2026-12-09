@@ -36,8 +36,9 @@ type World struct {
 	// EventsBackoff waits out the delay before Docker's event stream
 	// reconnects; nil means time.After. Tests see each delay and fire it.
 	EventsBackoff func(time.Duration) <-chan time.Time
-	// MaintenanceTicks runs the daily maintenance (TLS renewal check and
-	// session pruning); nil means once a day. Tests send on it.
+	// MaintenanceTicks runs the daily maintenance (TLS renewal check,
+	// Domains' Certificate expiry check and session pruning); nil means
+	// once a day. Tests send on it.
 	MaintenanceTicks <-chan time.Time
 	// Clock is the time Dashboard sessions and the Docker tab's shared
 	// system/df are timed by; nil means time.Now. Tests move it forward

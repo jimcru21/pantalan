@@ -132,11 +132,13 @@ made on first start and kept in the data volume, because anyone who can
 reach the API with the token can deploy containers on the VPS.
 
 To open an App's test domain (`<name>.<public-ip>.sslip.io`) from the
-internet, publish only the app proxy, on port 80, where its links point:
+internet, publish only the app proxy, on ports 80 and 443, where its links
+point and where Let's Encrypt validates its Certificate:
 
 ```sh
 PANTALAN_DEV_PROXY_BIND=0.0.0.0
 PANTALAN_DEV_PROXY_PORT=80
+PANTALAN_DEV_PROXY_TLS_PORT=443
 ```
 
 The Dashboard and SPA stay on `PANTALAN_DEV_BIND`.
@@ -347,6 +349,7 @@ internal/build/         dockerfile and railpack builders
 internal/runtime/docker container lifecycle
 internal/health/        readiness probe
 internal/proxy/         reverse proxy
+internal/letsencrypt/   Domains' Certificates from Let's Encrypt (autocert)
 internal/queue/         deploy job queue
 web/                    embeds web/dist into the binary (web/embed.go)
 web/app/                the Dashboard SPA (React, Vite, TypeScript)

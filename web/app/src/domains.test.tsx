@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type {
   App,
@@ -11,6 +11,7 @@ import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { aNode } from "@/test/node-fixtures";
+import { formatUTCDateTime } from "@/lib/format";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -291,6 +292,7 @@ describe("Use a test domain", () => {
     const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
     expect(await post?.request.json()).toEqual({
       hostname: "shop-internal.198.51.100.7.sslip.io",
+      certificate_authority: "letsencrypt-staging",
     } satisfies AddDomainRequest);
   });
 
@@ -388,6 +390,82 @@ describe("an App's Domain link", () => {
     expect(web).toHaveTextContent("+1");
     expect(worker).toHaveTextContent("Private");
     expect(within(worker).getAllByRole("link")).toHaveLength(1); // only its name
+  });
+});
+
+describe("a Domain with a Certificate", () => {
+  const secure = { ...shop, certificate: { status: "issued", expires_at: "2027-03-04T05:06:07Z" } };
+  const pending = { ...www, certificate: { status: "pending" } };
+  const securedApp = { ...app, domains: [secure, pending] } satisfies App;
+
+  it("is linked and copied over https in the Domains tab, the others over http", async () => {
+    const { user } = renderApp("/apps/app7/domains", { api: appPageApi(securedApp) });
+
+    const [secureRow, pendingRow] = within(
+      await screen.findByRole("list", { name: "Domains" }),
+    ).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    for (const link of within(secureRow).getAllByRole("link", { hidden: true })) {
+      expect(link).toHaveAttribute("href", "https://shop.example.com");
+    }
+    for (const link of within(pendingRow).getAllByRole("link", { hidden: true })) {
+      expect(link).toHaveAttribute("href", "http://www.shop.example.com");
+    }
+
+    await user.click(within(secureRow).getByRole("button", { name: /^Copy/ }));
+    expect(await navigator.clipboard.readText()).toBe("https://shop.example.com");
+    await user.click(within(pendingRow).getByRole("button", { name: /^Copy/ }));
+    expect(await navigator.clipboard.readText()).toBe("www.shop.example.com");
+  });
+
+  it("is linked and copied over https while a Certificate is still served, whatever its status", async () => {
+    // Switching authority (pending) or failing to renew (failed): the old
+    // Certificate is served meanwhile, and the proxy sends http to https.
+    const served = { expires_at: "2027-03-04T05:06:07Z" };
+    const { user } = renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          { ...shop, certificate: { status: "pending", ...served } },
+          { ...www, certificate: { status: "failed", error: "DNS problem", ...served } },
+        ],
+      }),
+    });
+
+    const rows = within(await screen.findByRole("list", { name: "Domains" })).getAllByRole(
+      "listitem",
+    );
+    for (const [row, hostname] of [
+      [rows[0]!, "shop.example.com"],
+      [rows[1]!, "www.shop.example.com"],
+    ] as const) {
+      for (const link of within(row).getAllByRole("link", { hidden: true })) {
+        expect(link).toHaveAttribute("href", `https://${hostname}`);
+      }
+      await user.click(within(row).getByRole("button", { name: /^Copy/ }));
+      expect(await navigator.clipboard.readText()).toBe(`https://${hostname}`);
+    }
+  });
+
+  it("is linked over https in the header", async () => {
+    renderApp("/apps/app7", { api: appPageApi(securedApp, [aDeployment({ app_id: "app7" })]) });
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "https://shop.example.com",
+    );
+  });
+
+  it("is linked over https on the App cards", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [
+        anAppListItem({ id: "a1", name: "web", domains: [secure] }),
+      ]),
+    });
+    const card = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
+    expect(within(card).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "https://shop.example.com",
+    );
   });
 });
 
@@ -491,5 +569,186 @@ describe("turning a Domain off and on", () => {
     const card = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
     expect(card).toHaveTextContent("Off");
     expect(within(card).getAllByRole("link")).toHaveLength(1); // only its name
+  });
+});
+
+describe("a Domain's Certificate authority", () => {
+  const authority = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" })).getByRole("combobox", {
+      name: `${hostname}: Certificate authority`,
+    });
+
+  it("shows each Domain's, with None, Let's Encrypt and Let's Encrypt staging to pick from", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [shop, { ...www, certificate_authority: "none" }] }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(authority("shop.example.com")).toHaveDisplayValue("Let's Encrypt");
+    expect(authority("www.shop.example.com")).toHaveDisplayValue("None");
+    expect(
+      within(authority("shop.example.com"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["None", "Let's Encrypt", "Let's Encrypt staging"]);
+  });
+
+  it("saves a change at once", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": async (request) => {
+          const { certificate_authority } = (await request.clone().json()) as UpdateDomainRequest;
+          return json<App>({
+            ...app,
+            domains: [{ ...shop, certificate_authority: certificate_authority! }, www],
+          });
+        },
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.selectOptions(authority("shop.example.com"), "Let's Encrypt staging");
+    await vi.waitFor(() =>
+      expect(authority("shop.example.com")).toHaveDisplayValue("Let's Encrypt staging"),
+    );
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([
+      { certificate_authority: "letsencrypt-staging" },
+    ] satisfies UpdateDomainRequest[]);
+  });
+
+  it("is not asked for when adding a Domain", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const form = p.getByRole("button", { name: "Add Domain" }).closest("form")!;
+    expect(within(form).queryByText(/certificate/i)).not.toBeInTheDocument();
+    expect(within(form).getAllByRole("combobox")).toHaveLength(1); // serve or redirect
+
+    await user.type(p.getByLabelText("Hostname"), "new.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toEqual({
+      hostname: "new.example.com",
+    } satisfies AddDomainRequest);
+  });
+});
+
+describe("a Domain's Certificate status", () => {
+  const row = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" }))
+      .getAllByRole("listitem")
+      .find((r) => within(r).queryByRole("link", { name: hostname }))!;
+
+  it("shows a badge for pending, issued with its expiry on hover, and failed with the error", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          { ...shop, certificate: { status: "issued", expires_at: "2027-03-04T05:06:07Z" } },
+          { ...www, certificate: { status: "failed", error: "DNS problem: NXDOMAIN" } },
+          aDomain({ hostname: "new.shop.example.com", certificate: { status: "pending" } }),
+          aDomain({
+            hostname: "plain.shop.example.com",
+            certificate_authority: "none",
+            certificate: { status: "none" },
+          }),
+        ],
+      }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    const issued = within(row("shop.example.com")).getByText("HTTPS");
+    expect(issued).toHaveAttribute("title", expect.stringMatching(/expires.*2027/));
+    expect(row("www.shop.example.com")).toHaveTextContent(/Certificate failed/);
+    expect(row("www.shop.example.com")).toHaveTextContent("DNS problem: NXDOMAIN");
+    expect(row("new.shop.example.com")).toHaveTextContent(/Certificate pending/);
+    expect(row("plain.shop.example.com")).not.toHaveTextContent(/Certificate|HTTPS/);
+  });
+
+  it("shows when a failed Certificate is retried next, and retries it now", async () => {
+    const failed = {
+      ...www,
+      certificate: {
+        status: "failed",
+        error: "DNS problem: NXDOMAIN",
+        next_retry_at: "2026-12-09T12:05:00Z",
+      },
+    };
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi({ ...app, domains: [shop, failed] }),
+        "POST /api/v1/apps/app7/domains/www.shop.example.com/certificate/retry": () =>
+          json<App>({ ...app, domains: [shop, { ...www, certificate: { status: "pending" } }] }),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+    expect(row("www.shop.example.com")).toHaveTextContent(
+      `Next retry ${formatUTCDateTime("2026-12-09T12:05:00Z")}`,
+    );
+    expect(
+      within(row("shop.example.com")).queryByRole("button", { name: /Retry now/ }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(row("www.shop.example.com")).getByRole("button", {
+        name: "Retry now: www.shop.example.com",
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(row("www.shop.example.com")).toHaveTextContent(/Certificate pending/),
+    );
+    expect(row("www.shop.example.com")).not.toHaveTextContent(/NXDOMAIN|Next retry/);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("marks a staging Certificate untrusted by browsers", async () => {
+    const issued = { status: "issued", expires_at: "2027-03-04T05:06:07Z" } as const;
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          { ...shop, certificate_authority: "letsencrypt-staging", certificate: issued },
+          { ...www, certificate: issued },
+        ],
+      }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(row("shop.example.com")).toHaveTextContent(/untrusted by browsers/);
+    expect(row("www.shop.example.com")).not.toHaveTextContent(/untrusted/);
+  });
+
+  it("reads the App again every few seconds while a Certificate is pending", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let current: App = { ...app, domains: [{ ...shop, certificate: { status: "pending" } }] };
+    const { calls } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), "GET /api/v1/apps/app7": () => json<App>(current) },
+    });
+    await screen.findByText(/Certificate pending/);
+    const reads = () => calls.filter((c) => c.path === "/api/v1/apps/app7").length;
+
+    current = {
+      ...app,
+      domains: [{ ...shop, certificate: { status: "issued", expires_at: "2027-03-04T05:06:07Z" } }],
+    };
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(within(row("shop.example.com")).getByText("HTTPS")).toBeInTheDocument();
+
+    // Nothing is pending any more: no more reads.
+    const settled = reads();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(reads()).toBe(settled);
   });
 });

@@ -300,7 +300,7 @@ func TestUpgradingToDomainsGivesEachAppOneDomainWithItsOldHostname(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []domain.Domain{{Hostname: "web.example.test", Enabled: true, CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}
+	want := []domain.Domain{{Hostname: "web.example.test", Enabled: true, CertificateAuthority: domain.AuthorityLetsEncrypt, CreatedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)}}
 	if !slices.Equal(app.Domains, want) || app.Port != 8080 || app.Env["A"] != "1" {
 		t.Errorf("app1 after the upgrade = %+v, want its settings kept and Domains %v", app, want)
 	}
@@ -316,5 +316,48 @@ func TestUpgradingToDomainsGivesEachAppOneDomainWithItsOldHostname(t *testing.T)
 	}
 	if err := s.AddDomain(t.Context(), "app2", domain.Domain{Hostname: "web.example.test", CreatedAt: time.Now()}); err != nil {
 		t.Errorf("add app1's hostname to app2 once app1 is deleted: %v", err)
+	}
+}
+
+func TestUpgradingToCertificateAuthoritiesPutsEachDomainOnLetsEncrypt(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(t.Context(), dir, releasedMigrations(t, 8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO projects (id, name, created_at) VALUES ('p1', 'shop', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, port, created_at)
+			VALUES ('app1', 'p1', 'web', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 8080, '2026-01-02T00:00:00.000000000Z')`,
+		`INSERT INTO domains (hostname, app_id, enabled, created_at) VALUES ('web.example.test', 'app1', 0, '2026-01-03T00:00:00.000000000Z')`,
+	} {
+		if _, err := old.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+
+	app, err := s.GetApp(t.Context(), "app1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.Domain{{Hostname: "web.example.test", CertificateAuthority: domain.AuthorityLetsEncrypt, CreatedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)}}
+	if !slices.Equal(app.Domains, want) {
+		t.Errorf("Domains after the upgrade = %+v, want %+v", app.Domains, want)
+	}
+	staging := domain.Domain{Hostname: "staging.example.test", CertificateAuthority: domain.AuthorityLetsEncryptStaging, CreatedAt: time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)}
+	if err := s.AddDomain(t.Context(), "app1", staging); err != nil {
+		t.Fatal(err)
+	}
+	if app, err = s.GetApp(t.Context(), "app1"); err != nil || !slices.Equal(app.Domains, append(want, staging)) {
+		t.Errorf("Domains = %+v, %v; want %s kept on staging", app.Domains, err, staging.Hostname)
 	}
 }

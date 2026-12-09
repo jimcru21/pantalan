@@ -81,9 +81,65 @@ type Domain struct {
 	RedirectTo string `json:"redirect_to,omitempty"`
 	// Enabled is false for a Domain that's off: the proxy doesn't answer
 	// for it, but its hostname stays the App's.
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
+	Enabled bool `json:"enabled"`
+	// CertificateAuthority is where the Domain's Certificate comes from.
+	CertificateAuthority CertificateAuthority `json:"certificate_authority"`
+	// Certificate is how the Domain's Certificate stands. It is read-only
+	// and never stored: the service fills it in on read.
+	Certificate Certificate `json:"certificate"`
+	CreatedAt   time.Time   `json:"created_at"`
 }
+
+// CertificateStatus is where a Domain's Certificate stands.
+type CertificateStatus string
+
+const (
+	// CertificateNone: the Domain gets no Certificate (it's off, or on
+	// AuthorityNone).
+	CertificateNone    CertificateStatus = "none"
+	CertificatePending CertificateStatus = "pending"
+	CertificateIssued  CertificateStatus = "issued"
+	CertificateFailed  CertificateStatus = "failed"
+)
+
+// Certificate is how a Domain's Certificate stands.
+type Certificate struct {
+	Status CertificateStatus `json:"status"`
+	// ExpiresAt is when the Certificate served for the Domain expires,
+	// whatever Status says (one is served while a switch or a renewal is
+	// pending or failing); nil when none is served.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	// Error is the authority's latest error while Status is failed.
+	Error string `json:"error,omitempty"`
+	// NextRetryAt is when the Certificate is next requested while Status
+	// is failed.
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
+}
+
+// CertificateAuthority is where a Domain's Certificate comes from.
+type CertificateAuthority string
+
+const (
+	// AuthorityNone gets no Certificate: the Domain stays on plain HTTP.
+	AuthorityNone        CertificateAuthority = "none"
+	AuthorityLetsEncrypt CertificateAuthority = "letsencrypt"
+	// AuthorityLetsEncryptStaging runs the real flow, but browsers don't
+	// trust what it issues.
+	AuthorityLetsEncryptStaging CertificateAuthority = "letsencrypt-staging"
+)
+
+// ValidateCertificateAuthority refuses an authority Pantalan doesn't know.
+func ValidateCertificateAuthority(a CertificateAuthority) error {
+	switch a {
+	case AuthorityNone, AuthorityLetsEncrypt, AuthorityLetsEncryptStaging:
+		return nil
+	}
+	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt or letsencrypt-staging", a))
+}
+
+// GetsCertificate reports whether d is to have a Certificate: it is on,
+// with a Let's Encrypt authority.
+func (d Domain) GetsCertificate() bool { return d.Enabled && d.CertificateAuthority != AuthorityNone }
 
 // Serves reports whether d serves its App rather than redirecting.
 func (d Domain) Serves() bool { return d.RedirectTo == "" }

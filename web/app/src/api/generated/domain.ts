@@ -94,8 +94,64 @@ export interface Domain {
    * for it, but its hostname stays the App's.
    */
   enabled: boolean;
+  /**
+   * CertificateAuthority is where the Domain's Certificate comes from.
+   */
+  certificate_authority: CertificateAuthority;
+  /**
+   * Certificate is how the Domain's Certificate stands. It is read-only
+   * and never stored: the service fills it in on read.
+   */
+  certificate: Certificate;
   created_at: string /* RFC 3339 */;
 }
+/**
+ * CertificateStatus is where a Domain's Certificate stands.
+ */
+export type CertificateStatus = string;
+/**
+ * CertificateNone: the Domain gets no Certificate (it's off, or on
+ * AuthorityNone).
+ */
+export const CertificateNone: CertificateStatus = "none";
+export const CertificatePending: CertificateStatus = "pending";
+export const CertificateIssued: CertificateStatus = "issued";
+export const CertificateFailed: CertificateStatus = "failed";
+/**
+ * Certificate is how a Domain's Certificate stands.
+ */
+export interface Certificate {
+  status: CertificateStatus;
+  /**
+   * ExpiresAt is when the Certificate served for the Domain expires,
+   * whatever Status says (one is served while a switch or a renewal is
+   * pending or failing); nil when none is served.
+   */
+  expires_at?: string /* RFC 3339 */;
+  /**
+   * Error is the authority's latest error while Status is failed.
+   */
+  error?: string;
+  /**
+   * NextRetryAt is when the Certificate is next requested while Status
+   * is failed.
+   */
+  next_retry_at?: string /* RFC 3339 */;
+}
+/**
+ * CertificateAuthority is where a Domain's Certificate comes from.
+ */
+export type CertificateAuthority = string;
+/**
+ * AuthorityNone gets no Certificate: the Domain stays on plain HTTP.
+ */
+export const AuthorityNone: CertificateAuthority = "none";
+export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
+/**
+ * AuthorityLetsEncryptStaging runs the real flow, but browsers don't
+ * trust what it issues.
+ */
+export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
 
 //////////
 // source: deployment.go

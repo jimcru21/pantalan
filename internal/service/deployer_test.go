@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -124,9 +125,22 @@ func newHarness(t *testing.T) *harness {
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
-	h.apps = service.NewAppService(h.store, h.store, h.deployer)
+	h.apps = service.NewAppService(h.store, h.store, h.deployer, service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Log: slog.New(slog.DiscardHandler)}))
 	return h
 }
+
+// noCertificates is certificate authorities that refuse every request.
+type noCertificates struct{}
+
+func (noCertificates) Obtain(context.Context, string, domain.CertificateAuthority) (time.Time, error) {
+	return time.Time{}, errors.New("no certificate authority here")
+}
+
+func (noCertificates) Held(context.Context, string, domain.CertificateAuthority) (time.Time, bool) {
+	return time.Time{}, false
+}
+
+func (noCertificates) Forget(context.Context, string) error { return nil }
 
 func (h *harness) wire() {
 	h.router = &fakeRouter{routes: map[string]string{}}
@@ -191,7 +205,7 @@ func (h *harness) createApp(t *testing.T, name string) domain.App {
 	if err != nil {
 		t.Fatalf("create app: %v", err)
 	}
-	if app, err = h.apps.AddDomain(context.Background(), app.ID, name+".example.test", ""); err != nil {
+	if app, err = h.apps.AddDomain(context.Background(), app.ID, name+".example.test", "", ""); err != nil {
 		t.Fatalf("add domain: %v", err)
 	}
 	return app

@@ -43,7 +43,12 @@ type seam struct {
 	runtime  *fakeRuntime
 	builder  *fakeBuilder
 	router   *fakeRouter
-	health   *fakeHealth
+	certs    *fakeCertificates
+	// certificates is the services' Certificate status, for a simulated
+	// restart (see restartCertificates).
+	certificates *service.CertificateService
+	noHTTPS      error // see withoutHTTPS
+	health       *fakeHealth
 	// timedSettle makes the settle period of a Deployment of an App with
 	// no serving Domain run on clock; while false, it passes at once.
 	timedSettle bool
@@ -88,6 +93,7 @@ type seamOption func(*seamConfig)
 type seamConfig struct {
 	frontend      fs.FS  // the Dashboard's built SPA
 	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
+	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -99,6 +105,11 @@ func withFrontend(files fs.FS) seamOption {
 // none) instead of nodeWebhookSecret.
 func withNodeWebhookSecret(secret string) seamOption {
 	return func(c *seamConfig) { c.webhookSecret = secret }
+}
+
+// withoutHTTPS runs the Node with its HTTPS listener down, for err.
+func withoutHTTPS(err error) seamOption {
+	return func(c *seamConfig) { c.noHTTPS = err }
 }
 
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.
@@ -125,6 +136,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		runtime:   newFakeRuntime(),
 		dataDir:   t.TempDir(),
 		router:    newFakeRouter(),
+		certs:     newFakeCertificates(t),
 		health:    &fakeHealth{},
 		scheduler: &fakeScheduler{},
 		host:      &fakeHost{},
@@ -149,21 +161,24 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hostname:    "node",
 		Now:         s.clock.Now,
 	})
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After, NoHTTPS: cfg.noHTTPS})
+	s.noHTTPS = cfg.noHTTPS
 	s.deployer = service.NewDeployer(service.DeployerDeps{
-		Apps:        store,
-		Deployments: store,
-		Source:      s.source,
-		GitHub:      github,
-		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		Runtime:     s.runtime,
-		Health:      s.health,
-		Router:      s.router,
-		Scheduler:   s.scheduler,
-		DataDir:     s.dataDir,
-		Log:         log,
-		After:       s.settleAfter,
+		Apps:         store,
+		Deployments:  store,
+		Source:       s.source,
+		GitHub:       github,
+		Builders:     map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		Runtime:      s.runtime,
+		Health:       s.health,
+		Router:       s.router,
+		Certificates: s.certificates,
+		Scheduler:    s.scheduler,
+		DataDir:      s.dataDir,
+		Log:          log,
+		After:        s.settleAfter,
 	})
-	s.apps = service.NewAppService(store, store, s.deployer)
+	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -193,6 +208,19 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.client = s.srv.Client()
 	s.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return s
+}
+
+// restartCertificates simulates a restart of what holds the Domains'
+// Certificate status: a new CertificateService, on the same store and the
+// same certificate files, recovers, and the handler's AppService reads it.
+// The Deployer keeps the one before, so delete no App after it.
+func (s *seam) restartCertificates() {
+	s.t.Helper()
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After, NoHTTPS: s.noHTTPS})
+	if err := s.certificates.Recover(s.t.Context()); err != nil {
+		s.t.Fatalf("recover certificates: %v", err)
+	}
+	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates)
 }
 
 // response is what a test may look at: status, headers and body.

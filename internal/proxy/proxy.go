@@ -1,7 +1,6 @@
 // Package proxy is the built-in reverse proxy that routes each app's domain to
-// its live container.
-//
-// TODO: automatic HTTPS (golang.org/x/crypto/acme/autocert or certmagic).
+// its live container. It serves the HTTP and the HTTPS listener alike;
+// internal/letsencrypt supplies the HTTPS listener's Certificates.
 package proxy
 
 import (
@@ -16,6 +15,7 @@ import (
 
 type Proxy struct {
 	log    *slog.Logger
+	https  func(host string) bool
 	mu     sync.RWMutex
 	routes map[string]route // by lowercased host
 }
@@ -28,8 +28,10 @@ type route struct {
 	redirect string
 }
 
-func New(log *slog.Logger) *Proxy {
-	return &Proxy{log: log, routes: map[string]route{}}
+// New asks https, at each request, whether a lowercased host has a
+// Certificate: plain HTTP on such a host is redirected to HTTPS.
+func New(log *slog.Logger, https func(host string) bool) *Proxy {
+	return &Proxy{log: log, https: https, routes: map[string]route{}}
 }
 
 // SetRoute sends requests for host to upstream (host:port). Replacing a route
@@ -54,7 +56,8 @@ func (p *Proxy) SetRoute(host, upstream string) {
 }
 
 // SetRedirect answers requests for host with a 308 to the same path and
-// query on target, over http, replacing any route host had.
+// query on target, over https when target has a Certificate and http
+// otherwise, replacing any route host had.
 func (p *Proxy) SetRedirect(host, target string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -85,15 +88,28 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		host = r.Host // no port in the Host header
 	}
+	host = strings.ToLower(host)
 	p.mu.RLock()
-	rt, ok := p.routes[strings.ToLower(host)]
+	rt, ok := p.routes[host]
 	p.mu.RUnlock()
 	if !ok {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
 		return
 	}
 	if rt.redirect != "" {
-		http.Redirect(w, r, "http://"+rt.redirect+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		// Straight to the target's scheme: one hop, even from plain HTTP
+		// on a host with a Certificate.
+		scheme := "http://"
+		if p.https(strings.ToLower(rt.redirect)) {
+			scheme = "https://"
+		}
+		http.Redirect(w, r, scheme+rt.redirect+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		return
+	}
+	if r.TLS == nil && p.https(host) {
+		// No HSTS: a staging Certificate, or going back to none, would
+		// lock browsers out.
+		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
 	rt.proxy.ServeHTTP(w, r)

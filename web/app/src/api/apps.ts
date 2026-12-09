@@ -2,7 +2,7 @@
 // queries. Apps are addressed by ID: names aren't unique.
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
-import type { Deployment } from "@/api/generated/domain";
+import { CertificatePending, type Deployment } from "@/api/generated/domain";
 import type { App, AppListItem } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 
@@ -43,12 +43,20 @@ export function retryUnlessAnswered(failures: number, err: Error): boolean {
   return failures < 3;
 }
 
-/** One App, by ID. An unknown ID fails at once with a 404 (isNotFound). */
+/**
+ * One App, by ID. An unknown ID fails at once with a 404 (isNotFound).
+ * Polled every 3 s while a Domain's Certificate is pending, so it turns
+ * issued or failed on screen.
+ */
 export function useApp(appId: string) {
   return useQuery({
     queryKey: appKeys.app(appId),
     queryFn: () => request<App>(appPaths.app(appId)),
     retry: retryUnlessAnswered,
+    refetchInterval: (query) =>
+      query.state.data?.domains.some((d) => d.certificate.status === CertificatePending)
+        ? 3_000
+        : false,
   });
 }
 

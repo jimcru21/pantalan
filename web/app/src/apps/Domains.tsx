@@ -9,9 +9,18 @@ import {
   Globe,
   Trash2,
 } from "lucide-react";
-import type { Domain } from "@/api/generated/domain";
+import {
+  AuthorityLetsEncrypt,
+  AuthorityLetsEncryptStaging,
+  AuthorityNone,
+  CertificateFailed,
+  CertificateIssued,
+  CertificatePending,
+  type Certificate,
+  type Domain,
+} from "@/api/generated/domain";
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
-import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
+import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
 import { Alert, Panel } from "@/components/panel";
 import {
@@ -22,13 +31,14 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
+import { formatUTCDate, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
  * How an App is reached from outside: its oldest serving Domain that's
  * on as a link, with "+N" for its other serving ones that are on, "Off"
  * when it has Domains but none of them is on, or "Private" when it has
- * none. Links use http://, as the proxy serves only HTTP.
+ * none. Links use https:// once the Domain has a Certificate.
  */
 export function DomainLink({
   app,
@@ -47,7 +57,7 @@ export function DomainLink({
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1.5">
       <a
-        href={`http://${first.hostname}`}
+        href={urlOf(first)}
         target="_blank"
         rel="noreferrer"
         className={cn("inline-flex min-w-0 items-center gap-1", className)}
@@ -63,6 +73,10 @@ export function DomainLink({
     </span>
   );
 }
+
+// The proxy sends plain HTTP on a Domain with a Certificate to HTTPS: one
+// is served, whatever the status, while it has an expiry.
+const urlOf = (d: Domain) => `${d.certificate.expires_at ? "https" : "http"}://${d.hostname}`;
 
 type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
@@ -94,8 +108,8 @@ const iconButton =
 /**
  * An App's Domains: a map of where each one goes, then the Domains oldest
  * first, each with an on/off toggle, serving (to the App's port) or
- * redirecting to one of the App's serving Domains, with Copy and Remove,
- * and a form to add one. A change takes effect at once. With no Domain, it
+ * redirecting to one of the App's serving Domains, with its Certificate
+ * authority and how its Certificate stands, Copy and Remove, and a form to add one. A change takes effect at once. With no Domain, it
  * says the App is private. When the Node's Public IP is known, it offers a
  * test domain at it. port is the App's, or the one its live Deployment
  * detected; unknown until then.
@@ -104,6 +118,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const add = useAddDomain(app.id);
   const update = useUpdateDomain(app.id);
   const remove = useRemoveDomain(app.id);
+  const retry = useRetryCertificate(app.id);
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
   const form = useRef<HTMLFormElement>(null);
@@ -153,7 +168,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                   >
                     <Globe aria-hidden className="size-4.5 shrink-0" />
                     <a
-                      href={`http://${d.hostname}`}
+                      href={urlOf(d)}
                       target="_blank"
                       rel="noreferrer"
                       className="ml-1 min-w-[min(100%,12rem)] flex-1 truncate font-mono text-inherit no-underline hover:underline"
@@ -161,6 +176,30 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       {d.hostname}
                     </a>
                     {!d.enabled && <span className="text-meta">Off</span>}
+                    <CertificateBadge
+                      certificate={d.certificate}
+                      staging={d.certificate_authority === AuthorityLetsEncryptStaging}
+                    />
+                    <select
+                      aria-label={`${d.hostname}: Certificate authority`}
+                      title="Certificate authority"
+                      value={d.certificate_authority}
+                      disabled={update.isPending}
+                      onChange={(e) =>
+                        update.mutate({
+                          hostname: d.hostname,
+                          certificate_authority: e.target.value,
+                        })
+                      }
+                      className={cn(
+                        inputClass,
+                        "h-8 w-auto shrink-0 bg-transparent px-2 text-meta",
+                      )}
+                    >
+                      <option value={AuthorityNone}>None</option>
+                      <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
+                      <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
+                    </select>
                     <input
                       type="checkbox"
                       role="switch"
@@ -177,7 +216,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     <a
                       aria-hidden
                       tabIndex={-1}
-                      href={`http://${d.hostname}`}
+                      href={urlOf(d)}
                       target="_blank"
                       rel="noreferrer"
                       title="Open"
@@ -185,7 +224,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     >
                       <ExternalLink className="size-4" />
                     </a>
-                    <CopyButton text={d.hostname} />
+                    <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
                     <button
                       type="button"
                       aria-label={`Remove ${d.hostname}`}
@@ -196,6 +235,25 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     >
                       <Trash2 aria-hidden className="size-4" />
                     </button>
+                    {d.certificate.status === CertificateFailed && (
+                      <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
+                        {d.certificate.error}
+                        {d.certificate.next_retry_at && (
+                          <span className="text-muted-foreground">
+                            Next retry {formatUTCDateTime(d.certificate.next_retry_at)} UTC
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Retry now: ${d.hostname}`}
+                          disabled={retry.isPending}
+                          onClick={() => retry.mutate(d.hostname)}
+                          className="cursor-pointer font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
+                        >
+                          Retry now
+                        </button>
+                      </span>
+                    )}
                   </div>
                   <ArrowRight
                     aria-hidden
@@ -252,6 +310,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
       )}
       {update.error && <Alert>Couldn't change the Domain: {update.error.message}</Alert>}
       {remove.error && <Alert>Couldn't remove the Domain: {remove.error.message}</Alert>}
+      {retry.error && <Alert>Couldn't retry the Certificate: {retry.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
         <div className={cn(columns, "sm:items-start")}>
@@ -315,7 +374,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
             <button
               type="button"
               disabled={add.isPending}
-              onClick={() => addDomain({ hostname: `${app.internal_name}.${ip}.sslip.io` })}
+              onClick={() =>
+                // Staging: a throwaway Domain shouldn't use up Let's Encrypt's rate limits.
+                addDomain({
+                  hostname: `${app.internal_name}.${ip}.sslip.io`,
+                  certificate_authority: AuthorityLetsEncryptStaging,
+                })
+              }
               className={buttonClass.secondary}
             >
               Use a test domain
@@ -325,6 +390,43 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
       </form>
     </Panel>
   );
+}
+
+/**
+ * How a Domain's Certificate stands; nothing when it gets none. One from
+ * Let's Encrypt staging is marked: browsers don't trust it.
+ */
+function CertificateBadge({
+  certificate,
+  staging,
+}: {
+  certificate: Certificate;
+  staging: boolean;
+}) {
+  const badge = "shrink-0 rounded-md px-2 py-0.5 text-2xs font-semibold";
+  switch (certificate.status) {
+    case CertificatePending:
+      return (
+        <span className={cn(badge, "bg-foreground/8 text-muted-foreground")}>
+          Certificate pending
+        </span>
+      );
+    case CertificateIssued:
+      return (
+        <span
+          title={`Certificate expires ${formatUTCDate(certificate.expires_at!)}`}
+          className={cn(badge, staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok")}
+        >
+          {staging ? "HTTPS, untrusted by browsers" : "HTTPS"}
+        </span>
+      );
+    case CertificateFailed:
+      return (
+        <span className={cn(badge, "bg-destructive/10 text-destructive")}>Certificate failed</span>
+      );
+    default:
+      return null;
+  }
 }
 
 function Tag({ children }: { children: string }) {
