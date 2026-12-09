@@ -1,8 +1,9 @@
-import { useId, useRef, type FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import type { Project } from "@/api/generated/domain";
 import { forgetProject, useDeleteProject } from "@/api/projects";
+import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
 import { cn } from "@/lib/utils";
 
@@ -15,21 +16,13 @@ export function DeleteProjectButton({ project }: { project: Project }) {
   const del = useDeleteProject(project.id);
   const client = useQueryClient();
   const navigate = useNavigate();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const titleId = useId();
-  const descriptionId = useId();
 
-  const open = () => {
-    del.reset();
-    dialog.current?.showModal();
-  };
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent, close: () => void) => {
     event.preventDefault();
     if (del.isPending) return;
     del.mutate(undefined, {
       onSuccess: () => {
-        dialog.current?.close();
+        close();
         void navigate("/projects", { replace: true });
         forgetProject(client, project.id);
       },
@@ -37,18 +30,15 @@ export function DeleteProjectButton({ project }: { project: Project }) {
   };
 
   return (
-    <>
-      <button ref={opener} type="button" onClick={open} className={buttonClass.secondary}>
-        Delete
-      </button>
-      <dialog
-        ref={dialog}
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        onClose={() => opener.current?.focus()}
-        className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border bg-card p-0 text-foreground shadow-lg backdrop:bg-black/40"
-      >
-        <form onSubmit={submit} className="grid gap-4 p-5">
+    <Dialog
+      label="Delete"
+      openerClass={buttonClass.secondary}
+      width="sm"
+      described
+      onOpen={() => del.reset()}
+    >
+      {({ titleId, descriptionId, close }) => (
+        <form onSubmit={(e) => submit(e, close)} className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
             Delete {project.name}?
           </h2>
@@ -61,11 +51,7 @@ export function DeleteProjectButton({ project }: { project: Project }) {
             </FormAlert>
           )}
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => dialog.current?.close()}
-              className={buttonClass.secondary}
-            >
+            <button type="button" onClick={close} className={buttonClass.secondary}>
               Cancel
             </button>
             <button
@@ -77,7 +63,7 @@ export function DeleteProjectButton({ project }: { project: Project }) {
             </button>
           </div>
         </form>
-      </dialog>
-    </>
+      )}
+    </Dialog>
   );
 }

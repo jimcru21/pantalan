@@ -1,8 +1,9 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { forgetApp, useDeleteApp } from "@/api/app-mutations";
 import type { App } from "@/api/generated/httpapi";
+import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { cn } from "@/lib/utils";
 
@@ -11,36 +12,21 @@ import { cn } from "@/lib/utils";
  * and makes the Admin type the App's domain, exactly, before its button
  * works. Success lands on the Apps list. A refusal (a Deployment of the
  * App still running, say) shows in the dialog, which stays open.
- *
- * It is a native <dialog> opened with showModal(): the browser keeps
- * focus inside it, makes the page behind it inert, closes it on Escape
- * and gives it the dialog role, and it injects no <style>, which the
- * CSP would block (Radix Dialog does).
  */
 export function DeleteAppButton({ app, deployments }: { app: App; deployments?: number }) {
   const del = useDeleteApp(app.id);
   const client = useQueryClient();
   const navigate = useNavigate();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
-  const titleId = useId();
-  const descriptionId = useId();
   const matches = typed === app.domain;
 
-  const open = () => {
-    setTyped("");
-    del.reset();
-    dialog.current?.showModal();
-    confirm.current?.focus();
-  };
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent, close: () => void) => {
     event.preventDefault();
     if (!matches || del.isPending) return;
     del.mutate(undefined, {
       onSuccess: () => {
-        dialog.current?.close();
+        close();
         void navigate(`/projects/${encodeURIComponent(app.project_id)}`, { replace: true });
         forgetApp(client, app.id);
       },
@@ -48,18 +34,19 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
   };
 
   return (
-    <>
-      <button ref={opener} type="button" onClick={open} className={buttonClass.small}>
-        Delete
-      </button>
-      <dialog
-        ref={dialog}
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        onClose={() => opener.current?.focus()}
-        className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-lg border bg-card p-0 text-foreground shadow-lg backdrop:bg-black/40"
-      >
-        <form onSubmit={submit} className="grid gap-4 p-5">
+    <Dialog
+      label="Delete"
+      openerClass={buttonClass.small}
+      width="md"
+      described
+      initialFocus={confirm}
+      onOpen={() => {
+        setTyped("");
+        del.reset();
+      }}
+    >
+      {({ titleId, descriptionId, close }) => (
+        <form onSubmit={(e) => submit(e, close)} className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
             Delete {app.name}?
           </h2>
@@ -101,11 +88,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
             )}
           </Field>
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => dialog.current?.close()}
-              className={buttonClass.secondary}
-            >
+            <button type="button" onClick={close} className={buttonClass.secondary}>
               Cancel
             </button>
             <button
@@ -117,7 +100,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
             </button>
           </div>
         </form>
-      </dialog>
-    </>
+      )}
+    </Dialog>
   );
 }
