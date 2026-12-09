@@ -22,13 +22,14 @@ export function isNotFound(err: unknown): boolean {
  * The Apps list with each App's latest Deployment, every 5 s so the Admin
  * can watch Deployments finish. The interval pauses while the browser tab
  * is hidden and catches up when it's shown again (TanStack's focus
- * handling). No retries: the next poll is the retry.
+ * handling). No retries: the next poll is the retry. `poll: false` reads
+ * it once, for a page that never polls (the env editor).
  */
-export function useApps() {
+export function useApps({ poll = true } = {}) {
   return useQuery({
     queryKey: appKeys.list,
     queryFn: () => request<AppListItem[]>(appPaths.apps),
-    refetchInterval: 5_000,
+    refetchInterval: poll && 5_000,
     retry: false,
   });
 }

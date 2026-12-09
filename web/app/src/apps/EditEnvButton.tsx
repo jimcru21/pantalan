@@ -1,7 +1,9 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { useApps } from "@/api/apps";
 import { useEnv, useSaveEnv } from "@/api/env";
 import { DeployButton } from "@/apps/DeployButton";
+import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import {
@@ -106,6 +108,7 @@ function EnvEditor({
           />
         )}
       </Field>
+      <ReachableApps appId={appId} />
       {saved && (
         <div
           role="status"
@@ -133,5 +136,51 @@ function EnvEditor({
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The other Apps of the edited App's Project, with the address each is
+ * reached at on the Project's network (ADR 0004), for the Admin to copy
+ * into a value.
+ */
+function ReachableApps({ appId }: { appId: string }) {
+  const apps = useApps({ poll: false });
+  const headingId = useId();
+  const projectId = apps.data?.find((a) => a.id === appId)?.project_id;
+  const others = (apps.data ?? [])
+    .filter((a) => a.project_id === projectId && a.id !== appId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <section aria-labelledby={headingId} className="grid gap-2">
+      <h3 id={headingId} className="m-0 text-meta font-medium">
+        Apps in this Project
+      </h3>
+      {apps.error ? (
+        <FormAlert>{apps.error.message}</FormAlert>
+      ) : !apps.data ? (
+        <p className="m-0 text-meta text-muted-foreground">Loading…</p>
+      ) : others.length === 0 ? (
+        <p className="m-0 text-meta text-muted-foreground">
+          No other Apps in this Project to reach by name
+        </p>
+      ) : (
+        <ul aria-labelledby={headingId} className="m-0 grid list-none gap-1 p-0">
+          {others.map((a) => {
+            const port = a.port || a.latest_deployment?.port;
+            const address = port ? `${a.internal_name}:${port}` : a.internal_name;
+            return (
+              <li key={a.id} className="flex items-center gap-3 text-meta">
+                <span className="min-w-0 truncate">{a.name}</span>
+                <span className="ml-auto font-mono text-code [overflow-wrap:anywhere]">
+                  {address}
+                </span>
+                <CopyButton text={address} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
