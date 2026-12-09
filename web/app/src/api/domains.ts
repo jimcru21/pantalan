@@ -26,7 +26,10 @@ export function useAddDomain(appId: string) {
   );
 }
 
-/** Makes a Domain redirect to `redirect_to`, or serve when it is "". */
+/**
+ * Makes a Domain redirect to `redirect_to`, or serve when it is "", and
+ * turns it on or off with `enabled`.
+ */
 export function useUpdateDomain(appId: string) {
   return useAppMutation(
     appId,

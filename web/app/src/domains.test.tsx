@@ -369,3 +369,106 @@ describe("an App's Domain link", () => {
     expect(within(worker).getAllByRole("link")).toHaveLength(1); // only its name
   });
 });
+
+describe("turning a Domain off and on", () => {
+  const toggle = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" })).getByRole("switch", {
+      name: `${hostname} is on`,
+    });
+
+  it("shows each Domain's toggle, on or off", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [shop, { ...www, enabled: false }] }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(toggle("shop.example.com")).toBeChecked();
+    expect(toggle("www.shop.example.com")).not.toBeChecked();
+  });
+
+  it("turns a Domain off, and back on", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": async (request) => {
+          const { enabled } = (await request.clone().json()) as UpdateDomainRequest;
+          return json<App>({ ...app, domains: [{ ...shop, enabled: enabled ?? true }, www] });
+        },
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(toggle("shop.example.com"));
+    await vi.waitFor(() => expect(toggle("shop.example.com")).not.toBeChecked());
+    await user.click(toggle("shop.example.com"));
+    await vi.waitFor(() => expect(toggle("shop.example.com")).toBeChecked());
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([{ enabled: false }, { enabled: true }] satisfies UpdateDomainRequest[]);
+  });
+
+  it("shows why turning a Domain off was refused", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<ErrorResponse>(
+            {
+              error: "shop.example.net redirects to shop.example.com: change that redirect first",
+              field: "enabled",
+            },
+            { status: 409 },
+          ),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(toggle("shop.example.com"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "shop.example.net redirects to shop.example.com: change that redirect first",
+    );
+    expect(toggle("shop.example.com")).toBeChecked();
+  });
+
+  it("in the header, links the oldest serving Domain that's on", async () => {
+    const third = aDomain({ hostname: "shop.example.net", created_at: "2026-11-03T09:00:00Z" });
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: [{ ...shop, enabled: false }, www, third] }, [
+        aDeployment({ app_id: "app7" }),
+      ]),
+    });
+
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "www.shop.example.com" })).toBeInTheDocument();
+    expect(header).toHaveTextContent("+1");
+  });
+
+  it("in the header, says Off when every Domain is off", async () => {
+    const off = [
+      { ...shop, enabled: false },
+      { ...www, enabled: false },
+    ];
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: off }, [aDeployment({ app_id: "app7" })]),
+    });
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(header).toHaveTextContent("Off");
+    expect(header).not.toHaveTextContent("Private");
+    expect(within(header).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("on the App cards, says Off when every Domain is off", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [
+        anAppListItem({ id: "a1", name: "web", domains: [{ ...shop, enabled: false }] }),
+      ]),
+    });
+
+    const card = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
+    expect(card).toHaveTextContent("Off");
+    expect(within(card).getAllByRole("link")).toHaveLength(1); // only its name
+  });
+});

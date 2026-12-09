@@ -14,8 +14,9 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * How an App is reached from outside: its oldest serving Domain as a
- * link, with "+N" for its other serving ones, or "Private" when it has
+ * How an App is reached from outside: its oldest serving Domain that's
+ * on as a link, with "+N" for its other serving ones that are on, "Off"
+ * when it has Domains but none of them is on, or "Private" when it has
  * none. Links use http://, as the proxy serves only HTTP.
  */
 export function DomainLink({
@@ -27,8 +28,11 @@ export function DomainLink({
   className?: string;
   icon?: boolean;
 }) {
-  const [first, ...others] = app.domains.filter((d) => !d.redirect_to);
-  if (!first) return <span className="text-muted-foreground">Private</span>;
+  const [first, ...others] = app.domains.filter((d) => !d.redirect_to && d.enabled);
+  if (!first)
+    return (
+      <span className="text-muted-foreground">{app.domains.length > 0 ? "Off" : "Private"}</span>
+    );
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1.5">
       <a
@@ -50,8 +54,9 @@ export function DomainLink({
 }
 
 /**
- * An App's Domains, oldest first, each serving or redirecting to one of
- * the App's serving Domains, with Remove, and a form to add one. A change
+ * An App's Domains, oldest first, each with an on/off toggle, serving or
+ * redirecting to one of the App's serving Domains, with Remove, and a
+ * form to add one. A change
  * takes effect at once. With no Domain, it says the App is private. At an
  * IPv4 Dashboard address it offers a test domain.
  */
@@ -101,6 +106,19 @@ export function DomainsPanel({ app }: { app: App }) {
                 {d.hostname}
               </a>
               <span className="flex shrink-0 items-center gap-2">
+                <label className="flex items-center gap-1.5 text-meta text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`${d.hostname} is on`}
+                    checked={d.enabled}
+                    disabled={update.isPending}
+                    onChange={(e) =>
+                      update.mutate({ hostname: d.hostname, enabled: e.target.checked })
+                    }
+                  />
+                  On
+                </label>
                 <select
                   aria-label={`${d.hostname}: serve or redirect`}
                   value={d.redirect_to ?? ""}
