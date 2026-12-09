@@ -104,7 +104,8 @@ Adding, changing or removing a Domain (`AppService.AddDomain`,
 `UpdateDomain`, `RemoveDomain`) re-routes at once through
 `Deployer.ChangeDomains`: each serving Domain the App has then serves the
 live Deployment, each redirect answers a 308 to its target (a serving
-Domain of the same App, so redirects never chain), and one removed or
+Domain of the same App, so redirects never chain; over `https://` when
+the target has a Certificate, else `http://`), and one removed or
 turned off gets no route, so the proxy answers it 404 like an unknown host.
 A Domain that's off stays in the store, so its hostname stays the App's.
 Go-live, recovery and that change hold the same lock, and read the Domains
@@ -148,6 +149,12 @@ If that address can't be bound, `serve` logs it and goes on with HTTP only.
   `service.CertificateService` keeps how each stands, in memory only. Both
   challenges are answered: tls-alpn-01 on the HTTPS listener, http-01 on the
   HTTP one.
+- Once a Domain's Certificate is issued, plain HTTP on it gets a 308 to
+  `https://` on the same host, path and query (the http-01 challenge is
+  answered first). The proxy asks `CertificateService.Lookup` at each
+  request, so this starts as the Certificate is issued, with no redeploy.
+  No HSTS: a staging Certificate, or going back to none, would lock
+  browsers out.
 
 - `dashtls.RedirectPlainHTTP` peeks at each connection's first byte: a TLS
   handshake (`0x16`) goes on to `http.Server.ServeTLS`, anything else is
