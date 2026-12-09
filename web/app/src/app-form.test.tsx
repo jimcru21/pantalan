@@ -151,6 +151,17 @@ describe("creating an App", () => {
     }
   });
 
+  it("keeps a Railpack build across a visit to the Docker image tab", async () => {
+    const { user, dialog } = await openNewApp(noConnections);
+    const d = within(dialog);
+
+    await user.selectOptions(d.getByLabelText("Build type"), "railpack");
+    await user.click(d.getByRole("tab", { name: "Docker image" }));
+    await user.click(d.getByRole("tab", { name: "Git URL" }));
+
+    expect(d.getByLabelText("Build type")).toHaveValue("railpack");
+  });
+
   it("creates the App in its Project and lands on its page, deploying nothing", async () => {
     const { user, calls, dialog } = await openNewApp({
       ...noConnections,
