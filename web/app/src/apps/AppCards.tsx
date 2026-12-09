@@ -1,10 +1,11 @@
 import { Link } from "react-router";
+import { BuildImage } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 
 /**
  * Apps as cards, each with its name, the status of its latest Deployment,
- * its domain and branch. The name's link stretches over the whole card.
+ * its domain and branch (or Image, for an Image App). The name's link stretches over the whole card.
  */
 export function AppCards({ apps }: { apps: AppListItem[] }) {
   if (apps.length === 0) {
@@ -35,8 +36,12 @@ export function AppCards({ apps }: { apps: AppListItem[] }) {
           </div>
           <p className="mt-2 mb-0 truncate font-mono text-code">{app.domain}</p>
           <p className="mt-1 mb-0 flex min-w-0 gap-2">
-            <span className="text-muted-foreground">Branch</span>
-            <span className="truncate font-mono text-code">{app.branch}</span>
+            <span className="text-muted-foreground">
+              {app.build_type === BuildImage ? "Image" : "Branch"}
+            </span>
+            <span className="truncate font-mono text-code">
+              {app.build_type === BuildImage ? app.image : app.branch}
+            </span>
           </p>
         </li>
       ))}

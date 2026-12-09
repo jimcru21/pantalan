@@ -171,6 +171,7 @@ describe("creating an App", () => {
       repo_url: "https://github.com/example/shop.git",
       branch: "release",
       build_type: "dockerfile",
+      image: "",
       domain: "shop.example.com",
       port: 3000,
       dockerfile_path: "services/shop/Dockerfile",
@@ -259,6 +260,78 @@ describe("creating an App", () => {
     const list = await screen.findByRole("list", { name: "Apps" });
     expect(within(list).getByRole("link", { name: "shop" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/projects/p1");
+  });
+
+  it("deploys a Docker image: one Image field, no build fields, sending build_type image", async () => {
+    const image = anApp({
+      ...created,
+      repo_url: "",
+      branch: "",
+      build_type: "image",
+      image: "ghcr.io/example/shop:1.4",
+      dockerfile_path: "",
+      docker_context: "",
+      build_stage: "",
+    });
+    const { user, calls, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": () => json<App>(image, { status: 201 }),
+      ...appPageApi(image, []),
+    });
+    const d = within(dialog);
+    await d.findByLabelText("Repository");
+
+    await user.click(d.getByRole("tab", { name: "Docker image" }));
+
+    const field = d.getByLabelText("Image");
+    expect(field).toHaveAccessibleDescription(
+      expect.stringContaining("Include the registry unless it is on Docker Hub"),
+    );
+    for (const label of [
+      "Repository",
+      "Branch",
+      "Build type",
+      "Dockerfile path",
+      "Docker context",
+      "Build stage",
+    ]) {
+      expect(d.queryByLabelText(label)).not.toBeInTheDocument();
+    }
+    await user.type(d.getByLabelText("Name"), "shop");
+    await user.type(field, "ghcr.io/example/shop:1.4");
+    await user.type(d.getByLabelText("Domain"), "shop.example.com");
+    await user.click(d.getByRole("button", { name: "Create App" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts.map((c) => c.path)).toEqual(["/api/v1/apps"]);
+    expect(await posts[0]?.request.json()).toMatchObject({
+      name: "shop",
+      build_type: "image",
+      image: "ghcr.io/example/shop:1.4",
+      domain: "shop.example.com",
+    } satisfies Partial<CreateAppRequest>);
+  });
+
+  it("shows a refused Image beside the Image field, keeping what was typed", async () => {
+    const { user, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": fieldError(400, "image", "image must not contain whitespace"),
+    });
+    const d = within(dialog);
+    await d.findByLabelText("Repository");
+    await user.click(d.getByRole("tab", { name: "Docker image" }));
+    await user.type(d.getByLabelText("Name"), "shop");
+    await user.type(d.getByLabelText("Image"), "nginx latest");
+    await user.click(d.getByRole("button", { name: "Create App" }));
+
+    expect(await d.findByText("image must not contain whitespace")).toBeVisible();
+    const field = d.getByLabelText("Image");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue("nginx latest");
+    expect(d.getByLabelText("Name")).toHaveValue("shop");
+    expect(d.getByRole("tab", { name: "Docker image" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("starts empty again on reopening, with no earlier error", async () => {
@@ -355,6 +428,7 @@ describe("editing an App", () => {
       repo_url: "https://github.com/example/shop.git",
       branch: "release",
       build_type: "dockerfile",
+      image: "",
       domain: "shop.example.com",
       port: 8080,
       dockerfile_path: "web/Dockerfile",
@@ -450,6 +524,80 @@ describe("editing an App", () => {
     expect(project).toHaveFocus();
     expect(project).toHaveValue("p2");
     expect(window.location.pathname).toBe("/apps/app7/edit");
+  });
+
+  it("opens a saved Image App on the Docker image tab, with its Image filled in", async () => {
+    const image = anApp({
+      ...app,
+      repo_url: "",
+      branch: "",
+      build_type: "image",
+      image: "nginx:1.27",
+    });
+    renderApp("/apps/app7/edit", { api: editApi(image) });
+
+    expect(await screen.findByLabelText("Image")).toHaveValue("nginx:1.27");
+    expect(screen.getByRole("tab", { name: "Docker image" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByLabelText("Build type")).not.toBeInTheDocument();
+  });
+
+  it("switches a git App to an Image and back to a git build", async () => {
+    const sent: unknown[] = [];
+    const { user } = renderApp("/apps/app7/edit", {
+      api: {
+        ...editApi(app),
+        "PUT /api/v1/apps/app7": async (req) => {
+          sent.push(await req.json());
+          return json<ErrorResponse>({ error: "internal error" }, { status: 500 });
+        },
+      },
+    });
+
+    await screen.findByLabelText("Repository");
+    await user.click(screen.getByRole("tab", { name: "Docker image" }));
+    await user.type(screen.getByLabelText("Image"), "ghcr.io/example/shop:2");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("alert");
+    expect(sent[0]).toMatchObject({ build_type: "image", image: "ghcr.io/example/shop:2" });
+
+    await user.click(screen.getByRole("tab", { name: "Git URL" }));
+    expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({
+      build_type: "dockerfile",
+      repo_url: "https://github.com/example/shop.git",
+    });
+  });
+
+  it("switches a saved Image App to a git Source", async () => {
+    let sent: unknown;
+    const image = anApp({ ...app, repo_url: "", branch: "", build_type: "image", image: "nginx" });
+    const { user } = renderApp("/apps/app7/edit", {
+      api: {
+        ...editApi(image),
+        "PUT /api/v1/apps/app7": async (req) => {
+          sent = await req.json();
+          return json<App>(app);
+        },
+      },
+    });
+
+    await screen.findByLabelText("Image");
+    await user.click(screen.getByRole("tab", { name: "Git URL" }));
+    await user.type(screen.getByLabelText("Repository"), "https://github.com/example/shop.git");
+    await user.type(screen.getByLabelText("Branch"), "main");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/apps/app7"));
+    expect(sent).toMatchObject({
+      build_type: "dockerfile",
+      repo_url: "https://github.com/example/shop.git",
+      branch: "main",
+    });
   });
 
   it("shows a not-found page for an unknown App ID", async () => {
