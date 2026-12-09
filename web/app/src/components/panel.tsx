@@ -75,7 +75,7 @@ export function Table({
   children,
 }: {
   head: Column[];
-  empty?: string | false;
+  empty?: ReactNode;
   bare?: boolean;
   label?: string;
   children: ReactNode;

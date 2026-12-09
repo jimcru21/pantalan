@@ -1,11 +1,15 @@
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { useApps } from "@/api/apps";
-import { DeploymentFailed, DeploymentLive, type DeploymentStatus } from "@/api/generated/domain";
+import { isInProgress, useApps } from "@/api/apps";
+import type { DeploymentStatus, Project } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
+import { buttonClass, inputClass } from "@/components/form";
+import { pillClass } from "@/apps/DeploymentStatus";
 import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
 import { Page } from "@/shell/Page";
 
@@ -18,6 +22,23 @@ export function ProjectsPage() {
   const apps = useApps();
   const create = useCreateProject();
   const navigate = useNavigate();
+  const [filter, setFilter] = useState("");
+  const filterInput = useRef<HTMLInputElement>(null);
+  const troubled = new Set(
+    apps.data
+      ?.filter((a) => a.latest_deployment && inTrouble(a.latest_deployment.status))
+      .map((a) => a.project_id),
+  );
+  // Trouble first, then oldest first: the API lists Projects by name.
+  const rank = (p: Project) => (troubled.has(p.id) ? 0 : 1);
+  const shown = data
+    ?.filter((p) => p.name.toLowerCase().includes(filter.toLowerCase()))
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        Date.parse(a.created_at) - Date.parse(b.created_at) ||
+        a.id.localeCompare(b.id),
+    );
 
   return (
     <Page
@@ -35,16 +56,50 @@ export function ProjectsPage() {
     >
       {!data && !error && <Loading />}
       {error && !data && <ErrorCard error={error} />}
-      {data && (
+      {data && data.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <label htmlFor="project-filter" className="sr-only">
+            Filter Projects
+          </label>
+          <input
+            id="project-filter"
+            ref={filterInput}
+            type="search"
+            placeholder="Filter Projects by name"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            className={cn(inputClass, "max-w-90 flex-[1_1_16rem]")}
+          />
+          <span className="text-meta text-muted-foreground">
+            Projects with trouble are listed first.
+          </span>
+        </div>
+      )}
+      {data && shown && (
         <Table
           label="Projects"
-          head={["Name", "Apps", "Deployments", "Created"]}
+          head={["Name", "Apps", "Latest Deployments", "Created"]}
           empty={
-            data.length === 0 &&
-            "No Projects yet. Create one with New Project, then add Apps to it."
+            data.length === 0
+              ? "No Projects yet. Create one with New Project, then add Apps to it."
+              : shown.length === 0 && (
+                  <span className="flex flex-wrap items-center gap-3">
+                    No Project's name contains “{filter}”.
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilter("");
+                        filterInput.current?.focus();
+                      }}
+                      className={buttonClass.small}
+                    >
+                      Clear the filter
+                    </button>
+                  </span>
+                )
           }
         >
-          {data.map((p) => {
+          {shown.map((p) => {
             const own = apps.data?.filter((a) => a.project_id === p.id);
             return (
               <tr key={p.id}>
@@ -54,7 +109,7 @@ export function ProjectsPage() {
                   </Link>
                 </Td>
                 <Td>{own?.length}</Td>
-                <Td muted>{own && summary(own)}</Td>
+                <Td>{own && <Pills apps={own} />}</Td>
                 <Td muted>{formatUTCDate(p.created_at)}</Td>
               </tr>
             );
@@ -65,12 +120,36 @@ export function ProjectsPage() {
   );
 }
 
-// How many of apps' latest Deployments are live and how many failed.
-function summary(apps: AppListItem[]): string {
-  const count = (status: DeploymentStatus) =>
-    apps.filter((a) => a.latest_deployment?.status === status).length;
-  const live = count(DeploymentLive);
-  const failed = count(DeploymentFailed);
-  const parts = [live > 0 && `${live} live`, failed > 0 && `${failed} failed`];
-  return parts.filter(Boolean).join(", ") || "None live or failed";
+// Whether a latest Deployment needs the Admin: failed or still on its way.
+function inTrouble(status: DeploymentStatus): boolean {
+  return status === "failed" || isInProgress(status);
+}
+
+// How many of apps' latest Deployments failed, are on their way and are
+// live, each as a pill in its status's colours, or that there is nothing
+// to count.
+function Pills({ apps }: { apps: AppListItem[] }) {
+  const none =
+    apps.length === 0 ? "No Apps" : !apps.some((a) => a.latest_deployment) && "Not deployed";
+  if (none)
+    return <span className={cn(pillClass, "bg-secondary text-muted-foreground")}>{none}</span>;
+  const count = (is: (s: string) => boolean) =>
+    apps.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
+  const pills = [
+    [count((s) => s === "failed"), "failed", "bg-destructive-soft text-destructive"],
+    [count(isInProgress), "in progress", "bg-progress-soft text-progress"],
+    [count((s) => s === "live"), "live", "bg-ok-soft text-ok"],
+  ] as const;
+  return (
+    <span className="flex flex-wrap gap-1.5">
+      {pills.map(
+        ([n, label, colours]) =>
+          n > 0 && (
+            <span key={label} className={cn(pillClass, colours)}>
+              {n} {label}
+            </span>
+          ),
+      )}
+    </span>
+  );
 }
