@@ -31,6 +31,8 @@ export default async function globalSetup() {
     PANTALAN_PROXY_ADDR: `127.0.0.1:${proxyPort}`,
     PANTALAN_ADMIN_TOKEN: randomBytes(16).toString("hex"),
     PANTALAN_WEBHOOK_SECRET: randomBytes(16).toString("hex"),
+    // A documentation address, so the suite never looks the Public IP up.
+    PANTALAN_PUBLIC_IP: "203.0.113.10",
   };
 
   // The generated password is printed alone on stdout.

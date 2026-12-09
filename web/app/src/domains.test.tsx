@@ -1,14 +1,16 @@
-import { screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type {
   App,
   AddDomainRequest,
   ErrorResponse,
+  Node,
   UpdateDomainRequest,
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
-import { json } from "@/test/network";
+import { json, type Api } from "@/test/network";
+import { aNode } from "@/test/node-fixtures";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -262,39 +264,37 @@ describe("an App's redirects", () => {
   });
 });
 
-// The Dashboard's own address decides whether a test domain is offered.
-// jsdom can't change host through history, so these reconfigure it.
-const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
+// The Node's Public IP decides whether a test domain is offered and what
+// the DNS hint names.
+const withPublicIP = (api: Api, public_ip = "198.51.100.7") => ({
+  ...api,
+  "GET /api/v1/node": () => json<Node>(aNode({ ip: "10.0.0.5", public_ip })),
+});
 
 describe("Use a test domain", () => {
-  const original = window.location.href;
-  afterEach(() => dom.reconfigure({ url: original }));
-
-  it("at an IPv4 Dashboard address, adds <internal-name>.<ip>.sslip.io", async () => {
-    dom.reconfigure({ url: "https://203.0.113.10:8443/" });
-    const test = aDomain({ hostname: "shop-internal.203.0.113.10.sslip.io" });
+  it("with a Public IP, adds <internal-name>.<public-ip>.sslip.io", async () => {
+    const test = aDomain({ hostname: "shop-internal.198.51.100.7.sslip.io" });
     const { user, calls } = renderApp("/apps/app7/domains", {
-      api: {
+      api: withPublicIP({
         ...appPageApi(app),
         "POST /api/v1/apps/app7/domains": () =>
           json<App>({ ...app, domains: [shop, www, test] }, { status: 201 }),
-      },
+      }),
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
 
-    await user.click(p.getByRole("button", { name: "Use a test domain" }));
+    await user.click(await p.findByRole("button", { name: "Use a test domain" }));
 
     expect(
-      await p.findByRole("link", { name: "shop-internal.203.0.113.10.sslip.io" }),
-    ).toHaveAttribute("href", "http://shop-internal.203.0.113.10.sslip.io");
+      await p.findByRole("link", { name: "shop-internal.198.51.100.7.sslip.io" }),
+    ).toHaveAttribute("href", "http://shop-internal.198.51.100.7.sslip.io");
     const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
     expect(await post?.request.json()).toEqual({
-      hostname: "shop-internal.203.0.113.10.sslip.io",
+      hostname: "shop-internal.198.51.100.7.sslip.io",
     } satisfies AddDomainRequest);
   });
 
-  it("at a hostname Dashboard address, is not offered", async () => {
-    dom.reconfigure({ url: "https://pantalan.example.com/" });
+  it("with no Public IP, is not offered", async () => {
     renderApp("/apps/app7/domains", { api: appPageApi(app) });
 
     const p = within(await screen.findByRole("region", { name: "Domains" }));
@@ -303,27 +303,48 @@ describe("Use a test domain", () => {
   });
 
   it("shows a refused test domain's error on the Hostname field", async () => {
-    dom.reconfigure({ url: "https://203.0.113.10:8443/" });
     const { user } = renderApp("/apps/app7/domains", {
-      api: {
+      api: withPublicIP({
         ...appPageApi(app),
         "POST /api/v1/apps/app7/domains": () =>
           json<ErrorResponse>(
             {
-              error: "domain shop-internal.203.0.113.10.sslip.io is already on this app",
+              error: "domain shop-internal.198.51.100.7.sslip.io is already on this app",
               field: "hostname",
             },
             { status: 409 },
           ),
-      },
+      }),
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
 
-    await user.click(p.getByRole("button", { name: "Use a test domain" }));
+    await user.click(await p.findByRole("button", { name: "Use a test domain" }));
 
     expect(await p.findByText(/is already on this app/)).toBeVisible();
     expect(p.getByLabelText("Hostname")).toHaveAttribute("aria-invalid", "true");
     expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(/is already on this app/);
+  });
+});
+
+describe("the Hostname field's DNS hint", () => {
+  it("names the Node's Public IP when it is known", async () => {
+    renderApp("/apps/app7/domains", { api: withPublicIP(appPageApi(app)) });
+
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    await waitFor(() =>
+      expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+        /Point its DNS A record at 198\.51\.100\.7, this Node's Public IP\./,
+      ),
+    );
+  });
+
+  it("says this Node's Public IP when it isn't known", async () => {
+    renderApp("/apps/app7/domains", { api: appPageApi(app) });
+
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+      /Point its DNS A record at this Node's Public IP\./,
+    );
   });
 });
 
