@@ -3,6 +3,10 @@ import { isInProgress } from "@/api/apps";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
+/** The shape of a status pill; its colours come from the status. */
+export const pillClass =
+  "inline-flex items-center gap-1 rounded-full px-2 py-px text-2xs font-semibold whitespace-nowrap";
+
 const looks: Record<string, { label: string; className: string }> = {
   queued: { label: "Queued", className: "bg-progress-soft text-progress" },
   building: { label: "Building", className: "bg-progress-soft text-progress" },
@@ -23,12 +27,7 @@ export function DeploymentStatus({ status }: { status?: Status }) {
       ? { label: "Not deployed", className: "bg-secondary text-muted-foreground" }
       : (looks[status] ?? { label: status, className: "bg-secondary text-muted-foreground" });
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-px text-2xs font-semibold whitespace-nowrap",
-        look.className,
-      )}
-    >
+    <span className={cn(pillClass, look.className)}>
       {status !== undefined && isInProgress(status) && <Spinner className="size-3" />}
       {look.label}
     </span>
