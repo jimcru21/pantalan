@@ -169,6 +169,7 @@ type fakeSource struct {
 	mu       sync.Mutex
 	privates map[string]bool // repo URLs, lowercase, without ".git"
 	token    string          // the last fetch's
+	repo     string          // the last fetch's
 }
 
 func newFakeSource() *fakeSource { return &fakeSource{privates: map[string]bool{}} }
@@ -186,10 +187,16 @@ func (f *fakeSource) lastToken() string {
 	return f.token
 }
 
+func (f *fakeSource) lastRepo() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.repo
+}
+
 func (f *fakeSource) Fetch(_ context.Context, repoURL, ref, _, token string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token = token
+	f.token, f.repo = token, repoURL
 	switch {
 	case f.privates[strings.TrimSuffix(strings.ToLower(repoURL), ".git")] && token == "":
 		return "", errors.New("could not read Username for 'https://github.com': terminal prompts disabled")
@@ -307,8 +314,12 @@ type fakeRuntime struct {
 	heldPulls  *heldBuilds
 }
 
-// digestOf is the digest a pull of ref resolves.
+// digestOf is the digest a pull of ref resolves: its own for a
+// digest-pinned ref.
 func (*fakeRuntime) digestOf(ref string) string {
+	if _, digest, ok := strings.Cut(ref, "@"); ok {
+		return digest
+	}
 	sum := sha256.Sum256([]byte(ref))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
