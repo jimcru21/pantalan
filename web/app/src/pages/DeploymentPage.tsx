@@ -98,7 +98,7 @@ function DeploymentLogPanel({ appId, deploymentId }: { appId: string; deployment
 // An earlier Deployment, which the App can go back to: one that was
 // replaced or failed, and resolved a commit to deploy again. Not the live
 // one (it's serving already), nor one still on its way.
-function isEarlier(d: Deployment): boolean {
+export function isEarlier(d: Deployment): boolean {
   return (d.status === "superseded" || d.status === "failed") && d.commit !== "";
 }
 
