@@ -2,6 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { deploymentsServer } from "@/test/deployment-fixtures";
 import { aDeployment, anApp } from "@/test/fixtures";
+import { BuildImage } from "@/api/generated/domain";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
 
@@ -162,5 +163,18 @@ describe("Redeploy this commit", () => {
       "Redeploy failed: deploy queue is full",
     );
     expect(window.location.pathname).toBe("/apps/app7/deployments/dep-good");
+  });
+
+  it("says digest for an earlier Image Deployment", async () => {
+    const pulled = aDeployment({
+      ...good,
+      build_type: BuildImage,
+      ref: "nginx:1.27",
+      commit: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    });
+    const server = deploymentsServer(app, [pulled, bad]);
+    renderApp("/apps/app7/deployments/dep-good", { api: server.api });
+
+    expect(await screen.findByRole("button", { name: "Redeploy this digest" })).toBeInTheDocument();
   });
 });

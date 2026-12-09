@@ -71,7 +71,13 @@ export function DeploymentPage() {
       <Panel
         title="Deployment"
         action={
-          isEarlier(deployment.data) && <RedeployButton appId={appId} deploymentId={deploymentId} />
+          isEarlier(deployment.data) && (
+            <RedeployButton
+              appId={appId}
+              deploymentId={deploymentId}
+              revision={revisionLabel(deployment.data)}
+            />
+          )
         }
       >
         <Facts facts={facts(deployment.data)} />
