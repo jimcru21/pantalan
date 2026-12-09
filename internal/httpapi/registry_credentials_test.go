@@ -152,3 +152,44 @@ func TestSwitchingAnAppToGitRemovesItsRegistryLogin(t *testing.T) {
 		t.Errorf("PUT back to the Image without a password = %d %q, want 400 about registry_password", back.status, back.body)
 	}
 }
+
+func TestARollbackLogsInOnlyToTheRegistryOfTheAppsCurrentImage(t *testing.T) {
+	login := service.RegistryLogin{Username: "acme-ci", Password: "second"}
+	toPrivateImage := func(image string) func(s *seam, app string) {
+		return func(s *seam, app string) {
+			got := s.do(http.MethodPut, "/api/v1/apps/"+app,
+				`{"project_id":"`+s.project()+`","name":"api","build_type":"image","image":"`+image+`","registry_username":"acme-ci","registry_password":"second","domain":"api.example.test"}`,
+				withToken(adminToken))
+			if got.status != http.StatusOK {
+				s.t.Fatalf("PUT to %s = %d %q, want 200", image, got.status, got.body)
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		earlier string
+		change  func(s *seam, app string)
+		want    service.RegistryLogin
+	}{
+		"the same registry":                 {"ghcr.io/acme/api:1", toPrivateImage("ghcr.io/acme/other:2"), login},
+		"another registry":                  {"ghcr.io/acme/api:1", toPrivateImage("registry.example.test/acme/api:2"), service.RegistryLogin{}},
+		"Docker Hub, the earlier on GHCR":   {"ghcr.io/acme/api:1", toPrivateImage("acme/api:2"), service.RegistryLogin{}},
+		"GHCR, the earlier on Docker Hub":   {"acme/api:1", toPrivateImage("ghcr.io/acme/api:2"), service.RegistryLogin{}},
+		"Docker Hub, the earlier there too": {"acme/api:1", toPrivateImage("acme/other:2"), login},
+		"git":                               {"ghcr.io/acme/api:1", func(s *seam, app string) { s.toGit(app) }, service.RegistryLogin{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSeam(t)
+			app := s.imageApp("api", tc.earlier)
+			earlier, _, _ := s.deployed(app)
+			tc.change(s, app)
+
+			decodeDeployment(t, "roll back", s.redeploy(app, earlier, withToken(adminToken)), http.StatusAccepted)
+			s.runQueued()
+
+			pulls := s.runtime.pullsWithLogins()
+			if got := pulls[len(pulls)-1]; got.login != tc.want {
+				t.Errorf("the rollback pulled %s logged in as %+v, want %+v", got.ref, got.login, tc.want)
+			}
+		})
+	}
+}
