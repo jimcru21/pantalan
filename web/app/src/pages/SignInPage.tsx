@@ -22,9 +22,9 @@ export function SignInPage() {
 
   return (
     <main className="grid min-h-screen place-items-center px-4 py-6">
-      <div className="grid w-full max-w-95 gap-4.5 rounded-xl border bg-card p-7 shadow-card">
+      <div className="grid w-full max-w-95 gap-4.5 rounded-lg border bg-card p-7 shadow-card">
         <div className="flex items-center gap-2.5 text-lg font-bold">
-          <span className="grid size-7.5 flex-none place-items-center rounded-lg bg-primary font-extrabold text-primary-foreground">
+          <span className="grid size-7.5 flex-none place-items-center rounded-md bg-primary font-extrabold text-primary-foreground">
             P
           </span>
           Pantalan
@@ -128,7 +128,7 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
       <button
         type="submit"
         disabled={mutation.isPending || throttledFor > 0}
-        className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-3.5 py-2.5 font-semibold text-primary-foreground transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70"
+        className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-primary px-3.5 py-2.5 font-semibold text-primary-foreground transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70"
       >
         {mutation.isPending && <Spinner />}
         Sign in
@@ -188,7 +188,7 @@ function Alert({ children }: { children: ReactNode }) {
   return (
     <div
       role="alert"
-      className="rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
+      className="rounded-sm bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
     >
       {children}
     </div>
@@ -196,7 +196,7 @@ function Alert({ children }: { children: ReactNode }) {
 }
 
 const inputClass =
-  "w-full rounded-md border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent";
+  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent";
 
 function Field({
   label,

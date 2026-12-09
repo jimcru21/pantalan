@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 
 // A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
-  "flex items-center gap-3 rounded-md px-3.5 py-2.5 whitespace-nowrap text-sidebar-foreground no-underline outline-none",
+  "flex items-center gap-3 rounded-sm px-3.5 py-2.5 whitespace-nowrap text-sidebar-foreground no-underline outline-none",
   "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent focus-visible:text-sidebar-accent-foreground",
 );
 
@@ -29,7 +29,8 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
 
 /**
  * The frame around every signed-in page: a dark sidebar that collapses to
- * an icon rail (remembered across reloads), then the page.
+ * an icon rail (remembered across reloads), then the page. Below the small
+ * breakpoint it is always the rail, so a phone has room for the page.
  */
 export function Shell() {
   useSessionCheck();
@@ -46,13 +47,15 @@ export function Shell() {
   return (
     <div
       className={cn(
-        "grid min-h-screen grid-cols-[var(--sidebar-width)_minmax(0,1fr)] transition-[grid-template-columns] duration-200",
-        collapsed ? "[--sidebar-width:4rem]" : "[--sidebar-width:13.75rem]",
+        "grid min-h-screen grid-cols-[var(--sidebar-width)_minmax(0,1fr)] transition-[grid-template-columns] duration-(--duration-open)",
+        collapsed
+          ? "[--sidebar-width:4rem]"
+          : "[--sidebar-width:13.75rem] max-sm:[--sidebar-width:4rem]",
       )}
     >
       <aside className="sticky top-0 flex h-screen flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <div className="flex h-14 items-center gap-2.5 px-4 font-extrabold whitespace-nowrap text-sidebar-accent-foreground">
-          <span className="grid size-8 flex-none place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+          <span className="grid size-8 flex-none place-items-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
             P
           </span>
           <Label collapsed={collapsed}>Pantalan</Label>
@@ -101,7 +104,7 @@ export function Shell() {
             aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => setCollapsed(!collapsed)}
-            className={cn(navItem, "w-full cursor-pointer text-left")}
+            className={cn(navItem, "w-full cursor-pointer text-left max-sm:hidden")}
           >
             <ChevronLeft
               aria-hidden
@@ -117,7 +120,7 @@ export function Shell() {
       {signOut.isError && (
         <div
           role="alert"
-          className="fixed right-4 bottom-4 rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive shadow-dialog"
+          className="fixed right-4 bottom-4 rounded-sm bg-destructive-soft px-3 py-2.5 text-meta text-destructive shadow-dialog"
         >
           Sign-out failed: you are still signed in. Try again.
         </div>
@@ -126,10 +129,10 @@ export function Shell() {
   );
 }
 
-// A sidebar label: hidden from sight on the icon rail, but still the
+// A sidebar label: hidden from sight on the icon rail (and on a phone), but still the
 // accessible name of its link or button.
 function Label({ collapsed, children }: { collapsed: boolean; children: string }) {
-  return <span className={cn(collapsed && "sr-only")}>{children}</span>;
+  return <span className={cn("max-sm:sr-only", collapsed && "sr-only")}>{children}</span>;
 }
 
 const collapsedKey = "pantalan.sidebar.collapsed";

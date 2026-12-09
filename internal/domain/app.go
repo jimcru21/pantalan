@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -275,14 +274,23 @@ func Links(app App, apps []App) []string {
 	return links
 }
 
-// addressesHost reports whether a value in env has host as a whole
-// hostname: after the start, "//" or "@", and before the end, ":", "/" or
-// "?".
+// addressesHost reports whether a value in env has host (an Internal
+// name, lowercase) as a whole hostname, in any case: after the start, "//"
+// or "@", and before the end, ":", "/" or "?".
 func addressesHost(env map[string]string, host string) bool {
-	re := regexp.MustCompile(`(^|//|@)` + regexp.QuoteMeta(host) + `($|[:/?])`)
 	for _, v := range env {
-		if re.MatchString(v) {
-			return true
+		v = strings.ToLower(v)
+		for off := 0; ; {
+			i := strings.Index(v[off:], host)
+			if i < 0 {
+				break
+			}
+			before, after := v[:off+i], v[off+i+len(host):]
+			if (before == "" || strings.HasSuffix(before, "//") || strings.HasSuffix(before, "@")) &&
+				(after == "" || strings.ContainsRune(":/?", rune(after[0]))) {
+				return true
+			}
+			off += i + 1
 		}
 	}
 	return false

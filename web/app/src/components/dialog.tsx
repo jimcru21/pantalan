@@ -96,7 +96,7 @@ export function Dialog({
           opener.current?.focus();
         }}
         className={cn(
-          "m-auto rounded-lg border bg-card p-0 text-foreground shadow-dialog backdrop:bg-black/40",
+          "m-auto rounded-md border bg-card p-0 text-foreground shadow-dialog backdrop:bg-black/40",
           widths[width],
         )}
       >

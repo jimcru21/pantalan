@@ -3,7 +3,7 @@ import { useApps } from "@/api/apps";
 import { DeploymentFailed, DeploymentLive, type DeploymentStatus } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
-import { Alert, Table, Td } from "@/components/panel";
+import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
@@ -34,11 +34,7 @@ export function ProjectsPage() {
       }
     >
       {!data && !error && <Loading />}
-      {error && !data && (
-        <div className="rounded-lg border bg-card shadow-card">
-          <Alert>{error.message}</Alert>
-        </div>
-      )}
+      {error && !data && <ErrorCard error={error} />}
       {data && (
         <Table
           label="Projects"

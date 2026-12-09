@@ -216,7 +216,7 @@ function Pick({
         role="listbox"
         aria-label={name === "branch" ? "Branches" : "Repositories"}
         hidden={!open || options.length === 0}
-        className="absolute inset-x-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-dialog"
+        className="absolute inset-x-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-sm border bg-popover p-1 text-popover-foreground shadow-dialog"
       >
         {matches.map((o, i) => (
           <li

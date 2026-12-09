@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router";
 import { useDeploy } from "@/api/deployments";
 import { buttonClass } from "@/components/form";
+import { Spinner } from "@/components/spinner";
 
 /**
  * Rolls back: starts a new Deployment of the exact commit or digest
@@ -42,7 +43,8 @@ export function RedeployButton({
         disabled={deploy.isPending}
         className={`${buttonClass.small} disabled:cursor-default disabled:opacity-70`}
       >
-        Redeploy this {revision.toLowerCase()}
+        {deploy.isPending && <Spinner />}
+        {deploy.isPending ? "Redeploying…" : `Redeploy this ${revision.toLowerCase()}`}
       </button>
     </span>
   );

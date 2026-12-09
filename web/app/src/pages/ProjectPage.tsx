@@ -4,7 +4,7 @@ import { useProject, useRenameProject } from "@/api/projects";
 import { AppCards } from "@/apps/AppCards";
 import { NewAppButton } from "@/apps/NewAppButton";
 import { FormAlert } from "@/components/form";
-import { Alert } from "@/components/panel";
+import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
@@ -57,11 +57,7 @@ export function ProjectPage() {
         </>
       }
     >
-      {apps.error && !apps.data && (
-        <div className="rounded-lg border bg-card shadow-card">
-          <Alert>{apps.error.message}</Alert>
-        </div>
-      )}
+      {apps.error && !apps.data && <ErrorCard error={apps.error} />}
       {own && <AppCards apps={own} projectId={p.id} />}
     </Page>
   );

@@ -103,7 +103,7 @@ const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
 };
 
 const iconButton =
-  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60";
+  "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60";
 
 /**
  * An App's Domains: a map of where each one goes, then the Domains oldest
@@ -156,11 +156,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           </div>
           <ul aria-label="Domains" className="m-0 grid list-none gap-2 p-0">
             {app.domains.map((d) => {
+              const saving = update.isPending && update.variables.hostname === d.hostname;
+              const retrying = retry.isPending && retry.variables === d.hostname;
               return (
                 <li key={d.hostname} className={columns}>
                   <div
                     className={cn(
-                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-lg border bg-card py-1 pr-1.5 pl-4",
+                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-md border bg-card py-1 pr-1.5 pl-4",
                       // Only the Certificate badge carries colour, so it stands out.
                       !d.enabled && "text-muted-foreground",
                     )}
@@ -211,6 +213,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       }
                       className="relative mx-1.5 h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
                     />
+                    {saving && <Spinner />}
                     {/* The hostname is the link for keyboards and screen readers; this is its icon twin. */}
                     <a
                       aria-hidden
@@ -240,12 +243,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                         )}
                         <button
                           type="button"
-                          aria-label={`Retry now: ${d.hostname}`}
+                          aria-label={`${retrying ? "Retrying" : "Retry now"}: ${d.hostname}`}
                           disabled={retry.isPending}
                           onClick={() => retry.mutate(d.hostname)}
-                          className="cursor-pointer font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
+                          className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
                         >
-                          Retry now
+                          {retrying && <Spinner />}
+                          {retrying ? "Retrying…" : "Retry now"}
                         </button>
                       </span>
                     )}
@@ -257,7 +261,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                   {/* The select sits invisible over the target, so the target is what's clicked. */}
                   <div
                     className={cn(
-                      "relative flex h-12 min-w-0 items-center gap-3 rounded-lg bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-accent",
+                      "relative flex h-12 min-w-0 items-center gap-3 rounded-md bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-accent",
                       !d.enabled && "opacity-60",
                     )}
                   >
@@ -398,7 +402,7 @@ function CertificateBadge({
   certificate: Certificate;
   staging: boolean;
 }) {
-  const badge = "shrink-0 rounded-md px-2 py-0.5 text-2xs font-semibold";
+  const badge = "shrink-0 rounded-sm px-2 py-0.5 text-2xs font-semibold";
   switch (certificate.status) {
     case CertificatePending:
       return (
@@ -434,7 +438,7 @@ function CertificateBadge({
 
 function Tag({ children }: { children: string }) {
   return (
-    <span className="shrink-0 rounded-md bg-foreground/8 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+    <span className="shrink-0 rounded-sm bg-foreground/8 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
       {children}
     </span>
   );
@@ -557,7 +561,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
   return (
     <div
       aria-hidden
-      className="hidden overflow-x-auto rounded-xl border bg-background sm:block bg-[radial-gradient(var(--border)_1px,transparent_1.2px)] bg-size-[20px_20px] px-6 py-8"
+      className="hidden overflow-x-auto rounded-lg border bg-background sm:block bg-[radial-gradient(var(--border)_1px,transparent_1.2px)] bg-size-[20px_20px] px-6 py-8"
     >
       <div className="flex w-max" style={{ height }}>
         {redirects.length > 0 && (
@@ -584,7 +588,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
           ])}
         />
         <div
-          className="relative h-fit w-60 shrink-0 rounded-xl border bg-card shadow-card"
+          className="relative h-fit w-60 shrink-0 rounded-lg border bg-card shadow-card"
           style={{ marginTop: nodeTop }}
         >
           <div className="flex h-13 items-center gap-3 border-b px-4 font-semibold">

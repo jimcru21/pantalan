@@ -53,6 +53,17 @@ func TestAnAppLinksToEachAppItsEnvVarsAddressAsAHost(t *testing.T) {
 	}
 }
 
+func TestAnAppLinksWhateverTheCaseOfTheHostname(t *testing.T) {
+	s := newSeam(t)
+	web := s.createApp("web")
+	api := s.createApp("api")
+	s.setEnv(web, "API_URL=http://API:8080\n")
+
+	if got := s.linksOf(web); !slices.Equal(got, []string{api}) {
+		t.Errorf("web's links = %v, want api %s: hostnames ignore case", got, api)
+	}
+}
+
 func TestAnAppWithNoLinkListsAnEmptyListOfLinks(t *testing.T) {
 	s := newSeam(t)
 	s.createApp("web")

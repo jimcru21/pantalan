@@ -98,10 +98,10 @@
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
 
+  /* Small (controls), default (cards) and large (sign-in, the Domains map). */
   --radius-sm: calc(var(--radius) - 3px);
-  --radius-md: calc(var(--radius) - 3px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 4px);
 
   /* Type sizes between Tailwind's: meta is the 13px secondary text (labels,
      hints, tables, alerts), 2xs the 11px badges and counts; code shrinks

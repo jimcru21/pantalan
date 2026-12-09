@@ -165,6 +165,27 @@ describe("Redeploy this commit", () => {
     expect(window.location.pathname).toBe("/apps/app7/deployments/dep-good");
   });
 
+  it("shows a spinner while it is pending and ignores a second press", async () => {
+    let answer!: (r: Response) => void;
+    const { user, calls } = renderApp("/apps/app7/deployments/dep-good", {
+      api: {
+        ...deploymentsServer(app, [good, bad]).api,
+        "POST /api/v1/apps/app7/deployments/dep-good/redeploy": () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+
+    await user.click(await redeployButton());
+
+    const pending = await screen.findByRole("button", { name: /Redeploying…/ });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    answer(json({ error: "deploy queue is full" }, { status: 503 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("deploy queue is full");
+  });
+
   it("says digest for an earlier Image Deployment", async () => {
     const pulled = aDeployment({
       ...good,
