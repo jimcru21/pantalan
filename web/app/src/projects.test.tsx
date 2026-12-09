@@ -231,6 +231,28 @@ describe("a Project's page", () => {
     expect(redis).not.toHaveTextContent(/links/i);
   });
 
+  it("explains the dashed arrow when its Apps link to each other", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({ id: "a1", project_id: "p1", name: "web", links: ["a2"] }),
+        anAppListItem({ id: "a2", project_id: "p1", name: "api" }),
+      ]),
+    });
+
+    expect(await screen.findByText(/A dashed arrow is a Link/)).toHaveTextContent(
+      "the App at its tail addresses the other by Internal name",
+    );
+  });
+
+  it("has no arrow to explain when its Apps don't link to each other", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [anAppListItem({ id: "a1", project_id: "p1", name: "web" })]),
+    });
+
+    await screen.findByRole("list", { name: "Apps" });
+    expect(screen.queryByText(/dashed arrow/)).not.toBeInTheDocument();
+  });
+
   it("keeps its Apps a list in creation order, whatever links to what, two Apps linking each other included", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
@@ -284,13 +306,43 @@ describe("a Project's page", () => {
     expect(card.getByText("abc1234")).toBeInTheDocument();
   });
 
-  it("shows an Image App's card: its Source, Private, Image and digest", async () => {
+  it("shows a failed App's error on its card, and opens its Deployment Log from there", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
+        anAppListItem({
+          id: "a2",
+          project_id: "p1",
+          name: "worker",
+          latest_deployment: aDeployment({
+            id: "dep-bad",
+            app_id: "a2",
+            status: "failed",
+            error: "build: exit status 1",
+          }),
+        }),
+      ]),
+    });
+
+    const [web, worker] = within(await screen.findByRole("list", { name: "Apps" })).getAllByRole(
+      "listitem",
+    );
+    expect(web).not.toHaveTextContent("Deployment Log");
+    expect(worker).toHaveTextContent("build: exit status 1");
+    await user.click(within(worker!).getByRole("button", { name: "View Deployment Log" }));
+
+    const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
+    expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
+  });
+
+  it("shows an Image App's card: its Source, Internal name, Image and digest", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
         anAppListItem({
           id: "a1",
           project_id: "p1",
           name: "cache",
+          internal_name: "cache",
           build_type: BuildImage,
           repo_url: "",
           branch: "",
@@ -311,7 +363,7 @@ describe("a Project's page", () => {
       within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem"),
     );
     expect(card.getByRole("img", { name: "Image" })).toBeInTheDocument();
-    expect(card.getByText("Private")).toBeInTheDocument();
+    expect(card.getByText("Private: cache")).toBeInTheDocument();
     expect(card.getByText("5m ago")).toBeInTheDocument();
     expect(card.getByText("Image")).toBeInTheDocument();
     expect(card.getByText("redis:7")).toBeInTheDocument();
