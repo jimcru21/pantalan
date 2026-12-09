@@ -57,7 +57,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
-// hands it to the scheduler.
+// hands it to the scheduler. An Image App deploys its Image, and takes no ref.
 func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
@@ -65,7 +65,13 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	if ref == "" {
+	switch {
+	case app.BuildType == domain.BuildImage && ref != "":
+		// Any other ref would pull whatever image it names.
+		return domain.Deployment{}, fmt.Errorf("%w: ref is invalid: an Image App deploys its Image", domain.ErrInvalid)
+	case app.BuildType == domain.BuildImage:
+		ref = app.Image
+	case ref == "":
 		ref = app.Branch
 	}
 	if err := domain.ValidateRef(ref); err != nil {
@@ -116,41 +122,22 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
-	builder, ok := d.deps.Builders[app.BuildType]
-	if !ok {
-		return fmt.Errorf("no builder for build type %q", app.BuildType)
-	}
-
-	dir := d.buildDir(dep.ID)
-	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
-			d.deps.Log.Warn("remove build dir", "dir", dir, "err", err)
-		}
-	}()
-
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	fmt.Fprintf(logs, "==> fetching %s at %s\n", app.RepoURL, dep.Ref)
-	commit, err := d.fetch(ctx, app.RepoURL, dep.Ref, dir)
-	if err != nil {
-		return fmt.Errorf("fetch source: %w", err)
-	}
-	dep.Commit = commit
-	dep.Image = imageRepository(app.ID) + ":" + dep.ID
-
-	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, app.BuildType)
-	req := BuildRequest{
-		Dir: dir, Image: dep.Image, Logs: logs,
-		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
-	}
-	if app.BuildType == domain.BuildRailpack {
-		req.Env = app.Env // only Railpack's build sees the App's env vars
-	}
-	if err := builder.Build(ctx, req); err != nil {
-		return fmt.Errorf("build: %w", err)
+	if app.BuildType == domain.BuildImage {
+		dep.Image = imageRepository(app.ID) + ":" + dep.ID
+		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
+		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, dep.Image, logs)
+		if err != nil {
+			return fmt.Errorf("pull: %w", err)
+		}
+		dep.Commit = digest
+	} else if err := d.build(ctx, app, dep, logs); err != nil {
+		return err
 	}
 
+	var err error
 	if dep.Port, err = d.port(ctx, app, dep.Image); err != nil {
 		return err
 	}
@@ -198,6 +185,43 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 
 	if hasPrevious {
 		d.retire(ctx, previous)
+	}
+	return nil
+}
+
+// build fetches dep.Ref of app's repository and builds it into
+// dep.Image, recording the commit it built.
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	builder, ok := d.deps.Builders[app.BuildType]
+	if !ok {
+		return fmt.Errorf("no builder for build type %q", app.BuildType)
+	}
+
+	dir := d.buildDir(dep.ID)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			d.deps.Log.Warn("remove build dir", "dir", dir, "err", err)
+		}
+	}()
+
+	fmt.Fprintf(logs, "==> fetching %s at %s\n", app.RepoURL, dep.Ref)
+	commit, err := d.fetch(ctx, app.RepoURL, dep.Ref, dir)
+	if err != nil {
+		return fmt.Errorf("fetch source: %w", err)
+	}
+	dep.Commit = commit
+	dep.Image = imageRepository(app.ID) + ":" + dep.ID
+
+	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, app.BuildType)
+	req := BuildRequest{
+		Dir: dir, Image: dep.Image, Logs: logs,
+		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
+	}
+	if app.BuildType == domain.BuildRailpack {
+		req.Env = app.Env // only Railpack's build sees the App's env vars
+	}
+	if err := builder.Build(ctx, req); err != nil {
+		return fmt.Errorf("build: %w", err)
 	}
 	return nil
 }

@@ -17,6 +17,7 @@ export interface AppSettings {
   repo_url: string;
   branch?: string;
   build_type?: domain.BuildType;
+  image?: string; // the Source of an App whose build_type is image
   domain: string;
   port: number /* int */;
   /**
@@ -36,6 +37,7 @@ export interface CreateAppRequest {
   repo_url: string;
   branch?: string;
   build_type?: domain.BuildType;
+  image?: string;
   domain: string;
   port: number /* int */;
   dockerfile_path?: string;

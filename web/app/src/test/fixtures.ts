@@ -21,6 +21,7 @@ export function anApp(fields: Partial<App> = {}): App {
     repo_url: "https://github.com/example/hello.git",
     branch: "main",
     build_type: "dockerfile",
+    image: "",
     domain: "hello.example.com",
     port: 8080,
     dockerfile_path: "",

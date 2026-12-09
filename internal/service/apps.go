@@ -46,9 +46,9 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	return app, nil
 }
 
-// Update replaces the settings of the App with ID id (name, repository,
-// branch, build type, domain, port, Dockerfile settings; the same
-// defaults as Create apply)
+// Update replaces the settings of the App with ID id (name, Source,
+// build type, domain, port, Dockerfile settings; the same defaults as
+// Create apply)
 // and returns the App. Its ID, creation time and env vars stay as they
 // are, and no Deployment starts: the settings take effect on the next
 // one, but for the domain, the Project and the Internal name. A new
@@ -100,12 +100,20 @@ func (s *AppService) SetEnv(ctx context.Context, id string, env map[string]strin
 	return nil
 }
 
+// withDefaults fills in what app leaves out, and empties the settings of
+// the Source it doesn't have: an Image App keeps no repository, branch or
+// Dockerfile settings, and a git App no Image.
 func withDefaults(app *domain.App) {
-	if app.Branch == "" {
-		app.Branch = "main"
-	}
 	if app.BuildType == "" {
 		app.BuildType = domain.BuildDockerfile
+	}
+	if app.BuildType == domain.BuildImage {
+		app.RepoURL, app.Branch, app.DockerfilePath, app.DockerContext, app.BuildStage = "", "", "", "", ""
+		return
+	}
+	app.Image = ""
+	if app.Branch == "" {
+		app.Branch = "main"
 	}
 }
 

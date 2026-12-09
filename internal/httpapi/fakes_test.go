@@ -2,6 +2,8 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -300,6 +302,64 @@ type fakeRuntime struct {
 	networkErr error                        // non-nil: EnsureNetwork fails with it
 	removeErr  error                        // non-nil: RemoveNetwork fails with it
 	connectErr map[string]error             // by network: Connect to it fails with that
+	pulled     []string                     // every image reference pulled, in order
+	pullReason string                       // non-empty: every pull fails with it
+	heldPulls  *heldBuilds
+}
+
+// digestOf is the digest a pull of ref resolves.
+func (*fakeRuntime) digestOf(ref string) string {
+	sum := sha256.Sum256([]byte(ref))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Pull writes the pull to the Deployment Log, then, unless failPulls says
+// otherwise, has the image as tag and returns digestOf(ref).
+// While a test holds pulls (holdPulls), each waits mid-pull.
+func (r *fakeRuntime) Pull(ctx context.Context, ref, tag string, logs io.Writer) (string, error) {
+	r.mu.Lock()
+	r.pulled = append(r.pulled, ref)
+	reason, held := r.pullReason, r.heldPulls
+	r.mu.Unlock()
+	fmt.Fprintf(logs, "%s: Pulling from registry\n", ref)
+	if held != nil {
+		held.logs <- logs
+		select {
+		case <-held.release:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if reason != "" {
+		fmt.Fprintln(logs, reason)
+		return "", errors.New(reason)
+	}
+	r.addImage(tag)
+	return r.digestOf(ref), nil
+}
+
+// holdPulls makes every pull from now on wait until the test calls
+// finish on what it returns, so its Deployment stays building.
+func (r *fakeRuntime) holdPulls() *heldBuilds {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heldPulls = &heldBuilds{logs: make(chan io.Writer, 16), release: make(chan struct{})}
+	return r.heldPulls
+}
+
+// failPulls makes every pull from now on fail with reason, as the
+// registry would say it.
+func (r *fakeRuntime) failPulls(reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pullReason = reason
+}
+
+// pulls are the image references pulled so far.
+func (r *fakeRuntime) pulls() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.pulled)
 }
 
 type fakeContainer struct {
