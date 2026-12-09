@@ -10,6 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import type { Page } from "@playwright/test";
 import type { App, Deployment, Project } from "../src/api/generated/domain";
 import { expect, test } from "./fixtures";
 
@@ -40,6 +41,26 @@ async function smokeRepo(): Promise<string> {
     "the smoke App",
   );
   return dir;
+}
+
+/**
+ * Signs in on the sign-in page. A Deployment changes this host's network
+ * (a bridge, a container's link), and Chromium drops a request in flight
+ * when it does (ERR_NETWORK_CHANGED): a sign-in dropped that way never
+ * reached the server, so it is sent once more.
+ */
+async function signIn(page: Page, admin: { username: string; password: string }) {
+  const sessions = (url: string) => new URL(url).pathname === "/api/v1/sessions";
+  for (let attempt = 1; ; attempt++) {
+    const dropped = Promise.race([
+      page.waitForEvent("requestfailed", (r) => sessions(r.url())).then(() => true),
+      page.waitForResponse((r) => sessions(r.url())).then(() => false),
+    ]);
+    await page.getByLabel("Username").fill(admin.username);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    if (!(await dropped) || attempt === 2) return;
+  }
 }
 
 test.describe("the Deployment Log", () => {
@@ -106,9 +127,7 @@ test.describe("the Deployment Log", () => {
     // A deep link, signed out: sign in, and land on it.
     await page.goto(`/apps/${app.id}/deployments/${deployed.id}`);
     await expect(page).toHaveURL(/\/login\?next=/);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signIn(page, admin);
 
     const log = page.getByRole("log", { name: "Deployment Log" });
     await expect(log).toContainText(`==> fetching ${repo} at main`);
@@ -132,9 +151,7 @@ test.describe("the Deployment Log", () => {
     test.skip(deployed === undefined, "the Deployment didn't go live");
     test.setTimeout(120_000);
     await page.goto(`/apps/${deployed?.app_id}`);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signIn(page, admin);
 
     const log = page.getByRole("log", { name: "App Log" });
     await expect(log).toContainText("the smoke App on stdout");

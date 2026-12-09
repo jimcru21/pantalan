@@ -65,8 +65,9 @@ describe("an App's env vars on its page", () => {
       api: projectPageApi(aProject(), [anAppListItem(app)]),
     });
 
-    const row = await screen.findByRole("row", { name: /shop/ });
-    expect(row).not.toHaveTextContent("DATABASE_URL");
+    const list = await screen.findByRole("list", { name: "Apps" });
+    expect(list).toHaveTextContent("shop");
+    expect(list).not.toHaveTextContent("DATABASE_URL");
     expect(calls.map((c) => c.path)).not.toContain("/api/v1/apps/app7/env");
   });
 });

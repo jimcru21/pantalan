@@ -65,12 +65,16 @@ export function valuesOf(app: App): Values {
  * The create and edit form for an App's settings. `onSubmit` sends them;
  * when it fails, `error` is shown beside the field it names (or above the
  * form) and every value typed stays. `movable` adds a Project dropdown, to
- * move the App; otherwise the page's Project is the App's.
+ * move the App; otherwise the page's Project is the App's. `bare` drops
+ * the form's own card, for a dialog that is one; `onCancel`, when given,
+ * makes Cancel a button calling it instead of a link to `cancelTo`.
  */
 export function AppForm({
   initial,
   submitLabel,
-  cancelTo,
+  cancelTo = "",
+  onCancel,
+  bare = false,
   note,
   movable = false,
   onSubmit,
@@ -79,7 +83,9 @@ export function AppForm({
 }: {
   initial: Values;
   submitLabel: string;
-  cancelTo: string;
+  cancelTo?: string;
+  onCancel?: () => void;
+  bare?: boolean;
   note?: ReactNode;
   movable?: boolean;
   onSubmit: (settings: AppSettings) => Promise<unknown>;
@@ -130,7 +136,9 @@ export function AppForm({
       ref={form}
       noValidate
       onSubmit={submit}
-      className="grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
+      className={
+        bare ? "grid gap-4.5" : "grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
+      }
     >
       {other && <FormAlert>{other}</FormAlert>}
       {movable && (
@@ -274,9 +282,15 @@ export function AppForm({
         <button type="submit" disabled={pending} className={buttonClass.primary}>
           {submitLabel}
         </button>
-        <Link to={cancelTo} className={buttonClass.secondary}>
-          Cancel
-        </Link>
+        {onCancel ? (
+          <button type="button" onClick={onCancel} className={buttonClass.secondary}>
+            Cancel
+          </button>
+        ) : (
+          <Link to={cancelTo} className={buttonClass.secondary}>
+            Cancel
+          </Link>
+        )}
       </div>
     </form>
   );

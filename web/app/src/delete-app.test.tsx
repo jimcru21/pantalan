@@ -85,9 +85,9 @@ describe("deleting an App", () => {
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       `/api/v1/apps/${app.id}`,
     ]);
-    const table = await screen.findByRole("table", { name: "Apps" });
-    expect(await within(table).findByRole("row", { name: /blog/ })).toBeInTheDocument();
-    expect(within(table).queryByRole("row", { name: /shop/ })).not.toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Apps" });
+    expect(await within(list).findByRole("link", { name: "blog" })).toBeInTheDocument();
+    expect(within(list).queryByRole("link", { name: "shop" })).not.toBeInTheDocument();
   });
 
   it("shows a refusal in the dialog and keeps it open with what was typed", async () => {

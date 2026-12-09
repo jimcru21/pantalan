@@ -26,19 +26,21 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
 
   let appId = "";
   try {
-    await page.getByRole("link", { name: "New App" }).click();
-    await page.getByRole("tab", { name: "Git URL" }).click();
-    await page.getByLabel("Name", { exact: true }).fill("web");
-    await page.getByLabel("Repository").fill("https://example.test/acme/web.git");
-    await page.getByLabel("Domain").fill(`web-${suffix}.test`);
-    await page.getByRole("button", { name: "Create App" }).click();
+    await page.getByRole("button", { name: "New App" }).click();
+    const newApp = page.getByRole("dialog", { name: "New App" });
+    await expect(page).toHaveURL(`/projects/${projectId}`);
+    await newApp.getByRole("tab", { name: "Git URL" }).click();
+    await newApp.getByLabel("Name", { exact: true }).fill("web");
+    await newApp.getByLabel("Repository").fill("https://example.test/acme/web.git");
+    await newApp.getByLabel("Domain").fill(`web-${suffix}.test`);
+    await newApp.getByRole("button", { name: "Create App" }).click();
 
     await expect(page.getByRole("heading", { level: 1, name: "web" })).toBeVisible();
     appId = new URL(page.url()).pathname.split("/").pop()!;
     // Up to its Project, which lists it.
     await page.getByRole("link", { name: `shop-${suffix}` }).click();
     await expect(page).toHaveURL(`/projects/${projectId}`);
-    await expect(page.getByRole("table", { name: "Apps" })).toContainText(`web-${suffix}.test`);
+    await expect(page.getByRole("list", { name: "Apps" })).toContainText(`web-${suffix}.test`);
   } finally {
     if (appId) await api.delete(`/api/v1/apps/${appId}`);
     await api.delete(`/api/v1/projects/${projectId}`);
