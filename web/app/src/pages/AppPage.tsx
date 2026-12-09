@@ -11,6 +11,7 @@ import { DeployButton } from "@/apps/DeployButton";
 import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
+import { EnvVars } from "@/apps/EnvVars";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink, Queue } from "@/apps/Queue";
 import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
@@ -29,8 +30,8 @@ const useTab = () => useOutletContext<AppTab>();
 /**
  * An App's page, addressed by its ID (names aren't unique): a header band
  * with its status, its Domain, what's live and Deploy, then its tabs, each
- * at its own address under the App's: Overview, Deployments, Logs,
- * Domains, Env vars and Settings.
+ * at its own address under the App's: Overview, Env vars, Deployments,
+ * Logs, Domains and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
@@ -77,10 +78,10 @@ function Tabs({ app, deployments }: AppTab) {
   const base = `/apps/${encodeURIComponent(app.id)}`;
   const tabs: [string, string, number?][] = [
     [base, "Overview"],
+    [`${base}/env`, "Env vars", app.env_names.length],
     [`${base}/deployments`, "Deployments", deployments?.length],
     [`${base}/logs`, "Logs"],
     [`${base}/domains`, "Domains", app.domains.length],
-    [`${base}/env`, "Env vars", app.env_names.length],
     [`${base}/settings`, "Settings"],
   ];
   return (
@@ -191,26 +192,12 @@ export function AppLogsTab() {
   );
 }
 
-/**
- * The Env vars tab: their names only. Their values may be secrets, so they
- * show only in the env editor.
- */
+/** The Env vars tab: names and values, secrets masked, and the env editor. */
 export function AppEnvTab() {
   const { app } = useTab();
-  const names = app.env_names;
   return (
     <Panel title="Env vars" action={<EditEnvButton appId={app.id} appName={app.name} />}>
-      {names.length > 0 ? (
-        <ul className="m-0 flex list-none flex-wrap gap-2 px-4 py-3">
-          {names.map((name) => (
-            <li key={name} className="rounded-md bg-secondary px-2 py-0.5 font-mono text-code">
-              {name}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="m-0 px-4 py-3 text-muted-foreground">No env vars.</p>
-      )}
+      <EnvVars appId={app.id} names={app.env_names} />
     </Panel>
   );
 }
