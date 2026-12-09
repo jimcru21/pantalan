@@ -17,6 +17,7 @@ type AppSettings struct {
 	RepoURL   string           `json:"repo_url"`
 	Branch    string           `json:"branch,omitempty"`
 	BuildType domain.BuildType `json:"build_type,omitempty" tstype:"domain.BuildType"`
+	Image     string           `json:"image,omitempty"` // the Source of an App whose build_type is image
 	Domain    string           `json:"domain"`
 	Port      int              `json:"port"`
 	// The Dockerfile build's settings; see domain.App.
@@ -33,6 +34,7 @@ type CreateAppRequest struct {
 	RepoURL        string            `json:"repo_url"`
 	Branch         string            `json:"branch,omitempty"`
 	BuildType      domain.BuildType  `json:"build_type,omitempty" tstype:"domain.BuildType"`
+	Image          string            `json:"image,omitempty"`
 	Domain         string            `json:"domain"`
 	Port           int               `json:"port"`
 	DockerfilePath string            `json:"dockerfile_path,omitempty"`
@@ -48,6 +50,7 @@ func (s AppSettings) app() domain.App {
 		RepoURL:   s.RepoURL,
 		Branch:    s.Branch,
 		BuildType: s.BuildType,
+		Image:     s.Image,
 		Domain:    s.Domain,
 		Port:      s.Port,
 
@@ -61,7 +64,7 @@ func (s AppSettings) app() domain.App {
 // AppSettings, so a decode error names "port", not "AppSettings.port".
 func (c CreateAppRequest) app() domain.App {
 	app := AppSettings{
-		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType,
+		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType, Image: c.Image,
 		Domain: c.Domain, Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
 	}.app()
 	app.Env = c.Env

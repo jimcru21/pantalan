@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // BuildType selects how an app's source is turned into a container image.
@@ -17,6 +18,8 @@ const (
 	BuildDockerfile BuildType = "dockerfile"
 	// BuildRailpack builds a repo with no Dockerfile, from its root.
 	BuildRailpack BuildType = "railpack"
+	// BuildImage builds nothing: the App's Image is pulled from its registry.
+	BuildImage BuildType = "image"
 )
 
 // Labels Pantalan puts on every app container it starts. AppLabel's value
@@ -30,7 +33,8 @@ const (
 	ProjectLabel = "pantalan.project"
 )
 
-// App is a deployable service: one git repository served on one domain.
+// App is a deployable service: one Source (a git repository and branch,
+// or an Image) served on one domain.
 type App struct {
 	ID        string    `json:"id"`
 	ProjectID string    `json:"project_id"`
@@ -38,8 +42,11 @@ type App struct {
 	RepoURL   string    `json:"repo_url"`
 	Branch    string    `json:"branch"`
 	BuildType BuildType `json:"build_type"`
-	Domain    string    `json:"domain"`
-	Port      int       `json:"port"` // port the app listens on inside its container; 0 detects it
+	// Image is the image reference an App whose BuildType is BuildImage
+	// pulls, as docker pull takes it; "" for any other App.
+	Image  string `json:"image"`
+	Domain string `json:"domain"`
+	Port   int    `json:"port"` // port the app listens on inside its container; 0 detects it
 	// The Dockerfile build's settings, all optional: the Dockerfile's path
 	// ("" is "Dockerfile"), the build context ("" is the Dockerfile's
 	// folder, "." the repo root), both relative to the checkout, and the
@@ -66,11 +73,14 @@ func (a App) Validate() error {
 		return InvalidField("name", "name needs a letter or digit, to give the App an Internal name")
 	case len(InternalName(a.Name)) > 63:
 		return InvalidField("name", fmt.Sprintf("name is too long: its Internal name %s has more than 63 characters", InternalName(a.Name)))
-	case a.RepoURL == "" || strings.HasPrefix(a.RepoURL, "-"):
+	case a.BuildType == BuildImage &&
+		(a.Image == "" || strings.ContainsFunc(a.Image, unicode.IsSpace) || strings.HasPrefix(a.Image, "-")):
+		return InvalidField("image", "image must be an image reference, such as nginx or ghcr.io/acme/api:1.4")
+	case a.BuildType != BuildImage && (a.RepoURL == "" || strings.HasPrefix(a.RepoURL, "-")):
 		return InvalidField("repo_url", "repo_url must be a git URL")
 	case sshGitHub(a.RepoURL) != "":
 		return InvalidField("repo_url", fmt.Sprintf("Pantalan reads GitHub repos over https: use %s", sshGitHub(a.RepoURL)))
-	case a.Branch == "" || strings.HasPrefix(a.Branch, "-"):
+	case a.BuildType != BuildImage && (a.Branch == "" || strings.HasPrefix(a.Branch, "-")):
 		return InvalidField("branch", "branch is invalid")
 	case a.Domain == "" || strings.ContainsAny(a.Domain, "/: "):
 		return InvalidField("domain", "domain must be a bare hostname")
@@ -87,7 +97,7 @@ func (a App) Validate() error {
 		return err
 	}
 	switch a.BuildType {
-	case BuildDockerfile, BuildRailpack:
+	case BuildDockerfile, BuildRailpack, BuildImage:
 		return nil
 	default:
 		return InvalidField("build_type", fmt.Sprintf("unknown build_type %q", a.BuildType))
