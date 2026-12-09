@@ -21,9 +21,21 @@ function rows(region: string) {
   return within(screen.getByRole("region", { name: region })).getAllByRole("row");
 }
 
-// The Deployments on their way, in the order they run.
+// The Deployments waiting behind the running one, in the order they run.
 function queue() {
   return within(screen.getByRole("region", { name: "Queue" })).getAllByRole("listitem");
+}
+
+// The running Deployment's block.
+function running() {
+  return screen.getByRole("region", { name: "Deployment in progress" });
+}
+
+// The running Deployment's current step.
+function currentStep() {
+  return within(running())
+    .getAllByRole("listitem")
+    .find((s) => s.getAttribute("aria-current") === "step");
 }
 
 describe("the Deploy button", () => {
@@ -41,33 +53,35 @@ describe("the Deploy button", () => {
     await within(screen.getByRole("region", { name: "Recent Deployments" })).findByText("Queued");
     expect(rows("Recent Deployments")[1]).toHaveTextContent("dep-1");
     expect(rows("Recent Deployments")[2]).toHaveTextContent("Live");
-    expect(queue()[0]).toHaveTextContent(/dep-1.*Queued.*release/);
+    expect(within(running()).getByRole("heading")).toHaveTextContent("Deploying release");
+    expect(currentStep()).toHaveTextContent(/^1Queued/);
+    expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
   });
 
-  it("queues two Deployments for two quick clicks, shown in order", async () => {
+  it("queues three Deployments for three quick clicks: the first runs, the rest wait in order", async () => {
     const server = deploymentsServer(app, [live]);
     const { user, calls } = renderApp("/apps/app7", { api: server.api });
     const deploy = await screen.findByRole("button", { name: "Deploy" });
 
-    // The first click's answer arrives after the second's.
+    // The first click's answer arrives after the others'.
     const releaseFirst = server.holdNextDeploy();
     await user.click(deploy);
     await user.click(deploy);
-    await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-2");
+    await user.click(deploy);
+    await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-3");
     releaseFirst();
 
-    expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
-    // The queue runs oldest first: dep-1, then dep-2.
-    await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-1");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
+    // The queue runs oldest first: dep-1 runs, dep-2 then dep-3 wait.
+    expect(currentStep()).toHaveTextContent("Queued");
     expect(queue()).toHaveLength(2);
-    expect(queue()[0]).toHaveTextContent(/1.*dep-1.*Queued/);
-    expect(queue()[1]).toHaveTextContent(/2.*dep-2.*Queued/);
+    expect(queue()[0]).toHaveTextContent(/1.*dep-2.*Queued/);
+    expect(queue()[1]).toHaveTextContent(/2.*dep-3.*Queued/);
     // The history stays newest first.
     const history = rows("Recent Deployments");
-    expect(history).toHaveLength(4);
-    expect(history[1]).toHaveTextContent("dep-2");
-    expect(history[2]).toHaveTextContent("dep-1");
-    expect(history[3]).toHaveTextContent("Live");
+    expect(history[1]).toHaveTextContent("dep-3");
+    expect(history[2]).toHaveTextContent("dep-2");
+    expect(history[3]).toHaveTextContent("dep-1");
   });
 
   it("moves the queued Deployment's status on screen every 2 s until it is final", async () => {
@@ -77,16 +91,26 @@ describe("the Deploy button", () => {
     const listed = () => calls.filter((c) => c.path === "/api/v1/apps/app7/deployments").length;
 
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
-    await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-1");
+    await screen.findByRole("region", { name: "Deployment in progress" });
+    expect(currentStep()).toHaveTextContent("Queued");
 
     server.set("dep-1", { status: "building", commit: "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(queue()[0]).toHaveTextContent("Building");
+    expect(currentStep()).toHaveTextContent("Building");
+    expect(within(running()).getByRole("heading")).toHaveTextContent(
+      "Deploying release at 2222222",
+    );
+
+    server.set("dep-1", { status: "starting" });
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(currentStep()).toHaveTextContent("Starting");
 
     server.set("dep-1", { status: "live", finished_at: "2026-11-09T12:01:00Z" });
     server.set("dep-live", { status: "superseded" });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Deployment in progress" }),
+    ).not.toBeInTheDocument();
     expect(rows("Recent Deployments")[1]).toHaveTextContent(/dep-1.*Live|Live.*dep-1/);
     expect(screen.getByRole("region", { name: "Live Deployment" })).toHaveTextContent("2222222");
 
@@ -112,11 +136,61 @@ describe("the Deploy button", () => {
     );
   });
 
-  it("shows no queue when every Deployment has finished", async () => {
+  it("shows nothing in progress and no queue when every Deployment has finished", async () => {
     renderApp("/apps/app7", { api: deploymentsServer(app, [live]).api });
 
     await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(
+      screen.queryByRole("region", { name: "Deployment in progress" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
+  });
+});
+
+describe("a Deployment in progress", () => {
+  const building = aDeployment({
+    id: "dep-run",
+    app_id: "app7",
+    ref: "v2",
+    commit: "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    image: "",
+    status: "building",
+    created_at: "2026-11-09T15:14:02Z",
+    finished_at: undefined,
+  });
+
+  // The four steps, in order.
+  function steps() {
+    return within(screen.getByRole("region", { name: "Deployment in progress" })).getAllByRole(
+      "listitem",
+    );
+  }
+
+  it("shows what is deployed and its four steps, the current one marked", async () => {
+    renderApp("/apps/app7", { api: deploymentsServer(app, [live, building]).api });
+
+    const block = await screen.findByRole("region", { name: "Deployment in progress" });
+    expect(within(block).getByRole("heading")).toHaveTextContent("Deploying v2 at 2222222");
+    expect(steps().map((s) => s.textContent)).toEqual([
+      expect.stringMatching(/^✓Queued, done/),
+      expect.stringMatching(/^2Building/),
+      expect.stringMatching(/^3Starting/),
+      expect.stringMatching(/^4Live.*Replaces 1111111/),
+    ]);
+    expect(steps().map((s) => s.getAttribute("aria-current"))).toEqual([null, "step", null, null]);
+  });
+
+  it("opens its Deployment Log", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: {
+        ...deploymentsServer(app, [live, building]).api,
+        "GET /api/v1/apps/app7/deployments/dep-run/logs": () => json([]),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "View Deployment Log" }));
+
+    expect(await screen.findByRole("dialog")).toHaveAccessibleName(/Deployment dep-run/);
   });
 });
 
