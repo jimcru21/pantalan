@@ -68,7 +68,7 @@ describe("an Image App", () => {
   const digest = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 
   it("shows its Image in place of repository and branch on its page, and its digest short", async () => {
-    renderApp("/apps/app8", {
+    renderApp("/apps/app8/settings", {
       api: appPageApi(image, [
         aDeployment({ app_id: "app8", ref: image.image, commit: digest, build_type: "image" }),
       ]),
@@ -91,7 +91,7 @@ describe("an Image App", () => {
       build_type: "dockerfile",
       image: "",
     });
-    renderApp("/apps/app8", {
+    renderApp("/apps/app8/deployments", {
       api: appPageApi(git, [
         aDeployment({
           id: "dep2",
@@ -158,11 +158,56 @@ describe("an App's page", () => {
     finished_at: undefined,
   });
 
-  it("shows its settings, its live Deployment and its Deployment history", async () => {
+  it("shows what's live under its name", async () => {
     renderApp("/apps/app7", { api: appPageApi(app, [queued, failed, live]) });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
-    const settings = screen.getByRole("region", { name: "Settings" });
+    const current = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(current).toHaveTextContent(/Commit\s*1111111/);
+    expect(current).toHaveTextContent(/Ref\s*v1/);
+    expect(within(current).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
+      "href",
+      "https://shop.example.com",
+    );
+    // Live, though a newer Deployment failed and another is queued.
+    expect(screen.getByRole("heading", { level: 1, name: "shop" }).parentElement).toHaveTextContent(
+      "Live",
+    );
+  });
+
+  it("opens on Overview: what's on its way, and its newest Deployments", async () => {
+    renderApp("/apps/app7", { api: appPageApi(app, [queued, failed, live]) });
+
+    const tabs = within(await screen.findByRole("navigation", { name: "App" }));
+    expect(tabs.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("region", { name: "Queue" })).toHaveTextContent(/dep3.*Queued.*v3/);
+    const recent = within(screen.getByRole("region", { name: "Recent Deployments" })).getAllByRole(
+      "row",
+    );
+    expect(recent).toHaveLength(4);
+    expect(recent[1]).toHaveTextContent("Queued");
+    expect(recent[2]).toHaveTextContent("Failed");
+    expect(recent[3]).toHaveTextContent("Live");
+  });
+
+  it("goes from tab to tab, each at its own address", async () => {
+    const { user } = renderApp("/apps/app7", { api: appPageApi(app, [failed, live]) });
+    const tabs = within(await screen.findByRole("navigation", { name: "App" }));
+
+    // The counts say what's inside.
+    expect(tabs.getByRole("link", { name: "Deployments 2" })).toBeInTheDocument();
+    await user.click(tabs.getByRole("link", { name: "Settings" }));
+
+    expect(window.location.pathname).toBe("/apps/app7/settings");
+    expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(tabs.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
+    expect(await screen.findByRole("region", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Recent Deployments" })).not.toBeInTheDocument();
+  });
+
+  it("shows its settings on the Settings tab", async () => {
+    renderApp("/apps/app7/settings", { api: appPageApi(app, [queued, failed, live]) });
+
+    const settings = await screen.findByRole("region", { name: "Settings" });
     for (const value of [
       "https://github.com/example/shop.git",
       "release",
@@ -173,12 +218,12 @@ describe("an App's page", () => {
       expect(settings).toHaveTextContent(value);
     }
     expect(settings).toHaveTextContent(/Internal name\s*shop-internal/);
+  });
 
-    const current = screen.getByRole("region", { name: "Live Deployment" });
-    expect(current).toHaveTextContent("1111111");
-    expect(current).toHaveTextContent("v1");
-    expect(current).toHaveTextContent("pantalan/shop:1111111");
+  it("shows its whole Deployment history on the Deployments tab", async () => {
+    renderApp("/apps/app7/deployments", { api: appPageApi(app, [queued, failed, live]) });
 
+    await screen.findByRole("region", { name: "Deployments" });
     const history = within(screen.getByRole("region", { name: "Deployments" })).getAllByRole("row");
     // The header, then newest first.
     expect(history).toHaveLength(4);
@@ -192,7 +237,7 @@ describe("an App's page", () => {
   });
 
   it("shows the port its live Deployment detected when the App sets none", async () => {
-    renderApp("/apps/app7", {
+    renderApp("/apps/app7/settings", {
       api: appPageApi({ ...app, port: 0 }, [aDeployment({ ...live, port: 8080 })]),
     });
 
@@ -201,7 +246,7 @@ describe("an App's page", () => {
   });
 
   it("says the port will be detected when the App sets none and nothing is live", async () => {
-    renderApp("/apps/app7", { api: appPageApi({ ...app, port: 0 }, [failed]) });
+    renderApp("/apps/app7/settings", { api: appPageApi({ ...app, port: 0 }, [failed]) });
 
     const settings = await screen.findByRole("region", { name: "Settings" });
     expect(settings).toHaveTextContent("Detect automatically");
@@ -211,10 +256,12 @@ describe("an App's page", () => {
     renderApp("/apps/app7", { api: appPageApi(app, []) });
 
     const current = await screen.findByRole("region", { name: "Live Deployment" });
-    expect(current).toHaveTextContent("No live Deployment");
-    expect(screen.getByRole("region", { name: "Deployments" })).toHaveTextContent(
+    expect(current).toHaveTextContent("no live Deployment");
+    expect(screen.getByRole("region", { name: "Recent Deployments" })).toHaveTextContent(
       "Not deployed yet.",
     );
+    expect(screen.getByText("Not deployed")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
   });
 
   it("links up to its Project by name", async () => {

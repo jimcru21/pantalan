@@ -440,11 +440,11 @@ describe("editing an App", () => {
     ...noConnections,
   });
 
-  it("opens a dialog over the App's page", async () => {
+  it("opens a dialog over the App's Settings tab", async () => {
     const { dialog } = await openEdit(editApi(app));
 
     expect(await within(dialog).findByLabelText("Name")).toHaveValue("shop");
-    expect(window.location.pathname).toBe("/apps/app7");
+    expect(window.location.pathname).toBe("/apps/app7/settings");
   });
 
   it("has no address of its own: the old one is not found", async () => {
@@ -485,7 +485,7 @@ describe("editing an App", () => {
     await user.click(d.getByRole("button", { name: "Save" }));
 
     await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
-    expect(window.location.pathname).toBe("/apps/app7");
+    expect(window.location.pathname).toBe("/apps/app7/settings");
     const settings = screen.getByRole("region", { name: "Settings" });
     await vi.waitFor(() => expect(settings).toHaveTextContent("release"));
     expect(settings).toHaveTextContent("8080");

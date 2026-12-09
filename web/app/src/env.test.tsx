@@ -34,9 +34,9 @@ function envApi(initial = envText, put?: (body: AppEnv) => Response) {
   };
 }
 
-describe("an App's env vars on its page", () => {
+describe("an App's Env vars tab", () => {
   it("shows their names but never their values, and opens the editor", async () => {
-    const { user, calls } = renderApp("/apps/app7", {
+    const { user, calls } = renderApp("/apps/app7/env", {
       api: { ...appPageApi(app, [aDeployment()]), ...envApi().api },
     });
 
@@ -48,11 +48,11 @@ describe("an App's env vars on its page", () => {
 
     await user.click(within(env).getByRole("button", { name: "Edit env vars" }));
     expect(screen.getByRole("dialog", { name: "Env vars of shop" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/apps/app7");
+    expect(window.location.pathname).toBe("/apps/app7/env");
   });
 
   it("says so when the App has none", async () => {
-    renderApp("/apps/app7", { api: appPageApi({ ...app, env_names: [] }, []) });
+    renderApp("/apps/app7/env", { api: appPageApi({ ...app, env_names: [] }, []) });
 
     const env = await screen.findByRole("region", { name: "Env vars" });
     expect(env).toHaveTextContent("No env vars.");
@@ -78,10 +78,14 @@ describe("the env editor", () => {
     expect(await within(dialog).findByLabelText("Env vars")).toHaveValue(envText);
   });
 
-  it("has no address of its own: the old one is not found", async () => {
-    renderApp("/apps/app7/env", { api: { ...appPageApi(app, []), ...envApi().api } });
+  it("has no address of its own: the Env vars tab's address opens it closed", async () => {
+    const { calls } = renderApp("/apps/app7/env", {
+      api: { ...appPageApi(app, []), ...envApi().api },
+    });
 
-    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Env vars" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.map((c) => c.path)).not.toContain("/api/v1/apps/app7/env");
   });
 
   it("shows a refused line's number beside the text and keeps what was typed", async () => {

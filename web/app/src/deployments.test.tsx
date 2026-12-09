@@ -20,6 +20,11 @@ function rows(region: string) {
   return within(screen.getByRole("region", { name: region })).getAllByRole("row");
 }
 
+// The Deployments on their way, in the order they run.
+function queue() {
+  return within(screen.getByRole("region", { name: "Queue" })).getAllByRole("listitem");
+}
+
 describe("the Deploy button", () => {
   it("deploys the branch's latest commit and shows the queued Deployment", async () => {
     const server = deploymentsServer(app, [live]);
@@ -32,9 +37,10 @@ describe("the Deploy button", () => {
     expect(deploy?.path).toBe("/api/v1/apps/app7/deployments");
     await expect(deploy?.request.text()).resolves.toBe("");
     // Newest first, under the header.
-    await within(screen.getByRole("region", { name: "Deployments" })).findByText("Queued");
-    expect(rows("Deployments")[1]).toHaveTextContent("release");
-    expect(rows("Deployments")[2]).toHaveTextContent("Live");
+    await within(screen.getByRole("region", { name: "Recent Deployments" })).findByText("Queued");
+    expect(rows("Recent Deployments")[1]).toHaveTextContent("dep-1");
+    expect(rows("Recent Deployments")[2]).toHaveTextContent("Live");
+    expect(queue()[0]).toHaveTextContent(/dep-1.*Queued.*release/);
   });
 
   it("queues two Deployments for two quick clicks, shown in order", async () => {
@@ -52,12 +58,11 @@ describe("the Deploy button", () => {
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
     // The queue runs oldest first: dep-1, then dep-2.
     await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-1");
-    const queue = rows("Queue");
-    expect(queue).toHaveLength(3);
-    expect(queue[1]).toHaveTextContent(/1.*dep-1.*Queued/);
-    expect(queue[2]).toHaveTextContent(/2.*dep-2.*Queued/);
+    expect(queue()).toHaveLength(2);
+    expect(queue()[0]).toHaveTextContent(/1.*dep-1.*Queued/);
+    expect(queue()[1]).toHaveTextContent(/2.*dep-2.*Queued/);
     // The history stays newest first.
-    const history = rows("Deployments");
+    const history = rows("Recent Deployments");
     expect(history).toHaveLength(4);
     expect(history[1]).toHaveTextContent("dep-2");
     expect(history[2]).toHaveTextContent("dep-1");
@@ -75,13 +80,13 @@ describe("the Deploy button", () => {
 
     server.set("dep-1", { status: "building", commit: "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(rows("Queue")[1]).toHaveTextContent("Building");
+    expect(queue()[0]).toHaveTextContent("Building");
 
     server.set("dep-1", { status: "live", finished_at: "2026-11-09T12:01:00Z" });
     server.set("dep-live", { status: "superseded" });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    expect(screen.getByRole("region", { name: "Queue" })).toHaveTextContent("Nothing queued.");
-    expect(rows("Deployments")[1]).toHaveTextContent(/dep-1.*Live|Live.*dep-1/);
+    expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
+    expect(rows("Recent Deployments")[1]).toHaveTextContent(/dep-1.*Live|Live.*dep-1/);
     expect(screen.getByRole("region", { name: "Live Deployment" })).toHaveTextContent("2222222");
 
     // Every Deployment is final: no more polling.
@@ -106,12 +111,11 @@ describe("the Deploy button", () => {
     );
   });
 
-  it("says nothing is queued when every Deployment has finished", async () => {
+  it("shows no queue when every Deployment has finished", async () => {
     renderApp("/apps/app7", { api: deploymentsServer(app, [live]).api });
 
-    expect(await screen.findByRole("region", { name: "Queue" })).toHaveTextContent(
-      "Nothing queued.",
-    );
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
   });
 });
 
@@ -265,7 +269,9 @@ describe("a Deployment's page", () => {
   });
 
   it("is reached from the App's Deployment history", async () => {
-    const { user } = renderApp("/apps/app7", { api: deploymentsServer(app, [live, failed]).api });
+    const { user } = renderApp("/apps/app7/deployments", {
+      api: deploymentsServer(app, [live, failed]).api,
+    });
 
     const history = await screen.findByRole("region", { name: "Deployments" });
     await user.click(within(history).getByRole("link", { name: "dep-bad" }));

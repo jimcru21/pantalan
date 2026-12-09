@@ -2,6 +2,7 @@
 // show their LogStream with this.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { LogStream } from "@/api/streams";
+import { cn } from "@/lib/utils";
 
 // Why a stream ended for good without done.
 const refusals: Partial<Record<LogStream["state"], string>> = {
@@ -17,18 +18,20 @@ const refusals: Partial<Record<LogStream["state"], string>> = {
  * shown, ends with "End of the log." once the stream is done (`end`
  * replaces that line), and says why when the server refused the stream:
  * signed out, or refused with the session live, or unreachable. `empty`
- * shows while there's no output yet.
+ * shows while there's no output yet. `className` sizes the box.
  */
 export function LogView({
   stream,
   label,
   empty = "No output yet.",
   end = "End of the log.",
+  className,
 }: {
   stream: LogStream;
   label: string;
   empty?: ReactNode;
   end?: ReactNode;
+  className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const refusal = refusals[stream.state];
@@ -54,7 +57,10 @@ export function LogView({
         // Focusable, so the keyboard can scroll it.
         tabIndex={0}
         onScroll={onScroll}
-        className="max-h-[60vh] min-h-24 overflow-auto bg-secondary px-4 py-3 font-mono text-xs leading-[1.55]"
+        className={cn(
+          "max-h-[60vh] min-h-24 overflow-auto bg-secondary px-4 py-3 font-mono text-xs leading-[1.55]",
+          className,
+        )}
       >
         {stream.omitted && (
           <p className="m-0 text-muted-foreground italic">Earlier output omitted</p>
