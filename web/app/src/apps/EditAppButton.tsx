@@ -8,8 +8,8 @@ import { buttonClass } from "@/components/form";
  * The App page's Edit: a modal dialog holding the App form, starting from
  * the App's settings. It mounts only while open, so each opening starts
  * from what the App has now. Saving starts no Deployment: the settings
- * take effect on the next one, but a new domain, Project or name applies
- * to the live one at once.
+ * take effect on the next one, but a new Project or name applies to the
+ * live one at once. Domains have their own tab.
  */
 export function EditAppButton({ app }: { app: App }) {
   const update = useUpdateApp(app.id);
@@ -33,7 +33,7 @@ export function EditAppButton({ app }: { app: App }) {
             initial={valuesOf(app)}
             submitLabel="Save"
             onCancel={close}
-            note="Changes take effect on the next Deployment, but a new domain, Project or name applies to the live one at once. Saving doesn't deploy."
+            note="Changes take effect on the next Deployment, but a new Project or name applies to the live one at once. Saving doesn't deploy."
             onSubmit={(settings) => update.mutateAsync(settings).then(() => close())}
             error={update.error}
             pending={update.isPending}

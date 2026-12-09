@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
-import { ExternalLink } from "lucide-react";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { isNotFound, useApp, useDeployments } from "@/api/apps";
@@ -9,6 +8,7 @@ import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
 import { DeleteAppButton } from "@/apps/DeleteAppButton";
 import { DeployButton } from "@/apps/DeployButton";
+import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
@@ -28,9 +28,9 @@ const useTab = () => useOutletContext<AppTab>();
 
 /**
  * An App's page, addressed by its ID (names aren't unique): a header band
- * with its status, its domain, what's live and Deploy, then its tabs, each
- * at its own address under the App's: Overview, Deployments, Logs, Env
- * vars and Settings.
+ * with its status, its Domain, what's live and Deploy, then its tabs, each
+ * at its own address under the App's: Overview, Deployments, Logs,
+ * Domains, Env vars and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
@@ -79,6 +79,7 @@ function Tabs({ app, deployments }: AppTab) {
     [base, "Overview"],
     [`${base}/deployments`, "Deployments", deployments?.length],
     [`${base}/logs`, "Logs"],
+    [`${base}/domains`, "Domains", app.domains.length],
     [`${base}/env`, "Env vars", app.env_names.length],
     [`${base}/settings`, "Settings"],
   ];
@@ -108,7 +109,7 @@ function Tabs({ app, deployments }: AppTab) {
   );
 }
 
-// Under the title: the App's domain, and the Deployment serving it now.
+// Under the title: the App's Domain, and the Deployment serving it now.
 function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment }) {
   return (
     <section
@@ -117,15 +118,11 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
     >
       {deployment ? (
         <>
-          <a
-            href={`https://${app.domain}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-sm font-semibold text-primary no-underline hover:underline"
-          >
-            {app.domain}
-            <ExternalLink aria-hidden className="size-3.5" />
-          </a>
+          <DomainLink
+            app={app}
+            icon
+            className="text-sm font-semibold text-primary no-underline hover:underline"
+          />
           <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
             {(
               [
@@ -146,8 +143,10 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
         </>
       ) : (
         <p className="m-0">
-          <span className="font-semibold text-foreground">{app.domain}</span>: no live Deployment,
-          so nothing is serving it.
+          <span className="font-semibold text-foreground">
+            <DomainLink app={app} />
+          </span>
+          : no live Deployment, so nothing is serving it.
         </p>
       )}
     </section>
@@ -216,6 +215,12 @@ export function AppEnvTab() {
   );
 }
 
+/** The Domains tab: where the App is served, and adding and removing Domains. */
+export function AppDomainsTab() {
+  const { app } = useTab();
+  return <DomainsPanel app={app} />;
+}
+
 /** The Settings tab: the App's settings, then deleting it, set apart. */
 export function AppSettingsTab() {
   const { app, deployments } = useTab();
@@ -238,8 +243,8 @@ export function AppSettingsTab() {
         </h2>
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-            Removes its container, images, route, Deployment Logs, history, settings and env vars
-            from this Node. This can't be undone.
+            Removes its container, images, routes, Domains, Deployment Logs, history, settings and
+            env vars from this Node. This can't be undone.
           </p>
           <DeleteAppButton app={app} deployments={deployments?.length} />
         </div>
@@ -261,12 +266,6 @@ function settings(app: App, live?: Deployment): [string, ReactNode][] {
           ["Branch", <Mono>{app.branch}</Mono>] as [string, ReactNode],
         ]),
     ["Build type", app.build_type],
-    [
-      "Domain",
-      <a href={`https://${app.domain}`} target="_blank" rel="noreferrer">
-        {app.domain}
-      </a>,
-    ],
     [
       "Port",
       app.port ? (

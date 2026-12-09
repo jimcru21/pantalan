@@ -26,7 +26,6 @@ const fields = [
   "image",
   "registry_username",
   "registry_password",
-  "domain",
   "port",
   "dockerfile_path",
   "docker_context",
@@ -44,7 +43,6 @@ export const newApp: Values = {
   image: "",
   registry_username: "",
   registry_password: "",
-  domain: "",
   port: "",
   dockerfile_path: "",
   docker_context: "",
@@ -63,7 +61,6 @@ export function valuesOf(app: App): Values {
     registry_username: app.registry_username,
     // Write-only: the API never returns it, and a blank one keeps the saved one.
     registry_password: "",
-    domain: app.domain,
     port: app.port ? String(app.port) : "",
     dockerfile_path: app.dockerfile_path,
     docker_context: app.docker_context,
@@ -301,13 +298,6 @@ export function AppForm({
       )}
       <div className="grid gap-4.5 sm:grid-cols-2">
         <Field
-          label="Domain"
-          error={byField.domain}
-          hint="A bare hostname whose DNS points at this Node."
-        >
-          {text("domain")}
-        </Field>
-        <Field
           label="Port"
           error={byField.port}
           hint="Leave empty to detect it: the PORT env var, else the image's one exposed port, else 3000."
@@ -368,7 +358,6 @@ function settingsOf(values: Values): AppSettings {
     image: values.image,
     registry_username: values.registry_username,
     registry_password: values.registry_password,
-    domain: values.domain,
     port: values.port.trim() !== "" && Number.isFinite(port) ? port : 0,
     dockerfile_path: values.dockerfile_path,
     docker_context: values.docker_context,

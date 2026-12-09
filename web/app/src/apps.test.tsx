@@ -129,7 +129,6 @@ describe("an App's page", () => {
     repo_url: "https://github.com/example/shop.git",
     branch: "release",
     build_type: "dockerfile",
-    domain: "shop.example.com",
     port: 3000,
   });
   const live = aDeployment({
@@ -164,10 +163,6 @@ describe("an App's page", () => {
     const current = await screen.findByRole("region", { name: "Live Deployment" });
     expect(current).toHaveTextContent(/Commit\s*1111111/);
     expect(current).toHaveTextContent(/Ref\s*v1/);
-    expect(within(current).getByRole("link", { name: "shop.example.com" })).toHaveAttribute(
-      "href",
-      "https://shop.example.com",
-    );
     // Live, though a newer Deployment failed and another is queued.
     expect(screen.getByRole("heading", { level: 1, name: "shop" }).parentElement).toHaveTextContent(
       "Live",
@@ -208,13 +203,7 @@ describe("an App's page", () => {
     renderApp("/apps/app7/settings", { api: appPageApi(app, [queued, failed, live]) });
 
     const settings = await screen.findByRole("region", { name: "Settings" });
-    for (const value of [
-      "https://github.com/example/shop.git",
-      "release",
-      "dockerfile",
-      "shop.example.com",
-      "3000",
-    ]) {
+    for (const value of ["https://github.com/example/shop.git", "release", "dockerfile", "3000"]) {
       expect(settings).toHaveTextContent(value);
     }
     expect(settings).toHaveTextContent(/Internal name\s*shop-internal/);

@@ -156,8 +156,7 @@ function StillServing({ live, app }: { live: Deployment; app: App }) {
         {live.id}
       </Link>{" "}
       ({live.ref}
-      {live.commit && <> at {formatRevision(live.commit)}</>}) is still live and serving{" "}
-      {app.domain}.
+      {live.commit && <> at {formatRevision(live.commit)}</>}) is still live.
     </p>
   );
 }

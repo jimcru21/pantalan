@@ -6,7 +6,7 @@ import { aDeployment, anApp } from "@/test/fixtures";
 import { json, type FakeEventSource } from "@/test/network";
 import { renderApp } from "@/test/render";
 
-const app = anApp({ id: "app7", name: "shop", domain: "shop.example.com" });
+const app = anApp({ id: "app7", name: "shop" });
 const live = aDeployment({ id: "dep-1", app_id: "app7", status: "live" });
 const logURL = "/api/v1/apps/app7/log/stream";
 

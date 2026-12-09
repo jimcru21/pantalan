@@ -21,7 +21,6 @@ const created = anApp({
   repo_url: "https://github.com/example/shop.git",
   branch: "release",
   build_type: "dockerfile",
-  domain: "shop.example.com",
   port: 3000,
   dockerfile_path: "services/shop/Dockerfile",
   docker_context: ".",
@@ -35,7 +34,6 @@ async function fillIn(user: ReturnType<typeof renderApp>["user"], dialog: HTMLEl
   await user.type(await d.findByLabelText("Repository"), "https://github.com/example/shop.git");
   await user.clear(d.getByLabelText("Branch"));
   await user.type(d.getByLabelText("Branch"), "release");
-  await user.type(d.getByLabelText("Domain"), "shop.example.com");
   await user.type(d.getByLabelText("Port"), "3000");
   await user.type(d.getByLabelText("Dockerfile path"), "services/shop/Dockerfile");
   await user.type(d.getByLabelText("Docker context"), ".");
@@ -47,8 +45,8 @@ function expectTyped(dialog: HTMLElement) {
   expect(d.getByLabelText("Name")).toHaveValue("shop");
   expect(d.getByLabelText("Repository")).toHaveValue("https://github.com/example/shop.git");
   expect(d.getByLabelText("Branch")).toHaveValue("release");
-  expect(d.getByLabelText("Domain")).toHaveValue("shop.example.com");
   expect(d.getByLabelText("Port")).toHaveValue("3000");
+  expect(d.queryByLabelText("Domain")).not.toBeInTheDocument(); // Domains have their own tab
   expect(d.getByLabelText("Dockerfile path")).toHaveValue("services/shop/Dockerfile");
   expect(d.getByLabelText("Docker context")).toHaveValue(".");
   expect(d.getByLabelText("Build stage")).toHaveValue("runtime");
@@ -185,7 +183,6 @@ describe("creating an App", () => {
       image: "",
       registry_username: "",
       registry_password: "",
-      domain: "shop.example.com",
       port: 3000,
       dockerfile_path: "services/shop/Dockerfile",
       docker_context: ".",
@@ -194,7 +191,7 @@ describe("creating an App", () => {
   });
 
   it("shows a validation error beside its field, staying open with what was typed", async () => {
-    let answer = fieldError(409, "domain", "domain shop.example.com is used by app blog");
+    let answer = fieldError(409, "name", "app blog in this Project has the Internal name shop");
     const { user, dialog } = await openNewApp({
       "POST /api/v1/apps": () => answer(),
       ...appPageApi(created, []),
@@ -205,20 +202,20 @@ describe("creating an App", () => {
     await fillIn(user, dialog);
     await user.click(d.getByRole("button", { name: "Create App" }));
 
-    const domain = d.getByLabelText("Domain");
-    expect(await d.findByText("domain shop.example.com is used by app blog")).toBeVisible();
-    expect(domain).toHaveAttribute("aria-invalid", "true");
-    expect(domain).toHaveAccessibleDescription(/domain shop\.example\.com is used by app blog/);
-    expect(domain).toHaveFocus();
-    expect(d.getByLabelText("Name")).not.toHaveAttribute("aria-invalid", "true");
-    expect(d.getByLabelText("Port")).not.toHaveAccessibleDescription(/used by app/);
+    const name = d.getByLabelText("Name");
+    expect(await d.findByText("app blog in this Project has the Internal name shop")).toBeVisible();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveAccessibleDescription(/app blog in this Project has the Internal name shop/);
+    expect(name).toHaveFocus();
+    expect(d.getByLabelText("Port")).not.toHaveAttribute("aria-invalid", "true");
+    expect(d.getByLabelText("Port")).not.toHaveAccessibleDescription(/Internal name/);
     expectTyped(dialog);
     expect(screen.getByRole("dialog", { name: "New App" })).toBe(dialog);
     expect(window.location.pathname).toBe("/projects/p1");
 
-    answer = () => json<App>({ ...created, domain: "shop2.example.com" }, { status: 201 });
-    await user.clear(domain);
-    await user.type(domain, "shop2.example.com");
+    answer = () => json<App>(created, { status: 201 });
+    await user.clear(name);
+    await user.type(name, "shop");
     await user.click(d.getByRole("button", { name: "Create App" }));
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
   });
@@ -312,7 +309,6 @@ describe("creating an App", () => {
     }
     await user.type(d.getByLabelText("Name"), "shop");
     await user.type(field, "ghcr.io/example/shop:1.4");
-    await user.type(d.getByLabelText("Domain"), "shop.example.com");
     await user.click(d.getByRole("button", { name: "Create App" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
@@ -322,7 +318,6 @@ describe("creating an App", () => {
       name: "shop",
       build_type: "image",
       image: "ghcr.io/example/shop:1.4",
-      domain: "shop.example.com",
     } satisfies Partial<CreateAppRequest>);
   });
 
@@ -342,7 +337,6 @@ describe("creating an App", () => {
     await user.type(d.getByLabelText("Image"), "ghcr.io/example/shop:1.4");
     await user.type(d.getByLabelText("Username"), "example-bot");
     await user.type(d.getByLabelText("Password"), "ghp_token");
-    await user.type(d.getByLabelText("Domain"), "shop.example.com");
     await user.click(d.getByRole("button", { name: "Create App" }));
 
     await screen.findByRole("heading", { level: 1, name: "shop" });
@@ -427,7 +421,6 @@ describe("editing an App", () => {
     repo_url: "https://github.com/example/shop.git",
     branch: "main",
     build_type: "dockerfile",
-    domain: "shop.example.com",
     port: 3000,
     dockerfile_path: "web/Dockerfile",
     env_names: ["DATABASE_URL"],
@@ -444,6 +437,7 @@ describe("editing an App", () => {
     const { dialog } = await openEdit(editApi(app));
 
     expect(await within(dialog).findByLabelText("Name")).toHaveValue("shop");
+    expect(within(dialog).queryByLabelText("Domain")).not.toBeInTheDocument();
     expect(window.location.pathname).toBe("/apps/app7/settings");
   });
 
@@ -473,7 +467,6 @@ describe("editing an App", () => {
     );
     expect(d.getByLabelText("Branch")).toHaveValue("main");
     expect(d.getByLabelText("Build type")).toHaveValue("dockerfile");
-    expect(d.getByLabelText("Domain")).toHaveValue("shop.example.com");
     expect(d.getByLabelText("Port")).toHaveValue("3000");
     expect(d.getByLabelText("Dockerfile path")).toHaveValue("web/Dockerfile");
     expect(d.getByText(/take effect on the next Deployment/)).toBeInTheDocument();
@@ -499,7 +492,6 @@ describe("editing an App", () => {
       image: "",
       registry_username: "",
       registry_password: "",
-      domain: "shop.example.com",
       port: 8080,
       dockerfile_path: "web/Dockerfile",
       docker_context: "",

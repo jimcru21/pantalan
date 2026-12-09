@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * The App page's Delete: a modal dialog that says what deleting removes
- * and makes the Admin type the App's domain, exactly, before its button
+ * and makes the Admin type the App's name, exactly, before its button
  * works. Success lands on the Apps list. A refusal (a Deployment of the
  * App still running, say) shows in the dialog, which stays open.
  */
@@ -19,7 +19,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
   const navigate = useNavigate();
   const confirm = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
-  const matches = typed === app.domain;
+  const matches = typed === app.name;
 
   const submit = (event: FormEvent, close: () => void) => {
     event.preventDefault();
@@ -55,9 +55,13 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
             <ul className="m-0 grid list-disc gap-1 pl-5">
               <li>its container, so the App stops running,</li>
               <li>its images,</li>
-              <li>
-                its route, so <span className="font-mono">{app.domain}</span> is no longer served,
-              </li>
+              {app.domains.length > 0 && (
+                <li>
+                  its routes and Domains, so{" "}
+                  <span className="font-mono">{app.domains.map((d) => d.hostname).join(", ")}</span>{" "}
+                  {app.domains.length > 1 ? "are" : "is"} no longer served,
+                </li>
+              )}
               <li>its Deployment Logs,</li>
               <li>
                 its Deployments
@@ -72,7 +76,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
               Couldn't delete {app.name}: {del.error.message}
             </FormAlert>
           )}
-          <Field label={`Type ${app.domain} to confirm`}>
+          <Field label={`Type ${app.name} to confirm`}>
             {(c) => (
               <input
                 {...c}

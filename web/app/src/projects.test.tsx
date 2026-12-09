@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
 import type { ErrorResponse, GitHubConnection, ProjectSettings } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDeployment, aProject } from "@/test/fixtures";
+import { aDeployment, aDomain, aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -116,7 +116,7 @@ describe("a Project's page", () => {
           id: "a1",
           project_id: "p1",
           name: "web",
-          domain: "web.example.com",
+          domains: [aDomain({ hostname: "web.example.com" })],
           branch: "release",
         }),
         anAppListItem({ id: "a3", project_id: "p1", name: "api", latest_deployment: undefined }),
@@ -130,12 +130,12 @@ describe("a Project's page", () => {
     const cards = within(list).getAllByRole("listitem");
     expect(cards).toHaveLength(2);
     const [web, api] = cards as [HTMLElement, HTMLElement];
-    // The name is the card's only link; the domain is plain text.
+    // The name's link, and the Domain's.
     expect(within(web).getAllByRole("link")).toEqual([
       within(web).getByRole("link", { name: "web" }),
+      within(web).getByRole("link", { name: "web.example.com" }),
     ]);
     expect(within(web).getByRole("link", { name: "web" })).toHaveAttribute("href", "/apps/a1");
-    expect(within(web).getByText("web.example.com")).toBeInTheDocument();
     expect(within(web).getByText("Branch")).toBeInTheDocument();
     expect(within(web).getByText("release")).toBeInTheDocument();
     expect(within(web).getByText("Live")).toBeInTheDocument();

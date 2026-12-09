@@ -5,7 +5,7 @@ import { aDeployment, anApp } from "@/test/fixtures";
 import { json, type FakeEventSource } from "@/test/network";
 import { renderApp } from "@/test/render";
 
-const app = anApp({ id: "app7", name: "shop", domain: "shop.example.com" });
+const app = anApp({ id: "app7", name: "shop" });
 const building = aDeployment({
   id: "dep-9",
   app_id: "app7",
