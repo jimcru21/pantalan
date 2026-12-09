@@ -8,18 +8,18 @@ import { ApiError } from "@/api/client";
 import { cn } from "@/lib/utils";
 
 const control =
-  "w-full rounded-md border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
+  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
 
 /** Classes for a text <input> (or <select>) inside a Field. */
 export const inputClass = control;
 
 export const buttonClass = {
   primary:
-    "inline-flex cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70",
+    "inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70",
   secondary:
-    "inline-flex cursor-pointer items-center justify-center rounded-md border bg-card px-3.5 py-2 font-medium text-foreground no-underline hover:bg-secondary",
+    "inline-flex cursor-pointer items-center justify-center rounded-sm border bg-card px-3.5 py-2 font-medium text-foreground no-underline hover:bg-secondary",
   small:
-    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline hover:bg-secondary",
+    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline hover:bg-secondary",
 };
 
 /** What a Field hands its control: spread it onto the <input> or <select>. */
@@ -83,7 +83,7 @@ export function FormAlert({ children, className }: { children: ReactNode; classN
     <div
       role="alert"
       className={cn(
-        "rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive",
+        "rounded-sm bg-destructive-soft px-3 py-2.5 text-meta text-destructive",
         className,
       )}
     >

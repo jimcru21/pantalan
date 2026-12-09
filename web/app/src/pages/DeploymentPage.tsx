@@ -55,7 +55,7 @@ export function DeploymentPage() {
     return (
       <Page title={title} up={up}>
         {deployment.error ? (
-          <div className="rounded-lg border bg-card shadow-card">
+          <div className="rounded-md border bg-card shadow-card">
             <Alert>{deployment.error.message}</Alert>
           </div>
         ) : (

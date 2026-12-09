@@ -226,7 +226,7 @@ export function AppSettingsTab() {
       </Panel>
       <section
         aria-label="Delete this App"
-        className="rounded-lg border border-destructive/30 bg-card shadow-card"
+        className="rounded-md border border-destructive/30 bg-card shadow-card"
       >
         <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
           Delete this App
@@ -392,7 +392,7 @@ function Mono({ children }: { children: ReactNode }) {
 
 function ErrorCard({ error }: { error: Error }) {
   return (
-    <div className="rounded-lg border bg-card shadow-card">
+    <div className="rounded-md border bg-card shadow-card">
       <Alert>{error.message}</Alert>
     </div>
   );

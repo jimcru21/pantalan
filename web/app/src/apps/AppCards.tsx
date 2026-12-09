@@ -26,7 +26,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
     return (
       <section
         aria-labelledby={emptyId}
-        className="grid justify-items-start gap-3 rounded-lg border border-dashed p-4"
+        className="grid justify-items-start gap-3 rounded-md border border-dashed p-4"
       >
         <p id={emptyId} className="m-0 text-meta text-muted-foreground">
           No Apps in this Project yet.
@@ -40,7 +40,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
   const rows = rowsOf(apps);
   rows.forEach((ids, row) => ids.forEach((id, col) => place.set(id, [row, col])));
   return (
-    <div className="sm:overflow-x-auto sm:rounded-lg sm:border sm:bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] sm:bg-size-[16px_16px]">
+    <div className="sm:overflow-x-auto sm:rounded-md sm:border sm:bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] sm:bg-size-[16px_16px]">
       <div className="relative sm:w-max">
         <Wires apps={apps} place={place} />
         <ul
@@ -58,7 +58,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                 key={app.id}
                 data-app={app.id}
                 style={{ "--row": row + 1, "--col": col + 1 } as CSSProperties}
-                className="relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-lg border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent"
+                className="relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">

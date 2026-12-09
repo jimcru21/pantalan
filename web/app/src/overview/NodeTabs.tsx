@@ -188,7 +188,7 @@ function DockerTab() {
             type="button"
             onClick={() => void refetch()}
             disabled={isFetching}
-            className="cursor-pointer rounded-md border px-2.5 py-1.25 font-medium hover:bg-secondary disabled:cursor-default disabled:opacity-60"
+            className="cursor-pointer rounded-sm border px-2.5 py-1.25 font-medium hover:bg-secondary disabled:cursor-default disabled:opacity-60"
           >
             Refresh
           </button>
@@ -243,7 +243,7 @@ function EventsTab() {
   if (error) return <LoadError error={error} />;
   if (!data) return null;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-card">
+    <div className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card">
       {data.stream_error && (
         <Alert>Not connected to Docker's event stream, retrying: {data.stream_error}</Alert>
       )}
@@ -297,7 +297,7 @@ function eventDetail(ev: NodeEvent): string {
 function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   if (!isDockerUnreachable(error)) {
     return (
-      <div className="rounded-lg border bg-card shadow-card">
+      <div className="rounded-md border bg-card shadow-card">
         <Alert>{error.message}</Alert>
       </div>
     );
@@ -305,7 +305,7 @@ function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   return (
     <div
       role="alert"
-      className="grid gap-1.5 rounded-lg border bg-card px-4 py-8 text-center shadow-card"
+      className="grid gap-1.5 rounded-md border bg-card px-4 py-8 text-center shadow-card"
     >
       <p className="m-0 font-bold">Docker unreachable</p>
       <p className="m-0 text-muted-foreground">{error.message}</p>
@@ -318,7 +318,7 @@ function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
           <button
             type="button"
             onClick={onRetry}
-            className="cursor-pointer rounded-md border px-2.5 py-1.25 font-medium hover:bg-secondary"
+            className="cursor-pointer rounded-sm border px-2.5 py-1.25 font-medium hover:bg-secondary"
           >
             Refresh
           </button>

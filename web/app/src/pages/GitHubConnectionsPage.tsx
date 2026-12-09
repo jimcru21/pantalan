@@ -21,7 +21,7 @@ export function GitHubConnectionsPage() {
       {removed && (
         <p
           role="status"
-          className="m-0 rounded-md border bg-card px-3 py-2.5 text-meta shadow-card"
+          className="m-0 rounded-sm border bg-card px-3 py-2.5 text-meta shadow-card"
         >
           Removed the GitHub Connection for {removed.account_name}. Its App is still on GitHub:{" "}
           <a href={deleteAppURL(removed)} target="_blank" rel="noreferrer" className={link}>
@@ -31,7 +31,7 @@ export function GitHubConnectionsPage() {
       )}
       {!data && !error && <Loading />}
       {error && !data && (
-        <div className="rounded-lg border bg-card shadow-card">
+        <div className="rounded-md border bg-card shadow-card">
           <Alert>{error.message}</Alert>
         </div>
       )}

@@ -162,7 +162,7 @@ export function AppForm({
       noValidate
       onSubmit={submit}
       className={
-        bare ? "grid gap-4.5" : "grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-card"
+        bare ? "grid gap-4.5" : "grid max-w-2xl gap-4.5 rounded-md border bg-card p-5 shadow-card"
       }
     >
       {other && <FormAlert>{other}</FormAlert>}

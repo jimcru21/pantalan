@@ -58,7 +58,7 @@ export function ProjectPage() {
       }
     >
       {apps.error && !apps.data && (
-        <div className="rounded-lg border bg-card shadow-card">
+        <div className="rounded-md border bg-card shadow-card">
           <Alert>{apps.error.message}</Alert>
         </div>
       )}

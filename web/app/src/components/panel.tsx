@@ -7,7 +7,7 @@ export function Alert({ children }: { children: ReactNode }) {
   return (
     <p
       role="alert"
-      className="mx-4 my-3 rounded-md bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
+      className="mx-4 my-3 rounded-sm bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
     >
       {children}
     </p>
@@ -27,7 +27,7 @@ export function Panel({
   return (
     <section
       aria-label={title}
-      className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-card"
+      className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card"
     >
       <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
         <h2 className="m-0 text-sm font-semibold">{title}</h2>
@@ -106,7 +106,7 @@ export function Table({
   );
   if (bare) return table;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-lg border bg-card shadow-card">{table}</div>
+    <div className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card">{table}</div>
   );
 }
 
