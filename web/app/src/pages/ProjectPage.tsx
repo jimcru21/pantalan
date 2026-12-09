@@ -59,12 +59,7 @@ export function ProjectPage() {
           <Alert>{apps.error.message}</Alert>
         </div>
       )}
-      {apps.data && (
-        <AppCards
-          apps={apps.data.filter((a) => a.project_id === p.id)}
-          empty="No Apps in this Project yet."
-        />
-      )}
+      {apps.data && <AppCards apps={apps.data.filter((a) => a.project_id === p.id)} />}
     </Page>
   );
 }

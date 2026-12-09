@@ -60,6 +60,8 @@ export function NewAppButton({ projectId }: { projectId: string }) {
               onCancel={close}
               onSubmit={(settings) =>
                 create.mutateAsync(settings).then((app) => {
+                  // Closed while creating: the Admin backed out, so stay; the App shows in the list.
+                  if (!dialog.current?.open) return;
                   close();
                   void navigate(`/apps/${encodeURIComponent(app.id)}`);
                 })

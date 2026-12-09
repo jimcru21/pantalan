@@ -6,11 +6,11 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
  * Apps as cards, each with its name, the status of its latest Deployment,
  * its domain and branch. The name's link stretches over the whole card.
  */
-export function AppCards({ apps, empty }: { apps: AppListItem[]; empty: string }) {
+export function AppCards({ apps }: { apps: AppListItem[] }) {
   if (apps.length === 0) {
     return (
       <p className="m-0 rounded-lg border border-dashed p-4 text-meta text-muted-foreground">
-        {empty}
+        No Apps in this Project yet.
       </p>
     );
   }

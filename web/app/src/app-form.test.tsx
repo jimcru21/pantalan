@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
 import type {
   App,
+  AppListItem,
   AppSettings,
   CreateAppRequest,
   ErrorResponse,
@@ -11,7 +12,7 @@ import type {
 import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
 import { anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
+import { openNewApp, projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const created = anApp({
@@ -26,13 +27,6 @@ const created = anApp({
   docker_context: ".",
   build_stage: "runtime",
 });
-
-// The Project page with New App clicked: the New App dialog, open.
-async function openNewApp(api: Api) {
-  const r = renderApp("/projects/p1", { api: { ...projectPageApi(aProject(), []), ...api } });
-  await r.user.click(await screen.findByRole("button", { name: "New App" }));
-  return { ...r, dialog: screen.getByRole("dialog", { name: "New App" }) };
-}
 
 // Fills the create form with created's settings.
 async function fillIn(user: ReturnType<typeof renderApp>["user"], dialog: HTMLElement) {
@@ -116,6 +110,16 @@ describe("creating an App", () => {
       "href",
       "/github-connections",
     );
+  });
+
+  it("follows the GitHub Connection link to its page, closing the dialog", async () => {
+    const { user, dialog } = await openNewApp(noConnections);
+
+    await user.click(await within(dialog).findByRole("link", { name: "GitHub Connection" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "GitHub" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/github-connections");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("builds from a Dockerfile, with its path, context and stage empty, or with Railpack", async () => {
@@ -233,6 +237,27 @@ describe("creating an App", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New App" })).toHaveFocus();
+    expect(window.location.pathname).toBe("/projects/p1");
+  });
+
+  it("stays on the Project page when closed while creating, listing the new App", async () => {
+    let apps: AppListItem[] = [];
+    let respond: (answer: Response) => void = () => {};
+    const { user, dialog } = await openNewApp({
+      ...noConnections,
+      "GET /api/v1/apps": () => json<AppListItem[]>(apps),
+      "POST /api/v1/apps": () => new Promise<Response>((resolve) => (respond = resolve)),
+    });
+    await fillIn(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Create App" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    apps = [anAppListItem({ ...created, latest_deployment: undefined })];
+    respond(json<App>(created, { status: 201 }));
+
+    const list = await screen.findByRole("list", { name: "Apps" });
+    expect(within(list).getByRole("link", { name: "shop" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/projects/p1");
   });
 

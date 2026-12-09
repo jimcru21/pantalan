@@ -5,7 +5,7 @@ import type { App, ErrorResponse, GitHubConnection } from "@/api/generated/httpa
 import { appPageApi } from "@/test/app-fixtures";
 import { aGitHubConnection, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
+import { openNewApp, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const acme = aGitHubConnection();
@@ -50,20 +50,14 @@ const gitHubFails = () =>
     { status: 502 },
   );
 
-// The Project page with New App clicked; d queries the New App dialog.
-async function openNewApp(api: Api) {
-  const r = renderApp("/projects/p1", { api: { ...projectPageApi(aProject(), []), ...api } });
-  await r.user.click(await screen.findByRole("button", { name: "New App" }));
-  return { ...r, d: within(screen.getByRole("dialog", { name: "New App" })) };
-}
-
 describe("the App form's GitHub source", () => {
   it("opens with the Connection preselected and picks a repo, then a branch, starting on its default", async () => {
-    const { user, calls, d } = await openNewApp({
+    const { user, calls, dialog } = await openNewApp({
       ...githubApi([acme]),
       "POST /api/v1/apps": () => json<App>(anApp({ id: "app9" }), { status: 201 }),
       ...appPageApi(anApp({ id: "app9" }), []),
     });
+    const d = within(dialog);
 
     expect(await d.findByRole("tab", { name: "GitHub", selected: true })).toBeInTheDocument();
     expect(d.getByLabelText("Connection")).toHaveValue("conn1");
@@ -98,7 +92,8 @@ describe("the App form's GitHub source", () => {
   });
 
   it("has a Git URL tab with the pasted URL and free-text branch, as before", async () => {
-    const { user, d } = await openNewApp(githubApi([acme]));
+    const { user, dialog } = await openNewApp(githubApi([acme]));
+    const d = within(dialog);
 
     await user.click(await d.findByRole("tab", { name: "Git URL" }));
 
@@ -107,7 +102,8 @@ describe("the App form's GitHub source", () => {
   });
 
   it("offers Connect GitHub when there is no Connection", async () => {
-    const { user, d } = await openNewApp(githubApi([]));
+    const { user, dialog } = await openNewApp(githubApi([]));
+    const d = within(dialog);
 
     await user.click(await d.findByRole("tab", { name: "GitHub" }));
 
@@ -119,10 +115,11 @@ describe("the App form's GitHub source", () => {
   });
 
   it("shows GitHub failing inline, with a way to paste a URL instead", async () => {
-    const { user, d } = await openNewApp({
+    const { user, dialog } = await openNewApp({
       ...githubApi([acme]),
       "GET /api/v1/github-connections/conn1/repositories": gitHubFails,
     });
+    const d = within(dialog);
 
     const alert = await d.findByRole("alert");
     expect(alert).toHaveTextContent("503 Service Unavailable");
