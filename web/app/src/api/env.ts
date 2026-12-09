@@ -1,6 +1,6 @@
 // An App's env vars as dotenv text (GET and PUT /api/v1/apps/{id}/env),
 // the only place their values come from: App responses carry the names
-// alone (env_names).
+// alone (env_names), so lists of Apps never hold them.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { appKeys, retryUnlessAnswered } from "@/api/apps";

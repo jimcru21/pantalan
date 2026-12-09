@@ -35,16 +35,29 @@ function envApi(initial = envText, put?: (body: AppEnv) => Response) {
 }
 
 describe("an App's Env vars tab", () => {
-  it("shows their names but never their values, and opens the editor", async () => {
-    const { user, calls } = renderApp("/apps/app7/env", {
-      api: { ...appPageApi(app, [aDeployment()]), ...envApi().api },
+  it("shows their values, masks secrets until shown, and opens the editor", async () => {
+    const withPlain = { ...app, env_names: ["DATABASE_URL", "GREETING", "STRIPE_KEY"] };
+    const { user } = renderApp("/apps/app7/env", {
+      api: {
+        ...appPageApi(withPlain, [aDeployment()]),
+        ...envApi("DATABASE_URL=postgres://u:pw@db/shop\nGREETING=hi\nSTRIPE_KEY=sk_live_secret\n")
+          .api,
+      },
     });
 
     const env = await screen.findByRole("region", { name: "Env vars" });
-    expect(within(env).getByText("DATABASE_URL")).toBeInTheDocument();
-    expect(within(env).getByText("STRIPE_KEY")).toBeInTheDocument();
-    // The App page never asks for the values.
-    expect(calls.map((c) => c.path)).not.toContain("/api/v1/apps/app7/env");
+    const row = (name: string) => within(env).getByText(name).closest("tr")!;
+    expect(await within(row("GREETING")).findByText("hi")).toBeInTheDocument();
+    // A secret by its name, and a URL holding a password.
+    expect(env).not.toHaveTextContent("sk_live_secret");
+    expect(env).not.toHaveTextContent("pw@db");
+    expect(within(row("STRIPE_KEY")).getByLabelText("Hidden")).toBeInTheDocument();
+
+    await user.click(within(env).getByRole("button", { name: "Show STRIPE_KEY" }));
+    expect(row("STRIPE_KEY")).toHaveTextContent("sk_live_secret");
+    expect(env).not.toHaveTextContent("pw@db");
+    await user.click(within(env).getByRole("button", { name: "Hide STRIPE_KEY" }));
+    expect(env).not.toHaveTextContent("sk_live_secret");
 
     await user.click(within(env).getByRole("button", { name: "Edit env vars" }));
     expect(screen.getByRole("dialog", { name: "Env vars of shop" })).toBeInTheDocument();
@@ -52,7 +65,9 @@ describe("an App's Env vars tab", () => {
   });
 
   it("says so when the App has none", async () => {
-    renderApp("/apps/app7/env", { api: appPageApi({ ...app, env_names: [] }, []) });
+    renderApp("/apps/app7/env", {
+      api: { ...appPageApi({ ...app, env_names: [] }, []), ...envApi("").api },
+    });
 
     const env = await screen.findByRole("region", { name: "Env vars" });
     expect(env).toHaveTextContent("No env vars.");
@@ -79,13 +94,10 @@ describe("the env editor", () => {
   });
 
   it("has no address of its own: the Env vars tab's address opens it closed", async () => {
-    const { calls } = renderApp("/apps/app7/env", {
-      api: { ...appPageApi(app, []), ...envApi().api },
-    });
+    renderApp("/apps/app7/env", { api: { ...appPageApi(app, []), ...envApi().api } });
 
     await screen.findByRole("region", { name: "Env vars" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(calls.map((c) => c.path)).not.toContain("/api/v1/apps/app7/env");
   });
 
   it("shows a refused line's number beside the text and keeps what was typed", async () => {
