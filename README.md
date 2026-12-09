@@ -202,8 +202,10 @@ curl -skN $API/apps/<app-id>/log/stream -H "Authorization: Bearer $TOKEN"  # App
 
 A Deployment goes `queued` → `building` → `starting` → `live`. If the new
 version fails its health check, it's marked `failed` and the old one keeps
-serving. An app with no domain skips the HTTP health check: it goes live once
-its container has kept running for a few seconds.
+serving. An app with no domain that serves it (none at all, or only
+redirects) skips the HTTP health check: it goes live once its container has
+kept running for a few seconds. One whose serving domains are all off is
+still checked.
 
 **6. Open it:** visit `http://hello.example.com`. 🎉
 
@@ -223,8 +225,8 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `port`; env vars, domains, ID and creation time stay). Takes effect on the next Deployment; it doesn't start one |
 | `DELETE` | `/apps/{id}` | Delete an app: its container, images, routes, domains, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
 | `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `http://<hostname>` and the same path and query; the target must be a domain of the same app that serves it (`400` otherwise) |
-| `PATCH` | `/apps/{id}/domains/{hostname}` | Change a domain and answer the app: `redirect_to` re-points it, or makes it serve when `""`; `enabled` turns it on or off. A domain that's off answers `404` like an unknown host, but stays the app's, so no other app can add it. New domains are on. Takes effect at once |
-| `DELETE` | `/apps/{id}/domains/{hostname}` | Remove a domain and answer the app. It stops serving at once, and another app may then add it. Removing a domain that a redirect that's on points to, making it a redirect or turning it off, is refused with a `409` naming the redirects to change first |
+| `PATCH` | `/apps/{id}/domains/{hostname}` | Change a domain and answer the app: `redirect_to` re-points it, or makes it serve when `""`; `enabled` turns it on or off. A domain that's off answers `404` like an unknown host, but stays the app's, so no other app can add it. New domains are on. Takes effect at once. Making a domain that a redirect that's on points to a redirect, or turning it off, is refused with a `409` naming the redirects to change first |
+| `DELETE` | `/apps/{id}/domains/{hostname}` | Remove a domain and answer the app. It stops serving at once, and another app may then add it. Removing a domain that a redirect that's on points to is refused with a `409` naming the redirects to change first |
 | `GET` | `/apps/{id}/env` | An app's env vars, as dotenv text: `{"env": "KEY=value\n..."}`, sorted by name. The only response with env values |
 | `PUT` | `/apps/{id}/env` | Replace an app's env vars (`{"env": "<dotenv text>"}`; blank and `#` lines ignored, a bad line refused with its line number). Takes effect on the next Deployment; it doesn't start one |
 | `GET` | `/apps/{id}/deployments` | List an app's Deployments |

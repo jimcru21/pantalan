@@ -21,7 +21,7 @@ Something the Admin deploys from one **Source**, served at its **Domains** if it
 _Avoid_: Service, application
 
 **Domain**:
-A public hostname that belongs to one **App** and either serves it or **redirects** to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
+A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
 _Avoid_: Host, URL, route
 
 **Source**:

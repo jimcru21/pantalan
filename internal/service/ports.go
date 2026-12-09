@@ -30,8 +30,8 @@ type AppRepository interface {
 	// domain.ErrConflict about hostname naming the App that has it when
 	// an App already has the hostname, whatever its case.
 	AddDomain(ctx context.Context, appID string, d domain.Domain) error
-	// UpdateDomain writes d's redirect target to the Domain of the App
-	// with ID appID that has d's hostname. It returns domain.ErrNotFound
+	// UpdateDomain writes d's redirect target and whether it's on to the
+	// Domain of the App with ID appID that has d's hostname. It returns domain.ErrNotFound
 	// when the App has no such Domain.
 	UpdateDomain(ctx context.Context, appID string, d domain.Domain) error
 	// RemoveDomain removes hostname, whatever its case, from the App with
