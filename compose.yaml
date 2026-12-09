@@ -19,6 +19,10 @@
 #   PANTALAN_DEV_BIND            where the ports listen: 127.0.0.1 (default,
 #                                this machine only) or 0.0.0.0 (a VPS, to
 #                                open the Dashboard from a browser elsewhere)
+#   PANTALAN_DEV_PROXY_BIND      where the app proxy's port listens (default
+#                                PANTALAN_DEV_BIND): 0.0.0.0 with port 80
+#                                serves test domains from the internet
+#                                while the Dashboard stays on loopback
 #   PANTALAN_DEV_HOST            the host name or IP printed in the URLs
 #                                (default localhost; a VPS's public IP)
 #   PANTALAN_DEV_DASHBOARD_PORT  the Dashboard's port (default 8443)
@@ -45,7 +49,7 @@ services:
       - docker-data:/var/lib/docker
     ports:
       - "${PANTALAN_DEV_BIND:-127.0.0.1}:${PANTALAN_DEV_DASHBOARD_PORT:-8443}:8443"
-      - "${PANTALAN_DEV_BIND:-127.0.0.1}:${PANTALAN_DEV_PROXY_PORT:-8080}:8080"
+      - "${PANTALAN_DEV_PROXY_BIND:-${PANTALAN_DEV_BIND:-127.0.0.1}}:${PANTALAN_DEV_PROXY_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "docker", "version"]
       interval: 2s
