@@ -484,6 +484,7 @@ function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: stri
               onClick={() => remove.mutate(hostname, { onSuccess: close })}
               className={cn(buttonClass.primary, "bg-destructive")}
             >
+              {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Domain"}
             </button>
           </div>
