@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,8 @@ import (
 
 // The proxy also listens for HTTPS, serving each Domain that has a
 // Certificate. HTTPS is optional: if its address can't be bound,
-// Pantalan still starts and serves Apps over plain HTTP.
+// Pantalan still starts and serves Apps over plain HTTP, and a Let's
+// Encrypt Domain shows failed: it can get no Certificate.
 
 func TestServeStillServesHTTPWhenTheHTTPSAddressCantBeBound(t *testing.T) {
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
@@ -34,6 +36,20 @@ func TestServeStillServesHTTPWhenTheHTTPSAddressCantBeBound(t *testing.T) {
 	}
 	if out := s.stdout.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, taken.Addr().String()) {
 		t.Errorf("output does not report the HTTPS address it couldn't bind:\n%s", out)
+	}
+
+	app := createApp(t, s, "shop")
+	code, got := apiCall(t, s, http.MethodPost, "/api/v1/apps/"+app+"/domains", `{"hostname":"shop.test"}`)
+	var added struct {
+		Domains []struct {
+			Certificate struct{ Status, Error string }
+		}
+	}
+	if err := json.Unmarshal(got, &added); err != nil || code != http.StatusCreated || len(added.Domains) != 1 {
+		t.Fatalf("add a Domain = %d %s", code, got)
+	}
+	if cert := added.Domains[0].Certificate; cert.Status != "failed" || !strings.Contains(cert.Error, taken.Addr().String()) {
+		t.Errorf("certificate of a Let's Encrypt Domain without HTTPS = %+v, want failed, naming the address", cert)
 	}
 }
 

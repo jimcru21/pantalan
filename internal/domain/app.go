@@ -105,7 +105,9 @@ const (
 // Certificate is how a Domain's Certificate stands.
 type Certificate struct {
 	Status CertificateStatus `json:"status"`
-	// ExpiresAt is when the Certificate expires; nil when there is none.
+	// ExpiresAt is when the Certificate served for the Domain expires,
+	// whatever Status says (one is served while a switch or a renewal is
+	// pending or failing); nil when none is served.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Error is the authority's latest error while Status is failed.
 	Error string `json:"error,omitempty"`
@@ -134,6 +136,10 @@ func ValidateCertificateAuthority(a CertificateAuthority) error {
 	}
 	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt or letsencrypt-staging", a))
 }
+
+// GetsCertificate reports whether d is to have a Certificate: it is on,
+// with a Let's Encrypt authority.
+func (d Domain) GetsCertificate() bool { return d.Enabled && d.CertificateAuthority != AuthorityNone }
 
 // Serves reports whether d serves its App rather than redirecting.
 func (d Domain) Serves() bool { return d.RedirectTo == "" }

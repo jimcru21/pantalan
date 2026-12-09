@@ -52,8 +52,9 @@ func TestSwitchingAuthorityServesTheOldCertificateUntilTheNewOneIsIssued(t *test
 			app := s.issuedDomain("shop.test", c.from)
 
 			got := s.setAuthority(app, "shop.test", c.to)
-			if cert := certificateOf(t, got, "shop.test"); got.status != http.StatusOK || cert["status"] != "pending" {
-				t.Errorf("switch to %s = %d %q, want 200 with certificate status pending", c.to, got.status, got.body)
+			old := time.Date(2026, 4, 2, 3, 4, 5, 0, time.UTC).Format(time.RFC3339) // see issuedDomain
+			if cert := certificateOf(t, got, "shop.test"); got.status != http.StatusOK || cert["status"] != "pending" || cert["expires_at"] != old {
+				t.Errorf("switch to %s = %d %q, want 200 with certificate status pending, expires_at %s: the old one is served", c.to, got.status, got.body, old)
 			}
 			if served := s.servedOverHTTPS("shop.test"); served != c.from {
 				t.Errorf("HTTPS serves %q while the switch is pending, want the old Certificate from %s", served, c.from)

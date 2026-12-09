@@ -139,22 +139,29 @@ its own plain-HTTP listener on `PANTALAN_PROXY_ADDR` (`:80`), and an unknown
 host there, the Node's bare IP included, gets a 404. It also listens for
 HTTPS on `PANTALAN_PROXY_TLS_ADDR` (`:443`, TLS 1.2 or later), serving each
 Domain whose Certificate is issued; any other hostname fails the handshake.
-If that address can't be bound, `serve` logs it and goes on with HTTP only.
+If that address can't be bound, `serve` logs it and goes on with HTTP only:
+no Certificate is requested, every Let's Encrypt Domain shows failed, and
+none is sent to HTTPS. `serve` binds it before the Certificates start.
 
 - Certificates come from Let's Encrypt through autocert
   (`internal/letsencrypt`): one manager per authority, files in
   `$DATA/certs/<authority>/` (ADR 0006), no contact email. A Domain that's on
   with a Let's Encrypt authority is requested in the background when it is
   added or changed, and at startup unless its Certificate is on disk;
-  `service.CertificateService` keeps how each stands, in memory only. Both
-  challenges are answered: tls-alpn-01 on the HTTPS listener, http-01 on the
-  HTTP one. Switching a Domain between the two authorities serves the old
+  `service.CertificateService` keeps how each stands, in memory only; one on
+  disk is issued at startup however near its expiry, which the daily tick
+  judges. Only tls-alpn-01 is answered, on the HTTPS listener: autocert
+  would try http-01 after a failed tls-alpn-01 in the same request, two
+  failed validations, and the retries (5 minutes doubling to an hour, at
+  most 4 an hour) must stay under Let's Encrypt's 5 per hostname per hour.
+  `expires_at` is the served Certificate's, so it is there whatever the
+  status while one is served, and the Dashboard links over `https://` by
+  it. Switching a Domain between the two authorities serves the old
   Certificate until the new one is issued; none or off stops HTTPS at once
   but keeps the files, which switching or turning back reuses; removing the
   Domain, or deleting its App, deletes its files under both authorities.
 - Once a Domain's Certificate is issued, plain HTTP on it gets a 308 to
-  `https://` on the same host, path and query (the http-01 challenge is
-  answered first). The proxy asks `CertificateService.Lookup` at each
+  `https://` on the same host, path and query. The proxy asks `CertificateService.Lookup` at each
   request, so this starts as the Certificate is issued, with no redeploy.
   No HSTS: a staging Certificate, or going back to none, would lock
   browsers out.
@@ -512,7 +519,7 @@ uploads and publishes last.
 |---|---|
 | `cmd/pantalan` | Entrypoint, config and dependency wiring |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`), validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/` |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
@@ -523,6 +530,7 @@ uploads and publishes last.
 | `internal/runtime/docker` | Container lifecycle through the docker CLI |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port) |
+| `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
 | `internal/queue` | In-process job queue |
 | `internal/execx` | Shared helpers for running external commands |
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |

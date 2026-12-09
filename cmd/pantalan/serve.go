@@ -46,16 +46,15 @@ func serveCmd(ctx context.Context, inv invocation) int {
 	return 0
 }
 
-// lazyDomains is the Domains' CertificateService, made after the
-// authorities it gets Certificates from.
-type lazyDomains struct{ certs **service.CertificateService }
+// certificatesLater is the CertificateService before it is made: it
+// needs the authorities, which need it, as does the proxy. Set it before
+// anything asks.
+type certificatesLater struct{ *service.CertificateService }
 
-func (l lazyDomains) Lookup(host string) (domain.CertificateAuthority, bool) {
-	return (*l.certs).Lookup(host)
-}
-
-func (l lazyDomains) Requested(host string) domain.CertificateAuthority {
-	return (*l.certs).Requested(host)
+// hasCertificate is the proxy's question: is host served over HTTPS?
+func (l *certificatesLater) hasCertificate(host string) bool {
+	_, ok := l.Lookup(host)
+	return ok
 }
 
 // pruneSessions deletes expired Dashboard sessions. A failure is logged
@@ -84,12 +83,18 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	}
 	defer store.Close()
 
+	// HTTPS is optional: without it Apps are served over plain HTTP, and
+	// no Domain can get a Certificate, so it is bound before they start.
+	httpsListener, noHTTPS := net.Listen("tcp", cfg.ProxyTLSAddr)
+	if noHTTPS != nil {
+		log.Error("not serving apps over HTTPS: can't listen", "addr", cfg.ProxyTLSAddr, "err", noHTTPS)
+	} else {
+		defer httpsListener.Close() // in case serve returns before serving it
+	}
+
 	// Wiring: this is the only place that knows which adapter backs which port.
-	var domainCerts *service.CertificateService
-	router := proxy.New(log, func(host string) bool {
-		_, issued := domainCerts.Lookup(host)
-		return issued
-	})
+	certificates := &certificatesLater{}
+	router := proxy.New(log, certificates.hasCertificate)
 	jobs := queue.New(100)
 	runtime := docker.New()
 	hostname, err := os.Hostname()
@@ -102,8 +107,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Hostname:    hostname,
 		Now:         world.now,
 	})
-	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), lazyDomains{&domainCerts})
-	domainCerts = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now})
+	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
+	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS})
+	certificates.CertificateService = domainCerts
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
@@ -234,7 +240,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}, func(srv *http.Server, ln net.Listener) error {
 			return srv.ServeTLS(dashtls.RedirectPlainHTTP(ln), "", "")
 		}},
-		{"proxy", cfg.ProxyAddr, &http.Server{Handler: authorities.HTTPHandler(router), ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
+		{"proxy", cfg.ProxyAddr, &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
 		{"proxy-https", cfg.ProxyTLSAddr, &http.Server{
 			Handler:           router,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -243,12 +249,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	}
 	listeners := make([]net.Listener, len(servers))
 	for i, s := range servers {
-		ln, err := net.Listen("tcp", s.addr)
-		if err != nil && s.name == "proxy-https" {
-			// HTTPS is optional: Apps keep being served over plain HTTP.
-			log.Error("not serving apps over HTTPS: can't listen", "addr", s.addr, "err", err)
+		if s.name == "proxy-https" {
+			listeners[i] = httpsListener // nil without HTTPS
 			continue
 		}
+		ln, err := net.Listen("tcp", s.addr)
 		if err != nil {
 			for _, open := range listeners[:i] {
 				open.Close()

@@ -1,10 +1,17 @@
 // Package letsencrypt gets Domains their Certificates from Let's Encrypt,
 // with autocert: one Manager per certificate authority, each caching its
 // Certificates, private keys and ACME account key in its own directory
-// (ADR 0006). It also supplies the HTTPS listener's certificate lookup
-// and the HTTP listener's http-01 challenge handler. Only a hand check
-// against Let's Encrypt staging covers the ACME conversation: CI has no
-// ACME server.
+// (ADR 0006). It also supplies the HTTPS listener's certificate lookup,
+// which answers the tls-alpn-01 challenge. Only a hand check against
+// Let's Encrypt staging covers the ACME conversation: CI has no ACME
+// server.
+//
+// http-01 is not offered: autocert tries tls-alpn-01 first and, if it
+// fails, http-01 in the same request, so one request could cost two of
+// Let's Encrypt's 5 failed validations per hostname per hour, and the
+// retry schedule would break that limit. A Domain whose port 443 Let's
+// Encrypt can't reach is one visitors can't reach either, once its plain
+// HTTP is sent to HTTPS.
 package letsencrypt
 
 import (
@@ -13,7 +20,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,8 +37,8 @@ type Domains interface {
 	// Lookup is the authority whose issued Certificate the HTTPS listener
 	// serves for hostname, and false when it serves none.
 	Lookup(hostname string) (authority domain.CertificateAuthority, issued bool)
-	// Requested is the authority hostname gets its Certificate from, ""
-	// when it is to get none.
+	// Requested is the authority hostname gets its Certificate from,
+	// AuthorityNone when it is to get none.
 	Requested(hostname string) domain.CertificateAuthority
 }
 
@@ -60,7 +66,7 @@ func New(dir string, domains Domains) *Authorities {
 				return nil
 			},
 			Client: &acme.Client{DirectoryURL: url},
-		}
+		} // never its HTTPHandler: that turns http-01 on (see the package doc)
 	}
 	return a
 }
@@ -134,31 +140,14 @@ func (a *Authorities) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certifica
 	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto {
 		authority, issued = a.domains.Requested(host), true // the challenge
 	}
-	if authority == "" || !issued {
+	m, ok := a.managers[authority] // none for AuthorityNone
+	if !ok || !issued {
 		return nil, fmt.Errorf("no Certificate for %q", hello.ServerName)
 	}
 	// shortcut: a client without ECDSA makes autocert request an RSA
 	// Certificate in the handshake; refuse such clients if that ever
 	// strains the rate limits.
-	return a.managers[authority].GetCertificate(hello)
-}
-
-// HTTPHandler answers the http-01 challenge for a hostname being
-// requested, from its authority, and hands every other request to
-// fallback.
-func (a *Authorities) HTTPHandler(fallback http.Handler) http.Handler {
-	challenges := map[domain.CertificateAuthority]http.Handler{}
-	for authority, m := range a.managers {
-		challenges[authority] = m.HTTPHandler(fallback)
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, _ := strings.Cut(r.Host, ":")
-		if h, ok := challenges[a.domains.Requested(strings.ToLower(host))]; ok && strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
-			h.ServeHTTP(w, r)
-			return
-		}
-		fallback.ServeHTTP(w, r)
-	})
+	return m.GetCertificate(hello)
 }
 
 // NextProtos is what the HTTPS listener offers: HTTP/2, HTTP/1.1 and the

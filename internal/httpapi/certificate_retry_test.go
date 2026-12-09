@@ -212,3 +212,20 @@ func TestTheDailyCheckShowsACertificateRenewedMeanwhile(t *testing.T) {
 		t.Errorf("certificate renewed in the background = %v, want issued, expiring %s", cert, renewed.Format(time.RFC3339))
 	}
 }
+
+func TestRetryNowRequestsACertificateNearExpiryAgain(t *testing.T) {
+	s := newSeam(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.test")
+	expires := s.clock.Now().Add(3 * 24 * time.Hour)
+	s.certs.issue(t, "shop.test", "letsencrypt", expires)
+	s.waitForCertificate(app, "shop.test", "failed")
+
+	got := s.retryCertificate(app, "shop.test")
+	if cert := certificateOf(t, got, "shop.test"); cert["status"] != "pending" || cert["expires_at"] != expires.Format(time.RFC3339) {
+		t.Errorf("retry now of a Certificate near expiry = %v, want pending, still serving the one expiring %s", cert, expires.Format(time.RFC3339))
+	}
+	renewed := s.clock.Now().Add(90 * 24 * time.Hour)
+	s.certs.issue(t, "shop.test", "letsencrypt", renewed)
+	s.waitForCertificate(app, "shop.test", "issued")
+}
