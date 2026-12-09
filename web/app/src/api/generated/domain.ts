@@ -94,8 +94,26 @@ export interface Domain {
    * for it, but its hostname stays the App's.
    */
   enabled: boolean;
+  /**
+   * CertificateAuthority is where the Domain's Certificate comes from.
+   */
+  certificate_authority: CertificateAuthority;
   created_at: string /* RFC 3339 */;
 }
+/**
+ * CertificateAuthority is where a Domain's Certificate comes from.
+ */
+export type CertificateAuthority = string;
+/**
+ * AuthorityNone gets no Certificate: the Domain stays on plain HTTP.
+ */
+export const AuthorityNone: CertificateAuthority = "none";
+export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
+/**
+ * AuthorityLetsEncryptStaging runs the real flow, but browsers don't
+ * trust what it issues.
+ */
+export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
 
 //////////
 // source: deployment.go

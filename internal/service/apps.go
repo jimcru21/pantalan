@@ -98,10 +98,17 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 // appID and returns the App. With redirectTo "" the Domain serves the
 // App's live Deployment at once (with nothing live, its next go-live
 // serves it); otherwise it redirects to redirectTo, which must be a
-// serving Domain of the App.
-func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string) (domain.App, error) {
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CreatedAt: s.now().UTC()}
+// serving Domain of the App. Its Certificate authority is authority,
+// Let's Encrypt when that is "".
+func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority) (domain.App, error) {
+	if authority == "" {
+		authority = domain.AuthorityLetsEncrypt
+	}
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority, CreatedAt: s.now().UTC()}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
+		return domain.App{}, err
+	}
+	if err := domain.ValidateCertificateAuthority(authority); err != nil {
 		return domain.App{}, err
 	}
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
@@ -139,10 +146,16 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 // UpdateDomain changes the Domain hostname, whatever its case, of the App
 // with ID appID, and returns the App: a non-nil redirectTo makes it
 // redirect there, or serve when it is "", and a non-nil enabled turns it
-// on or off. The routes change at once. A Domain that another Domain
-// that's on redirects to can't be made a redirect or turned off.
-func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool) (domain.App, error) {
+// on or off, and a non-nil authority sets its Certificate authority. The
+// routes change at once. A Domain that another Domain that's on
+// redirects to can't be made a redirect or turned off.
+func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool, authority *domain.CertificateAuthority) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
+	if authority != nil {
+		if err := domain.ValidateCertificateAuthority(*authority); err != nil {
+			return domain.App{}, err
+		}
+	}
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
 		if !ok {
@@ -153,6 +166,9 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		}
 		if enabled != nil {
 			d.Enabled = *enabled
+		}
+		if authority != nil {
+			d.CertificateAuthority = *authority
 		}
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {

@@ -81,8 +81,31 @@ type Domain struct {
 	RedirectTo string `json:"redirect_to,omitempty"`
 	// Enabled is false for a Domain that's off: the proxy doesn't answer
 	// for it, but its hostname stays the App's.
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
+	Enabled bool `json:"enabled"`
+	// CertificateAuthority is where the Domain's Certificate comes from.
+	CertificateAuthority CertificateAuthority `json:"certificate_authority"`
+	CreatedAt            time.Time            `json:"created_at"`
+}
+
+// CertificateAuthority is where a Domain's Certificate comes from.
+type CertificateAuthority string
+
+const (
+	// AuthorityNone gets no Certificate: the Domain stays on plain HTTP.
+	AuthorityNone        CertificateAuthority = "none"
+	AuthorityLetsEncrypt CertificateAuthority = "letsencrypt"
+	// AuthorityLetsEncryptStaging runs the real flow, but browsers don't
+	// trust what it issues.
+	AuthorityLetsEncryptStaging CertificateAuthority = "letsencrypt-staging"
+)
+
+// ValidateCertificateAuthority refuses an authority Pantalan doesn't know.
+func ValidateCertificateAuthority(a CertificateAuthority) error {
+	switch a {
+	case AuthorityNone, AuthorityLetsEncrypt, AuthorityLetsEncryptStaging:
+		return nil
+	}
+	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt or letsencrypt-staging", a))
 }
 
 // Serves reports whether d serves its App rather than redirecting.
