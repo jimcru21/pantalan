@@ -19,9 +19,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -46,12 +49,19 @@ type Domains interface {
 type Authorities struct {
 	managers map[domain.CertificateAuthority]*autocert.Manager
 	domains  Domains
+
+	mu       sync.Mutex
+	failedAt map[string]time.Time // by authority and hostname
 }
+
+// autocert answers a request made within a minute of a failed one with
+// "missing certificate", without asking the authority again.
+const failureRemembered = time.Minute + time.Second
 
 // New keeps each authority's files under dir/<authority>, and asks domains
 // which hostnames it may request and serve a Certificate for.
 func New(dir string, domains Domains) *Authorities {
-	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains}
+	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains, failedAt: map[string]time.Time{}}
 	for authority, url := range map[domain.CertificateAuthority]string{
 		domain.AuthorityLetsEncrypt:        autocert.DefaultACMEDirectory,
 		domain.AuthorityLetsEncryptStaging: stagingDirectory,
@@ -73,10 +83,23 @@ func New(dir string, domains Domains) *Authorities {
 
 // Obtain requests hostname's Certificate from authority, unless it is
 // held already, and returns when it expires.
-func (a *Authorities) Obtain(_ context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+func (a *Authorities) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
 	m, ok := a.managers[authority]
 	if !ok {
 		return time.Time{}, fmt.Errorf("no certificate authority %q", authority)
+	}
+	// A retry right after a failure would get autocert's remembered
+	// failure: wait it out so the authority is asked again.
+	key := string(authority) + " " + hostname
+	a.mu.Lock()
+	wait := time.Until(a.failedAt[key].Add(failureRemembered))
+	a.mu.Unlock()
+	if wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		}
 	}
 	// autocert issues on a handshake only: make one up, from a client that
 	// takes the ECDSA Certificate browsers get.
@@ -86,9 +109,40 @@ func (a *Authorities) Obtain(_ context.Context, hostname string, authority domai
 		CipherSuites:     []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256},
 	})
 	if err != nil {
-		return time.Time{}, err
+		a.mu.Lock()
+		a.failedAt[key] = time.Now()
+		a.mu.Unlock()
+		return time.Time{}, explain(ctx, m.Client, err)
 	}
 	return cert.Leaf.NotAfter, nil
+}
+
+var authorizationURL = regexp.MustCompile(`unable to satisfy "([^"]+)"`)
+
+// explain swaps autocert's "no viable challenge type found", which it
+// returns once every challenge has failed, for the authority's own reason
+// (DNS, firewall, ...), read back from the failed authorization.
+// shortcut: parses autocert's error text; if its wording changes, the
+// Admin sees autocert's error as is.
+func explain(ctx context.Context, client *acme.Client, err error) error {
+	m := authorizationURL.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	z, zerr := client.GetAuthorization(ctx, m[1])
+	if zerr != nil {
+		return err
+	}
+	for _, c := range z.Challenges {
+		var problem *acme.Error
+		if errors.As(c.Error, &problem) && problem.Detail != "" {
+			return fmt.Errorf("%s challenge failed: %s", c.Type, problem.Detail)
+		}
+		if c.Error != nil {
+			return fmt.Errorf("%s challenge failed: %w", c.Type, c.Error)
+		}
+	}
+	return err
 }
 
 // Held reads when the Certificate autocert keeps for hostname from
