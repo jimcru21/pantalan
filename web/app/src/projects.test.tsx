@@ -150,6 +150,24 @@ describe("a Project's page", () => {
     expect(redis).not.toHaveTextContent(/links/i);
   });
 
+  it("keeps its Apps a list in creation order, whatever links to what, two Apps linking each other included", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({ id: "a1", project_id: "p1", name: "db" }),
+        anAppListItem({ id: "a2", project_id: "p1", name: "web", links: ["a1", "a3"] }),
+        anAppListItem({ id: "a3", project_id: "p1", name: "worker", links: ["a4"] }),
+        anAppListItem({ id: "a4", project_id: "p1", name: "queue", links: ["a3"] }),
+      ]),
+    });
+
+    const list = await screen.findByRole("list", { name: "Apps" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((card) => within(card).getAllByRole("link")[0]!.textContent),
+    ).toEqual(["db", "web", "worker", "queue"]);
+  });
+
   it("shows a git App's card: its Source, Domain, status, age, branch and revision", async () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
     renderApp("/projects/p1", {
