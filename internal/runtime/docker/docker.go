@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/execx"
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -210,16 +211,16 @@ func (r *Runtime) Pull(ctx context.Context, ref string, login service.RegistryLo
 	out := &lockedWriter{w: logs} // stdout and stderr are copied to it from two goroutines
 	if login.Username != "" {
 		args := []string{"login", "--username", login.Username, "--password-stdin"}
-		if host := registryOf(ref); host != "" {
+		if host := domain.ImageRegistry(ref); host != "" {
 			args = slices.Insert(args, 1, host)
 		}
 		cmd := docker(args...)
 		cmd.Stdin = strings.NewReader(login.Password)
-		if err := streamed(cmd, out); err != nil {
+		if err := runLogged(cmd, out); err != nil {
 			return "", fmt.Errorf("docker login: %w", err)
 		}
 	}
-	if err := streamed(docker("pull", ref), out); err != nil {
+	if err := runLogged(docker("pull", ref), out); err != nil {
 		return "", fmt.Errorf("docker pull %s: %w", ref, err)
 	}
 	// The repo digest, not the image ID: on the classic image store the ID is the config's digest.
@@ -240,26 +241,15 @@ func (r *Runtime) Pull(ctx context.Context, ref string, login service.RegistryLo
 	return digest, nil
 }
 
-// streamed runs cmd with its output copied to out, and on failure returns
+// runLogged runs cmd with its output copied to out, and on failure returns
 // what it wrote to stderr: the registry's message.
-func streamed(cmd *exec.Cmd, out io.Writer) error {
+func runLogged(cmd *exec.Cmd, out io.Writer) error {
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = out, io.MultiWriter(out, &stderr)
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
-}
-
-// registryOf is the registry host of the image reference ref, as docker
-// reads it: its first path component when that has a "." or ":" or is
-// localhost, else "", Docker Hub.
-func registryOf(ref string) string {
-	host, _, ok := strings.Cut(ref, "/")
-	if ok && (strings.ContainsAny(host, ".:") || host == "localhost") {
-		return host
-	}
-	return ""
 }
 
 type lockedWriter struct {
