@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { useDeployments } from "@/api/apps";
-import type { Deployment } from "@/api/generated/domain";
+import { isEarlier, liveOf, useDeployments } from "@/api/apps";
+import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 import { useLogStream } from "@/api/streams";
@@ -9,10 +9,9 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
-import { formatDuration, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { LogView } from "@/logs/LogView";
-import { isEarlier, StillServing } from "@/pages/DeploymentPage";
 
 /**
  * A Deployment's own output, streamed live while it runs. The stream
@@ -76,7 +75,7 @@ export function DeploymentLink({
       label={label ?? d.id}
       openerClass={cn("cursor-pointer text-primary hover:underline", !label && "font-mono")}
       width="log"
-      described={d.status === "failed"}
+      described={d.status === DeploymentFailed}
       lazy
     >
       {({ titleId, descriptionId, close }) => (
@@ -98,7 +97,7 @@ export function DeploymentLink({
               ×
             </button>
           </div>
-          {d.status === "failed" && <Failure id={descriptionId} deployment={d} />}
+          {d.status === DeploymentFailed && <Failure id={descriptionId} deployment={d} />}
           <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2 border-b px-5 pb-3.5 text-meta">
             <Fact term="Ref" mono>
               {d.ref}
@@ -148,7 +147,7 @@ export function DeploymentLink({
 // Why it failed, and whether the App is still up: the App's own list says
 // which Deployment is live.
 function Failure({ id, deployment: d }: { id: string; deployment: Deployment }) {
-  const live = useDeployments(d.app_id).data?.find((dep) => dep.status === "live");
+  const live = liveOf(useDeployments(d.app_id).data);
   return (
     <div
       id={id}
@@ -175,4 +174,20 @@ function Fact({ term, mono, children }: { term: string; mono?: boolean; children
 
 function Pending() {
   return <span className="text-muted-foreground">–</span>;
+}
+
+// A failed Deployment never takes the App down: the live one keeps serving.
+export function StillServing({ live }: { live: Deployment }) {
+  return (
+    <>
+      The App is still up: Deployment{" "}
+      <Link
+        to={`/apps/${encodeURIComponent(live.app_id)}/deployments/${encodeURIComponent(live.id)}`}
+      >
+        {live.id}
+      </Link>{" "}
+      ({live.ref}
+      {live.commit && <> at {formatRevision(live.commit)}</>}) is still live.
+    </>
+  );
 }

@@ -22,6 +22,15 @@ export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
 }
 
 /**
+ * Names a Project by ID from the Projects list, asked for only when
+ * enabled; "" until the list has it.
+ */
+export function useProjectName({ enabled = true }: { enabled?: boolean } = {}) {
+  const { data } = useProjects({ enabled });
+  return (id: string) => data?.find((p) => p.id === id)?.name ?? "";
+}
+
+/**
  * One Project, by ID. An unknown ID fails at once with a 404 (isNotFound).
  * An empty ID asks nothing, until it's known.
  */

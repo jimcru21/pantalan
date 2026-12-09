@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import type { AppListItem, Node } from "@/api/generated/httpapi";
-import { useApps, useDeployments } from "@/api/apps";
-import { useProjects } from "@/api/projects";
+import { type AppListItem, type Node, StatusOK } from "@/api/generated/httpapi";
+import { isEarlier, liveOf, useApps, useDeployments } from "@/api/apps";
+import { DeploymentFailed } from "@/api/generated/domain";
+import { useProjectName } from "@/api/projects";
 import { DeploymentLink } from "@/apps/DeploymentLog";
-import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { DeploymentStatus, pillClass } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
+import { nodeLevels } from "@/components/node-level";
 import { formatAge, revisionLabel } from "@/lib/format";
-import { isEarlier } from "@/pages/DeploymentPage";
+import { cn } from "@/lib/utils";
 
 /**
  * What needs the Admin, in words, one row each with its fix: every App
@@ -16,17 +18,23 @@ import { isEarlier } from "@/pages/DeploymentPage";
  */
 export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: () => void }) {
   const apps = useApps();
-  const failed = (apps.data ?? []).filter((a) => a.latest_deployment?.status === "failed");
-  const projects = useProjects({ enabled: failed.length > 0 });
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? "";
+  const failed = (apps.data ?? []).filter((a) => a.latest_deployment?.status === DeploymentFailed);
+  const projectName = useProjectName({ enabled: failed.length > 0 });
 
   const rows: ReactNode[] = failed.map((app) => (
     <FailedApp key={app.id} app={app} project={projectName(app.project_id)} />
   ));
-  if (node && node.status.level !== "ok") {
+  if (node && node.status.level !== StatusOK) {
     for (const reason of node.status.reasons) {
       rows.push(
-        <Row key={reason} pill={<Pill>{levelPill[node.status.level] ?? "Warning"}</Pill>}>
+        <Row
+          key={reason}
+          pill={
+            <span className={cn(pillClass, "bg-warn-soft text-warn")}>
+              {nodeLevels[node.status.level]?.label}
+            </span>
+          }
+        >
           <p className="m-0 min-w-0 flex-1">{reason}</p>
           {/* shortcut: reasons are plain strings, so a full disk is told by its wording; match a kind once the API has one */}
           {reason.startsWith("Disk ") && (
@@ -52,16 +60,6 @@ export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: (
   );
 }
 
-const levelPill: Record<string, string> = { warn: "Warning", down: "Down", off: "Unknown" };
-
-function Pill({ children }: { children: ReactNode }) {
-  return (
-    <span className="rounded-full bg-warn-soft px-2 py-px text-2xs font-semibold whitespace-nowrap text-warn">
-      {children}
-    </span>
-  );
-}
-
 function Row({ pill, children }: { pill: ReactNode; children: ReactNode }) {
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-hairline px-4 py-3">
@@ -75,10 +73,9 @@ function FailedApp({ app, project }: { app: AppListItem; project: string }) {
   const d = app.latest_deployment!;
   // The list carries only the newest Deployment: the App's own list says
   // whether an earlier one is still serving.
-  const deployments = useDeployments(app.id);
-  const live = deployments.data?.some((dep) => dep.status === "live");
+  const live = liveOf(useDeployments(app.id).data);
   return (
-    <Row pill={<DeploymentStatus status="failed" />}>
+    <Row pill={<DeploymentStatus status={DeploymentFailed} />}>
       <p className="m-0 min-w-0 flex-1">
         <Link to={`/apps/${encodeURIComponent(app.id)}`} className="font-semibold">
           {app.name}

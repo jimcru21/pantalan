@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
-import { isNotFound, useApp, useDeployments } from "@/api/apps";
+import { isNotFound, liveOf, useApp, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -52,7 +52,7 @@ export function AppPage() {
     );
   }
 
-  const live = deployments.data?.find((d) => d.status === "live");
+  const live = liveOf(deployments.data);
   return (
     <Page
       title={app.data.name}
@@ -169,7 +169,7 @@ export function AppOverviewTab() {
       <Queue deployments={deployments} />
       <AppLog
         appId={app.id}
-        liveID={deployments.find((d) => d.status === "live")?.id}
+        liveID={liveOf(deployments)?.id}
         logClass="h-72"
         action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
       />
@@ -191,7 +191,7 @@ export function AppLogsTab() {
   return (
     <AppLog
       appId={app.id}
-      liveID={deployments.find((d) => d.status === "live")?.id}
+      liveID={liveOf(deployments)?.id}
       logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
     />
   );
@@ -213,7 +213,7 @@ export function AppEnvTab() {
 /** The Domains tab: where the App is served, and adding and removing Domains. */
 export function AppDomainsTab() {
   const { app, deployments } = useTab();
-  const live = deployments?.find((d) => d.status === "live");
+  const live = liveOf(deployments);
   return <DomainsPanel app={app} port={app.port || live?.port} />;
 }
 
@@ -223,12 +223,7 @@ export function AppSettingsTab() {
   return (
     <>
       <Panel title="Settings" action={<EditAppButton app={app} />}>
-        <Facts
-          facts={settings(
-            app,
-            deployments?.find((d) => d.status === "live"),
-          )}
-        />
+        <Facts facts={settings(app, liveOf(deployments))} />
       </Panel>
       <section
         aria-label="Delete this App"

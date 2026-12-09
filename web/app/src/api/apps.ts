@@ -2,7 +2,16 @@
 // queries. Apps are addressed by ID: names aren't unique.
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
-import { CertificatePending, type Deployment } from "@/api/generated/domain";
+import {
+  CertificatePending,
+  type Deployment,
+  DeploymentBuilding,
+  DeploymentFailed,
+  DeploymentLive,
+  DeploymentQueued,
+  DeploymentStarting,
+  DeploymentSuperseded,
+} from "@/api/generated/domain";
 import type { App, AppListItem } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 
@@ -81,5 +90,30 @@ export const statusPollMs = 2_000;
 
 /** True for a Deployment on its way: queued, building or starting. */
 export function isInProgress(status: Deployment["status"]): boolean {
-  return status === "queued" || status === "building" || status === "starting";
+  return (
+    status === DeploymentQueued || status === DeploymentBuilding || status === DeploymentStarting
+  );
+}
+
+/**
+ * An earlier Deployment, which the App can go back to: one that was
+ * replaced or failed, and resolved a commit to deploy again. Not the live
+ * one (it's serving already), nor one still on its way.
+ */
+export function isEarlier(d: Deployment): boolean {
+  return (d.status === DeploymentSuperseded || d.status === DeploymentFailed) && d.commit !== "";
+}
+
+/** The App's live Deployment, the one serving it, among its Deployments. */
+export function liveOf(deployments: Deployment[] | undefined): Deployment | undefined {
+  return deployments?.find((d) => d.status === DeploymentLive);
+}
+
+/**
+ * Where a latest Deployment's status puts its App in a list, trouble
+ * first: failed (0), then on its way (1), then the rest and never
+ * deployed (2).
+ */
+export function troubleRank(status: Deployment["status"] | undefined): number {
+  return status === DeploymentFailed ? 0 : status && isInProgress(status) ? 1 : 2;
 }

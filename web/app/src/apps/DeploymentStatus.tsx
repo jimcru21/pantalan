@@ -16,20 +16,22 @@ const looks: Record<string, { label: string; className: string }> = {
   superseded: { label: "Superseded", className: "bg-secondary text-muted-foreground" },
 };
 
+/** A status pill's colours; with no status, the never-deployed grey. */
+export function statusClass(status: Status | undefined): string {
+  return (status !== undefined && looks[status]?.className) || "bg-secondary text-muted-foreground";
+}
+
 /**
  * A Deployment's status as a pill: green when live, red when failed, the
  * in-progress colour with a spinner on the way there, grey once
  * superseded. With no status, the App has never been deployed.
  */
 export function DeploymentStatus({ status }: { status?: Status }) {
-  const look =
-    status === undefined
-      ? { label: "Not deployed", className: "bg-secondary text-muted-foreground" }
-      : (looks[status] ?? { label: status, className: "bg-secondary text-muted-foreground" });
+  const label = status === undefined ? "Not deployed" : (looks[status]?.label ?? status);
   return (
-    <span className={cn(pillClass, look.className)}>
+    <span className={cn(pillClass, statusClass(status))}>
       {status !== undefined && isInProgress(status) && <Spinner className="size-3" />}
-      {look.label}
+      {label}
     </span>
   );
 }
