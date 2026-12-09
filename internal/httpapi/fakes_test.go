@@ -732,6 +732,15 @@ func (f *fakeCertificates) Held(_ context.Context, hostname string, authority do
 	return expires, ok
 }
 
+func (f *fakeCertificates) Forget(_ context.Context, hostname string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, authority := range []domain.CertificateAuthority{domain.AuthorityLetsEncrypt, domain.AuthorityLetsEncryptStaging} {
+		delete(f.files, certificateKey(hostname, authority))
+	}
+	return nil
+}
+
 // issue answers the request for hostname's Certificate from authority with
 // one that expires at expires, waiting up to 5s for the request.
 func (f *fakeCertificates) issue(t *testing.T, hostname, authority string, expires time.Time) {

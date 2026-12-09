@@ -46,6 +46,18 @@ func serveCmd(ctx context.Context, inv invocation) int {
 	return 0
 }
 
+// lazyDomains is the Domains' CertificateService, made after the
+// authorities it gets Certificates from.
+type lazyDomains struct{ certs **service.CertificateService }
+
+func (l lazyDomains) Lookup(host string) (domain.CertificateAuthority, bool) {
+	return (*l.certs).Lookup(host)
+}
+
+func (l lazyDomains) Requested(host string) domain.CertificateAuthority {
+	return (*l.certs).Requested(host)
+}
+
 // pruneSessions deletes expired Dashboard sessions. A failure is logged
 // and left for the next run: an expired session is refused either way.
 func pruneSessions(ctx context.Context, log *slog.Logger, admins *service.AdminService) {
@@ -90,6 +102,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Hostname:    hostname,
 		Now:         world.now,
 	})
+	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), lazyDomains{&domainCerts})
+	domainCerts = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
@@ -99,12 +113,13 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
 		},
-		Runtime:   runtime,
-		Health:    health.NewHTTP(),
-		Router:    router,
-		Scheduler: jobs,
-		DataDir:   cfg.DataDir,
-		Log:       log,
+		Runtime:      runtime,
+		Health:       health.NewHTTP(),
+		Router:       router,
+		Certificates: domainCerts,
+		Scheduler:    jobs,
+		DataDir:      cfg.DataDir,
+		Log:          log,
 	})
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
@@ -115,10 +130,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	if err := deployer.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery: %w", err)
 	}
-	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), func(host string) (domain.CertificateAuthority, bool) {
-		return domainCerts.Lookup(host)
-	})
-	domainCerts = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now})
 	if err := domainCerts.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}

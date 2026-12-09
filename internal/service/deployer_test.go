@@ -140,6 +140,8 @@ func (noCertificates) Held(context.Context, string, domain.CertificateAuthority)
 	return time.Time{}, false
 }
 
+func (noCertificates) Forget(context.Context, string) error { return nil }
+
 func (h *harness) wire() {
 	h.router = &fakeRouter{routes: map[string]string{}}
 	h.scheduler = &fakeScheduler{}

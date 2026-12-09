@@ -20,6 +20,9 @@ type Certificates interface {
 	// Held returns when the Certificate held for hostname from authority
 	// expires, and false when none is held.
 	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, ok bool)
+	// Forget deletes the Certificates and private keys held for hostname,
+	// from every authority.
+	Forget(ctx context.Context, hostname string) error
 }
 
 // Retries of a failed Certificate request: after firstRetry, then each
@@ -57,6 +60,10 @@ type certificateRequest struct {
 	authority domain.CertificateAuthority
 	cert      domain.Certificate
 	delay     time.Duration // before the last retry scheduled; 0 before any
+	// served is the authority whose issued Certificate the HTTPS listener
+	// serves: authority once it is issued, the previous authority while
+	// a switch waits for it, "" for none.
+	served domain.CertificateAuthority
 }
 
 type CertificateDeps struct {
@@ -105,22 +112,29 @@ func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !d.Enabled || d.CertificateAuthority == domain.AuthorityNone {
+		// Its files stay, for when it's back. Accepted limit (#113): a
+		// Domain turned off after its Certificate was loaded may still
+		// renew until the next restart, as autocert renews whatever it has
+		// loaded and can't be told to stop.
 		delete(c.hosts, d.Hostname)
 		return
 	}
-	if r, ok := c.hosts[d.Hostname]; ok && r.authority == d.CertificateAuthority && r.cert.Status != domain.CertificateFailed {
-		return
-	}
 	r := &certificateRequest{authority: d.CertificateAuthority}
+	if previous, ok := c.hosts[d.Hostname]; ok {
+		if previous.authority == r.authority && previous.cert.Status != domain.CertificateFailed {
+			return
+		}
+		r.served = previous.served // a switch or a retry: HTTPS keeps working meanwhile
+	}
 	c.hosts[d.Hostname] = r
 	expires, ok := c.certs.Held(ctx, d.Hostname, r.authority)
 	if ok && expires.Sub(c.now()) > nearExpiry {
-		r.cert = issued(expires)
+		r.cert, r.served = issued(expires), r.authority
 		return
 	}
 	r.cert = domain.Certificate{Status: domain.CertificatePending}
-	if ok {
-		r.cert.ExpiresAt = issued(expires).ExpiresAt // still served meanwhile
+	if ok { // near expiry: still served meanwhile
+		r.cert.ExpiresAt, r.served = issued(expires).ExpiresAt, r.authority
 	}
 	go c.obtain(context.WithoutCancel(ctx), d.Hostname, r)
 }
@@ -138,11 +152,16 @@ func (c *CertificateService) Retry(ctx context.Context, d domain.Domain) error {
 	return nil
 }
 
-// Drop stops tracking hostname: a Domain removed gets no Certificate.
-func (c *CertificateService) Drop(hostname string) {
+// Drop stops HTTPS for hostname, a Domain removed, and deletes its
+// Certificates from every authority.
+func (c *CertificateService) Drop(ctx context.Context, hostname string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.hosts, hostname)
+	if err := c.certs.Forget(ctx, hostname); err != nil {
+		return fmt.Errorf("delete the certificates of %s: %w", hostname, err)
+	}
+	return nil
 }
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {
@@ -162,13 +181,14 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 		return
 	}
 	c.log.Info("certificate issued", "domain", hostname, "authority", r.authority, "expires", expires)
-	r.cert = issued(expires)
+	r.cert, r.served = issued(expires), r.authority
 }
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
 // has not been renewed. Call it with c.mu held.
 func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time) {
 	c.log.Warn("certificate near expiry is not renewed", "domain", hostname, "authority", r.authority, "expires", expires)
+	r.served = r.authority
 	c.fail(hostname, r, issued(expires).ExpiresAt, fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339)))
 }
 
@@ -219,18 +239,30 @@ func issued(expires time.Time) domain.Certificate {
 	return domain.Certificate{Status: domain.CertificateIssued, ExpiresAt: &expires}
 }
 
-// Lookup is the authority hostname gets its Certificate from, and whether
-// that Certificate is issued (also while one near expiry is renewed); ""
-// when hostname is to get none (it is unknown, off or on none). The HTTPS
-// listener serves only an issued one.
+// Lookup is the authority whose issued Certificate the HTTPS listener
+// serves for hostname, and false when it serves none: hostname is
+// unknown, off or on none, or its Certificate isn't issued yet. While a
+// Domain switches authority, that is the previous authority's until the
+// new one's is issued, and its own while one near expiry is renewed.
 func (c *CertificateService) Lookup(hostname string) (authority domain.CertificateAuthority, issued bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	r, ok := c.hosts[hostname]
-	if !ok {
-		return "", false
+	if r, ok := c.hosts[hostname]; ok && r.served != "" {
+		return r.served, true
 	}
-	return r.authority, r.cert.ExpiresAt != nil
+	return "", false
+}
+
+// Requested is the authority hostname gets its Certificate from, "" when
+// it is to get none (it is unknown, off or on none): only that authority
+// may request it and answer its challenges.
+func (c *CertificateService) Requested(hostname string) domain.CertificateAuthority {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.hosts[hostname]; ok {
+		return r.authority
+	}
+	return ""
 }
 
 // fill sets how each of app's Domains' Certificate stands.
