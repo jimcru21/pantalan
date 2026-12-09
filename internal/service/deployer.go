@@ -34,9 +34,10 @@ type DeployerDeps struct {
 	Log       *slog.Logger
 }
 
-// Deployer runs the deploy pipeline: fetch → build → start → health check →
-// switch traffic → retire the previous container. The old container keeps
-// serving until the new one is healthy, so a bad deploy never takes an app down.
+// Deployer runs the deploy pipeline: fetch → build (or pull an Image) →
+// start → health check → switch traffic → retire the previous container.
+// The old container keeps serving until the new one is healthy, so a bad
+// deploy never takes an app down.
 type Deployer struct {
 	deps DeployerDeps
 	now  func() time.Time

@@ -18,8 +18,9 @@ type AppRepository interface {
 	// App has the domain.
 	CreateApp(ctx context.Context, app domain.App) error
 	// UpdateApp replaces the settings (Project, name, repository, branch,
-	// build type, Image, domain, port, Dockerfile settings) of the App with app.ID, keeping its env
-	// vars and creation time. It returns domain.ErrNotFound when there is
+	// build type, Image, registry username and password, domain, port,
+	// Dockerfile settings) of the App with app.ID, keeping its env vars
+	// and creation time. It returns domain.ErrNotFound when there is
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
