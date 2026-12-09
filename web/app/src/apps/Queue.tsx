@@ -1,6 +1,6 @@
-import { Link } from "react-router";
 import { isInProgress } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
+import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { formatRevision, formatUTCDateTime } from "@/lib/format";
 
@@ -41,16 +41,5 @@ export function Queue({ deployments }: { deployments: Deployment[] }) {
         ))}
       </ol>
     </section>
-  );
-}
-
-/** A link to a Deployment's page, named by its ID. */
-export function DeploymentLink({ deployment }: { deployment: Deployment }) {
-  return (
-    <Link
-      to={`/apps/${encodeURIComponent(deployment.app_id)}/deployments/${encodeURIComponent(deployment.id)}`}
-    >
-      {deployment.id}
-    </Link>
   );
 }

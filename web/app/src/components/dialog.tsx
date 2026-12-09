@@ -6,6 +6,8 @@ const widths = {
   md: "w-[min(32rem,calc(100vw-2rem))]",
   // Tall enough to need scrolling on a short screen.
   lg: "max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] overflow-y-auto",
+  // A log as tall and wide as the window allows.
+  log: "max-h-[calc(100dvh-2rem)] w-[min(72rem,calc(100vw-2rem))] overflow-y-auto",
 };
 
 /** What a dialog's body needs: ids for its title and description, and a way to close it. */
