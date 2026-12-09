@@ -5,7 +5,8 @@ package httpapi
 // This file holds only the wire types, so the TypeScript generator can
 // take it whole.
 
-// Node is GET /api/v1/node: the top bar and the stat band.
+// Node is GET /api/v1/node: the top bar, the Node health panel and the
+// sidebar's Node status.
 type Node struct {
 	// IP is the Node address the request came in on.
 	IP string `json:"ip"`

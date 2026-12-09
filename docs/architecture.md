@@ -380,8 +380,8 @@ browser formats with `Intl`. The rules, such as the status level and its
 reasons, are decided in Go (`internal/httpapi`). The wire types are in
 `internal/httpapi/node_types.go`.
 
-- `GET /api/v1/node`: the top bar and the stat band: `ip` (the address
-  the request came in on), `public_ip` (the Node's Public IP, from
+- `GET /api/v1/node`: the top bar, the Node health panel and the
+  sidebar's Node status: `ip` (the address the request came in on), `public_ip` (the Node's Public IP, from
   `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces,
   else the answer of `https://api.ipify.org`, asked in the background
   and kept an hour, or a minute after a failure; missing while unknown),
@@ -410,11 +410,11 @@ The page:
   a shown disk or `MemAvailable` is under 10 % free, a container is
   unhealthy or restarting, or Docker reports `Warnings`, and green
   otherwise, with the reasons in its tooltip.
-- The stat band has CPU and memory with sparklines of the sampler's ring
-  that show the value at the point hovered, disk free/total for Docker's
+- The Node health panel has CPU and memory with sparklines of the
+  sampler's ring that show the value at the point hovered, disk free/total for Docker's
   root dir (plus `/` when that is another filesystem, by statfs
   filesystem ID), the containers' running/total and unhealthy count, and
-  the Docker version. The top bar and the band poll `GET /api/v1/node`
+  the Docker version. The top bar and the panel poll `GET /api/v1/node`
   every 5 s.
 - Tabs: Containers (every container; `pantalan.app`-labelled ones badged
   with the App's name; running ones with CPU, a delta against that

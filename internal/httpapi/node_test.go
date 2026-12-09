@@ -264,7 +264,7 @@ func TestWithDockerUnreachableTheNodeEndpointStillServesTheHost(t *testing.T) {
 	if ratio := field(t, got, "host.cpu.ratio"); ratio != 0.25 {
 		t.Errorf("host.cpu.ratio = %v, want 0.25", ratio)
 	}
-	// Docker's root dir is unknown, so the band shows just /.
+	// Docker's root dir is unknown, so the panel shows just /.
 	if disks := asJSON(t, field(t, got, "host.disks")); disks != `[{"free":53687091200,"path":"/","total":107374182400}]` {
 		t.Errorf("host.disks = %s, want just /", disks)
 	}
