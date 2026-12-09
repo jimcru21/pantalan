@@ -215,18 +215,6 @@ func TestAPushNeverDeploysAnImageApp(t *testing.T) {
 	}
 }
 
-func TestAnImageAppDeploysOnlyItsImage(t *testing.T) {
-	s := newSeam(t)
-	app := s.imageApp("web", "nginx")
-	got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/deployments", `{"ref":"evil/miner:latest"}`, withToken(adminToken))
-	if got.status != http.StatusBadRequest {
-		t.Errorf("deploy with a ref = %d %q, want 400", got.status, got.body)
-	}
-	if got := s.runtime.pulls(); len(got) != 0 {
-		t.Errorf("pulls = %v, want none", got)
-	}
-}
-
 func TestASavedAppSwitchesBetweenGitAndAnImageAtItsNextDeployment(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")

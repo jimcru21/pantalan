@@ -9,7 +9,8 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const deploymentColumns = `id, app_id, ref, commit_sha, image, container_id, upstream, port, status, error, created_at, finished_at`
+const deploymentColumns = `id, app_id, ref, commit_sha, image, build_type, repo_url, dockerfile_path, docker_context, build_stage,
+	container_id, upstream, port, status, error, created_at, finished_at`
 
 // SaveDeployment inserts or replaces a deployment by ID. It updates in place
 // rather than using INSERT OR REPLACE, which deletes the old row first.
@@ -20,13 +21,16 @@ func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error
 		finishedAt = &f
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			app_id = excluded.app_id, ref = excluded.ref, commit_sha = excluded.commit_sha,
-			image = excluded.image, container_id = excluded.container_id, upstream = excluded.upstream, port = excluded.port,
+			image = excluded.image, build_type = excluded.build_type, repo_url = excluded.repo_url,
+			dockerfile_path = excluded.dockerfile_path, docker_context = excluded.docker_context,
+			build_stage = excluded.build_stage, container_id = excluded.container_id, upstream = excluded.upstream, port = excluded.port,
 			status = excluded.status, error = excluded.error, created_at = excluded.created_at,
 			finished_at = excluded.finished_at`,
-		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image, dep.ContainerID, dep.Upstream, dep.Port,
+		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image,
+		string(dep.BuildType), dep.RepoURL, dep.DockerfilePath, dep.DockerContext, dep.BuildStage, dep.ContainerID, dep.Upstream, dep.Port,
 		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), finishedAt)
 	return err
 }
@@ -95,14 +99,17 @@ func scanDeployment(row scanner) (domain.Deployment, error) {
 	var (
 		dep        domain.Deployment
 		status     string
+		buildType  string
 		createdAt  string
 		finishedAt sql.NullString
 	)
-	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image, &dep.ContainerID, &dep.Upstream, &dep.Port,
+	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
+		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
 		&status, &dep.Error, &createdAt, &finishedAt); err != nil {
 		return domain.Deployment{}, err
 	}
 	dep.Status = domain.DeploymentStatus(status)
+	dep.BuildType = domain.BuildType(buildType)
 	var err error
 	if dep.CreatedAt, err = parseTime(createdAt); err != nil {
 		return domain.Deployment{}, fmt.Errorf("deployment %s created_at: %w", dep.ID, err)

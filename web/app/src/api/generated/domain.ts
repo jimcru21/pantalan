@@ -95,6 +95,16 @@ export interface Deployment {
   error?: string;
   created_at: string /* RFC 3339 */;
   finished_at?: string /* RFC 3339 */;
+  /**
+   * The Source the Deployment runs, as its App had it when it was asked
+   * for, so a rollback runs the same Source whatever the App has since.
+   * An Image Deployment's image reference is its Ref.
+   */
+  build_type: BuildType;
+  repo_url?: string;
+  dockerfile_path?: string;
+  docker_context?: string;
+  build_stage?: string;
 }
 
 //////////
