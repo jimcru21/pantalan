@@ -42,8 +42,8 @@ type NodeEvents interface {
 	Recent() nodeinfo.EventLog
 }
 
-// PublicIP is the Node's Public IP; package publicip provides it.
-type PublicIP interface {
+// NodePublicIP is the Node's Public IP; package publicip provides it.
+type NodePublicIP interface {
 	// IP is the Public IP, or "" while it is unknown. It never blocks.
 	IP() string
 }

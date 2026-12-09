@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -25,10 +26,10 @@ type Resolver struct {
 	client         *http.Client
 	now            func() time.Time
 
-	mu      sync.Mutex
-	looked  string    // the last lookup's answer, "" after a failure
-	expires time.Time // when looked is stale; zero before the first lookup
-	looking bool
+	mu         sync.Mutex
+	cached     string    // the last lookup's answer, "" after a failure
+	expires    time.Time // when cached is stale; zero before the first lookup
+	refreshing bool
 }
 
 // Deps are where a Resolver finds the Public IP.
@@ -37,23 +38,26 @@ type Deps struct {
 	// an IPv4; when set, the Resolver looks nothing up.
 	Override string
 	// InterfaceAddrs lists the Node's network interface addresses, as
-	// net.InterfaceAddrs does; nil means the Node has none.
+	// net.InterfaceAddrs does.
 	InterfaceAddrs func() ([]net.Addr, error)
 	// LookupURL is the outside "what's my IP" service, asked when there
 	// is no override and no public interface IPv4; its plain-text answer
 	// must be an IPv4. "" means never ask.
-	LookupURL string
-	// Client asks LookupURL; it should have a short timeout.
+	WhatsMyIPURL string
+	// Client asks WhatsMyIPURL; nil means one with a 5 s timeout.
 	Client *http.Client
 	// Now is the clock lookups are cached by.
 	Now func() time.Time
 }
 
 func New(deps Deps) *Resolver {
+	if deps.Client == nil {
+		deps.Client = &http.Client{Timeout: 5 * time.Second}
+	}
 	return &Resolver{
 		override:       deps.Override,
 		interfaceAddrs: deps.InterfaceAddrs,
-		lookupURL:      deps.LookupURL,
+		lookupURL:      deps.WhatsMyIPURL,
 		client:         deps.Client,
 		now:            deps.Now,
 	}
@@ -84,17 +88,14 @@ func (r *Resolver) IP() string {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.looking && !r.now().Before(r.expires) {
-		r.looking = true
-		go r.lookUp()
+	if !r.refreshing && !r.now().Before(r.expires) {
+		r.refreshing = true
+		go r.refreshCache()
 	}
-	return r.looked
+	return r.cached
 }
 
 func (r *Resolver) fromInterfaces() string {
-	if r.interfaceAddrs == nil {
-		return ""
-	}
 	addrs, err := r.interfaceAddrs()
 	if err != nil {
 		return ""
@@ -107,20 +108,22 @@ func (r *Resolver) fromInterfaces() string {
 	return ""
 }
 
-// lookUp asks the outside service and keeps its answer, or a failure.
-func (r *Resolver) lookUp() {
-	ip := r.ask()
+// refreshCache asks the outside service and caches its answer, or a
+// failure.
+func (r *Resolver) refreshCache() {
+	ip := r.askWhatsMyIP()
 	lifetime := successLifetime
 	if ip == "" {
 		lifetime = failureLifetime
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.looked, r.expires, r.looking = ip, r.now().Add(lifetime), false
+	r.cached, r.expires, r.refreshing = ip, r.now().Add(lifetime), false
 }
 
-// ask returns the outside service's answer if it is an IPv4, else "".
-func (r *Resolver) ask() string {
+// askWhatsMyIP returns the outside service's answer if it is an IPv4,
+// else "".
+func (r *Resolver) askWhatsMyIP() string {
 	resp, err := r.client.Get(r.lookupURL)
 	if err != nil {
 		return ""
@@ -134,8 +137,7 @@ func (r *Resolver) ask() string {
 		return ""
 	}
 	s := strings.TrimSpace(string(body))
-	// The colon check refuses IPv4-mapped IPv6 forms like ::ffff:1.2.3.4.
-	if ip := net.ParseIP(s); ip == nil || ip.To4() == nil || strings.Contains(s, ":") {
+	if ip, err := netip.ParseAddr(s); err != nil || !ip.Is4() {
 		return ""
 	}
 	return s
