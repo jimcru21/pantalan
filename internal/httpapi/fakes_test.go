@@ -302,7 +302,7 @@ type fakeRuntime struct {
 	networkErr error                        // non-nil: EnsureNetwork fails with it
 	removeErr  error                        // non-nil: RemoveNetwork fails with it
 	connectErr map[string]error             // by network: Connect to it fails with that
-	pulled     []string                     // every image reference pulled, in order
+	pulled     []fakePull                   // every pull, in order
 	pullReason string                       // non-empty: every pull fails with it
 	heldPulls  *heldBuilds
 }
@@ -316,9 +316,9 @@ func (*fakeRuntime) digestOf(ref string) string {
 // Pull writes the pull to the Deployment Log, then, unless failPulls says
 // otherwise, has the image as tag and returns digestOf(ref).
 // While a test holds pulls (holdPulls), each waits mid-pull.
-func (r *fakeRuntime) Pull(ctx context.Context, ref, tag string, logs io.Writer) (string, error) {
+func (r *fakeRuntime) Pull(ctx context.Context, ref string, login service.RegistryLogin, tag string, logs io.Writer) (string, error) {
 	r.mu.Lock()
-	r.pulled = append(r.pulled, ref)
+	r.pulled = append(r.pulled, fakePull{ref: ref, login: login})
 	reason, held := r.pullReason, r.heldPulls
 	r.mu.Unlock()
 	fmt.Fprintf(logs, "%s: Pulling from registry\n", ref)
@@ -355,8 +355,23 @@ func (r *fakeRuntime) failPulls(reason string) {
 	r.pullReason = reason
 }
 
+// fakePull is one pull: the image reference and the login it was given.
+type fakePull struct {
+	ref   string
+	login service.RegistryLogin
+}
+
 // pulls are the image references pulled so far.
 func (r *fakeRuntime) pulls() []string {
+	var refs []string
+	for _, p := range r.pullsWithLogins() {
+		refs = append(refs, p.ref)
+	}
+	return refs
+}
+
+// pullsWithLogins are the pulls so far, with the login each was given.
+func (r *fakeRuntime) pullsWithLogins() []fakePull {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.pulled)

@@ -49,6 +49,12 @@ export interface App {
    * pulls, as docker pull takes it; "" for any other App.
    */
   image: string;
+  /**
+   * The registry login an Image App pulls with, both or neither: ""
+   * pulls anonymously. The password is never written as JSON, so no
+   * response hands it out.
+   */
+  registry_username: string;
   domain: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
   /**

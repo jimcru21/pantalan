@@ -47,8 +47,9 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 }
 
 // Update replaces the settings of the App with ID id (name, Source,
-// build type, domain, port, Dockerfile settings; the same defaults as
-// Create apply)
+// build type, domain, port, Dockerfile settings, registry login; the
+// same defaults as Create apply, and a blank registry password keeps the
+// saved one)
 // and returns the App. Its ID, creation time and env vars stay as they
 // are, and no Deployment starts: the settings take effect on the next
 // one, but for the domain, the Project and the Internal name. A new
@@ -58,11 +59,16 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 func (s *AppService) Update(ctx context.Context, id string, settings domain.App) (domain.App, error) {
 	withDefaults(&settings)
 	settings.ID, settings.Env = id, nil
-	if err := settings.Validate(); err != nil {
-		return domain.App{}, err
-	}
 	before, err := s.apps.GetApp(ctx, id)
 	if err != nil {
+		return domain.App{}, err
+	}
+	// The password is write-only: a blank one keeps the saved one, unless
+	// the username is blank too, which removes both.
+	if settings.RegistryUsername != "" && settings.RegistryPassword == "" {
+		settings.RegistryPassword = before.RegistryPassword
+	}
+	if err := settings.Validate(); err != nil {
 		return domain.App{}, err
 	}
 	if before.ProjectID != settings.ProjectID {
@@ -111,7 +117,7 @@ func withDefaults(app *domain.App) {
 		app.RepoURL, app.Branch, app.DockerfilePath, app.DockerContext, app.BuildStage = "", "", "", "", ""
 		return
 	}
-	app.Image = ""
+	app.Image, app.RegistryUsername, app.RegistryPassword = "", "", ""
 	if app.Branch == "" {
 		app.Branch = "main"
 	}

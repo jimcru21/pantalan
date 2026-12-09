@@ -186,14 +186,16 @@ func (r *Runtime) Disconnect(ctx context.Context, network, containerID string) e
 	return err
 }
 
-// Pull pulls ref anonymously, tags it tag, and returns its digest. Every
-// docker command it runs gets an empty Docker config of its own, removed
-// afterwards, so the Node's own config (and any login in it) is neither
-// read nor written. The source reference is untagged at the end, so the
+// Pull pulls ref, tags it tag, and returns its digest. Every docker
+// command it runs gets a Docker config of its own, empty but for login's
+// and removed afterwards, so the Node's own config (and any login in it)
+// is neither read nor written, and one App's login is never another's.
+// With a login, docker login reads the password from stdin, so it is in
+// no process's arguments; without one the pull is anonymous. The source reference is untagged at the end, so the
 // image is tagged only as tag and RemoveImages of tag's repository frees
 // the disk; that also untags the reference if the Node's operator pulled
 // it by hand.
-func (r *Runtime) Pull(ctx context.Context, ref, tag string, logs io.Writer) (string, error) {
+func (r *Runtime) Pull(ctx context.Context, ref string, login service.RegistryLogin, tag string, logs io.Writer) (string, error) {
 	config, err := os.MkdirTemp("", "pantalan-docker-config-")
 	if err != nil {
 		return "", err
@@ -205,12 +207,20 @@ func (r *Runtime) Pull(ctx context.Context, ref, tag string, logs io.Writer) (st
 
 	r.pulling.Lock()
 	defer r.pulling.Unlock()
-	var stderr bytes.Buffer
 	out := &lockedWriter{w: logs} // stdout and stderr are copied to it from two goroutines
-	pull := docker("pull", ref)
-	pull.Stdout, pull.Stderr = out, io.MultiWriter(out, &stderr)
-	if err := pull.Run(); err != nil {
-		return "", fmt.Errorf("docker pull %s: %w: %s", ref, err, strings.TrimSpace(stderr.String()))
+	if login.Username != "" {
+		args := []string{"login", "--username", login.Username, "--password-stdin"}
+		if host := registryOf(ref); host != "" {
+			args = slices.Insert(args, 1, host)
+		}
+		cmd := docker(args...)
+		cmd.Stdin = strings.NewReader(login.Password)
+		if err := streamed(cmd, out); err != nil {
+			return "", fmt.Errorf("docker login: %w", err)
+		}
+	}
+	if err := streamed(docker("pull", ref), out); err != nil {
+		return "", fmt.Errorf("docker pull %s: %w", ref, err)
 	}
 	// The repo digest, not the image ID: on the classic image store the ID is the config's digest.
 	repoDigest, err := execx.Output(docker("image", "inspect", "--format", "{{index .RepoDigests 0}}", ref))
@@ -228,6 +238,28 @@ func (r *Runtime) Pull(ctx context.Context, ref, tag string, logs io.Writer) (st
 		return "", fmt.Errorf("untag %s: %w", ref, err)
 	}
 	return digest, nil
+}
+
+// streamed runs cmd with its output copied to out, and on failure returns
+// what it wrote to stderr: the registry's message.
+func streamed(cmd *exec.Cmd, out io.Writer) error {
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = out, io.MultiWriter(out, &stderr)
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// registryOf is the registry host of the image reference ref, as docker
+// reads it: its first path component when that has a "." or ":" or is
+// localhost, else "", Docker Hub.
+func registryOf(ref string) string {
+	host, _, ok := strings.Cut(ref, "/")
+	if ok && (strings.ContainsAny(host, ".:") || host == "localhost") {
+		return host
+	}
+	return ""
 }
 
 type lockedWriter struct {

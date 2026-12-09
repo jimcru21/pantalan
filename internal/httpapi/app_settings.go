@@ -18,8 +18,13 @@ type AppSettings struct {
 	Branch    string           `json:"branch,omitempty"`
 	BuildType domain.BuildType `json:"build_type,omitempty" tstype:"domain.BuildType"`
 	Image     string           `json:"image,omitempty"` // the Source of an App whose build_type is image
-	Domain    string           `json:"domain"`
-	Port      int              `json:"port"`
+	// The registry login an Image App pulls with, both or neither. The
+	// password is write-only: on update, an absent or empty one keeps the
+	// saved password, and an empty username removes both.
+	RegistryUsername string `json:"registry_username,omitempty"`
+	RegistryPassword string `json:"registry_password,omitempty"`
+	Domain           string `json:"domain"`
+	Port             int    `json:"port"`
 	// The Dockerfile build's settings; see domain.App.
 	DockerfilePath string `json:"dockerfile_path,omitempty"`
 	DockerContext  string `json:"docker_context,omitempty"`
@@ -29,18 +34,20 @@ type AppSettings struct {
 // CreateAppRequest is the body of POST /api/v1/apps: the settings, and
 // optionally the App's first env vars.
 type CreateAppRequest struct {
-	ProjectID      string            `json:"project_id"`
-	Name           string            `json:"name"`
-	RepoURL        string            `json:"repo_url"`
-	Branch         string            `json:"branch,omitempty"`
-	BuildType      domain.BuildType  `json:"build_type,omitempty" tstype:"domain.BuildType"`
-	Image          string            `json:"image,omitempty"`
-	Domain         string            `json:"domain"`
-	Port           int               `json:"port"`
-	DockerfilePath string            `json:"dockerfile_path,omitempty"`
-	DockerContext  string            `json:"docker_context,omitempty"`
-	BuildStage     string            `json:"build_stage,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
+	ProjectID        string            `json:"project_id"`
+	Name             string            `json:"name"`
+	RepoURL          string            `json:"repo_url"`
+	Branch           string            `json:"branch,omitempty"`
+	BuildType        domain.BuildType  `json:"build_type,omitempty" tstype:"domain.BuildType"`
+	Image            string            `json:"image,omitempty"`
+	RegistryUsername string            `json:"registry_username,omitempty"`
+	RegistryPassword string            `json:"registry_password,omitempty"`
+	Domain           string            `json:"domain"`
+	Port             int               `json:"port"`
+	DockerfilePath   string            `json:"dockerfile_path,omitempty"`
+	DockerContext    string            `json:"docker_context,omitempty"`
+	BuildStage       string            `json:"build_stage,omitempty"`
+	Env              map[string]string `json:"env,omitempty"`
 }
 
 func (s AppSettings) app() domain.App {
@@ -51,8 +58,11 @@ func (s AppSettings) app() domain.App {
 		Branch:    s.Branch,
 		BuildType: s.BuildType,
 		Image:     s.Image,
-		Domain:    s.Domain,
-		Port:      s.Port,
+
+		RegistryUsername: s.RegistryUsername,
+		RegistryPassword: s.RegistryPassword,
+		Domain:           s.Domain,
+		Port:             s.Port,
 
 		DockerfilePath: s.DockerfilePath,
 		DockerContext:  s.DockerContext,
@@ -65,6 +75,7 @@ func (s AppSettings) app() domain.App {
 func (c CreateAppRequest) app() domain.App {
 	app := AppSettings{
 		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType, Image: c.Image,
+		RegistryUsername: c.RegistryUsername, RegistryPassword: c.RegistryPassword,
 		Domain: c.Domain, Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
 	}.app()
 	app.Env = c.Env

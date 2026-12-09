@@ -128,7 +128,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if app.BuildType == domain.BuildImage {
 		dep.Image = imageRepository(app.ID) + ":" + dep.ID
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
-		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, dep.Image, logs)
+		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, RegistryLogin{Username: app.RegistryUsername, Password: app.RegistryPassword}, dep.Image, logs)
 		if err != nil {
 			return fmt.Errorf("pull: %w", err)
 		}
