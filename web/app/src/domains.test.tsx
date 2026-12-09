@@ -9,7 +9,7 @@ import type {
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
-import { json, type Api } from "@/test/network";
+import { json, type Api, type ApiCall } from "@/test/network";
 import { aNode } from "@/test/node-fixtures";
 import { formatUTCDateTime } from "@/lib/format";
 import { projectPageApi } from "@/test/project-fixtures";
@@ -110,23 +110,91 @@ describe("an App's Domains tab", () => {
     expect(hostname).toHaveValue("blog.example.com");
   });
 
-  it("removes a Domain", async () => {
-    const { user, calls } = renderApp("/apps/app7/domains", {
-      api: {
-        ...appPageApi(app),
-        "DELETE /api/v1/apps/app7/domains/shop.example.com": () =>
-          json<App>({ ...app, domains: [www] }),
-      },
+  describe("removing a Domain", () => {
+    const removeApi = (remove: Api[string]): Api => ({
+      ...appPageApi(app),
+      "DELETE /api/v1/apps/app7/domains/shop.example.com": remove,
     });
-    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const deletes = (calls: ApiCall[]) => calls.filter((c) => c.method === "DELETE");
 
-    await user.click(p.getByRole("button", { name: "Remove shop.example.com" }));
+    async function openDialog(user: ReturnType<typeof renderApp>["user"]) {
+      const p = within(await screen.findByRole("region", { name: "Domains" }));
+      await user.click(p.getByRole("button", { name: "Remove shop.example.com" }));
+      return screen.getByRole("dialog", { name: "Remove shop.example.com?" });
+    }
 
-    expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
-    expect(p.queryByRole("link", { name: "shop.example.com" })).not.toBeInTheDocument();
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
-      "DELETE /api/v1/apps/app7/domains/shop.example.com",
-    );
+    it("asks first, naming the Domain, then removes it", async () => {
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: removeApi(() => json<App>({ ...app, domains: [www] })),
+      });
+
+      const dialog = await openDialog(user);
+      expect(dialog).toHaveAccessibleDescription(/stops answering for shop\.example\.com/);
+      expect(deletes(calls)).toEqual([]);
+
+      await user.click(within(dialog).getByRole("button", { name: "Remove Domain" }));
+
+      expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      const list = within(screen.getByRole("list", { name: "Domains" }));
+      expect(list.queryByRole("link", { name: "shop.example.com" })).not.toBeInTheDocument();
+      expect(deletes(calls).map((c) => c.path)).toEqual([
+        "/api/v1/apps/app7/domains/shop.example.com",
+      ]);
+    });
+
+    it("keeps the Domain when cancelled or dismissed with Escape", async () => {
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: removeApi(() => json<App>({ ...app, domains: [www] })),
+      });
+
+      const dialog = await openDialog(user);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(dialog).not.toHaveAttribute("open");
+
+      await openDialog(user);
+      await user.keyboard("{Escape}");
+      expect(dialog).not.toHaveAttribute("open");
+
+      expect(deletes(calls)).toEqual([]);
+      const list = within(screen.getByRole("list", { name: "Domains" }));
+      expect(list.getByRole("link", { name: "shop.example.com" })).toBeInTheDocument();
+    });
+
+    it("shows the removal in flight and refuses a second press", async () => {
+      let answer!: (r: Response) => void;
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: removeApi(() => new Promise<Response>((resolve) => (answer = resolve))),
+      });
+      const dialog = within(await openDialog(user));
+
+      await user.click(dialog.getByRole("button", { name: "Remove Domain" }));
+      const pending = dialog.getByRole("button", { name: "Removing…" });
+      expect(pending).toBeDisabled();
+      await user.click(pending);
+      expect(deletes(calls)).toHaveLength(1);
+
+      answer(json<App>({ ...app, domains: [www] }));
+      expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
+    });
+
+    it("shows a refusal in the dialog, which stays open", async () => {
+      const { user } = renderApp("/apps/app7/domains", {
+        api: removeApi(() =>
+          json<ErrorResponse>({ error: "the proxy is reloading" }, { status: 503 }),
+        ),
+      });
+      const dialog = await openDialog(user);
+
+      await user.click(within(dialog).getByRole("button", { name: "Remove Domain" }));
+
+      expect(
+        await within(dialog).findByText(
+          /Couldn't remove shop\.example\.com: the proxy is reloading/,
+        ),
+      ).toBeVisible();
+      expect(dialog).toHaveAttribute("open");
+    });
   });
 });
 
