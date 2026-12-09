@@ -164,7 +164,7 @@ describe("a Project's page", () => {
     expect(screen.queryByText("No Apps in this Project yet.")).not.toBeInTheDocument();
   });
 
-  it("opens the App form for this Project from New App", async () => {
+  it("opens the App form for this Project in a dialog from New App", async () => {
     const { user } = renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, []),
@@ -172,10 +172,11 @@ describe("a Project's page", () => {
       },
     });
 
-    await user.click(await screen.findByRole("link", { name: "New App" }));
+    await user.click(await screen.findByRole("button", { name: "New App" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "New App" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/projects/p1/apps/new");
+    const dialog = screen.getByRole("dialog", { name: "New App" });
+    expect(within(dialog).getByRole("button", { name: "Create App" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects/p1");
   });
 
   it("renames the Project", async () => {

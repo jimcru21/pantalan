@@ -27,31 +27,37 @@ const created = anApp({
   build_stage: "runtime",
 });
 
-// Fills the create form with created's settings.
-async function fillIn(user: ReturnType<typeof renderApp>["user"]) {
-  await user.type(await screen.findByLabelText("Name"), "shop");
-  await user.type(
-    await screen.findByLabelText("Repository"),
-    "https://github.com/example/shop.git",
-  );
-  await user.clear(screen.getByLabelText("Branch"));
-  await user.type(screen.getByLabelText("Branch"), "release");
-  await user.type(screen.getByLabelText("Domain"), "shop.example.com");
-  await user.type(screen.getByLabelText("Port"), "3000");
-  await user.type(screen.getByLabelText("Dockerfile path"), "services/shop/Dockerfile");
-  await user.type(screen.getByLabelText("Docker context"), ".");
-  await user.type(screen.getByLabelText("Build stage"), "runtime");
+// The Project page with New App clicked: the New App dialog, open.
+async function openNewApp(api: Api) {
+  const r = renderApp("/projects/p1", { api: { ...projectPageApi(aProject(), []), ...api } });
+  await r.user.click(await screen.findByRole("button", { name: "New App" }));
+  return { ...r, dialog: screen.getByRole("dialog", { name: "New App" }) };
 }
 
-function expectTyped() {
-  expect(screen.getByLabelText("Name")).toHaveValue("shop");
-  expect(screen.getByLabelText("Repository")).toHaveValue("https://github.com/example/shop.git");
-  expect(screen.getByLabelText("Branch")).toHaveValue("release");
-  expect(screen.getByLabelText("Domain")).toHaveValue("shop.example.com");
-  expect(screen.getByLabelText("Port")).toHaveValue("3000");
-  expect(screen.getByLabelText("Dockerfile path")).toHaveValue("services/shop/Dockerfile");
-  expect(screen.getByLabelText("Docker context")).toHaveValue(".");
-  expect(screen.getByLabelText("Build stage")).toHaveValue("runtime");
+// Fills the create form with created's settings.
+async function fillIn(user: ReturnType<typeof renderApp>["user"], dialog: HTMLElement) {
+  const d = within(dialog);
+  await user.type(d.getByLabelText("Name"), "shop");
+  await user.type(await d.findByLabelText("Repository"), "https://github.com/example/shop.git");
+  await user.clear(d.getByLabelText("Branch"));
+  await user.type(d.getByLabelText("Branch"), "release");
+  await user.type(d.getByLabelText("Domain"), "shop.example.com");
+  await user.type(d.getByLabelText("Port"), "3000");
+  await user.type(d.getByLabelText("Dockerfile path"), "services/shop/Dockerfile");
+  await user.type(d.getByLabelText("Docker context"), ".");
+  await user.type(d.getByLabelText("Build stage"), "runtime");
+}
+
+function expectTyped(dialog: HTMLElement) {
+  const d = within(dialog);
+  expect(d.getByLabelText("Name")).toHaveValue("shop");
+  expect(d.getByLabelText("Repository")).toHaveValue("https://github.com/example/shop.git");
+  expect(d.getByLabelText("Branch")).toHaveValue("release");
+  expect(d.getByLabelText("Domain")).toHaveValue("shop.example.com");
+  expect(d.getByLabelText("Port")).toHaveValue("3000");
+  expect(d.getByLabelText("Dockerfile path")).toHaveValue("services/shop/Dockerfile");
+  expect(d.getByLabelText("Docker context")).toHaveValue(".");
+  expect(d.getByLabelText("Build stage")).toHaveValue("runtime");
 }
 
 // No GitHub Connection: the form opens on the Git URL tab.
@@ -63,18 +69,27 @@ const fieldError = (status: number, field: string, error: string) => () =>
   json<ErrorResponse>({ error, field }, { status });
 
 describe("creating an App", () => {
-  it("is reached from its Project's page", async () => {
-    const { user } = renderApp("/projects/p1", {
+  it("opens a New App dialog over its Project's page, fetching nothing until then", async () => {
+    const { user, calls } = renderApp("/projects/p1", {
       api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
     });
 
-    await user.click(await screen.findByRole("link", { name: "New App" }));
+    const newApp = await screen.findByRole("button", { name: "New App" });
+    expect(calls.some((c) => c.path.includes("github-connections"))).toBe(false);
+    await user.click(newApp);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "New App" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/projects/p1/apps/new");
+    const dialog = screen.getByRole("dialog", { name: "New App" });
+    expect(await within(dialog).findByLabelText("Repository")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects/p1");
   });
 
-  it("sends /apps/new to the Projects page, where New App starts", async () => {
+  it("has no address of its own: the old one is not found", async () => {
+    renderApp("/projects/p1/apps/new", { api: {} });
+
+    expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
+  });
+
+  it("sends /apps/new to the Projects page, where Projects start", async () => {
     renderApp("/apps/new", { api: projectsListApi([]) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
@@ -82,69 +97,71 @@ describe("creating an App", () => {
   });
 
   it("starts on branch main and a Dockerfile build", async () => {
-    renderApp("/projects/p1/apps/new", { api: noConnections });
+    const { dialog } = await openNewApp(noConnections);
+    const d = within(dialog);
 
-    expect(await screen.findByLabelText("Branch")).toHaveValue("main");
-    expect(screen.getByLabelText("Build type")).toHaveValue("dockerfile");
-    expect(screen.getByLabelText("Port")).toHaveAttribute("placeholder", "Detect automatically");
+    expect(await d.findByLabelText("Branch")).toHaveValue("main");
+    expect(d.getByLabelText("Build type")).toHaveValue("dockerfile");
+    expect(d.getByLabelText("Port")).toHaveAttribute("placeholder", "Detect automatically");
   });
 
   it("says a private GitHub repo needs a GitHub Connection, linking to the GitHub page", async () => {
-    renderApp("/projects/p1/apps/new", { api: noConnections });
+    const { dialog } = await openNewApp(noConnections);
 
-    const repo = await screen.findByLabelText("Repository");
+    const repo = await within(dialog).findByLabelText("Repository");
     expect(repo).toHaveAccessibleDescription(
       expect.stringContaining("Private GitHub repos need a GitHub Connection."),
     );
-    expect(screen.getByRole("link", { name: "GitHub Connection" })).toHaveAttribute(
+    expect(within(dialog).getByRole("link", { name: "GitHub Connection" })).toHaveAttribute(
       "href",
       "/github-connections",
     );
   });
 
   it("builds from a Dockerfile, with its path, context and stage empty, or with Railpack", async () => {
-    renderApp("/projects/p1/apps/new", { api: noConnections });
+    const { dialog } = await openNewApp(noConnections);
+    const d = within(dialog);
 
-    const buildType = await screen.findByLabelText("Build type");
+    const buildType = d.getByLabelText("Build type");
     expect(
       within(buildType)
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual(["Dockerfile", "Railpack"]);
     for (const label of ["Dockerfile path", "Docker context", "Build stage"]) {
-      expect(screen.getByLabelText(label)).toHaveValue("");
+      expect(d.getByLabelText(label)).toHaveValue("");
     }
   });
 
   it("has no fields for Railpack, and says its build sees the App's env vars", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", { api: noConnections });
+    const { user, dialog } = await openNewApp(noConnections);
+    const d = within(dialog);
 
-    await user.selectOptions(await screen.findByLabelText("Build type"), "railpack");
+    await user.selectOptions(d.getByLabelText("Build type"), "railpack");
 
-    expect(screen.getByLabelText("Build type")).toHaveAccessibleDescription(
+    expect(d.getByLabelText("Build type")).toHaveAccessibleDescription(
       "Builds from the repository root. The build sees the App's env vars, as build secrets.",
     );
     for (const label of ["Dockerfile path", "Docker context", "Build stage"]) {
-      expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+      expect(d.queryByLabelText(label)).not.toBeInTheDocument();
     }
   });
 
-  it("creates the App from the form and lands on its page", async () => {
-    const { user, calls } = renderApp("/projects/p1/apps/new", {
-      api: {
-        ...noConnections,
-        "POST /api/v1/apps": () => json<App>(created, { status: 201 }),
-        ...appPageApi(created, []),
-      },
+  it("creates the App in its Project and lands on its page, deploying nothing", async () => {
+    const { user, calls, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": () => json<App>(created, { status: 201 }),
+      ...appPageApi(created, []),
     });
 
-    await fillIn(user);
-    await user.click(screen.getByRole("button", { name: "Create App" }));
+    await fillIn(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Create App" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/apps/app9");
-    const post = calls.find((c) => c.method === "POST");
-    expect(await post?.request.json()).toEqual({
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts.map((c) => c.path)).toEqual(["/api/v1/apps"]);
+    expect(await posts[0]?.request.json()).toEqual({
       project_id: "p1",
       name: "shop",
       repo_url: "https://github.com/example/shop.git",
@@ -158,57 +175,84 @@ describe("creating an App", () => {
     } satisfies CreateAppRequest);
   });
 
-  it("shows a validation error beside its field and keeps what was typed", async () => {
+  it("shows a validation error beside its field, staying open with what was typed", async () => {
     let answer = fieldError(409, "domain", "domain shop.example.com is used by app blog");
-    const { user } = renderApp("/projects/p1/apps/new", {
-      api: { "POST /api/v1/apps": () => answer(), ...appPageApi(created, []), ...noConnections },
+    const { user, dialog } = await openNewApp({
+      "POST /api/v1/apps": () => answer(),
+      ...appPageApi(created, []),
+      ...noConnections,
     });
+    const d = within(dialog);
 
-    await fillIn(user);
-    await user.click(screen.getByRole("button", { name: "Create App" }));
+    await fillIn(user, dialog);
+    await user.click(d.getByRole("button", { name: "Create App" }));
 
-    const domain = screen.getByLabelText("Domain");
-    expect(await screen.findByText("domain shop.example.com is used by app blog")).toBeVisible();
+    const domain = d.getByLabelText("Domain");
+    expect(await d.findByText("domain shop.example.com is used by app blog")).toBeVisible();
     expect(domain).toHaveAttribute("aria-invalid", "true");
     expect(domain).toHaveAccessibleDescription(/domain shop\.example\.com is used by app blog/);
     expect(domain).toHaveFocus();
-    expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("Port")).not.toHaveAccessibleDescription(/used by app/);
-    expectTyped();
-    expect(window.location.pathname).toBe("/projects/p1/apps/new");
+    expect(d.getByLabelText("Name")).not.toHaveAttribute("aria-invalid", "true");
+    expect(d.getByLabelText("Port")).not.toHaveAccessibleDescription(/used by app/);
+    expectTyped(dialog);
+    expect(screen.getByRole("dialog", { name: "New App" })).toBe(dialog);
+    expect(window.location.pathname).toBe("/projects/p1");
 
     answer = () => json<App>({ ...created, domain: "shop2.example.com" }, { status: 201 });
     await user.clear(domain);
     await user.type(domain, "shop2.example.com");
-    await user.click(screen.getByRole("button", { name: "Create App" }));
+    await user.click(d.getByRole("button", { name: "Create App" }));
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
   });
 
-  it("shows an error that names no field above the form, keeping what was typed", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", {
-      api: {
-        ...noConnections,
-        "POST /api/v1/apps": () =>
-          json<ErrorResponse>({ error: "internal error" }, { status: 500 }),
-      },
+  it("shows an error that names no field at the top of the dialog, keeping what was typed", async () => {
+    const { user, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": () => json<ErrorResponse>({ error: "internal error" }, { status: 500 }),
     });
 
-    await fillIn(user);
-    await user.click(screen.getByRole("button", { name: "Create App" }));
+    await fillIn(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Create App" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("internal error");
-    expectTyped();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("internal error");
+    expectTyped(dialog);
   });
 
-  it("goes back to its Project's page on Cancel", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", {
-      api: { ...projectPageApi(aProject(), []), ...noConnections },
-    });
+  it("closes on Cancel, and on Escape, staying on the Project page and focusing New App", async () => {
+    const { user, dialog } = await openNewApp(noConnections);
 
-    await user.click(await screen.findByRole("link", { name: "Cancel" }));
-
-    expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New App" })).toHaveFocus();
     expect(window.location.pathname).toBe("/projects/p1");
+
+    await user.keyboard("{Enter}");
+    await user.click(
+      within(screen.getByRole("dialog", { name: "New App" })).getByLabelText("Name"),
+    );
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New App" })).toHaveFocus();
+    expect(window.location.pathname).toBe("/projects/p1");
+  });
+
+  it("starts empty again on reopening, with no earlier error", async () => {
+    const { user, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": () => json<ErrorResponse>({ error: "internal error" }, { status: 500 }),
+    });
+    await fillIn(user, dialog);
+    await user.click(within(dialog).getByRole("button", { name: "Create App" }));
+    await within(dialog).findByRole("alert");
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "New App" }));
+
+    const d = within(screen.getByRole("dialog", { name: "New App" }));
+    expect(await d.findByLabelText("Repository")).toHaveValue("");
+    expect(d.getByLabelText("Name")).toHaveValue("");
+    expect(d.getByLabelText("Branch")).toHaveValue("main");
+    expect(d.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

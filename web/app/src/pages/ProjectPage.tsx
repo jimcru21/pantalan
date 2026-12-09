@@ -1,8 +1,9 @@
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { isNotFound, useApps } from "@/api/apps";
 import { useProject, useRenameProject } from "@/api/projects";
 import { AppCards } from "@/apps/AppCards";
-import { buttonClass, FormAlert } from "@/components/form";
+import { NewAppButton } from "@/apps/NewAppButton";
+import { FormAlert } from "@/components/form";
 import { Alert } from "@/components/panel";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
@@ -40,12 +41,7 @@ export function ProjectPage() {
       up={toList}
       actions={
         <>
-          <Link
-            to={`/projects/${encodeURIComponent(p.id)}/apps/new`}
-            className={buttonClass.primary}
-          >
-            New App
-          </Link>
+          <NewAppButton projectId={p.id} />
           <ProjectNameButton
             key={p.name}
             label="Rename"

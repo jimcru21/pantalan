@@ -5,7 +5,7 @@ import type { App, ErrorResponse, GitHubConnection } from "@/api/generated/httpa
 import { appPageApi } from "@/test/app-fixtures";
 import { aGitHubConnection, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { projectsListApi } from "@/test/project-fixtures";
+import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const acme = aGitHubConnection();
@@ -50,30 +50,35 @@ const gitHubFails = () =>
     { status: 502 },
   );
 
+// The Project page with New App clicked; d queries the New App dialog.
+async function openNewApp(api: Api) {
+  const r = renderApp("/projects/p1", { api: { ...projectPageApi(aProject(), []), ...api } });
+  await r.user.click(await screen.findByRole("button", { name: "New App" }));
+  return { ...r, d: within(screen.getByRole("dialog", { name: "New App" })) };
+}
+
 describe("the App form's GitHub source", () => {
   it("opens with the Connection preselected and picks a repo, then a branch, starting on its default", async () => {
-    const { user, calls } = renderApp("/projects/p1/apps/new", {
-      api: {
-        ...githubApi([acme]),
-        "POST /api/v1/apps": () => json<App>(anApp({ id: "app9" }), { status: 201 }),
-        ...appPageApi(anApp({ id: "app9" }), []),
-      },
+    const { user, calls, d } = await openNewApp({
+      ...githubApi([acme]),
+      "POST /api/v1/apps": () => json<App>(anApp({ id: "app9" }), { status: 201 }),
+      ...appPageApi(anApp({ id: "app9" }), []),
     });
 
-    expect(await screen.findByRole("tab", { name: "GitHub", selected: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Connection")).toHaveValue("conn1");
+    expect(await d.findByRole("tab", { name: "GitHub", selected: true })).toBeInTheDocument();
+    expect(d.getByLabelText("Connection")).toHaveValue("conn1");
     expect(
-      screen.getByRole("link", { name: "Repo not listed? Choose repositories on GitHub" }),
+      d.getByRole("link", { name: "Repo not listed? Choose repositories on GitHub" }),
     ).toHaveAttribute("href", acme.repositories_url);
     await vi.waitFor(() =>
-      expect(offered(screen.getByLabelText("Repository"))).toEqual(["acme/shop", "acme/blog"]),
+      expect(offered(d.getByLabelText("Repository"))).toEqual(["acme/shop", "acme/blog"]),
     );
 
-    await user.type(screen.getByLabelText("Repository"), "acme/blog");
+    await user.type(d.getByLabelText("Repository"), "acme/blog");
 
-    const branch = screen.getByLabelText("Branch");
+    const branch = d.getByLabelText("Branch");
     expect(branch).toHaveValue("trunk");
-    expect(screen.getByRole("link", { name: "View Repository" })).toHaveAttribute("href", blog.url);
+    expect(d.getByRole("link", { name: "View Repository" })).toHaveAttribute("href", blog.url);
     await vi.waitFor(() => expect(offered(branch)).toEqual(["trunk", "dev", "release"]));
     await user.clear(branch);
     await user.type(branch, "nosuch");
@@ -81,8 +86,8 @@ describe("the App form's GitHub source", () => {
     expect(branch).toHaveValue("trunk"); // pick-only: back to the last branch picked
     await user.clear(branch);
     await user.type(branch, "release");
-    await user.type(screen.getByLabelText("Name"), "blog");
-    await user.click(screen.getByRole("button", { name: "Create App" }));
+    await user.type(d.getByLabelText("Name"), "blog");
+    await user.click(d.getByRole("button", { name: "Create App" }));
 
     await screen.findByRole("heading", { level: 1, name: "hello" });
     const post = calls.find((c) => c.method === "POST");
@@ -93,40 +98,38 @@ describe("the App form's GitHub source", () => {
   });
 
   it("has a Git URL tab with the pasted URL and free-text branch, as before", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", { api: githubApi([acme]) });
+    const { user, d } = await openNewApp(githubApi([acme]));
 
-    await user.click(await screen.findByRole("tab", { name: "Git URL" }));
+    await user.click(await d.findByRole("tab", { name: "Git URL" }));
 
-    expect(screen.getByRole("textbox", { name: "Repository" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Branch" })).toHaveValue("main");
+    expect(d.getByRole("textbox", { name: "Repository" })).toHaveValue("");
+    expect(d.getByRole("textbox", { name: "Branch" })).toHaveValue("main");
   });
 
   it("offers Connect GitHub when there is no Connection", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", { api: githubApi([]) });
+    const { user, d } = await openNewApp(githubApi([]));
 
-    await user.click(await screen.findByRole("tab", { name: "GitHub" }));
+    await user.click(await d.findByRole("tab", { name: "GitHub" }));
 
-    expect(screen.getByRole("link", { name: "Connect GitHub" })).toHaveAttribute(
+    expect(d.getByRole("link", { name: "Connect GitHub" })).toHaveAttribute(
       "href",
       "/github-connections",
     );
-    expect(screen.queryByLabelText("Connection")).not.toBeInTheDocument();
+    expect(d.queryByLabelText("Connection")).not.toBeInTheDocument();
   });
 
   it("shows GitHub failing inline, with a way to paste a URL instead", async () => {
-    const { user } = renderApp("/projects/p1/apps/new", {
-      api: {
-        ...githubApi([acme]),
-        "GET /api/v1/github-connections/conn1/repositories": gitHubFails,
-      },
+    const { user, d } = await openNewApp({
+      ...githubApi([acme]),
+      "GET /api/v1/github-connections/conn1/repositories": gitHubFails,
     });
 
-    const alert = await screen.findByRole("alert");
+    const alert = await d.findByRole("alert");
     expect(alert).toHaveTextContent("503 Service Unavailable");
     await user.click(within(alert).getByRole("button", { name: "Paste a URL instead" }));
 
-    expect(screen.getByRole("tab", { name: "Git URL", selected: true })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Repository" })).toBeInTheDocument();
+    expect(d.getByRole("tab", { name: "Git URL", selected: true })).toBeInTheDocument();
+    expect(d.getByRole("textbox", { name: "Repository" })).toBeInTheDocument();
   });
 });
 

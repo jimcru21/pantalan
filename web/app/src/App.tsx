@@ -12,7 +12,6 @@ import { EditAppPage } from "@/pages/EditAppPage";
 import { EnvPage } from "@/pages/EnvPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
-import { NewAppPage } from "@/pages/NewAppPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
@@ -29,7 +28,6 @@ const routes = [
       { index: true, element: <OverviewPage /> },
       { path: "projects", element: <ProjectsPage /> },
       { path: "projects/:projectId", element: <ProjectPage /> },
-      { path: "projects/:projectId/apps/new", element: <NewAppPage /> },
       { path: "apps/:appId", element: <AppPage /> },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
       // Apps are listed, and new ones started, on their Project's page.
