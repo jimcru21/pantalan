@@ -1,9 +1,11 @@
 // Fixtures and stubbed endpoints for the Apps pages, typed by the
 // generated API types.
+import { screen, within } from "@testing-library/react";
 import type { Deployment, Project } from "@/api/generated/domain";
 import type { App, AppListItem } from "@/api/generated/httpapi";
 import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
+import { renderApp } from "./render";
 
 /** A row of GET /api/v1/apps: anApp, live by default. */
 export function anAppListItem(fields: Partial<AppListItem> = {}): AppListItem {
@@ -43,3 +45,20 @@ export function unknownAppApi(id: string): Api {
     [`GET /api/v1/apps/${id}/deployments`]: notFound,
   };
 }
+
+/**
+ * Opens app7's page on `api` and clicks `button` in its `region`, which
+ * opens a dialog: its Edit or its Edit env vars.
+ */
+async function openAppDialog(api: Api, region: string, button: string) {
+  const r = renderApp("/apps/app7", { api });
+  const panel = await screen.findByRole("region", { name: region });
+  await r.user.click(within(panel).getByRole("button", { name: button }));
+  return { ...r, dialog: screen.getByRole("dialog") };
+}
+
+/** app7's page with its Edit dialog open. */
+export const openEdit = (api: Api) => openAppDialog(api, "Settings", "Edit");
+
+/** app7's page with its env editor open. */
+export const openEnv = (api: Api) => openAppDialog(api, "Env vars", "Edit env vars");

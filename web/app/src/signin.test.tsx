@@ -1,8 +1,8 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import type { Project } from "@/api/generated/domain";
 import { describe, expect, it, vi } from "vitest";
-import type { App, AppEnv, AppListItem, LoginInfo, SignInRequest } from "@/api/generated/httpapi";
-import { anAppListItem } from "@/test/app-fixtures";
+import type { AppEnv, AppListItem, LoginInfo, SignInRequest } from "@/api/generated/httpapi";
+import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aLoginInfo, anApp, aProject } from "@/test/fixtures";
 import { json, status, type Api, type ApiCall } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
@@ -166,14 +166,19 @@ describe("an ended session", () => {
 // even one that never polls, like the env editor.
 describe("the session check", () => {
   const app = anApp({ id: "app7", name: "shop" });
-  // The env editor: a page that asks the server nothing once it's shown.
+  // An App's page with its env editor open: it asks the server nothing once it's shown.
   function envEditorApi(session: () => Response): Api {
     return {
       ...signInApi(),
-      "GET /api/v1/apps/app7": () => json<App>(app),
+      ...appPageApi(app, []),
       "GET /api/v1/apps/app7/env": () => json<AppEnv>({ env: "A=1\n" }),
       "GET /api/v1/sessions/current": session,
     };
+  }
+  // Opens the env editor on the App's page.
+  async function openEnvEditor(user: ReturnType<typeof renderApp>["user"]) {
+    await user.click(await screen.findByRole("button", { name: "Edit env vars" }));
+    expect(await within(screen.getByRole("dialog")).findByLabelText("Env vars")).toBeVisible();
   }
   const checks = (calls: ApiCall[]) =>
     calls.filter((c) => c.path === "/api/v1/sessions/current").length;
@@ -181,41 +186,41 @@ describe("the session check", () => {
   it("sends a page that never polls to sign in within 30 s of its session ending", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let live = true;
-    renderApp("/apps/app7/env", {
+    const { user } = renderApp("/apps/app7", {
       api: envEditorApi(() =>
         live ? status(204) : json({ error: "not signed in" }, { status: 401 }),
       ),
     });
-    expect(await screen.findByLabelText("Env vars")).toBeInTheDocument();
+    await openEnvEditor(user);
 
     live = false; // admin reset-password
     await act(() => vi.advanceTimersByTimeAsync(30_000));
 
     expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
-    expect(new URLSearchParams(window.location.search).get("next")).toBe("/apps/app7/env");
+    expect(new URLSearchParams(window.location.search).get("next")).toBe("/apps/app7");
   });
 
   it("leaves a live session's page where it is", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { calls } = renderApp("/apps/app7/env", { api: envEditorApi(() => status(204)) });
-    expect(await screen.findByLabelText("Env vars")).toBeInTheDocument();
+    const { user, calls } = renderApp("/apps/app7", { api: envEditorApi(() => status(204)) });
+    await openEnvEditor(user);
 
     await act(() => vi.advanceTimersByTimeAsync(60_000));
 
     expect(checks(calls)).toBe(2);
-    expect(window.location.pathname).toBe("/apps/app7/env");
-    expect(screen.getByLabelText("Env vars")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/apps/app7");
+    expect(screen.getByRole("dialog")).toBeVisible();
   });
 
   it("pauses in a hidden tab and checks again as soon as it's shown", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let live = true;
-    const { calls } = renderApp("/apps/app7/env", {
+    const { user, calls } = renderApp("/apps/app7", {
       api: envEditorApi(() =>
         live ? status(204) : json({ error: "not signed in" }, { status: 401 }),
       ),
     });
-    expect(await screen.findByLabelText("Env vars")).toBeInTheDocument();
+    await openEnvEditor(user);
 
     await act(async () => setHidden(true));
     live = false;

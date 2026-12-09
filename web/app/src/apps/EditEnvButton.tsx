@@ -1,9 +1,8 @@
 import { useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router";
-import { isNotFound, useApp } from "@/api/apps";
+import { useNavigate } from "react-router";
 import { useEnv, useSaveEnv } from "@/api/env";
-import { AppNotFound } from "@/apps/AppNotFound";
 import { DeployButton } from "@/apps/DeployButton";
+import { Dialog } from "@/components/dialog";
 import {
   buttonClass,
   errorsFor,
@@ -12,46 +11,55 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { Page } from "@/shell/Page";
 
 /**
- * The env editor: an App's env vars as one block of KEY=value lines, the
- * only page that shows their values. Saving starts no Deployment; it says
- * so and offers one right there.
+ * The env editor: a modal dialog holding an App's env vars as one block of
+ * KEY=value lines, the only place that shows their values. They are
+ * fetched only once it opens. Saving starts no Deployment; it says so and
+ * offers one right there.
  */
-export function EnvPage() {
-  const { appId = "" } = useParams();
-  const app = useApp(appId);
-  const env = useEnv(appId);
-  const appPath = `/apps/${encodeURIComponent(appId)}`;
-
-  if (isNotFound(app.error) || isNotFound(env.error)) {
-    return <AppNotFound appId={appId} />;
-  }
-  const error = app.error ?? env.error;
-  if (!app.data || !env.data) {
-    return (
-      <Page title="Env vars" up={{ to: appPath, label: "Back to the App" }}>
-        {error && <FormAlert className="max-w-2xl">{error.message}</FormAlert>}
-      </Page>
-    );
-  }
-
+export function EditEnvButton({ appId, appName }: { appId: string; appName: string }) {
   return (
-    <Page title={`Env vars of ${app.data.name}`} up={{ to: appPath, label: app.data.name }}>
-      <EnvEditor appId={appId} initial={env.data.env} cancelTo={appPath} />
-    </Page>
+    <Dialog label="Edit env vars" openerClass={buttonClass.small} width="lg" lazy>
+      {({ titleId, close }) => (
+        <div className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Env vars of {appName}
+          </h2>
+          <EnvLoader appId={appId} close={close} />
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function EnvLoader({ appId, close }: { appId: string; close: () => void }) {
+  const env = useEnv(appId);
+  if (env.data) return <EnvEditor appId={appId} initial={env.data.env} close={close} />;
+  return (
+    <>
+      {env.error ? (
+        <FormAlert>{env.error.message}</FormAlert>
+      ) : (
+        <p className="m-0 text-muted-foreground">Loading…</p>
+      )}
+      <div className="flex gap-2.5">
+        <button type="button" onClick={close} className={buttonClass.secondary}>
+          Close
+        </button>
+      </div>
+    </>
   );
 }
 
 function EnvEditor({
   appId,
   initial,
-  cancelTo,
+  close,
 }: {
   appId: string;
   initial: string;
-  cancelTo: string;
+  close: () => void;
 }) {
   const [text, setText] = useState(initial);
   const [saved, setSaved] = useState(false);
@@ -73,12 +81,7 @@ function EnvEditor({
   }
 
   return (
-    <form
-      ref={form}
-      noValidate
-      onSubmit={submit}
-      className="grid max-w-2xl gap-4.5 rounded-lg border bg-card p-5 shadow-xs"
-    >
+    <form ref={form} noValidate onSubmit={submit} className="grid gap-4.5">
       {other && <FormAlert>{other}</FormAlert>}
       <Field
         label="Env vars"
@@ -111,11 +114,12 @@ function EnvEditor({
           <span>Saved. The env vars take effect on the next Deployment.</span>
           <DeployButton
             appId={appId}
-            onDeployed={(dep) =>
+            onDeployed={(dep) => {
+              close();
               void navigate(
                 `/apps/${encodeURIComponent(appId)}/deployments/${encodeURIComponent(dep.id)}`,
-              )
-            }
+              );
+            }}
           />
         </div>
       )}
@@ -123,9 +127,9 @@ function EnvEditor({
         <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
           Save
         </button>
-        <Link to={cancelTo} className={buttonClass.secondary}>
-          Back to the App
-        </Link>
+        <button type="button" onClick={close} className={buttonClass.secondary}>
+          Close
+        </button>
       </div>
     </form>
   );

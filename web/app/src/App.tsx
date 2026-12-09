@@ -8,8 +8,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { loginPath } from "@/lib/return-to";
 import { AppPage } from "@/pages/AppPage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
-import { EditAppPage } from "@/pages/EditAppPage";
-import { EnvPage } from "@/pages/EnvPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
 import { OverviewPage } from "@/pages/OverviewPage";
@@ -33,8 +31,6 @@ const routes = [
       // Apps are listed, and new ones started, on their Project's page.
       { path: "apps", element: <Navigate to="/projects" replace /> },
       { path: "apps/new", element: <Navigate to="/projects" replace /> },
-      { path: "apps/:appId/edit", element: <EditAppPage /> },
-      { path: "apps/:appId/env", element: <EnvPage /> },
       { path: "github-connections", element: <GitHubConnectionsPage /> },
       { path: "github-connections/created", element: <GitHubConnectedPage /> },
       {
