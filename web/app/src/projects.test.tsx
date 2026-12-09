@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BuildImage, type Project } from "@/api/generated/domain";
+import { BuildImage, type Deployment, type Project } from "@/api/generated/domain";
 import type { ErrorResponse, GitHubConnection, ProjectSettings } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDeployment, aDomain, aProject } from "@/test/fixtures";
@@ -311,20 +311,24 @@ describe("a Project's page", () => {
 
   it("shows a failed App's error on its card, and opens its Deployment Log from there", async () => {
     const { user } = renderApp("/projects/p1", {
-      api: projectPageApi(shop, [
-        anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
-        anAppListItem({
-          id: "a2",
-          project_id: "p1",
-          name: "worker",
-          latest_deployment: aDeployment({
-            id: "dep-bad",
-            app_id: "a2",
-            status: "failed",
-            error: "build: exit status 1",
+      api: {
+        ...projectPageApi(shop, [
+          anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
+          anAppListItem({
+            id: "a2",
+            project_id: "p1",
+            name: "worker",
+            latest_deployment: aDeployment({
+              id: "dep-bad",
+              app_id: "a2",
+              status: "failed",
+              error: "build: exit status 1",
+            }),
           }),
-        }),
-      ]),
+        ]),
+        // The dialog asks the App's Deployments whether one is still live.
+        "GET /api/v1/apps/a2/deployments": () => json<Deployment[]>([]),
+      },
     });
 
     const [web, worker] = within(await screen.findByRole("list", { name: "Apps" })).getAllByRole(
