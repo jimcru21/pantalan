@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { Certificate, Domain } from "@/api/generated/domain";
 import type { AddDomainRequest, App } from "@/api/generated/httpapi";
-import { useAddDomain, useRemoveDomain, useUpdateDomain } from "@/api/domains";
+import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
 import { Alert, Panel } from "@/components/panel";
 import {
@@ -22,7 +22,7 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { formatUTCDate } from "@/lib/format";
+import { formatUTCDate, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
@@ -109,6 +109,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const add = useAddDomain(app.id);
   const update = useUpdateDomain(app.id);
   const remove = useRemoveDomain(app.id);
+  const retry = useRetryCertificate(app.id);
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
   const form = useRef<HTMLFormElement>(null);
@@ -226,8 +227,22 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       <Trash2 aria-hidden className="size-4" />
                     </button>
                     {d.certificate.status === "failed" && (
-                      <span className="basis-full pb-1 text-meta text-destructive">
+                      <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
                         {d.certificate.error}
+                        {d.certificate.next_retry_at && (
+                          <span className="text-muted-foreground">
+                            Next retry {formatUTCDateTime(d.certificate.next_retry_at)} UTC
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          aria-label={`Retry now: ${d.hostname}`}
+                          disabled={retry.isPending}
+                          onClick={() => retry.mutate(d.hostname)}
+                          className="cursor-pointer font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
+                        >
+                          Retry now
+                        </button>
                       </span>
                     )}
                   </div>
@@ -286,6 +301,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
       )}
       {update.error && <Alert>Couldn't change the Domain: {update.error.message}</Alert>}
       {remove.error && <Alert>Couldn't remove the Domain: {remove.error.message}</Alert>}
+      {retry.error && <Alert>Couldn't retry the Certificate: {retry.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
         <div className={cn(columns, "sm:items-start")}>

@@ -38,6 +38,13 @@ export function useUpdateDomain(appId: string) {
   );
 }
 
+/** Requests a Domain's failed Certificate again now, its retries starting over. */
+export function useRetryCertificate(appId: string) {
+  return useAppMutation(appId, (hostname: string) =>
+    request<App>(appPaths.certificateRetry(appId, hostname), { method: "POST" }),
+  );
+}
+
 /** Removes a Domain, which stops serving at once. */
 export function useRemoveDomain(appId: string) {
   return useAppMutation(appId, (hostname: string) =>

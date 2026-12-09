@@ -109,6 +109,9 @@ type Certificate struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Error is the authority's latest error while Status is failed.
 	Error string `json:"error,omitempty"`
+	// NextRetryAt is when the Certificate is next requested while Status
+	// is failed.
+	NextRetryAt *time.Time `json:"next_retry_at,omitempty"`
 }
 
 // CertificateAuthority is where a Domain's Certificate comes from.

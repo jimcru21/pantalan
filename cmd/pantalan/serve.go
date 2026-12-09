@@ -103,7 +103,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Now:         world.now,
 	})
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), lazyDomains{&domainCerts})
-	domainCerts = service.NewCertificateService(store, authorities, log)
+	domainCerts = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
@@ -162,6 +162,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			select {
 			case <-daily:
 				renewCertificate(log, certs)
+				domainCerts.CheckExpiry(ctx)
 				pruneSessions(ctx, log, admins)
 			case <-ctx.Done():
 				return

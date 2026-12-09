@@ -775,6 +775,14 @@ func (f *fakeCertificates) answer(t *testing.T, hostname, authority string, a ce
 	}
 }
 
+// renew is autocert renewing hostname's Certificate from authority in the
+// background: what is held now expires at expires.
+func (f *fakeCertificates) renew(hostname, authority string, expires time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files[certificateKey(hostname, domain.CertificateAuthority(authority))] = expires
+}
+
 // requested reports whether a request for hostname's Certificate, from
 // any authority, is waiting for an answer.
 func (f *fakeCertificates) requested(hostname string) bool {

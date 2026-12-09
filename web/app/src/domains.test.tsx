@@ -11,6 +11,7 @@ import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { aNode } from "@/test/node-fixtures";
+import { formatUTCDateTime } from "@/lib/format";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -644,6 +645,43 @@ describe("a Domain's Certificate status", () => {
     expect(row("www.shop.example.com")).toHaveTextContent("DNS problem: NXDOMAIN");
     expect(row("new.shop.example.com")).toHaveTextContent(/Certificate pending/);
     expect(row("plain.shop.example.com")).not.toHaveTextContent(/Certificate|HTTPS/);
+  });
+
+  it("shows when a failed Certificate is retried next, and retries it now", async () => {
+    const failed = {
+      ...www,
+      certificate: {
+        status: "failed",
+        error: "DNS problem: NXDOMAIN",
+        next_retry_at: "2026-12-09T12:05:00Z",
+      },
+    };
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi({ ...app, domains: [shop, failed] }),
+        "POST /api/v1/apps/app7/domains/www.shop.example.com/certificate/retry": () =>
+          json<App>({ ...app, domains: [shop, { ...www, certificate: { status: "pending" } }] }),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+    expect(row("www.shop.example.com")).toHaveTextContent(
+      `Next retry ${formatUTCDateTime("2026-12-09T12:05:00Z")}`,
+    );
+    expect(
+      within(row("shop.example.com")).queryByRole("button", { name: /Retry now/ }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      within(row("www.shop.example.com")).getByRole("button", {
+        name: "Retry now: www.shop.example.com",
+      }),
+    );
+
+    await vi.waitFor(() =>
+      expect(row("www.shop.example.com")).toHaveTextContent(/Certificate pending/),
+    );
+    expect(row("www.shop.example.com")).not.toHaveTextContent(/NXDOMAIN|Next retry/);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
   it("marks a staging Certificate untrusted by browsers", async () => {

@@ -25,14 +25,29 @@ type Certificates interface {
 	Forget(ctx context.Context, hostname string) error
 }
 
+// Retries of a failed Certificate request: after firstRetry, then each
+// time twice as long, up to lastRetry, forever. That stays under Let's
+// Encrypt's 5 failed validations per hostname per hour.
+const (
+	firstRetry = 5 * time.Minute
+	lastRetry  = time.Hour
+)
+
+// nearExpiry is how long before it expires a Certificate whose renewal
+// keeps failing turns its Domain failed. autocert renews from 30 days
+// before, so by then renewal has been failing for weeks.
+const nearExpiry = 7 * 24 * time.Hour
+
 // CertificateService gets each Domain that's on and has a Let's Encrypt
-// authority its Certificate, whether or not its App is live, and keeps
-// how each stands. That is held in memory only: Recover rebuilds it at
-// startup from the Certificates held.
+// authority its Certificate, whether or not its App is live, retries a
+// failed request, and keeps how each stands. That is held in memory
+// only: Recover rebuilds it at startup from the Certificates held.
 type CertificateService struct {
 	apps  AppRepository
 	certs Certificates
 	log   *slog.Logger
+	now   func() time.Time
+	after func(time.Duration) <-chan time.Time
 
 	mu sync.Mutex
 	// hosts is, by hostname, each Domain that is to get a Certificate.
@@ -44,14 +59,32 @@ type CertificateService struct {
 type certificateRequest struct {
 	authority domain.CertificateAuthority
 	cert      domain.Certificate
+	delay     time.Duration // before the last retry scheduled; 0 before any
 	// served is the authority whose issued Certificate the HTTPS listener
 	// serves: authority once it is issued, the previous authority while
 	// a switch waits for it, "" for none.
 	served domain.CertificateAuthority
 }
 
-func NewCertificateService(apps AppRepository, certs Certificates, log *slog.Logger) *CertificateService {
-	return &CertificateService{apps: apps, certs: certs, log: log, hosts: map[string]*certificateRequest{}}
+type CertificateDeps struct {
+	Apps         AppRepository
+	Certificates Certificates
+	Log          *slog.Logger
+	// Now and After are the clock retries and expiry are timed by; nil
+	// means time.Now and time.After.
+	Now   func() time.Time
+	After func(time.Duration) <-chan time.Time
+}
+
+func NewCertificateService(deps CertificateDeps) *CertificateService {
+	c := &CertificateService{apps: deps.Apps, certs: deps.Certificates, log: deps.Log, now: deps.Now, after: deps.After, hosts: map[string]*certificateRequest{}}
+	if c.now == nil {
+		c.now = time.Now
+	}
+	if c.after == nil {
+		c.after = time.After
+	}
+	return c
 }
 
 // Recover takes up every Domain's Certificate at startup: one held is
@@ -72,7 +105,8 @@ func (c *CertificateService) Recover(ctx context.Context) error {
 
 // Track takes up d as it is stored now. A Domain that's on with a Let's
 // Encrypt authority is issued when its Certificate is held, or else
-// requested in the background; Track never waits for that. Any other
+// requested in the background; Track never waits for that. A failed one
+// is requested again at once, its retries starting over. Any other
 // Domain gets no Certificate.
 func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
 	c.mu.Lock()
@@ -87,18 +121,35 @@ func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
 	}
 	r := &certificateRequest{authority: d.CertificateAuthority}
 	if previous, ok := c.hosts[d.Hostname]; ok {
-		if previous.authority == r.authority {
+		if previous.authority == r.authority && previous.cert.Status != domain.CertificateFailed {
 			return
 		}
-		r.served = previous.served // a switch: HTTPS keeps working meanwhile
+		r.served = previous.served // a switch or a retry: HTTPS keeps working meanwhile
 	}
 	c.hosts[d.Hostname] = r
-	if expires, ok := c.certs.Held(ctx, d.Hostname, r.authority); ok {
+	expires, ok := c.certs.Held(ctx, d.Hostname, r.authority)
+	if ok && expires.Sub(c.now()) > nearExpiry {
 		r.cert, r.served = issued(expires), r.authority
 		return
 	}
 	r.cert = domain.Certificate{Status: domain.CertificatePending}
+	if ok { // near expiry: still served meanwhile
+		r.cert.ExpiresAt, r.served = issued(expires).ExpiresAt, r.authority
+	}
 	go c.obtain(context.WithoutCancel(ctx), d.Hostname, r)
+}
+
+// Retry requests d's failed Certificate again at once, its retries
+// starting over. It is refused for a Domain that's off or on none.
+func (c *CertificateService) Retry(ctx context.Context, d domain.Domain) error {
+	if !d.Enabled {
+		return domain.ConflictingField("enabled", "the Domain is off: turn it on to get its Certificate")
+	}
+	if d.CertificateAuthority == domain.AuthorityNone {
+		return domain.ConflictingField("certificate_authority", "the Domain gets no Certificate: pick a Let's Encrypt authority")
+	}
+	c.Track(ctx, d)
+	return nil
 }
 
 // Drop stops HTTPS for hostname, a Domain removed, and deletes its
@@ -122,11 +173,65 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	}
 	if err != nil {
 		c.log.Warn("certificate request failed", "domain", hostname, "authority", r.authority, "err", err)
-		r.cert = domain.Certificate{Status: domain.CertificateFailed, Error: err.Error()}
+		c.fail(hostname, r, r.cert.ExpiresAt, err)
+		return
+	}
+	if expires.Sub(c.now()) <= nearExpiry {
+		c.failNearExpiry(hostname, r, expires)
 		return
 	}
 	c.log.Info("certificate issued", "domain", hostname, "authority", r.authority, "expires", expires)
 	r.cert, r.served = issued(expires), r.authority
+}
+
+// failNearExpiry turns r failed: its Certificate, expiring at expires,
+// has not been renewed. Call it with c.mu held.
+func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time) {
+	c.log.Warn("certificate near expiry is not renewed", "domain", hostname, "authority", r.authority, "expires", expires)
+	r.served = r.authority
+	c.fail(hostname, r, issued(expires).ExpiresAt, fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339)))
+}
+
+// fail turns r failed with err, still serving the Certificate expiring
+// at expires if any, and schedules its next retry. Call it with c.mu held.
+func (c *CertificateService) fail(hostname string, r *certificateRequest, expires *time.Time, err error) {
+	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
+	next := c.now().Add(r.delay).UTC()
+	r.cert = domain.Certificate{Status: domain.CertificateFailed, ExpiresAt: expires, Error: err.Error(), NextRetryAt: &next}
+	due := c.after(r.delay)
+	go func() {
+		<-due
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.hosts[hostname] != r {
+			return // removed, off, on none, or retried meanwhile
+		}
+		r.cert = domain.Certificate{Status: domain.CertificatePending, ExpiresAt: r.cert.ExpiresAt}
+		go c.obtain(context.Background(), hostname, r)
+	}()
+}
+
+// CheckExpiry, run daily, reads each issued Certificate as held now:
+// autocert renews it in the background and reports a failed renewal to
+// no one. A Certificate near expiry turns its Domain failed, and is
+// retried as a failed request is.
+func (c *CertificateService) CheckExpiry(ctx context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for hostname, r := range c.hosts {
+		if r.cert.Status != domain.CertificateIssued {
+			continue
+		}
+		expires, ok := c.certs.Held(ctx, hostname, r.authority)
+		if !ok {
+			expires = *r.cert.ExpiresAt
+		}
+		if expires.Sub(c.now()) <= nearExpiry {
+			c.failNearExpiry(hostname, r, expires)
+		} else {
+			r.cert = issued(expires)
+		}
+	}
 }
 
 func issued(expires time.Time) domain.Certificate {
@@ -138,7 +243,7 @@ func issued(expires time.Time) domain.Certificate {
 // serves for hostname, and false when it serves none: hostname is
 // unknown, off or on none, or its Certificate isn't issued yet. While a
 // Domain switches authority, that is the previous authority's until the
-// new one's is issued.
+// new one's is issued, and its own while one near expiry is renewed.
 func (c *CertificateService) Lookup(hostname string) (authority domain.CertificateAuthority, issued bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

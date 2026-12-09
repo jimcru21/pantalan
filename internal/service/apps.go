@@ -202,6 +202,25 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 	return s.Get(ctx, appID)
 }
 
+// RetryCertificate requests the Certificate of the Domain hostname,
+// whatever its case, of the App with ID appID again at once when it
+// failed, its retries starting over, and returns the App. It is refused
+// for a Domain that's off or on none.
+func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname string) (domain.App, error) {
+	app, err := s.apps.GetApp(ctx, appID)
+	if err != nil {
+		return domain.App{}, err
+	}
+	d, ok := domain.FindDomain(app.Domains, strings.ToLower(hostname))
+	if !ok {
+		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+	}
+	if err := s.certs.Retry(ctx, d); err != nil {
+		return domain.App{}, err
+	}
+	return s.Get(ctx, appID)
+}
+
 // SetEnv replaces the env vars of the App with ID id. Like an Update, it
 // starts no Deployment: the env vars take effect on the next one.
 func (s *AppService) SetEnv(ctx context.Context, id string, env map[string]string) error {

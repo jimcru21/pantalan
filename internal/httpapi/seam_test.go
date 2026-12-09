@@ -154,7 +154,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hostname:    "node",
 		Now:         s.clock.Now,
 	})
-	s.certificates = service.NewCertificateService(store, s.certs, log)
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After})
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:         store,
 		Deployments:  store,
@@ -208,7 +208,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 // The Deployer keeps the one before, so delete no App after it.
 func (s *seam) restartCertificates() {
 	s.t.Helper()
-	s.certificates = service.NewCertificateService(s.store, s.certs, slog.New(slog.DiscardHandler))
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.certificates.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover certificates: %v", err)
 	}

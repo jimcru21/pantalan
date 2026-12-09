@@ -29,6 +29,9 @@ export const appPaths = {
   /** PATCH or DELETE one Domain of the App. */
   domain: (appId: string, hostname: string) =>
     `${app(appId)}/domains/${encodeURIComponent(hostname)}`,
+  /** POST: request the Domain's failed Certificate again now. */
+  certificateRetry: (appId: string, hostname: string) =>
+    `${app(appId)}/domains/${encodeURIComponent(hostname)}/certificate/retry`,
   /** GET and PUT the App's env vars as dotenv text. */
   env: (appId: string) => `${app(appId)}/env`,
   /** GET the App's Deployments, POST to deploy. */
