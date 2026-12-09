@@ -64,7 +64,7 @@ function Pill({ children }: { children: ReactNode }) {
 
 function Row({ pill, children }: { pill: ReactNode; children: ReactNode }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-4 py-3">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-hairline px-4 py-3">
       {pill}
       {children}
     </li>

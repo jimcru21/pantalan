@@ -138,7 +138,7 @@ export function Td({
     <td
       colSpan={colSpan}
       className={cn(
-        "border-b px-4 py-2 text-left align-top whitespace-nowrap",
+        "border-b border-hairline px-4 py-2 text-left align-top whitespace-nowrap",
         num && "text-right tabular-nums",
         mono && "font-mono text-code",
         bad && "text-destructive",

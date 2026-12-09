@@ -1,12 +1,13 @@
 /* The Dashboard's styles: Tailwind, compiled to a file (the CSP allows no
-   inline <style>). The colours are the look prototype's
-   (prototype/login-dashboard-look), under shadcn/ui's token names. Dark is
-   the base palette; light applies when the Admin picks it with the theme
-   toggle, which sets data-theme on <html> (src/theme.ts). The OS
-   preference is not consulted, and Tailwind's dark: variant follows the
-   attribute too. The look is A Harbor: blue on slate, radii of 5, 8 and
-   12 px, two elevations (a resting card, a raised dialog) and one
-   in-progress colour for anything in flight. */
+   inline <style>). The colours, radii and shadows are the Harbor look of
+   the redesign canvas's Dark and Light pages (spec #179), under shadcn/ui's
+   token names. Dark is the default, the base palette; light applies only
+   when the Admin picks it with the theme toggle in the sidebar or on the
+   sign-in screen, which sets data-theme on <html> and remembers the choice
+   in the browser (src/theme.ts). The OS preference is not consulted, and
+   Tailwind's dark: variant follows the attribute too. Radii are 7, 10 and
+   14 px (controls, cards, large); cards rest flat on their border and only
+   dialogs are raised. The sidebar and the logs stay dark in both themes. */
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -14,89 +15,100 @@
 
 :root {
   color-scheme: dark;
-  --radius: 0.5rem;
+  --radius: 10px;
 
-  --background: #0d1015;
-  --foreground: #e6e9ee;
-  --card: #151a21;
-  --card-foreground: #e6e9ee;
-  --popover: #151a21;
-  --popover-foreground: #e6e9ee;
-  --primary: #5b8ff9;
-  --primary-foreground: #0b1020;
-  --secondary: #1c222b;
-  --secondary-foreground: #e6e9ee;
-  --muted: #1c222b;
-  --muted-foreground: #8b94a3;
-  --accent: #1b2a47;
-  --accent-foreground: #e6e9ee;
-  --destructive: #f06a70;
-  --destructive-soft: #3c1a1d;
-  --ok: #3ccf7a;
-  --ok-soft: #133222;
-  --warn: #f0a93b;
-  --warn-soft: #3a2a10;
-  --progress: #a48afb;
-  --progress-soft: #2a2045;
-  --border: #2a313c;
-  --input: #2a313c;
-  --ring: #5b8ff9;
+  --background: #0a141c;
+  --foreground: #e3ebf0;
+  --card: #111f2a;
+  --card-foreground: #e3ebf0;
+  --popover: #111f2a;
+  --popover-foreground: #e3ebf0;
+  --primary: #6aa9f2;
+  --primary-foreground: #06121c;
+  /* Neutral soft tone. */
+  --secondary: #1c2e3c;
+  --secondary-foreground: #e3ebf0;
+  --muted: #1c2e3c;
+  --muted-foreground: #93a5b2;
+  --accent: #1c2e3c;
+  --accent-foreground: #e3ebf0;
+  /* Status tones: the soft background, then the text. */
+  --destructive-soft: #3a1917;
+  --destructive: #ff9c94;
+  --ok-soft: #12301f;
+  --ok: #5fd693;
+  --progress-soft: #2a2148;
+  --progress: #b9a6ff;
+  --warn-soft: #3a2a0e;
+  --warn: #f5c66b;
+  --border: #24384a;
+  /* Row dividers inside a card. */
+  --hairline: #1b2c3a;
+  --input: #24384a;
+  --ring: #6aa9f2;
 
-  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  --dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.55), 0 4px 10px rgb(0 0 0 / 0.35);
+  /* No resting shadow (a transparent one, so rings still draw). */
+  --card-shadow: 0 0 #0000;
+  --dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.55);
 
   /* Motion: a hover's change, a dialog or panel opening, a spinner's turn. */
   --duration-hover: 120ms;
   --duration-open: 200ms;
   --duration-spin: 800ms;
 
-  --sidebar: #0a0d11;
-  --sidebar-foreground: #7d8796;
-  --sidebar-primary: #5b8ff9;
-  --sidebar-primary-foreground: #0b1020;
+  /* The sidebar is navy in both themes; only its ground differs. */
+  --sidebar: #071018;
+  --sidebar-foreground: #a9bac6;
+  --sidebar-primary: #0e5fb8;
+  --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: rgb(255 255 255 / 0.08);
   --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: rgb(255 255 255 / 0.08);
-  --sidebar-ring: #5b8ff9;
+  --sidebar-border: rgb(255 255 255 / 0.1);
+  --sidebar-ring: #6aa9f2;
+
+  /* The App Log and the Deployment Log read like a terminal in both themes. */
+  --log: #071018;
+  --log-foreground: #d6e2ea;
+  --log-muted: #8fa5b3;
 }
 
 /* Light, when the Admin chose it (theme.ts). */
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --background: #f6f7f9;
-  --foreground: #171a1f;
+  --background: #eef2f4;
+  --foreground: #0f2231;
   --card: #ffffff;
-  --card-foreground: #171a1f;
+  --card-foreground: #0f2231;
   --popover: #ffffff;
-  --popover-foreground: #171a1f;
-  --primary: #2f6fed;
+  --popover-foreground: #0f2231;
+  --primary: #0e5fb8;
   --primary-foreground: #ffffff;
-  --secondary: #f0f2f5;
-  --secondary-foreground: #171a1f;
-  --muted: #f0f2f5;
-  --muted-foreground: #636b78;
-  --accent: #e6eefd;
-  --accent-foreground: #171a1f;
-  --destructive: #c2333a;
-  --destructive-soft: #fbe6e7;
-  --ok: #157a3f;
-  --ok-soft: #e3f4ea;
-  --warn: #985a00;
-  --warn-soft: #fdf1dc;
-  --progress: #6941c6;
-  --progress-soft: #f1ebfd;
-  --border: #e2e5ea;
-  --input: #e2e5ea;
-  --ring: #2f6fed;
+  --secondary: #e6ebee;
+  --secondary-foreground: #0f2231;
+  --muted: #e6ebee;
+  --muted-foreground: #51626f;
+  --accent: #e6ebee;
+  --accent-foreground: #0f2231;
+  --destructive-soft: #fbe4e2;
+  --destructive: #a8231c;
+  --ok-soft: #dff2e6;
+  --ok: #116b3a;
+  --progress-soft: #ece6fb;
+  --progress: #5233b0;
+  --warn-soft: #fcefd6;
+  --warn: #6f4200;
+  --border: #d5dde2;
+  --hairline: #e6ebee;
+  --input: #d5dde2;
+  --ring: #0e5fb8;
 
-  --card-shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.04);
-  --dialog-shadow: 0 16px 40px rgb(16 24 40 / 0.18), 0 4px 10px rgb(16 24 40 / 0.08);
+  --dialog-shadow: 0 16px 40px rgb(0 0 0 / 0.22);
 
-  --sidebar: #11151b;
-  --sidebar-foreground: #aab2bf;
-  --sidebar-primary: #2f6fed;
-  --sidebar-primary-foreground: #ffffff;
+  --sidebar: #0c1e2b;
+  --sidebar-ring: #0e5fb8;
+
+  --log: #0c1e2b;
 }
 
 @theme inline {
@@ -141,6 +153,7 @@
   --color-progress: var(--progress);
   --color-progress-soft: var(--progress-soft);
   --color-border: var(--border);
+  --color-hairline: var(--hairline);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
@@ -151,6 +164,9 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-log: var(--log);
+  --color-log-foreground: var(--log-foreground);
+  --color-log-muted: var(--log-muted);
 }
 
 @layer base {
