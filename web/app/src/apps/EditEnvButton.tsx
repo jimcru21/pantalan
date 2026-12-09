@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useApps } from "@/api/apps";
 import { useEnv, useSaveEnv } from "@/api/env";
@@ -20,7 +20,15 @@ import {
  * KEY=value lines. Saving starts no Deployment; it says so and
  * offers one right there.
  */
-export function EditEnvButton({ appId, appName }: { appId: string; appName: string }) {
+export function EditEnvButton({
+  appId,
+  appName,
+  projectId,
+}: {
+  appId: string;
+  appName: string;
+  projectId: string;
+}) {
   return (
     <Dialog label="Edit env vars" openerClass={buttonClass.small} width="lg" lazy>
       {({ titleId, close }) => (
@@ -28,16 +36,26 @@ export function EditEnvButton({ appId, appName }: { appId: string; appName: stri
           <h2 id={titleId} className="m-0 text-base font-semibold">
             Env vars of {appName}
           </h2>
-          <EnvLoader appId={appId} close={close} />
+          <EnvLoader appId={appId} projectId={projectId} close={close} />
         </div>
       )}
     </Dialog>
   );
 }
 
-function EnvLoader({ appId, close }: { appId: string; close: () => void }) {
+function EnvLoader({
+  appId,
+  projectId,
+  close,
+}: {
+  appId: string;
+  projectId: string;
+  close: () => void;
+}) {
   const env = useEnv(appId);
-  if (env.data) return <EnvEditor appId={appId} initial={env.data.env} close={close} />;
+  // Fetched on open, whether or not the env vars load.
+  const apps = <ReachableApps appId={appId} projectId={projectId} />;
+  if (env.data) return <EnvEditor appId={appId} initial={env.data.env} apps={apps} close={close} />;
   return (
     <>
       {env.error ? (
@@ -45,6 +63,7 @@ function EnvLoader({ appId, close }: { appId: string; close: () => void }) {
       ) : (
         <p className="m-0 text-muted-foreground">Loading…</p>
       )}
+      {apps}
       <div className="flex gap-2.5">
         <button type="button" onClick={close} className={buttonClass.secondary}>
           Close
@@ -57,10 +76,12 @@ function EnvLoader({ appId, close }: { appId: string; close: () => void }) {
 function EnvEditor({
   appId,
   initial,
+  apps,
   close,
 }: {
   appId: string;
   initial: string;
+  apps: ReactNode;
   close: () => void;
 }) {
   const [text, setText] = useState(initial);
@@ -108,7 +129,7 @@ function EnvEditor({
           />
         )}
       </Field>
-      <ReachableApps appId={appId} />
+      {apps}
       {saved && (
         <div
           role="status"
@@ -144,10 +165,9 @@ function EnvEditor({
  * reached at on the Project's network (ADR 0004), for the Admin to copy
  * into a value.
  */
-function ReachableApps({ appId }: { appId: string }) {
+function ReachableApps({ appId, projectId }: { appId: string; projectId: string }) {
   const apps = useApps({ poll: false });
   const headingId = useId();
-  const projectId = apps.data?.find((a) => a.id === appId)?.project_id;
   const others = (apps.data ?? [])
     .filter((a) => a.project_id === projectId && a.id !== appId)
     .sort((a, b) => a.name.localeCompare(b.name));
