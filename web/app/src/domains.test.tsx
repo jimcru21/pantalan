@@ -1,6 +1,11 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import type { App, AddDomainRequest, ErrorResponse } from "@/api/generated/httpapi";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  App,
+  AddDomainRequest,
+  ErrorResponse,
+  UpdateDomainRequest,
+} from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
@@ -119,6 +124,141 @@ describe("an App's Domains tab", () => {
     expect(calls.map((c) => `${c.method} ${c.path}`)).toContain(
       "DELETE /api/v1/apps/app7/domains/shop.example.com",
     );
+  });
+});
+
+describe("an App's redirects", () => {
+  const old = aDomain({
+    hostname: "old.shop.example.com",
+    redirect_to: "shop.example.com",
+    created_at: "2026-11-03T09:00:00Z",
+  });
+  const withRedirect = { ...app, domains: [shop, www, old] };
+  const choice = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" })).getByRole("combobox", {
+      name: `${hostname}: serve or redirect`,
+    });
+  const optionsOf = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+
+  it("offers serve or redirect per Domain, with only the App's serving Domains as targets", async () => {
+    renderApp("/apps/app7/domains", { api: appPageApi(withRedirect) });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(choice("www.shop.example.com")).toHaveDisplayValue("Serves");
+    expect(optionsOf(choice("www.shop.example.com"))).toEqual([
+      "Serves",
+      "Redirects to shop.example.com",
+    ]);
+    expect(choice("old.shop.example.com")).toHaveDisplayValue("Redirects to shop.example.com");
+    expect(optionsOf(choice("old.shop.example.com"))).toEqual([
+      "Serves",
+      "Redirects to shop.example.com",
+      "Redirects to www.shop.example.com",
+    ]);
+  });
+
+  it("switches a Domain to redirect, and back to serve", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(withRedirect),
+        "PATCH /api/v1/apps/app7/domains/www.shop.example.com": async (request) => {
+          const { redirect_to } = (await request.clone().json()) as UpdateDomainRequest;
+          return json<App>({
+            ...withRedirect,
+            domains: [shop, { ...www, redirect_to: redirect_to || undefined }, old],
+          });
+        },
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.selectOptions(choice("www.shop.example.com"), "Redirects to shop.example.com");
+    await vi.waitFor(() =>
+      expect(choice("www.shop.example.com")).toHaveDisplayValue("Redirects to shop.example.com"),
+    );
+    await user.selectOptions(choice("www.shop.example.com"), "Serves");
+    await vi.waitFor(() => expect(choice("www.shop.example.com")).toHaveDisplayValue("Serves"));
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([
+      { redirect_to: "shop.example.com" },
+      { redirect_to: "" },
+    ] satisfies UpdateDomainRequest[]);
+  });
+
+  it("shows why a change was refused", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(withRedirect),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<ErrorResponse>(
+            {
+              error:
+                "old.shop.example.com redirects to shop.example.com: change that redirect first",
+              field: "redirect_to",
+            },
+            { status: 409 },
+          ),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.selectOptions(choice("shop.example.com"), "Redirects to www.shop.example.com");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "old.shop.example.com redirects to shop.example.com: change that redirect first",
+    );
+    expect(choice("shop.example.com")).toHaveDisplayValue("Serves");
+  });
+
+  it("adds a redirect, choosing its target from the serving Domains", async () => {
+    const added = aDomain({
+      hostname: "shop.example.net",
+      redirect_to: "www.shop.example.com",
+      created_at: "2026-11-04T09:00:00Z",
+    });
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(withRedirect),
+        "POST /api/v1/apps/app7/domains": () =>
+          json<App>({ ...withRedirect, domains: [shop, www, old, added] }, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const mode = p.getByLabelText("Serve or redirect");
+    expect(optionsOf(mode)).toEqual([
+      "Serve the App",
+      "Redirect to shop.example.com",
+      "Redirect to www.shop.example.com",
+    ]);
+
+    await user.type(p.getByLabelText("Hostname"), "shop.example.net");
+    await user.selectOptions(mode, "Redirect to www.shop.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    expect(await p.findByRole("link", { name: "shop.example.net" })).toBeInTheDocument();
+    expect(mode).toHaveDisplayValue("Serve the App");
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
+    expect(await post?.request.json()).toEqual({
+      hostname: "shop.example.net",
+      redirect_to: "www.shop.example.com",
+    } satisfies AddDomainRequest);
+  });
+
+  it("in the header, links the oldest serving Domain and counts only serving ones", async () => {
+    const first = { ...old, created_at: "2026-10-01T09:00:00Z" };
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: [first, shop] }, [aDeployment({ app_id: "app7" })]),
+    });
+
+    const header = await screen.findByRole("region", { name: "Live Deployment" });
+    expect(within(header).getByRole("link", { name: "shop.example.com" })).toBeInTheDocument();
+    expect(header).not.toHaveTextContent("+");
   });
 });
 
