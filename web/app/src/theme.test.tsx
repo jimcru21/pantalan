@@ -70,6 +70,14 @@ describe("the theme", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Switch to light theme");
   });
 
+  it("keeps the toggle's tooltip on a phone, where the rail shows without collapsing", async () => {
+    const { user } = renderApp("/", { api: dashboardApi });
+
+    // jsdom has no breakpoints: the sidebar is expanded, as it is on a phone.
+    await user.hover(await screen.findByRole("button", { name: "Switch to light theme" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Switch to light theme");
+  });
+
   it("still switches with storage blocked, until the reload", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("blocked", "SecurityError");

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Lock, Moon, Sun } from "lucide-react";
+import { Lock } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "@/api/client";
 import { fetchLoginInfo, signIn } from "@/api/sessions";
@@ -142,9 +142,7 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
 
 // The theme toggle, in the corner: an icon named for the theme it switches to.
 function ThemeToggle() {
-  const { other, switchTheme } = useTheme();
-  const Icon = other === "light" ? Sun : Moon;
-  const name = `Switch to ${other} theme`;
+  const { switchTheme, name, Icon } = useTheme();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
