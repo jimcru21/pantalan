@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -124,8 +123,9 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 // at once, and another App may then add it.
 // It is refused while another Domain that's on redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
+	hostname = strings.ToLower(hostname)
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
-		if err := domain.RedirectedTo(app.Domains, strings.ToLower(hostname), "hostname"); err != nil {
+		if err := domain.RefuseIfRedirectTarget(app.Domains, hostname, "hostname"); err != nil {
 			return err
 		}
 		return s.apps.RemoveDomain(ctx, appID, hostname)
@@ -144,11 +144,10 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
-		i := slices.IndexFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname })
-		if i < 0 {
+		d, ok := domain.FindDomain(app.Domains, hostname)
+		if !ok {
 			return fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
 		}
-		d := app.Domains[i]
 		if redirectTo != nil {
 			d.RedirectTo = strings.ToLower(*redirectTo)
 		}
@@ -159,11 +158,11 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
 			}
-			if err := domain.RedirectedTo(app.Domains, d.Hostname, "redirect_to"); err != nil {
+			if err := domain.RefuseIfRedirectTarget(app.Domains, d.Hostname, "redirect_to"); err != nil {
 				return err
 			}
 		} else if !d.Enabled {
-			if err := domain.RedirectedTo(app.Domains, d.Hostname, "enabled"); err != nil {
+			if err := domain.RefuseIfRedirectTarget(app.Domains, d.Hostname, "enabled"); err != nil {
 				return err
 			}
 		}
