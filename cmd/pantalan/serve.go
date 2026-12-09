@@ -118,7 +118,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), func(host string) (domain.CertificateAuthority, bool) {
 		return domainCerts.Lookup(host)
 	})
-	domainCerts = service.NewCertificateService(store, authorities, log)
+	domainCerts = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now})
 	if err := domainCerts.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}
@@ -151,6 +151,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			select {
 			case <-daily:
 				renewCertificate(log, certs)
+				domainCerts.CheckExpiry(ctx)
 				pruneSessions(ctx, log, admins)
 			case <-ctx.Done():
 				return

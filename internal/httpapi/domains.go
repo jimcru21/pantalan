@@ -62,6 +62,17 @@ func (h *handler) updateDomain(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, appOf(app))
 }
 
+// retryCertificate requests a Domain's failed Certificate again at once
+// and answers the App. It is refused for a Domain that's off or on none.
+func (h *handler) retryCertificate(w http.ResponseWriter, r *http.Request) {
+	app, err := h.deps.Apps.RetryCertificate(r.Context(), r.PathValue("id"), r.PathValue("hostname"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, appOf(app))
+}
+
 // removeDomain removes a Domain from an App and answers the App. The
 // hostname stops serving at once.
 func (h *handler) removeDomain(w http.ResponseWriter, r *http.Request) {

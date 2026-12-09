@@ -72,6 +72,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/apps/{id}/domains", h.addDomain)
 	api.HandleFunc("PATCH /api/v1/apps/{id}/domains/{hostname}", h.updateDomain)
 	api.HandleFunc("DELETE /api/v1/apps/{id}/domains/{hostname}", h.removeDomain)
+	api.HandleFunc("POST /api/v1/apps/{id}/domains/{hostname}/certificate/retry", h.retryCertificate)
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments", h.listDeployments)
 	api.HandleFunc("POST /api/v1/apps/{id}/deployments", h.deploy)
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}", h.getDeployment)

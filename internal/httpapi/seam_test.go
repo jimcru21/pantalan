@@ -168,7 +168,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Log:         log,
 		After:       s.settleAfter,
 	})
-	s.certificates = service.NewCertificateService(store, s.certs, log)
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After})
 	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
@@ -206,7 +206,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 // same certificate files, recovers, and the handler's AppService reads it.
 func (s *seam) restartCertificates() {
 	s.t.Helper()
-	s.certificates = service.NewCertificateService(s.store, s.certs, slog.New(slog.DiscardHandler))
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.certificates.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover certificates: %v", err)
 	}

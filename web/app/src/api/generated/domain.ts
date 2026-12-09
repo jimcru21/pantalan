@@ -130,6 +130,11 @@ export interface Certificate {
    * Error is the authority's latest error while Status is failed.
    */
   error?: string;
+  /**
+   * NextRetryAt is when the Certificate is next requested while Status
+   * is failed.
+   */
+  next_retry_at?: string /* RFC 3339 */;
 }
 /**
  * CertificateAuthority is where a Domain's Certificate comes from.
