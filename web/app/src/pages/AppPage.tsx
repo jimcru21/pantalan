@@ -12,7 +12,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink, Queue } from "@/apps/Queue";
 import { buttonClass } from "@/components/form";
 import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
-import { formatRevision, formatUTCDateTime } from "@/lib/format";
+import { formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
 
 const toList = { to: "/projects", label: "All Projects" };
@@ -72,12 +72,11 @@ export function AppPage() {
           <>
             <LiveDeployment
               deployment={deployments.data.find((d) => d.status === "live")}
-              revision={revisionOf(app.data)}
               action={<DeployButton appId={appId} />}
             />
             <AppLog appId={appId} liveID={deployments.data.find((d) => d.status === "live")?.id} />
             <Queue deployments={deployments.data} />
-            <History deployments={deployments.data} revision={revisionOf(app.data)} />
+            <History deployments={deployments.data} />
           </>
         )
       )}
@@ -147,27 +146,14 @@ function EnvVars({ appId, names }: { appId: string; names: string[] }) {
   );
 }
 
-// What a Deployment of the App resolved: an Image App pulls a digest.
-function revisionOf(app: App) {
-  return app.build_type === BuildImage ? "Digest" : "Commit";
-}
-
 // The Deployment serving the App's domain now, if any.
-function LiveDeployment({
-  deployment,
-  revision,
-  action,
-}: {
-  deployment?: Deployment;
-  revision: string;
-  action: ReactNode;
-}) {
+function LiveDeployment({ deployment, action }: { deployment?: Deployment; action: ReactNode }) {
   return (
     <Panel title="Live Deployment" action={action}>
       {deployment ? (
         <Facts
           facts={[
-            [revision, <Commit sha={deployment.commit} />],
+            [revisionLabel(deployment), <Commit sha={deployment.commit} />],
             ["Ref", <Mono>{deployment.ref}</Mono>],
             ["Image", <Mono>{deployment.image}</Mono>],
             [
@@ -185,7 +171,10 @@ function LiveDeployment({
   );
 }
 
-function History({ deployments, revision }: { deployments: Deployment[]; revision: string }) {
+function History({ deployments }: { deployments: Deployment[] }) {
+  // One label when every Deployment resolved the same kind, as a Source change mixes them.
+  const [kind, ...others] = new Set(deployments.map(revisionLabel));
+  const revision = kind && others.length === 0 ? kind : "Revision";
   return (
     <Panel title="Deployments">
       <Table

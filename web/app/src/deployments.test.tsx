@@ -150,11 +150,16 @@ describe("a Deployment's page", () => {
     }
   });
 
-  it("labels an Image App's revision Digest", async () => {
+  it("labels an Image Deployment's revision Digest, even once its App is git", async () => {
     const digest = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-    const image = anApp({ ...app, repo_url: "", branch: "", build_type: "image", image: "nginx" });
-    const pulled = aDeployment({ id: "dep-img", app_id: "app7", ref: "nginx", commit: digest });
-    renderApp("/apps/app7/deployments/dep-img", { api: deploymentsServer(image, [pulled]).api });
+    const pulled = aDeployment({
+      id: "dep-img",
+      app_id: "app7",
+      ref: "nginx",
+      commit: digest,
+      build_type: "image",
+    });
+    renderApp("/apps/app7/deployments/dep-img", { api: deploymentsServer(app, [pulled]).api });
 
     const facts = await screen.findByRole("region", { name: "Deployment" });
     await screen.findByRole("link", { name: "shop" });
@@ -162,8 +167,9 @@ describe("a Deployment's page", () => {
     expect(facts).not.toHaveTextContent("Commit");
   });
 
-  it("labels a git App's revision Commit", async () => {
-    renderApp("/apps/app7/deployments/dep-bad", { api: deploymentsServer(app, [failed]).api });
+  it("labels a git Deployment's revision Commit, even once its App is an Image", async () => {
+    const image = anApp({ ...app, repo_url: "", branch: "", build_type: "image", image: "nginx" });
+    renderApp("/apps/app7/deployments/dep-bad", { api: deploymentsServer(image, [failed]).api });
 
     const facts = await screen.findByRole("region", { name: "Deployment" });
     await screen.findByRole("link", { name: "shop" });
