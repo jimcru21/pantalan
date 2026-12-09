@@ -57,8 +57,9 @@ run.
 > [!NOTE]
 > Pantalan is young (v0.x). Today it manages **one server**, apps are
 > created through the **API** (the Dashboard shows the server's health), and
-> apps are served over **plain HTTP** on port 80. Automatic HTTPS for apps
-> and app management in the Dashboard are on the way.
+> apps are served over HTTP on port 80, and over HTTPS on port 443 once a
+> domain has its Let's Encrypt certificate. App management in the Dashboard
+> is on the way.
 
 ## 📋 Requirements
 
@@ -224,7 +225,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps/{id}` | Get one app |
 | `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `port`; env vars, domains, ID and creation time stay). Takes effect on the next Deployment; it doesn't start one |
 | `DELETE` | `/apps/{id}` | Delete an app: its container, images, routes, domains, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
-| `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `http://<hostname>` and the same path and query; the target must be a domain of the same app that serves it (`400` otherwise) |
+| `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `<hostname>` and the same path and query, over `https://` when that domain has a Certificate and `http://` otherwise; the target must be a domain of the same app that serves it (`400` otherwise) |
 | `PATCH` | `/apps/{id}/domains/{hostname}` | Change a domain and answer the app: `redirect_to` re-points it, or makes it serve when `""`; `enabled` turns it on or off. A domain that's off answers `404` like an unknown host, but stays the app's, so no other app can add it. New domains are on. Takes effect at once. Making a domain that a redirect that's on points to a redirect, or turning it off, is refused with a `409` naming the redirects to change first |
 | `DELETE` | `/apps/{id}/domains/{hostname}` | Remove a domain and answer the app. It stops serving at once, and another app may then add it. Removing a domain that a redirect that's on points to is refused with a `409` naming the redirects to change first |
 | `GET` | `/apps/{id}/env` | An app's env vars, as dotenv text: `{"env": "KEY=value\n..."}`, sorted by name. The only response with env values |

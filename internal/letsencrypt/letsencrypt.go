@@ -3,7 +3,8 @@
 // Certificates, private keys and ACME account key in its own directory
 // (ADR 0006). It also supplies the HTTPS listener's certificate lookup
 // and the HTTP listener's http-01 challenge handler. Only a hand check
-// against Let's Encrypt staging covers it: CI has no ACME server.
+// against Let's Encrypt staging covers the ACME conversation: CI has no
+// ACME server.
 package letsencrypt
 
 import (

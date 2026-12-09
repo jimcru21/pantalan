@@ -29,7 +29,7 @@ import { cn } from "@/lib/utils";
  * How an App is reached from outside: its oldest serving Domain that's
  * on as a link, with "+N" for its other serving ones that are on, "Off"
  * when it has Domains but none of them is on, or "Private" when it has
- * none. Links use http://, as the proxy serves only HTTP.
+ * none. Links use https:// once the Domain has a Certificate.
  */
 export function DomainLink({
   app,
@@ -48,7 +48,7 @@ export function DomainLink({
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1.5">
       <a
-        href={`http://${first.hostname}`}
+        href={urlOf(first)}
         target="_blank"
         rel="noreferrer"
         className={cn("inline-flex min-w-0 items-center gap-1", className)}
@@ -64,6 +64,10 @@ export function DomainLink({
     </span>
   );
 }
+
+// The proxy sends plain HTTP on a Domain with a Certificate to HTTPS.
+const urlOf = (d: Domain) =>
+  `${d.certificate.status === "issued" ? "https" : "http"}://${d.hostname}`;
 
 type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
@@ -154,7 +158,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                   >
                     <Globe aria-hidden className="size-4.5 shrink-0" />
                     <a
-                      href={`http://${d.hostname}`}
+                      href={urlOf(d)}
                       target="_blank"
                       rel="noreferrer"
                       className="ml-1 min-w-[min(100%,12rem)] flex-1 truncate font-mono text-inherit no-underline hover:underline"
@@ -202,7 +206,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     <a
                       aria-hidden
                       tabIndex={-1}
-                      href={`http://${d.hostname}`}
+                      href={urlOf(d)}
                       target="_blank"
                       rel="noreferrer"
                       title="Open"
@@ -210,7 +214,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     >
                       <ExternalLink className="size-4" />
                     </a>
-                    <CopyButton text={d.hostname} />
+                    <CopyButton text={d.certificate.status === "issued" ? urlOf(d) : d.hostname} />
                     <button
                       type="button"
                       aria-label={`Remove ${d.hostname}`}

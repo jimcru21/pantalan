@@ -85,7 +85,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	defer store.Close()
 
 	// Wiring: this is the only place that knows which adapter backs which port.
-	router := proxy.New(log)
+	var domainCerts *service.CertificateService
+	router := proxy.New(log, func(host string) bool {
+		_, issued := domainCerts.Lookup(host)
+		return issued
+	})
 	jobs := queue.New(100)
 	runtime := docker.New()
 	hostname, err := os.Hostname()
@@ -98,7 +102,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Hostname:    hostname,
 		Now:         world.now,
 	})
-	var domainCerts *service.CertificateService
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), lazyDomains{&domainCerts})
 	domainCerts = service.NewCertificateService(store, authorities, log)
 	deployer := service.NewDeployer(service.DeployerDeps{
