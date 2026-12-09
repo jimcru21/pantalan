@@ -14,7 +14,7 @@ import { EditEnvButton } from "@/apps/EditEnvButton";
 import { EnvVars } from "@/apps/EnvVars";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
-import { Queue } from "@/apps/Queue";
+import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
@@ -166,7 +166,7 @@ export function AppOverviewTab() {
   const base = `/apps/${encodeURIComponent(app.id)}`;
   return (
     <>
-      <Queue deployments={deployments} />
+      <DeploymentsInProgress deployments={deployments} />
       <AppLog
         appId={app.id}
         liveID={liveOf(deployments)?.id}

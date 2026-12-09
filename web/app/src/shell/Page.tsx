@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
+/** A link to another page, by its address and what it's called. */
+export type Crumb = { to: string; label: string };
+
 /**
  * A page's frame inside the shell: its heading, then its content. `crumbs`
  * are the pages above this one, outermost first, shown as breadcrumbs ending
@@ -20,8 +23,8 @@ export function Page({
   children,
 }: {
   title: string;
-  up?: { to: string; label: string };
-  crumbs?: { to: string; label: string }[];
+  up?: Crumb;
+  crumbs?: Crumb[];
   actions?: ReactNode;
   badge?: ReactNode;
   meta?: ReactNode;
@@ -66,13 +69,7 @@ export function Page({
   );
 }
 
-function Breadcrumb({
-  crumbs,
-  current,
-}: {
-  crumbs: { to: string; label: string }[];
-  current: string;
-}) {
+function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
   return (
     <nav aria-label="Breadcrumb" className="text-meta">
       <ol className="m-0 flex list-none flex-wrap gap-1.5 p-0">
@@ -97,7 +94,7 @@ export function NotFoundPage({
   children,
 }: {
   title: string;
-  back: { to: string; label: string };
+  back: Crumb;
   children: ReactNode;
 }) {
   return (

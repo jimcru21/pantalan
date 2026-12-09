@@ -20,7 +20,10 @@ import {
   formatUTCTime,
 } from "@/lib/format";
 
-const tabs = [
+/** The Overview's tabs, by name. */
+export type NodeTab = "containers" | "images" | "docker" | "events";
+
+const tabs: { value: NodeTab; label: string; panel: () => ReactNode }[] = [
   { value: "containers", label: "Containers", panel: ContainersTab },
   { value: "images", label: "Images", panel: ImagesTab },
   { value: "docker", label: "Docker", panel: DockerTab },
@@ -28,9 +31,14 @@ const tabs = [
 ];
 
 /** The tabs, open on `open`; the page keeps it, so a fix elsewhere can open the Docker tab. */
-export function NodeTabs({ open, onOpen }: { open: string; onOpen: (tab: string) => void }) {
+export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTab) => void }) {
   return (
-    <Tabs id="docker" value={open} onValueChange={onOpen} className="min-w-0 gap-3">
+    <Tabs
+      id="docker"
+      value={open}
+      onValueChange={(tab) => onOpen(tab as NodeTab)}
+      className="min-w-0 gap-3"
+    >
       <TabsList
         variant="line"
         aria-label="Node overview tabs"
