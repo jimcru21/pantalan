@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 const busyboxDigest = "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
@@ -15,12 +17,21 @@ const busyboxDigest = "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d
 // call per line, to calls in the returned directory, and the entries of
 // the --config directory it was given, if any, to config. A pull prints
 // what docker pull does and fails, as the registry would, when
-// FAKE_PULL_ERROR is set; image inspect answers busybox's RepoDigests.
+// FAKE_PULL_ERROR is set; image inspect answers busybox's RepoDigests. A
+// login saves its stdin to stdin and writes a config.json into the
+// --config directory, or fails when FAKE_LOGIN_ERROR is set.
 func fakeDocker(t *testing.T) (r *Runtime, dir string) {
 	dir = t.TempDir()
 	script := `#!/bin/sh
 echo "$*" >>"$FAKE_DIR/calls"
 [ "$1" = --config ] && ls -A "$2" >>"$FAKE_DIR/config"
+if [ "$3" = login ]; then
+	cat >"$FAKE_DIR/stdin"
+	[ -n "$FAKE_LOGIN_ERROR" ] && { echo "$FAKE_LOGIN_ERROR" >&2; exit 1; }
+	echo '{"auths":{}}' >"$2/config.json"
+	echo "Login Succeeded"
+	exit 0
+fi
 case "$3 $4" in
 "pull "*)
 	echo "latest: Pulling from library/busybox"
@@ -36,6 +47,7 @@ esac
 	}
 	t.Setenv("FAKE_DIR", dir)
 	t.Setenv("FAKE_PULL_ERROR", "")
+	t.Setenv("FAKE_LOGIN_ERROR", "")
 	return &Runtime{bin: bin}, dir
 }
 
@@ -70,7 +82,7 @@ func TestAPullIsAnonymousWithAThrowawayConfigThenTaggedAndTheSourceUntagged(t *t
 	r, dir := fakeDocker(t)
 	var logs bytes.Buffer
 
-	digest, err := r.Pull(t.Context(), "busybox", "pantalan/app1:dep1", &logs)
+	digest, err := r.Pull(t.Context(), "busybox", service.RegistryLogin{}, "pantalan/app1:dep1", &logs)
 
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
@@ -106,7 +118,7 @@ func TestAFailedPullReturnsTheRegistrysMessageAndTagsNothing(t *testing.T) {
 	t.Setenv("FAKE_PULL_ERROR", registry)
 	var logs bytes.Buffer
 
-	_, err := r.Pull(t.Context(), "acme/private", "pantalan/app1:dep1", &logs)
+	_, err := r.Pull(t.Context(), "acme/private", service.RegistryLogin{}, "pantalan/app1:dep1", &logs)
 
 	if err == nil || !strings.Contains(err.Error(), registry) {
 		t.Fatalf("Pull = %v, want the registry's message", err)
@@ -117,6 +129,71 @@ func TestAFailedPullReturnsTheRegistrysMessageAndTagsNothing(t *testing.T) {
 	calls := strings.Split(strings.TrimSpace(read(t, filepath.Join(dir, "calls"))), "\n")
 	if len(calls) != 1 {
 		t.Errorf("docker calls = %q, want only the pull", calls)
+	}
+	if _, err := os.Stat(configOf(t, calls)); !os.IsNotExist(err) {
+		t.Errorf("the config directory is still there (%v), want it removed", err)
+	}
+}
+
+func TestAPullWithALoginLogsInToTheImagesRegistryWithThePasswordOnStdin(t *testing.T) {
+	const password = "s3cret-registry-token"
+	for ref, registry := range map[string]string{
+		"busybox":                             "", // Docker Hub: login names no registry
+		"busybox:1.37":                        "",
+		"acme/api:1":                          "",
+		"ghcr.io/acme/api:1":                  "ghcr.io",
+		"registry:5000/acme/api":              "registry:5000",
+		"localhost/api":                       "localhost",
+		"localhost:5000/api@" + busyboxDigest: "localhost:5000",
+	} {
+		t.Run(ref, func(t *testing.T) {
+			r, dir := fakeDocker(t)
+			var logs bytes.Buffer
+
+			_, err := r.Pull(t.Context(), ref, service.RegistryLogin{Username: "acme-bot", Password: password}, "pantalan/app1:dep1", &logs)
+
+			if err != nil {
+				t.Fatalf("Pull: %v", err)
+			}
+			calls := strings.Split(strings.TrimSpace(read(t, filepath.Join(dir, "calls"))), "\n")
+			config := configOf(t, calls)
+			login := strings.Join(slices.DeleteFunc([]string{"--config", config, "login", registry, "--username", "acme-bot", "--password-stdin"}, func(s string) bool { return s == "" }), " ")
+			if calls[0] != login || calls[1] != "--config "+config+" pull "+ref {
+				t.Errorf("docker calls:\n%s\nwant %q then the pull", strings.Join(calls, "\n"), login)
+			}
+			if got := read(t, filepath.Join(dir, "stdin")); got != password {
+				t.Errorf("login's stdin = %q, want the password", got)
+			}
+			if strings.Contains(read(t, filepath.Join(dir, "calls")), password) || strings.Contains(logs.String(), password) {
+				t.Errorf("the password is in docker's arguments or the logs")
+			}
+			if got := strings.Split(strings.TrimSpace(read(t, filepath.Join(dir, "config"))), "\n"); len(got) < 2 || got[1] != "config.json" {
+				t.Errorf("the config directory held %q at each call, want the login's config.json from the pull on", got)
+			}
+			if _, err := os.Stat(config); !os.IsNotExist(err) {
+				t.Errorf("the config directory %s is still there (%v), want it removed", config, err)
+			}
+		})
+	}
+}
+
+func TestAFailedLoginReturnsTheRegistrysMessageAndPullsNothing(t *testing.T) {
+	r, dir := fakeDocker(t)
+	registry := `Error response from daemon: Get "https://ghcr.io/v2/": denied: denied`
+	t.Setenv("FAKE_LOGIN_ERROR", registry)
+	var logs bytes.Buffer
+
+	_, err := r.Pull(t.Context(), "ghcr.io/acme/api", service.RegistryLogin{Username: "acme-bot", Password: "wrong"}, "pantalan/app1:dep1", &logs)
+
+	if err == nil || !strings.Contains(err.Error(), registry) {
+		t.Fatalf("Pull = %v, want the registry's message", err)
+	}
+	if !strings.Contains(logs.String(), registry) {
+		t.Errorf("logs = %q, want the registry's message", logs.String())
+	}
+	calls := strings.Split(strings.TrimSpace(read(t, filepath.Join(dir, "calls"))), "\n")
+	if len(calls) != 1 {
+		t.Errorf("docker calls = %q, want only the login", calls)
 	}
 	if _, err := os.Stat(configOf(t, calls)); !os.IsNotExist(err) {
 		t.Errorf("the config directory is still there (%v), want it removed", err)

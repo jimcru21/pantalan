@@ -44,9 +44,14 @@ type App struct {
 	BuildType BuildType `json:"build_type"`
 	// Image is the image reference an App whose BuildType is BuildImage
 	// pulls, as docker pull takes it; "" for any other App.
-	Image  string `json:"image"`
-	Domain string `json:"domain"`
-	Port   int    `json:"port"` // port the app listens on inside its container; 0 detects it
+	Image string `json:"image"`
+	// The registry login an Image App pulls with, both or neither: ""
+	// pulls anonymously. The password is never written as JSON, so no
+	// response hands it out.
+	RegistryUsername string `json:"registry_username"`
+	RegistryPassword string `json:"-"`
+	Domain           string `json:"domain"`
+	Port             int    `json:"port"` // port the app listens on inside its container; 0 detects it
 	// The Dockerfile build's settings, all optional: the Dockerfile's path
 	// ("" is "Dockerfile"), the build context ("" is the Dockerfile's
 	// folder, "." the repo root), both relative to the checkout, and the
@@ -76,6 +81,10 @@ func (a App) Validate() error {
 	case a.BuildType == BuildImage &&
 		(a.Image == "" || strings.ContainsFunc(a.Image, unicode.IsSpace) || strings.HasPrefix(a.Image, "-")):
 		return InvalidField("image", "image must be an image reference, such as nginx or ghcr.io/acme/api:1.4")
+	case a.RegistryUsername != "" && a.RegistryPassword == "":
+		return InvalidField("registry_password", "a registry username needs its password")
+	case a.RegistryPassword != "" && a.RegistryUsername == "":
+		return InvalidField("registry_username", "a registry password needs its username")
 	case a.BuildType != BuildImage && (a.RepoURL == "" || strings.HasPrefix(a.RepoURL, "-")):
 		return InvalidField("repo_url", "repo_url must be a git URL")
 	case sshGitHub(a.RepoURL) != "":

@@ -172,6 +172,8 @@ describe("creating an App", () => {
       branch: "release",
       build_type: "dockerfile",
       image: "",
+      registry_username: "",
+      registry_password: "",
       domain: "shop.example.com",
       port: 3000,
       dockerfile_path: "services/shop/Dockerfile",
@@ -313,6 +315,59 @@ describe("creating an App", () => {
     } satisfies Partial<CreateAppRequest>);
   });
 
+  it("sends a private Image's registry username and password", async () => {
+    const image = anApp({ ...created, build_type: "image", image: "ghcr.io/example/shop:1.4" });
+    const { user, calls, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": () => json<App>(image, { status: 201 }),
+      ...appPageApi(image, []),
+    });
+    const d = within(dialog);
+    await d.findByLabelText("Repository");
+    await user.click(d.getByRole("tab", { name: "Docker image" }));
+
+    expect(d.getByLabelText("Password")).toHaveAttribute("type", "password");
+    await user.type(d.getByLabelText("Name"), "shop");
+    await user.type(d.getByLabelText("Image"), "ghcr.io/example/shop:1.4");
+    await user.type(d.getByLabelText("Username"), "example-bot");
+    await user.type(d.getByLabelText("Password"), "ghp_token");
+    await user.type(d.getByLabelText("Domain"), "shop.example.com");
+    await user.click(d.getByRole("button", { name: "Create App" }));
+
+    await screen.findByRole("heading", { level: 1, name: "shop" });
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toMatchObject({
+      build_type: "image",
+      image: "ghcr.io/example/shop:1.4",
+      registry_username: "example-bot",
+      registry_password: "ghp_token",
+    } satisfies Partial<CreateAppRequest>);
+  });
+
+  it("shows a half-given registry login beside its field", async () => {
+    const { user, dialog } = await openNewApp({
+      ...noConnections,
+      "POST /api/v1/apps": fieldError(
+        400,
+        "registry_password",
+        "a registry username needs its password",
+      ),
+    });
+    const d = within(dialog);
+    await d.findByLabelText("Repository");
+    await user.click(d.getByRole("tab", { name: "Docker image" }));
+    await user.type(d.getByLabelText("Name"), "shop");
+    await user.type(d.getByLabelText("Image"), "ghcr.io/example/shop");
+    await user.type(d.getByLabelText("Username"), "example-bot");
+    await user.click(d.getByRole("button", { name: "Create App" }));
+
+    expect(await d.findByText("a registry username needs its password")).toBeVisible();
+    const password = d.getByLabelText("Password");
+    expect(password).toHaveAttribute("aria-invalid", "true");
+    expect(password).toHaveFocus();
+    expect(d.getByLabelText("Username")).toHaveValue("example-bot");
+  });
+
   it("shows a refused Image beside the Image field, keeping what was typed", async () => {
     const { user, dialog } = await openNewApp({
       ...noConnections,
@@ -429,6 +484,8 @@ describe("editing an App", () => {
       branch: "release",
       build_type: "dockerfile",
       image: "",
+      registry_username: "",
+      registry_password: "",
       domain: "shop.example.com",
       port: 8080,
       dockerfile_path: "web/Dockerfile",
@@ -542,6 +599,36 @@ describe("editing an App", () => {
       "true",
     );
     expect(screen.queryByLabelText("Build type")).not.toBeInTheDocument();
+  });
+
+  it("shows a saved Image App's registry username, never its password, and keeps it when left blank", async () => {
+    let sent: unknown;
+    const image = anApp({
+      ...app,
+      repo_url: "",
+      branch: "",
+      build_type: "image",
+      image: "ghcr.io/example/shop:1",
+      registry_username: "example-bot",
+    });
+    const { user } = renderApp("/apps/app7/edit", {
+      api: {
+        ...editApi(image),
+        "PUT /api/v1/apps/app7": async (req) => {
+          sent = await req.json();
+          return json<App>(image);
+        },
+      },
+    });
+
+    expect(await screen.findByLabelText("Username")).toHaveValue("example-bot");
+    const password = screen.getByLabelText("Password");
+    expect(password).toHaveValue("");
+    expect(password).toHaveAccessibleDescription(/Leave it empty to keep the saved one/);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(window.location.pathname).toBe("/apps/app7"));
+    expect(sent).toMatchObject({ registry_username: "example-bot", registry_password: "" });
   });
 
   it("switches a git App to an Image and back to a git build", async () => {

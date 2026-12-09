@@ -24,6 +24,8 @@ const fields = [
   "branch",
   "build_type",
   "image",
+  "registry_username",
+  "registry_password",
   "domain",
   "port",
   "dockerfile_path",
@@ -40,6 +42,8 @@ export const newApp: Values = {
   branch: "main",
   build_type: BuildDockerfile,
   image: "",
+  registry_username: "",
+  registry_password: "",
   domain: "",
   port: "",
   dockerfile_path: "",
@@ -56,6 +60,9 @@ export function valuesOf(app: App): Values {
     branch: app.branch,
     build_type: app.build_type,
     image: app.image,
+    registry_username: app.registry_username,
+    // Write-only: the API never returns it, and a blank one keeps the saved one.
+    registry_password: "",
     domain: app.domain,
     port: app.port ? String(app.port) : "",
     dockerfile_path: app.dockerfile_path,
@@ -248,6 +255,26 @@ export function AppForm({
           >
             {text("image", { autoComplete: "off" })}
           </Field>
+          <div className="grid gap-4.5 sm:grid-cols-2">
+            <Field
+              label="Username"
+              error={byField.registry_username}
+              hint="For a private image: the registry login. Leave empty to pull anonymously."
+            >
+              {text("registry_username", { autoComplete: "off" })}
+            </Field>
+            <Field
+              label="Password"
+              error={byField.registry_password}
+              hint={
+                initial.registry_username
+                  ? "Never shown again. Leave it empty to keep the saved one."
+                  : "A password or access token. Never shown again."
+              }
+            >
+              {text("registry_password", { type: "password", autoComplete: "new-password" })}
+            </Field>
+          </div>
         </TabsContent>
       </Tabs>
       {values.build_type !== BuildImage && (
@@ -344,6 +371,8 @@ function settingsOf(values: Values): AppSettings {
     branch: values.branch,
     build_type: values.build_type,
     image: values.image,
+    registry_username: values.registry_username,
+    registry_password: values.registry_password,
     domain: values.domain,
     port: values.port.trim() !== "" && Number.isFinite(port) ? port : 0,
     dockerfile_path: values.dockerfile_path,

@@ -22,6 +22,7 @@ export function anApp(fields: Partial<App> = {}): App {
     branch: "main",
     build_type: "dockerfile",
     image: "",
+    registry_username: "",
     domain: "hello.example.com",
     port: 8080,
     dockerfile_path: "",

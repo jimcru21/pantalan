@@ -285,7 +285,7 @@ func (r *fakeRuntime) Upstream(_ context.Context, id string, port int) (string, 
 // Deleting an App is tested at the HTTP seam (internal/httpapi).
 func (*fakeRuntime) RemoveLabelled(context.Context, string, string) error { return nil }
 func (*fakeRuntime) RemoveImages(context.Context, string) error           { return nil }
-func (*fakeRuntime) Pull(context.Context, string, string, io.Writer) (string, error) {
+func (*fakeRuntime) Pull(context.Context, string, service.RegistryLogin, string, io.Writer) (string, error) {
 	return "", errors.New("the service tests pull no images")
 }
 

@@ -101,6 +101,12 @@ type Container struct {
 	Upstream string // host:port reachable from the proxy
 }
 
+// RegistryLogin is the username and password a pull logs in to its
+// registry with; the zero RegistryLogin pulls anonymously.
+type RegistryLogin struct {
+	Username, Password string
+}
+
 type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
@@ -114,11 +120,11 @@ type Runtime interface {
 	// RemoveLabelled force-removes every container labelled key=value. It
 	// succeeds when there is none.
 	RemoveLabelled(ctx context.Context, key, value string) error
-	// Pull pulls the image reference ref from its registry anonymously,
-	// writing its progress to logs, gives the image the local tag tag, and
-	// returns the digest it pulled. The error carries the registry's
-	// message.
-	Pull(ctx context.Context, ref, tag string, logs io.Writer) (digest string, err error)
+	// Pull pulls the image reference ref from its registry, logged in
+	// with login (anonymously when it is the zero RegistryLogin), writing
+	// its progress to logs, gives the image the local tag tag, and returns
+	// the digest it pulled. The error carries the registry's message.
+	Pull(ctx context.Context, ref string, login RegistryLogin, tag string, logs io.Writer) (digest string, err error)
 	// RemoveImages removes every tag of repository, and so each image
 	// that has no other tag. It succeeds when there is none.
 	RemoveImages(ctx context.Context, repository string) error
