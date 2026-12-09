@@ -162,7 +162,10 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       {d.hostname}
                     </a>
                     {!d.enabled && <span className="text-meta">Off</span>}
-                    <CertificateBadge certificate={d.certificate} />
+                    <CertificateBadge
+                      certificate={d.certificate}
+                      staging={d.certificate_authority === "letsencrypt-staging"}
+                    />
                     <select
                       aria-label={`${d.hostname}: Certificate authority`}
                       title="Certificate authority"
@@ -360,8 +363,17 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   );
 }
 
-/** How a Domain's Certificate stands; nothing when it gets none. */
-function CertificateBadge({ certificate }: { certificate: Certificate }) {
+/**
+ * How a Domain's Certificate stands; nothing when it gets none. One from
+ * Let's Encrypt staging is marked: browsers don't trust it.
+ */
+function CertificateBadge({
+  certificate,
+  staging,
+}: {
+  certificate: Certificate;
+  staging: boolean;
+}) {
   const badge = "shrink-0 rounded-md px-2 py-0.5 text-2xs font-semibold";
   switch (certificate.status) {
     case "pending":
@@ -374,9 +386,9 @@ function CertificateBadge({ certificate }: { certificate: Certificate }) {
       return (
         <span
           title={`Certificate expires ${formatUTCDate(certificate.expires_at!)}`}
-          className={cn(badge, "bg-ok/15 text-ok")}
+          className={cn(badge, staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok")}
         >
-          HTTPS
+          {staging ? "HTTPS, untrusted by browsers" : "HTTPS"}
         </span>
       );
     case "failed":
