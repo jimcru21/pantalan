@@ -57,9 +57,7 @@ export function ProjectPage() {
         </>
       }
     >
-      {apps.error && !apps.data && (
-        <ErrorCard error={apps.error} />
-      )}
+      {apps.error && !apps.data && <ErrorCard error={apps.error} />}
       {own && <AppCards apps={own} projectId={p.id} />}
     </Page>
   );

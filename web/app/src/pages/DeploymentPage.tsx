@@ -54,11 +54,7 @@ export function DeploymentPage() {
   if (!deployment.data) {
     return (
       <Page title={title} up={up}>
-        {deployment.error ? (
-          <ErrorCard error={deployment.error} />
-        ) : (
-          <Loading />
-        )}
+        {deployment.error ? <ErrorCard error={deployment.error} /> : <Loading />}
       </Page>
     );
   }

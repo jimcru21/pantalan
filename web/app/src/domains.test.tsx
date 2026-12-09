@@ -596,10 +596,14 @@ describe("turning a Domain off and on", () => {
       await within(row("shop.example.com")).findByRole("img", { name: "In progress" }),
     ).toBeInTheDocument();
     expect(toggle("shop.example.com")).toBeDisabled();
-    expect(within(row("www.shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
+    expect(
+      within(row("www.shop.example.com")).queryByRole("img", { name: "In progress" }),
+    ).toBeNull();
     answer(json<App>({ ...app, domains: [{ ...shop, enabled: false }, www] }));
     await vi.waitFor(() =>
-      expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull(),
+      expect(
+        within(row("shop.example.com")).queryByRole("img", { name: "In progress" }),
+      ).toBeNull(),
     );
   });
 

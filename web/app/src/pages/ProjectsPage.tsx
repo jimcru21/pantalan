@@ -34,9 +34,7 @@ export function ProjectsPage() {
       }
     >
       {!data && !error && <Loading />}
-      {error && !data && (
-        <ErrorCard error={error} />
-      )}
+      {error && !data && <ErrorCard error={error} />}
       {data && (
         <Table
           label="Projects"

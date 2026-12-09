@@ -389,4 +389,3 @@ function Commit({ sha }: { sha: string }) {
 function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-code">{children}</span>;
 }
-

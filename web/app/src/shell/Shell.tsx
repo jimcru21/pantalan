@@ -48,7 +48,9 @@ export function Shell() {
     <div
       className={cn(
         "grid min-h-screen grid-cols-[var(--sidebar-width)_minmax(0,1fr)] transition-[grid-template-columns] duration-(--duration-open)",
-        collapsed ? "[--sidebar-width:4rem]" : "[--sidebar-width:13.75rem] max-sm:[--sidebar-width:4rem]",
+        collapsed
+          ? "[--sidebar-width:4rem]"
+          : "[--sidebar-width:13.75rem] max-sm:[--sidebar-width:4rem]",
       )}
     >
       <aside className="sticky top-0 flex h-screen flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground">

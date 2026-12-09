@@ -296,9 +296,7 @@ function eventDetail(ev: NodeEvent): string {
 // message otherwise. Polling carries on, so the tab recovers on its own.
 function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   if (!isDockerUnreachable(error)) {
-    return (
-      <ErrorCard error={error} />
-    );
+    return <ErrorCard error={error} />;
   }
   return (
     <div

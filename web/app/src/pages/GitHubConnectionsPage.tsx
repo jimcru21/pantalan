@@ -30,9 +30,7 @@ export function GitHubConnectionsPage() {
         </p>
       )}
       {!data && !error && <Loading />}
-      {error && !data && (
-        <ErrorCard error={error} />
-      )}
+      {error && !data && <ErrorCard error={error} />}
       {data && (
         <Table
           label="GitHub Connections"
