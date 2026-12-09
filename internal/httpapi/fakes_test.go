@@ -19,7 +19,7 @@ import (
 )
 
 // The fakes below stand in for the Node's edges only: git, the builder,
-// Docker, the health check, the proxy, the queue, the password hasher and
+// Docker, the health check, the proxy, the certificate authorities, the queue, the password hasher and
 // the clock. Everything between them and the HTTP handler is real. Each
 // fake is safe for concurrent use, since the handler runs on the test
 // server's goroutines.
@@ -678,6 +678,105 @@ func (r *fakeRouter) table() map[string]string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return maps.Clone(r.routes)
+}
+
+// fakeCertificates is the certificate authorities and the certificate
+// files they leave. A request waits until the test issues or fails it.
+type fakeCertificates struct {
+	mu      sync.Mutex
+	files   map[string]time.Time              // by hostname and authority: when it expires
+	waiting map[string]chan certificateAnswer // by hostname and authority: the request waiting
+	closed  chan struct{}                     // closed when the test ends, ending every request
+}
+
+type certificateAnswer struct {
+	expires time.Time
+	err     error
+}
+
+func newFakeCertificates(t *testing.T) *fakeCertificates {
+	f := &fakeCertificates{files: map[string]time.Time{}, waiting: map[string]chan certificateAnswer{}, closed: make(chan struct{})}
+	t.Cleanup(func() { close(f.closed) })
+	return f
+}
+
+func certificateKey(hostname string, authority domain.CertificateAuthority) string {
+	return hostname + " " + string(authority)
+}
+
+func (f *fakeCertificates) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+	key := certificateKey(hostname, authority)
+	answer := make(chan certificateAnswer, 1)
+	f.mu.Lock()
+	f.waiting[key] = answer
+	f.mu.Unlock()
+	select {
+	case a := <-answer:
+		if a.err == nil {
+			f.mu.Lock()
+			f.files[key] = a.expires
+			f.mu.Unlock()
+		}
+		return a.expires, a.err
+	case <-ctx.Done():
+		return time.Time{}, ctx.Err()
+	case <-f.closed:
+		return time.Time{}, errors.New("test over")
+	}
+}
+
+func (f *fakeCertificates) Held(_ context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	expires, ok := f.files[certificateKey(hostname, authority)]
+	return expires, ok
+}
+
+// issue answers the request for hostname's Certificate from authority with
+// one that expires at expires, waiting up to 5s for the request.
+func (f *fakeCertificates) issue(t *testing.T, hostname, authority string, expires time.Time) {
+	t.Helper()
+	f.answer(t, hostname, authority, certificateAnswer{expires: expires})
+}
+
+// fail answers the request for hostname's Certificate from authority with
+// the authority's error msg.
+func (f *fakeCertificates) fail(t *testing.T, hostname, authority, msg string) {
+	t.Helper()
+	f.answer(t, hostname, authority, certificateAnswer{err: errors.New(msg)})
+}
+
+func (f *fakeCertificates) answer(t *testing.T, hostname, authority string, a certificateAnswer) {
+	t.Helper()
+	key := certificateKey(hostname, domain.CertificateAuthority(authority))
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		f.mu.Lock()
+		answer, ok := f.waiting[key]
+		delete(f.waiting, key)
+		f.mu.Unlock()
+		if ok {
+			answer <- a
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no request for a Certificate for %s from %s within 5s", hostname, authority)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// requested reports whether a request for hostname's Certificate, from
+// any authority, is waiting for an answer.
+func (f *fakeCertificates) requested(hostname string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key := range f.waiting {
+		if strings.HasPrefix(key, hostname+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 // fakeScheduler queues Deployments without running them; a test runs one

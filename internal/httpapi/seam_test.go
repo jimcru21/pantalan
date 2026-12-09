@@ -43,7 +43,11 @@ type seam struct {
 	runtime  *fakeRuntime
 	builder  *fakeBuilder
 	router   *fakeRouter
-	health   *fakeHealth
+	certs    *fakeCertificates
+	// certificates is the services' Certificate status, for a simulated
+	// restart (see restartCertificates).
+	certificates *service.CertificateService
+	health       *fakeHealth
 	// timedSettle makes the settle period of a Deployment of an App with
 	// no serving Domain run on clock; while false, it passes at once.
 	timedSettle bool
@@ -125,6 +129,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		runtime:   newFakeRuntime(),
 		dataDir:   t.TempDir(),
 		router:    newFakeRouter(),
+		certs:     newFakeCertificates(t),
 		health:    &fakeHealth{},
 		scheduler: &fakeScheduler{},
 		host:      &fakeHost{},
@@ -163,7 +168,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Log:         log,
 		After:       s.settleAfter,
 	})
-	s.apps = service.NewAppService(store, store, s.deployer)
+	s.certificates = service.NewCertificateService(store, s.certs, log)
+	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -193,6 +199,18 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.client = s.srv.Client()
 	s.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return s
+}
+
+// restartCertificates simulates a restart of what holds the Domains'
+// Certificate status: a new CertificateService, on the same store and the
+// same certificate files, recovers, and the handler's AppService reads it.
+func (s *seam) restartCertificates() {
+	s.t.Helper()
+	s.certificates = service.NewCertificateService(s.store, s.certs, slog.New(slog.DiscardHandler))
+	if err := s.certificates.Recover(s.t.Context()); err != nil {
+		s.t.Fatalf("recover certificates: %v", err)
+	}
+	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates)
 }
 
 // response is what a test may look at: status, headers and body.

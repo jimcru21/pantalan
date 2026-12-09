@@ -168,6 +168,7 @@ func serveEnv(t *testing.T) []string {
 		"PANTALAN_ADMIN_TOKEN=test-token",
 		"PANTALAN_DASHBOARD_ADDR=127.0.0.1:0",
 		"PANTALAN_PROXY_ADDR=127.0.0.1:0",
+		"PANTALAN_PROXY_TLS_ADDR=127.0.0.1:0",
 		"PANTALAN_DATA_DIR=" + t.TempDir(),
 	}
 }

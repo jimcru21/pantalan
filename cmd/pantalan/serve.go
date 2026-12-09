@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/build"
@@ -19,6 +20,7 @@ import (
 	"github.com/pantalan/pantalan/internal/github"
 	"github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/letsencrypt"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/proxy"
@@ -103,10 +105,19 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
 	// their order and nothing new starts while interrupted ones are
-	// cleaned up. Then the certificate, session pruning and the daily
+	// cleaned up. Then the Domains' Certificates (requesting those
+	// missing), the Dashboard's certificate, session pruning and the daily
 	// maintenance tick; last the sampler, the queue and the listeners.
 	if err := deployer.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery: %w", err)
+	}
+	var domainCerts *service.CertificateService
+	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), func(host string) (domain.CertificateAuthority, bool) {
+		return domainCerts.Lookup(host)
+	})
+	domainCerts = service.NewCertificateService(store, authorities, log)
+	if err := domainCerts.Recover(ctx); err != nil {
+		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}
 
 	certs, generated, err := dashtls.Open(tlsDir(cfg.DataDir), time.Now())
@@ -163,7 +174,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		<-eventsDone
 	}()
 
-	apps := service.NewAppService(store, store, deployer)
+	apps := service.NewAppService(store, store, deployer, domainCerts)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: admins,
 		Files:    web.Dist(),
@@ -208,11 +219,21 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}, func(srv *http.Server, ln net.Listener) error {
 			return srv.ServeTLS(dashtls.RedirectPlainHTTP(ln), "", "")
 		}},
-		{"proxy", cfg.ProxyAddr, &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
+		{"proxy", cfg.ProxyAddr, &http.Server{Handler: authorities.HTTPHandler(router), ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
+		{"proxy-https", cfg.ProxyTLSAddr, &http.Server{
+			Handler:           router,
+			ReadHeaderTimeout: 10 * time.Second,
+			TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: authorities.GetCertificate, NextProtos: letsencrypt.NextProtos},
+		}, func(srv *http.Server, ln net.Listener) error { return srv.ServeTLS(ln, "", "") }},
 	}
 	listeners := make([]net.Listener, len(servers))
 	for i, s := range servers {
 		ln, err := net.Listen("tcp", s.addr)
+		if err != nil && s.name == "proxy-https" {
+			// HTTPS is optional: Apps keep being served over plain HTTP.
+			log.Error("not serving apps over HTTPS: can't listen", "addr", s.addr, "err", err)
+			continue
+		}
 		if err != nil {
 			for _, open := range listeners[:i] {
 				open.Close()
@@ -224,6 +245,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	serveErr := make(chan error, len(servers))
 	for i, s := range servers {
 		ln := listeners[i]
+		if ln == nil {
+			continue
+		}
 		log.Info("listening", "server", s.name, "addr", ln.Addr().String())
 		go func() {
 			if err := s.serve(s.srv, ln); !errors.Is(err, http.ErrServerClosed) {
