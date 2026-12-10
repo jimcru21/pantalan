@@ -1,5 +1,4 @@
-import { useEffect } from "react";
-import { useMarkNotificationsSeen, useNotifications } from "@/api/notifications";
+import { useShownNotifications } from "@/api/notifications";
 import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatAge } from "@/lib/format";
@@ -12,13 +11,7 @@ import { Page } from "@/shell/Page";
  * the page marks them all seen.
  */
 export function NotificationsPage() {
-  const { data, error } = useNotifications();
-  const { mutate: markSeen } = useMarkNotificationsSeen();
-  const loaded = data !== undefined;
-  // Once they are on screen, so none is marked seen unshown.
-  useEffect(() => {
-    if (loaded) markSeen();
-  }, [loaded, markSeen]);
+  const { data, error } = useShownNotifications();
 
   return (
     <Page title="Notifications">

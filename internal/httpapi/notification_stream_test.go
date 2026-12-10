@@ -8,9 +8,9 @@ import (
 
 const notificationStream = "/api/v1/notifications/stream"
 
-// changed fails the test unless the stream's next event is a bare
+// wantChanged fails the test unless the stream's next event is a bare
 // "changed" signal.
-func changed(t *testing.T, es *eventStream) {
+func wantChanged(t *testing.T, es *eventStream) {
 	t.Helper()
 	if ev, ok := es.next(); !ok || ev.event != "changed" || ev.id != "" {
 		t.Fatalf("event = %+v (open: %v), want a changed event with no id", ev, ok)
@@ -24,7 +24,7 @@ func TestTheNotificationStreamSignalsAFailedDeployment(t *testing.T) {
 
 	s.failDeployment(app, "boom")
 
-	changed(t, es)
+	wantChanged(t, es)
 }
 
 func TestTheNotificationStreamSignalsNotificationsMarkedSeen(t *testing.T) {
@@ -37,7 +37,7 @@ func TestTheNotificationStreamSignalsNotificationsMarkedSeen(t *testing.T) {
 		t.Fatalf("POST seen = %d %q, want 204", got.status, got.body)
 	}
 
-	changed(t, es)
+	wantChanged(t, es)
 }
 
 func TestTheNotificationStreamSendsNothingForARepeatDroppedByTheHourlyLimit(t *testing.T) {
