@@ -26,7 +26,7 @@ func (s *seam) watchOutOfMemory() {
 		databases.WatchOutOfMemory(ctx)
 	}()
 	s.t.Cleanup(func() { cancel(); <-done })
-	for !s.runtime.watchingOutOfMemory() {
+	for !s.runtime.watchingOutOfMemory(domain.DatabaseLabel) {
 		time.Sleep(time.Millisecond)
 	}
 }

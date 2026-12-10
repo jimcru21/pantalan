@@ -211,6 +211,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	started := app // the App as the container started: its Volumes are what it mounts
 	hostnames, app := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
 	dep.Status = domain.DeploymentLive
+	// The out-of-memory notice was about the container this one replaces.
+	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
+		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
+	}
 	switch {
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
@@ -559,6 +563,50 @@ func (d *Deployer) notifyFailed(ctx context.Context, dep domain.Deployment) {
 	message := fmt.Sprintf("%s in %s failed to deploy: %s", app.Name, project, dep.Error)
 	if err := d.deps.Notifications.Notify(ctx, domain.NotificationDeploymentFailed, subject, message); err != nil {
 		d.deps.Log.Error("notify of a failed deployment", "deployment", dep.ID, "err", err)
+	}
+}
+
+// WatchOutOfMemory records each out-of-memory kill in an App's container,
+// which Docker then restarts, as its notice, and notifies of it, until
+// ctx ends.
+// shortcut: a kill while Pantalan isn't watching (it is down, or Docker's event stream broke) is missed; replay docker events --since if that bites.
+func (d *Deployer) WatchOutOfMemory(ctx context.Context) {
+	for {
+		err := d.deps.Runtime.OutOfMemoryKills(ctx, domain.AppLabel, func(id string, at time.Time) {
+			if err := d.deps.Apps.SetAppOutOfMemory(ctx, id, &at); err != nil {
+				if !errors.Is(err, domain.ErrNotFound) {
+					d.deps.Log.Error("record an out-of-memory kill", "app", id, "err", err)
+				}
+				return
+			}
+			d.notifyOutOfMemory(ctx, id)
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		d.deps.Log.Warn("follow out-of-memory kills of apps", "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.deps.After(outOfMemoryRetry):
+		}
+	}
+}
+
+// notifyOutOfMemory records the Notification of the App's out-of-memory
+// kill; its subject is the App, its AppID set so it links to the App.
+func (d *Deployer) notifyOutOfMemory(ctx context.Context, appID string) {
+	if d.deps.Notifications == nil {
+		return
+	}
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return
+	}
+	project := projectName(ctx, d.deps.Projects, app.ProjectID)
+	subject := domain.NotificationSubject{ID: app.ID, Name: app.Name, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
+	if err := d.deps.Notifications.Notify(ctx, domain.NotificationOutOfMemory, subject, app.Name+" in "+project+" was killed for running out of memory"); err != nil {
+		d.deps.Log.Error("notify of an out-of-memory kill", "app", app.ID, "err", err)
 	}
 }
 

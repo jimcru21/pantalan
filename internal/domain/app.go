@@ -67,6 +67,11 @@ type App struct {
 	// aren't limited.
 	CPULimit      *float64 `json:"cpu_limit" tstype:"number | null,required"`
 	MemoryLimitMB *int64   `json:"memory_limit_mb" tstype:"number | null,required"`
+	// OutOfMemoryAt is when the kernel last killed something in its
+	// container for running out of memory, while the Admin hasn't
+	// dismissed it and no new Deployment has gone live since; nil for
+	// none. Saving Limits keeps it: they apply from the next Deployment.
+	OutOfMemoryAt *time.Time `json:"out_of_memory_at,omitempty"`
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
 	Env map[string]string `json:"-"`

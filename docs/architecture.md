@@ -517,7 +517,10 @@ network or a read of its volume.
   replaced by how it ends, so a restore a restart cut off shows as failed.
 - **Out of memory.** `Runtime.OutOfMemoryKills` follows Docker's `oom`
   events for containers labelled `pantalan.database`, and each is
-  recorded on its Database until dismissed or the Size changes.
+  recorded on its Database until dismissed or the Size changes. The
+  Deployer follows those labelled `pantalan.app` the same way: each is
+  recorded on its App until dismissed or a new Deployment goes live
+  (saving Limits keeps it: they apply from the next Deployment).
 - **Usage.** `GET /api/v1/databases/{id}/stats` is the Node overview's
   containers read narrowed to the Database's running container, found by
   its `pantalan.database` label as the containers tab finds an App's, so

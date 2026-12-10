@@ -1,9 +1,9 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AppListItem } from "@/api/generated/httpapi";
+import type { App, AppListItem } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
 import { aDeployment, anApp, aProject } from "@/test/fixtures";
-import { json } from "@/test/network";
+import { json, status } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
@@ -201,6 +201,39 @@ describe("an App's page", () => {
     await screen.findByRole("region", { name: "Recent Deployments" });
     expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
     expect(calls.some((c) => c.path.endsWith("/stats"))).toBe(false);
+  });
+
+  it("says it was killed for running out of memory, when, suggests a higher Limit, and dismisses that", async () => {
+    const api = appPageApi({ ...app, out_of_memory_at: "2026-11-02T03:04:05Z" }, [failed, live]);
+    api["DELETE /api/v1/apps/app7/out-of-memory"] = () => {
+      api["GET /api/v1/apps/app7"] = () => json<App>(app);
+      return status(204);
+    };
+    const { user, calls } = renderApp("/apps/app7", { api });
+
+    const notice = await screen.findByRole("status", { name: "Out of memory" });
+    expect(notice).toHaveTextContent("shop was killed for running out of memory");
+    expect(notice).toHaveTextContent("Nov 2, 2026, 03:04:05 UTC");
+    expect(within(notice).getByRole("link", { name: "Raise its memory Limit" })).toHaveAttribute(
+      "href",
+      "/apps/app7/settings",
+    );
+
+    await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("status", { name: "Out of memory" })).not.toBeInTheDocument(),
+    );
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7/out-of-memory",
+    ]);
+  });
+
+  it("shows no out-of-memory notice when it wasn't killed", async () => {
+    renderApp("/apps/app7", { api: appPageApi(app, [failed, live]) });
+
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(screen.queryByRole("status", { name: "Out of memory" })).not.toBeInTheDocument();
   });
 
   it("goes from tab to tab, each at its own address", async () => {

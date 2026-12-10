@@ -184,6 +184,17 @@ describe("the Notifications panel", () => {
       aNotification({ id: "n1", kind: "backup_failed", subject: database }),
       aNotification({ id: "n2", kind: "out_of_memory", subject: database }),
       aNotification({
+        id: "n2a",
+        kind: "out_of_memory",
+        subject: {
+          id: "app-1",
+          name: "storefront",
+          project_id: "p1",
+          project_name: "shop",
+          app_id: "app-1",
+        },
+      }),
+      aNotification({
         id: "n3",
         kind: "certificate_failed",
         subject: {
@@ -226,7 +237,8 @@ describe("the Notifications panel", () => {
     ).toEqual([
       ["Deployment failed", "Open storefront", "/apps/app-1"],
       ["Backup failed", "Open main", "/databases/db-1"],
-      ["Database ran out of memory", "Open main", "/databases/db-1"],
+      ["Ran out of memory", "Open main", "/databases/db-1"],
+      ["Ran out of memory", "Open storefront", "/apps/app-1"],
       ["Certificate failed", "Open shop.test", "/apps/app-1"],
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],

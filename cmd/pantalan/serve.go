@@ -203,6 +203,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	defer idleTicks.Stop()
 	workers.Go(func() { adminTools.RunIdleStop(ctx, idleTicks.C) })
 	workers.Go(func() { databases.WatchOutOfMemory(ctx) })
+	workers.Go(func() { deployer.WatchOutOfMemory(ctx) })
 
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})

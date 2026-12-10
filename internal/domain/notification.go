@@ -12,8 +12,9 @@ const (
 	// NotificationBackupFailed is a scheduled Backup that ended failed or
 	// couldn't start; its subject is the Database.
 	NotificationBackupFailed NotificationKind = "backup_failed"
-	// NotificationOutOfMemory is a Database Docker killed for running out
-	// of memory; its subject is the Database.
+	// NotificationOutOfMemory is a Database or an App Docker killed for
+	// running out of memory; its subject is the Database, or the App with
+	// AppID set.
 	NotificationOutOfMemory NotificationKind = "out_of_memory"
 	// NotificationCertificateFailed is a Domain's Certificate that can't be
 	// obtained, or is near expiry unrenewed; its subject is the Domain.
@@ -34,8 +35,9 @@ type NotificationSubject struct {
 	Name        string `json:"name"`
 	ProjectID   string `json:"project_id"`
 	ProjectName string `json:"project_name"`
-	// AppID is the App of a Domain, the subject of a failed Certificate;
-	// missing for any other subject.
+	// AppID is the App of a Domain, the subject of a failed Certificate,
+	// or the App itself, the subject of an out-of-memory kill; missing for
+	// any other subject.
 	AppID string `json:"app_id,omitempty"`
 }
 

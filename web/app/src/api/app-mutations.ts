@@ -46,6 +46,15 @@ export function forgetApp(client: QueryClient, appId: string) {
   client.removeQueries({ queryKey: appKeys.app(appId) });
 }
 
+/** DELETE the notice that the App was killed for running out of memory. */
+export function useDismissAppOutOfMemory(appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<void>(appPaths.outOfMemory(appId), { method: "DELETE" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: appKeys.app(appId), exact: true }),
+  });
+}
+
 /**
  * PUT /api/v1/apps/{id}: replaces the App's settings (never its env vars)
  * and resolves to the App, already in the cache. It starts no Deployment.
