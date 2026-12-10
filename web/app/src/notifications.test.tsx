@@ -237,8 +237,8 @@ describe("the Notifications panel", () => {
     ).toEqual([
       ["Deployment failed", "Open storefront", "/apps/app-1"],
       ["Backup failed", "Open main", "/databases/db-1"],
-      ["Ran out of memory", "Open main", "/databases/db-1"],
-      ["Ran out of memory", "Open storefront", "/apps/app-1"],
+      ["Database ran out of memory", "Open main", "/databases/db-1"],
+      ["App ran out of memory", "Open storefront", "/apps/app-1"],
       ["Certificate failed", "Open shop.test", "/apps/app-1"],
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],

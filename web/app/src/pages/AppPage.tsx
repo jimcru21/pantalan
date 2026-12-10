@@ -3,6 +3,7 @@ import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { useDismissAppOutOfMemory } from "@/api/app-mutations";
+import { ApiError } from "@/api/client";
 import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
@@ -17,7 +18,7 @@ import { EnvVars } from "@/apps/EnvVars";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
-import { buttonClass } from "@/components/form";
+import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { UsagePanel } from "@/components/usage";
@@ -172,39 +173,22 @@ export function AppOverviewTab() {
 // memory; Docker restarted it. Shown until dismissed or a new Deployment
 // goes live: new Limits apply only from then.
 function OutOfMemory({ app, at }: { app: App; at: string }) {
-  const dismiss = useDismissAppOutOfMemory(app.id);
   return (
-    <div
-      role="status"
-      aria-label="Out of memory"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-meta shadow-card"
-    >
-      <span>
-        {app.name} was killed for running out of memory at {formatUTCDateTime(at)} UTC.{" "}
-        <Link to={`/apps/${encodeURIComponent(app.id)}/settings`} className="font-medium">
-          Raise its memory Limit
-        </Link>
-      </span>
-      <button
-        type="button"
-        className={buttonClass.small}
-        disabled={dismiss.isPending}
-        onClick={() => dismiss.mutate()}
-      >
-        Dismiss
-      </button>
-      {dismiss.error && (
-        <p role="alert" className="m-0 basis-full text-destructive">
-          {dismiss.error.message}
-        </p>
-      )}
-    </div>
+    <OutOfMemoryNotice dismiss={useDismissAppOutOfMemory(app.id)}>
+      {app.name} was killed for running out of memory at {formatUTCDateTime(at)} UTC.{" "}
+      <Link to={`/apps/${encodeURIComponent(app.id)}/settings`} className="font-medium">
+        Raise its memory Limit
+      </Link>
+    </OutOfMemoryNotice>
   );
 }
 
-// The live container's memory against its limit and its CPU now.
+// The live container's memory against its limit and its CPU now; none
+// while it isn't running (a 409), as a stopped Database shows none.
 function Usage({ appId }: { appId: string }) {
-  return <UsagePanel stats={useAppStats(appId, true).data} />;
+  const stats = useAppStats(appId, true);
+  if (stats.error instanceof ApiError && stats.error.status === 409) return null;
+  return <UsagePanel stats={stats.data} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */

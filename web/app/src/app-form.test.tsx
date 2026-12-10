@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { DatabaseCapacity, Project } from "@/api/generated/domain";
+import type { NodeCapacity, Project } from "@/api/generated/domain";
 import type {
   App,
   AppListItem,
@@ -706,11 +706,11 @@ describe("editing an App", () => {
 describe("an App's Limits", () => {
   const MiB = 2 ** 20;
   const app = anApp({ id: "app7", name: "shop", cpu_limit: 1.5, memory_limit_mb: null });
-  const editApi = (a: App, capacity?: DatabaseCapacity): Api => ({
+  const editApi = (a: App, capacity?: NodeCapacity): Api => ({
     ...appPageApi(a, []),
     ...projectsListApi([aProject()]),
     ...noConnections,
-    ...(capacity && { "GET /api/v1/databases/capacity": () => json<DatabaseCapacity>(capacity) }),
+    ...(capacity && { "GET /api/v1/databases/capacity": () => json<NodeCapacity>(capacity) }),
   });
 
   it("aren't on the New App form", async () => {
@@ -764,6 +764,22 @@ describe("an App's Limits", () => {
 
     expect(await d.findByText(/memory_limit_mb must be from 6/)).toBeVisible();
     expect(memory).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("refuse a Limit that isn't a number beside its field, sending nothing", async () => {
+    const { user, dialog, calls } = await openEdit(editApi(app));
+    const d = within(dialog);
+
+    const cpu = await d.findByLabelText(/CPU limit/);
+    await user.clear(cpu);
+    await user.type(cpu, "two");
+    await user.click(d.getByRole("button", { name: "Save" }));
+
+    expect(await d.findByText("cpu_limit must be a number")).toBeVisible();
+    expect(cpu).toHaveAttribute("aria-invalid", "true");
+    expect(cpu).toHaveFocus();
+    expect(d.getByLabelText(/Memory limit/)).not.toHaveAttribute("aria-invalid", "true");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
   });
 
   it("warn, without refusing, when Databases and Apps would get more memory than the Node has", async () => {

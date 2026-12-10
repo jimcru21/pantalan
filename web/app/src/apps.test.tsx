@@ -203,6 +203,18 @@ describe("an App's page", () => {
     expect(calls.some((c) => c.path.endsWith("/stats"))).toBe(false);
   });
 
+  it("shows no usage on Overview when the live Deployment's container isn't running", async () => {
+    const api = appPageApi(app, [failed, live]);
+    api["GET /api/v1/apps/app7/stats"] = () => status(409);
+    const { calls } = renderApp("/apps/app7", { api });
+
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith("/stats"))).toBe(true));
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument(),
+    );
+  });
+
   it("says it was killed for running out of memory, when, suggests a higher Limit, and dismisses that", async () => {
     const api = appPageApi({ ...app, out_of_memory_at: "2026-11-02T03:04:05Z" }, [failed, live]);
     api["DELETE /api/v1/apps/app7/out-of-memory"] = () => {

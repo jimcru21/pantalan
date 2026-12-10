@@ -345,27 +345,37 @@ const outOfMemoryRetry = 10 * time.Second
 // container, which Docker then restarts, as its notice, until ctx ends.
 // shortcut: a kill while Pantalan isn't watching (it is down, or Docker's event stream broke) is missed; replay docker events --since if that bites.
 func (s *DatabaseService) WatchOutOfMemory(ctx context.Context) {
-	deps := s.deps
+	watchOutOfMemory(ctx, s.deps.Runtime, s.deps.Log, s.deps.After, domain.DatabaseLabel, s.deps.Databases.SetDatabaseOutOfMemory, func(id string) {
+		if db, err := s.deps.Databases.GetDatabase(ctx, id); err == nil {
+			s.notify(domain.NotificationOutOfMemory, db, "was killed for running out of memory")
+		}
+	})
+}
+
+// watchOutOfMemory follows the out-of-memory kills of the containers
+// labelled label until ctx ends, following again after outOfMemoryRetry
+// when Docker's event stream breaks. Each kill is recorded on the thing
+// whose ID is the container's label value, which is then notified of; a
+// kill of one deleted since is skipped.
+func watchOutOfMemory(ctx context.Context, rt Runtime, log *slog.Logger, after func(time.Duration) <-chan time.Time, label string, record func(ctx context.Context, id string, at *time.Time) error, notify func(id string)) {
 	for {
-		err := deps.Runtime.OutOfMemoryKills(ctx, domain.DatabaseLabel, func(id string, at time.Time) {
-			if err := deps.Databases.SetDatabaseOutOfMemory(ctx, id, &at); err != nil {
+		err := rt.OutOfMemoryKills(ctx, label, func(id string, at time.Time) {
+			if err := record(ctx, id, &at); err != nil {
 				if !errors.Is(err, domain.ErrNotFound) {
-					deps.Log.Error("record an out-of-memory kill", "database", id, "err", err)
+					log.Error("record an out-of-memory kill", label, id, "err", err)
 				}
 				return
 			}
-			if db, err := deps.Databases.GetDatabase(ctx, id); err == nil {
-				s.notify(domain.NotificationOutOfMemory, db, "was killed for running out of memory")
-			}
+			notify(id)
 		})
 		if ctx.Err() != nil {
 			return
 		}
-		deps.Log.Warn("follow out-of-memory kills", "err", err)
+		log.Warn("follow out-of-memory kills", "label", label, "err", err)
 		select {
 		case <-ctx.Done():
 			return
-		case <-deps.After(outOfMemoryRetry):
+		case <-after(outOfMemoryRetry):
 		}
 	}
 }
@@ -473,8 +483,8 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 
 // Capacity returns the Node's CPUs and memory, and the memory the Sizes
 // of all Databases and the memory Limits of all Apps add up to.
-func (s *DatabaseService) Capacity(ctx context.Context) (domain.DatabaseCapacity, error) {
-	var c domain.DatabaseCapacity
+func (s *DatabaseService) Capacity(ctx context.Context) (domain.NodeCapacity, error) {
+	var c domain.NodeCapacity
 	var err error
 	if c.CPUs, c.Memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
 		return c, fmt.Errorf("read the Node's totals: %w", err)

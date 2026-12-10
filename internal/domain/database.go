@@ -47,11 +47,11 @@ const (
 	Size2XLarge Size = "2xlarge"
 )
 
-// DatabaseCapacity is the Node's CPUs and memory (bytes), which no
+// NodeCapacity is the Node's CPUs and memory (bytes), which no
 // Size or Limit may exceed, and the memory all Databases' Sizes and all
 // Apps' memory Limits add up to, whatever their state: the Dashboard
 // warns when that exceeds the Node's.
-type DatabaseCapacity struct {
+type NodeCapacity struct {
 	CPUs            int   `json:"cpus"`
 	Memory          int64 `json:"memory"`
 	CommittedMemory int64 `json:"committed_memory"`

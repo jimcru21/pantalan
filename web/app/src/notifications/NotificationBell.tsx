@@ -6,7 +6,7 @@ import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { formatAge } from "@/lib/format";
-import { NotificationLink, notificationKind } from "@/notifications/NotificationLink";
+import { NotificationLink, notificationTitle } from "@/notifications/NotificationLink";
 
 /**
  * The top bar's bell, with the count of unseen Notifications on its
@@ -69,7 +69,7 @@ function NotificationList() {
     >
       {data.map((n) => (
         <li key={n.id} className="grid gap-1 rounded-md border bg-card px-3.5 py-3">
-          <h3 className="text-sm font-semibold">{notificationKind(n.kind).title}</h3>
+          <h3 className="text-sm font-semibold">{notificationTitle(n)}</h3>
           <p className="m-0 text-muted-foreground [overflow-wrap:anywhere]">{n.message}</p>
           <div className="flex items-center justify-between gap-3 text-meta">
             <span className="text-muted-foreground">{formatAge(n.created_at)}</span>

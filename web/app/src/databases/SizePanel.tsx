@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { useChangeSize, useDatabaseCapacity, useLinkedApps } from "@/api/databases";
+import { useChangeSize, useNodeCapacity, useLinkedApps } from "@/api/databases";
 import { DatabaseStarting, DatabaseStopped } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { Modal } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
+import { Overcommit } from "@/components/overcommit";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { sizeLabel, sizes } from "@/databases/engines";
-import { Overcommit, SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
+import { SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
 
 /**
  * The Settings tab's Size cards. Picking another asks first: the
@@ -16,7 +17,7 @@ import { Overcommit, SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialo
  * while a Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
-  const node = useDatabaseCapacity().data;
+  const node = useNodeCapacity().data;
   const change = useChangeSize(db.id);
   const linked = useLinkedApps(db);
   const [picked, setPicked] = useState<string>();
