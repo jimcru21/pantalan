@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
-import { Outlet, useOutletContext, useParams } from "react-router";
+import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
-import { isNotFound, liveOf, useApp, useDeployments } from "@/api/apps";
+import { useDismissAppOutOfMemory } from "@/api/app-mutations";
+import { ApiError } from "@/api/client";
+import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -12,12 +14,15 @@ import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
+import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
+import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { UsagePanel } from "@/components/usage";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
@@ -140,23 +145,51 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
   );
 }
 
-/** The Overview tab: what's on its way, the App Log, the newest Deployments. */
+/**
+ * The Overview tab: the out-of-memory notice, what's on its way, memory
+ * and CPU while live, the App Log, the newest Deployments.
+ */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
   if (!deployments) return null;
   const base = `/apps/${encodeURIComponent(app.id)}`;
+  const live = liveOf(deployments);
   return (
     <>
+      {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
+      {live && <Usage appId={app.id} />}
       <AppLog
         appId={app.id}
-        liveID={liveOf(deployments)?.id}
+        liveID={live?.id}
         logClass="h-72"
         action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
       />
       <Recent deployments={deployments} all={`${base}/deployments`} />
     </>
   );
+}
+
+// The kernel killed something in the App's container for running out of
+// memory; Docker restarted it. Shown until dismissed or a new Deployment
+// goes live: new Limits apply only from then.
+function OutOfMemory({ app, at }: { app: App; at: string }) {
+  return (
+    <OutOfMemoryNotice dismiss={useDismissAppOutOfMemory(app.id)}>
+      {app.name} was killed for running out of memory at {formatUTCDateTime(at)} UTC.{" "}
+      <Link to={`/apps/${encodeURIComponent(app.id)}/settings`} className="font-medium">
+        Raise its memory Limit
+      </Link>
+    </OutOfMemoryNotice>
+  );
+}
+
+// The live container's memory against its limit and its CPU now; none
+// while it isn't running (a 409), as a stopped Database shows none.
+function Usage({ appId }: { appId: string }) {
+  const stats = useAppStats(appId, true);
+  if (stats.error instanceof ApiError && stats.error.status === 409) return null;
+  return <UsagePanel stats={stats.data} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */
@@ -212,6 +245,7 @@ export function AppSettingsTab() {
       <Panel title="Settings" action={<EditAppButton app={app} />}>
         <Facts facts={settings(app, liveOf(deployments))} />
       </Panel>
+      <LimitsPanel app={app} />
       <section
         aria-label="Delete this App"
         className="rounded-md border border-destructive/30 bg-card shadow-card"

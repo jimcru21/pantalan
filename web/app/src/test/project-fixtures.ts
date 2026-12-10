@@ -1,7 +1,7 @@
 // Stubbed endpoints for the Projects pages, typed by the generated API
 // types.
 import { screen } from "@testing-library/react";
-import type { DatabaseCapacity, Project } from "@/api/generated/domain";
+import type { NodeCapacity, Project } from "@/api/generated/domain";
 import type { AppListItem, Database } from "@/api/generated/httpapi";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
@@ -35,7 +35,7 @@ export function projectPageApi(
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases": () => json<Database[]>(databases),
     "GET /api/v1/databases/capacity": () =>
-      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, databases_memory: 0 }),
+      json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
   };
 }
 

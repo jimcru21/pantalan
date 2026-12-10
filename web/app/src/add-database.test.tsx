@@ -7,7 +7,7 @@ import type {
   ErrorResponse,
   GitHubConnection,
 } from "@/api/generated/httpapi";
-import type { DatabaseCapacity } from "@/api/generated/domain";
+import type { NodeCapacity } from "@/api/generated/domain";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDatabase, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
@@ -159,8 +159,7 @@ describe("New Database", () => {
     ["memory, at a Size's exact limit", { cpus: 8, memory: 512 * MiB }, ["Small", "Medium"]],
   ])("makes the Sizes larger than the Node's %s unavailable", async (_, node, available) => {
     const { dialog } = await openNewDatabase({
-      "GET /api/v1/databases/capacity": () =>
-        json<DatabaseCapacity>({ ...node, databases_memory: 0 }),
+      "GET /api/v1/databases/capacity": () => json<NodeCapacity>({ ...node, committed_memory: 0 }),
     });
     const group = within(within(dialog).getByRole("group", { name: "Size" }));
 
@@ -177,7 +176,7 @@ describe("New Database", () => {
     let sent: DatabaseSettings | undefined;
     const { user, dialog } = await openNewDatabase({
       "GET /api/v1/databases/capacity": () =>
-        json<DatabaseCapacity>({ cpus: 8, memory: 2 * GiB, databases_memory: 1.5 * GiB }),
+        json<NodeCapacity>({ cpus: 8, memory: 2 * GiB, committed_memory: 1.5 * GiB }),
       "POST /api/v1/databases": async (req) => {
         sent = (await req.json()) as DatabaseSettings;
         return json<Database>(aDatabase({ state: "starting" }), { status: 201 });
@@ -192,7 +191,7 @@ describe("New Database", () => {
     expect(d.queryByText(warning)).not.toBeInTheDocument();
     await user.click(d.getByRole("radio", { name: /^Large/ }));
     expect(d.getByText(warning)).toHaveTextContent(
-      "All Databases together would get 2.5 GiB, more memory than this Node has (2.0 GiB). They may be killed when they use it all.",
+      "All Databases and Apps together would get 2.5 GiB, more memory than this Node has (2.0 GiB). They may be killed when they use it all.",
     );
 
     await user.type(d.getByLabelText("Name"), "main-db");

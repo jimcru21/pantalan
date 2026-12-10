@@ -1,8 +1,8 @@
 // Fixtures and stubbed endpoints for the Apps pages, typed by the
 // generated API types.
 import { screen, within } from "@testing-library/react";
-import type { Deployment, Project } from "@/api/generated/domain";
-import type { App, AppListItem, Database, Node } from "@/api/generated/httpapi";
+import type { NodeCapacity, Deployment, Project } from "@/api/generated/domain";
+import type { App, AppListItem, ContainerStats, Database, Node } from "@/api/generated/httpapi";
 import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
 import { aNode } from "./node-fixtures";
@@ -25,8 +25,10 @@ export function appsListApi(items: AppListItem[] = []): Api {
 
 /**
  * What an App's page fetches: the App, its Deployments, newest first, its
- * Project, and the Node (with no Public IP) for the Domains tab; and no
- * Databases, for the Project's page its breadcrumb leads to.
+ * Project, its live container's usage, and the Node (with no Public IP)
+ * for the Domains tab; no Databases, for the Project's page its
+ * breadcrumb leads to; and the Node's capacity, with nothing committed,
+ * for the Edit dialog's Limits.
  */
 export function appPageApi(
   app: App = anApp(),
@@ -37,8 +39,12 @@ export function appPageApi(
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     [`GET /api/v1/apps/${app.id}`]: () => json<App>(app),
     [`GET /api/v1/apps/${app.id}/deployments`]: () => json<Deployment[]>(deployments),
+    [`GET /api/v1/apps/${app.id}/stats`]: () =>
+      json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20, cpu: 0.125 }),
     "GET /api/v1/node": () => json<Node>(aNode()),
     "GET /api/v1/databases": () => json<Database[]>([]),
+    "GET /api/v1/databases/capacity": () =>
+      json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
   };
 }
 

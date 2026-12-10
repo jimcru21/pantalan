@@ -337,8 +337,9 @@ type fakeRuntime struct {
 	// test sets them with nodeHas.
 	nodeCPUs   int
 	nodeMemory int64
-	// oomReport is how OutOfMemoryKills, while it runs, hears of a kill.
-	oomReport func(value string, at time.Time)
+	// oomReports are how each OutOfMemoryKills, while it runs, hears of
+	// a kill, by the label key it follows.
+	oomReports map[string]func(value string, at time.Time)
 	// listen, when set, is where containers started with a port are
 	// reached (listenAt).
 	listen string
@@ -919,29 +920,43 @@ func (r *fakeRuntime) nodeHas(cpus int, memory int64) {
 }
 
 // OutOfMemoryKills hears of each killOutOfMemory until ctx ends.
-func (r *fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, report func(string, time.Time)) error {
+func (r *fakeRuntime) OutOfMemoryKills(ctx context.Context, key string, report func(string, time.Time)) error {
 	r.mu.Lock()
-	r.oomReport = report
+	if r.oomReports == nil {
+		r.oomReports = map[string]func(string, time.Time){}
+	}
+	r.oomReports[key] = report
 	r.mu.Unlock()
 	<-ctx.Done()
 	r.mu.Lock()
-	r.oomReport = nil
+	delete(r.oomReports, key)
 	r.mu.Unlock()
 	return ctx.Err()
 }
 
-func (r *fakeRuntime) watchingOutOfMemory() bool {
+// watchingOutOfMemory is true while a watch follows the label key.
+func (r *fakeRuntime) watchingOutOfMemory(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.oomReport != nil
+	return r.oomReports[key] != nil
 }
 
 // killOutOfMemory has the kernel kill the container labelled
 // pantalan.database=value for memory at at, and returns once the watch
 // has heard of it.
 func (r *fakeRuntime) killOutOfMemory(value string, at time.Time) {
+	r.kill(domain.DatabaseLabel, value, at)
+}
+
+// killAppOutOfMemory is killOutOfMemory of the container labelled
+// pantalan.app=value.
+func (r *fakeRuntime) killAppOutOfMemory(value string, at time.Time) {
+	r.kill(domain.AppLabel, value, at)
+}
+
+func (r *fakeRuntime) kill(key, value string, at time.Time) {
 	r.mu.Lock()
-	report := r.oomReport
+	report := r.oomReports[key]
 	r.mu.Unlock()
 	report(value, at)
 }

@@ -153,10 +153,10 @@ func (h *handler) databaseAction(action func(ctx context.Context, id string) (do
 	}
 }
 
-// databaseNoContent answers 204 once action on the Database is done:
-// Delete (which takes no typed name: confirming is the Dashboard's), or
-// dismissing a notice.
-func (h *handler) databaseNoContent(action func(ctx context.Context, id string) error) http.HandlerFunc {
+// noContent answers 204 once action on the App or Database with the
+// path's ID is done: a Database's Delete (which takes no typed name:
+// confirming is the Dashboard's), or dismissing a notice.
+func (h *handler) noContent(action func(ctx context.Context, id string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := action(r.Context(), r.PathValue("id")); err != nil {
 			h.writeError(w, err)

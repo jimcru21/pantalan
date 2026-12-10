@@ -188,6 +188,8 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		Network: network,
 		Alias:   domain.InternalName(app.Name),
 		Mounts:  mounts(app),
+		CPUs:    cpuLimit(app),
+		Memory:  memoryLimit(app),
 	})
 	if err != nil {
 		return fmt.Errorf("start container: %w", err)
@@ -209,6 +211,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	started := app // the App as the container started: its Volumes are what it mounts
 	hostnames, app := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
 	dep.Status = domain.DeploymentLive
+	// The out-of-memory notice was about the container this one replaces.
+	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
+		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
+	}
 	switch {
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
@@ -560,6 +566,33 @@ func (d *Deployer) notifyFailed(ctx context.Context, dep domain.Deployment) {
 	}
 }
 
+// WatchOutOfMemory records each out-of-memory kill in an App's container,
+// which Docker then restarts, as its notice, and notifies of it, until
+// ctx ends.
+// shortcut: a kill while Pantalan isn't watching (it is down, or Docker's event stream broke) is missed; replay docker events --since if that bites.
+func (d *Deployer) WatchOutOfMemory(ctx context.Context) {
+	watchOutOfMemory(ctx, d.deps.Runtime, d.deps.Log, d.deps.After, domain.AppLabel, d.deps.Apps.SetAppOutOfMemory, func(id string) {
+		d.notifyOutOfMemory(ctx, id)
+	})
+}
+
+// notifyOutOfMemory records the Notification of the App's out-of-memory
+// kill; its subject is the App, its AppID set so it links to the App.
+func (d *Deployer) notifyOutOfMemory(ctx context.Context, appID string) {
+	if d.deps.Notifications == nil {
+		return
+	}
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return
+	}
+	project := projectName(ctx, d.deps.Projects, app.ProjectID)
+	subject := domain.NotificationSubject{ID: app.ID, Name: app.Name, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
+	if err := d.deps.Notifications.Notify(ctx, domain.NotificationOutOfMemory, subject, app.Name+" in "+project+" was killed for running out of memory"); err != nil {
+		d.deps.Log.Error("notify of an out-of-memory kill", "app", app.ID, "err", err)
+	}
+}
+
 func (d *Deployer) retire(ctx context.Context, dep domain.Deployment) {
 	dep.Status = domain.DeploymentSuperseded
 	if err := d.deps.Deployments.SaveDeployment(context.WithoutCancel(ctx), dep); err != nil {
@@ -657,4 +690,20 @@ func (d *Deployer) createLog(deploymentID string) (*os.File, error) {
 		return nil, fmt.Errorf("create log: %w", err)
 	}
 	return f, nil
+}
+
+// cpuLimit and memoryLimit are the App's Limits as its container takes
+// them: CPUs and bytes, 0 for none.
+func cpuLimit(app domain.App) float64 {
+	if app.CPULimit == nil {
+		return 0
+	}
+	return *app.CPULimit
+}
+
+func memoryLimit(app domain.App) int64 {
+	if app.MemoryLimitMB == nil {
+		return 0
+	}
+	return *app.MemoryLimitMB << 20
 }

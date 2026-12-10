@@ -7,7 +7,7 @@ import {
   BackupRunning,
   DatabaseStarting,
   type Backup,
-  type DatabaseCapacity,
+  type NodeCapacity,
 } from "@/api/generated/domain";
 import type {
   BackupSchedule,
@@ -217,11 +217,11 @@ export function useLinkedApps(db: Database) {
   return useApps().data?.filter((a) => a.project_id === db.project_id && a.links.includes(db.id));
 }
 
-/** The Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
-export function useDatabaseCapacity() {
+/** The Node's CPUs and memory, and the memory all Databases' Sizes and Apps' memory Limits add up to. */
+export function useNodeCapacity() {
   return useQuery({
     queryKey: databaseKeys.capacity,
-    queryFn: () => request<DatabaseCapacity>(databasePaths.capacity),
+    queryFn: () => request<NodeCapacity>(databasePaths.capacity),
     retry: retryUnlessAnswered,
   });
 }

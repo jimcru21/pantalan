@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Project } from "@/api/generated/domain";
+import type { NodeCapacity, Project } from "@/api/generated/domain";
 import type {
   App,
   AppListItem,
@@ -700,5 +700,129 @@ describe("editing an App", () => {
 
     await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(await d.findByLabelText("Name")).toHaveValue("shop");
+  });
+});
+
+describe("an App's Limits", () => {
+  const MiB = 2 ** 20;
+  const app = anApp({ id: "app7", name: "shop", cpu_limit: 1.5, memory_limit_mb: null });
+  const limitsApi = (a: App, capacity?: NodeCapacity): Api => ({
+    ...appPageApi(a, []),
+    ...projectsListApi([aProject()]),
+    ...noConnections,
+    ...(capacity && { "GET /api/v1/databases/capacity": () => json<NodeCapacity>(capacity) }),
+  });
+  async function openLimits(api: Api) {
+    const view = renderApp("/apps/app7/settings", { api });
+    const panel = await screen.findByRole("region", { name: "Limits" });
+    return { ...view, panel, p: within(panel) };
+  }
+
+  it("aren't on the New App form", async () => {
+    const { dialog } = await openNewApp(noConnections);
+
+    expect(await within(dialog).findByLabelText("Name")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/CPU limit/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Memory limit/)).not.toBeInTheDocument();
+  });
+
+  it("aren't on the Edit form, which saves them as they are", async () => {
+    let sent: unknown;
+    const { user, dialog } = await openEdit({
+      ...limitsApi(app),
+      "PUT /api/v1/apps/app7": async (req) => {
+        sent = await req.json();
+        return json<App>({ ...app, ...(sent as AppSettings) } as App);
+      },
+    });
+    const d = within(dialog);
+
+    expect(await d.findByLabelText("Name")).toBeInTheDocument();
+    expect(d.queryByLabelText(/CPU limit/)).not.toBeInTheDocument();
+    await user.click(d.getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+    expect(sent).toMatchObject({ cpu_limit: 1.5 });
+    expect(sent).not.toHaveProperty("memory_limit_mb");
+  });
+
+  it("are edited in the Settings tab's Limits panel, each on its own, from the next Deployment", async () => {
+    let sent: unknown;
+    const { user, p } = await openLimits({
+      ...limitsApi(app),
+      "PUT /api/v1/apps/app7": async (req) => {
+        sent = await req.json();
+        return json<App>({ ...app, ...(sent as AppSettings) } as App);
+      },
+    });
+
+    const cpu = p.getByLabelText(/CPU limit/);
+    const memory = p.getByLabelText(/Memory limit/);
+    expect(cpu).toHaveValue("1.5");
+    expect(memory).toHaveValue("");
+    expect(memory).toHaveAccessibleDescription(/next Deployment/);
+
+    await user.clear(cpu);
+    await user.type(memory, "512");
+    await user.click(p.getByRole("button", { name: "Save Limits" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    // The rest of the settings go back as they are.
+    expect(sent).toMatchObject({ name: "shop", memory_limit_mb: 512 });
+    expect(sent).not.toHaveProperty("cpu_limit");
+  });
+
+  it("shows a refused Limit beside its field", async () => {
+    const { user, p } = await openLimits({
+      ...limitsApi(app),
+      "PUT /api/v1/apps/app7": fieldError(
+        400,
+        "memory_limit_mb",
+        "memory_limit_mb must be from 6 to the Node's 16384 MB",
+      ),
+    });
+
+    const memory = p.getByLabelText(/Memory limit/);
+    await user.type(memory, "5");
+    await user.click(p.getByRole("button", { name: "Save Limits" }));
+
+    expect(await p.findByText(/memory_limit_mb must be from 6/)).toBeVisible();
+    expect(memory).toHaveAttribute("aria-invalid", "true");
+    expect(memory).toHaveFocus();
+  });
+
+  it("refuse a Limit that isn't a number beside its field, sending nothing", async () => {
+    const { user, p, calls } = await openLimits(limitsApi(app));
+
+    const cpu = p.getByLabelText(/CPU limit/);
+    await user.clear(cpu);
+    await user.type(cpu, "two");
+    await user.click(p.getByRole("button", { name: "Save Limits" }));
+
+    expect(await p.findByText("cpu_limit must be a number")).toBeVisible();
+    expect(cpu).toHaveAttribute("aria-invalid", "true");
+    expect(cpu).toHaveFocus();
+    expect(p.getByLabelText(/Memory limit/)).not.toHaveAttribute("aria-invalid", "true");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
+  it("warn, without refusing, when Databases and Apps would get more memory than the Node has", async () => {
+    // 1.5 GiB committed, 256 MB of it this App's own Limit.
+    const limited = { ...app, memory_limit_mb: 256 };
+    const { user, p } = await openLimits(
+      limitsApi(limited, { cpus: 8, memory: 2 * 2 ** 30, committed_memory: 1536 * MiB }),
+    );
+    const warning = /more memory than this Node has/;
+
+    const memory = p.getByLabelText(/Memory limit/);
+    await user.clear(memory);
+    await user.type(memory, "768");
+    expect(p.queryByText(warning)).not.toBeInTheDocument();
+    await user.clear(memory);
+    await user.type(memory, "1024");
+    expect(await p.findByText(warning)).toHaveTextContent(
+      "All Databases and Apps together would get 2.3 GiB, more memory than this Node has (2.0 GiB).",
+    );
+    expect(p.getByRole("button", { name: "Save Limits" })).toBeEnabled();
   });
 });

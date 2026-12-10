@@ -1,12 +1,12 @@
 // A stubbed server for one App's Deployments: deploy, list, read one, and
 // a hand on each Deployment's status so a test can move it along.
 import type { Deployment, DeploymentStatus, Project } from "@/api/generated/domain";
-import type { App } from "@/api/generated/httpapi";
+import type { App, ContainerStats } from "@/api/generated/httpapi";
 import { anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
 export type DeploymentsServer = {
-  /** The handlers: GET the App and its Project, GET/POST its Deployments, GET and redeploy one Deployment. */
+  /** The handlers: GET the App, its Project and its usage, GET/POST its Deployments, GET and redeploy one Deployment. */
   api: Api;
   /** The App's Deployments, oldest first (the order they were deployed). */
   deployments: Deployment[];
@@ -37,6 +37,8 @@ export function deploymentsServer(
     [`GET /api/v1/projects/${app.project_id}`]: () =>
       json<Project>(aProject({ id: app.project_id })),
     [`GET ${base}/deployments`]: () => json<Deployment[]>([...deployments].reverse()),
+    [`GET ${base}/stats`]: () =>
+      json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20 }),
     [`POST ${base}/deployments`]: async (req) => {
       const text = await req.text();
       const ref = (text && (JSON.parse(text) as { ref?: string }).ref) || app.branch;

@@ -29,6 +29,8 @@ export function anApp(fields: Partial<App> = {}): App {
     dockerfile_path: "",
     docker_context: "",
     build_stage: "",
+    cpu_limit: null,
+    memory_limit_mb: null,
     env_names: [],
     created_at: "2026-11-01T09:00:00Z",
     ...fields,

@@ -52,6 +52,10 @@ export const appPaths = {
     `${deploymentLog(appId, deploymentId)}/stream`,
   /** The App Log as Server-Sent Events. */
   appLogStream: (appId: string) => `${app(appId)}/log/stream`,
+  /** GET the memory and CPU of the App's live container. */
+  stats: (appId: string) => `${app(appId)}/stats`,
+  /** DELETE the App's out-of-memory notice. */
+  outOfMemory: (appId: string) => `${app(appId)}/out-of-memory`,
 };
 
 const databases = "/api/v1/databases";

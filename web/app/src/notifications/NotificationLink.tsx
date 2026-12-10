@@ -13,7 +13,7 @@ import {
 
 type Kind = {
   /** A card's title in the bell's panel. */
-  title: string;
+  title: string | ((subject: NotificationSubject) => string);
   /** The page of what failed, and its name in the link. */
   page: (subject: NotificationSubject) => { to: string; name: string };
 };
@@ -29,7 +29,11 @@ const overview = () => ({ to: "/", name: "Overview" });
 const kinds: Record<NotificationKind, Kind> = {
   [NotificationDeploymentFailed]: { title: "Deployment failed", page: app },
   [NotificationBackupFailed]: { title: "Backup failed", page: database },
-  [NotificationOutOfMemory]: { title: "Database ran out of memory", page: database },
+  // An App's kill sets app_id; a Database's doesn't.
+  [NotificationOutOfMemory]: {
+    title: (s) => (s.app_id ? "App ran out of memory" : "Database ran out of memory"),
+    page: (s) => (s.app_id ? app(s) : database(s)),
+  },
   [NotificationCertificateFailed]: {
     title: "Certificate failed",
     page: (s) => ({ to: `/apps/${encodeURIComponent(s.app_id ?? "")}`, name: s.name }),
@@ -46,6 +50,12 @@ export function notificationKind(kind: NotificationKind): Kind {
   const k = kinds[kind];
   if (!k) throw new Error(`no title or page for the Notification kind ${kind}`);
   return k;
+}
+
+/** The card's title of Notification n in the bell's panel. */
+export function notificationTitle(n: Notification): string {
+  const { title } = notificationKind(n.kind);
+  return typeof title === "string" ? title : title(n.subject);
 }
 
 /** The link to the page of what failed: its Database, its App, or the Overview. */

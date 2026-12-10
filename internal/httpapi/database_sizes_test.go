@@ -101,7 +101,7 @@ func TestTheCapacityRouteGivesTheNodesTotalsAndTheMemoryDatabasesAlreadyHave(t *
 	s.runtime.nodeHas(4, 8<<30)
 	session := withSession(s.signedIn())
 	got := s.get("/api/v1/databases/capacity", session)
-	if got.status != http.StatusOK || got.body != "{\"cpus\":4,\"memory\":8589934592,\"databases_memory\":0}\n" {
+	if got.status != http.StatusOK || got.body != "{\"cpus\":4,\"memory\":8589934592,\"committed_memory\":0}\n" {
 		t.Fatalf("GET capacity with no Database = %d %q, want the Node's totals and 0", got.status, got.body)
 	}
 	s.createDatabase("one")
@@ -113,8 +113,8 @@ func TestTheCapacityRouteGivesTheNodesTotalsAndTheMemoryDatabasesAlreadyHave(t *
 	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(other, "three", "size", `"medium"`), session); got.status != http.StatusCreated {
 		t.Fatalf("POST medium = %d %q", got.status, got.body)
 	}
-	if got := s.get("/api/v1/databases/capacity", session); field(t, got, "databases_memory") != float64(256<<20+2<<30+512<<20) {
-		t.Errorf("GET capacity = %q, want databases_memory the sum of their Sizes' memory", got.body)
+	if got := s.get("/api/v1/databases/capacity", session); field(t, got, "committed_memory") != float64(256<<20+2<<30+512<<20) {
+		t.Errorf("GET capacity = %q, want committed_memory the sum of their Sizes' memory", got.body)
 	}
 	if got := s.get("/api/v1/databases/capacity"); got.status != http.StatusUnauthorized {
 		t.Errorf("GET capacity with no credential = %d, want 401", got.status)

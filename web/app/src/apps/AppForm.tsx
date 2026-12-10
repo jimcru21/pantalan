@@ -32,7 +32,9 @@ const fields = [
   "docker_context",
   "build_stage",
 ] as const;
-type Values = Record<(typeof fields)[number], string>;
+/** The Limits, kept in the values but edited only in the Settings tab's Limits panel. */
+export const limitFields = ["cpu_limit", "memory_limit_mb"] as const;
+type Values = Record<(typeof fields)[number] | (typeof limitFields)[number], string>;
 
 /** A new App's starting values: branch main, a Dockerfile build, no Project yet. */
 export const newApp: Values = {
@@ -48,6 +50,8 @@ export const newApp: Values = {
   dockerfile_path: "",
   docker_context: "",
   build_stage: "",
+  cpu_limit: "",
+  memory_limit_mb: "",
 };
 
 /** An App's settings as the form's starting values. */
@@ -66,6 +70,8 @@ export function valuesOf(app: App): Values {
     dockerfile_path: app.dockerfile_path,
     docker_context: app.docker_context,
     build_stage: app.build_stage,
+    cpu_limit: app.cpu_limit === null ? "" : String(app.cpu_limit),
+    memory_limit_mb: app.memory_limit_mb === null ? "" : String(app.memory_limit_mb),
   };
 }
 
@@ -76,6 +82,7 @@ export function valuesOf(app: App): Values {
  * move the App; otherwise the page's Project is the App's. `bare` drops
  * the form's own card, for a dialog that is one; `onCancel`, when given,
  * makes Cancel a button calling it instead of a link to `cancelTo`.
+ * An edit sends the App's Limits back unchanged.
  */
 export function AppForm({
   initial,
@@ -347,9 +354,17 @@ export function AppForm({
   );
 }
 
+// A Limit as the API takes it: absent when empty, for none; NaN when it
+// isn't a number, which submit refuses before sending.
+export function limitOf(value: string): number | undefined {
+  if (value.trim() === "") return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : NaN;
+}
+
 // The values as the API's settings. An empty port, or one that isn't a
-// number, is sent as 0: detect it.
-function settingsOf(values: Values): AppSettings {
+// number, is sent as 0: detect it. Empty Limits are none.
+export function settingsOf(values: Values): AppSettings {
   const port = Number(values.port.trim());
   return {
     project_id: values.project_id,
@@ -364,5 +379,7 @@ function settingsOf(values: Values): AppSettings {
     dockerfile_path: values.dockerfile_path,
     docker_context: values.docker_context,
     build_stage: values.build_stage,
+    cpu_limit: limitOf(values.cpu_limit),
+    memory_limit_mb: limitOf(values.memory_limit_mb),
   };
 }

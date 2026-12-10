@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
-import { useCreateDatabase, useDatabaseCapacity, useDatabaseConnection } from "@/api/databases";
-import type { DatabaseCapacity } from "@/api/generated/domain";
+import { useCreateDatabase, useNodeCapacity, useDatabaseConnection } from "@/api/databases";
+import type { NodeCapacity } from "@/api/generated/domain";
 import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
@@ -13,6 +13,7 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
+import { Overcommit } from "@/components/overcommit";
 import { Loading } from "@/components/spinner";
 import { generatePassword, generateUsername } from "@/databases/credentials";
 import { engines, sizes } from "@/databases/engines";
@@ -67,7 +68,7 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
-  const node = useDatabaseCapacity().data;
+  const node = useNodeCapacity().data;
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",
@@ -146,7 +147,7 @@ function Settings({
           </Choices>
           <Choices legend="Size" error={byField.size}>
             <SizeChoices node={node} value={values.size} onChange={(size) => set({ size })} />
-            <Overcommit node={node} size={values.size} />
+            <Overcommit node={node} bytes={sizeBytes(values.size)} />
           </Choices>
         </div>
         <div className="grid content-start gap-4">
@@ -211,7 +212,7 @@ export function SizeChoices({
   disabled,
   onChange,
 }: {
-  node?: DatabaseCapacity;
+  node?: NodeCapacity;
   value?: string;
   disabled?: boolean;
   onChange: (size: string) => void;
@@ -254,30 +255,8 @@ export function SizeChoices({
   );
 }
 
-/**
- * The warning, which doesn't block, that all Databases would get more
- * memory than the Node has once one gets size: a new one, or one whose
- * Size is `current` now.
- */
-export function Overcommit({
-  node,
-  size,
-  current,
-}: {
-  node?: DatabaseCapacity;
-  size?: string;
-  current?: string;
-}) {
-  const bytes = (size?: string) => sizes.find((s) => s.size === size)?.bytes ?? 0;
-  const total = (node?.databases_memory ?? 0) - bytes(current) + bytes(size);
-  if (!node || total <= node.memory) return null;
-  return (
-    <p className="m-0 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-meta">
-      All Databases together would get {formatBytes(total)}, more memory than this Node has (
-      {formatBytes(node.memory)}). They may be killed when they use it all.
-    </p>
-  );
-}
+/** The memory, in bytes, Size `size` gives a Database; 0 for none. */
+export const sizeBytes = (size?: string) => sizes.find((s) => s.size === size)?.bytes ?? 0;
 
 // A radio as a card: the input is visually hidden, the label shows its state.
 const choice =

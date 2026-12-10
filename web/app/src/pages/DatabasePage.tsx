@@ -16,8 +16,10 @@ import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
+import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { UsagePanel } from "@/components/usage";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
@@ -25,13 +27,7 @@ import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
 import { engines, sizeLabel } from "@/databases/engines";
-import {
-  formatBytes,
-  formatBytesOf,
-  formatPercentTenths,
-  formatUTCDateTime,
-  secretMask,
-} from "@/lib/format";
+import { formatBytes, formatUTCDateTime, secretMask } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -223,51 +219,19 @@ export function DatabaseOverviewTab() {
 // out of memory; Docker restarted it. Shown until dismissed or the Size
 // changes.
 function OutOfMemory({ db }: { db: Database }) {
-  const dismiss = useDismissOutOfMemory(db.id);
   return (
-    <div
-      role="status"
-      aria-label="Out of memory"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-meta shadow-card"
-    >
-      <span>
-        {db.name} restarted after running out of memory. A larger Size gives it more.{" "}
-        <Link to={`/databases/${encodeURIComponent(db.id)}/settings`} className="font-medium">
-          Change the Size
-        </Link>
-      </span>
-      <button
-        type="button"
-        className={buttonClass.small}
-        disabled={dismiss.isPending}
-        onClick={() => dismiss.mutate()}
-      >
-        Dismiss
-      </button>
-      {dismiss.error && (
-        <p role="alert" className="m-0 basis-full text-destructive">
-          {dismiss.error.message}
-        </p>
-      )}
-    </div>
+    <OutOfMemoryNotice dismiss={useDismissOutOfMemory(db.id)}>
+      {db.name} restarted after running out of memory. A larger Size gives it more.{" "}
+      <Link to={`/databases/${encodeURIComponent(db.id)}/settings`} className="font-medium">
+        Change the Size
+      </Link>
+    </OutOfMemoryNotice>
   );
 }
 
-// The running Database's memory against its Size's limit and its CPU
-// now, as the Node's containers show them. No history.
+// The running Database's memory against its Size's limit and its CPU now.
 function Usage({ id }: { id: string }) {
-  const stats = useDatabaseStats(id, true);
-  const s = stats.data;
-  return (
-    <Panel title="Usage">
-      <Facts
-        facts={[
-          ["Memory", s ? formatBytesOf(s.memory_used, s.memory_limit) : "–"],
-          ["CPU", s?.cpu === undefined ? "–" : formatPercentTenths(s.cpu)],
-        ]}
-      />
-    </Panel>
-  );
+  return <UsagePanel stats={useDatabaseStats(id, true).data} />;
 }
 
 // How the Project's Apps connect, the password and URL hidden (and not

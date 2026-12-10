@@ -68,6 +68,21 @@ export interface App {
   docker_context: string;
   build_stage: string;
   /**
+   * The App's Limits, each nil for none: the CPUs (a decimal number)
+   * and the memory (whole MB) its container may use. Every Deployment
+   * starts its container with the Limits the App has then; builds
+   * aren't limited.
+   */
+  cpu_limit: number | null;
+  memory_limit_mb: number | null;
+  /**
+   * OutOfMemoryAt is when the kernel last killed something in its
+   * container for running out of memory, while the Admin hasn't
+   * dismissed it and no new Deployment has gone live since; nil for
+   * none. Saving Limits keeps it: they apply from the next Deployment.
+   */
+  out_of_memory_at?: string /* RFC 3339 */;
+  /**
    * Domains are the App's own, oldest first. Its settings never change
    * them: each Domain is added and removed on its own.
    */
@@ -193,15 +208,15 @@ export const SizeLarge: Size = "large";
 export const SizeXLarge: Size = "xlarge";
 export const Size2XLarge: Size = "2xlarge";
 /**
- * DatabaseCapacity is the Node's CPUs and memory (bytes), which no
- * Size may exceed, and the memory all Databases' Sizes add up to,
- * whatever their state: the Dashboard warns when that exceeds the
- * Node's.
+ * NodeCapacity is the Node's CPUs and memory (bytes), which no
+ * Size or Limit may exceed, and the memory all Databases' Sizes and all
+ * Apps' memory Limits add up to, whatever their state: the Dashboard
+ * warns when that exceeds the Node's.
  */
-export interface DatabaseCapacity {
+export interface NodeCapacity {
   cpus: number /* int */;
   memory: number /* int64 */;
-  databases_memory: number /* int64 */;
+  committed_memory: number /* int64 */;
 }
 /**
  * SizeLimits are what a Size gives a Database.
@@ -468,8 +483,9 @@ export const NotificationDeploymentFailed: NotificationKind = "deployment_failed
  */
 export const NotificationBackupFailed: NotificationKind = "backup_failed";
 /**
- * NotificationOutOfMemory is a Database Docker killed for running out
- * of memory; its subject is the Database.
+ * NotificationOutOfMemory is a Database or an App Docker killed for
+ * running out of memory; its subject is the Database, or the App with
+ * AppID set.
  */
 export const NotificationOutOfMemory: NotificationKind = "out_of_memory";
 /**
@@ -498,8 +514,9 @@ export interface NotificationSubject {
   project_id: string;
   project_name: string;
   /**
-   * AppID is the App of a Domain, the subject of a failed Certificate;
-   * missing for any other subject.
+   * AppID is the App of a Domain, the subject of a failed Certificate,
+   * or the App itself, the subject of an out-of-memory kill; missing for
+   * any other subject.
    */
   app_id?: string;
 }

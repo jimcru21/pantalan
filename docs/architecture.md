@@ -372,6 +372,15 @@ splitting its multiplexed stdout/stderr frames apart.
   errors, because `EventSource` can't read a status: the Dashboard can
   only say a refused stream was refused.
 
+### App Usage
+
+`GET /api/v1/apps/{id}/stats` answers the memory and CPU of the App's
+live Deployment's container, found by its `pantalan.deployment` label,
+in the Database Usage's shape and read the same way (see Databases). A
+container without a memory limit reports the Node's memory as its limit.
+It is a 409 when the App has no live Deployment or its container isn't
+running.
+
 ### Node overview
 
 The Dashboard's home page shows the Node's health, read by
@@ -508,7 +517,10 @@ network or a read of its volume.
   replaced by how it ends, so a restore a restart cut off shows as failed.
 - **Out of memory.** `Runtime.OutOfMemoryKills` follows Docker's `oom`
   events for containers labelled `pantalan.database`, and each is
-  recorded on its Database until dismissed or the Size changes.
+  recorded on its Database until dismissed or the Size changes. The
+  Deployer follows those labelled `pantalan.app` the same way: each is
+  recorded on its App until dismissed or a new Deployment goes live
+  (saving Limits keeps it: they apply from the next Deployment).
 - **Usage.** `GET /api/v1/databases/{id}/stats` is the Node overview's
   containers read narrowed to the Database's running container, found by
   its `pantalan.database` label as the containers tab finds an App's, so
@@ -625,7 +637,7 @@ uploads and publishes last.
 | Path | Role |
 |---|---|
 | `cmd/pantalan` | Entrypoint, config and dependency wiring |
-| `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, validation, sentinel errors |
+| `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
 | `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
@@ -635,7 +647,7 @@ uploads and publishes last.
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
-| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
+| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port) |
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
