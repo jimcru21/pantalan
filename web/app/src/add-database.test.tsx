@@ -120,6 +120,21 @@ describe("New Database", () => {
     expect(value("Password")).toMatch(password);
   });
 
+  it("offers MariaDB with its logo and versions, newest first and chosen", async () => {
+    const { user, dialog } = await openNewDatabase();
+    const d = within(dialog);
+
+    expect(d.getByRole("img", { name: "MariaDB logo" })).toBeInTheDocument();
+    await user.click(d.getByRole("radio", { name: "MariaDB" }));
+
+    expect(d.getByRole("radio", { name: "MariaDB" })).toBeChecked();
+    expect(d.getByRole("radio", { name: "13.1" })).toBeChecked();
+    const versions = within(d.getByRole("group", { name: "Version" }))
+      .getAllByRole("radio")
+      .map((r) => r.closest("label")!.textContent);
+    expect(versions).toEqual(["13.1", "12.3", "11.8", "11.4", "10.11"]);
+  });
+
   it("takes typed credentials instead", async () => {
     const { user, dialog } = await openNewDatabase();
     const d = within(dialog);
@@ -168,6 +183,28 @@ describe("creating a Database", () => {
 
     await user.click(d.getByRole("button", { name: "Done" }));
     expect(dialog).not.toHaveAttribute("open");
+  });
+
+  it("sends MariaDB and its version when chosen", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aDatabase({ state: "starting", engine: "mariadb" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "mysql://shop:x@main-db:3306/app" }),
+    });
+    const d = within(dialog);
+    await user.click(d.getByRole("radio", { name: "MariaDB" }));
+    await user.click(d.getByRole("radio", { name: "11.8" }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    expect(await d.findByLabelText("Connection URL")).toHaveValue(
+      "mysql://shop:x@main-db:3306/app",
+    );
+    expect(sent).toMatchObject({ engine: "mariadb", version: "11.8" });
   });
 
   it.each([
@@ -225,6 +262,13 @@ describe("Databases on the Project's canvas", () => {
             state: "failed",
           }),
           aDatabase({ id: "db3", name: "Spare", internal_name: "spare", state: "stopped" }),
+          aDatabase({
+            id: "db4",
+            name: "Legacy",
+            internal_name: "legacy",
+            engine: "mariadb",
+            version: "11.8",
+          }),
         ],
       ),
     });
@@ -245,6 +289,9 @@ describe("Databases on the Project's canvas", () => {
     );
     expect(card("Old DB").getByText("Failed")).toBeInTheDocument();
     expect(card("Spare").getByText("Stopped")).toBeInTheDocument();
+    expect(card("Legacy").getByRole("img", { name: "MariaDB logo" })).toBeInTheDocument();
+    expect(card("Legacy").getByText("MariaDB 11.8")).toBeInTheDocument();
+    expect(main.queryByRole("img", { name: "MariaDB logo" })).not.toBeInTheDocument();
     expect(calls.some((c) => c.path === "/api/v1/databases?project_id=p1")).toBe(true);
   });
 
