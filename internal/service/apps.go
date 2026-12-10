@@ -12,8 +12,10 @@ import (
 
 // LiveMover moves what an App has live along with an edit: its routes
 // when its Domains change, and its container when its network or
-// Internal name does. Deployer provides it, since go-live routes the
-// Domains and starts the container.
+// Internal name does; and it keeps an edit of its Volumes apart from a
+// go-live deleting removed Volumes' files. Deployer provides it, since
+// go-live routes the Domains, starts the container and mounts the
+// Volumes.
 type LiveMover interface {
 	// ChangeDomains stores a change to the App's Domains (change, given
 	// the App as it is before), then serves its live Deployment at the
@@ -22,6 +24,10 @@ type LiveMover interface {
 	// Reconnect moves the App's live container from before's Project or
 	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
+	// ChangeVolumes stores a change to the App's Volumes (change, given
+	// the App as it is before). No two changes, nor a change and the
+	// deletion of removed Volumes' files after a go-live, run at once.
+	ChangeVolumes(ctx context.Context, appID string, change func(before domain.App) error) error
 }
 
 type AppService struct {
@@ -44,6 +50,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
+	app.Volumes = []domain.Volume{} // likewise
 	if err := s.apps.CreateApp(ctx, app); err != nil {
 		return domain.App{}, fmt.Errorf("create app: %w", err)
 	}

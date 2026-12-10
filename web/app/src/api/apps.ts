@@ -20,6 +20,7 @@ export const appKeys = {
   list: ["apps"] as const,
   app: (appId: string) => ["apps", appId] as const,
   deployments: (appId: string) => ["apps", appId, "deployments"] as const,
+  volumes: (appId: string) => ["apps", appId, "volumes"] as const,
 };
 
 /** True for the API's 404: no App (or Deployment) has that ID. */

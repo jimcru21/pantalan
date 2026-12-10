@@ -55,6 +55,9 @@ type Deployer struct {
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
 	starting sync.RWMutex
+	// volumes is held while an App's Volumes change, and while removed
+	// Volumes' files are deleted after a go-live.
+	volumes sync.Mutex
 	domainRouting
 }
 
@@ -178,6 +181,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
 		Network: network,
 		Alias:   domain.InternalName(app.Name),
+		Mounts:  mounts(app),
 	})
 	if err != nil {
 		return fmt.Errorf("start container: %w", err)
@@ -196,6 +200,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return fmt.Errorf("find live deployment: %w", err)
 	}
 
+	started := app // the App as the container started: its Volumes are what it mounts
 	hostnames, app := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
 	dep.Status = domain.DeploymentLive
 	switch {
@@ -210,6 +215,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if hasPrevious {
 		d.retire(ctx, previous)
 	}
+	d.dropRemovedVolumes(ctx, started)
 	return nil
 }
 

@@ -9,6 +9,7 @@ import { AppNotFound } from "@/apps/AppNotFound";
 import { DeleteAppButton } from "@/apps/DeleteAppButton";
 import { DeployButton } from "@/apps/DeployButton";
 import { DomainLink, DomainsPanel } from "@/apps/Domains";
+import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { EnvVars } from "@/apps/EnvVars";
@@ -33,7 +34,7 @@ const useTab = () => useOutletContext<AppTab>();
  * An App's page, addressed by its ID (names aren't unique): a header band
  * with its status, its Domain, what's live and Deploy, then its tabs, each
  * at its own address under the App's, ordered by use: Overview,
- * Deployments, Logs, Env vars, Domains and Settings.
+ * Deployments, Logs, Env vars, Domains, Volumes and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
@@ -88,6 +89,7 @@ function AppTabs({ app, deployments }: AppTab) {
         [`${base}/logs`, "Logs"],
         [`${base}/env`, "Env vars", app.env_names.length],
         [`${base}/domains`, "Domains", app.domains.length],
+        [`${base}/volumes`, "Volumes", app.volumes.length],
         [`${base}/settings`, "Settings"],
       ]}
     />
@@ -196,6 +198,12 @@ export function AppDomainsTab() {
   return <DomainsPanel app={app} port={app.port || live?.port} />;
 }
 
+/** The Volumes tab: the paths whose files the App keeps across Deployments. */
+export function AppVolumesTab() {
+  const { app } = useTab();
+  return <VolumesPanel app={app} />;
+}
+
 /** The Settings tab: the App's settings, then deleting it, set apart. */
 export function AppSettingsTab() {
   const { app, deployments } = useTab();
@@ -213,8 +221,8 @@ export function AppSettingsTab() {
         </h2>
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-            Removes its container, images, routes, Domains, Deployment Logs, history, settings and
-            env vars from this Node. This can't be undone.
+            Removes its container, images, routes, Domains, Volumes and their files, Deployment
+            Logs, history, settings and env vars from this Node. This can't be undone.
           </p>
           <DeleteAppButton app={app} deployments={deployments?.length} />
         </div>

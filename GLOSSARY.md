@@ -36,6 +36,10 @@ _Avoid_: DB service, database app, template
 One of a fixed list of capacities for a **Database**, from Small to 2XLarge, that sets how much CPU and memory it may use and how many connections it accepts. The **Admin** picks it at creation and can change it later, which restarts the Database.
 _Avoid_: Plan, tier, performance preset
 
+**Volume**:
+A path inside an **App**'s container whose files Pantalan keeps across **Deployments**, restarts and rollbacks: the App's own storage. An App can have several; each stays with its App when the App is renamed or moves **Project**, and its files are lost when it is removed or its App is deleted.
+_Avoid_: Disk, mount, persistent storage, bind mount
+
 **Domain**:
 A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
 _Avoid_: Host, URL, route

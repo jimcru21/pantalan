@@ -635,3 +635,36 @@ export const DeploymentLogDeleted: StreamEnd = "deleted";
  * so its container writes no more.
  */
 export const DatabaseLogStopped: StreamEnd = "stopped";
+
+//////////
+// source: volumes.go
+
+/**
+ * AddVolumeRequest is the body of POST /api/v1/apps/{id}/volumes: the
+ * path in the App's container whose files are kept.
+ */
+export interface AddVolumeRequest {
+  path: string;
+}
+/**
+ * UpdateVolumeRequest is the body of PATCH
+ * /api/v1/apps/{id}/volumes/{volumeID}. A field left out stays as it is.
+ */
+export interface UpdateVolumeRequest {
+  /**
+   * Path moves the Volume, its files with it, on the next Deployment.
+   */
+  path?: string;
+  /**
+   * Removed false undoes a removal before the next Deployment deletes
+   * the files; true removes the Volume, as DELETE does.
+   */
+  removed?: boolean;
+}
+/**
+ * AppVolume is one Volume in GET /api/v1/apps/{id}/volumes, with how many
+ * bytes its files take.
+ */
+export interface AppVolume extends domain.Volume {
+  storage_used: number /* int64 */;
+}

@@ -41,8 +41,18 @@ type AppRepository interface {
 	// ID appID. It returns domain.ErrNotFound when the App has no such
 	// Domain.
 	RemoveDomain(ctx context.Context, appID, hostname string) error
-	// DeleteApp deletes the App with ID id, its Deployments and its
-	// Domains, all at once. It returns domain.ErrNotFound when there is no such App.
+	// AddVolume adds v to the App with ID appID. It returns
+	// domain.ErrNotFound when there is no such App.
+	AddVolume(ctx context.Context, appID string, v domain.Volume) error
+	// UpdateVolume writes v's path and whether it's removed to the Volume
+	// of the App with ID appID that has v's ID. It returns
+	// domain.ErrNotFound when the App has no such Volume.
+	UpdateVolume(ctx context.Context, appID string, v domain.Volume) error
+	// DeleteVolume deletes the Volume with ID id of the App with ID appID.
+	// It returns domain.ErrNotFound when the App has no such Volume.
+	DeleteVolume(ctx context.Context, appID, id string) error
+	// DeleteApp deletes the App with ID id, its Deployments, its Domains
+	// and its Volumes, all at once. It returns domain.ErrNotFound when there is no such App.
 	DeleteApp(ctx context.Context, id string) error
 	GetApp(ctx context.Context, id string) (domain.App, error)
 	ListApps(ctx context.Context) ([]domain.App, error)

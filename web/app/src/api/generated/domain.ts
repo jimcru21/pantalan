@@ -72,6 +72,11 @@ export interface App {
    * them: each Domain is added and removed on its own.
    */
   domains: Domain[];
+  /**
+   * Volumes are the App's own, oldest first, removed ones included until
+   * their files are deleted. Each is added, changed and removed on its own.
+   */
+  volumes: Volume[];
   created_at: string /* RFC 3339 */;
 }
 /**
@@ -455,5 +460,26 @@ export interface GitHubHook {
 export interface Project {
   id: string;
   name: string;
+  created_at: string /* RFC 3339 */;
+}
+
+//////////
+// source: volume.go
+
+/**
+ * Volume is a path in an App's container whose files Pantalan keeps
+ * across Deployments, restarts and rollbacks (see GLOSSARY.md). Its files
+ * live in a Docker volume named after the App's and the Volume's IDs, so
+ * a new path, name or Project keeps them.
+ */
+export interface Volume {
+  id: string;
+  path: string;
+  /**
+   * Removed is true once the Volume is removed: the next Deployment
+   * doesn't mount it, and its files are deleted once that Deployment is
+   * live. Until then the removal can be undone.
+   */
+  removed: boolean;
   created_at: string /* RFC 3339 */;
 }

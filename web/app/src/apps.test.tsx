@@ -202,6 +202,7 @@ describe("an App's page", () => {
       ["Logs", "/apps/app7/logs"],
       ["Env vars", "/apps/app7/env"],
       ["Domains", "/apps/app7/domains"],
+      ["Volumes", "/apps/app7/volumes"],
       ["Settings", "/apps/app7/settings"],
     ]);
     // The counts say what's inside.
