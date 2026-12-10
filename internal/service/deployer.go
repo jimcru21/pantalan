@@ -215,6 +215,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
 		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
 	}
+	// Asking for a new revision means the Admin wants it running.
+	if err := d.deps.Apps.SetAppRunState(ctx, app.ID, domain.AppRunning); err != nil {
+		d.deps.Log.Error("record the App running", "app", app.ID, "err", err)
+	}
 	switch {
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
