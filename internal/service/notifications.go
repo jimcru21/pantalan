@@ -57,7 +57,6 @@ func (s *NotificationService) Notify(ctx context.Context, kind domain.Notificati
 	if kind == domain.NotificationNodeStatusWorse {
 		since = now // none is recorded after now
 	}
-	// shortcut: the hour is checked against the kept Notifications, so a repeat whose last one was pushed out by 100 newer ones in the hour notifies again; keep a separate last-notified table if that floods.
 	stored, err := s.repo.AddNotification(ctx, n, since, keptNotifications)
 	if err != nil {
 		return fmt.Errorf("record notification: %w", err)

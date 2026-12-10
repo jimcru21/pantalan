@@ -19,12 +19,17 @@ func (s *Store) AddNotification(ctx context.Context, n domain.Notification, sinc
 	}
 	defer tx.Rollback()
 	var recent bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notifications WHERE kind = ? AND subject_id = ? AND created_at > ?)`,
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notification_limits WHERE kind = ? AND subject_id = ? AND notified_at > ?)`,
 		string(n.Kind), n.Subject.ID, formatTime(since)).Scan(&recent); err != nil || recent {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notifications (`+notificationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, string(n.Kind), n.Subject.ID, n.Subject.Name, n.Subject.ProjectID, n.Subject.ProjectName, n.Subject.AppID, n.Message, n.Seen, formatTime(n.CreatedAt)); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_limits (kind, subject_id, notified_at) VALUES (?, ?, ?)
+		ON CONFLICT (kind, subject_id) DO UPDATE SET notified_at = excluded.notified_at`,
+		string(n.Kind), n.Subject.ID, formatTime(n.CreatedAt)); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?)`, keep); err != nil {

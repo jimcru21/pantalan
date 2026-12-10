@@ -185,6 +185,28 @@ func TestOnlyTheNewest100NotificationsAreKept(t *testing.T) {
 	}
 }
 
+func TestTheHourlyLimitHoldsPastAHundredNotificationsInTheHour(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	s.failDeployment(app, "first")
+
+	// A hundred others within the hour push the first one out of the list.
+	for i := range 100 {
+		subject := domain.NotificationSubject{ID: fmt.Sprintf("app-%d", i), Name: fmt.Sprintf("app%d", i)}
+		if err := s.notifications.Notify(t.Context(), domain.NotificationDeploymentFailed, subject, subject.Name+" failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.clock.advance(30 * time.Minute)
+	s.failDeployment(app, "second")
+
+	for _, n := range s.listNotifications() {
+		if strings.Contains(n.Message, "second") {
+			t.Errorf("Notifications hold %q, want no second one within the hour", n.Message)
+		}
+	}
+}
+
 func TestANotificationOutlivesItsApp(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")

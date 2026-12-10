@@ -125,8 +125,9 @@ type DatabaseRepository interface {
 
 type NotificationRepository interface {
 	// AddNotification stores n unless one of its kind about its subject
-	// was created after since, then deletes all but the newest keep. It
-	// reports whether it stored n.
+	// was created after since, whether or not that one is still kept,
+	// then deletes all but the newest keep. It reports whether it stored
+	// n.
 	AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error)
 	// ListNotifications returns them newest first.
 	ListNotifications(ctx context.Context) ([]domain.Notification, error)
