@@ -169,6 +169,31 @@ func TestAFailedRestoreShowsItsLastLinesAndNamesTheBeforeRestoreBackup(t *testin
 	}
 }
 
+func TestARestoreCutOffByAPantalanRestartIsFailedAndNamesTheBeforeRestoreBackup(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningDatabaseID("main")
+	old := s.backupWith(id, "PGDMP the old data")
+	s.runtime.holdStreams() // never let go: Pantalan stops meanwhile
+	if got := s.restore(id, old); got.status != http.StatusAccepted || strings.Contains(got.body, "restore_error") {
+		t.Fatalf("POST restore = %d %q, want 202 and no restore error", got.status, got.body)
+	}
+	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); strings.Contains(got.body, "restore_error") {
+		t.Errorf("GET while restoring = %q, want no restore error", got.body)
+	}
+
+	s.restartDatabases()
+	got := s.get("/api/v1/databases/"+id, withToken(adminToken))
+	msg, _ := field(t, got, "restore_error").(string)
+	for _, want := range []string{"Pantalan stopped", "Before restore", "2026-01-02 03:04:05 UTC"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("restore error after a restart = %q, want it to say %q", msg, want)
+		}
+	}
+	if strings.Contains(got.body, "restoring") {
+		t.Errorf("GET after a restart = %q, want no longer restoring", got.body)
+	}
+}
+
 func TestWhileARestoreRunsTheOtherActionsAreRefused(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")

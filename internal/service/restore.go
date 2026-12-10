@@ -40,13 +40,15 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	if err := s.deps.Databases.CreateBackup(ctx, before); err != nil {
 		return domain.Database{}, fmt.Errorf("create backup: %w", err)
 	}
-	if err := s.deps.Databases.SetDatabaseRestoreError(ctx, id, ""); err != nil {
+	// Recorded up front, so a restore cut off by a Pantalan restart shows
+	// as failed; how it ends replaces it, and until then Get hides it.
+	cutOff := fmt.Sprintf(`Pantalan stopped while the restore ran, so it may have left the data half restored; if the "Before restore" Backup taken %s is done, restore it to get back.`, before.CreatedAt.Format(restoreTimes))
+	if err := s.deps.Databases.SetDatabaseRestoreError(ctx, id, cutOff); err != nil {
 		return domain.Database{}, err
 	}
-	db.RestoreError = ""
 	s.setActivity(id, domain.DatabaseRestoring)
 	go s.restore(db, from, before)
-	return s.withActivity(db), nil
+	return withActivity(db, s.activity(db.ID)), nil
 }
 
 // restore takes Backup before of db, then, if it is done, loads Backup
@@ -93,8 +95,12 @@ func (s *DatabaseService) load(ctx context.Context, db domain.Database, from, be
 	if why == "" {
 		return ""
 	}
-	return fmt.Sprintf(engine.restoreFailed, before.CreatedAt.UTC().Format("2006-01-02 15:04:05")+" UTC", why)
+	return fmt.Sprintf(engine.restoreFailed, before.CreatedAt.Format(restoreTimes), why)
 }
+
+// restoreTimes is how a restore's error names when its "Before restore"
+// Backup was taken (in UTC, as Backups are recorded).
+const restoreTimes = "2006-01-02 15:04:05 UTC"
 
 // restoreScratch is the database a PostgreSQL restore loads into before
 // it takes the real one's place.

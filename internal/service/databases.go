@@ -172,7 +172,7 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 		return domain.Database{}, err
 	}
 	if !always && (db.State == domain.DatabaseStarting || db.State == domain.DatabaseRunning) {
-		return s.withActivity(db), nil
+		return withActivity(db, s.activity(db.ID)), nil
 	}
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
@@ -428,12 +428,11 @@ func (s *DatabaseService) FollowLog(ctx context.Context, id string, since time.T
 
 // Get and List read the activity before the store: a restore records
 // how it ended before it lets go, so a Database seen with no activity
-// shows that end.
+// shows that end, and one restoring no error yet.
 func (s *DatabaseService) Get(ctx context.Context, id string) (domain.Database, error) {
 	activity := s.activity(id)
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
-	db.Activity = activity
-	return db, err
+	return withActivity(db, activity), err
 }
 
 func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
@@ -442,14 +441,18 @@ func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
 	s.runs.actMu.Unlock()
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	for i := range dbs {
-		dbs[i].Activity = activity[dbs[i].ID]
+		dbs[i] = withActivity(dbs[i], activity[dbs[i].ID])
 	}
 	return dbs, err
 }
 
-// withActivity is db with what Pantalan is doing to it now.
-func (s *DatabaseService) withActivity(db domain.Database) domain.Database {
-	db.Activity = s.activity(db.ID)
+// withActivity is db with what Pantalan is doing to it, activity; while
+// it restores, the error recorded in case Pantalan stops isn't shown.
+func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.Database {
+	db.Activity = activity
+	if activity == domain.DatabaseRestoring {
+		db.RestoreError = ""
+	}
 	return db
 }
 
