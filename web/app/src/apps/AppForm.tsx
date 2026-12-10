@@ -15,9 +15,9 @@ import {
   inputClass,
   type FieldControl,
 } from "@/components/form";
+import { Overcommit } from "@/components/overcommit";
 import { Spinner } from "@/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Overcommit } from "@/databases/NewDatabaseDialog";
 
 /** The settings the form edits, by their API names. */
 const fields = [

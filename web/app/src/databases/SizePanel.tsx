@@ -4,10 +4,11 @@ import { DatabaseStarting, DatabaseStopped } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { Modal } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
+import { Overcommit } from "@/components/overcommit";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { sizeLabel, sizes } from "@/databases/engines";
-import { Overcommit, SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
+import { SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
 
 /**
  * The Settings tab's Size cards. Picking another asks first: the
