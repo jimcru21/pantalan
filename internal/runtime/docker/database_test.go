@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"os/exec"
 	"strings"
@@ -168,6 +169,70 @@ func TestAMariaDBDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing.T)
 			}
 			if logs, _ := r.Logs(t.Context(), spec.Name, 20); !strings.Contains(logs, "Shutdown complete") {
 				t.Errorf("Logs after Stop = %q, want a clean shutdown", logs)
+			}
+		})
+	}
+}
+
+// Against the Docker on this machine, when there is one: a Backup's dump
+// of each engine, streamed out of the container as Pantalan takes it,
+// is a whole dump of the Database's data that passes Pantalan's check.
+func TestABackupOfEitherEngineStreamsAValidDump(t *testing.T) {
+	if exec.Command("docker", "version").Run() != nil {
+		t.Skip("no Docker to talk to")
+	}
+	for _, db := range []domain.Database{
+		{Engine: domain.EnginePostgreSQL, Version: "18"},
+		{Engine: domain.EngineMariaDB, Version: "13.1", RootPassword: "Root123abc"},
+	} {
+		t.Run(string(db.Engine), func(t *testing.T) {
+			t.Parallel()
+			r := New()
+			db.ID, db.ProjectID, db.Name = domain.NewID(), "test-"+domain.NewID(), "main"
+			db.Username, db.DatabaseName, db.Password = "shop", "shop", "Secret123abc"
+			spec := service.DatabaseContainer(db)
+			cleanup := context.WithoutCancel(t.Context())
+			if err := r.EnsureNetwork(t.Context(), spec.Network, nil); err != nil {
+				t.Fatalf("EnsureNetwork: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = r.Remove(cleanup, spec.Name)
+				_ = exec.Command("docker", "volume", "rm", spec.Mounts[0].Volume).Run()
+				_ = r.RemoveNetwork(cleanup, spec.Network)
+			})
+			startHealthy(t, r, db)
+			insert := []string{"psql", "-U", "shop", "-d", "shop", "-c", "CREATE TABLE kept (v text); INSERT INTO kept VALUES ('still here')"}
+			if db.Engine == domain.EngineMariaDB {
+				insert = []string{"mariadb", "-h127.0.0.1", "-ushop", "-pSecret123abc", "-D", "shop", "-e", "CREATE TABLE kept (v text); INSERT INTO kept VALUES ('still here')"}
+			}
+			if code, out, err := r.Exec(t.Context(), spec.Name, insert); err != nil || code != 0 {
+				t.Fatalf("insert = %d %q, %v", code, out, err)
+			}
+
+			var dump bytes.Buffer
+			code, stderr, err := r.ExecStream(t.Context(), spec.Name, service.BackupCommand(db), &dump)
+			if err != nil || code != 0 {
+				t.Fatalf("ExecStream of the dump = %d %q, %v; want exit 0", code, stderr, err)
+			}
+			if !service.ValidDump(db.Engine, dump.Bytes()) {
+				t.Errorf("the dump fails Pantalan's check; it ends %q", dump.Bytes()[max(0, dump.Len()-200):])
+			}
+			if db.Engine == domain.EngineMariaDB {
+				if !strings.Contains(dump.String(), "still here") || !strings.Contains(dump.String(), "CREATE DATABASE") {
+					t.Errorf("the dump = %q, want the database created and its row", dump.String())
+				}
+				return
+			}
+			// pg_restore reads the archive whole, table data included,
+			// into a script.
+			list := exec.Command("docker", "exec", "-i", spec.Name, "pg_restore", "--file=-")
+			list.Stdin = &dump
+			if out, err := list.CombinedOutput(); err != nil || !strings.Contains(string(out), "still here") {
+				t.Errorf("pg_restore of the dump = %q, %v; want the row in it", out, err)
+			}
+
+			if code, stderr, _ := r.ExecStream(t.Context(), spec.Name, []string{"sh", "-c", "echo out; echo err >&2; exit 3"}, &dump); code != 3 || stderr != "err\n" {
+				t.Errorf("ExecStream of exit 3 = %d %q, want 3 and its stderr apart", code, stderr)
 			}
 		})
 	}

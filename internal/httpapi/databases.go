@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"mime"
 	"net/http"
 	"slices"
 
@@ -126,6 +127,52 @@ func (h *handler) databaseAction(action func(ctx context.Context, id string) (do
 // deleteDatabase takes no typed name: confirming is the Dashboard's.
 func (h *handler) deleteDatabase(w http.ResponseWriter, r *http.Request) {
 	if err := h.deps.Databases.Delete(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// listBackups answers the Database's Backups, newest first.
+func (h *handler) listBackups(w http.ResponseWriter, r *http.Request) {
+	backups, err := h.deps.Databases.Backups(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, backups)
+}
+
+// backUp starts a manual Backup and answers it, running.
+func (h *handler) backUp(w http.ResponseWriter, r *http.Request) {
+	b, err := h.deps.Databases.BackUp(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusCreated, b)
+}
+
+// downloadBackup serves a Backup's file as stored.
+func (h *handler) downloadBackup(w http.ResponseWriter, r *http.Request) {
+	f, name, err := h.deps.Databases.BackupFile(r.Context(), r.PathValue("id"), r.PathValue("backupID"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Databases.DeleteBackup(r.Context(), r.PathValue("id"), r.PathValue("backupID")); err != nil {
 		h.writeError(w, err)
 		return
 	}

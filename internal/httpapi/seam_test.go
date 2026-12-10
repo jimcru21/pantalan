@@ -63,6 +63,7 @@ type seam struct {
 	source      *fakeSource
 	stopping    chan struct{} // close it to shut the service down
 	dataDir     string        // the Deployer's: Deployment Logs and build checkouts
+	backupDir   string        // where the DatabaseService keeps Backups
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
@@ -181,7 +182,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		After:        s.settleAfter,
 	})
 	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, Log: log, Now: s.clock.Now, After: s.clock.After})
+	s.backupDir = t.TempDir()
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, BackupDir: s.backupDir, Log: log, Now: s.clock.Now, After: s.clock.After})
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -232,7 +234,7 @@ func (s *seam) restartCertificates() {
 // handler reads it. The one before keeps waiting on the clock.
 func (s *seam) restartDatabases() {
 	s.t.Helper()
-	*s.databases = *service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	*s.databases = *service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, BackupDir: s.backupDir, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.databases.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover databases: %v", err)
 	}
