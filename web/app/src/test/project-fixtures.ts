@@ -2,10 +2,16 @@
 // types.
 import { screen } from "@testing-library/react";
 import type { Project } from "@/api/generated/domain";
-import type { AppListItem } from "@/api/generated/httpapi";
+import type { AppListItem, Database } from "@/api/generated/httpapi";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 import { renderApp } from "./render";
+
+/** Clicks the Project page's Add, then one of its choices. */
+export async function openAddChoice(user: ReturnType<typeof renderApp>["user"], choice: string) {
+  await user.click(await screen.findByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("button", { name: choice }));
+}
 
 /** What the Projects page fetches: the Projects and the Apps list. */
 export function projectsListApi(projects: Project[] = [], apps: AppListItem[] = []): Api {
@@ -15,17 +21,22 @@ export function projectsListApi(projects: Project[] = [], apps: AppListItem[] = 
   };
 }
 
-/** What a Project's page fetches: the Project and the Apps list. */
-export function projectPageApi(project: Project = aProject(), apps: AppListItem[] = []): Api {
+/** What a Project's page fetches: the Project, the Apps list and its Databases. */
+export function projectPageApi(
+  project: Project = aProject(),
+  apps: AppListItem[] = [],
+  databases: Database[] = [],
+): Api {
   return {
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
+    "GET /api/v1/databases": () => json<Database[]>(databases),
   };
 }
 
-/** Project p1's page, with no Apps, and New App clicked: dialog is the New App dialog, open. */
+/** Project p1's page, with no Apps, and Add, GitHub repository clicked: dialog is the New App dialog, open. */
 export async function openNewApp(api: Api) {
   const r = renderApp("/projects/p1", { api: { ...projectPageApi(aProject(), []), ...api } });
-  await r.user.click(await screen.findByRole("button", { name: "New App" }));
+  await openAddChoice(r.user, "GitHub repository");
   return { ...r, dialog: screen.getByRole("dialog", { name: "New App" }) };
 }
