@@ -1,12 +1,14 @@
 import { act, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
 import type { Backup } from "@/api/generated/domain";
 import type {
   AppListItem,
   Database,
   DatabaseConnection,
+  BackupSchedule,
   DatabasePassword,
+  ErrorResponse,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
@@ -330,6 +332,56 @@ describe("Backups", () => {
     expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
       "/api/v1/databases/db1/backups",
     ]);
+  });
+
+  it("switches the daily Backup off and on, and sets how many scheduled Backups are kept", async () => {
+    const api = databasePageApi();
+    const sent: BackupSchedule[] = [];
+    let current = db;
+    api["GET /api/v1/databases/db1"] = () => json<Database>(current);
+    api["PUT /api/v1/databases/db1/backup-schedule"] = async (req) => {
+      const body = (await req.json()) as BackupSchedule;
+      sent.push(body);
+      if (body.keep_backups > 30)
+        return json<ErrorResponse>(
+          { error: "keep_backups must be from 1 to 30", field: "keep_backups" },
+          { status: 400 },
+        );
+      current = { ...current, ...body };
+      return json<Database>(current);
+    };
+    const { user } = await openPage("/databases/db1/backups", api);
+
+    const daily = screen.getByRole("switch", { name: "Daily Backup at 02:00" });
+    expect(daily).toBeChecked();
+    const keep = screen.getByRole("spinbutton", { name: "Keep the last" });
+    expect(keep).toHaveValue(7);
+
+    await user.click(daily);
+    expect(await screen.findByRole("switch", { name: "Daily Backup at 02:00" })).not.toBeChecked();
+    expect(sent).toEqual([{ daily_backups: false, keep_backups: 7 }]);
+    expect(keep).toBeDisabled();
+
+    await user.click(daily);
+    await vi.waitFor(() => expect(keep).toBeEnabled());
+    await user.clear(keep);
+    await user.type(keep, "3{Enter}");
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]).toEqual({ daily_backups: true, keep_backups: 3 });
+
+    await user.clear(keep);
+    await user.type(keep, "31");
+    await user.tab();
+    expect(await screen.findByRole("alert")).toHaveTextContent("keep_backups must be from 1 to 30");
+  });
+
+  it("labels scheduled Backups", async () => {
+    await openPage(
+      "/databases/db1/backups",
+      databasePageApi({}, [], [aBackup({ id: "b1", kind: "scheduled" })]),
+    );
+    const table = await screen.findByRole("table", { name: "Backups" });
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent("Scheduled");
   });
 
   it("disables Delete on Settings while a Backup runs", async () => {

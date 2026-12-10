@@ -1,9 +1,10 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   useBackUpNow,
   useDatabaseBackups,
   useDeleteBackup,
   useRestoreBackup,
+  useSetBackupSchedule,
 } from "@/api/databases";
 import {
   BackupDone,
@@ -12,6 +13,7 @@ import {
   DatabaseRestoring,
   DatabaseRunning,
   EngineMariaDB,
+  MaxKeepBackups,
   type Backup,
 } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
@@ -24,10 +26,15 @@ import { databasePaths } from "@/api/paths";
 import { formatBytes, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const kinds: Record<string, string> = { manual: "Manual", before_restore: "Before restore" };
+const kinds: Record<string, string> = {
+  scheduled: "Scheduled",
+  manual: "Manual",
+  before_restore: "Before restore",
+};
 
 /**
- * The Backups tab's panel: Back up now, why the last restore failed, the
+ * The Backups tab's panel: the daily Backup switch and keep-last number,
+ * Back up now, why the last restore failed, the
  * total size, every Backup with Download, Restore and Delete, and what a
  * Backup holds.
  */
@@ -49,6 +56,7 @@ export function BackupsPanel({ db }: { db: Database }) {
         </button>
       }
     >
+      <DailyBackups db={db} />
       {backUp.error && <Alert>{backUp.error.message}</Alert>}
       {backups.error && <Alert>{backups.error.message}</Alert>}
       {db.restore_error && (
@@ -65,6 +73,62 @@ export function BackupsPanel({ db }: { db: Database }) {
         <span className="text-foreground">Total {formatBytes(total)}</span>
       </p>
     </Panel>
+  );
+}
+
+/**
+ * The daily Backup's switch, saved as it flips, and how many scheduled
+ * Backups are kept, saved on Enter or on leaving the field.
+ */
+function DailyBackups({ db }: { db: Database }) {
+  const save = useSetBackupSchedule(db.id);
+  const [keep, setKeep] = useState(String(db.keep_backups));
+  const keepId = useId();
+  const saveKeep = () => {
+    const n = Number(keep);
+    if (keep === "" || n === db.keep_backups || save.isPending) return;
+    save.mutate({ daily_backups: db.daily_backups, keep_backups: n });
+  };
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b px-4 py-2.5 text-meta">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={db.daily_backups}
+            disabled={save.isPending}
+            onChange={(e) =>
+              save.mutate({ daily_backups: e.target.checked, keep_backups: db.keep_backups })
+            }
+            className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
+          />
+          Daily Backup at 02:00
+        </label>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveKeep();
+          }}
+        >
+          <label htmlFor={keepId}>Keep the last</label>
+          <input
+            id={keepId}
+            type="number"
+            min={1}
+            max={MaxKeepBackups}
+            value={keep}
+            disabled={!db.daily_backups || save.isPending}
+            onChange={(e) => setKeep(e.target.value)}
+            onBlur={saveKeep}
+            className={cn(inputClass, "h-8 w-16 px-2 py-0 text-meta")}
+          />
+          <span className="text-muted-foreground">scheduled Backups, by the server's clock</span>
+        </form>
+      </div>
+      {save.error && <Alert>{save.error.message}</Alert>}
+    </>
   );
 }
 

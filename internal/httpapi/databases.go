@@ -44,6 +44,14 @@ type DatabasePassword struct {
 	Password string `json:"password"`
 }
 
+// BackupSchedule is the body of PUT /api/v1/databases/{id}/backup-schedule:
+// whether the Database is backed up at 02:00 each day, and how many of
+// those scheduled Backups are kept, from 1 to 30.
+type BackupSchedule struct {
+	DailyBackups bool `json:"daily_backups"`
+	KeepBackups  int  `json:"keep_backups"`
+}
+
 // DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
 // the Node's CPUs and memory (bytes), which no Size may exceed, and the
 // memory all Databases' Sizes add up to.
@@ -170,6 +178,20 @@ func (h *handler) changeDatabasePassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) setBackupSchedule(w http.ResponseWriter, r *http.Request) {
+	var req BackupSchedule
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	db, err := h.deps.Databases.SetBackupSchedule(r.Context(), r.PathValue("id"), req.DailyBackups, req.KeepBackups)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, databaseOf(db))
 }
 
 // listBackups answers the Database's Backups, newest first.

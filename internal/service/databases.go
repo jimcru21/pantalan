@@ -93,6 +93,7 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 		return domain.Database{}, err
 	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
+	db.DailyBackups, db.KeepBackups = true, domain.DefaultKeepBackups
 	if db.Engine == domain.EngineMariaDB {
 		db.RootPassword = rand.Text()
 	}
