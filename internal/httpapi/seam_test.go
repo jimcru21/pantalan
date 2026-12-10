@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -47,6 +48,11 @@ type seam struct {
 	adminTools *service.AdminToolService
 	// databases is the handler's DatabaseService (see restartDatabases).
 	databases *service.DatabaseService
+	// deps are what the handlers are built from, and handler and
+	// toolsHandler the ones serving now: a simulated restart builds them
+	// again around its new services (serve).
+	deps                  httpapi.Deps
+	handler, toolsHandler atomic.Pointer[http.Handler]
 	deployer  *service.Deployer
 	runtime   *fakeRuntime
 	builder   *fakeBuilder
@@ -222,9 +228,11 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		Log:            log,
 	}
-	s.srv = httptest.NewTLSServer(httpapi.NewHandler(deps))
+	s.deps = deps
+	s.serve()
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*s.handler.Load()).ServeHTTP(w, r) }))
 	t.Cleanup(s.srv.Close)
-	s.tools.Config.Handler = httpapi.NewAdminToolsHandler(deps)
+	s.tools.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*s.toolsHandler.Load()).ServeHTTP(w, r) })
 	s.tools.StartTLS()
 	t.Cleanup(s.tools.Close)
 	s.client = s.srv.Client()
@@ -245,15 +253,24 @@ func (s *seam) restartCertificates() {
 	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates)
 }
 
+// serve builds the handlers from s.deps and serves them.
+func (s *seam) serve() {
+	handler, tools := httpapi.NewHandler(s.deps), httpapi.NewAdminToolsHandler(s.deps)
+	s.handler.Store(&handler)
+	s.toolsHandler.Store(&tools)
+}
+
 // restartDatabases simulates a restart of what runs the Databases: a new
 // DatabaseService, on the same store and runtime, recovers, and the
-// handler reads it. The one before keeps waiting on the clock.
+// handlers serve it. The one before runs on, as nothing a test can see.
 func (s *seam) restartDatabases() {
 	s.t.Helper()
-	*s.databases = *service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.databases.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover databases: %v", err)
 	}
+	s.deps.Databases = s.databases
+	s.serve()
 }
 
 // response is what a test may look at: status, headers and body.
