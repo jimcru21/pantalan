@@ -8,10 +8,11 @@ import {
   type LoginInfo,
   type NotificationWebhook,
   type NotificationWebhookURL,
+  type SeenNotifications,
   type UnseenNotifications,
 } from "@/api/generated/httpapi";
 import { aLoginInfo } from "@/test/fixtures";
-import { json, status, type Api } from "@/test/network";
+import { json, status, type Api, type ApiCall } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -34,12 +35,25 @@ function notificationsApi(kept: Notification[]): Api {
     "GET /api/v1/notifications": () => json<Notification[]>(kept),
     "GET /api/v1/notifications/unseen": () =>
       json<UnseenNotifications>({ count: kept.filter((n) => !n.seen).length }),
-    "POST /api/v1/notifications/seen": () => {
-      for (const n of kept) n.seen = true;
+    "POST /api/v1/notifications/seen": async (request) => {
+      const { ids } = (await request.clone().json()) as SeenNotifications;
+      for (const n of kept) if (ids.includes(n.id)) n.seen = true;
       return status(204);
     },
     ...webhookApi(),
   };
+}
+
+// The mark-seen requests, in order.
+function seenCalls(calls: ApiCall[]): ApiCall[] {
+  return calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen");
+}
+
+// The ids each mark-seen request named, in order.
+function seenIds(calls: ApiCall[]): Promise<string[][]> {
+  return Promise.all(
+    seenCalls(calls).map(async (c) => ((await c.request.clone().json()) as SeenNotifications).ids),
+  );
 }
 
 // The Notification Webhook the server keeps: only its host is answered.
@@ -89,7 +103,7 @@ describe("the bell", () => {
     expect(bell).toHaveTextContent(/^$/);
   });
 
-  it("opens a panel of cards, newest first, and marks them all seen", async () => {
+  it("opens a panel of cards, newest first, and marks the shown ones seen", async () => {
     const { user, calls } = renderApp("/", {
       api: {
         ...overviewApi(),
@@ -124,9 +138,35 @@ describe("the bell", () => {
     expect(older).toHaveTextContent("2h ago");
 
     expect(await screen.findByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(await seenIds(calls)).toEqual([["n2", "n1"]]);
+  });
+
+  it("leaves unseen one recorded after the panel loaded", async () => {
+    const kept = [aNotification()];
+    const api = notificationsApi(kept);
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...api,
+        // Another is recorded after the list is read, before it is marked seen.
+        "GET /api/v1/notifications": async (request) => {
+          const shown = await api["GET /api/v1/notifications"]!(request);
+          kept.unshift(aNotification({ id: "n2" }));
+          return shown;
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unseen" }));
+
     expect(
-      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
-    ).toHaveLength(1);
+      await screen.findByRole("button", { name: "Notifications, 1 unseen" }),
+    ).toBeInTheDocument();
+    await waitFor(async () => expect(await seenIds(calls)).toEqual([["n1"]]));
+    expect(kept.map((n) => [n.id, n.seen])).toEqual([
+      ["n2", false],
+      ["n1", true],
+    ]);
   });
 });
 
@@ -334,8 +374,7 @@ describe("live Notifications", () => {
     expect(
       await within(panel).findByText("api in shop failed to deploy: oops"),
     ).toBeInTheDocument();
-    const seen = () =>
-      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
+    const seen = () => seenCalls(calls).length;
     await waitFor(() => expect(seen()).toBe(2));
     expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
     expect(kept.every((n) => n.seen)).toBe(true);
@@ -353,9 +392,7 @@ describe("live Notifications", () => {
     await screen.findByRole("button", { name: "Notifications, 2 unseen" });
 
     expect(calls.filter((c) => c.path === "/api/v1/notifications")).toHaveLength(0);
-    expect(
-      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
-    ).toHaveLength(0);
+    expect(seenCalls(calls)).toHaveLength(0);
   });
 
   it("show a new one at once on the Notifications page, and count it seen", async () => {
@@ -364,8 +401,7 @@ describe("live Notifications", () => {
       api: notificationsApi(kept),
     });
     await screen.findByRole("list", { name: "Notifications" });
-    const seen = () =>
-      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
+    const seen = () => seenCalls(calls).length;
     await waitFor(() => expect(seen()).toBe(1));
 
     kept.unshift(aNotification({ id: "n2", message: "api in shop failed to deploy: oops" }));
@@ -391,14 +427,12 @@ describe("live Notifications", () => {
 
     await waitFor(() => expect(lists()).toBe(before + 1));
     await new Promise((r) => setTimeout(r, 50));
-    expect(
-      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
-    ).toHaveLength(1);
+    expect(seenCalls(calls)).toHaveLength(1);
   });
 });
 
 describe("the Notifications page", () => {
-  it("lists them newest first, each linking to its App, and marks them all seen", async () => {
+  it("lists them newest first, each linking to its App, and marks the shown ones seen", async () => {
     const { calls } = renderApp("/notifications", {
       api: notificationsApi([
         aNotification({
@@ -430,11 +464,7 @@ describe("the Notifications page", () => {
       "/apps/app-1",
     );
 
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
-      ).toBe(true),
-    );
+    await waitFor(async () => expect(await seenIds(calls)).toEqual([["n2", "n1"]]));
   });
 
   it("links each kind to the page of what failed", async () => {

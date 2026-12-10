@@ -87,9 +87,11 @@ func (s *NotificationService) Unseen(ctx context.Context) (int, error) {
 	return s.repo.CountUnseenNotifications(ctx)
 }
 
-// MarkAllSeen marks every Notification seen.
-func (s *NotificationService) MarkAllSeen(ctx context.Context) error {
-	if err := s.repo.MarkNotificationsSeen(ctx); err != nil {
+// MarkSeen marks the Notifications with ids seen: only those the Admin
+// was shown, so one recorded since stays unseen. An unknown id (pruned
+// since, say) is no error.
+func (s *NotificationService) MarkSeen(ctx context.Context, ids []string) error {
+	if err := s.repo.MarkNotificationsSeen(ctx, ids); err != nil {
 		return err
 	}
 	s.changes.signal()
@@ -97,7 +99,7 @@ func (s *NotificationService) MarkAllSeen(ctx context.Context) error {
 }
 
 // Changes subscribes to the Notifications changing: one is recorded, or
-// all are marked seen. The channel holds one waiting signal; more while
+// some are marked seen. The channel holds one waiting signal; more while
 // it waits are dropped, since they mean the same. stop unsubscribes.
 func (s *NotificationService) Changes() (changed <-chan struct{}, stop func()) {
 	return s.changes.subscribe()

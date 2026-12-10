@@ -133,7 +133,7 @@ type NotificationRepository interface {
 	// ListNotifications returns them newest first.
 	ListNotifications(ctx context.Context) ([]domain.Notification, error)
 	CountUnseenNotifications(ctx context.Context) (int, error)
-	MarkNotificationsSeen(ctx context.Context) error
+	MarkNotificationsSeen(ctx context.Context, ids []string) error
 	// NotificationWebhook returns the Notification Webhook's URL, "" when
 	// none is set; SetNotificationWebhook saves it, "" removing it.
 	NotificationWebhook(ctx context.Context) (string, error)

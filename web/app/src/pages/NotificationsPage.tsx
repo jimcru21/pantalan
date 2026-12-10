@@ -8,7 +8,7 @@ import { Page } from "@/shell/Page";
 
 /**
  * The Notification Webhook, then the Notifications, newest first. Opening
- * the page marks them all seen.
+ * the page marks the ones it shows seen.
  */
 export function NotificationsPage() {
   const { data, error } = useShownNotifications();

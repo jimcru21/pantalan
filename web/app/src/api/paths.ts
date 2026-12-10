@@ -127,7 +127,7 @@ export const notificationPaths = {
   notifications,
   /** GET how many are unseen. */
   unseen: `${notifications}/unseen`,
-  /** POST: mark them all seen. */
+  /** POST: mark the shown ones seen. */
   seen: `${notifications}/seen`,
   /** GET a Server-Sent Event stream: a NotificationsChanged event each time they change. */
   stream: `${notifications}/stream`,

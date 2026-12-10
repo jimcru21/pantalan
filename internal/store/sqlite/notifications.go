@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -68,8 +69,12 @@ func (s *Store) CountUnseenNotifications(ctx context.Context) (int, error) {
 	return n, err
 }
 
-func (s *Store) MarkNotificationsSeen(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE notifications SET seen = 1 WHERE seen = 0`)
+func (s *Store) MarkNotificationsSeen(ctx context.Context, ids []string) error {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE notifications SET seen = 1 WHERE seen = 0 AND id IN (SELECT value FROM json_each(?))`, string(list))
 	return err
 }
 
