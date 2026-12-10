@@ -18,6 +18,7 @@ import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { UsagePanel } from "@/components/usage";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
@@ -25,13 +26,7 @@ import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
 import { engines, sizeLabel } from "@/databases/engines";
-import {
-  formatBytes,
-  formatBytesOf,
-  formatPercentTenths,
-  formatUTCDateTime,
-  secretMask,
-} from "@/lib/format";
+import { formatBytes, formatUTCDateTime, secretMask } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -253,21 +248,9 @@ function OutOfMemory({ db }: { db: Database }) {
   );
 }
 
-// The running Database's memory against its Size's limit and its CPU
-// now, as the Node's containers show them. No history.
+// The running Database's memory against its Size's limit and its CPU now.
 function Usage({ id }: { id: string }) {
-  const stats = useDatabaseStats(id, true);
-  const s = stats.data;
-  return (
-    <Panel title="Usage">
-      <Facts
-        facts={[
-          ["Memory", s ? formatBytesOf(s.memory_used, s.memory_limit) : "–"],
-          ["CPU", s?.cpu === undefined ? "–" : formatPercentTenths(s.cpu)],
-        ]}
-      />
-    </Panel>
-  );
+  return <UsagePanel stats={useDatabaseStats(id, true).data} />;
 }
 
 // How the Project's Apps connect, the password and URL hidden (and not

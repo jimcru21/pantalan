@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -56,6 +57,41 @@ func (h *handler) deleteApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// errAppNotRunning is a conflict: the App has no live Deployment, or its
+// container isn't running.
+var errAppNotRunning = fmt.Errorf("%w: the App isn't running", domain.ErrConflict)
+
+// appStats answers the memory and CPU of the App's live Deployment's
+// container, read as the Database's are.
+func (h *handler) appStats(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	deps, err := h.deps.Deployer.List(ctx, r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	live := slices.IndexFunc(deps, func(d domain.Deployment) bool { return d.Status == domain.DeploymentLive })
+	if live < 0 {
+		h.writeError(w, errAppNotRunning)
+		return
+	}
+	n := h.readNode(ctx)
+	if n.dockerErr != nil {
+		h.dockerUnreachable(w, n.dockerErr)
+		return
+	}
+	for _, c := range n.docker.Containers {
+		if c.Labels[domain.DeploymentLabel] != deps[live].ID || !c.Running() {
+			continue
+		}
+		if s, ok := h.deps.Docker.Stats(ctx, n.docker.APIVersion, []string{c.ID})[c.ID]; ok {
+			h.writeJSON(w, http.StatusOK, containerStats(s))
+			return
+		}
+	}
+	h.writeError(w, errAppNotRunning)
 }
 
 func (h *handler) listDeployments(w http.ResponseWriter, r *http.Request) {
