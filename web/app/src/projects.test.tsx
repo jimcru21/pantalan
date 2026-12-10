@@ -65,6 +65,31 @@ describe("the Projects page", () => {
     expect(cells("Blog")[2]).not.toHaveTextContent(/failed|live/);
   });
 
+  it("counts a stopped App as stopped, not live", async () => {
+    renderApp("/projects", {
+      api: projectsListApi(
+        [shop],
+        [
+          anAppListItem({
+            id: "a1",
+            project_id: "p1",
+            latest_deployment: aDeployment({ app_id: "a1", status: "live" }),
+          }),
+          anAppListItem({
+            id: "a2",
+            project_id: "p1",
+            run_state: "stopped",
+            latest_deployment: aDeployment({ app_id: "a2", status: "live" }),
+          }),
+        ],
+      ),
+    });
+
+    const row = await screen.findByRole("row", { name: /Shop/ });
+    expect(await within(row).findByText("1 live")).toBeInTheDocument();
+    expect(within(row).getByText("1 stopped")).toHaveClass("bg-secondary");
+  });
+
   it("lists Projects with a failed or in-progress App first, the rest in creation order", async () => {
     const project = (id: string, name: string, day: number) =>
       aProject({ id, name, created_at: `2026-11-0${day}T08:00:00Z` });
@@ -307,6 +332,26 @@ describe("a Project's page", () => {
     expect(card.getByText("Branch")).toBeInTheDocument();
     expect(card.getByText("release")).toBeInTheDocument();
     expect(card.getByText("abc1234")).toBeInTheDocument();
+  });
+
+  it("shows a stopped App's card as Stopped, not Live", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({
+          id: "a1",
+          project_id: "p1",
+          name: "web",
+          run_state: "stopped",
+          latest_deployment: aDeployment({ app_id: "a1", status: "live" }),
+        }),
+      ]),
+    });
+
+    const card = within(
+      within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem"),
+    );
+    expect(card.getByText("Stopped")).toHaveClass("bg-secondary");
+    expect(card.queryByText("Live")).not.toBeInTheDocument();
   });
 
   it("shows a failed App's error on its card, and opens its Deployment Log from there", async () => {

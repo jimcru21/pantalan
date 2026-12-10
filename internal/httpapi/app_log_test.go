@@ -238,3 +238,29 @@ func TestTheAppLogOfAnUnknownAppIsNotFound(t *testing.T) {
 		t.Errorf("App Log of an unknown App = %d %q, want 404", got.status, got.body)
 	}
 }
+
+func TestAStoppedAppsLogSaysItIsStoppedAndFollowsAgainOnceStarted(t *testing.T) {
+	s := newSeam(t)
+	app, ctr := s.liveApp("web")
+	s.runtime.print(ctr, "serving\n")
+	es := s.stream(appLogPath(app), withToken(adminToken))
+	textUntil(t, es, "serving\n")
+
+	s.appAction(app, "stop")
+
+	if ev, ok := es.next(); !ok || ev.event != "done" || ev.data != "stopped" {
+		t.Fatalf("after Stop: %+v (open: %v), want done: stopped", ev, ok)
+	}
+	es.ended()
+
+	// Opened while stopped: the last lines, then that it is stopped.
+	again := s.stream(appLogPath(app), withToken(adminToken))
+	textUntil(t, again, "serving\n")
+	if ev, ok := again.next(); !ok || ev.event != "done" || ev.data != "stopped" {
+		t.Fatalf("opened while stopped: %+v (open: %v), want done: stopped", ev, ok)
+	}
+
+	s.appAction(app, "start")
+	s.runtime.print(ctr, "serving again\n")
+	textUntil(t, s.stream(appLogPath(app), withToken(adminToken)), "serving again\n")
+}

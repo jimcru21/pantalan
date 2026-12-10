@@ -3,12 +3,13 @@ import type { AppListItem } from "@/api/generated/httpapi";
 import { troubleRank, useApps } from "@/api/apps";
 import { useProjectName } from "@/api/projects";
 import { DomainLink } from "@/apps/Domains";
-import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { AppStatus } from "@/apps/DeploymentStatus";
 import { Table, Td } from "@/components/panel";
 import { formatAge, formatRevision } from "@/lib/format";
 
 /**
- * Apps across every Project, one row each with its Project: trouble first,
+ * Apps across every Project, one row each with its Project: trouble first
+ * (a stopped App isn't),
  * then the newest Deployments, capped so the Overview doesn't grow with
  * the number of Projects.
  */
@@ -34,7 +35,7 @@ export function AppList() {
           return (
             <tr key={app.id} className="relative hover:bg-secondary/50">
               <Td>
-                <DeploymentStatus status={d?.status} />
+                <AppStatus app={app} />
               </Td>
               <Td>
                 <Link

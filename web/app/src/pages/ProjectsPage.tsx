@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { isInProgress, troubleRank, useApps } from "@/api/apps";
+import { isInProgress, isStopped, troubleRank, useApps } from "@/api/apps";
 import {
   DeploymentFailed,
   DeploymentLive,
@@ -121,18 +121,19 @@ export function ProjectsPage() {
 }
 
 // How many of apps' latest Deployments failed, are on their way and are
-// live, each as a pill in its status's colours, or that there is nothing
-// to count.
+// live, and how many Apps are stopped, each as a pill in its status's
+// colours, or that there is nothing to count.
 function Pills({ apps }: { apps: AppListItem[] }) {
   const none =
     apps.length === 0 ? "No Apps" : !apps.some((a) => a.latest_deployment) && "Not deployed";
   if (none) return <span className={cn(pillClass, statusClass(undefined))}>{none}</span>;
-  const count = (is: (s: string) => boolean) =>
-    apps.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
+  const count = (is: (s: string, a: AppListItem) => boolean) =>
+    apps.filter((a) => a.latest_deployment && is(a.latest_deployment.status, a)).length;
   const pills = [
     [count((s) => s === DeploymentFailed), "failed", DeploymentFailed],
     [count(isInProgress), "in progress", DeploymentQueued],
-    [count((s) => s === DeploymentLive), "live", DeploymentLive],
+    [count((s, a) => s === DeploymentLive && !isStopped(a)), "live", DeploymentLive],
+    [count((_, a) => isStopped(a)), "stopped", undefined],
   ] as const;
   return (
     <span className="flex flex-wrap gap-1.5">

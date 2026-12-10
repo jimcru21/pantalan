@@ -11,7 +11,7 @@ import { Container, GitBranch } from "lucide-react";
 import { BuildImage, DeploymentFailed } from "@/api/generated/domain";
 import type { AppListItem, Database } from "@/api/generated/httpapi";
 import { DeploymentLink } from "@/apps/DeploymentLog";
-import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { AppStatus } from "@/apps/DeploymentStatus";
 import { DomainLink } from "@/apps/Domains";
 import { columnsOf } from "@/apps/canvas-layout";
 import { DatabaseCard } from "@/databases/DatabaseCard";
@@ -125,7 +125,7 @@ export function AppCards({
                 <p className="m-0 flex items-center gap-2">
                   {latest ? (
                     <>
-                      <DeploymentStatus status={latest.status} />
+                      <AppStatus app={app} />
                       {/* shortcut: the age redraws only when the list's data changes; add a ticking clock if it reads stale. */}
                       <span className="text-muted-foreground">{formatAge(latest.created_at)}</span>
                     </>
