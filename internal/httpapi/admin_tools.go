@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -47,6 +48,9 @@ func (h *handler) openAdminTool(w http.ResponseWriter, r *http.Request) {
 // the Admin's Dashboard session, the browser's cookie for this host; the
 // Admin Token is refused, as the tools are interactive only.
 func NewAdminToolsHandler(deps Deps) http.Handler {
+	if deps.After == nil {
+		deps.After = time.After
+	}
 	h := &handler{deps: deps}
 	mux := http.NewServeMux()
 	for _, engine := range []domain.Engine{domain.EnginePostgreSQL, domain.EngineMariaDB} {
@@ -116,7 +120,12 @@ func (h *handler) adminTool(engine domain.Engine) http.HandlerFunc {
 				starting(w, name)
 			},
 		}
-		proxy.ServeHTTP(w, r)
+		// A WebSocket (pgAdmin's query tool) outlives the session check
+		// above: the proxy closes it once the session has ended, within
+		// sessionRecheck, as a log stream does.
+		ctx, cancel := h.streamContext(r)
+		defer cancel()
+		proxy.ServeHTTP(w, r.WithContext(ctx))
 	}
 }
 
