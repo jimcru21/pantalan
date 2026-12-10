@@ -6,6 +6,7 @@ import { request } from "@/api/client";
 import { DatabaseStarting } from "@/api/generated/domain";
 import type {
   Database,
+  DatabaseCapacity,
   DatabaseConnection,
   DatabaseSettings,
   DatabaseStorage,
@@ -17,6 +18,7 @@ export const databaseKeys = {
   project: (projectId: string) => ["databases", "project", projectId] as const,
   one: (id: string) => ["databases", id] as const,
   connection: (id: string) => ["databases", id, "connection"] as const,
+  capacity: ["databases", "capacity"] as const,
   storage: (id: string) => ["databases", id, "storage"] as const,
 };
 
@@ -68,6 +70,15 @@ export function useDatabaseConnection(id: string, enabled = true) {
     queryFn: () => request<DatabaseConnection>(databasePaths.connection(id)),
     retry: retryUnlessAnswered,
     enabled,
+  });
+}
+
+/** The Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
+export function useDatabaseCapacity() {
+  return useQuery({
+    queryKey: databaseKeys.capacity,
+    queryFn: () => request<DatabaseCapacity>(databasePaths.capacity),
+    retry: retryUnlessAnswered,
   });
 }
 

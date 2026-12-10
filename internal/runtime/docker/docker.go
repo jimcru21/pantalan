@@ -53,6 +53,17 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 	if spec.StopTimeout != 0 {
 		args = append(args, "--stop-timeout", strconv.Itoa(int(spec.StopTimeout.Seconds())))
 	}
+	if spec.CPUs != 0 {
+		args = append(args, "--cpus", strconv.FormatFloat(spec.CPUs, 'f', -1, 64))
+	}
+	if spec.Memory != 0 {
+		// Swap as large as memory is no swap at all.
+		m := strconv.FormatInt(spec.Memory, 10)
+		args = append(args, "--memory", m, "--memory-swap", m)
+	}
+	if spec.ShmSize != 0 {
+		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmSize, 10))
+	}
 	for _, m := range spec.Mounts {
 		args = append(args, "--mount", "type=volume,source="+m.Volume+",target="+m.Path)
 	}
@@ -163,6 +174,21 @@ func (r *Runtime) Logs(ctx context.Context, containerID string, tail int) (strin
 		return "", fmt.Errorf("docker logs %s: %w: %s", containerID, err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+// NodeTotals asks Docker for the CPUs and memory of the machine it runs
+// on.
+func (r *Runtime) NodeTotals(ctx context.Context) (int, int64, error) {
+	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "info", "--format", "{{.NCPU}} {{.MemTotal}}"))
+	if err != nil {
+		return 0, 0, fmt.Errorf("docker info: %w", err)
+	}
+	var cpus int
+	var memory int64
+	if _, err := fmt.Sscan(out, &cpus, &memory); err != nil {
+		return 0, 0, fmt.Errorf("read docker info %q: %w", out, err)
+	}
+	return cpus, memory, nil
 }
 
 // Stop stops the container with docker stop, which waits the

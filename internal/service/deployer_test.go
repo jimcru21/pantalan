@@ -318,6 +318,7 @@ func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error)
 func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
 func (*fakeRuntime) Stop(context.Context, string) error                { return nil }
 func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }
+func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)    { return 0, 0, nil }
 func (*fakeRuntime) VolumeSize(context.Context, string) (int64, error) { return 0, nil }
 
 func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {

@@ -85,6 +85,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/deployments/{id}/logs", h.deploymentLogs)
 	api.HandleFunc("GET /api/v1/databases", h.listDatabases)
 	api.HandleFunc("POST /api/v1/databases", h.createDatabase)
+	api.HandleFunc("GET /api/v1/databases/capacity", h.databaseCapacity)
 	api.HandleFunc("GET /api/v1/databases/{id}", h.getDatabase)
 	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
 	api.HandleFunc("GET /api/v1/databases/{id}/storage", h.databaseStorage)

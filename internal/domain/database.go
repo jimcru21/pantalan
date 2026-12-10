@@ -31,7 +31,29 @@ var DatabaseVersions = map[Engine][]string{
 // connections it accepts.
 type Size string
 
-const SizeSmall Size = "small"
+const (
+	SizeSmall   Size = "small"
+	SizeMedium  Size = "medium"
+	SizeLarge   Size = "large"
+	SizeXLarge  Size = "xlarge"
+	Size2XLarge Size = "2xlarge"
+)
+
+// SizeLimits are what a Size gives a Database.
+type SizeLimits struct {
+	CPUs        float64
+	Memory      int64 // bytes
+	Connections int
+}
+
+// DatabaseSizes are the Sizes, the same for every engine.
+var DatabaseSizes = map[Size]SizeLimits{
+	SizeSmall:   {CPUs: 0.5, Memory: 256 << 20, Connections: 30},
+	SizeMedium:  {CPUs: 1, Memory: 512 << 20, Connections: 50},
+	SizeLarge:   {CPUs: 1, Memory: 1 << 30, Connections: 100},
+	SizeXLarge:  {CPUs: 2, Memory: 2 << 30, Connections: 150},
+	Size2XLarge: {CPUs: 2, Memory: 4 << 30, Connections: 200},
+}
 
 // DatabaseState is where a Database stands.
 type DatabaseState string
@@ -101,8 +123,8 @@ func (d Database) Validate() error {
 		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql or mariadb", d.Engine))
 	case !slices.Contains(DatabaseVersions[d.Engine], d.Version):
 		return InvalidField("version", fmt.Sprintf("version must be one of %s", strings.Join(DatabaseVersions[d.Engine], ", ")))
-	case d.Size != SizeSmall:
-		return InvalidField("size", fmt.Sprintf("unknown size %q: use small", d.Size))
+	case DatabaseSizes[d.Size] == SizeLimits{}:
+		return InvalidField("size", fmt.Sprintf("unknown size %q: use small, medium, large, xlarge or 2xlarge", d.Size))
 	}
 	if err := checkIdentifier("username", d.Username); err != nil {
 		return err
