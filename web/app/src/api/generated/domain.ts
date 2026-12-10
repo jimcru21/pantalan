@@ -162,6 +162,11 @@ export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-st
  */
 export const DatabaseLabel = "pantalan.database";
 /**
+ * PgAdminLabel marks a Project's pgAdmin container; its value is the
+ * Project's ID.
+ */
+export const PgAdminLabel = "pantalan.pgadmin";
+/**
  * Engine is the server a Database runs.
  */
 export type Engine = string;

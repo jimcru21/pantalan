@@ -336,6 +336,9 @@ type fakeRuntime struct {
 	nodeMemory int64
 	// oomReport is how OutOfMemoryKills, while it runs, hears of a kill.
 	oomReport func(value string, at time.Time)
+	// listen, when set, is where containers started with a port are
+	// reached (listenAt).
+	listen string
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -417,6 +420,7 @@ type fakeContainer struct {
 	image          string
 	port           int // published; 0 for none
 	network, alias string
+	alsoNetwork    string // a second network, where it answers to alias too
 	env            map[string]string
 	labels         map[string]string
 	mounts         []service.Mount
@@ -596,15 +600,24 @@ func (r *fakeRuntime) networkOf(id string) (network, alias string) {
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.networks[spec.Network]; !ok {
-		return service.Container{}, fmt.Errorf("network %s not found", spec.Network) // as docker run says
+	joins := []string{spec.Network}
+	if spec.AlsoNetwork != "" {
+		joins = append(joins, spec.AlsoNetwork)
+	}
+	for _, n := range joins {
+		if _, ok := r.networks[n]; !ok {
+			return service.Container{}, fmt.Errorf("network %s not found", n) // as docker run says
+		}
 	}
 	r.started++
 	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started)}
-	if spec.Port != 0 {
+	switch {
+	case spec.Port != 0 && r.listen != "":
+		ctr.Upstream = r.listen
+	case spec.Port != 0:
 		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
 	}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias,
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
 		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes,
 		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args}
 	for _, m := range spec.Mounts {
@@ -772,6 +785,26 @@ func (r *fakeRuntime) Logs(_ context.Context, idOrName string, tail int) (string
 	return b.String(), nil
 }
 
+// listenAt has every container started from now on with a port reached
+// at addr.
+func (r *fakeRuntime) listenAt(addr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listen = addr
+}
+
+// labelled is a container labelled key=value.
+func (r *fakeRuntime) labelled(key, value string) (fakeContainer, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if v, ok := c.labels[key]; ok && v == value {
+			return c, true
+		}
+	}
+	return fakeContainer{}, false
+}
+
 // databaseContainer is the container running the Database with ID id.
 func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
 	r.mu.Lock()
@@ -894,14 +927,14 @@ func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	return fmt.Errorf("no such container: %s", idOrName)
 }
 
-func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, error) {
+func (r *fakeRuntime) Upstream(_ context.Context, idOrName string, _ int) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.containers[id]
+	id, ok := r.find(idOrName)
 	if !ok {
-		return "", fmt.Errorf("no such container: %s", id)
+		return "", fmt.Errorf("no such container: %s", idOrName)
 	}
-	return c.upstream, nil
+	return r.containers[id].upstream, nil
 }
 
 // fakeHealth finds every upstream healthy, and records each it checked.

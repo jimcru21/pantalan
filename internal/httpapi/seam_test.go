@@ -4,8 +4,10 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -30,6 +32,8 @@ const adminToken = "test-token"
 type seam struct {
 	t   *testing.T
 	srv *httptest.Server
+	// tools is the Dashboard's second port, serving the admin tools.
+	tools *httptest.Server
 	// client follows no redirects and keeps no cookies, so a test sees
 	// every 303 and sends exactly the credentials it means to.
 	client *http.Client
@@ -189,28 +193,37 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Files:    cfg.frontend,
 		Log:      log,
 	})
-	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
-		Apps:          s.apps,
-		Projects:      service.NewProjectService(store, store, store, s.runtime),
-		Databases:     s.databases,
-		GitHub:        github,
-		Deployer:      s.deployer,
-		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
-		Sessions:      s.admins,
-		Hostname:      "node",
-		Host:          s.host,
-		PublicIP:      s.publicIP,
-		Docker:        s.docker,
-		Events:        s.events,
-		Now:           s.clock.Now,
-		After:         s.clock.After,
-		Stopping:      s.stopping,
-		AdminToken:    adminToken,
-		WebhookSecret: cfg.webhookSecret,
-		Dashboard:     dash,
-		Log:           log,
-	}))
+	// The admin tools' port: its address is part of the Dashboard's
+	// answers, so it is known before either serves.
+	s.tools = httptest.NewUnstartedServer(nil)
+	deps := httpapi.Deps{
+		Apps:           s.apps,
+		Projects:       service.NewProjectService(store, store, store, s.runtime),
+		Databases:      s.databases,
+		GitHub:         github,
+		Deployer:       s.deployer,
+		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
+		Sessions:       s.admins,
+		Hostname:       "node",
+		Host:           s.host,
+		PublicIP:       s.publicIP,
+		Docker:         s.docker,
+		Events:         s.events,
+		Now:            s.clock.Now,
+		After:          s.clock.After,
+		Stopping:       s.stopping,
+		AdminToken:     adminToken,
+		WebhookSecret:  cfg.webhookSecret,
+		Dashboard:      dash,
+		AdminTools:     service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: s.runtime, Log: log}),
+		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
+		Log:            log,
+	}
+	s.srv = httptest.NewTLSServer(httpapi.NewHandler(deps))
 	t.Cleanup(s.srv.Close)
+	s.tools.Config.Handler = httpapi.NewAdminToolsHandler(deps)
+	s.tools.StartTLS()
+	t.Cleanup(s.tools.Close)
 	s.client = s.srv.Client()
 	s.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return s
@@ -277,7 +290,13 @@ func withQuery(name, value string) option {
 // whole response.
 func (s *seam) do(method, path, body string, opts ...option) response {
 	s.t.Helper()
-	req, err := http.NewRequestWithContext(s.t.Context(), method, s.srv.URL+path, strings.NewReader(body))
+	return s.doAt(s.srv.URL, method, path, body, opts...)
+}
+
+// doAt is do on the server at base: the Dashboard's, or the tools'.
+func (s *seam) doAt(base, method, path, body string, opts ...option) response {
+	s.t.Helper()
+	req, err := http.NewRequestWithContext(s.t.Context(), method, base+path, strings.NewReader(body))
 	if err != nil {
 		s.t.Fatalf("new request: %v", err)
 	}

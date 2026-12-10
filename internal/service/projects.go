@@ -44,7 +44,7 @@ func (s *ProjectService) Rename(ctx context.Context, id, name string) (domain.Pr
 	return s.projects.GetProject(ctx, id)
 }
 
-// Delete removes the Project's network, then the Project. It is refused
+// Delete removes the Project's pgAdmin and networks, then the Project. It is refused
 // while the Project has Apps or Databases, and when Docker won't remove
 // the network.
 func (s *ProjectService) Delete(ctx context.Context, id string) error {
@@ -66,8 +66,13 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return errProjectHasDatabases
 		}
 	}
-	if err := s.runtime.RemoveNetwork(ctx, networkName(id)); err != nil {
-		return fmt.Errorf("%w: Docker didn't remove the Project's network: %v", domain.ErrConflict, err)
+	if err := s.runtime.RemoveLabelled(ctx, domain.PgAdminLabel, id); err != nil {
+		return fmt.Errorf("remove the Project's pgAdmin: %w", err)
+	}
+	for _, network := range []string{databasesNetworkName(id), networkName(id)} {
+		if err := s.runtime.RemoveNetwork(ctx, network); err != nil {
+			return fmt.Errorf("%w: Docker didn't remove the Project's network: %v", domain.ErrConflict, err)
+		}
 	}
 	return s.projects.DeleteProject(ctx, id)
 }

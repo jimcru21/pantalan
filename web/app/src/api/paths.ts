@@ -75,6 +75,8 @@ export const databasePaths = {
   action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
   /** The Database Log as Server-Sent Events. */
   logStream: (id: string) => `${database(id)}/log/stream`,
+  /** A page that redirects to the Database's admin tool, on the Dashboard's second port. */
+  adminTool: (id: string) => `${database(id)}/admin-tool`,
   /** PUT the daily Backup switch and how many scheduled Backups are kept. */
   backupSchedule: (id: string) => `${database(id)}/backup-schedule`,
   /** GET the Database's Backups, POST to take one now. */
