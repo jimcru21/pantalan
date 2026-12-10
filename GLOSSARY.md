@@ -32,6 +32,10 @@ _Avoid_: Snapshot, dump, export
 A PostgreSQL or MariaDB server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
 _Avoid_: DB service, database app, template
 
+**Size**:
+One of a fixed list of capacities for a **Database**, from Small to 2XLarge, that sets how much CPU and memory it may use and how many connections it accepts. The **Admin** picks it at creation and can change it later, which restarts the Database.
+_Avoid_: Plan, tier, performance preset
+
 **Domain**:
 A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
 _Avoid_: Host, URL, route
