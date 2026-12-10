@@ -24,7 +24,13 @@ import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
 import { UsagePanel } from "@/components/usage";
-import { formatRevision, formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import {
+  formatRevision,
+  formatTook,
+  formatUTCDateTime,
+  revisionLabel,
+  startedAt,
+} from "@/lib/format";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -356,7 +362,7 @@ function Recent({ deployments, all }: { deployments: Deployment[]; all: string }
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
+            <Td>{formatUTCDateTime(startedAt(d))}</Td>
             <Td>
               <Took deployment={d} />
             </Td>
@@ -401,7 +407,7 @@ function History({ deployments }: { deployments: Deployment[] }) {
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
+            <Td>{formatUTCDateTime(startedAt(d))}</Td>
             <Td>
               <Took deployment={d} />
             </Td>

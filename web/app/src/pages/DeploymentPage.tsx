@@ -112,6 +112,7 @@ function facts(d: Deployment): [string, ReactNode][] {
     [revisionLabel(d), d.commit ? <Mono>{d.commit}</Mono> : <Pending />],
     ["Image", d.image ? <Mono>{d.image}</Mono> : <Pending />],
     ["Queued", utc(d.created_at)],
+    ["Started", d.started_at ? utc(d.started_at) : <Pending />],
     ["Finished", d.finished_at ? utc(d.finished_at) : <Pending />],
   ];
   const took = formatTook(d);
