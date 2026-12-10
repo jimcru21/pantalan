@@ -36,7 +36,7 @@ export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTa
     <Tabs
       id="docker"
       value={open}
-      onValueChange={(tab) => onOpen(tab as NodeTab)}
+      onValueChange={(tab) => tab && onOpen(tab as NodeTab)}
       className="min-w-0 gap-3"
     >
       <TabsList
