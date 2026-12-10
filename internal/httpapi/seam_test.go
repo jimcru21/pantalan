@@ -53,11 +53,12 @@ type seam struct {
 	// again around its new services (serve).
 	deps                  httpapi.Deps
 	handler, toolsHandler atomic.Pointer[http.Handler]
-	deployer  *service.Deployer
-	runtime   *fakeRuntime
-	builder   *fakeBuilder
-	router    *fakeRouter
-	certs     *fakeCertificates
+
+	deployer *service.Deployer
+	runtime  *fakeRuntime
+	builder  *fakeBuilder
+	router   *fakeRouter
+	certs    *fakeCertificates
 	// certificates is the services' Certificate status, for a simulated
 	// restart (see restartCertificates).
 	certificates *service.CertificateService
