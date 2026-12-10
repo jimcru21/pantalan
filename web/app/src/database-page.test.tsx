@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
-import type { Backup } from "@/api/generated/domain";
+import type { Backup, DatabaseCapacity } from "@/api/generated/domain";
 import type {
   AppListItem,
   ContainerStats,
@@ -9,7 +9,6 @@ import type {
   DatabaseConnection,
   BackupSchedule,
   DatabasePassword,
-  DatabaseCapacity,
   DatabaseSize,
   ErrorResponse,
   DatabaseStorage,

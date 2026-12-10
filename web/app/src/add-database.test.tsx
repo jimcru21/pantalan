@@ -2,12 +2,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type {
   Database,
-  DatabaseCapacity,
   DatabaseConnection,
   DatabaseSettings,
   ErrorResponse,
   GitHubConnection,
 } from "@/api/generated/httpapi";
+import type { DatabaseCapacity } from "@/api/generated/domain";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDatabase, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";

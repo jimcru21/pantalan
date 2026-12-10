@@ -3,12 +3,16 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered, useApps } from "@/api/apps";
 import { request } from "@/api/client";
-import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
+import {
+  BackupRunning,
+  DatabaseStarting,
+  type Backup,
+  type DatabaseCapacity,
+} from "@/api/generated/domain";
 import type {
   BackupSchedule,
   ContainerStats,
   Database,
-  DatabaseCapacity,
   DatabaseConnection,
   DatabasePassword,
   DatabaseSettings,

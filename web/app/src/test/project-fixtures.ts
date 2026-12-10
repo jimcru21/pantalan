@@ -1,8 +1,8 @@
 // Stubbed endpoints for the Projects pages, typed by the generated API
 // types.
 import { screen } from "@testing-library/react";
-import type { Project } from "@/api/generated/domain";
-import type { AppListItem, Database, DatabaseCapacity } from "@/api/generated/httpapi";
+import type { DatabaseCapacity, Project } from "@/api/generated/domain";
+import type { AppListItem, Database } from "@/api/generated/httpapi";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 import { renderApp } from "./render";

@@ -448,20 +448,21 @@ func (s *DatabaseService) withActivity(db domain.Database) domain.Database {
 }
 
 // Capacity returns the Node's CPUs and memory, and the memory the Sizes
-// of all Databases add up to, whatever their state: the Dashboard warns
-// when that exceeds the Node's.
-func (s *DatabaseService) Capacity(ctx context.Context) (cpus int, memory, databases int64, err error) {
-	if cpus, memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
-		return 0, 0, 0, fmt.Errorf("read the Node's totals: %w", err)
+// of all Databases add up to.
+func (s *DatabaseService) Capacity(ctx context.Context) (domain.DatabaseCapacity, error) {
+	var c domain.DatabaseCapacity
+	var err error
+	if c.CPUs, c.Memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
+		return c, fmt.Errorf("read the Node's totals: %w", err)
 	}
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
-		return 0, 0, 0, err
+		return c, err
 	}
 	for _, db := range dbs {
-		databases += domain.DatabaseSizes[db.Size].Memory
+		c.DatabasesMemory += domain.DatabaseSizes[db.Size].Memory
 	}
-	return cpus, memory, databases, nil
+	return c, nil
 }
 
 // ConnectionURL is the URL the Project's Apps connect to db with, on the

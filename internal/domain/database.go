@@ -47,6 +47,16 @@ const (
 	Size2XLarge Size = "2xlarge"
 )
 
+// DatabaseCapacity is the Node's CPUs and memory (bytes), which no
+// Size may exceed, and the memory all Databases' Sizes add up to,
+// whatever their state: the Dashboard warns when that exceeds the
+// Node's.
+type DatabaseCapacity struct {
+	CPUs            int   `json:"cpus"`
+	Memory          int64 `json:"memory"`
+	DatabasesMemory int64 `json:"databases_memory"`
+}
+
 // SizeLimits are what a Size gives a Database.
 type SizeLimits struct {
 	CPUs        float64

@@ -1,7 +1,8 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { useCreateDatabase, useDatabaseCapacity, useDatabaseConnection } from "@/api/databases";
-import type { Database, DatabaseCapacity, DatabaseSettings } from "@/api/generated/httpapi";
+import type { DatabaseCapacity } from "@/api/generated/domain";
+import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
 import {
