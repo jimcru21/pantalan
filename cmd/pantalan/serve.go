@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/build"
@@ -185,12 +186,14 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// The daily Backups: checked at once, then once a minute.
 	backupTicks := time.NewTicker(time.Minute)
 	defer backupTicks.Stop()
-	go databases.RunSchedule(ctx, backupTicks.C)
+	// Waited for on the way out, like the sampler: they use the store.
+	var workers sync.WaitGroup
+	workers.Go(func() { databases.RunSchedule(ctx, backupTicks.C) })
 	// Admin tools idle for 30 minutes are stopped: checked once a minute.
 	idleTicks := time.NewTicker(time.Minute)
 	defer idleTicks.Stop()
-	go adminTools.RunIdleStop(ctx, idleTicks.C)
-	go databases.WatchOutOfMemory(ctx)
+	workers.Go(func() { adminTools.RunIdleStop(ctx, idleTicks.C) })
+	workers.Go(func() { databases.WatchOutOfMemory(ctx) })
 
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})
@@ -208,6 +211,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		stop()
 		<-samplerDone
 		<-eventsDone
+		workers.Wait()
 	}()
 
 	apps := service.NewAppService(store, store, deployer, domainCerts)
