@@ -181,6 +181,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}
 	}()
 
+	// The daily Backups: checked at once, then once a minute.
+	backupTicks := time.NewTicker(time.Minute)
+	defer backupTicks.Stop()
+	go databases.RunSchedule(ctx, backupTicks.C)
+
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})
 	go func() {

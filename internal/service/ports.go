@@ -79,6 +79,10 @@ type DatabaseRepository interface {
 	// failed, or "" for none. It returns domain.ErrNotFound when there is
 	// no such Database.
 	SetDatabaseRestoreError(ctx context.Context, id, reason string) error
+	// SetDatabaseBackupSchedule records whether the Database is backed up
+	// daily and how many scheduled Backups it keeps. It returns
+	// domain.ErrNotFound when there is no such Database.
+	SetDatabaseBackupSchedule(ctx context.Context, id string, daily bool, keep int) error
 	// DeleteDatabase returns domain.ErrNotFound when there is no such
 	// Database.
 	DeleteDatabase(ctx context.Context, id string) error

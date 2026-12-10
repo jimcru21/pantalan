@@ -238,11 +238,31 @@ export interface Database {
    */
   restore_error?: string;
   /**
+   * DailyBackups is whether it is backed up at 02:00 each day, and
+   * KeepBackups how many of those scheduled Backups are kept.
+   */
+  daily_backups: boolean;
+  keep_backups: number /* int */;
+  /**
+   * ScheduledBackupFailed is whether its last scheduled Backup failed.
+   */
+  scheduled_backup_failed?: boolean;
+  /**
    * Activity is what Pantalan is doing to it now, if anything.
    */
   activity?: DatabaseActivity;
   created_at: string /* RFC 3339 */;
 }
+/**
+ * How many scheduled Backups a Database keeps: DefaultKeepBackups unless
+ * the Admin picks another, from 1 to MaxKeepBackups.
+ */
+export const DefaultKeepBackups = 7;
+/**
+ * How many scheduled Backups a Database keeps: DefaultKeepBackups unless
+ * the Admin picks another, from 1 to MaxKeepBackups.
+ */
+export const MaxKeepBackups = 30;
 /**
  * BackupKind is why a Backup was taken.
  */
@@ -251,6 +271,11 @@ export type BackupKind = string;
  * BackupManual: the Admin asked for it. It stays until they delete it.
  */
 export const BackupManual: BackupKind = "manual";
+/**
+ * BackupScheduled: the daily Backup. Only the Database's last
+ * KeepBackups done ones are kept.
+ */
+export const BackupScheduled: BackupKind = "scheduled";
 /**
  * BackupBeforeRestore: taken just before a restore, to get back to.
  * It stays until the Admin deletes it.
