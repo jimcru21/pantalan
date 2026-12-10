@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -34,13 +35,14 @@ type NotificationService struct {
 	webhookSender WebhookSender
 	after         func(time.Duration) <-chan time.Time
 	log           *slog.Logger
+	changes       *broadcaster
 }
 
 func NewNotificationService(deps NotificationDeps) *NotificationService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &NotificationService{repo: deps.Repo, now: deps.Now, webhookSender: deps.Webhook, after: deps.After, log: deps.Log}
+	return &NotificationService{repo: deps.Repo, now: deps.Now, webhookSender: deps.Webhook, after: deps.After, log: deps.Log, changes: &broadcaster{subs: map[chan struct{}]struct{}{}}}
 }
 
 // Notify records a Notification of kind about subject, unless one of the
@@ -60,6 +62,7 @@ func (s *NotificationService) Notify(ctx context.Context, kind domain.Notificati
 		return fmt.Errorf("record notification: %w", err)
 	}
 	if stored {
+		s.changes.signal()
 		s.sendToWebhook(ctx, n)
 	}
 	return nil
@@ -86,5 +89,46 @@ func (s *NotificationService) Unseen(ctx context.Context) (int, error) {
 
 // MarkAllSeen marks every Notification seen.
 func (s *NotificationService) MarkAllSeen(ctx context.Context) error {
-	return s.repo.MarkNotificationsSeen(ctx)
+	if err := s.repo.MarkNotificationsSeen(ctx); err != nil {
+		return err
+	}
+	s.changes.signal()
+	return nil
+}
+
+// Changes subscribes to the Notifications changing: one is recorded, or
+// all are marked seen. The channel holds one waiting signal; more while
+// it waits are dropped, since they mean the same. stop unsubscribes.
+func (s *NotificationService) Changes() (changed <-chan struct{}, stop func()) {
+	return s.changes.subscribe()
+}
+
+// broadcaster signals each subscriber without ever waiting on one. It is
+// in memory: only the running service records Notifications.
+type broadcaster struct {
+	mu   sync.Mutex
+	subs map[chan struct{}]struct{}
+}
+
+func (b *broadcaster) subscribe() (<-chan struct{}, func()) {
+	c := make(chan struct{}, 1)
+	b.mu.Lock()
+	b.subs[c] = struct{}{}
+	b.mu.Unlock()
+	return c, func() {
+		b.mu.Lock()
+		delete(b.subs, c)
+		b.mu.Unlock()
+	}
+}
+
+func (b *broadcaster) signal() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for c := range b.subs {
+		select {
+		case c <- struct{}{}:
+		default: // one is already waiting
+		}
+	}
 }

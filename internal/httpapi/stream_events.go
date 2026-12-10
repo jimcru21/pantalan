@@ -1,11 +1,11 @@
 package httpapi
 
-// The log streams' named events and what their done events can say. tygo
+// The streams' named events and what their done events can say. tygo
 // generates these for the SPA (web/app/src/api/generated/httpapi.ts), so
 // renaming one here breaks the SPA's type check instead of its streams.
 
-// StreamEvent names a Server-Sent Event of a log stream. Output itself
-// comes in unnamed "message" events.
+// StreamEvent names a Server-Sent Event of a stream. A log's output
+// itself comes in unnamed "message" events.
 type StreamEvent string
 
 const (
@@ -16,6 +16,10 @@ const (
 	// Its data is a Deployment Log's final Deployment status, or one of
 	// the StreamEnd reasons.
 	StreamDone StreamEvent = "done"
+	// NotificationsChanged is the Notification stream's only event, with
+	// no meaningful data: a Notification was recorded or all were marked
+	// seen, so the Notifications are worth reading again.
+	NotificationsChanged StreamEvent = "changed"
 )
 
 // StreamEnd is a done event's data when a stream ends for a reason other
