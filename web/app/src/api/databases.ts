@@ -5,6 +5,7 @@ import { retryUnlessAnswered, useApps } from "@/api/apps";
 import { request } from "@/api/client";
 import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
 import type {
+  BackupSchedule,
   Database,
   DatabaseCapacity,
   DatabaseConnection,
@@ -70,6 +71,19 @@ export function useBackUpNow(id: string) {
   return useMutation({
     mutationFn: () => request<Backup>(databasePaths.backups(id), { method: "POST" }),
     onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
+  });
+}
+
+/** PUT the daily Backup switch and keep-last number. Resolves to the Database so set. */
+export function useSetBackupSchedule(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: BackupSchedule) =>
+      request<Database>(databasePaths.backupSchedule(id), { method: "PUT", json: body }),
+    onSuccess: (db) => {
+      client.setQueryData(databaseKeys.one(id), db);
+      void client.invalidateQueries({ queryKey: databaseKeys.all });
+    },
   });
 }
 

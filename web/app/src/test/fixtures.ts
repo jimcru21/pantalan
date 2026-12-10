@@ -46,6 +46,8 @@ export function aDatabase(fields: Partial<Database> = {}): Database {
     username: "shop",
     database_name: "app",
     state: "running",
+    daily_backups: true,
+    keep_backups: 7,
     created_at: "2026-11-01T09:00:00Z",
     ...fields,
   };

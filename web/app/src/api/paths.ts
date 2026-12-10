@@ -69,6 +69,8 @@ export const databasePaths = {
   action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
   /** The Database Log as Server-Sent Events. */
   logStream: (id: string) => `${database(id)}/log/stream`,
+  /** PUT the daily Backup switch and how many scheduled Backups are kept. */
+  backupSchedule: (id: string) => `${database(id)}/backup-schedule`,
   /** GET the Database's Backups, POST to take one now. */
   backups: (id: string) => `${database(id)}/backups`,
   /** DELETE one Backup. */

@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { DatabaseFailed, DatabaseStarting } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
@@ -66,6 +67,12 @@ export function DatabaseCard({
       </div>
       <p className="m-0 flex items-center gap-2">
         <DatabaseState state={db.state} />
+        {db.scheduled_backup_failed && (
+          <span className="flex items-center gap-1 text-meta text-destructive">
+            <TriangleAlert aria-hidden className="size-3.5" />
+            Last daily Backup failed
+          </span>
+        )}
       </p>
       <p className="m-0 flex min-w-0 gap-2 border-t pt-3">
         <span className="truncate text-muted-foreground">
