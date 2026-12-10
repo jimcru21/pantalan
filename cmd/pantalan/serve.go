@@ -31,6 +31,7 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/source"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"github.com/pantalan/pantalan/internal/webhook"
 	"github.com/pantalan/pantalan/web"
 )
 
@@ -110,10 +111,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	})
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
 	notifications := service.NewNotificationService(service.NotificationDeps{
-		Repo:   store,
-		Now:    world.now,
-		Client: &http.Client{Timeout: 10 * time.Second},
-		Log:    log,
+		Repo:    store,
+		Now:     world.now,
+		Webhook: webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
+		Log:     log,
 	})
 	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS, Projects: store, Notifications: notifications})
 	certificates.CertificateService = domainCerts

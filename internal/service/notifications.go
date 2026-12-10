@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -20,9 +19,8 @@ const (
 type NotificationDeps struct {
 	Repo NotificationRepository
 	Now  func() time.Time
-	// Client sends to the Notification Webhook; its Timeout bounds each
-	// attempt.
-	Client *http.Client
+	// Webhook sends to the Notification Webhook.
+	Webhook WebhookSender
 	// After times the wait between attempts; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 	Log   *slog.Logger
@@ -31,18 +29,18 @@ type NotificationDeps struct {
 // NotificationService keeps the Notifications and sends them to the
 // Notification Webhook. Notify is the one way one is recorded.
 type NotificationService struct {
-	repo   NotificationRepository
-	now    func() time.Time
-	client *http.Client
-	after  func(time.Duration) <-chan time.Time
-	log    *slog.Logger
+	repo          NotificationRepository
+	now           func() time.Time
+	webhookSender WebhookSender
+	after         func(time.Duration) <-chan time.Time
+	log           *slog.Logger
 }
 
 func NewNotificationService(deps NotificationDeps) *NotificationService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &NotificationService{repo: deps.Repo, now: deps.Now, client: deps.Client, after: deps.After, log: deps.Log}
+	return &NotificationService{repo: deps.Repo, now: deps.Now, webhookSender: deps.Webhook, after: deps.After, log: deps.Log}
 }
 
 // Notify records a Notification of kind about subject, unless one of the
