@@ -67,6 +67,8 @@ export const databasePaths = {
   action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
   /** The Database Log as Server-Sent Events. */
   logStream: (id: string) => `${database(id)}/log/stream`,
+  /** A page that redirects to the Database's admin tool, on the Dashboard's second port. */
+  adminTool: (id: string) => `${database(id)}/admin-tool`,
 };
 
 const connections = "/api/v1/github-connections";

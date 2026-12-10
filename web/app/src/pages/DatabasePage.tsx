@@ -7,8 +7,14 @@ import {
   useDatabaseConnection,
   useDatabaseStorage,
 } from "@/api/databases";
-import { DatabaseFailed, DatabaseStarting, DatabaseRunning } from "@/api/generated/domain";
+import {
+  DatabaseFailed,
+  DatabaseStarting,
+  DatabaseRunning,
+  EnginePostgreSQL,
+} from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
+import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
@@ -115,8 +121,8 @@ function StorageUsed({ id }: { id: string }) {
   return <>{storage.data ? formatBytes(storage.data.used) : "–"}</>;
 }
 
-// Stop and Restart while it runs (or starts), Start otherwise. A refusal
-// shows under them.
+// Stop and Restart while it runs (or starts), Start otherwise, and Open
+// pgAdmin while it runs. A refusal shows under them.
 function StateButtons({ db }: { db: Database }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
@@ -139,6 +145,17 @@ function StateButtons({ db }: { db: Database }) {
         </>
       ) : (
         button("start", "Start")
+      )}
+      {db.state === DatabaseRunning && db.engine === EnginePostgreSQL && (
+        // A new tab: the API sends it on to pgAdmin's Starting page.
+        <a
+          href={databasePaths.adminTool(db.id)}
+          target="_blank"
+          rel="noopener"
+          className={buttonClass.secondary}
+        >
+          Open pgAdmin
+        </a>
       )}
       {action.error && (
         <p role="alert" className="m-0 basis-full text-meta text-destructive">
