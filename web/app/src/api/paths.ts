@@ -55,10 +55,16 @@ const database = (id: string) => `${databases}/${encodeURIComponent(id)}`;
 export const databasePaths = {
   /** GET the Databases list (?project_id= for one Project's), POST a new Database. */
   databases,
-  /** GET one Database. */
+  /** GET and DELETE one Database. */
   database,
   /** GET the Database's password and connection URL. */
   connection: (id: string) => `${database(id)}/connection`,
+  /** GET how many bytes the Database's data takes. */
+  storage: (id: string) => `${database(id)}/storage`,
+  /** POST to stop, start or restart the Database. */
+  action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
+  /** The Database Log as Server-Sent Events. */
+  logStream: (id: string) => `${database(id)}/log/stream`,
 };
 
 const connections = "/api/v1/github-connections";

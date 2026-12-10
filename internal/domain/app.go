@@ -260,14 +260,20 @@ func InternalName(name string) string {
 	return strings.TrimSuffix(b.String(), "-")
 }
 
-// Links returns the IDs of the Apps among apps that app links to, sorted
-// and never nil: those in its Project, other than itself, whose Internal
-// name one of its env var values addresses as a hostname (ADR 0007).
-func Links(app App, apps []App) []string {
+// Links returns the IDs of the Apps among apps and the Databases among
+// dbs that app links to, sorted and never nil: those in its Project,
+// other than itself, whose Internal name one of its env var values
+// addresses as a hostname (ADR 0007).
+func Links(app App, apps []App, dbs []Database) []string {
 	links := []string{}
 	for _, other := range apps {
 		if other.ID != app.ID && other.ProjectID == app.ProjectID && addressesHost(app.Env, InternalName(other.Name)) {
 			links = append(links, other.ID)
+		}
+	}
+	for _, db := range dbs {
+		if db.ProjectID == app.ProjectID && addressesHost(app.Env, InternalName(db.Name)) {
+			links = append(links, db.ID)
 		}
 	}
 	slices.Sort(links)

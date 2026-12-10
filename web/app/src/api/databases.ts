@@ -1,16 +1,23 @@
 // The Databases API as TanStack queries and mutations. A refused create
 // fails with an ApiError whose `field` names the setting it's about.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered } from "@/api/apps";
 import { request } from "@/api/client";
 import { DatabaseStarting } from "@/api/generated/domain";
-import type { Database, DatabaseConnection, DatabaseSettings } from "@/api/generated/httpapi";
+import type {
+  Database,
+  DatabaseConnection,
+  DatabaseSettings,
+  DatabaseStorage,
+} from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 
 export const databaseKeys = {
   all: ["databases"] as const,
   project: (projectId: string) => ["databases", "project", projectId] as const,
+  one: (id: string) => ["databases", id] as const,
   connection: (id: string) => ["databases", id, "connection"] as const,
+  storage: (id: string) => ["databases", id, "storage"] as const,
 };
 
 /**
@@ -28,13 +35,70 @@ export function useProjectDatabases(projectId: string) {
   });
 }
 
-/** The one answer holding the Database's password: it and the connection URL. */
-export function useDatabaseConnection(id: string) {
+/**
+ * One Database, by ID. An unknown ID fails at once with a 404
+ * (isNotFound). Polled like the list, so its state moves on screen.
+ */
+export function useDatabase(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.one(id),
+    queryFn: () => request<Database>(databasePaths.database(id)),
+    retry: retryUnlessAnswered,
+    refetchInterval: (query) => (query.state.data?.state === DatabaseStarting ? 2_000 : 5_000),
+  });
+}
+
+/** How many bytes the Database's data takes: slow to read, so once a minute. */
+export function useDatabaseStorage(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.storage(id),
+    queryFn: () => request<DatabaseStorage>(databasePaths.storage(id)),
+    retry: retryUnlessAnswered,
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * The one answer holding the Database's password: it and the connection
+ * URL. Not fetched while `enabled` is false.
+ */
+export function useDatabaseConnection(id: string, enabled = true) {
   return useQuery({
     queryKey: databaseKeys.connection(id),
     queryFn: () => request<DatabaseConnection>(databasePaths.connection(id)),
     retry: retryUnlessAnswered,
+    enabled,
   });
+}
+
+/** POST stop, start or restart. Resolves to the Database as the action left it. */
+export function useDatabaseAction(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "stop" | "start" | "restart") =>
+      request<Database>(databasePaths.action(id, action), { method: "POST" }),
+    onSuccess: (db) => {
+      client.setQueryData(databaseKeys.one(id), db);
+      void client.invalidateQueries({ queryKey: databaseKeys.all });
+    },
+  });
+}
+
+/**
+ * DELETE /api/v1/databases/{id}: removes the Database, its container and
+ * its data. The caller leaves the Database's page, then drops its queries
+ * with forgetDatabase.
+ */
+export function useDeleteDatabase(id: string) {
+  return useMutation({
+    mutationFn: () => request<void>(databasePaths.database(id), { method: "DELETE" }),
+  });
+}
+
+/** Drops a deleted Database's queries, and refreshes the lists it was in. */
+export function forgetDatabase(client: QueryClient, id: string) {
+  client.removeQueries({ queryKey: databaseKeys.one(id) });
+  void client.invalidateQueries({ queryKey: databaseKeys.all });
 }
 
 /** POST /api/v1/databases. Resolves to the new Database, which starts on its own. */

@@ -70,7 +70,8 @@ export interface App extends domain.App {
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
  * Deployment so the list can show each App's status without a request per
  * App. LatestDeployment is missing for an App never deployed. Links are
- * the IDs of the Apps it links to (ADR 0007), sorted, empty for none.
+ * the IDs of the Apps and Databases it links to (ADR 0007), sorted, empty
+ * for none.
  */
 export interface AppListItem extends App {
   links: string[];
@@ -109,6 +110,14 @@ export interface Database extends domain.Database {
 export interface DatabaseConnection {
   password: string;
   url: string;
+}
+/**
+ * DatabaseStorage is the answer of GET /api/v1/databases/{id}/storage:
+ * how many bytes the Database's data takes on the Node. Reading it is
+ * slow (a second or so), so it isn't part of every Database response.
+ */
+export interface DatabaseStorage {
+  used: number /* int64 */;
 }
 
 //////////
@@ -598,3 +607,8 @@ export const AppLogNoLiveDeployment: StreamEnd = "no-live-deployment";
  * while its Deployment Log streamed.
  */
 export const DeploymentLogDeleted: StreamEnd = "deleted";
+/**
+ * DatabaseLogStopped: the Database is stopped or failed (or deleted),
+ * so its container writes no more.
+ */
+export const DatabaseLogStopped: StreamEnd = "stopped";

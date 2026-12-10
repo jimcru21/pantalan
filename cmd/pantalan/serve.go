@@ -139,7 +139,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	if err := domainCerts.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Log: log, Now: world.now})
+	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, Log: log, Now: world.now})
 	if err := databases.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of databases: %w", err)
 	}
@@ -186,7 +187,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		sampler.Run(ctx, world.SampleTicks)
 		close(samplerDone)
 	}()
-	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
 	events := nodeinfo.NewEventStream(dockerAPI, log)
 	eventsDone := make(chan struct{})
 	go func() {
