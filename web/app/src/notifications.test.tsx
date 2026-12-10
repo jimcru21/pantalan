@@ -1,7 +1,12 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Notification } from "@/api/generated/domain";
-import type { UnseenNotifications } from "@/api/generated/httpapi";
+import type {
+  ErrorResponse,
+  NotificationWebhook,
+  NotificationWebhookURL,
+  UnseenNotifications,
+} from "@/api/generated/httpapi";
 import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -29,6 +34,26 @@ function notificationsApi(notifications: Notification[]): Api {
     "POST /api/v1/notifications/seen": () => {
       kept = kept.map((n) => ({ ...n, seen: true }));
       return status(204);
+    },
+    ...webhookApi(),
+  };
+}
+
+// The Notification Webhook the server keeps: only its host is answered.
+// It refuses a URL that isn't absolute http or https.
+function webhookApi(host = ""): Api {
+  let saved = host;
+  return {
+    "GET /api/v1/notifications/webhook": () => json<NotificationWebhook>({ host: saved }),
+    "PUT /api/v1/notifications/webhook": async (request) => {
+      const { url } = (await request.clone().json()) as NotificationWebhookURL;
+      if (url !== "" && !/^https?:\/\/[^/]+/.test(url))
+        return json<ErrorResponse>(
+          { error: "the Notification Webhook must be an absolute http or https URL", field: "url" },
+          { status: 400 },
+        );
+      saved = url === "" ? "" : new URL(url).host;
+      return json<NotificationWebhook>({ host: saved });
     },
   };
 }
@@ -113,5 +138,98 @@ describe("the Notifications page", () => {
     renderApp("/notifications", { api: notificationsApi([]) });
 
     expect(await screen.findByText("No Notifications yet.")).toBeInTheDocument();
+  });
+});
+
+describe("the Notification Webhook form", () => {
+  function renderPage(api: Api) {
+    return renderApp("/notifications", { api: { ...notificationsApi([]), ...api } });
+  }
+
+  it("sits above the list and shows the saved webhook's host, never its URL", async () => {
+    renderPage(webhookApi("discord.com"));
+
+    const form = await screen.findByRole("region", { name: "Notification Webhook" });
+    expect(
+      await within(form).findByText("Sending each Notification to discord.com."),
+    ).toBeInTheDocument();
+    expect(within(form).getByLabelText("Webhook URL")).toHaveValue("");
+    expect(
+      form.compareDocumentPosition(await screen.findByText("No Notifications yet.")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("saves a URL, then shows its host", async () => {
+    const { user, calls } = renderPage(webhookApi());
+    expect(await screen.findByText("No Notification Webhook is set.")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Webhook URL"), "https://hooks.slack.com/services/T/B/x");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("Sending each Notification to hooks.slack.com."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Webhook URL")).toHaveValue("");
+    const put = calls.find((c) => c.method === "PUT");
+    expect(await put!.request.json()).toEqual({ url: "https://hooks.slack.com/services/T/B/x" });
+  });
+
+  it("shows a refused URL's error beside the field", async () => {
+    const { user } = renderPage(webhookApi());
+    const input = await screen.findByLabelText("Webhook URL");
+
+    await user.type(input, "ftp://x");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("the Notification Webhook must be an absolute http or https URL"),
+    ).toBeInTheDocument();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveValue("ftp://x");
+  });
+
+  it("turns the webhook off when saved empty", async () => {
+    const { user } = renderPage(webhookApi("discord.com"));
+    await screen.findByText("Sending each Notification to discord.com.");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("No Notification Webhook is set.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send test message" })).toBeDisabled();
+  });
+
+  it("says when the test message was sent", async () => {
+    const { user, calls } = renderPage({
+      ...webhookApi("discord.com"),
+      "POST /api/v1/notifications/webhook/test": () => status(204),
+    });
+
+    await screen.findByText("Sending each Notification to discord.com.");
+    await user.click(screen.getByRole("button", { name: "Send test message" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Test message sent.");
+    expect(calls.filter((c) => c.path === "/api/v1/notifications/webhook/test")).toHaveLength(1);
+  });
+
+  it("shows why the test message failed next to the button", async () => {
+    const { user } = renderPage({
+      ...webhookApi("discord.com"),
+      "POST /api/v1/notifications/webhook/test": () =>
+        json<ErrorResponse>(
+          {
+            error:
+              "the Notification Webhook failed: discord.com answered 500 Internal Server Error",
+          },
+          { status: 502 },
+        ),
+    });
+
+    await screen.findByText("Sending each Notification to discord.com.");
+    await user.click(screen.getByRole("button", { name: "Send test message" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "the Notification Webhook failed: discord.com answered 500 Internal Server Error",
+    );
   });
 });
