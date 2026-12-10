@@ -38,7 +38,11 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	case code != 0:
 		return fmt.Errorf("changing the password exited with %d: %s", code, lastLines(out, backupErrorTail))
 	}
-	return s.deps.Databases.SetDatabasePassword(ctx, id, password)
+	if err := s.deps.Databases.SetDatabasePassword(ctx, id, password); err != nil {
+		return err
+	}
+	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
+	return nil
 }
 
 // PasswordCommand is the command that gives db's user password inside

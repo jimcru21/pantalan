@@ -264,6 +264,12 @@ func (r *Runtime) Stop(ctx context.Context, containerID string) error {
 	return err
 }
 
+// Resume starts the stopped container again with docker start.
+func (r *Runtime) Resume(ctx context.Context, containerID string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "start", containerID))
+	return err
+}
+
 // RemoveVolume removes the named volume; one that isn't there counts as
 // removed.
 func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
@@ -318,7 +324,8 @@ func (r *Runtime) Remove(ctx context.Context, containerID string) error {
 }
 
 // RemoveLabelled force-removes the containers labelled key=value, running
-// or not.
+// or not, with their anonymous volumes (pgAdmin's image declares one);
+// named volumes stay.
 func (r *Runtime) RemoveLabelled(ctx context.Context, key, value string) error {
 	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label="+key+"="+value))
 	if err != nil {
@@ -328,7 +335,7 @@ func (r *Runtime) RemoveLabelled(ctx context.Context, key, value string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err = execx.Output(exec.CommandContext(ctx, r.bin, append([]string{"rm", "--force"}, ids...)...))
+	_, err = execx.Output(exec.CommandContext(ctx, r.bin, append([]string{"rm", "--force", "--volumes"}, ids...)...))
 	return err
 }
 

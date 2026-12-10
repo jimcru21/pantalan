@@ -320,6 +320,7 @@ func (*fakeRuntime) ExecStream(context.Context, string, []string, io.Reader, io.
 }
 func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
 func (*fakeRuntime) Stop(context.Context, string) error                { return nil }
+func (*fakeRuntime) Resume(context.Context, string) error              { return nil }
 func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }
 func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)    { return 0, 0, nil }
 func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(string, time.Time)) error {

@@ -320,7 +320,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 |---|---|---|
 | `PANTALAN_ADMIN_TOKEN` | *(generated)* | Bearer token for the API |
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | Dashboard, API, webhooks (HTTPS) |
-| `PANTALAN_ADMIN_TOOLS_ADDR` | `:8444` | The Databases' admin tools (pgAdmin), HTTPS, for the signed-in Admin |
+| `PANTALAN_ADMIN_TOOLS_ADDR` | `:8444` | The Databases' admin tools (pgAdmin, phpMyAdmin), HTTPS, for the signed-in Admin |
 | `PANTALAN_PROXY_ADDR` | `:80` | Where apps are served |
 | `PANTALAN_PROXY_TLS_ADDR` | `:443` | Where apps are served over HTTPS, for Domains with a Certificate; if it can't be bound, apps are served over HTTP only |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | Database, builds, logs, certificate |

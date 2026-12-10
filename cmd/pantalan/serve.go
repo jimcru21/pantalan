@@ -140,7 +140,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, BackupDir: filepath.Join(cfg.DataDir, "backups"), Log: log, Now: world.now})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: world.now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, AdminTools: adminTools, BackupDir: filepath.Join(cfg.DataDir, "backups"), Log: log, Now: world.now})
 	if err := databases.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of databases: %w", err)
 	}
@@ -185,6 +186,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	backupTicks := time.NewTicker(time.Minute)
 	defer backupTicks.Stop()
 	go databases.RunSchedule(ctx, backupTicks.C)
+	// Admin tools idle for 30 minutes are stopped: checked once a minute.
+	idleTicks := time.NewTicker(time.Minute)
+	defer idleTicks.Stop()
+	go adminTools.RunIdleStop(ctx, idleTicks.C)
 	go databases.WatchOutOfMemory(ctx)
 
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
@@ -245,7 +250,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		AdminToken:     cfg.AdminToken,
 		WebhookSecret:  cfg.WebhookSecret,
 		Dashboard:      dash,
-		AdminTools:     service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log}),
+		AdminTools:     adminTools,
 		AdminToolsPort: adminToolsPort,
 		Log:            log,
 	}

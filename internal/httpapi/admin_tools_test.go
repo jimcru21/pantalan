@@ -30,7 +30,7 @@ func (s *seam) pgAdminAnswers() *fakePgAdmin {
 		pg.mu.Lock()
 		pg.last = r.Clone(r.Context())
 		pg.mu.Unlock()
-		io.WriteString(w, "pgAdmin at "+r.URL.Path)
+		io.WriteString(w, "tool at "+r.URL.Path)
 	}))
 	s.t.Cleanup(srv.Close)
 	s.runtime.listenAt(srv.Listener.Addr().String())
@@ -57,14 +57,21 @@ func (s *seam) toolGet(path string, opts ...option) response {
 // tools port, as the Starting page does, and returns its answer.
 func (s *seam) openedPgAdmin(project string, opts ...option) response {
 	s.t.Helper()
+	return s.openedTool(pgAdminPath(project), opts...)
+}
+
+// openedTool waits up to 5s for the admin tool at path to answer on the
+// tools port, as the Starting page does, and returns its answer.
+func (s *seam) openedTool(path string, opts ...option) response {
+	s.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		got := s.toolGet(pgAdminPath(project), opts...)
+		got := s.toolGet(path, opts...)
 		if got.status == http.StatusOK {
 			return got
 		}
 		if got.status != http.StatusServiceUnavailable || time.Now().After(deadline) {
-			s.t.Fatalf("GET %s on the tools port = %d %q, want the Starting page, then pgAdmin", pgAdminPath(project), got.status, got.body)
+			s.t.Fatalf("GET %s on the tools port = %d %q, want the Starting page, then the tool", path, got.status, got.body)
 		}
 		time.Sleep(time.Millisecond)
 	}
@@ -102,7 +109,7 @@ func TestPgAdminShowsAStartingPageThenSwitchesToPgAdmin(t *testing.T) {
 	if first.status != http.StatusServiceUnavailable || !strings.Contains(first.body, "Starting pgAdmin") || !strings.Contains(first.body, `http-equiv="refresh"`) {
 		t.Fatalf("first GET of pgAdmin = %d %q, want 503 and a Starting page that reloads itself", first.status, first.body)
 	}
-	if got := s.openedPgAdmin(s.project(), session); got.body != "pgAdmin at "+pgAdminPath(s.project()) {
+	if got := s.openedPgAdmin(s.project(), session); got.body != "tool at "+pgAdminPath(s.project()) {
 		t.Errorf("pgAdmin once up = %q, want pgAdmin's answer at the same path", got.body)
 	}
 }

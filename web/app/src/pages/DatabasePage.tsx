@@ -134,8 +134,8 @@ function StorageUsed({ id }: { id: string }) {
 }
 
 // Stop and Restart while it runs (or starts), Start otherwise, all
-// disabled while a Backup runs, and Open pgAdmin while it runs. A refusal
-// shows under them.
+// disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin) while it
+// runs. A refusal shows under them.
 function StateButtons({ db }: { db: Database }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
@@ -159,15 +159,15 @@ function StateButtons({ db }: { db: Database }) {
       ) : (
         button("start", "Start")
       )}
-      {db.state === DatabaseRunning && db.engine === EnginePostgreSQL && (
-        // A new tab: the API sends it on to pgAdmin's Starting page.
+      {db.state === DatabaseRunning && (
+        // A new tab: the API sends it on to the tool's Starting page.
         <a
           href={databasePaths.adminTool(db.id)}
           target="_blank"
           rel="noopener"
           className={buttonClass.secondary}
         >
-          Open pgAdmin
+          Open {db.engine === EnginePostgreSQL ? "pgAdmin" : "phpMyAdmin"}
         </a>
       )}
       {action.error && (

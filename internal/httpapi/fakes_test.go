@@ -416,19 +416,19 @@ func (r *fakeRuntime) pullsWithLogins() []fakePull {
 }
 
 type fakeContainer struct {
-	name, upstream string
-	image          string
-	port           int // published; 0 for none
-	network, alias string
-	alsoNetwork    string // a second network, where it answers to alias too
-	env            map[string]string
-	labels         map[string]string
-	mounts         []service.Mount
-	stopTimeout    time.Duration
-	cpus           float64
-	memory, shm    int64
-	args           []string
-	exited         bool // it stopped, on its own or by Stop
+	id, name, upstream string
+	image              string
+	port               int // published; 0 for none
+	network, alias     string
+	alsoNetwork        string // a second network, where it answers to alias too
+	env                map[string]string
+	labels             map[string]string
+	mounts             []service.Mount
+	stopTimeout        time.Duration
+	cpus               float64
+	memory, shm        int64
+	args               []string
+	exited             bool // it stopped, on its own or by Stop
 }
 
 func (r *fakeRuntime) addImage(image string) {
@@ -617,7 +617,7 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 	case spec.Port != 0:
 		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
 	}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
+	r.containers[ctr.ID] = fakeContainer{id: ctr.ID, name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
 		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes,
 		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args}
 	for _, m := range spec.Mounts {
@@ -828,6 +828,20 @@ func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
 		r.containers[id] = c
 		r.output.changed()
 	}
+	return nil
+}
+
+// Resume starts the stopped container again, as docker start does.
+func (r *fakeRuntime) Resume(_ context.Context, idOrName string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return fmt.Errorf("no such container: %s", idOrName)
+	}
+	c := r.containers[id]
+	c.exited = false
+	r.containers[id] = c
 	return nil
 }
 

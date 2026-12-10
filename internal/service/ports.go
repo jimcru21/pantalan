@@ -209,6 +209,9 @@ type Runtime interface {
 	// StopTimeout for it to exit. A stopped container stays stopped, also
 	// when the Node restarts. It succeeds when there is no such container.
 	Stop(ctx context.Context, containerID string) error
+	// Resume starts a stopped container (given its ID or its name) again,
+	// as it was.
+	Resume(ctx context.Context, containerID string) error
 	// RemoveVolume removes a named volume and its data. It succeeds when
 	// there is none.
 	RemoveVolume(ctx context.Context, name string) error

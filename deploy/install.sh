@@ -635,7 +635,7 @@ proxy_port() {
 	esac
 }
 
-# admin_tools_port: the port of the Databases' admin tools (pgAdmin), the
+# admin_tools_port: the port of the Databases' admin tools (pgAdmin, phpMyAdmin), the
 # Dashboard's second port, from PANTALAN_ADMIN_TOOLS_ADDR in the env file
 # when it's set there, else the service's default, 8444.
 admin_tools_port() {
