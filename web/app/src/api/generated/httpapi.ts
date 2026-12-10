@@ -548,6 +548,17 @@ export interface NodeEvent {
 }
 
 //////////
+// source: notifications.go
+
+/**
+ * UnseenNotifications is the body of GET /api/v1/notifications/unseen:
+ * how many Notifications the Admin hasn't seen.
+ */
+export interface UnseenNotifications {
+  count: number /* int */;
+}
+
+//////////
 // source: projects.go
 
 /**

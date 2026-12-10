@@ -1,6 +1,7 @@
 import { useState, type ReactElement, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
+  Bell,
   Boxes,
   ChevronLeft,
   GitBranch,
@@ -11,6 +12,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { StatusOK, StatusWarn, type Node } from "@/api/generated/httpapi";
 import { useNode } from "@/api/node";
+import { useUnseenNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { nodeLevels } from "@/components/node-level";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -29,6 +31,7 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
   { to: "/", label: "Overview", icon: LayoutDashboard, under: [] },
   { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps"] },
   { to: "/github-connections", label: "GitHub", icon: GitBranch, under: ["/github-connections/"] },
+  { to: "/notifications", label: "Notifications", icon: Bell, under: [] },
 ];
 
 /**
@@ -43,6 +46,7 @@ export function Shell() {
   const { pathname } = useLocation();
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
   const node = useNode();
+  const unseen = useUnseenNotifications().data?.count ?? 0;
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -67,23 +71,43 @@ export function Shell() {
           <Label collapsed={collapsed}>Pantalan</Label>
         </div>
         <nav aria-label="Dashboard" className="grid gap-0.5 p-2">
-          {nav.map(({ to, label, icon: Icon, under }) => (
-            <RailTip key={to} collapsed={collapsed} tip={label}>
-              <Link
-                to={to}
-                aria-current={
-                  pathname === to || under.some((p) => pathname.startsWith(p)) ? "page" : undefined
-                }
-                className={cn(
-                  navItem,
-                  "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
-                )}
-              >
-                <Icon aria-hidden className="size-4.5 flex-none" />
-                <Label collapsed={collapsed}>{label}</Label>
-              </Link>
-            </RailTip>
-          ))}
+          {nav.map(({ to, label, icon: Icon, under }) => {
+            const count = to === "/notifications" ? unseen : 0;
+            const name = count ? `${label}, ${count} unseen` : label;
+            return (
+              <RailTip key={to} collapsed={collapsed} tip={name}>
+                <Link
+                  to={to}
+                  aria-label={count ? name : undefined}
+                  aria-current={
+                    pathname === to || under.some((p) => pathname.startsWith(p))
+                      ? "page"
+                      : undefined
+                  }
+                  className={cn(
+                    navItem,
+                    "relative aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
+                  )}
+                >
+                  <Icon aria-hidden className="size-4.5 flex-none" />
+                  <Label collapsed={collapsed}>{label}</Label>
+                  {count > 0 && (
+                    // Beside the label; on the rail, on the icon's corner.
+                    <span
+                      className={cn(
+                        "rounded-full bg-sidebar-primary px-1.5 text-xs leading-4.5 font-semibold text-sidebar-primary-foreground",
+                        collapsed
+                          ? "absolute top-1 left-7"
+                          : "ml-auto max-sm:absolute max-sm:top-1 max-sm:left-7",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </Link>
+              </RailTip>
+            );
+          })}
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
           {node.data && <NodeStatus node={node.data} collapsed={collapsed} />}

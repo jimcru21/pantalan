@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps, /api/v1/projects, /api/v1/databases and /api/v1/github-connections the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects, /api/v1/databases, /api/v1/github-connections and /api/v1/notifications the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -118,4 +118,15 @@ export const githubPaths = {
       .split("/")
       .map(encodeURIComponent)
       .join("/")}/branches`,
+};
+
+const notifications = "/api/v1/notifications";
+
+export const notificationPaths = {
+  /** GET the Notifications, newest first. */
+  notifications,
+  /** GET how many are unseen. */
+  unseen: `${notifications}/unseen`,
+  /** POST: mark them all seen. */
+  seen: `${notifications}/seen`,
 };

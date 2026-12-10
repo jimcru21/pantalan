@@ -111,6 +111,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
 	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS})
 	certificates.CertificateService = domainCerts
+	notifications := service.NewNotificationService(store, world.now)
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
@@ -120,13 +121,15 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
 		},
-		Runtime:      runtime,
-		Health:       health.NewHTTP(),
-		Router:       router,
-		Certificates: domainCerts,
-		Scheduler:    jobs,
-		DataDir:      cfg.DataDir,
-		Log:          log,
+		Runtime:       runtime,
+		Health:        health.NewHTTP(),
+		Router:        router,
+		Certificates:  domainCerts,
+		Scheduler:     jobs,
+		Projects:      store,
+		Notifications: notifications,
+		DataDir:       cfg.DataDir,
+		Log:           log,
 	})
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
@@ -243,6 +246,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Deployer:       deployer,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
 		GitHub:         githubService,
+		Notifications:  notifications,
 		Sessions:       admins,
 		Hostname:       hostname,
 		Host:           sampler,

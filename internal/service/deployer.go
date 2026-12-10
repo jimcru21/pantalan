@@ -35,8 +35,14 @@ type DeployerDeps struct {
 	// their Certificates.
 	Certificates *CertificateService
 	Scheduler    Scheduler
-	DataDir      string // holds builds/ (scratch checkouts) and logs/
-	Log          *slog.Logger
+	// Projects names an App's Project in the Notification of its failed
+	// Deployment.
+	Projects ProjectRepository
+	// Notifications records a Notification for each failed Deployment;
+	// nil records none.
+	Notifications *NotificationService
+	DataDir       string // holds builds/ (scratch checkouts) and logs/
+	Log           *slog.Logger
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 }
@@ -529,7 +535,32 @@ func (d *Deployer) finish(ctx context.Context, dep *domain.Deployment, runErr er
 	if err := d.deps.Deployments.SaveDeployment(context.WithoutCancel(ctx), *dep); err != nil {
 		return errors.Join(runErr, fmt.Errorf("save deployment: %w", err))
 	}
+	if runErr != nil {
+		d.notifyFailed(context.WithoutCancel(ctx), *dep)
+	}
 	return runErr
+}
+
+// notifyFailed records the Notification of dep's failure. An App that is
+// gone, deleted while it deployed, notifies nothing.
+func (d *Deployer) notifyFailed(ctx context.Context, dep domain.Deployment) {
+	if d.deps.Notifications == nil {
+		return
+	}
+	app, err := d.deps.Apps.GetApp(ctx, dep.AppID)
+	if err != nil {
+		d.deps.Log.Warn("no notification of a failed deployment", "deployment", dep.ID, "err", err)
+		return
+	}
+	project, err := d.deps.Projects.GetProject(ctx, app.ProjectID)
+	if err != nil {
+		project.Name = app.ProjectID
+	}
+	subject := domain.NotificationSubject{ID: app.ID, Name: app.Name, ProjectID: app.ProjectID, ProjectName: project.Name}
+	message := fmt.Sprintf("%s in %s failed to deploy: %s", app.Name, project.Name, dep.Error)
+	if err := d.deps.Notifications.Notify(ctx, domain.NotificationDeploymentFailed, subject, message); err != nil {
+		d.deps.Log.Error("notify of a failed deployment", "deployment", dep.ID, "err", err)
+	}
 }
 
 func (d *Deployer) retire(ctx context.Context, dep domain.Deployment) {
