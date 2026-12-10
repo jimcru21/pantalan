@@ -74,6 +74,9 @@ export const databasePaths = {
   /** DELETE one Backup. */
   backup: (id: string, backupId: string) =>
     `${database(id)}/backups/${encodeURIComponent(backupId)}`,
+  /** POST to restore one Backup into its Database. */
+  restore: (id: string, backupId: string) =>
+    `${database(id)}/backups/${encodeURIComponent(backupId)}/restore`,
   /** GET one Backup's file, as stored. */
   backupDownload: (id: string, backupId: string) =>
     `${database(id)}/backups/${encodeURIComponent(backupId)}/download`,

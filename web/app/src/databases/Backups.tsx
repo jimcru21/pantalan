@@ -1,21 +1,35 @@
-import type { ReactNode } from "react";
-import { useBackUpNow, useDatabaseBackups, useDeleteBackup } from "@/api/databases";
-import { BackupFailed, BackupRunning, type Backup } from "@/api/generated/domain";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useBackUpNow,
+  useDatabaseBackups,
+  useDeleteBackup,
+  useRestoreBackup,
+} from "@/api/databases";
+import {
+  BackupDone,
+  BackupFailed,
+  BackupRunning,
+  DatabaseRestoring,
+  DatabaseRunning,
+  EngineMariaDB,
+  type Backup,
+} from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { pillClass } from "@/apps/DeploymentStatus";
 import { Dialog } from "@/components/dialog";
-import { buttonClass, FormAlert } from "@/components/form";
+import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { databasePaths } from "@/api/paths";
 import { formatBytes, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const kinds: Record<string, string> = { manual: "Manual" };
+const kinds: Record<string, string> = { manual: "Manual", before_restore: "Before restore" };
 
 /**
- * The Backups tab's panel: Back up now, the total size, every Backup with
- * Download and Delete, and what a Backup holds.
+ * The Backups tab's panel: Back up now, why the last restore failed, the
+ * total size, every Backup with Download, Restore and Delete, and what a
+ * Backup holds.
  */
 export function BackupsPanel({ db }: { db: Database }) {
   const backups = useDatabaseBackups(db.id);
@@ -37,6 +51,11 @@ export function BackupsPanel({ db }: { db: Database }) {
     >
       {backUp.error && <Alert>{backUp.error.message}</Alert>}
       {backups.error && <Alert>{backups.error.message}</Alert>}
+      {db.restore_error && (
+        <Alert>
+          <span className="whitespace-pre-wrap">{db.restore_error}</span>
+        </Alert>
+      )}
       <BackupTable db={db} backups={backups.data} />
       <p className="m-0 flex flex-wrap justify-between gap-3 border-t px-4 py-2.5 text-meta text-muted-foreground">
         <span>
@@ -90,6 +109,7 @@ function BackupTable({ db, backups }: { db: Database; backups: Backup[] | undefi
                     Download
                   </a>
                 )}
+                {b.state === BackupDone && <RestoreBackupButton db={db} backup={b} />}
                 <DeleteBackupButton db={db} backup={b} />
               </span>
             )}
@@ -156,13 +176,99 @@ function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
   );
 }
 
-/** "Backing up" beside a Database's state while a Backup of it runs. */
+/**
+ * Restore, on a done Backup of a running Database: a modal dialog that
+ * says everything in the database is replaced and makes the Admin type
+ * the Database's name, exactly, before its button works.
+ */
+function RestoreBackupButton({ db, backup }: { db: Database; backup: Backup }) {
+  const restore = useRestoreBackup(db.id);
+  const confirm = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState("");
+  const matches = typed === db.name;
+
+  const submit = (event: FormEvent, close: () => void) => {
+    event.preventDefault();
+    if (!matches || restore.isPending) return;
+    restore.mutate(backup.id, { onSuccess: close });
+  };
+
+  return (
+    <Dialog
+      label="Restore"
+      openerClass={buttonClass.small}
+      openerDisabled={db.state !== DatabaseRunning || !!db.activity}
+      width="md"
+      described
+      initialFocus={confirm}
+      onOpen={() => {
+        setTyped("");
+        restore.reset();
+      }}
+    >
+      {({ titleId, descriptionId, close }) => (
+        <form onSubmit={(e) => submit(e, close)} className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Restore {db.name}?
+          </h2>
+          <div id={descriptionId} className="grid gap-2 text-meta">
+            <p className="m-0">
+              Restoring the Backup taken {formatUTCDateTime(backup.created_at)} UTC replaces
+              everything in the database {db.database_name} with what it held then.
+            </p>
+            <p className="m-0">
+              A "Before restore" Backup is taken first; if it fails, nothing is restored. Linked
+              Apps keep running, and may see errors while it runs.
+            </p>
+            {db.engine === EngineMariaDB && (
+              <p className="m-0 font-medium">
+                A MariaDB restore can't be rolled back: if it fails partway, restore the "Before
+                restore" Backup to get back.
+              </p>
+            )}
+          </div>
+          {restore.error && <FormAlert>Couldn't restore it: {restore.error.message}</FormAlert>}
+          <Field label={`Type ${db.name} to confirm`}>
+            {(c) => (
+              <input
+                {...c}
+                ref={confirm}
+                name="confirm"
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className={`${inputClass} font-mono`}
+              />
+            )}
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!matches || restore.isPending}
+              className={cn(buttonClass.primary, "bg-destructive")}
+            >
+              {restore.isPending && <Spinner />}
+              Restore Backup
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+/** "Backing up" or "Restoring" beside a Database's state while one runs. */
 export function DatabaseActivity({ db }: { db: Database }) {
   if (!db.activity) return null;
   return (
     <span className={cn(pillClass, "bg-progress-soft text-progress")}>
       <Spinner className="size-3" />
-      Backing up
+      {db.activity === DatabaseRestoring ? "Restoring" : "Backing up"}
     </span>
   );
 }
