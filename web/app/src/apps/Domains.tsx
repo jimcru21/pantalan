@@ -182,7 +182,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                       }
                       className={cn(
                         inputClass,
-                        "h-8 w-auto shrink-0 bg-transparent px-2 text-meta",
+                        "h-8 w-auto shrink-0 bg-transparent px-2 py-0 text-meta",
                       )}
                     >
                       <option value={AuthorityNone}>None</option>
