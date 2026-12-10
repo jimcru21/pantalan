@@ -3,6 +3,7 @@ import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { useDismissAppOutOfMemory } from "@/api/app-mutations";
+import { ApiError } from "@/api/client";
 import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
@@ -182,9 +183,12 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
   );
 }
 
-// The live container's memory against its limit and its CPU now.
+// The live container's memory against its limit and its CPU now; none
+// while it isn't running (a 409), as a stopped Database shows none.
 function Usage({ appId }: { appId: string }) {
-  return <UsagePanel stats={useAppStats(appId, true).data} />;
+  const stats = useAppStats(appId, true);
+  if (stats.error instanceof ApiError && stats.error.status === 409) return null;
+  return <UsagePanel stats={stats.data} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */
