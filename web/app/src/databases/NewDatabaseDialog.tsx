@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
-import { useCreateDatabase, useDatabaseCapacity, useDatabaseConnection } from "@/api/databases";
-import type { DatabaseCapacity } from "@/api/generated/domain";
+import { useCreateDatabase, useNodeCapacity, useDatabaseConnection } from "@/api/databases";
+import type { NodeCapacity } from "@/api/generated/domain";
 import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
@@ -67,7 +67,7 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
-  const node = useDatabaseCapacity().data;
+  const node = useNodeCapacity().data;
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",
@@ -211,7 +211,7 @@ export function SizeChoices({
   disabled,
   onChange,
 }: {
-  node?: DatabaseCapacity;
+  node?: NodeCapacity;
   value?: string;
   disabled?: boolean;
   onChange: (size: string) => void;
@@ -267,7 +267,7 @@ export function Overcommit({
   bytes,
   current = 0,
 }: {
-  node?: DatabaseCapacity;
+  node?: NodeCapacity;
   bytes: number;
   current?: number;
 }) {

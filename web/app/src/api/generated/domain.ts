@@ -208,12 +208,12 @@ export const SizeLarge: Size = "large";
 export const SizeXLarge: Size = "xlarge";
 export const Size2XLarge: Size = "2xlarge";
 /**
- * DatabaseCapacity is the Node's CPUs and memory (bytes), which no
+ * NodeCapacity is the Node's CPUs and memory (bytes), which no
  * Size or Limit may exceed, and the memory all Databases' Sizes and all
  * Apps' memory Limits add up to, whatever their state: the Dashboard
  * warns when that exceeds the Node's.
  */
-export interface DatabaseCapacity {
+export interface NodeCapacity {
   cpus: number /* int */;
   memory: number /* int64 */;
   committed_memory: number /* int64 */;

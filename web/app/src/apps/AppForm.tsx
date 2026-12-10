@@ -2,7 +2,7 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import { Link } from "react-router";
 import { BuildDockerfile, BuildImage, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
-import { useDatabaseCapacity } from "@/api/databases";
+import { useNodeCapacity } from "@/api/databases";
 import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
 import { GitHubSource } from "@/apps/GitHubSource";
@@ -395,7 +395,7 @@ function LimitsOvercommit({
   mb: string;
   currentMB: string;
 }) {
-  const node = useDatabaseCapacity().data;
+  const node = useNodeCapacity().data;
   const bytes = (v: string) => (Number(v) || 0) * 2 ** 20;
   return (
     <div className={className}>

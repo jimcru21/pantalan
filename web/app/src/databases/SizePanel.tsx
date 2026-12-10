@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useChangeSize, useDatabaseCapacity, useLinkedApps } from "@/api/databases";
+import { useChangeSize, useNodeCapacity, useLinkedApps } from "@/api/databases";
 import { DatabaseStarting, DatabaseStopped } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { Modal } from "@/components/dialog";
@@ -16,7 +16,7 @@ import { Overcommit, SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialo
  * while a Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
-  const node = useDatabaseCapacity().data;
+  const node = useNodeCapacity().data;
   const change = useChangeSize(db.id);
   const linked = useLinkedApps(db);
   const [picked, setPicked] = useState<string>();

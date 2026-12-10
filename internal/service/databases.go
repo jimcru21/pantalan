@@ -483,8 +483,8 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 
 // Capacity returns the Node's CPUs and memory, and the memory the Sizes
 // of all Databases and the memory Limits of all Apps add up to.
-func (s *DatabaseService) Capacity(ctx context.Context) (domain.DatabaseCapacity, error) {
-	var c domain.DatabaseCapacity
+func (s *DatabaseService) Capacity(ctx context.Context) (domain.NodeCapacity, error) {
+	var c domain.NodeCapacity
 	var err error
 	if c.CPUs, c.Memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
 		return c, fmt.Errorf("read the Node's totals: %w", err)

@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { DatabaseCapacity, Project } from "@/api/generated/domain";
+import type { NodeCapacity, Project } from "@/api/generated/domain";
 import type {
   App,
   AppListItem,
@@ -706,11 +706,11 @@ describe("editing an App", () => {
 describe("an App's Limits", () => {
   const MiB = 2 ** 20;
   const app = anApp({ id: "app7", name: "shop", cpu_limit: 1.5, memory_limit_mb: null });
-  const editApi = (a: App, capacity?: DatabaseCapacity): Api => ({
+  const editApi = (a: App, capacity?: NodeCapacity): Api => ({
     ...appPageApi(a, []),
     ...projectsListApi([aProject()]),
     ...noConnections,
-    ...(capacity && { "GET /api/v1/databases/capacity": () => json<DatabaseCapacity>(capacity) }),
+    ...(capacity && { "GET /api/v1/databases/capacity": () => json<NodeCapacity>(capacity) }),
   });
 
   it("aren't on the New App form", async () => {

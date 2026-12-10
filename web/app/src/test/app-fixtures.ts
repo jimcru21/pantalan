@@ -1,7 +1,7 @@
 // Fixtures and stubbed endpoints for the Apps pages, typed by the
 // generated API types.
 import { screen, within } from "@testing-library/react";
-import type { DatabaseCapacity, Deployment, Project } from "@/api/generated/domain";
+import type { NodeCapacity, Deployment, Project } from "@/api/generated/domain";
 import type { App, AppListItem, ContainerStats, Database, Node } from "@/api/generated/httpapi";
 import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
@@ -44,7 +44,7 @@ export function appPageApi(
     "GET /api/v1/node": () => json<Node>(aNode()),
     "GET /api/v1/databases": () => json<Database[]>([]),
     "GET /api/v1/databases/capacity": () =>
-      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
+      json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
   };
 }
 

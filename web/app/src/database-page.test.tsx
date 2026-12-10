@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
-import type { Backup, DatabaseCapacity } from "@/api/generated/domain";
+import type { Backup, NodeCapacity } from "@/api/generated/domain";
 import type {
   AppListItem,
   ContainerStats,
@@ -41,7 +41,7 @@ function databasePageApi(
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases/capacity": () =>
-      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 256 * 2 ** 20 }),
+      json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 256 * 2 ** 20 }),
   };
   const set = (f: Partial<Database>) => (current = { ...current, ...f });
   const action = (state: Database["state"]) => () => json<Database>(set({ state }));
@@ -782,7 +782,7 @@ describe("changing the Size", () => {
   it("greys out Sizes larger than the Node and warns when all Databases would exceed its memory", async () => {
     const api = sizeApi({ size: "medium" });
     api["GET /api/v1/databases/capacity"] = () =>
-      json<DatabaseCapacity>({ cpus: 1, memory: 1.25 * GiB, committed_memory: 1 * GiB });
+      json<NodeCapacity>({ cpus: 1, memory: 1.25 * GiB, committed_memory: 1 * GiB });
     const { user, sizes } = await openSettings(api);
 
     await waitFor(() => expect(sizes.getByRole("radio", { name: /^XLarge/ })).toBeDisabled());
