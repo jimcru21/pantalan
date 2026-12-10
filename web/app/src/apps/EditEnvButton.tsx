@@ -9,6 +9,7 @@ import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import { engines } from "@/databases/engines";
+import { secretMask } from "@/lib/format";
 import {
   buttonClass,
   errorsFor,
@@ -246,7 +247,7 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
               const engine = engines[db.engine];
               // An engine this UI doesn't know has no port to show, nor to add.
               const address = engine ? `${db.internal_name}:${engine.port}` : db.internal_name;
-              const url = `${engine?.scheme ?? db.engine}://${db.username}:••••••••@${address}/${db.database_name}`;
+              const url = `${engine?.scheme ?? db.engine}://${db.username}:${secretMask}@${address}/${db.database_name}`;
               return (
                 <li key={db.id} className="flex items-center gap-3 text-meta">
                   <span className="min-w-0 truncate">{db.name}</span>

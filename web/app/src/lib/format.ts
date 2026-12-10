@@ -19,6 +19,9 @@ const twoDecimals = new Intl.NumberFormat(undefined, {
 });
 const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 
+/** What a hidden secret shows in its place: fixed length, so it says nothing about the value's. */
+export const secretMask = "••••••••";
+
 /**
  * A commit or an image digest as its first 7 characters, after any
  * "sha256:": "sha256:9f86d08…" is "9f86d08".

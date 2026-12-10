@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { useEnv } from "@/api/env";
 import { Alert, Table, Td } from "@/components/panel";
+import { secretMask } from "@/lib/format";
 
 // shortcut: Pantalan stores no secret flag, so a name or value that looks
 // like a credential is masked; add a per-var flag if this guesses wrong.
@@ -71,12 +72,11 @@ function Value({ name, value }: { name: string; value?: string }) {
       {shown ? (
         text
       ) : (
-        // Fixed length, so the mask says nothing about the value's.
         <span
           aria-label="Hidden"
           className="font-mono text-code tracking-widest text-muted-foreground"
         >
-          ••••••••
+          {secretMask}
         </span>
       )}
       <button
