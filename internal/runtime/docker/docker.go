@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -208,6 +209,44 @@ func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
 		return nil
 	}
 	return err
+}
+
+// VolumeSize reads the volume's size off docker system df, which walks
+// every volume, so it takes a second or so. Docker gives it to four
+// significant digits.
+func (r *Runtime) VolumeSize(ctx context.Context, name string) (int64, error) {
+	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "system", "df", "--verbose", "--format", "{{json .Volumes}}"))
+	if err != nil {
+		return 0, err
+	}
+	var volumes []struct{ Name, Size string }
+	if err := json.Unmarshal([]byte(out), &volumes); err != nil {
+		return 0, fmt.Errorf("read docker system df: %w", err)
+	}
+	for _, v := range volumes {
+		if v.Name == name {
+			return parseSize(v.Size), nil
+		}
+	}
+	return 0, nil
+}
+
+// parseSize reads a size as docker system df writes it ("3.656kB",
+// decimal units); 0 for one it doesn't give ("N/A").
+func parseSize(s string) int64 {
+	i := strings.IndexFunc(s, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	if i < 0 {
+		i = len(s)
+	}
+	n, err := strconv.ParseFloat(s[:i], 64)
+	if err != nil {
+		return 0
+	}
+	exp := strings.Index("BkMGTP", s[i:min(i+1, len(s))])
+	if exp < 0 {
+		return 0
+	}
+	return int64(math.Round(n * math.Pow(1000, float64(exp))))
 }
 
 func (r *Runtime) Remove(ctx context.Context, containerID string) error {

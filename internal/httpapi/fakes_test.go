@@ -710,6 +710,7 @@ func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
 		c := r.containers[id]
 		c.exited = true
 		r.containers[id] = c
+		r.output.changed()
 	}
 	return nil
 }
@@ -726,6 +727,13 @@ func (r *fakeRuntime) RemoveVolume(_ context.Context, name string) error {
 	}
 	delete(r.volumes, name)
 	return nil
+}
+
+// VolumeSize is how many bytes a test wrote to the volume.
+func (r *fakeRuntime) VolumeSize(_ context.Context, name string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return int64(len(r.volumes[name])), nil
 }
 
 // writeVolume has the volume hold data, as an engine writing to it would.

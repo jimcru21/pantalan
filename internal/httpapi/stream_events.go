@@ -32,6 +32,9 @@ const (
 	// DeploymentLogDeleted: the Deployment was deleted, with its App,
 	// while its Deployment Log streamed.
 	DeploymentLogDeleted StreamEnd = "deleted"
+	// DatabaseLogStopped: the Database is stopped or failed (or deleted),
+	// so its container writes no more.
+	DatabaseLogStopped StreamEnd = "stopped"
 )
 
 // message is the unnamed event that carries a log's output.
