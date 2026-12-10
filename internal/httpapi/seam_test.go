@@ -273,6 +273,16 @@ func (s *seam) restartDatabases() {
 	s.serve()
 }
 
+// restartAdminTools simulates a restart of what runs the admin tools: a
+// new AdminToolService, on the same store and runtime, which the
+// handlers serve. The DatabaseService still tells the one before of
+// changes, so change no Database after it.
+func (s *seam) restartAdminTools() {
+	s.adminTools = service.NewAdminToolService(service.AdminToolDeps{Databases: s.store, Runtime: s.runtime, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now})
+	s.deps.AdminTools = s.adminTools
+	s.serve()
+}
+
 // response is what a test may look at: status, headers and body.
 type response struct {
 	status int

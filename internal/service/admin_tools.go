@@ -198,14 +198,35 @@ func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 }
 
 // RunIdleStop stops, without removing, every tool that has had no
-// request for adminToolIdle, checking on each tick until ctx ends.
+// request for adminToolIdle, checking on each tick until ctx ends. A
+// tool left running from before Pantalan started counts as used at the
+// start.
 func (s *AdminToolService) RunIdleStop(ctx context.Context, ticks <-chan time.Time) {
+	s.adopt(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
 			s.stopIdle(ctx)
+		}
+	}
+}
+
+// adopt tracks the tool every Project with a Database of its engine may
+// have running, as just used, so the idle check stops it in time; one
+// that isn't there is stopped as a no-op.
+func (s *AdminToolService) adopt(ctx context.Context) {
+	dbs, err := s.deps.Databases.ListDatabases(ctx)
+	if err != nil {
+		s.deps.Log.Error("list databases for the admin tools", "err", err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, db := range dbs {
+		if key := (toolKey{db.ProjectID, db.Engine}); s.tools[key] == nil {
+			s.tools[key] = &adminTool{used: s.deps.Now()}
 		}
 	}
 }

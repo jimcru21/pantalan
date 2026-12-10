@@ -169,7 +169,9 @@ func TestAnAdminToolIsRemovedWithTheProjectsLastDatabaseOfItsEngine(t *testing.T
 // with its ticks in the test's hands.
 type idleStop struct{ ticks chan time.Time }
 
-// runIdleStop starts the admin tools' idle check, stopped when the test ends.
+// runIdleStop starts the admin tools' idle check, as Pantalan does at its
+// start, and returns once its first check has ended; it is stopped when
+// the test ends.
 func (s *seam) runIdleStop() *idleStop {
 	s.t.Helper()
 	ctx, cancel := context.WithCancel(s.t.Context())
@@ -179,7 +181,9 @@ func (s *seam) runIdleStop() *idleStop {
 		s.adminTools.RunIdleStop(ctx, ticks)
 	}()
 	s.t.Cleanup(sync.OnceFunc(func() { cancel(); <-done }))
-	return &idleStop{ticks: ticks}
+	idle := &idleStop{ticks: ticks}
+	idle.tick()
+	return idle
 }
 
 // tick runs a check and returns once it has ended.
@@ -221,5 +225,27 @@ func TestAnAdminToolStopsAfter30IdleMinutesAndStartsAgainOnOpen(t *testing.T) {
 	after, _ := s.runtime.labelled("pantalan.pgadmin", s.project())
 	if after.exited || after.id != before.id {
 		t.Errorf("pgAdmin after Open = %+v, want the same container (%s) running again", after, before.id)
+	}
+}
+
+func TestAnAdminToolLeftRunningAcrossAPantalanRestartStopsAfter30IdleMinutes(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabase("main")
+	s.openedPgAdmin(s.project(), session)
+
+	s.restartAdminTools()
+	idle := s.runIdleStop()
+	s.clock.advance(29 * time.Minute)
+	idle.tick()
+	if c, _ := s.runtime.labelled("pantalan.pgadmin", s.project()); c.exited {
+		t.Fatal("pgAdmin stopped 29 minutes after Pantalan started")
+	}
+
+	s.clock.advance(time.Minute)
+	idle.tick()
+	if c, ok := s.runtime.labelled("pantalan.pgadmin", s.project()); !ok || !c.exited {
+		t.Errorf("pgAdmin left running across a restart = %+v (found %v), want it stopped after 30 idle minutes", c, ok)
 	}
 }
