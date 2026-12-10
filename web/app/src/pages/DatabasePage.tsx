@@ -305,7 +305,7 @@ function Connection({ db }: { db: Database }) {
         ]}
       />
       <p className="m-0 border-t px-4 py-2.5 text-meta text-muted-foreground">
-        Only Apps in this Project reach it. To Link an App, add the connection from its env vars,
+        Only Apps in this Project reach it. To Link an App, add the Connection URL in its env vars,
         under "Databases in this Project".
       </p>
     </Panel>

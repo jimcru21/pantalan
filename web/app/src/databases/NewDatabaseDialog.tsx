@@ -301,7 +301,7 @@ function Choices({
   );
 }
 
-/** After Create: the connection URL, and where to add it to an App's env vars. */
+/** After Create: the Connection URL, and where to add it to an App's env vars. */
 function Created({ db, titleId, close }: { db: Database } & DialogParts) {
   const connection = useDatabaseConnection(db.id);
   return (
@@ -310,7 +310,7 @@ function Created({ db, titleId, close }: { db: Database } & DialogParts) {
         {db.name} is starting
       </h2>
       <p className="m-0 text-meta text-muted-foreground">
-        Add the connection from an App's env vars, under "Databases in this Project". Apps in this
+        Add the Connection URL in an App's env vars, under "Databases in this Project". Apps in this
         Project reach the Database at{" "}
         <code className="font-mono text-code">{db.internal_name}</code>.
       </p>

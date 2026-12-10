@@ -303,7 +303,7 @@ describe("the env editor", () => {
     expect(within(dialog).queryByLabelText("Env vars")).not.toBeInTheDocument();
   });
 
-  it("adds a Database's connection as six lines after the text on Add, and saves them", async () => {
+  it("adds a Database's Connection URL and its parts as six lines after the text on Add, and saves them", async () => {
     const url = "postgresql://shop:s3cret@main-db:5432/app";
     const env = envApi("# the shop\nSTRIPE_KEY=sk_live_secret");
     const { user, calls, dialog } = await openEnv({
@@ -402,7 +402,7 @@ describe("the env editor", () => {
     );
   });
 
-  it("shows why a Database's connection didn't load, and leaves the text as it was", async () => {
+  it("shows why Add didn't get a Database's Connection URL, and leaves the text as it was", async () => {
     const { user, dialog } = await openEnv({
       ...appPageApi(app, []),
       ...envApi().api,
