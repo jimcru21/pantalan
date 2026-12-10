@@ -36,6 +36,10 @@ _Avoid_: DB service, database app, template
 One of a fixed list of capacities for a **Database**, from Small to 2XLarge, that sets how much CPU and memory it may use and how many connections it accepts. The **Admin** picks it at creation and can change it later, which restarts the Database.
 _Avoid_: Plan, tier, performance preset
 
+**Limits**:
+The CPU and memory an **App** may use while it runs, each set by the **Admin** or left empty for no limit. A change takes effect on the App's next **Deployment**; building the App is not limited.
+_Avoid_: Size (for an App), resources, quota
+
 **Volume**:
 A path inside an **App**'s container whose files Pantalan keeps across **Deployments**, restarts and rollbacks: the App's own storage. An App can have several; each stays with its App when the App is renamed or moves **Project**, and its files are lost when it is removed or its App is deleted.
 _Avoid_: Disk, mount, persistent storage, bind mount
@@ -113,7 +117,7 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 ### Notifications
 
 **Notification**:
-A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** is killed for running out of memory, or the **Node**'s status gets worse. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
+A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** or an **App** is killed for running out of memory, or the **Node**'s status gets worse. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
 **Notification Webhook**:
