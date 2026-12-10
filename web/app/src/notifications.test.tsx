@@ -85,6 +85,46 @@ describe("the bell", () => {
     const bell = await screen.findByRole("button", { name: "Notifications" });
     expect(bell).toHaveTextContent(/^$/);
   });
+
+  it("opens a panel of cards, newest first, and marks them all seen", async () => {
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...notificationsApi([
+          aNotification({
+            id: "n2",
+            subject: { id: "app-2", name: "api", project_id: "p1", project_name: "shop" },
+            message: "api in shop failed to deploy: pull: denied",
+          }),
+          aNotification({ created_at: new Date(Date.now() - 2 * 3600_000).toISOString() }),
+        ]),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 2 unseen" }));
+
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(within(panel).getByRole("heading", { name: "Notifications" })).toHaveTextContent(
+      /^Notifications$/,
+    );
+    const [newest, older] = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(within(newest!).getByRole("heading", { name: "Deployment failed" })).toBeInTheDocument();
+    expect(newest).toHaveTextContent("api in shop failed to deploy: pull: denied");
+    expect(newest).toHaveTextContent("5m ago");
+    expect(within(newest!).getByRole("link", { name: "Open api" })).toHaveAttribute(
+      "href",
+      "/apps/app-2",
+    );
+    expect(older).toHaveTextContent("storefront in shop failed to deploy: build: compile error");
+    expect(older).toHaveTextContent("2h ago");
+
+    expect(await screen.findByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(1);
+  });
 });
 
 describe("the Notifications page", () => {
