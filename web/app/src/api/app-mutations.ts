@@ -8,6 +8,7 @@ import { request } from "@/api/client";
 import { appKeys } from "@/api/apps";
 import type { App, AppListItem, AppSettings, CreateAppRequest } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
+import type { StateAction } from "@/components/state-buttons";
 
 /** POST /api/v1/apps. Resolves to the new App, already in the cache. */
 export function useCreateApp() {
@@ -47,14 +48,14 @@ export function forgetApp(client: QueryClient, appId: string) {
 }
 
 /**
- * POST /api/v1/apps/{id}/stop (or start): acts on the App's live
+ * POST /api/v1/apps/{id}/stop (or start, or restart): acts on the App's live
  * container and resolves to the App with its run state, already in the
  * cache. Refused with a 409 when nothing is live.
  */
 export function useAppAction(appId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (action: "stop" | "start" | "restart") =>
+    mutationFn: (action: StateAction) =>
       request<App>(appPaths.action(appId, action), { method: "POST" }),
     onSuccess: (app) => {
       client.setQueryData(appKeys.app(appId), app);

@@ -51,7 +51,7 @@ func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // appAction answers the App, as GET does, once action on the App with
-// the path's ID is done: its Stop or Start.
+// the path's ID is done: its Stop, Start or Restart.
 func (h *handler) appAction(action func(ctx context.Context, id string) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := action(r.Context(), r.PathValue("id")); err != nil {
