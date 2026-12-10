@@ -31,7 +31,7 @@ func (s *seam) watchNodeStatus() *nodeWatch {
 	go func() {
 		defer close(done)
 		service.WatchNodeStatus(ctx, service.NodeWatchDeps{
-			Node:          nodeinfo.StatusReader{Host: s.host, Docker: s.docker},
+			Node:          &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
 			Notifications: s.notifications,
 			Hostname:      "node",
 			Log:           slog.New(slog.DiscardHandler),
@@ -86,13 +86,37 @@ func TestTheNodeStatusGettingWorseNotifiesEachTimeWithItsReasons(t *testing.T) {
 		t.Errorf("Notifications while it stays a problem = %+v, want still 2", ns)
 	}
 
-	// Better, then worse again: no hourly limit.
+	// Better, then worse again: no hourly limit. Docker is read once a
+	// minute.
 	s.docker.change(func(d *fakeDocker) { d.down = nil })
+	s.clock.advance(time.Minute)
 	w.tick()
 	dockerDown(s)
+	s.clock.advance(time.Minute)
 	w.tick()
 	if ns := s.listNotifications(); len(ns) != 3 {
 		t.Errorf("Notifications after it got better and worse again = %+v, want 3", ns)
+	}
+}
+
+func TestTheBackgroundCheckReadsDockerAtMostOnceAMinute(t *testing.T) {
+	s := newSeam(t)
+	healthyNode(s)
+	w := s.watchNodeStatus()
+
+	// Every host sample for the rest of the minute.
+	for range 11 {
+		s.clock.advance(nodeinfo.SampleInterval)
+		w.tick()
+	}
+	if got := s.docker.summaryReads(); got != 1 {
+		t.Errorf("Docker read %d times in its first minute, want once", got)
+	}
+
+	s.clock.advance(nodeinfo.SampleInterval)
+	w.tick()
+	if got := s.docker.summaryReads(); got != 2 {
+		t.Errorf("Docker read %d times once the minute is up, want twice", got)
 	}
 }
 

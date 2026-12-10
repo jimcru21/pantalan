@@ -49,7 +49,9 @@ moves into `service` behind a port. The Node's status is one:
 `service.NodeReading.Status` decides it for the overview and for
 `service.WatchNodeStatus`, the background check that notifies when it
 gets worse, which reads the Node through the `NodeReader` port that
-`nodeinfo.StatusReader` implements.
+`nodeinfo.StatusReader` implements: the host from the sampler, and
+Docker at most once a minute, since each read is several Engine API
+calls.
 
 ## Deploy pipeline
 

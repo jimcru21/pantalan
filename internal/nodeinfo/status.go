@@ -2,6 +2,7 @@ package nodeinfo
 
 import (
 	"context"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -39,16 +40,29 @@ func Disks(root Disk, docker DockerSummary, dockerErr error) []Disk {
 	return []Disk{docker.RootDisk, root}
 }
 
+// StatusDockerEvery is how often StatusReader reads Docker: each read is
+// several Engine API calls, while the host is sampled anyway.
+const StatusDockerEvery = time.Minute
+
 // StatusReader is the service.NodeReader over the sampler's latest host
-// sample and Docker's summary.
+// sample and Docker's summary, read at most once every
+// StatusDockerEvery by Now. It is for one goroutine.
 type StatusReader struct {
 	Host   interface{ Snapshot() Snapshot }
 	Docker interface {
 		Summary(ctx context.Context) (DockerSummary, error)
 	}
+	Now func() time.Time
+
+	readAt    time.Time // zero before the first read
+	summary   DockerSummary
+	dockerErr error
 }
 
-func (r StatusReader) ReadNode(ctx context.Context) service.NodeReading {
-	summary, err := r.Docker.Summary(ctx)
-	return StatusReading(r.Host.Snapshot(), summary, err)
+func (r *StatusReader) ReadNode(ctx context.Context) service.NodeReading {
+	if now := r.Now(); r.readAt.IsZero() || now.Sub(r.readAt) >= StatusDockerEvery {
+		r.summary, r.dockerErr = r.Docker.Summary(ctx)
+		r.readAt = now
+	}
+	return StatusReading(r.Host.Snapshot(), r.summary, r.dockerErr)
 }
