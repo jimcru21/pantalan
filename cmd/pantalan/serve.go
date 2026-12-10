@@ -272,7 +272,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// The Node's status is checked as often as the host is sampled.
 	nodeTicks := time.NewTicker(nodeinfo.SampleInterval)
 	defer nodeTicks.Stop()
-	workers.Go(func() { httpapi.WatchNodeStatus(ctx, deps, nodeTicks.C) })
+	nodeWatch := service.NodeWatchDeps{Node: nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI}, Notifications: notifications, Hostname: hostname, Log: log}
+	workers.Go(func() { service.WatchNodeStatus(ctx, nodeWatch, nodeTicks.C) })
 	// One each: serving HTTP/2 writes to it.
 	dashboardTLS := func() *tls.Config {
 		return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // nodeEvents serves the event ring, which outlives Docker going down.
@@ -79,7 +80,7 @@ func (h *handler) nodeContainers(w http.ResponseWriter, r *http.Request) {
 			State:   c.State,
 			Health:  c.HealthStatus(),
 			Status:  c.Status,
-			Trouble: containerTrouble(c),
+			Trouble: service.ContainerTrouble(c.State, c.HealthStatus()),
 			Ports:   ports(c.Ports),
 		}
 		if id, ok := c.Labels[domain.AppLabel]; ok {

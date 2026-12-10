@@ -140,6 +140,11 @@ type NotificationRepository interface {
 	SetNotificationWebhook(ctx context.Context, url string) error
 }
 
+// NodeReader reads the Node for its status.
+type NodeReader interface {
+	ReadNode(ctx context.Context) NodeReading
+}
+
 // ErrWebhook is a Notification Webhook that couldn't be reached or didn't
 // answer 2xx.
 var ErrWebhook = errors.New("the Notification Webhook failed")

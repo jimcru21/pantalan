@@ -45,7 +45,11 @@ the `publicip` resolver in, and `httpapi` never builds one. There is no use case
 no rule, no state and no write, only data to render, so a service port
 would be a pass-through that re-declares every `nodeinfo` type. If a
 read ever grows a rule (an alert, a decision a deployment acts on), it
-moves into `service` behind a port.
+moves into `service` behind a port. The Node's status is one:
+`service.NodeReading.Status` decides it for the overview and for
+`service.WatchNodeStatus`, the background check that notifies when it
+gets worse, which reads the Node through the `NodeReader` port that
+`nodeinfo.StatusReader` implements.
 
 ## Deploy pipeline
 

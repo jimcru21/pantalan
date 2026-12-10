@@ -3,12 +3,13 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/pantalan/pantalan/internal/httpapi"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // The Node's status, checked in the background by the rule GET
@@ -29,7 +30,12 @@ func (s *seam) watchNodeStatus() *nodeWatch {
 	w, done := &nodeWatch{ticks: make(chan time.Time)}, make(chan struct{})
 	go func() {
 		defer close(done)
-		httpapi.WatchNodeStatus(ctx, s.deps, w.ticks)
+		service.WatchNodeStatus(ctx, service.NodeWatchDeps{
+			Node:          nodeinfo.StatusReader{Host: s.host, Docker: s.docker},
+			Notifications: s.notifications,
+			Hostname:      "node",
+			Log:           slog.New(slog.DiscardHandler),
+		}, w.ticks)
 	}()
 	s.t.Cleanup(sync.OnceFunc(func() { cancel(); <-done }))
 	w.tick()
