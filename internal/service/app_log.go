@@ -25,6 +25,9 @@ var (
 	// ErrReplaced ends an App Log: a new Deployment replaced the
 	// container it was following.
 	ErrReplaced = errors.New("a new Deployment replaced the container")
+	// ErrAppStopped ends an App Log: the Admin stopped the App, so its
+	// container writes no more until it is started.
+	ErrAppStopped = errors.New("the App is stopped")
 )
 
 // AppLogLine is one piece of an App Log and where it is in it.
@@ -65,12 +68,14 @@ func NewAppLogs(deps AppLogDeps) *AppLogs {
 // AppLogTail lines (or, given a cursor, what came after it), then each
 // line as the container writes it. When the container stops while its
 // Deployment is still live, Docker restarts it, and Follow goes on with
-// the restarted container's output.
+// the restarted container's output, unless the Admin stopped the App.
 //
 // It returns domain.ErrNotFound when there is no such App,
 // ErrNoLiveDeployment when the App has no live Deployment (or no longer
 // exists), ErrReplaced when a new Deployment replaced the container
-// (before the cursor's, too), ctx's error when ctx ends, or send's error.
+// (before the cursor's, too), ErrAppStopped once the stopped App's
+// container has sent all it wrote, ctx's error when ctx ends, or send's
+// error.
 func (s *AppLogs) Follow(ctx context.Context, appID string, after AppLogCursor, send func(AppLogLine) error) error {
 	if _, err := s.deps.Apps.GetApp(ctx, appID); err != nil {
 		return err
@@ -123,6 +128,17 @@ func (s *AppLogs) Follow(ctx context.Context, appID string, after AppLogCursor, 
 			return fmt.Errorf("get deployment: %w", err)
 		case followed.Status != domain.DeploymentLive:
 			return ErrReplaced
+		}
+		// Stop records the App stopped just after the container stops: a
+		// follow that sees the stop first finds it on the next round.
+		app, err := s.deps.Apps.GetApp(ctx, appID)
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			return ErrNoLiveDeployment
+		case err != nil:
+			return fmt.Errorf("get app: %w", err)
+		case app.RunState == domain.AppStopped:
+			return ErrAppStopped
 		}
 		select {
 		case <-ctx.Done():

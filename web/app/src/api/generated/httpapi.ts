@@ -676,6 +676,11 @@ export const AppLogNoLiveDeployment: StreamEnd = "no-live-deployment";
  */
 export const DeploymentLogDeleted: StreamEnd = "deleted";
 /**
+ * AppLogStopped: the Admin stopped the App, so its container writes
+ * no more until it is started.
+ */
+export const AppLogStopped: StreamEnd = "stopped";
+/**
  * DatabaseLogStopped: the Database is stopped or failed (or deleted),
  * so its container writes no more.
  */
