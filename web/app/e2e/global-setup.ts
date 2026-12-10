@@ -23,7 +23,8 @@ export default async function globalSetup() {
   if (!existsSync(bin)) throw new Error(`no binary at ${bin}: run make build first`);
 
   const dataDir = await mkdtemp(join(tmpdir(), "pantalan-smoke-"));
-  const [dashboardPort, proxyPort, proxyTLSPort] = [
+  const [dashboardPort, adminToolsPort, proxyPort, proxyTLSPort] = [
+    await freePort(),
     await freePort(),
     await freePort(),
     await freePort(),
@@ -32,6 +33,7 @@ export default async function globalSetup() {
     ...process.env,
     PANTALAN_DATA_DIR: dataDir,
     PANTALAN_DASHBOARD_ADDR: `127.0.0.1:${dashboardPort}`,
+    PANTALAN_ADMIN_TOOLS_ADDR: `127.0.0.1:${adminToolsPort}`,
     PANTALAN_PROXY_ADDR: `127.0.0.1:${proxyPort}`,
     PANTALAN_PROXY_TLS_ADDR: `127.0.0.1:${proxyTLSPort}`,
     PANTALAN_ADMIN_TOKEN: randomBytes(16).toString("hex"),

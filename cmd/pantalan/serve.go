@@ -216,26 +216,46 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		WhatsMyIPURL:   world.WhatsMyIPURL,
 		Now:            world.now,
 	})
-	api := httpapi.NewHandler(httpapi.Deps{
-		Apps:          apps,
-		Projects:      service.NewProjectService(store, store, store, runtime),
-		Databases:     databases,
-		Deployer:      deployer,
-		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
-		GitHub:        githubService,
-		Sessions:      admins,
-		Hostname:      hostname,
-		Host:          sampler,
-		PublicIP:      publicIP,
-		Docker:        dockerAPI,
-		Events:        events,
-		Now:           world.now,
-		Stopping:      ctx.Done(),
-		AdminToken:    cfg.AdminToken,
-		WebhookSecret: cfg.WebhookSecret,
-		Dashboard:     dash,
-		Log:           log,
-	})
+	// The admin tools' port is part of the Dashboard's answers, so it is
+	// bound before them. Everything but the admin tools works without it.
+	adminToolsListener, err := net.Listen("tcp", cfg.AdminToolsAddr)
+	var adminToolsPort string
+	if err != nil {
+		log.Error("not serving the admin tools: can't listen", "addr", cfg.AdminToolsAddr, "err", err)
+	} else {
+		defer adminToolsListener.Close() // in case serve returns before serving it
+		_, adminToolsPort, _ = net.SplitHostPort(adminToolsListener.Addr().String())
+	}
+	deps := httpapi.Deps{
+		Apps:           apps,
+		Projects:       service.NewProjectService(store, store, store, runtime),
+		Databases:      databases,
+		Deployer:       deployer,
+		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
+		GitHub:         githubService,
+		Sessions:       admins,
+		Hostname:       hostname,
+		Host:           sampler,
+		PublicIP:       publicIP,
+		Docker:         dockerAPI,
+		Events:         events,
+		Now:            world.now,
+		Stopping:       ctx.Done(),
+		AdminToken:     cfg.AdminToken,
+		WebhookSecret:  cfg.WebhookSecret,
+		Dashboard:      dash,
+		AdminTools:     service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log}),
+		AdminToolsPort: adminToolsPort,
+		Log:            log,
+	}
+	api := httpapi.NewHandler(deps)
+	// One each: serving HTTP/2 writes to it.
+	dashboardTLS := func() *tls.Config {
+		return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
+	}
+	serveDashboardTLS := func(srv *http.Server, ln net.Listener) error {
+		return srv.ServeTLS(dashtls.RedirectPlainHTTP(ln), "", "")
+	}
 
 	servers := []struct {
 		name  string
@@ -243,13 +263,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		srv   *http.Server
 		serve func(*http.Server, net.Listener) error
 	}{
-		{"dashboard", cfg.DashboardAddr, &http.Server{
-			Handler:           api,
-			ReadHeaderTimeout: 10 * time.Second,
-			TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate},
-		}, func(srv *http.Server, ln net.Listener) error {
-			return srv.ServeTLS(dashtls.RedirectPlainHTTP(ln), "", "")
-		}},
+		{"dashboard", cfg.DashboardAddr, &http.Server{Handler: api, ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
+		// The same certificate: the admin tools are on the Dashboard's host.
+		{"admin-tools", cfg.AdminToolsAddr, &http.Server{Handler: httpapi.NewAdminToolsHandler(deps), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
 		{"proxy", cfg.ProxyAddr, &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
 		{"proxy-https", cfg.ProxyTLSAddr, &http.Server{
 			Handler:           router,
@@ -263,10 +279,16 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			listeners[i] = httpsListener // nil without HTTPS
 			continue
 		}
+		if s.name == "admin-tools" {
+			listeners[i] = adminToolsListener // nil without the admin tools
+			continue
+		}
 		ln, err := net.Listen("tcp", s.addr)
 		if err != nil {
 			for _, open := range listeners[:i] {
-				open.Close()
+				if open != nil {
+					open.Close()
+				}
 			}
 			return err
 		}

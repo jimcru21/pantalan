@@ -150,6 +150,24 @@ describe("the Database page", () => {
     ]);
   });
 
+  it("opens pgAdmin in a new tab while the Database runs", async () => {
+    const { user } = await openPage();
+    const open = screen.getByRole("link", { name: "Open pgAdmin" });
+    expect(open).toHaveAttribute("href", "/api/v1/databases/db1/admin-tool");
+    expect(open).toHaveAttribute("target", "_blank");
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    expect(await screen.findByText("Stopped")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open pgAdmin" })).not.toBeInTheDocument();
+  });
+
+  it("offers no pgAdmin while the Database starts", async () => {
+    await openPage("/databases/db1", databasePageApi({ state: "starting" }));
+
+    expect(screen.queryByRole("link", { name: "Open pgAdmin" })).not.toBeInTheDocument();
+  });
+
   it("shows why a failed Database failed", async () => {
     await openPage(
       "/databases/db1",

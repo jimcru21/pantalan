@@ -437,7 +437,8 @@ var (
 )
 
 // DatabaseContainer is how db runs: the official image, unmodified, on
-// a named volume, on its Project's network at its Internal name, with no
+// a named volume, on its Project's network and its Databases network at
+// its Internal name, with no
 // port published, limited to its Size's CPU and memory and with its
 // engine tuned for the Size by command-line flags.
 func DatabaseContainer(db domain.Database) ContainerSpec {
@@ -446,6 +447,7 @@ func DatabaseContainer(db domain.Database) ContainerSpec {
 		Name:        databaseContainerName(db.ID),
 		Labels:      map[string]string{domain.DatabaseLabel: db.ID},
 		Network:     networkName(db.ProjectID),
+		AlsoNetwork: databasesNetworkName(db.ProjectID),
 		Alias:       domain.InternalName(db.Name),
 		StopTimeout: stopTimeout,
 		CPUs:        limits.CPUs,
@@ -497,9 +499,11 @@ func DatabaseHealthCheck(db domain.Database) []string {
 func databaseContainerName(id string) string { return "pantalan-db-" + id }
 
 func (s *DatabaseService) start(ctx context.Context, db domain.Database) {
-	if err := s.deps.Runtime.EnsureNetwork(ctx, networkName(db.ProjectID), map[string]string{domain.ProjectLabel: db.ProjectID}); err != nil {
-		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("create the Project's network: %v", err))
-		return
+	for _, network := range []string{networkName(db.ProjectID), databasesNetworkName(db.ProjectID)} {
+		if err := s.deps.Runtime.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: db.ProjectID}); err != nil {
+			s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("create the Project's network: %v", err))
+			return
+		}
 	}
 	if _, err := s.deps.Runtime.Start(ctx, DatabaseContainer(db)); err != nil {
 		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("start the container: %v", err))

@@ -41,7 +41,12 @@ type Deps struct {
 	AdminToken    string
 	WebhookSecret string
 	Dashboard     http.Handler // everything outside /api, /webhooks and /healthz
-	Log           *slog.Logger
+	// AdminTools runs the Projects' admin tools, which
+	// NewAdminToolsHandler serves on the Dashboard's second port,
+	// AdminToolsPort.
+	AdminTools     *service.AdminToolService
+	AdminToolsPort string
+	Log            *slog.Logger
 }
 
 type handler struct {
@@ -90,6 +95,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
 	api.HandleFunc("GET /api/v1/databases/{id}/storage", h.databaseStorage)
 	api.HandleFunc("GET /api/v1/databases/{id}/log/stream", h.streamDatabaseLog)
+	api.HandleFunc("GET /api/v1/databases/{id}/admin-tool", h.openAdminTool)
 	api.HandleFunc("DELETE /api/v1/databases/{id}", h.deleteDatabase)
 	api.HandleFunc("POST /api/v1/databases/{id}/stop", h.databaseAction(h.deps.Databases.Stop))
 	api.HandleFunc("POST /api/v1/databases/{id}/start", h.databaseAction(h.deps.Databases.Start))
