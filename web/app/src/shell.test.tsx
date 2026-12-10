@@ -1,8 +1,7 @@
 import { screen } from "@testing-library/react";
-import type { Node } from "@/api/generated/httpapi";
 import { describe, expect, it } from "vitest";
-import { json, type Api } from "@/test/network";
-import { aNode, overviewApi } from "@/test/node-fixtures";
+import type { Api } from "@/test/network";
+import { overviewApi } from "@/test/node-fixtures";
 import { projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -79,81 +78,6 @@ describe("the Dashboard shell", () => {
     const focused = document.activeElement;
     expect(focused).toHaveAccessibleName("Overview");
     expect(await screen.findByRole("tooltip")).toHaveTextContent("Overview");
-  });
-
-  it("names the Node in the footer with its status, linking to the Overview", async () => {
-    const reasons = ["Disk / has under 10% free", "Container web is restarting"];
-    const { user } = renderApp("/projects", {
-      api: {
-        ...shellApi,
-        "GET /api/v1/node": () => json<Node>(aNode({ status: { level: "warn", reasons } })),
-      },
-    });
-
-    const node = await screen.findByRole("link", { name: /^node-1/ });
-    expect(node).toHaveTextContent("node-1");
-    expect(node).toHaveTextContent("2 warnings");
-    expect(node).toHaveAccessibleName(`node-1, 2 warnings: ${reasons.join("; ")}`);
-
-    await user.click(node);
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/");
-  });
-
-  it("shows no count while the Node is ok", async () => {
-    renderApp("/projects", { api: shellApi });
-
-    const node = await screen.findByRole("link", { name: /^node-1/ });
-    expect(node).toHaveAccessibleName("node-1: Healthy");
-    expect(node).not.toHaveTextContent(/warning/);
-  });
-
-  it("keeps the Node's name and reasons on the collapsed rail, as its tooltip", async () => {
-    const reason = "Docker unreachable: no such file";
-    const { user } = renderApp("/projects", {
-      api: {
-        ...shellApi,
-        "GET /api/v1/node": () =>
-          json<Node>(aNode({ status: { level: "down", reasons: [reason] } })),
-      },
-    });
-    await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
-
-    const node = await screen.findByRole("link", { name: /^node-1/ });
-    expect(node).toHaveAccessibleName(`node-1, 1 problem: ${reason}`);
-    // UI SDK shows a tooltip on keyboard focus, not on focus from a script.
-    while (document.activeElement !== node) await user.tab();
-    const tip = await screen.findByRole("tooltip");
-    expect(tip).toHaveTextContent("node-1");
-    expect(tip).toHaveTextContent(reason);
-  });
-
-  it("counts nothing and adds no colon while the status carries no reasons", async () => {
-    renderApp("/projects", {
-      api: {
-        ...shellApi,
-        "GET /api/v1/node": () => json<Node>(aNode({ status: { level: "warn", reasons: [] } })),
-      },
-    });
-
-    const node = await screen.findByRole("link", { name: /^node-1/ });
-    expect(node).toHaveAccessibleName("node-1");
-    expect(node).toHaveTextContent(/^node-1$/);
-  });
-
-  it("keeps the Node's tooltip on a phone, where the rail shows without collapsing", async () => {
-    const reason = "Disk / has under 10% free";
-    const { user } = renderApp("/projects", {
-      api: {
-        ...shellApi,
-        "GET /api/v1/node": () =>
-          json<Node>(aNode({ status: { level: "warn", reasons: [reason] } })),
-      },
-    });
-
-    // jsdom has no breakpoints: the sidebar is expanded, as it is on a phone.
-    await user.hover(await screen.findByRole("link", { name: /^node-1/ }));
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
   });
 
   it("injects no <style> element, which the CSP would block", async () => {

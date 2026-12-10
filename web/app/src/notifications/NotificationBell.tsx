@@ -41,7 +41,7 @@ export function NotificationBell() {
         </PopoverTitle>
         <NotificationList />
         <Link to="/notifications" className="border-t px-4 py-3 text-center font-medium">
-          All notifications &amp; webhook
+          All notifications
         </Link>
       </PopoverContent>
     </Popover>
