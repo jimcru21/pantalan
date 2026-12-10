@@ -12,7 +12,12 @@ import type {
 import { anAppListItem, appPageApi, openEdit } from "@/test/app-fixtures";
 import { anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { openNewApp, projectPageApi, projectsListApi } from "@/test/project-fixtures";
+import {
+  openAddChoice,
+  openNewApp,
+  projectPageApi,
+  projectsListApi,
+} from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const created = anApp({
@@ -66,9 +71,9 @@ describe("creating an App", () => {
       api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
     });
 
-    const newApp = await screen.findByRole("button", { name: "New App" });
+    await screen.findByRole("button", { name: "Add" });
     expect(calls.some((c) => c.path.includes("github-connections"))).toBe(false);
-    await user.click(newApp);
+    await openAddChoice(user, "GitHub repository");
 
     const dialog = screen.getByRole("dialog", { name: "New App" });
     expect(await within(dialog).findByLabelText("Repository")).toBeInTheDocument();
@@ -233,21 +238,22 @@ describe("creating an App", () => {
     expectTyped(dialog);
   });
 
-  it("closes on Cancel, and on Escape, staying on the Project page and focusing New App", async () => {
+  it("closes on Cancel, and on Escape, staying on the Project page and focusing Add", async () => {
     const { user, dialog } = await openNewApp(noConnections);
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New App" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
     expect(window.location.pathname).toBe("/projects/p1");
 
     await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "GitHub repository" }));
     await user.click(
       within(screen.getByRole("dialog", { name: "New App" })).getByLabelText("Name"),
     );
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New App" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
     expect(window.location.pathname).toBe("/projects/p1");
   });
 
@@ -404,7 +410,7 @@ describe("creating an App", () => {
     await within(dialog).findByRole("alert");
 
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: "New App" }));
+    await openAddChoice(user, "GitHub repository");
 
     const d = within(screen.getByRole("dialog", { name: "New App" }));
     expect(await d.findByLabelText("Repository")).toHaveValue("");

@@ -1,0 +1,284 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type {
+  Database,
+  DatabaseConnection,
+  DatabaseSettings,
+  ErrorResponse,
+  GitHubConnection,
+} from "@/api/generated/httpapi";
+import { anAppListItem } from "@/test/app-fixtures";
+import { aDatabase, aProject } from "@/test/fixtures";
+import { json, type Api } from "@/test/network";
+import { openAddChoice, projectPageApi } from "@/test/project-fixtures";
+import { renderApp } from "@/test/render";
+
+const noConnections: Api = {
+  "GET /api/v1/github-connections": () => json<GitHubConnection[]>([]),
+};
+
+describe("the Add button on a Project", () => {
+  it("offers GitHub repository, Docker image and Database", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
+    });
+
+    const add = await screen.findByRole("button", { name: "Add" });
+    expect(add).toHaveAttribute("aria-expanded", "false");
+    await user.click(add);
+
+    expect(add).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("list", { name: "Add" });
+    expect(
+      within(menu)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["GitHub repository", "Docker image", "Database"]);
+  });
+
+  it("opens the New App form on GitHub repository, and on Docker image with the Image tab", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "GitHub repository" }));
+    let dialog = screen.getByRole("dialog", { name: "New App" });
+    expect(await within(dialog).findByLabelText("Repository")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Add" })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    await user.click(screen.getByRole("button", { name: "Docker image" }));
+    dialog = screen.getByRole("dialog", { name: "New App" });
+    expect(await within(dialog).findByLabelText("Image")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Repository")).not.toBeInTheDocument();
+  });
+
+  it("closes its menu on Escape", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: projectPageApi(aProject(), [anAppListItem()]),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Add" }));
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("list", { name: "Add" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
+  });
+});
+
+const username = /^[a-z][a-z0-9_]*$/;
+const password = /^[A-Za-z0-9]{32}$/;
+
+async function openNewDatabase(api: Api = {}) {
+  const r = renderApp("/projects/p1", { api: { ...projectPageApi(aProject(), []), ...api } });
+  await openAddChoice(r.user, "Database");
+  return { ...r, dialog: screen.getByRole("dialog", { name: "New Database" }) };
+}
+
+describe("New Database", () => {
+  it("opens on PostgreSQL's newest version and Small, with credentials filled in", async () => {
+    const { dialog } = await openNewDatabase();
+    const d = within(dialog);
+
+    expect(d.getByRole("radio", { name: "PostgreSQL" })).toBeChecked();
+    expect(d.getByRole("img", { name: "PostgreSQL logo" })).toBeInTheDocument();
+    expect(d.getByRole("radio", { name: "19" })).toBeChecked();
+    expect(d.getByRole("radio", { name: /^Small/ })).toBeChecked();
+    expect(d.getByRole("radio", { name: /^Small/ })).toHaveAccessibleName(
+      "Small 0.5 CPU · 256 MB · 30 connections",
+    );
+    expect(d.getByLabelText("Name")).toHaveValue("");
+    expect((d.getByLabelText("Username") as HTMLInputElement).value).toMatch(username);
+    expect((d.getByLabelText("Password") as HTMLInputElement).value).toMatch(password);
+    expect(d.getByLabelText("Database name")).toHaveValue("app");
+  });
+
+  it("generates a new username or password, or both at once", async () => {
+    const { user, dialog } = await openNewDatabase();
+    const d = within(dialog);
+    const value = (label: string) => (d.getByLabelText(label) as HTMLInputElement).value;
+
+    let [u, p] = [value("Username"), value("Password")];
+    await user.click(d.getByRole("button", { name: "Generate username" }));
+    expect(value("Username")).not.toBe(u);
+    expect(value("Username")).toMatch(username);
+    expect(value("Password")).toBe(p);
+
+    u = value("Username");
+    await user.click(d.getByRole("button", { name: "Generate password" }));
+    expect(value("Password")).not.toBe(p);
+    expect(value("Password")).toMatch(password);
+    expect(value("Username")).toBe(u);
+
+    p = value("Password");
+    await user.click(d.getByRole("button", { name: "Regenerate both" }));
+    expect(value("Username")).not.toBe(u);
+    expect(value("Password")).not.toBe(p);
+    expect(value("Password")).toMatch(password);
+  });
+
+  it("takes typed credentials instead", async () => {
+    const { user, dialog } = await openNewDatabase();
+    const d = within(dialog);
+
+    await user.clear(d.getByLabelText("Password"));
+    await user.type(d.getByLabelText("Password"), "mine");
+    expect(d.getByLabelText("Password")).toHaveValue("mine");
+  });
+});
+
+describe("creating a Database", () => {
+  const url = "postgresql://shop:s3cret@main-db:5432/app";
+
+  it("sends the choices and credentials, then shows the connection URL to copy", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aDatabase({ state: "starting" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.clear(d.getByLabelText("Username"));
+    await user.type(d.getByLabelText("Username"), "shop");
+    await user.clear(d.getByLabelText("Password"));
+    await user.type(d.getByLabelText("Password"), "s3cret");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    expect(await d.findByLabelText("Connection URL")).toHaveValue(url);
+    expect(sent).toEqual({
+      project_id: "p1",
+      name: "main-db",
+      engine: "postgresql",
+      version: "19",
+      size: "small",
+      username: "shop",
+      database_name: "app",
+      password: "s3cret",
+    } satisfies DatabaseSettings);
+    expect(d.getByRole("heading", { name: "main-db is starting" })).toBeInTheDocument();
+    await user.click(d.getByRole("button", { name: `Copy ${url}` }));
+    expect(await navigator.clipboard.readText()).toBe(url);
+
+    await user.click(d.getByRole("button", { name: "Done" }));
+    expect(dialog).not.toHaveAttribute("open");
+  });
+
+  it.each([
+    ["name", "Name", 409, "app main-db in this Project has the Internal name main-db"],
+    [
+      "database_name",
+      "Database name",
+      400,
+      "database_name postgres is reserved by the database engines; pick another",
+    ],
+  ])(
+    "shows a refused %s beside its field, keeping what was typed",
+    async (field, label, code, error) => {
+      const { user, dialog } = await openNewDatabase({
+        "POST /api/v1/databases": () => json<ErrorResponse>({ error, field }, { status: code }),
+      });
+      const d = within(dialog);
+      await user.type(d.getByLabelText("Name"), "main-db");
+      await user.click(d.getByRole("button", { name: "Create Database" }));
+
+      expect(await d.findByText(error)).toBeInTheDocument();
+      expect(d.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
+      expect(d.getByLabelText(label)).toHaveFocus();
+      expect(d.getByLabelText("Name")).toHaveValue("main-db");
+      expect(d.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows an error that names no field above the form", async () => {
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": () =>
+        json<ErrorResponse>({ error: "no Project has the ID p1" }, { status: 404 }),
+    });
+    const d = within(dialog);
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    expect(await d.findByRole("alert")).toHaveTextContent("no Project has the ID p1");
+  });
+});
+
+describe("Databases on the Project's canvas", () => {
+  it("are cards beside the Apps, with the engine's logo, state and Size, linking to their page", async () => {
+    const { calls } = renderApp("/projects/p1", {
+      api: projectPageApi(
+        aProject(),
+        [anAppListItem({ name: "web" })],
+        [
+          aDatabase({ state: "starting" }),
+          aDatabase({
+            id: "db2",
+            name: "Old DB",
+            internal_name: "old-db",
+            version: "16",
+            state: "failed",
+          }),
+          aDatabase({ id: "db3", name: "Spare", internal_name: "spare", state: "stopped" }),
+        ],
+      ),
+    });
+
+    const canvas = await screen.findByRole("list", { name: "Apps" });
+    const card = (name: string) =>
+      within(within(canvas).getByRole("link", { name }).closest("li")!);
+    expect(card("web").queryByRole("img", { name: "PostgreSQL logo" })).not.toBeInTheDocument();
+    const main = card("main-db");
+    expect(main.getByRole("img", { name: "PostgreSQL logo" })).toBeInTheDocument();
+    expect(main.getByText("Starting")).toBeInTheDocument();
+    expect(main.getByText("Small")).toBeInTheDocument();
+    expect(main.getByText("PostgreSQL 19")).toBeInTheDocument();
+    expect(main.getByText("Private: main-db")).toBeInTheDocument();
+    expect(within(canvas).getByRole("link", { name: "main-db" })).toHaveAttribute(
+      "href",
+      "/databases/db1",
+    );
+    expect(card("Old DB").getByText("Failed")).toBeInTheDocument();
+    expect(card("Spare").getByText("Stopped")).toBeInTheDocument();
+    expect(calls.some((c) => c.path === "/api/v1/databases?project_id=p1")).toBe(true);
+  });
+
+  it("take the place of the empty state: a Project with only a Database has Add in its header", async () => {
+    renderApp("/projects/p1", { api: projectPageApi(aProject(), [], [aDatabase()]) });
+
+    expect(await screen.findByRole("link", { name: "main-db" })).toBeInTheDocument();
+    expect(screen.queryByText("No Apps in this Project yet.")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(1);
+  });
+
+  it("show a Database created from the empty state once Done", async () => {
+    let databases: Database[] = [];
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(aProject(), []),
+        "GET /api/v1/databases": () => json<Database[]>(databases),
+        "POST /api/v1/databases": () => {
+          databases = [aDatabase({ state: "starting" })];
+          return json<Database>(databases[0]!, { status: 201 });
+        },
+        "GET /api/v1/databases/db1/connection": () =>
+          json<DatabaseConnection>({ password: "x", url: "postgresql://x" }),
+      },
+    });
+    await openAddChoice(user, "Database");
+    const d = within(screen.getByRole("dialog", { name: "New Database" }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+    await user.click(await d.findByRole("button", { name: "Done" }));
+
+    expect(await screen.findByRole("link", { name: "main-db" })).toHaveAttribute(
+      "href",
+      "/databases/db1",
+    );
+  });
+});

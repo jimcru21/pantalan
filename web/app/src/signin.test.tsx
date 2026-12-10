@@ -148,6 +148,7 @@ describe("an ended session", () => {
           signedIn
             ? json<AppListItem[]>([anAppListItem({ name: "hello" })])
             : new Response("unauthorized\n", { status: 401 }),
+        "GET /api/v1/databases": () => json([]),
       },
     });
 
