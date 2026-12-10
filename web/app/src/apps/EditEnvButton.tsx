@@ -244,14 +244,16 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
           <ul aria-labelledby={headingId} className="m-0 grid list-none gap-1 p-0">
             {sorted.map((db) => {
               const engine = engines[db.engine];
-              const url = `${engine?.scheme ?? db.engine}://${db.username}:••••••••@${db.internal_name}:${engine?.port ?? ""}/${db.database_name}`;
+              // An engine this UI doesn't know has no port to show, nor to add.
+              const address = engine ? `${db.internal_name}:${engine.port}` : db.internal_name;
+              const url = `${engine?.scheme ?? db.engine}://${db.username}:••••••••@${address}/${db.database_name}`;
               return (
                 <li key={db.id} className="flex items-center gap-3 text-meta">
                   <span className="min-w-0 truncate">{db.name}</span>
                   <span className="ml-auto font-mono text-code [overflow-wrap:anywhere]">
                     {url}
                   </span>
-                  {edit && (
+                  {edit && engine && (
                     <button
                       type="button"
                       aria-label={`Add ${db.name}`}
@@ -259,7 +261,7 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
                       onClick={() =>
                         add.mutate(db, {
                           onSuccess: (connection) =>
-                            edit((text) => withConnection(text, db, connection)),
+                            edit((text) => withConnection(text, db, engine.port, connection)),
                         })
                       }
                       className={buttonClass.small}
@@ -286,11 +288,16 @@ type Edit = (change: (text: string) => string) => void;
  * URL, then each part of it. Should text define any of the six names
  * already, all six take the Internal name as prefix instead (main-db: MAIN_DB_URL, ...).
  */
-function withConnection(text: string, db: Database, connection: DatabaseConnection): string {
+function withConnection(
+  text: string,
+  db: Database,
+  port: number,
+  connection: DatabaseConnection,
+): string {
   const lines = [
     ["DATABASE_URL", "URL", connection.url],
     ["DB_HOST", "HOST", db.internal_name],
-    ["DB_PORT", "PORT", String(engines[db.engine]?.port ?? "")],
+    ["DB_PORT", "PORT", String(port)],
     ["DB_USER", "USER", db.username],
     ["DB_PASSWORD", "PASSWORD", connection.password],
     ["DB_NAME", "NAME", db.database_name],

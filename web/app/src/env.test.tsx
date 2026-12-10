@@ -265,6 +265,19 @@ describe("the env editor", () => {
     expect(list).toHaveTextContent(/^main-db\s*mysql:\/\/shop:•+@main-db:3306\/app(Add)?$/);
   });
 
+  it("lists a Database of an engine it doesn't know without a port, and offers no Add", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase({ engine: "oracle" })]),
+    });
+    await within(dialog).findByLabelText("Env vars");
+
+    const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
+    expect(list).toHaveTextContent(/^main-db\s*oracle:\/\/shop:•+@main-db\/app$/);
+    expect(within(list).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("says so when its Project has no Databases", async () => {
     const { dialog } = await openEnv({ ...appPageApi(app, []), ...envApi().api });
 
