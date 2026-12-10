@@ -59,7 +59,12 @@ test("Open pgAdmin lands in pgAdmin, logged in to the Database", async ({
       )
       .toBe("running");
 
-    await page.goto(`/databases/${db.id}`);
+    // Docker's network changes can still drop the first load, or the
+    // Dashboard's first API call: load it again until it asks to sign in.
+    await expect(async () => {
+      await page.goto(`/databases/${db!.id}`);
+      await expect(page.getByLabel("Username")).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
     await page.getByLabel("Username").fill(admin.username);
     await page.getByLabel("Password").fill(admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();
@@ -88,9 +93,16 @@ test("Open pgAdmin lands in pgAdmin, logged in to the Database", async ({
 
     // No login screen, and the Database connects with no password asked.
     const explorer = tool.getByRole("tabpanel", { name: "Object Explorer" });
-    await explorer.getByText("Servers", { exact: true }).dblclick();
-    await explorer.getByText("smoke-db", { exact: true }).dblclick();
-    await expect(explorer.getByText(/^Databases/)).toBeVisible({ timeout: 60_000 });
+    const server = explorer.getByText("smoke-db", { exact: true });
+    const databases = explorer.getByText(/^Databases/);
+    // pgAdmin's tree sometimes shows a node open with none of its children:
+    // toggle it again until they show.
+    await expect(async () => {
+      if (!(await server.isVisible()))
+        await explorer.getByText("Servers", { exact: true }).dblclick();
+      if (!(await databases.isVisible())) await server.dblclick();
+      await expect(databases).toBeVisible({ timeout: 10_000 });
+    }).toPass({ timeout: 90_000 });
     await expect(tool.getByRole("dialog")).toHaveCount(0);
 
     // The Query Tool runs a query through the proxy.
