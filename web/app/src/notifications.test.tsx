@@ -265,7 +265,7 @@ describe("the Notifications panel", () => {
   it("links to the Notifications page from its footer", async () => {
     const { user, panel } = await openPanel([aNotification()]);
 
-    const footer = within(panel).getByRole("link", { name: "All notifications & webhook" });
+    const footer = within(panel).getByRole("link", { name: "All notifications" });
     expect(footer).toHaveAttribute("href", "/notifications");
     await user.click(footer);
 
@@ -290,7 +290,7 @@ describe("the Notifications panel", () => {
       await user.tab();
       visited.push(document.activeElement?.textContent ?? "");
     }
-    expect(visited).toEqual(["Open storefront", "All notifications & webhook"]);
+    expect(visited).toEqual(["Open storefront", "All notifications"]);
 
     await user.keyboard("{Escape}");
     await waitFor(() =>
@@ -527,10 +527,22 @@ describe("the Notifications page", () => {
 
 describe("the Notification Webhook form", () => {
   function renderPage(api: Api) {
-    return renderApp("/notifications", { api: { ...notificationsApi([]), ...api } });
+    return renderApp("/settings", { api: { ...notificationsApi([]), ...api } });
   }
 
-  it("sits above the list and shows the saved webhook's host, never its URL", async () => {
+  it("is on the Settings page, reached from the sidebar", async () => {
+    const { user } = renderApp("/notifications", { api: notificationsApi([]) });
+
+    expect(await screen.findByText("No Notifications yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Notification Webhook" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+
+    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("region", { name: "Notification Webhook" })).toBeInTheDocument();
+  });
+
+  it("shows the saved webhook's host, never its URL", async () => {
     renderPage(webhookApi("discord.com"));
 
     const form = await screen.findByRole("region", { name: "Notification Webhook" });
@@ -538,10 +550,6 @@ describe("the Notification Webhook form", () => {
       await within(form).findByText("Sending each Notification to discord.com."),
     ).toBeInTheDocument();
     expect(within(form).getByLabelText("Webhook URL")).toHaveValue("");
-    expect(
-      form.compareDocumentPosition(await screen.findByText("No Notifications yet.")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it("saves a URL, then shows its host", async () => {

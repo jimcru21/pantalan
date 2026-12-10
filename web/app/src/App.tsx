@@ -29,6 +29,7 @@ import { NotificationsPage } from "@/pages/NotificationsPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
+import { SettingsPage } from "@/pages/SettingsPage";
 import { SignInPage } from "@/pages/SignInPage";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
@@ -73,6 +74,7 @@ const routes = [
       { path: "github-connections", element: <GitHubConnectionsPage /> },
       { path: "github-connections/created", element: <GitHubConnectedPage /> },
       { path: "notifications", element: <NotificationsPage /> },
+      { path: "settings", element: <SettingsPage /> },
       {
         path: "*",
         element: (

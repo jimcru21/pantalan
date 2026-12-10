@@ -3,19 +3,17 @@ import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatAge } from "@/lib/format";
 import { NotificationLink } from "@/notifications/NotificationLink";
-import { NotificationWebhookPanel } from "@/notifications/NotificationWebhookPanel";
 import { Page } from "@/shell/Page";
 
 /**
- * The Notification Webhook, then the Notifications, newest first. Opening
- * the page marks the ones it shows seen.
+ * The Notifications, newest first. Opening the page marks the ones it
+ * shows seen.
  */
 export function NotificationsPage() {
   const { data, error } = useShownNotifications();
 
   return (
     <Page title="Notifications">
-      <NotificationWebhookPanel />
       {!data && !error && <Loading />}
       {error && !data && <ErrorCard error={error} />}
       {data && data.length === 0 && (

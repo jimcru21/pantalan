@@ -6,14 +6,12 @@ import {
   GitBranch,
   LayoutDashboard,
   LogOut,
+  Settings,
   type LucideIcon,
 } from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
-import { StatusOK, StatusWarn, type Node } from "@/api/generated/httpapi";
-import { useNode } from "@/api/node";
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
-import { nodeLevels } from "@/components/node-level";
 import { NotificationBell } from "@/notifications/NotificationBell";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -24,6 +22,9 @@ const navItem = cn(
   "flex items-center gap-3 rounded-sm px-3.5 py-2.5 whitespace-nowrap text-sidebar-foreground no-underline outline-none",
   "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent focus-visible:text-sidebar-accent-foreground",
 );
+
+const currentItem =
+  "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground";
 
 // `under`: the addresses, besides `to` itself, whose pages are under the
 // entry. Projects stays current on its own pages and on every App's.
@@ -45,7 +46,6 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
-  const node = useNode();
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -77,10 +77,7 @@ export function Shell() {
                 aria-current={
                   pathname === to || under.some((p) => pathname.startsWith(p)) ? "page" : undefined
                 }
-                className={cn(
-                  navItem,
-                  "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
-                )}
+                className={cn(navItem, currentItem)}
               >
                 <Icon aria-hidden className="size-4.5 flex-none" />
                 <Label collapsed={collapsed}>{label}</Label>
@@ -89,7 +86,16 @@ export function Shell() {
           ))}
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
-          {node.data && <NodeStatus node={node.data} collapsed={collapsed} />}
+          <RailTip collapsed={collapsed} tip="Settings">
+            <Link
+              to="/settings"
+              aria-current={pathname === "/settings" ? "page" : undefined}
+              className={cn(navItem, currentItem)}
+            >
+              <Settings aria-hidden className="size-4.5 flex-none" />
+              <Label collapsed={collapsed}>Settings</Label>
+            </Link>
+          </RailTip>
           <RailTip collapsed={collapsed} tip={themeName}>
             <button
               type="button"
@@ -147,41 +153,6 @@ export function Shell() {
         </div>
       )}
     </div>
-  );
-}
-
-// The Node's hostname and status dot, with its count of reasons unless it
-// is ok; the reasons are in its name, and its tooltip on the rail.
-function NodeStatus({ node, collapsed }: { node: Node; collapsed: boolean }) {
-  const { level, reasons } = node.status;
-  const host = node.host?.hostname ?? "Node";
-  const noun = level === StatusWarn ? "warning" : "problem";
-  const count =
-    level === StatusOK || reasons.length === 0
-      ? ""
-      : `${reasons.length} ${noun}${reasons.length === 1 ? "" : "s"}`;
-  return (
-    <RailTip collapsed={collapsed} tip={[host, ...reasons].join("\n")}>
-      <Link
-        to="/"
-        aria-label={[[host, count].filter(Boolean).join(", "), reasons.join("; ")]
-          .filter(Boolean)
-          .join(": ")}
-        className={navItem}
-      >
-        <span className="grid size-4.5 flex-none place-items-center">
-          <span
-            className={cn("size-2 rounded-full", nodeLevels[level]?.dot ?? "bg-sidebar-foreground")}
-          />
-        </span>
-        <Label collapsed={collapsed}>{host}</Label>
-        {count && (
-          <span className={cn("ml-auto text-xs max-sm:sr-only", collapsed && "sr-only")}>
-            {count}
-          </span>
-        )}
-      </Link>
-    </RailTip>
   );
 }
 
