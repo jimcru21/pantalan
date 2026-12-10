@@ -15,12 +15,16 @@ const DatabaseLabel = "pantalan.database"
 // Engine is the server a Database runs.
 type Engine string
 
-const EnginePostgreSQL Engine = "postgresql"
+const (
+	EnginePostgreSQL Engine = "postgresql"
+	EngineMariaDB    Engine = "mariadb"
+)
 
 // DatabaseVersions are the versions Pantalan runs of each engine, oldest
 // first: the official image's tags.
 var DatabaseVersions = map[Engine][]string{
 	EnginePostgreSQL: {"15", "16", "17", "18", "19"},
+	EngineMariaDB:    {"10.11", "11.4", "11.8", "12.3", "13.1"},
 }
 
 // Size is how much CPU and memory a Database may use and how many
@@ -43,7 +47,7 @@ const (
 	DatabaseFailed  DatabaseState = "failed"
 )
 
-// Database is a PostgreSQL server Pantalan runs for one Project, reached
+// Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
 // by the Project's Apps at its Internal name. Everything but its Size
 // and its password is fixed once it exists.
 type Database struct {
@@ -59,8 +63,11 @@ type Database struct {
 	DatabaseName string `json:"database_name"`
 	// Password is never written as JSON: only the connection endpoint
 	// hands it out.
-	Password string        `json:"-"`
-	State    DatabaseState `json:"state"`
+	Password string `json:"-"`
+	// RootPassword is MariaDB's root password: Pantalan generates it and
+	// never hands it out. Empty for PostgreSQL.
+	RootPassword string        `json:"-"`
+	State        DatabaseState `json:"state"`
 	// Error is why the Database failed, with the last lines of its
 	// Database Log, while State is failed.
 	Error     string    `json:"error,omitempty"`
@@ -91,7 +98,7 @@ func (d Database) Validate() error {
 	case len(InternalName(d.Name)) > 63:
 		return InvalidField("name", fmt.Sprintf("name is too long: its Internal name %s has more than 63 characters", InternalName(d.Name)))
 	case DatabaseVersions[d.Engine] == nil:
-		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql", d.Engine))
+		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql or mariadb", d.Engine))
 	case !slices.Contains(DatabaseVersions[d.Engine], d.Version):
 		return InvalidField("version", fmt.Sprintf("version must be one of %s", strings.Join(DatabaseVersions[d.Engine], ", ")))
 	case d.Size != SizeSmall:
