@@ -43,6 +43,7 @@ export function useShownNotifications() {
   const { data, dataUpdatedAt } = query;
   useEffect(() => {
     if (data?.some((n) => !n.seen)) markSeen(data.map((n) => n.id));
+    // dataUpdatedAt: a reload that answers the same list keeps data's identity
   }, [data, dataUpdatedAt, markSeen]);
   return query;
 }

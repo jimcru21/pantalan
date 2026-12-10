@@ -101,7 +101,7 @@ func seenBody(ns []notification) string {
 	return string(b)
 }
 
-func TestOpeningTheNotificationsMarksThemAllSeen(t *testing.T) {
+func TestMarkingTheShownNotificationsSeen(t *testing.T) {
 	s := newSeam(t)
 	s.failDeployment(s.createApp("web"), "boom")
 	s.failDeployment(s.createApp("api"), "boom")
