@@ -321,6 +321,8 @@ type fakeRuntime struct {
 	execOutput string
 	// volumes are the named volumes, each with what a test wrote to it.
 	volumes map[string]string
+	// volumeErr, when set, is what every RemoveVolume fails with.
+	volumeErr error
 	// streamCode, streamStdout and streamStderr are what every
 	// ExecStream in a running container answers (streamAnswers).
 	streamCode                 int
@@ -851,6 +853,9 @@ func (r *fakeRuntime) Resume(_ context.Context, idOrName string) error {
 func (r *fakeRuntime) RemoveVolume(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.volumeErr != nil {
+		return r.volumeErr
+	}
 	for _, c := range r.containers {
 		if slices.ContainsFunc(c.mounts, func(m service.Mount) bool { return m.Volume == name }) {
 			return fmt.Errorf("remove %s: volume is in use", name)
@@ -879,6 +884,23 @@ func (r *fakeRuntime) volume(name string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.volumes[name]
+}
+
+// mountsOf is what the container with ID id mounts.
+func (r *fakeRuntime) mountsOf(id string) []service.Mount {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.containers[id].mounts)
+}
+
+// mountAt is the volume the container with ID id mounts at path.
+func (r *fakeRuntime) mountAt(id, path string) (string, bool) {
+	for _, m := range r.mountsOf(id) {
+		if m.Path == path {
+			return m.Volume, true
+		}
+	}
+	return "", false
 }
 
 // hasVolume reports whether the volume exists.

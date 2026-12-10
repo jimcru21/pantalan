@@ -24,6 +24,7 @@ export function anApp(fields: Partial<App> = {}): App {
     image: "",
     registry_username: "",
     domains: [aDomain()],
+    volumes: [],
     port: 8080,
     dockerfile_path: "",
     docker_context: "",

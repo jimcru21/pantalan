@@ -32,6 +32,11 @@ export const appPaths = {
   /** POST: request the Domain's failed Certificate again now. */
   certificateRetry: (appId: string, hostname: string) =>
     `${app(appId)}/domains/${encodeURIComponent(hostname)}/certificate/retry`,
+  /** GET the App's Volumes with the storage each uses, POST a Volume. */
+  volumes: (appId: string) => `${app(appId)}/volumes`,
+  /** PATCH or DELETE one Volume of the App. */
+  volume: (appId: string, volumeId: string) =>
+    `${app(appId)}/volumes/${encodeURIComponent(volumeId)}`,
   /** GET and PUT the App's env vars as dotenv text. */
   env: (appId: string) => `${app(appId)}/env`,
   /** GET the App's Deployments, POST to deploy. */

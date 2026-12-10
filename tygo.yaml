@@ -15,6 +15,7 @@ packages:
       - deployment.go
       - github.go
       - project.go
+      - volume.go
     preserve_comments: types
     type_mappings:
       time.Time: string /* RFC 3339 */
@@ -32,6 +33,7 @@ packages:
       - respond.go
       - sessions.go
       - stream_events.go
+      - volumes.go
     preserve_comments: types
     frontmatter: |
       import type * as domain from "./domain";

@@ -12,8 +12,8 @@ import (
 
 // DeleteApp removes the App with ID appID and everything its Deployments
 // left on the Node: its routes, its Domains' Certificates, its
-// containers, its images and its Deployment Logs, then the App and its
-// Deployments.
+// containers, its Volumes' files, its images and its Deployment Logs,
+// then the App and its Deployments.
 //
 // It refuses with domain.ErrConflict, and changes nothing, while a
 // Deployment of the App is queued, building or starting, so a running
@@ -62,6 +62,11 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	}
 	if err := d.deps.Runtime.RemoveLabelled(ctx, domain.AppLabel, app.ID); err != nil {
 		return fmt.Errorf("remove containers of %s: %w", app.ID, err)
+	}
+	for _, v := range app.Volumes {
+		if err := d.deps.Runtime.RemoveVolume(ctx, volumeName(app.ID, v.ID)); err != nil {
+			return fmt.Errorf("remove volume %s of %s: %w", v.Path, app.ID, err)
+		}
 	}
 	if err := d.deps.Runtime.RemoveImages(ctx, imageRepository(app.ID)); err != nil {
 		return fmt.Errorf("remove images of %s: %w", app.ID, err)

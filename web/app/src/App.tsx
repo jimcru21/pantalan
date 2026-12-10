@@ -8,6 +8,7 @@ import { loginPath } from "@/lib/return-to";
 import {
   AppDeploymentsTab,
   AppDomainsTab,
+  AppVolumesTab,
   AppEnvTab,
   AppLogsTab,
   AppOverviewTab,
@@ -50,6 +51,7 @@ const routes = [
           { path: "deployments", element: <AppDeploymentsTab /> },
           { path: "logs", element: <AppLogsTab /> },
           { path: "domains", element: <AppDomainsTab /> },
+          { path: "volumes", element: <AppVolumesTab /> },
           { path: "settings", element: <AppSettingsTab /> },
         ],
       },

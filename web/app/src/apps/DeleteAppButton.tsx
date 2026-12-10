@@ -63,6 +63,13 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
                   {app.domains.length > 1 ? "are" : "is"} no longer served,
                 </li>
               )}
+              {app.volumes.length > 0 && (
+                <li>
+                  its {app.volumes.length > 1 ? "Volumes" : "Volume"}{" "}
+                  <span className="font-mono">{app.volumes.map((v) => v.path).join(", ")}</span> and{" "}
+                  {app.volumes.length > 1 ? "their" : "its"} files,
+                </li>
+              )}
               <li>its Deployment Logs,</li>
               <li>
                 its Deployments

@@ -108,8 +108,41 @@ func (s *Store) RemoveDomain(ctx context.Context, appID, hostname string) error 
 	return touchedRow(res, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound))
 }
 
-// DeleteApp deletes the App with ID id, its Deployments and its Domains,
-// at once.
+// AddVolume adds v to the Volumes of the App with ID appID.
+func (s *Store) AddVolume(ctx context.Context, appID string, v domain.Volume) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO volumes (id, app_id, path, removed, created_at) VALUES (?, ?, ?, ?, ?)`,
+		v.ID, appID, v.Path, v.Removed, formatTime(v.CreatedAt))
+	if isForeignKeyViolation(err) {
+		return appNotFound(appID)
+	}
+	return err
+}
+
+// UpdateVolume writes v's path and whether it's removed to the Volume of
+// the App with ID appID that has v's ID.
+func (s *Store) UpdateVolume(ctx context.Context, appID string, v domain.Volume) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE volumes SET path = ?, removed = ? WHERE app_id = ? AND id = ?`, v.Path, v.Removed, appID, v.ID)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, volumeNotFound(appID, v.ID))
+}
+
+// DeleteVolume deletes the Volume with ID id of the App with ID appID.
+func (s *Store) DeleteVolume(ctx context.Context, appID, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM volumes WHERE app_id = ? AND id = ?`, appID, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, volumeNotFound(appID, id))
+}
+
+func volumeNotFound(appID, id string) error {
+	return fmt.Errorf("volume %s of app %s: %w", id, appID, domain.ErrNotFound)
+}
+
+// DeleteApp deletes the App with ID id, its Deployments, its Domains and
+// its Volumes, at once.
 func (s *Store) DeleteApp(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM deployments WHERE app_id = ?`, id); err != nil {
@@ -188,7 +221,35 @@ func (s *Store) GetApp(ctx context.Context, id string) (domain.App, error) {
 		return domain.App{}, err
 	}
 	app.Domains = append(app.Domains, domains[id]...)
+	volumes, err := s.volumes(ctx, `WHERE app_id = ?`, id)
+	if err != nil {
+		return domain.App{}, err
+	}
+	app.Volumes = append(app.Volumes, volumes[id]...)
 	return app, nil
+}
+
+// volumes reads the Volumes that where (a WHERE clause, or "") selects,
+// by App ID, each App's oldest first.
+func (s *Store) volumes(ctx context.Context, where string, args ...any) (map[string][]domain.Volume, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT app_id, id, path, removed, created_at FROM volumes `+where+` ORDER BY created_at, rowid`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byApp := map[string][]domain.Volume{}
+	for rows.Next() {
+		var appID, createdAt string
+		var v domain.Volume
+		if err := rows.Scan(&appID, &v.ID, &v.Path, &v.Removed, &createdAt); err != nil {
+			return nil, err
+		}
+		if v.CreatedAt, err = parseTime(createdAt); err != nil {
+			return nil, fmt.Errorf("volume %s created_at: %w", v.ID, err)
+		}
+		byApp[appID] = append(byApp[appID], v)
+	}
+	return byApp, rows.Err()
 }
 
 // domains reads the Domains that where (a WHERE clause, or "") selects,
@@ -255,8 +316,13 @@ func (s *Store) queryApps(ctx context.Context, query string, args ...any) ([]dom
 	if err != nil {
 		return nil, err
 	}
+	volumes, err := s.volumes(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 	for i := range apps {
 		apps[i].Domains = append(apps[i].Domains, domains[apps[i].ID]...)
+		apps[i].Volumes = append(apps[i].Volumes, volumes[apps[i].ID]...)
 	}
 	return apps, nil
 }
@@ -265,7 +331,7 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanApp(row scanner) (domain.App, error) {
 	var (
-		app       = domain.App{Domains: []domain.Domain{}}
+		app       = domain.App{Domains: []domain.Domain{}, Volumes: []domain.Volume{}}
 		buildType string
 		env       string
 		createdAt string

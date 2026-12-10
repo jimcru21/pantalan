@@ -22,6 +22,10 @@ type LiveMover interface {
 	// Reconnect moves the App's live container from before's Project or
 	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
+	// ChangeVolumes stores a change to the App's Volumes (change, given
+	// the App as it is before). No two changes, nor a change and the
+	// deletion of removed Volumes' files after a go-live, run at once.
+	ChangeVolumes(ctx context.Context, appID string, change func(before domain.App) error) error
 }
 
 type AppService struct {
@@ -44,6 +48,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
+	app.Volumes = []domain.Volume{} // likewise
 	if err := s.apps.CreateApp(ctx, app); err != nil {
 		return domain.App{}, fmt.Errorf("create app: %w", err)
 	}

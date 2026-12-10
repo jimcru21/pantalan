@@ -87,7 +87,8 @@ moves into `service` behind a port.
    network `pantalan-<project id>` (label `pantalan.project`) if it is
    missing, and run the new container next to the old one, on that network
    under the App's Internal name, with `PORT` set unless the App's env vars
-   set it. Startup recovery looks the container up on the recorded port.
+   set it, and each of the App's Volumes that isn't removed mounted (see
+   below). Startup recovery looks the container up on the recorded port.
    Deleting the Project removes the network.
 4. Health-check the new container: over HTTP when the App has a serving
    Domain, on or off; with none, wait a settle period of 5 s on the
@@ -95,7 +96,9 @@ moves into `service` behind a port.
    failure, remove it. The old one keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
    remove every route to the previous one, then mark the previous
-   deployment **superseded** and remove its container.
+   deployment **superseded** and remove its container. Last, delete the
+   files of each Volume that was removed when the new container started
+   and still is.
 
 Deployments of the same app are serialised. Different apps build in parallel,
 up to `PANTALAN_WORKERS` at a time.
@@ -112,6 +115,25 @@ Go-live, recovery and that change hold the same lock, and read the Domains
 under it, so a Deployment that was building during the change goes live on
 the Domains the App has at go-live. An App with no Domain is private: it is
 routed nowhere.
+
+An App's Volumes (`AppService.AddVolume`, `UpdateVolume`, `RemoveVolume`)
+take effect on its next Deployment, rollbacks included: the Deployment
+mounts each Volume as it was when the Deployment started running. A
+Volume's files are in the named Docker volume
+`pantalan-<app id>-volume-<volume id>`, so a new path, App name or Project
+keeps them; when that volume is empty, Docker fills it with the image's
+files at the path. Because the old and the new container run side by side
+until go-live, both mount the same Volume for a moment. Removing a Volume
+only marks it: the next Deployment leaves it out, and once that Deployment
+is live and the old container is gone, its volume and its record are
+deleted (one Docker can't remove yet waits for the next go-live). Until
+then the Admin can undo the removal, and a failed Deployment deletes
+nothing. Changes and that deletion hold one lock (`Deployer.ChangeVolumes`),
+so an undo is never lost. A path must be absolute and clean, of letters,
+digits and `. _ - @ + ~` (`--mount` reads a comma as another option),
+outside `/proc`, `/sys` and `/dev`, and must not overlap another Volume of
+the App. Deleting an App removes its Volumes' volumes, each removal
+succeeding when the volume is already gone. Volumes are not backed up.
 
 ### Startup recovery
 

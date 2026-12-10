@@ -51,6 +51,21 @@ describe("deleting an App", () => {
     expect(dialog).toHaveAccessibleDescription(/can't be undone/);
   });
 
+  it("names each Volume whose files deleting removes", async () => {
+    const withVolumes = anApp({
+      ...app,
+      volumes: [
+        { id: "v1", path: "/data", removed: false, created_at: "2026-11-01T09:00:00Z" },
+        { id: "v2", path: "/cache", removed: true, created_at: "2026-11-02T09:00:00Z" },
+      ],
+    });
+    const { user } = renderApp(`/apps/${app.id}/settings`, { api: appPageApi(withVolumes) });
+
+    const dialog = await openDialog(user);
+
+    expect(dialog).toHaveAccessibleDescription(/Volumes \/data, \/cache and their files/);
+  });
+
   it("keeps the delete button disabled until the App's name is typed exactly", async () => {
     const { user, calls } = renderApp(`/apps/${app.id}/settings`, { api: deletableApi() });
     const dialog = await openDialog(user);

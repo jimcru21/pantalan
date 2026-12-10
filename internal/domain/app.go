@@ -66,7 +66,10 @@ type App struct {
 	Env map[string]string `json:"-"`
 	// Domains are the App's own, oldest first. Its settings never change
 	// them: each Domain is added and removed on its own.
-	Domains   []Domain  `json:"domains"`
+	Domains []Domain `json:"domains"`
+	// Volumes are the App's own, oldest first, removed ones included until
+	// their files are deleted. Each is added, changed and removed on its own.
+	Volumes   []Volume  `json:"volumes"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
