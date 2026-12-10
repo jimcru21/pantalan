@@ -110,6 +110,16 @@ export interface DatabaseConnection {
   password: string;
   url: string;
 }
+/**
+ * DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
+ * the Node's CPUs and memory (bytes), which no Size may exceed, and the
+ * memory all Databases' Sizes add up to.
+ */
+export interface DatabaseCapacity {
+  cpus: number /* int */;
+  memory: number /* int64 */;
+  databases_memory: number /* int64 */;
+}
 
 //////////
 // source: domains.go

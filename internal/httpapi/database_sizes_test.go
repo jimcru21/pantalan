@@ -1,0 +1,102 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"testing"
+)
+
+// Sizes: how much CPU and memory a Database's container may use, and
+// the engine settings Pantalan tunes for it.
+
+func TestADatabaseGetsItsSizesCPUAndMemoryAndItsEngineTunedForItsConnections(t *testing.T) {
+	for _, size := range []struct {
+		name        string
+		cpus        float64
+		memory      int64
+		connections int
+	}{
+		{"small", 0.5, 256 << 20, 30},
+		{"medium", 1, 512 << 20, 50},
+		{"large", 1, 1 << 30, 100},
+		{"xlarge", 2, 2 << 30, 150},
+		{"2xlarge", 2, 4 << 30, 200},
+	} {
+		for engine, flag := range map[string][]string{
+			"postgresql": {"-c", fmt.Sprintf("max_connections=%d", size.connections)},
+			"mariadb":    {fmt.Sprintf("--max_connections=%d", size.connections)},
+		} {
+			t.Run(size.name+" "+engine, func(t *testing.T) {
+				s := newSeam(t)
+				version := map[string]string{"postgresql": "17", "mariadb": "11.4"}[engine]
+				got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "main",
+					"engine", fmt.Sprintf("%q", engine), "version", fmt.Sprintf("%q", version), "size", fmt.Sprintf("%q", size.name)), withToken(adminToken))
+				if got.status != http.StatusCreated || field(t, got, "size") != size.name {
+					t.Fatalf("POST with size %s = %d %q, want 201 with that size", size.name, got.status, got.body)
+				}
+				id := field(t, got, "id").(string)
+				s.waitForDatabase(id)
+				c, ok := s.runtime.databaseContainer(id)
+				switch {
+				case !ok:
+					t.Fatalf("no container runs Database %s", id)
+				case c.cpus != size.cpus || c.memory != size.memory:
+					t.Errorf("container limits = %v CPUs, %d bytes; want %v, %d", c.cpus, c.memory, size.cpus, size.memory)
+				case !containsRun(c.args, flag):
+					t.Errorf("args = %q, want %q among them", c.args, flag)
+				}
+			})
+		}
+	}
+}
+
+// containsRun reports whether want appears in args, in order and side
+// by side.
+func containsRun(args, want []string) bool {
+	for i := range args {
+		if slices.Equal(args[i:min(len(args), i+len(want))], want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestOnlyTheFiveSizesAreAcceptedAndSmallIsTheDefault(t *testing.T) {
+	s := newSeam(t)
+	for _, size := range []string{"tiny", "Small", "3xlarge", "custom"} {
+		got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "main", "size", fmt.Sprintf("%q", size)), withToken(adminToken))
+		if got.status != http.StatusBadRequest || field(t, got, "field") != "size" {
+			t.Errorf("POST with size %q = %d %q, want 400 about size", size, got.status, got.body)
+		}
+	}
+	got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "main"), withToken(adminToken))
+	if got.status != http.StatusCreated || field(t, got, "size") != "small" {
+		t.Errorf("POST with no size = %d %q, want 201, small", got.status, got.body)
+	}
+}
+
+func TestTheCapacityRouteGivesTheNodesTotalsAndTheMemoryDatabasesAlreadyHave(t *testing.T) {
+	s := newSeam(t)
+	s.runtime.nodeHas(4, 8<<30)
+	session := withSession(s.signedIn())
+	got := s.get("/api/v1/databases/capacity", session)
+	if got.status != http.StatusOK || got.body != "{\"cpus\":4,\"memory\":8589934592,\"databases_memory\":0}\n" {
+		t.Fatalf("GET capacity with no Database = %d %q, want the Node's totals and 0", got.status, got.body)
+	}
+	s.createDatabase("one")
+	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "two", "size", `"xlarge"`), session); got.status != http.StatusCreated {
+		t.Fatalf("POST xlarge = %d %q", got.status, got.body)
+	}
+	// Every Database counts, whatever its Project or state.
+	other := s.createProject("Other")
+	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(other, "three", "size", `"medium"`), session); got.status != http.StatusCreated {
+		t.Fatalf("POST medium = %d %q", got.status, got.body)
+	}
+	if got := s.get("/api/v1/databases/capacity", session); field(t, got, "databases_memory") != float64(256<<20+2<<30+512<<20) {
+		t.Errorf("GET capacity = %q, want databases_memory the sum of their Sizes' memory", got.body)
+	}
+	if got := s.get("/api/v1/databases/capacity"); got.status != http.StatusUnauthorized {
+		t.Errorf("GET capacity with no credential = %d, want 401", got.status)
+	}
+}

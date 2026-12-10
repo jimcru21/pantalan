@@ -173,6 +173,18 @@ export const EngineMariaDB: Engine = "mariadb";
  */
 export type Size = string;
 export const SizeSmall: Size = "small";
+export const SizeMedium: Size = "medium";
+export const SizeLarge: Size = "large";
+export const SizeXLarge: Size = "xlarge";
+export const Size2XLarge: Size = "2xlarge";
+/**
+ * SizeLimits are what a Size gives a Database.
+ */
+export interface SizeLimits {
+  CPUs: number /* float64 */;
+  Memory: number /* int64 */; // bytes
+  Connections: number /* int */;
+}
 /**
  * DatabaseState is where a Database stands.
  */
