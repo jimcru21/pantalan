@@ -64,6 +64,10 @@ _Avoid_: Network name, alias, hostname
 What joins an **App** to another App or a **Database** of the same **Project** when the App's env vars address the other by its **Internal name**. Pantalan works it out from the env vars; the Admin never declares one.
 _Avoid_: Connection, dependency, wire
 
+**Connection URL**:
+The URL, password included, that an **App** puts in its env vars to reach a **Database** by its **Internal name**. It is a copy: it goes stale when the Database's password changes.
+_Avoid_: Connection string, DSN, database connection
+
 **Deployment**:
 One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed or superseded. Rolling back is a new Deployment of an earlier Deployment's revision.
 _Avoid_: Release, build, rollout
