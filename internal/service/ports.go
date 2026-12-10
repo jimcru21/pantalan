@@ -75,6 +75,10 @@ type DatabaseRepository interface {
 	// SetDatabasePassword returns domain.ErrNotFound when there is no
 	// such Database.
 	SetDatabasePassword(ctx context.Context, id, password string) error
+	// SetDatabaseRestoreError records why the Database's last restore
+	// failed, or "" for none. It returns domain.ErrNotFound when there is
+	// no such Database.
+	SetDatabaseRestoreError(ctx context.Context, id, reason string) error
 	// DeleteDatabase returns domain.ErrNotFound when there is no such
 	// Database.
 	DeleteDatabase(ctx context.Context, id string) error
@@ -230,10 +234,11 @@ type Runtime interface {
 	// with Docker's message as the output; err is for docker not running
 	// at all.
 	Exec(ctx context.Context, containerID string, cmd []string) (exitCode int, output string, err error)
-	// ExecStream runs cmd as Exec does, copying what it writes to stdout
-	// to stdout as it comes, and returns its exit code and what it wrote
-	// to stderr. err is for docker not running at all, or stdout failing.
-	ExecStream(ctx context.Context, containerID string, cmd []string, stdout io.Writer) (exitCode int, stderr string, err error)
+	// ExecStream runs cmd as Exec does, feeding it stdin when not nil,
+	// copying what it writes to stdout to stdout as it comes, and returns
+	// its exit code and what it wrote to stderr. err is for docker not
+	// running at all, or stdin or stdout failing.
+	ExecStream(ctx context.Context, containerID string, cmd []string, stdin io.Reader, stdout io.Writer) (exitCode int, stderr string, err error)
 	// Logs returns the last tail lines the container (given its ID or its
 	// name) wrote to stdout and stderr.
 	Logs(ctx context.Context, containerID string, tail int) (string, error)

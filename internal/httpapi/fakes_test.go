@@ -326,6 +326,11 @@ type fakeRuntime struct {
 	streamCode                 int
 	streamStdout, streamStderr string
 	heldStreams                *heldBuilds
+	// restoreCode and restoreStderr are what every ExecStream given a
+	// stdin answers (restoreAnswers); restored is each one's stdin.
+	restoreCode   int
+	restoreStderr string
+	restored      []string
 	// nodeCPUs and nodeMemory are the Node's totals; nodeHas sets them.
 	nodeCPUs   int
 	nodeMemory int64
@@ -687,6 +692,21 @@ func (r *fakeRuntime) streamAnswers(code int, stdout, stderr string) {
 	r.streamCode, r.streamStdout, r.streamStderr = code, stdout, stderr
 }
 
+// restoreAnswers makes every ExecStream given a stdin, a restore, from
+// now on exit with code, having written stderr.
+func (r *fakeRuntime) restoreAnswers(code int, stderr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.restoreCode, r.restoreStderr = code, stderr
+}
+
+// restoredInputs is what each restore was fed, in order.
+func (r *fakeRuntime) restoredInputs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.restored)
+}
+
 // holdStreams makes every ExecStream from now on wait, having written
 // nothing, until the test calls finish on what it returns.
 func (r *fakeRuntime) holdStreams() *heldBuilds {
@@ -696,9 +716,9 @@ func (r *fakeRuntime) holdStreams() *heldBuilds {
 	return r.heldStreams
 }
 
-// ExecStream answers as streamAnswers says in a running container, and
-// as Docker does in any other.
-func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []string, stdout io.Writer) (int, string, error) {
+// ExecStream answers as streamAnswers says in a running container, or
+// as restoreAnswers says given a stdin, and as Docker does in any other.
+func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []string, stdin io.Reader, stdout io.Writer) (int, string, error) {
 	r.mu.Lock()
 	id, ok := r.find(idOrName)
 	exited := ok && r.containers[id].exited
@@ -717,6 +737,16 @@ func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []strin
 		case <-ctx.Done():
 			return -1, "", nil
 		}
+	}
+	if stdin != nil {
+		in, err := io.ReadAll(stdin)
+		if err != nil {
+			return 0, "", err
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.restored = append(r.restored, string(in))
+		return r.restoreCode, r.restoreStderr, nil
 	}
 	if _, err := io.WriteString(stdout, out); err != nil {
 		return 0, "", err

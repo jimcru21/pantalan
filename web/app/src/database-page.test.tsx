@@ -376,6 +376,100 @@ describe("Backups", () => {
   });
 });
 
+describe("restoring a Backup", () => {
+  const backups = [
+    aBackup({ id: "b2", created_at: "2026-12-10T08:00:00Z" }),
+    aBackup({ id: "b1", created_at: "2026-12-09T02:00:00Z" }),
+  ];
+
+  async function openRestore(api = databasePageApi({}, [], backups)) {
+    const view = await openPage("/databases/db1/backups", api);
+    const table = await screen.findByRole("table", { name: "Backups" });
+    await view.user.click(
+      within(within(table).getAllByRole("row")[2]!).getByRole("button", { name: "Restore" }),
+    );
+    return { ...view, dialog: screen.getByRole("dialog", { name: "Restore main-db?" }) };
+  }
+
+  it("warns that everything is replaced, and needs the Database's name typed exactly", async () => {
+    const { user, dialog, calls } = await openRestore();
+    const button = within(dialog).getByRole("button", { name: "Restore Backup" });
+
+    expect(dialog).toHaveAccessibleDescription(/replaces everything in the database app/);
+    expect(dialog).toHaveAccessibleDescription(/Dec 9, 2026/);
+    expect(dialog).toHaveAccessibleDescription(/"Before restore" Backup/);
+    expect(button).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("Type main-db to confirm"), "main-d");
+    expect(button).toBeDisabled();
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+
+  it("restores once confirmed, showing Restoring beside the state and disabling the other actions", async () => {
+    const api = databasePageApi({}, [], backups);
+    let restoring = false;
+    const getDb = api["GET /api/v1/databases/db1"];
+    api["GET /api/v1/databases/db1"] = async (req) => {
+      const current = (await (await getDb!(req)).json()) as Database;
+      return json<Database>(restoring ? { ...current, activity: "restoring" } : current);
+    };
+    api["POST /api/v1/databases/db1/backups/b1/restore"] = () => {
+      restoring = true;
+      return json<Database>({ ...db, activity: "restoring" }, { status: 202 });
+    };
+    const { user, dialog, calls } = await openRestore(api);
+
+    await user.type(within(dialog).getByLabelText("Type main-db to confirm"), "main-db");
+    await user.click(within(dialog).getByRole("button", { name: "Restore Backup" }));
+
+    expect(await screen.findByText("Restoring")).toBeInTheDocument();
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    for (const name of ["Stop", "Restart", "Back up now"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    for (const button of screen.getAllByRole("button", { name: "Restore" })) {
+      expect(button).toBeDisabled();
+    }
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/backups/b1/restore",
+    ]);
+  });
+
+  it("is offered only while the Database runs", async () => {
+    await openPage("/databases/db1/backups", databasePageApi({ state: "stopped" }, [], backups));
+    const table = await screen.findByRole("table", { name: "Backups" });
+
+    for (const button of within(table).getAllByRole("button", { name: "Restore" })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it.each([
+    [
+      "the restore failed",
+      'The restore failed, and the data is as it was; the "Before restore" Backup taken 2026-12-10 09:00:00 UTC holds it too.\nthe restore exited with 1; its last lines:\npg_restore: error: out of memory',
+      "done",
+    ],
+    [
+      "its Before restore Backup failed",
+      'The restore didn\'t start: its "Before restore" Backup failed, so the data is as it was.',
+      "failed",
+    ],
+  ] as const)("says why when %s, with the Before restore Backup listed", async (_, why, state) => {
+    const list = [
+      aBackup({ id: "b3", kind: "before_restore", state, created_at: "2026-12-10T09:00:00Z" }),
+      ...backups,
+    ];
+    await openPage("/databases/db1/backups", databasePageApi({ restore_error: why }, [], list));
+    const panel = screen.getByRole("region", { name: "Backups" });
+
+    const alert = within(panel).getByRole("alert");
+    expect(alert).toHaveTextContent("Before restore");
+    expect(alert).toHaveTextContent(why.split("\n").at(-1)!);
+    const rows = within(await within(panel).findByRole("table")).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("Before restore");
+  });
+});
+
 describe("changing the password", () => {
   // databasePageApi whose password route takes a new password and whose
   // connection route then answers it.

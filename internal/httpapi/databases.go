@@ -210,6 +210,18 @@ func (h *handler) downloadBackup(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }
 
+// restoreBackup starts a restore of one of the Database's own Backups
+// and answers the Database, restoring. It takes no typed name:
+// confirming is the Dashboard's.
+func (h *handler) restoreBackup(w http.ResponseWriter, r *http.Request) {
+	db, err := h.deps.Databases.Restore(r.Context(), r.PathValue("id"), r.PathValue("backupID"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusAccepted, databaseOf(db))
+}
+
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {
 	if err := h.deps.Databases.DeleteBackup(r.Context(), r.PathValue("id"), r.PathValue("backupID")); err != nil {
 		h.writeError(w, err)

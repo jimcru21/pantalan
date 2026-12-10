@@ -40,8 +40,9 @@ func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup,
 		return domain.Backup{}, err
 	case db.State != domain.DatabaseRunning:
 		return domain.Backup{}, errNotUp
-	case s.activity(id) != "":
-		return domain.Backup{}, errBackingUp
+	}
+	if err := s.refuseBusy(id); err != nil {
+		return domain.Backup{}, err
 	}
 	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: domain.BackupManual, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
 	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
@@ -167,7 +168,7 @@ func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b
 		gz = gzip.NewWriter(f)
 		out = io.MultiWriter(gz, check)
 	}
-	code, stderr, err := s.deps.Runtime.ExecStream(ctx, databaseContainerName(db.ID), BackupCommand(db), out)
+	code, stderr, err := s.deps.Runtime.ExecStream(ctx, databaseContainerName(db.ID), BackupCommand(db), nil, out)
 	if err == nil && gz != nil {
 		err = gz.Close()
 	}
@@ -287,10 +288,13 @@ func (s *DatabaseService) setActivity(id string, a domain.DatabaseActivity) {
 }
 
 // refuseBusy refuses an action on the Database with ID id while a
-// Backup of it runs. s.runs.mu must be held.
+// Backup or a restore of it runs. s.runs.mu must be held.
 func (s *DatabaseService) refuseBusy(id string) error {
-	if s.activity(id) != "" {
+	switch s.activity(id) {
+	case domain.DatabaseBackingUp:
 		return errBackingUp
+	case domain.DatabaseRestoring:
+		return errRestoring
 	}
 	return nil
 }

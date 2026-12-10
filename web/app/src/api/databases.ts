@@ -73,6 +73,20 @@ export function useBackUpNow(id: string) {
   });
 }
 
+/**
+ * POST a restore of one of the Database's Backups. It runs on, after a
+ * "Before restore" Backup; the Database shows it as its activity and,
+ * should it fail, why as its restore_error.
+ */
+export function useRestoreBackup(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (backupId: string) =>
+      request<Database>(databasePaths.restore(id, backupId), { method: "POST" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
+  });
+}
+
 /** DELETE one of the Database's Backups, and its file. */
 export function useDeleteBackup(id: string) {
   const client = useQueryClient();

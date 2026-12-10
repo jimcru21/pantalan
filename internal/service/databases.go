@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -320,15 +321,23 @@ func (s *DatabaseService) FollowLog(ctx context.Context, id string, since time.T
 	}
 }
 
+// Get and List read the activity before the store: a restore records
+// how it ended before it lets go, so a Database seen with no activity
+// shows that end.
 func (s *DatabaseService) Get(ctx context.Context, id string) (domain.Database, error) {
+	activity := s.activity(id)
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
-	return s.withActivity(db), err
+	db.Activity = activity
+	return db, err
 }
 
 func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
+	s.runs.actMu.Lock()
+	activity := maps.Clone(s.runs.activity)
+	s.runs.actMu.Unlock()
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	for i := range dbs {
-		dbs[i] = s.withActivity(dbs[i])
+		dbs[i].Activity = activity[dbs[i].ID]
 	}
 	return dbs, err
 }
