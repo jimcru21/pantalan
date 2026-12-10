@@ -1,4 +1,4 @@
-// The overview's tabs. Radix mounts only the open tab's panel, and each
+// The overview's tabs. UI SDK mounts only the open tab's panel, and each
 // panel owns its query, so only the open tab is fetched and polled.
 import type { ReactNode } from "react";
 import type { ContainerPort, NodeContainer, NodeEvent } from "@/api/generated/httpapi";

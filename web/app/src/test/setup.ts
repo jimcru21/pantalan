@@ -21,6 +21,12 @@ if (!HTMLDialogElement.prototype.showModal) {
   };
 }
 
+declare global {
+  var __UI_SDK_STRICT__: boolean | undefined;
+}
+// UI SDK's development warnings fail the test.
+globalThis.__UI_SDK_STRICT__ = true;
+
 // UI SDK's popups use the Popover API and wait on animations, neither of
 // which jsdom has (the UI SDK testing guide's stubs).
 HTMLElement.prototype.showPopover = function () {};

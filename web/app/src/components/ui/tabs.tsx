@@ -65,12 +65,7 @@ function TabsContent({
   className,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.TabsPanel>) {
-  return (
-    <TabsPrimitive.TabsPanel
-      className={cn("flex-1 text-xs/relaxed outline-none", className)}
-      {...props}
-    />
-  );
+  return <TabsPrimitive.TabsPanel className={cn("flex-1 outline-none", className)} {...props} />;
 }
 
 export { Tabs, TabsList, TabsTrigger, TabsContent, tabsListVariants };
