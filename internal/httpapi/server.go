@@ -15,11 +15,13 @@ import (
 type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
-	Deployer *service.Deployer
-	AppLogs  *service.AppLogs
-	GitHub   *service.GitHubService
-	Sessions Sessions // signs in and out, and checks the session cookie on /api/v1
-	Hostname string   // the Node's, for the sign-in screen
+	// Databases runs the Projects' Databases.
+	Databases *service.DatabaseService
+	Deployer  *service.Deployer
+	AppLogs   *service.AppLogs
+	GitHub    *service.GitHubService
+	Sessions  Sessions // signs in and out, and checks the session cookie on /api/v1
+	Hostname  string   // the Node's, for the sign-in screen
 	// Host, Docker and Events are what the Node overview reads; nil
 	// shows that source as unavailable.
 	Host   NodeHost
@@ -81,6 +83,10 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}/log/stream", h.streamDeploymentLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/log/stream", h.streamAppLog)
 	api.HandleFunc("GET /api/v1/deployments/{id}/logs", h.deploymentLogs)
+	api.HandleFunc("GET /api/v1/databases", h.listDatabases)
+	api.HandleFunc("POST /api/v1/databases", h.createDatabase)
+	api.HandleFunc("GET /api/v1/databases/{id}", h.getDatabase)
+	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
 	api.HandleFunc("GET /api/v1/github-connections", h.listGitHubConnections)
 	api.HandleFunc("POST /api/v1/github-connections", h.connectGitHub)
 	api.HandleFunc("POST /api/v1/github-connections/manifests", h.gitHubManifest)

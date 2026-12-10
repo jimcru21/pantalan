@@ -1,0 +1,94 @@
+package httpapi
+
+import (
+	"net/http"
+	"slices"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+// DatabaseSettings is the body of POST /api/v1/databases. Size is
+// optional: small.
+type DatabaseSettings struct {
+	ProjectID    string        `json:"project_id"`
+	Name         string        `json:"name"`
+	Engine       domain.Engine `json:"engine" tstype:"domain.Engine"`
+	Version      string        `json:"version"`
+	Size         domain.Size   `json:"size,omitempty" tstype:"domain.Size"`
+	Username     string        `json:"username"`
+	DatabaseName string        `json:"database_name"`
+	Password     string        `json:"password"`
+}
+
+// Database is how every Database response shows a Database: its
+// settings but the password, and its Internal name.
+type Database struct {
+	domain.Database `tstype:",extends"`
+	InternalName    string `json:"internal_name"`
+}
+
+// DatabaseConnection is the answer of
+// GET /api/v1/databases/{id}/connection, the only one that holds the
+// Database's password.
+type DatabaseConnection struct {
+	Password string `json:"password"`
+	URL      string `json:"url"`
+}
+
+func databaseOf(db domain.Database) Database {
+	return Database{Database: db, InternalName: domain.InternalName(db.Name)}
+}
+
+// listDatabases lists every Database, or with ?project_id= only that
+// Project's.
+func (h *handler) listDatabases(w http.ResponseWriter, r *http.Request) {
+	dbs, err := h.deps.Databases.List(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if project := r.URL.Query().Get("project_id"); project != "" {
+		dbs = slices.DeleteFunc(dbs, func(db domain.Database) bool { return db.ProjectID != project })
+	}
+	items := make([]Database, len(dbs))
+	for i, db := range dbs {
+		items[i] = databaseOf(db)
+	}
+	h.writeJSON(w, http.StatusOK, items)
+}
+
+func (h *handler) createDatabase(w http.ResponseWriter, r *http.Request) {
+	var req DatabaseSettings
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	db, err := h.deps.Databases.Create(r.Context(), domain.Database{
+		ProjectID: req.ProjectID, Name: req.Name, Engine: req.Engine, Version: req.Version, Size: req.Size,
+		Username: req.Username, DatabaseName: req.DatabaseName, Password: req.Password,
+	})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusCreated, databaseOf(db))
+}
+
+func (h *handler) getDatabase(w http.ResponseWriter, r *http.Request) {
+	db, err := h.deps.Databases.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, databaseOf(db))
+}
+
+func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {
+	db, err := h.deps.Databases.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, DatabaseConnection{Password: db.Password, URL: service.ConnectionURL(db)})
+}

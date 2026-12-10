@@ -313,6 +313,12 @@ type fakeRuntime struct {
 	pullReason string                       // non-empty: every pull fails with it
 	heldPulls  *heldBuilds
 	crashes    bool // containers started from now on exit at once
+	// crashOutput is what each container that crashes writes first.
+	crashOutput string
+	// execCode and execOutput are what every Exec in a running
+	// container answers.
+	execCode   int
+	execOutput string
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -391,9 +397,12 @@ func (r *fakeRuntime) pullsWithLogins() []fakePull {
 
 type fakeContainer struct {
 	name, upstream string
+	image          string
+	port           int // published; 0 for none
 	network, alias string
 	env            map[string]string
 	labels         map[string]string
+	mounts         []service.Mount
 	exited         bool // it stopped on its own
 }
 
@@ -569,8 +578,17 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		return service.Container{}, fmt.Errorf("network %s not found", spec.Network) // as docker run says
 	}
 	r.started++
-	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started), Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started)}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, network: spec.Network, alias: spec.Alias, env: spec.Env, labels: spec.Labels, exited: r.crashes}
+	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started)}
+	if spec.Port != 0 {
+		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
+	}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias,
+		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, exited: r.crashes}
+	if r.crashes && r.crashOutput != "" {
+		r.mu.Unlock()
+		r.printErr(ctr.ID, r.crashOutput)
+		r.mu.Lock()
+	}
 	return ctr, nil
 }
 
@@ -581,27 +599,94 @@ func (r *fakeRuntime) crash() {
 	r.crashes = true
 }
 
-// Running answers whether the container is still running.
-func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
+// crashSaying makes every container started from now on write output to
+// stderr and exit at once.
+func (r *fakeRuntime) crashSaying(output string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.containers[id]
-	if !ok {
-		return false, fmt.Errorf("no such container: %s", id)
+	r.crashes, r.crashOutput = true, output
+}
+
+// execAnswers makes every Exec from now on exit with code, writing output.
+func (r *fakeRuntime) execAnswers(code int, output string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.execCode, r.execOutput = code, output
+}
+
+// find is the ID of the container with ID or name idOrName, as Docker
+// takes either. The runtime's mutex must be held.
+func (r *fakeRuntime) find(idOrName string) (string, bool) {
+	for id, c := range r.containers {
+		if id == idOrName || c.name == idOrName {
+			return id, true
+		}
 	}
-	return !c.exited, nil
+	return "", false
+}
+
+// Running answers whether the container is still running.
+func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return false, fmt.Errorf("no such container: %s", idOrName)
+	}
+	return !r.containers[id].exited, nil
+}
+
+// Exec answers as execAnswers says in a running container, and as
+// Docker does in any other.
+func (r *fakeRuntime) Exec(_ context.Context, idOrName string, _ []string) (int, string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	switch {
+	case !ok:
+		return 1, "Error response from daemon: No such container: " + idOrName, nil
+	case r.containers[id].exited:
+		return 1, "Error response from daemon: container " + id + " is not running", nil
+	}
+	return r.execCode, r.execOutput, nil
+}
+
+// Logs is the container's last tail lines, stdout and stderr together.
+func (r *fakeRuntime) Logs(_ context.Context, idOrName string, tail int) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return "", fmt.Errorf("no such container: %s", idOrName)
+	}
+	lines := r.output.lines[id]
+	var b strings.Builder
+	for _, l := range lines[max(0, len(lines)-tail):] {
+		b.WriteString(l.Text)
+	}
+	return b.String(), nil
+}
+
+// databaseContainer is the container running the Database with ID id.
+func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if c.labels[domain.DatabaseLabel] == id {
+			return c, true
+		}
+	}
+	return fakeContainer{}, false
 }
 
 // Remove accepts an ID or a name, as docker rm does.
 func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for id, c := range r.containers {
-		if id == idOrName || c.name == idOrName {
-			delete(r.containers, id)
-			r.output.changed()
-			return nil
-		}
+	if id, ok := r.find(idOrName); ok {
+		delete(r.containers, id)
+		r.output.changed()
+		return nil
 	}
 	return fmt.Errorf("no such container: %s", idOrName)
 }

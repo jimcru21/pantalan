@@ -311,6 +311,12 @@ func (*fakeRuntime) RemoveNetwork(context.Context, string) error                
 func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
 func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
 
+// Databases are tested at the HTTP seam too.
+func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error) {
+	return 1, "", errors.New("the service tests run no Databases")
+}
+func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
+
 func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
 	_, ok := r.containers[id]
 	return ok, nil

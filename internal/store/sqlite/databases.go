@@ -1,0 +1,89 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, state, error, created_at`
+
+func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
+	name := domain.InternalName(db.Name)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password,
+		string(db.State), db.Error, formatTime(db.CreatedAt), name)
+	if isUniqueViolation(err) {
+		return s.internalNameTaken(ctx, db.ProjectID, name)
+	}
+	if isForeignKeyViolation(err) {
+		return noSuchProject(db.ProjectID)
+	}
+	return err
+}
+
+func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET state = ?, error = ? WHERE id = ?`, string(state), reason, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) GetDatabase(ctx context.Context, id string) (domain.Database, error) {
+	db, err := scanDatabase(s.db.QueryRowContext(ctx, `SELECT `+databaseColumns+` FROM databases WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Database{}, databaseNotFound(id)
+	}
+	return db, err
+}
+
+func (s *Store) ListDatabases(ctx context.Context) ([]domain.Database, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+databaseColumns+` FROM databases ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	dbs := []domain.Database{}
+	for rows.Next() {
+		db, err := scanDatabase(rows)
+		if err != nil {
+			return nil, err
+		}
+		dbs = append(dbs, db)
+	}
+	return dbs, rows.Err()
+}
+
+func scanDatabase(row scanner) (domain.Database, error) {
+	var (
+		db                      domain.Database
+		engine, size, state, at string
+	)
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &state, &db.Error, &at); err != nil {
+		return domain.Database{}, err
+	}
+	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)
+	var err error
+	if db.CreatedAt, err = parseTime(at); err != nil {
+		return domain.Database{}, fmt.Errorf("database %s created_at: %w", db.ID, err)
+	}
+	return db, nil
+}
+
+func databaseNotFound(id string) error { return fmt.Errorf("database %s: %w", id, domain.ErrNotFound) }
+
+// internalNameTaken is the conflict about name for an Internal name an
+// App or a Database of the Project has.
+func (s *Store) internalNameTaken(ctx context.Context, projectID, internalName string) error {
+	var kind, holder string
+	err := s.db.QueryRowContext(ctx, `SELECT 'app', name FROM apps WHERE project_id = ?1 AND internal_name = ?2
+		UNION ALL SELECT 'database', name FROM databases WHERE project_id = ?1 AND internal_name = ?2`, projectID, internalName).Scan(&kind, &holder)
+	if err != nil {
+		return domain.ConflictingField("name", fmt.Sprintf("another App or Database in this Project has the Internal name %s", internalName))
+	}
+	return domain.ConflictingField("name", fmt.Sprintf("%s %s in this Project has the Internal name %s", kind, holder, internalName))
+}
