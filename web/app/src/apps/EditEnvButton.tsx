@@ -1,12 +1,9 @@
-import { useMutation } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useApps } from "@/api/apps";
-import { request } from "@/api/client";
-import { useProjectDatabases } from "@/api/databases";
+import { useFetchDatabaseConnection, useProjectDatabases } from "@/api/databases";
 import { useEnv, useSaveEnv } from "@/api/env";
 import type { Database, DatabaseConnection } from "@/api/generated/httpapi";
-import { databasePaths } from "@/api/paths";
 import { DeployButton } from "@/apps/DeployButton";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
@@ -227,10 +224,7 @@ function ReachableApps({ appId, projectId }: { appId: string; projectId: string 
 function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit }) {
   const dbs = useProjectDatabases(projectId);
   // The password is fetched on Add only, not to list the Databases.
-  const add = useMutation({
-    mutationFn: (db: Database) => request<DatabaseConnection>(databasePaths.connection(db.id)),
-    onSuccess: (connection, db) => edit?.((text) => withConnection(text, db, connection)),
-  });
+  const add = useFetchDatabaseConnection();
   const headingId = useId();
   const sorted = (dbs.data ?? []).toSorted((a, b) => a.name.localeCompare(b.name));
   return (
@@ -262,7 +256,12 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
                       type="button"
                       aria-label={`Add ${db.name}`}
                       disabled={add.isPending}
-                      onClick={() => add.mutate(db)}
+                      onClick={() =>
+                        add.mutate(db, {
+                          onSuccess: (connection) =>
+                            edit((text) => withConnection(text, db, connection)),
+                        })
+                      }
                       className={buttonClass.small}
                     >
                       {add.isPending && add.variables.id === db.id && <Spinner />}
