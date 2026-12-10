@@ -119,6 +119,13 @@ export interface DatabasePassword {
   password: string;
 }
 /**
+ * DatabaseSize is the body of PUT /api/v1/databases/{id}/size: one of
+ * the five Sizes.
+ */
+export interface DatabaseSize {
+  size: domain.Size;
+}
+/**
  * BackupSchedule is the body of PUT /api/v1/databases/{id}/backup-schedule:
  * whether the Database is backed up at 02:00 each day, and how many of
  * those scheduled Backups are kept, from 1 to 30.
