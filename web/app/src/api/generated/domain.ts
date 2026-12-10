@@ -391,6 +391,7 @@ export interface Deployment {
   status: DeploymentStatus;
   error?: string;
   created_at: string /* RFC 3339 */;
+  started_at?: string /* RFC 3339 */; // when it left queued; empty until then
   finished_at?: string /* RFC 3339 */;
   /**
    * The Source the Deployment runs, as its App had it when it was asked

@@ -163,6 +163,34 @@ describe("the Deploy button", () => {
   });
 });
 
+describe("Took in the Recent Deployments", () => {
+  it("counts from when a Deployment started, or from when it was queued if it never started", async () => {
+    const quick = aDeployment({
+      ...live,
+      created_at: "2026-11-09T12:00:00Z",
+      started_at: "2026-11-09T12:02:00Z",
+      finished_at: "2026-11-09T12:02:04Z",
+    });
+    const neverStarted = aDeployment({
+      id: "dep-never",
+      app_id: "app7",
+      status: "failed",
+      error: "enqueue: queue closed",
+      created_at: "2026-11-09T13:00:00Z",
+      finished_at: "2026-11-09T13:00:03Z",
+    });
+    renderApp("/apps/app7", { api: deploymentsServer(app, [quick, neverStarted]).api });
+
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    const took = (row: HTMLElement) => within(row).getAllByRole("cell").at(-1);
+    const [, never, quicker] = rows("Recent Deployments");
+    expect(never).toHaveTextContent("dep-never");
+    expect(took(never!)).toHaveTextContent(/^3s$/);
+    expect(quicker).toHaveTextContent("dep-live");
+    expect(took(quicker!)).toHaveTextContent(/^4s$/);
+  });
+});
+
 describe("a Deployment in progress", () => {
   const building = aDeployment({
     id: "dep-run",
@@ -194,6 +222,26 @@ describe("a Deployment in progress", () => {
       expect.stringMatching(/^4Live$/),
     ]);
     expect(steps().map((s) => s.getAttribute("aria-current"))).toEqual([null, "step", null, null]);
+  });
+
+  it("ticks the time since it started", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime("2026-11-09T15:16:00Z");
+    const started = { ...building, started_at: "2026-11-09T15:14:55Z" };
+    renderApp("/apps/app7", { api: deploymentsServer(app, [live, started]).api });
+
+    const block = await screen.findByRole("region", { name: "Deployment in progress" });
+    expect(within(block).getByRole("timer")).toHaveTextContent("1m 5s");
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(within(block).getByRole("timer")).toHaveTextContent("1m 7s");
+  });
+
+  it("says Queued, not a time, until it starts", async () => {
+    const queued = { ...building, status: "queued" as const, commit: "" };
+    renderApp("/apps/app7", { api: deploymentsServer(app, [live, queued]).api });
+
+    const block = await screen.findByRole("region", { name: "Deployment in progress" });
+    expect(within(block).getByRole("timer")).toHaveTextContent(/^Queued$/);
   });
 
   it("opens its Deployment Log", async () => {
@@ -243,6 +291,14 @@ describe("a Deployment's page", () => {
     ]) {
       expect(facts).toHaveTextContent(value);
     }
+  });
+
+  it("counts Took from when it started, leaving out the time it was queued", async () => {
+    const started = { ...failed, started_at: "2026-11-09T12:00:50Z" };
+    renderApp("/apps/app7/deployments/dep-bad", { api: deploymentsServer(app, [started]).api });
+
+    const facts = await screen.findByRole("region", { name: "Deployment" });
+    expect(facts).toHaveTextContent("Took40s");
   });
 
   it("labels an Image Deployment's revision Digest, even once its App is git", async () => {

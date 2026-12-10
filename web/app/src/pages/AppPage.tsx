@@ -23,7 +23,7 @@ import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { UsagePanel } from "@/components/usage";
-import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import { formatRevision, formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -383,10 +383,9 @@ function History({ deployments }: { deployments: Deployment[] }) {
   );
 }
 
-// How long a finished Deployment ran, from queued to done.
+// How long a finished Deployment ran, from started to done.
 function Took({ deployment: d }: { deployment: Deployment }) {
-  if (!d.finished_at) return <span className="text-muted-foreground">–</span>;
-  return <>{formatDuration((Date.parse(d.finished_at) - Date.parse(d.created_at)) / 1000)}</>;
+  return <>{formatTook(d) ?? <span className="text-muted-foreground">–</span>}</>;
 }
 
 // A commit or digest as its first 7 characters, the full value on hover.

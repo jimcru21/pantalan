@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // deployment is what a test reads from one Deployment in a response.
@@ -16,6 +17,7 @@ type deployment struct {
 	Status     string  `json:"status"`
 	Error      string  `json:"error"`
 	CreatedAt  string  `json:"created_at"`
+	StartedAt  *string `json:"started_at"`
 	FinishedAt *string `json:"finished_at"`
 }
 
@@ -58,6 +60,37 @@ func TestDeployingAnAppAnswersWithAQueuedDeployment(t *testing.T) {
 			t.Errorf("deploy an unknown App = %d %q, want 404", got.status, got.body)
 		}
 	})
+}
+
+func TestADeploymentRecordsWhenItStarted(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	builds := s.builder.hold()
+	id := s.deploy(app, "")
+	path := "/api/v1/apps/" + app + "/deployments/" + id
+
+	if d := decodeDeployment(t, "GET a queued Deployment", s.get(path, withToken(adminToken)), http.StatusOK); d.StartedAt != nil {
+		t.Errorf("a queued Deployment started_at = %q, want it empty", *d.StartedAt)
+	}
+
+	ran := s.runQueuedInBackground()
+	builds.started(t)
+	d := decodeDeployment(t, "GET a building Deployment", s.get(path, withToken(adminToken)), http.StatusOK)
+	if d.Status != "building" || d.StartedAt == nil {
+		t.Fatalf("a building Deployment = %+v, want building with a started_at", d)
+	}
+	created, _ := time.Parse(time.RFC3339Nano, d.CreatedAt)
+	if started, err := time.Parse(time.RFC3339Nano, *d.StartedAt); err != nil || started.Before(created) {
+		t.Errorf("started_at = %q, want a time no earlier than created_at %s", *d.StartedAt, d.CreatedAt)
+	}
+	startedAt := *d.StartedAt
+
+	builds.finish()
+	<-ran
+	d = decodeDeployment(t, "GET a live Deployment", s.get(path, withToken(adminToken)), http.StatusOK)
+	if d.Status != "live" || d.StartedAt == nil || *d.StartedAt != startedAt {
+		t.Errorf("a live Deployment = %+v, want live with started_at still %s", d, startedAt)
+	}
 }
 
 func TestTwoQuickDeploysQueueTwoDeploymentsInOrder(t *testing.T) {
