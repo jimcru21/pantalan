@@ -9,7 +9,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
-import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import { formatRevision, formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { LogView } from "@/logs/LogView";
 
@@ -106,13 +106,7 @@ export function DeploymentLink({
               {d.commit || <Pending />}
             </Fact>
             <Fact term="Started">{formatUTCDateTime(d.created_at)} UTC</Fact>
-            <Fact term="Took">
-              {d.finished_at ? (
-                formatDuration((Date.parse(d.finished_at) - Date.parse(d.created_at)) / 1000)
-              ) : (
-                <Pending />
-              )}
-            </Fact>
+            <Fact term="Took">{formatTook(d) ?? <Pending />}</Fact>
           </dl>
           <DeploymentLog
             appId={d.app_id}

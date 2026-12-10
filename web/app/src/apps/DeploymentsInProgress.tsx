@@ -2,7 +2,8 @@ import { isInProgress } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
-import { formatRevision, formatUTCDateTime } from "@/lib/format";
+import { useEffect, useState } from "react";
+import { formatDuration, formatRevision, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const steps = ["Queued", "Building", "Starting", "Live"] as const;
@@ -27,15 +28,18 @@ export function DeploymentsInProgress({ deployments }: { deployments: Deployment
         className="flex flex-col gap-3.5 rounded-md border border-progress/30 bg-progress-soft p-4 shadow-card"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-          <h2 className="m-0 text-sm font-semibold">
-            Deploying <span className="font-mono text-code">{running.ref}</span>
-            {running.commit && (
-              <>
-                {" "}
-                at <span className="font-mono text-code">{formatRevision(running.commit)}</span>
-              </>
-            )}
-          </h2>
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h2 className="m-0 text-sm font-semibold">
+              Deploying <span className="font-mono text-code">{running.ref}</span>
+              {running.commit && (
+                <>
+                  {" "}
+                  at <span className="font-mono text-code">{formatRevision(running.commit)}</span>
+                </>
+              )}
+            </h2>
+            <Elapsed startedAt={running.started_at} />
+          </div>
           <DeploymentLink deployment={running} label="View Deployment Log" />
         </div>
         <ol className="m-0 flex list-none flex-wrap gap-x-4 gap-y-3 p-0">
@@ -97,4 +101,29 @@ export function DeploymentsInProgress({ deployments }: { deployments: Deployment
       )}
     </>
   );
+}
+
+// The time since the Deployment started, ticking each second; "Queued" until it starts.
+function Elapsed({ startedAt }: { startedAt?: string }) {
+  const now = useNow(startedAt !== undefined);
+  return (
+    <span
+      role="timer"
+      aria-label="Elapsed"
+      className="text-meta text-muted-foreground tabular-nums"
+    >
+      {startedAt ? formatDuration((now - Date.parse(startedAt)) / 1000) : "Queued"}
+    </span>
+  );
+}
+
+// The time now, moving on each second while ticking.
+function useNow(ticking: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!ticking) return;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [ticking]);
+  return now;
 }
