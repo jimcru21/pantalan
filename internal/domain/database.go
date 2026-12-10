@@ -1,0 +1,118 @@
+package domain
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// DatabaseLabel is on every Database's container, its value the
+// Database's ID.
+const DatabaseLabel = "pantalan.database"
+
+// Engine is the server a Database runs.
+type Engine string
+
+const EnginePostgreSQL Engine = "postgresql"
+
+// DatabaseVersions are the versions Pantalan runs of each engine, oldest
+// first: the official image's tags.
+var DatabaseVersions = map[Engine][]string{
+	EnginePostgreSQL: {"15", "16", "17", "18", "19"},
+}
+
+// Size is how much CPU and memory a Database may use and how many
+// connections it accepts.
+type Size string
+
+const SizeSmall Size = "small"
+
+// DatabaseState is where a Database stands.
+type DatabaseState string
+
+const (
+	// DatabaseStarting: its container is starting, and the engine's
+	// health check hasn't passed yet.
+	DatabaseStarting DatabaseState = "starting"
+	DatabaseRunning  DatabaseState = "running"
+	DatabaseFailed   DatabaseState = "failed"
+)
+
+// Database is a PostgreSQL server Pantalan runs for one Project, reached
+// by the Project's Apps at its Internal name. Everything but its Size
+// and its password is fixed once it exists.
+type Database struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Name      string `json:"name"`
+	Engine    Engine `json:"engine"`
+	Version   string `json:"version"`
+	Size      Size   `json:"size"`
+	// Username and DatabaseName are the user and database the engine
+	// creates at its first start.
+	Username     string `json:"username"`
+	DatabaseName string `json:"database_name"`
+	// Password is never written as JSON: only the connection endpoint
+	// hands it out.
+	Password string        `json:"-"`
+	State    DatabaseState `json:"state"`
+	// Error is why the Database failed, with the last lines of its
+	// Database Log, while State is failed.
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// identifier is what a username or database name may be for every
+// engine: the images' entrypoints neither quote nor escape some of them.
+var identifier = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// reservedNames are the usernames and database names an engine has
+// already, or would mishandle.
+var reservedNames = []string{"root", "postgres", "mysql", "healthcheck", "template0", "template1", "information_schema", "performance_schema", "sys"}
+
+// Validate checks user-supplied fields, returning a *FieldError naming
+// the first field that breaks a rule.
+func (d Database) Validate() error {
+	switch {
+	case d.ProjectID == "":
+		return InvalidField("project_id", "project_id is required")
+	case strings.TrimSpace(d.Name) == "":
+		return InvalidField("name", "name is required")
+	case InternalName(d.Name) == "":
+		return InvalidField("name", "name needs a letter or digit, to give the Database an Internal name")
+	case len(InternalName(d.Name)) > 63:
+		return InvalidField("name", fmt.Sprintf("name is too long: its Internal name %s has more than 63 characters", InternalName(d.Name)))
+	case DatabaseVersions[d.Engine] == nil:
+		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql", d.Engine))
+	case !slices.Contains(DatabaseVersions[d.Engine], d.Version):
+		return InvalidField("version", fmt.Sprintf("version must be one of %s", strings.Join(DatabaseVersions[d.Engine], ", ")))
+	case d.Size != SizeSmall:
+		return InvalidField("size", fmt.Sprintf("unknown size %q: use small", d.Size))
+	}
+	if err := checkIdentifier("username", d.Username); err != nil {
+		return err
+	}
+	if err := checkIdentifier("database_name", d.DatabaseName); err != nil {
+		return err
+	}
+	if d.Password == "" || strings.ContainsFunc(d.Password, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+	}) {
+		return InvalidField("password", "password must be letters and digits only, and not empty")
+	}
+	return nil
+}
+
+// checkIdentifier refuses a username or database name (field) the
+// engines would mishandle or have reserved.
+func checkIdentifier(field, name string) error {
+	switch {
+	case !identifier.MatchString(name) || len(name) > 63:
+		return InvalidField(field, fmt.Sprintf("%s must start with a lowercase letter and have only lowercase letters, digits and _, at most 63 characters", field))
+	case strings.HasPrefix(name, "pg_") || slices.Contains(reservedNames, name):
+		return InvalidField(field, fmt.Sprintf("%s %s is reserved by the database engines; pick another", field, name))
+	}
+	return nil
+}

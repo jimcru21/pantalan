@@ -39,11 +39,13 @@ type seam struct {
 	hashWait *fakeTimer // AdminService's wait for a hash slot
 	admins   *service.AdminService
 	apps     *service.AppService
-	deployer *service.Deployer
-	runtime  *fakeRuntime
-	builder  *fakeBuilder
-	router   *fakeRouter
-	certs    *fakeCertificates
+	// databases is the handler's DatabaseService (see restartDatabases).
+	databases *service.DatabaseService
+	deployer  *service.Deployer
+	runtime   *fakeRuntime
+	builder   *fakeBuilder
+	router    *fakeRouter
+	certs     *fakeCertificates
 	// certificates is the services' Certificate status, for a simulated
 	// restart (see restartCertificates).
 	certificates *service.CertificateService
@@ -179,6 +181,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		After:        s.settleAfter,
 	})
 	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Log: log, Now: s.clock.Now, After: s.clock.After})
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -187,6 +190,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.srv = httptest.NewTLSServer(httpapi.NewHandler(httpapi.Deps{
 		Apps:          s.apps,
 		Projects:      service.NewProjectService(store, store, s.runtime),
+		Databases:     s.databases,
 		GitHub:        github,
 		Deployer:      s.deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
@@ -221,6 +225,17 @@ func (s *seam) restartCertificates() {
 		s.t.Fatalf("recover certificates: %v", err)
 	}
 	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates)
+}
+
+// restartDatabases simulates a restart of what runs the Databases: a new
+// DatabaseService, on the same store and runtime, recovers, and the
+// handler reads it. The one before keeps waiting on the clock.
+func (s *seam) restartDatabases() {
+	s.t.Helper()
+	*s.databases = *service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	if err := s.databases.Recover(s.t.Context()); err != nil {
+		s.t.Fatalf("recover databases: %v", err)
+	}
 }
 
 // response is what a test may look at: status, headers and body.

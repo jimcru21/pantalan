@@ -139,6 +139,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	if err := domainCerts.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Log: log, Now: world.now})
+	if err := databases.Recover(ctx); err != nil {
+		return fmt.Errorf("startup recovery of databases: %w", err)
+	}
 
 	certs, generated, err := dashtls.Open(tlsDir(cfg.DataDir), time.Now())
 	if err != nil {
@@ -210,6 +214,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	api := httpapi.NewHandler(httpapi.Deps{
 		Apps:          apps,
 		Projects:      service.NewProjectService(store, store, runtime),
+		Databases:     databases,
 		Deployer:      deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),
 		GitHub:        githubService,

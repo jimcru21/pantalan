@@ -1,4 +1,4 @@
-// Package docker runs app containers through the docker CLI.
+// Package docker runs App and Database containers through the docker CLI.
 //
 // The CLI keeps the binary dependency-free and matches what an operator would
 // type when debugging. Container lifecycle stays here in v1; the Node
@@ -36,16 +36,21 @@ type Runtime struct {
 
 func New() *Runtime { return &Runtime{bin: "docker"} }
 
-// Start runs the container with its port published on an ephemeral loopback
-// port, which becomes the proxy's upstream.
+// Start runs the container with its port, if any, published on an
+// ephemeral loopback port, which becomes the proxy's upstream.
 func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
 	args := []string{
 		"run", "--detach",
 		"--name", spec.Name,
 		"--restart", "unless-stopped",
-		"--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port),
 		"--network", spec.Network,
 		"--network-alias", spec.Alias,
+	}
+	if spec.Port != 0 {
+		args = append(args, "--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port))
+	}
+	for _, m := range spec.Mounts {
+		args = append(args, "--mount", "type=volume,source="+m.Volume+",target="+m.Path)
 	}
 	for _, k := range slices.Sorted(maps.Keys(spec.Labels)) {
 		args = append(args, "--label", k+"="+spec.Labels[k])
@@ -57,13 +62,16 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		args = append(args, "--env", k)
 		env = append(env, k+"="+spec.Env[k])
 	}
-	args = append(args, spec.Image)
+	args = append(append(args, spec.Image), spec.Args...)
 
 	cmd := exec.CommandContext(ctx, r.bin, args...)
 	cmd.Env = env
 	id, err := execx.Output(cmd)
 	if err != nil {
 		return service.Container{}, err
+	}
+	if spec.Port == 0 {
+		return service.Container{ID: id}, nil
 	}
 
 	upstream, err := r.Upstream(ctx, id, spec.Port)
@@ -130,6 +138,27 @@ func (r *Runtime) Upstream(ctx context.Context, containerID string, port int) (s
 		return "", fmt.Errorf("container %s publishes no %d/tcp", containerID, port)
 	}
 	return upstream, nil
+}
+
+// Exec runs cmd in the container with docker exec, whose exit code is
+// cmd's, or Docker's own when it refuses.
+func (r *Runtime) Exec(ctx context.Context, containerID string, cmd []string) (int, string, error) {
+	out, err := exec.CommandContext(ctx, r.bin, append([]string{"exec", containerID}, cmd...)...).CombinedOutput()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode(), string(out), nil
+	}
+	return 0, string(out), err
+}
+
+// Logs reads the container's last tail lines, stdout and stderr as they
+// came.
+func (r *Runtime) Logs(ctx context.Context, containerID string, tail int) (string, error) {
+	out, err := exec.CommandContext(ctx, r.bin, "logs", "--tail", strconv.Itoa(tail), containerID).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("docker logs %s: %w: %s", containerID, err, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
 }
 
 func (r *Runtime) Remove(ctx context.Context, containerID string) error {

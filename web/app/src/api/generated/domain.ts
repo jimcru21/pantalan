@@ -154,6 +154,63 @@ export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
 export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
 
 //////////
+// source: database.go
+
+/**
+ * DatabaseLabel is on every Database's container, its value the
+ * Database's ID.
+ */
+export const DatabaseLabel = "pantalan.database";
+/**
+ * Engine is the server a Database runs.
+ */
+export type Engine = string;
+export const EnginePostgreSQL: Engine = "postgresql";
+/**
+ * Size is how much CPU and memory a Database may use and how many
+ * connections it accepts.
+ */
+export type Size = string;
+export const SizeSmall: Size = "small";
+/**
+ * DatabaseState is where a Database stands.
+ */
+export type DatabaseState = string;
+/**
+ * DatabaseStarting: its container is starting, and the engine's
+ * health check hasn't passed yet.
+ */
+export const DatabaseStarting: DatabaseState = "starting";
+export const DatabaseRunning: DatabaseState = "running";
+export const DatabaseFailed: DatabaseState = "failed";
+/**
+ * Database is a PostgreSQL server Pantalan runs for one Project, reached
+ * by the Project's Apps at its Internal name. Everything but its Size
+ * and its password is fixed once it exists.
+ */
+export interface Database {
+  id: string;
+  project_id: string;
+  name: string;
+  engine: Engine;
+  version: string;
+  size: Size;
+  /**
+   * Username and DatabaseName are the user and database the engine
+   * creates at its first start.
+   */
+  username: string;
+  database_name: string;
+  state: DatabaseState;
+  /**
+   * Error is why the Database failed, with the last lines of its
+   * Database Log, while State is failed.
+   */
+  error?: string;
+  created_at: string /* RFC 3339 */;
+}
+
+//////////
 // source: deployment.go
 
 /**

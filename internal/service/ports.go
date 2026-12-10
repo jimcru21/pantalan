@@ -14,7 +14,9 @@ import (
 
 type AppRepository interface {
 	// CreateApp returns a domain.ErrInvalid about project_id when no
-	// Project has app.ProjectID. It stores no Domains.
+	// Project has app.ProjectID, and a domain.ErrConflict about name
+	// when another App or a Database of the Project has its Internal
+	// name. It stores no Domains.
 	CreateApp(ctx context.Context, app domain.App) error
 	// UpdateApp replaces the settings (Project, name, repository, branch,
 	// build type, Image, registry username and password, port,
@@ -61,6 +63,18 @@ type ProjectRepository interface {
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
+type DatabaseRepository interface {
+	// CreateDatabase returns a domain.ErrInvalid about project_id when no
+	// Project has db.ProjectID, and a domain.ErrConflict about name when
+	// an App or another Database of the Project has its Internal name.
+	CreateDatabase(ctx context.Context, db domain.Database) error
+	// SetDatabaseState records the Database's state and, for failed, why.
+	// It returns domain.ErrNotFound when there is no such Database.
+	SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error
+	GetDatabase(ctx context.Context, id string) (domain.Database, error)
+	ListDatabases(ctx context.Context) ([]domain.Database, error)
+}
+
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
@@ -99,8 +113,10 @@ type Builder interface {
 }
 
 type ContainerSpec struct {
-	Name   string
-	Image  string
+	Name  string
+	Image string
+	// Port is published on the Node's loopback for the proxy; 0 publishes
+	// nothing.
 	Port   int
 	Env    map[string]string
 	Labels map[string]string
@@ -108,11 +124,21 @@ type ContainerSpec struct {
 	// to Alias as well as to its name.
 	Network string
 	Alias   string
+	// Mounts are the named volumes the container mounts, each made when
+	// missing.
+	Mounts []Mount
+	// Args are appended to the image's command.
+	Args []string
+}
+
+// Mount is a named volume mounted at Path.
+type Mount struct {
+	Volume, Path string
 }
 
 type Container struct {
 	ID       string
-	Upstream string // host:port reachable from the proxy
+	Upstream string // host:port reachable from the proxy; "" with no Port
 }
 
 // RegistryLogin is the username and password a pull logs in to its
@@ -155,6 +181,15 @@ type Runtime interface {
 	// restarts it.
 	Connect(ctx context.Context, network, containerID, alias string) error
 	Disconnect(ctx context.Context, network, containerID string) error
+	// Exec runs cmd inside the running container (given its ID or its
+	// name) and returns its exit code and what it wrote to stdout and
+	// stderr. Docker refusing (no such container, say) is a non-zero exit
+	// with Docker's message as the output; err is for docker not running
+	// at all.
+	Exec(ctx context.Context, containerID string, cmd []string) (exitCode int, output string, err error)
+	// Logs returns the last tail lines the container (given its ID or its
+	// name) wrote to stdout and stderr.
+	Logs(ctx context.Context, containerID string, tail int) (string, error)
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,

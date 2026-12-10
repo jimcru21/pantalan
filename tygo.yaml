@@ -11,6 +11,7 @@ packages:
     output_path: web/app/src/api/generated/domain.ts
     include_files:
       - app.go
+      - database.go
       - deployment.go
       - github.go
       - project.go
@@ -22,6 +23,7 @@ packages:
     include_files:
       - app_settings.go
       - app_types.go
+      - databases.go
       - domains.go
       - env.go
       - github_connections.go

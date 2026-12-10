@@ -34,7 +34,7 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 		app.DockerfilePath, app.DockerContext, app.BuildStage, env,
 		formatTime(app.CreatedAt), domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
-		return s.appTaken(ctx, app)
+		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
@@ -51,7 +51,7 @@ func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.ID)
 	if isUniqueViolation(err) {
-		return s.appTaken(ctx, app)
+		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
@@ -147,17 +147,6 @@ func marshalEnv(env map[string]string) (string, error) {
 	return string(data), err
 }
 
-// appTaken is the conflict for app's unique violation: its Internal
-// name, which another App in its Project has.
-func (s *Store) appTaken(ctx context.Context, app domain.App) error {
-	name := domain.InternalName(app.Name)
-	var holder string
-	if err := s.db.QueryRowContext(ctx, `SELECT name FROM apps WHERE project_id = ? AND internal_name = ?`, app.ProjectID, name).Scan(&holder); err != nil {
-		return domain.ConflictingField("name", fmt.Sprintf("another App in this Project has the Internal name %s", name))
-	}
-	return domain.ConflictingField("name", fmt.Sprintf("app %s in this Project has the Internal name %s", holder, name))
-}
-
 // domainTaken is the conflict for a hostname an App already has.
 func (s *Store) domainTaken(ctx context.Context, host string) error {
 	var holder string
@@ -167,10 +156,13 @@ func (s *Store) domainTaken(ctx context.Context, host string) error {
 	return domain.ConflictingField("hostname", fmt.Sprintf("domain %s is used by app %s", host, holder))
 }
 
-// isUniqueViolation is true for a UNIQUE or PRIMARY KEY constraint's error.
+// isUniqueViolation is true for a UNIQUE or PRIMARY KEY constraint's
+// error, and for a trigger's refusal: each trigger refuses an Internal
+// name an App or a Database has already (0010_databases.sql).
 func isUniqueViolation(err error) bool {
 	var e *sqlite.Error
-	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY)
+	return errors.As(err, &e) && (e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY ||
+		e.Code() == sqlite3.SQLITE_CONSTRAINT_TRIGGER)
 }
 
 func isForeignKeyViolation(err error) bool {

@@ -78,6 +78,40 @@ export interface AppListItem extends App {
 }
 
 //////////
+// source: databases.go
+
+/**
+ * DatabaseSettings is the body of POST /api/v1/databases. Size is
+ * optional: small.
+ */
+export interface DatabaseSettings {
+  project_id: string;
+  name: string;
+  engine: domain.Engine;
+  version: string;
+  size?: domain.Size;
+  username: string;
+  database_name: string;
+  password: string;
+}
+/**
+ * Database is how every Database response shows a Database: its
+ * settings but the password, and its Internal name.
+ */
+export interface Database extends domain.Database {
+  internal_name: string;
+}
+/**
+ * DatabaseConnection is the answer of
+ * GET /api/v1/databases/{id}/connection, the only one that holds the
+ * Database's password.
+ */
+export interface DatabaseConnection {
+  password: string;
+  url: string;
+}
+
+//////////
 // source: domains.go
 
 /**
