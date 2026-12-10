@@ -207,6 +207,7 @@ export const DatabaseFailed: DatabaseState = "failed";
  */
 export type DatabaseActivity = string;
 export const DatabaseBackingUp: DatabaseActivity = "backing_up";
+export const DatabaseRestoring: DatabaseActivity = "restoring";
 /**
  * Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
  * by the Project's Apps at its Internal name. Everything but its Size
@@ -232,6 +233,11 @@ export interface Database {
    */
   error?: string;
   /**
+   * RestoreError is why its last restore failed, with the last lines
+   * of output and the "Before restore" Backup to get back with.
+   */
+  restore_error?: string;
+  /**
    * Activity is what Pantalan is doing to it now, if anything.
    */
   activity?: DatabaseActivity;
@@ -245,6 +251,11 @@ export type BackupKind = string;
  * BackupManual: the Admin asked for it. It stays until they delete it.
  */
 export const BackupManual: BackupKind = "manual";
+/**
+ * BackupBeforeRestore: taken just before a restore, to get back to.
+ * It stays until the Admin deletes it.
+ */
+export const BackupBeforeRestore: BackupKind = "before_restore";
 /**
  * BackupState is where a Backup stands.
  */

@@ -73,7 +73,10 @@ const (
 // state; while it lasts, the other actions are refused.
 type DatabaseActivity string
 
-const DatabaseBackingUp DatabaseActivity = "backing_up"
+const (
+	DatabaseBackingUp DatabaseActivity = "backing_up"
+	DatabaseRestoring DatabaseActivity = "restoring"
+)
 
 // Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
 // by the Project's Apps at its Internal name. Everything but its Size
@@ -99,6 +102,9 @@ type Database struct {
 	// Error is why the Database failed, with the last lines of its
 	// Database Log, while State is failed.
 	Error string `json:"error,omitempty"`
+	// RestoreError is why its last restore failed, with the last lines
+	// of output and the "Before restore" Backup to get back with.
+	RestoreError string `json:"restore_error,omitempty"`
 	// Activity is what Pantalan is doing to it now, if anything.
 	Activity  DatabaseActivity `json:"activity,omitempty"`
 	CreatedAt time.Time        `json:"created_at"`
@@ -169,8 +175,13 @@ func checkIdentifier(field, name string) error {
 // BackupKind is why a Backup was taken.
 type BackupKind string
 
-// BackupManual: the Admin asked for it. It stays until they delete it.
-const BackupManual BackupKind = "manual"
+const (
+	// BackupManual: the Admin asked for it. It stays until they delete it.
+	BackupManual BackupKind = "manual"
+	// BackupBeforeRestore: taken just before a restore, to get back to.
+	// It stays until the Admin deletes it.
+	BackupBeforeRestore BackupKind = "before_restore"
+)
 
 // BackupState is where a Backup stands.
 type BackupState string
