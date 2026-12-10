@@ -148,6 +148,17 @@ export function formatAge(rfc3339: string, now = Date.now()): string {
 
 const shortDuration = new Intl.DurationFormat(undefined, { style: "narrow" });
 
+/**
+ * How long a finished Deployment took: from when it started, or from when
+ * it was queued if it never started. Undefined until it finishes.
+ */
+export function formatTook(d: { created_at: string; started_at?: string; finished_at?: string }) {
+  if (!d.finished_at) return undefined;
+  return formatDuration(
+    (Date.parse(d.finished_at) - Date.parse(d.started_at ?? d.created_at)) / 1000,
+  );
+}
+
 /** A short span in minutes and seconds, leaving out zero units: "1m 30s", "4s". */
 export function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
