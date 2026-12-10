@@ -24,6 +24,18 @@ _Avoid_: Workspace, stack, environment
 Something the Admin deploys from one **Source**, served at its **Domains** if it has any. An App with no Domain is private: only Apps in its Project reach it, by its **Internal name**.
 _Avoid_: Service, application
 
+**Backup**:
+A copy of one **Database**'s data taken at one moment and kept by Pantalan, either by the daily schedule or when the **Admin** asks. The Admin can download it or restore it into the Database it came from, which replaces that Database's current data.
+_Avoid_: Snapshot, dump, export
+
+**Database**:
+A PostgreSQL or MariaDB server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
+_Avoid_: DB service, database app, template
+
+**Size**:
+One of a fixed list of capacities for a **Database**, from Small to 2XLarge, that sets how much CPU and memory it may use and how many connections it accepts. The **Admin** picks it at creation and can change it later, which restarts the Database.
+_Avoid_: Plan, tier, performance preset
+
 **Domain**:
 A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
 _Avoid_: Host, URL, route
@@ -45,11 +57,11 @@ A Docker image an **App** is deployed from without a build, named by its referen
 _Avoid_: Docker provider, container image, prebuilt app
 
 **Internal name**:
-The name other Apps in the same Project use to reach an App, derived from the App's name.
+The name Apps in the same Project use to reach an App or a **Database**, derived from its name.
 _Avoid_: Network name, alias, hostname
 
 **Link**:
-What joins two **Apps** of one **Project** when one's env vars address the other by its **Internal name**. Pantalan works it out from the env vars; the Admin never declares one.
+What joins an **App** to another App or a **Database** of the same **Project** when the App's env vars address the other by its **Internal name**. Pantalan works it out from the env vars; the Admin never declares one.
 _Avoid_: Connection, dependency, wire
 
 **Deployment**:
@@ -69,6 +81,10 @@ _Avoid_: Container log, runtime log
 **Admin**:
 The single person account that signs in to the Dashboard with a username and password, created during installation.
 _Avoid_: User, root, owner
+
+**Database Log**:
+What a **Database**'s container writes to stdout and stderr.
+_Avoid_: App Log (for a Database), engine log
 
 **Admin Token**:
 The shared secret that authenticates automation against the API, separate from the Admin's password.
