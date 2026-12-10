@@ -105,6 +105,10 @@ type Database struct {
 	// RestoreError is why its last restore failed, with the last lines
 	// of output and the "Before restore" Backup to get back with.
 	RestoreError string `json:"restore_error,omitempty"`
+	// OutOfMemoryAt is when the kernel last killed something in its
+	// container for running out of memory, until the Admin dismisses it
+	// or changes the Size.
+	OutOfMemoryAt *time.Time `json:"out_of_memory_at,omitempty"`
 	// DailyBackups is whether it is backed up at 02:00 each day, and
 	// KeepBackups how many of those scheduled Backups are kept.
 	DailyBackups bool `json:"daily_backups"`

@@ -89,6 +89,8 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/databases/{id}", h.getDatabase)
 	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
 	api.HandleFunc("GET /api/v1/databases/{id}/storage", h.databaseStorage)
+	api.HandleFunc("GET /api/v1/databases/{id}/stats", h.databaseStats)
+	api.HandleFunc("DELETE /api/v1/databases/{id}/out-of-memory", h.dismissOutOfMemory)
 	api.HandleFunc("GET /api/v1/databases/{id}/log/stream", h.streamDatabaseLog)
 	api.HandleFunc("DELETE /api/v1/databases/{id}", h.deleteDatabase)
 	api.HandleFunc("POST /api/v1/databases/{id}/stop", h.databaseAction(h.deps.Databases.Stop))

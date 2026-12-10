@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/execx"
@@ -209,6 +210,37 @@ func (r *Runtime) NodeTotals(ctx context.Context) (int, int64, error) {
 		return 0, 0, fmt.Errorf("read docker info %q: %w", out, err)
 	}
 	return cpus, memory, nil
+}
+
+// OutOfMemoryKills follows docker events for the oom events of
+// containers labelled key.
+func (r *Runtime) OutOfMemoryKills(ctx context.Context, key string, report func(value string, at time.Time)) error {
+	cmd := exec.CommandContext(ctx, r.bin, "events", "--filter", "type=container", "--filter", "event=oom",
+		"--filter", "label="+key, "--format", "{{json .}}")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("docker events: %w", err)
+	}
+	for dec := json.NewDecoder(out); ; {
+		var ev struct {
+			Actor    struct{ Attributes map[string]string }
+			TimeNano int64 `json:"timeNano"`
+		}
+		if dec.Decode(&ev) != nil {
+			break
+		}
+		report(ev.Actor.Attributes[key], time.Unix(0, ev.TimeNano))
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fmt.Errorf("docker events: %w: %s", err, strings.TrimSpace(stderr.String()))
 }
 
 // Stop stops the container with docker stop, which waits the
