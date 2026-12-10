@@ -1,6 +1,6 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { AppEnv, Database, ErrorResponse } from "@/api/generated/httpapi";
+import type { AppEnv, Database, DatabaseConnection, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi, openEnv } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
 import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
@@ -227,8 +227,8 @@ describe("the env editor", () => {
 
     const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
     expect(within(list).getAllByRole("listitem")).toEqual([
-      expect.toHaveTextContent(/^main-db\s*postgresql:\/\/shop:•+@main-db:5432\/app$/),
-      expect.toHaveTextContent(/^orders\s*postgresql:\/\/shop:•+@orders:5432\/app$/),
+      expect.toHaveTextContent(/^main-db\s*postgresql:\/\/shop:•+@main-db:5432\/app(Add)?$/),
+      expect.toHaveTextContent(/^orders\s*postgresql:\/\/shop:•+@orders:5432\/app(Add)?$/),
     ]);
     // Only the edited App's Project's, and no password asked for.
     expect(calls.map((c) => c.path)).toContain("/api/v1/databases?project_id=p1");
@@ -262,7 +262,7 @@ describe("the env editor", () => {
     });
 
     const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
-    expect(list).toHaveTextContent(/^main-db\s*mysql:\/\/shop:•+@main-db:3306\/app$/);
+    expect(list).toHaveTextContent(/^main-db\s*mysql:\/\/shop:•+@main-db:3306\/app(Add)?$/);
   });
 
   it("says so when its Project has no Databases", async () => {
@@ -301,6 +301,122 @@ describe("the env editor", () => {
     const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
     expect(list).toHaveTextContent(/^main-db\s*postgresql:/);
     expect(within(dialog).queryByLabelText("Env vars")).not.toBeInTheDocument();
+  });
+
+  it("adds a Database's connection as six lines after the text on Add, and saves them", async () => {
+    const url = "postgresql://shop:s3cret@main-db:5432/app";
+    const env = envApi("# the shop\nSTRIPE_KEY=sk_live_secret");
+    const { user, calls, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...env.api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+    const list = await d.findByRole("list", { name: "Databases in this Project" });
+    expect(calls.filter((c) => c.path.endsWith("/connection"))).toEqual([]);
+
+    await user.click(within(list).getByRole("button", { name: "Add main-db" }));
+
+    const added = [
+      "# the shop",
+      "STRIPE_KEY=sk_live_secret",
+      `DATABASE_URL=${url}`,
+      "DB_HOST=main-db",
+      "DB_PORT=5432",
+      "DB_USER=shop",
+      "DB_PASSWORD=s3cret",
+      "DB_NAME=app",
+      "",
+    ].join("\n");
+    await waitFor(() => expect(editor).toHaveValue(added));
+    expect(calls.filter((c) => c.path.endsWith("/connection")).map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/connection",
+    ]);
+
+    await user.click(d.getByRole("button", { name: "Save" }));
+    await d.findByRole("status");
+    expect(env.sent).toEqual([{ env: added }]);
+  });
+
+  it("prefixes all six names with the Internal name when one of them is already defined", async () => {
+    const url = "postgresql://shop:s3cret@main-db:5432/app";
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi("  DB_HOST=old-db\n").api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+
+    await user.click(await d.findByRole("button", { name: "Add main-db" }));
+
+    await waitFor(() =>
+      expect(editor).toHaveValue(
+        [
+          "  DB_HOST=old-db",
+          `MAIN_DB_URL=${url}`,
+          "MAIN_DB_HOST=main-db",
+          "MAIN_DB_PORT=5432",
+          "MAIN_DB_USER=shop",
+          "MAIN_DB_PASSWORD=s3cret",
+          "MAIN_DB_NAME=app",
+          "",
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("keeps the default names when a default is only commented out, with MariaDB's port", async () => {
+    const url = "mysql://shop:s3cret@main-db:3306/app";
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi("# DATABASE_URL=old\n").api,
+      "GET /api/v1/databases": () =>
+        json<Database[]>([aDatabase({ engine: "mariadb", version: "13.1" })]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+
+    await user.click(await d.findByRole("button", { name: "Add main-db" }));
+
+    await waitFor(() =>
+      expect(editor).toHaveValue(
+        [
+          "# DATABASE_URL=old",
+          `DATABASE_URL=${url}`,
+          "DB_HOST=main-db",
+          "DB_PORT=3306",
+          "DB_USER=shop",
+          "DB_PASSWORD=s3cret",
+          "DB_NAME=app",
+          "",
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("shows why a Database's connection didn't load, and leaves the text as it was", async () => {
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<ErrorResponse>({ error: "reading the password: disk on fire" }, { status: 500 }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+
+    await user.click(await d.findByRole("button", { name: "Add main-db" }));
+
+    expect(await d.findByText("reading the password: disk on fire")).toBeVisible();
+    expect(editor).toHaveValue(envText);
   });
 
   it("loads the App's env vars as text", async () => {

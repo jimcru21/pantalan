@@ -244,6 +244,9 @@ describe("creating a Database", () => {
       password: "s3cret",
     } satisfies DatabaseSettings);
     expect(d.getByRole("heading", { name: "main-db is starting" })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      'Add the connection from an App\'s env vars, under "Databases in this Project".',
+    );
     await user.click(d.getByRole("button", { name: `Copy ${url}` }));
     expect(await navigator.clipboard.readText()).toBe(url);
 
