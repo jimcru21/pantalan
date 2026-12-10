@@ -191,6 +191,58 @@ describe("Took in the Recent Deployments", () => {
   });
 });
 
+describe("Started", () => {
+  const started = aDeployment({
+    ...live,
+    created_at: "2026-11-09T12:00:00Z",
+    started_at: "2026-11-09T12:02:00Z",
+    finished_at: "2026-11-09T12:02:04Z",
+  });
+  const neverStarted = aDeployment({
+    id: "dep-never",
+    app_id: "app7",
+    status: "failed",
+    error: "enqueue: queue closed",
+    created_at: "2026-11-09T13:00:00Z",
+    finished_at: "2026-11-09T13:00:03Z",
+  });
+  const api = () => deploymentsServer(app, [started, neverStarted]).api;
+  // The cell of a table row under the given header.
+  const cell = (region: string, row: number, header: string) => {
+    const [head, ...body] = rows(region);
+    const at = within(head!)
+      .getAllByRole("columnheader")
+      .findIndex((h) => h.textContent === header);
+    return within(body[row]!).getAllByRole("cell")[at];
+  };
+
+  it("shows when a Deployment left the queue, or when it was queued if it never did", async () => {
+    renderApp("/apps/app7", { api: api() });
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(cell("Recent Deployments", 0, "Started (UTC)")).toHaveTextContent("13:00:00");
+    expect(cell("Recent Deployments", 1, "Started (UTC)")).toHaveTextContent("12:02:00");
+  });
+
+  it("shows when it left the queue in the Deployments history", async () => {
+    renderApp("/apps/app7/deployments", { api: api() });
+    await screen.findByRole("region", { name: "Deployments" });
+    expect(cell("Deployments", 1, "Started (UTC)")).toHaveTextContent("12:02:00");
+  });
+
+  it("shows when it left the queue in the Deployment's window", async () => {
+    const { user } = renderApp("/apps/app7", { api: api() });
+    await user.click(await screen.findByRole("button", { name: "dep-live" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Started").parentElement).toHaveTextContent("12:02:00");
+  });
+
+  it("shows when it was queued and when it started on its page", async () => {
+    renderApp("/apps/app7/deployments/dep-live", { api: api() });
+    expect((await screen.findByText("Started")).parentElement).toHaveTextContent("12:02:00");
+    expect(screen.getByText("Queued").parentElement).toHaveTextContent("12:00:00");
+  });
+});
+
 describe("a Deployment in progress", () => {
   const building = aDeployment({
     id: "dep-run",

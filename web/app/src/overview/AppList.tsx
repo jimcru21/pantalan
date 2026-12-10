@@ -15,7 +15,7 @@ import { formatAge, formatRevision } from "@/lib/format";
  */
 export function AppList() {
   const all = [...(useApps().data ?? [])].sort(
-    (a, b) => rank(a) - rank(b) || deployed(b) - deployed(a),
+    (a, b) => troubleRank(a) - troubleRank(b) || deployed(b) - deployed(a),
   );
   const apps = all.slice(0, maxApps);
   const projectName = useProjectName({ enabled: all.length > 0 });
@@ -72,8 +72,6 @@ export function AppList() {
 
 // How many Apps the list shows at most.
 const maxApps = 8;
-
-const rank = (app: AppListItem) => troubleRank(app.latest_deployment?.status);
 
 // When the App's latest Deployment started; never deployed sorts last.
 const deployed = ({ latest_deployment: d }: AppListItem) => (d ? Date.parse(d.created_at) : 0);

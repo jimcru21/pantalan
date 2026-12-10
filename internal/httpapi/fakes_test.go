@@ -328,7 +328,9 @@ type fakeRuntime struct {
 	// ExecStream in a running container answers (streamAnswers).
 	streamCode                 int
 	streamStdout, streamStderr string
-	heldStreams                *heldBuilds
+	// onStop, when set, runs after each Stop, outside the lock.
+	onStop      func()
+	heldStreams *heldBuilds
 	// restoreCode and restoreStderr are what every ExecStream given a
 	// stdin answers (restoreAnswers); restored is each one's stdin.
 	restoreCode   int
@@ -826,7 +828,13 @@ func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
 // does: it stays, stopped. No such container is no error.
 func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer func() {
+		hook := r.onStop
+		r.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}()
 	if id, ok := r.find(idOrName); ok {
 		c := r.containers[id]
 		c.exited = true

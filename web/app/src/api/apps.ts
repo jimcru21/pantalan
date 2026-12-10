@@ -127,18 +127,24 @@ export function liveOf(deployments: Deployment[] | undefined): Deployment | unde
 }
 
 /**
- * Whether the Admin stopped the App and its latest Deployment is the live
- * one that would run: shown Stopped, and no trouble.
+ * Whether the Admin stopped the App: shown Stopped, and no trouble,
+ * whatever a newer Deployment of it is doing. A run state only means
+ * something while the App has a live Deployment, and a stopped one always
+ * has: it's recorded only while one is live, and the next one going live
+ * records the App running. So a list row, whose latest Deployment can't
+ * say whether one is live, needs nothing more.
  */
-export function isStopped(app: AppListItem): boolean {
-  return app.run_state === AppStopped && app.latest_deployment?.status === DeploymentLive;
+export function isStopped(app: App): boolean {
+  return app.run_state === AppStopped;
 }
 
 /**
- * Where a latest Deployment's status puts its App in a list, trouble
- * first: failed (0), then on its way (1), then the rest and never
- * deployed (2).
+ * Where an App goes in a list, trouble first: its latest Deployment
+ * failed (0), then on its way (1), then the rest, never deployed and
+ * stopped (2).
  */
-export function troubleRank(status: Deployment["status"] | undefined): number {
+export function troubleRank(app: AppListItem): number {
+  if (isStopped(app)) return 2;
+  const status = app.latest_deployment?.status;
   return status === DeploymentFailed ? 0 : status && isInProgress(status) ? 1 : 2;
 }

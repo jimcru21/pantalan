@@ -22,7 +22,7 @@ import (
 // once: nothing to follow, which isn't an empty log. A stopped App's
 // ends with "done" (data: "stopped") once its last lines are sent.
 //
-// Both endings are events, not HTTP errors: the browser's EventSource
+// These endings are events, not HTTP errors: the browser's EventSource
 // can't read a status, so the Dashboard could only say the stream was
 // refused, not why.
 func (h *handler) streamAppLog(w http.ResponseWriter, r *http.Request) {

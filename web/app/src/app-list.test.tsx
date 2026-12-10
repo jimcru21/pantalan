@@ -125,6 +125,46 @@ describe("the Overview's App list", () => {
     expect(stopped).not.toHaveTextContent("Live");
   });
 
+  it("shows a stopped App as Stopped, and no trouble, whatever its newest Deployment did", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...projectsApi,
+        ...appsListApi([
+          anAppListItem({
+            id: "stopped",
+            name: "stopped",
+            run_state: "stopped",
+            latest_deployment: aDeployment({
+              id: "dep-s",
+              app_id: "stopped",
+              status: "failed",
+              created_at: minutesAgo(1),
+            }),
+          }),
+          anAppListItem({
+            id: "building",
+            name: "building",
+            latest_deployment: aDeployment({
+              id: "dep-b",
+              app_id: "building",
+              status: "building",
+              created_at: minutesAgo(5),
+            }),
+          }),
+        ]),
+        // Its failed build still shows under Attention.
+        "GET /api/v1/apps/stopped/deployments": () => json([]),
+      },
+    });
+
+    const [building, stopped] = await rows();
+    expect(within(building!).getAllByRole("link")[0]).toHaveTextContent("building");
+    expect(within(stopped!).getAllByRole("link")[0]).toHaveTextContent("stopped");
+    expect(within(stopped!).getByText("Stopped")).toBeInTheDocument();
+    expect(stopped).not.toHaveTextContent("Failed");
+  });
+
   it("shows at most 8 Apps with 12 Projects, says how many, and links to all Projects", async () => {
     const many = Array.from({ length: 12 }, (_, p) =>
       aProject({ id: `p${p}`, name: `project-${p}` }),

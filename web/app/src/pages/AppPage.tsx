@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
-import { AppStopped, BuildImage, type Deployment } from "@/api/generated/domain";
+import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
-import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
+import { isNotFound, isStopped, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -24,7 +24,13 @@ import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
 import { UsagePanel } from "@/components/usage";
-import { formatRevision, formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import {
+  formatRevision,
+  formatTook,
+  formatUTCDateTime,
+  revisionLabel,
+  startedAt,
+} from "@/lib/format";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -74,7 +80,7 @@ export function AppPage() {
       // how the newest Deployment went.
       badge={
         deployments.data &&
-        (live && app.data.run_state === AppStopped ? (
+        (live && isStopped(app.data) ? (
           <StoppedPill />
         ) : (
           <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
@@ -104,7 +110,7 @@ function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
   const action = useAppAction(app.id);
   return (
     <StateButtons
-      actions={app.run_state === AppStopped ? ["start"] : ["stop", "restart"]}
+      actions={isStopped(app) ? ["start"] : ["stop", "restart"]}
       disabled={action.isPending}
       pending={action.isPending ? action.variables : undefined}
       error={action.error}
@@ -190,7 +196,7 @@ export function AppOverviewTab() {
     <>
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
-      {live && app.run_state !== AppStopped && <Usage appId={app.id} />}
+      {live && !isStopped(app) && <Usage appId={app.id} />}
       <AppLog
         app={app}
         liveID={live?.id}
@@ -356,7 +362,7 @@ function Recent({ deployments, all }: { deployments: Deployment[]; all: string }
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
+            <Td>{formatUTCDateTime(startedAt(d))}</Td>
             <Td>
               <Took deployment={d} />
             </Td>
@@ -401,7 +407,7 @@ function History({ deployments }: { deployments: Deployment[] }) {
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
+            <Td>{formatUTCDateTime(startedAt(d))}</Td>
             <Td>
               <Took deployment={d} />
             </Td>

@@ -2,6 +2,8 @@
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
+import type { StateAction } from "@/components/state-buttons";
+
 const apps = "/api/v1/apps";
 const app = (appId: string) => `${apps}/${encodeURIComponent(appId)}`;
 const deployments = (appId: string) => `${app(appId)}/deployments`;
@@ -56,8 +58,8 @@ export const appPaths = {
   stats: (appId: string) => `${app(appId)}/stats`,
   /** DELETE the App's out-of-memory notice. */
   outOfMemory: (appId: string) => `${app(appId)}/out-of-memory`,
-  /** POST: stop or start the App's live container. */
-  action: (appId: string, action: "stop" | "start" | "restart") => `${app(appId)}/${action}`,
+  /** POST: stop, start or restart the App's live container. */
+  action: (appId: string, action: StateAction) => `${app(appId)}/${action}`,
 };
 
 const databases = "/api/v1/databases";
@@ -85,7 +87,7 @@ export const databasePaths = {
   /** POST a new password for the running Database. */
   password: (id: string) => `${database(id)}/password`,
   /** POST to stop, start or restart the Database. */
-  action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
+  action: (id: string, action: StateAction) => `${database(id)}/${action}`,
   /** The Database Log as Server-Sent Events. */
   logStream: (id: string) => `${database(id)}/log/stream`,
   /** A page that redirects to the Database's admin tool, on the Dashboard's second port. */
