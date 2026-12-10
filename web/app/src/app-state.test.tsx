@@ -6,7 +6,7 @@ import { aDeployment, anApp } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { renderApp } from "@/test/render";
 
-// Stop and Start in an App's header, and how a stopped App looks.
+// Stop, Start and Restart in an App's header, and how a stopped App looks.
 
 const app = anApp({ id: "app7", name: "shop" });
 const live = aDeployment({ id: "dep1", app_id: "app7" });
@@ -20,6 +20,7 @@ function stateApi(fields: Partial<App> = {}, deployments = [live]): Api {
     json<App>((current = { ...current, run_state }));
   api["POST /api/v1/apps/app7/stop"] = action("stopped");
   api["POST /api/v1/apps/app7/start"] = action("running");
+  api["POST /api/v1/apps/app7/restart"] = action("running");
   return api;
 }
 
@@ -43,6 +44,7 @@ describe("an App's Stop and Start", () => {
     expect(pill).toHaveClass("bg-secondary", "text-muted-foreground");
     expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
       "/api/v1/apps/app7/stop",
     ]);
@@ -68,6 +70,43 @@ describe("an App's Stop and Start", () => {
     expect(screen.getByRole("button", { name: "Deploy" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
+  });
+
+  it("restarts a running App next to Stop, with no confirmation", async () => {
+    const { user, calls } = await openPage("/apps/app7", stateApi());
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Restart" }));
+
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+        "/api/v1/apps/app7/restart",
+      ]),
+    );
+    expect(await screen.findByRole("button", { name: "Restart" })).toBeEnabled();
+    expect(header()).toHaveTextContent("Live");
+  });
+
+  it("disables Restart with a spinner while its request is pending, and shows a refusal inline", async () => {
+    let answer!: (r: Response) => void;
+    const api = stateApi();
+    api["POST /api/v1/apps/app7/restart"] = () => new Promise<Response>((r) => (answer = r));
+    const { user } = await openPage("/apps/app7", api);
+
+    await user.click(screen.getByRole("button", { name: "Restart" }));
+
+    const restart = screen.getByRole("button", { name: /Restart/ });
+    await waitFor(() => expect(restart).toBeDisabled());
+    expect(within(restart).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "Stop" })).queryByRole("img")).toBeNull();
+
+    answer(json({ error: "start the container: Docker is unreachable" }, { status: 500 }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "start the container: Docker is unreachable",
+    );
+    expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled();
   });
 
   it("disables Stop with a spinner while its request is pending, and shows a refusal inline", async () => {
