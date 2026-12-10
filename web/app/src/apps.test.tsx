@@ -187,6 +187,22 @@ describe("an App's page", () => {
     expect(recent[3]).toHaveTextContent("Live");
   });
 
+  it("shows its live container's memory against its limit and current CPU on Overview", async () => {
+    renderApp("/apps/app7", { api: appPageApi(app, [failed, live]) });
+
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(await within(usage).findByText("100.0 of 256.0 MiB")).toBeInTheDocument();
+    expect(within(usage).getByText("12.5%")).toBeInTheDocument();
+  });
+
+  it("shows no usage on Overview with no live Deployment", async () => {
+    const { calls } = renderApp("/apps/app7", { api: appPageApi(app, [queued, failed]) });
+
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith("/stats"))).toBe(false);
+  });
+
   it("goes from tab to tab, each at its own address", async () => {
     const { user } = renderApp("/apps/app7", { api: appPageApi(app, [failed, live]) });
     const tabs = within(await screen.findByRole("navigation", { name: "App" }));
