@@ -162,7 +162,8 @@ func getJSON[T any](b *browser, path string) T {
 	return v
 }
 
-// node is GET /api/v1/node: the top bar and the stat band.
+// node is GET /api/v1/node: the top bar, the Node health panel and the
+// sidebar's Node status.
 func (b *browser) node() httpapi.Node {
 	b.t.Helper()
 	return getJSON[httpapi.Node](b, "/api/v1/node")

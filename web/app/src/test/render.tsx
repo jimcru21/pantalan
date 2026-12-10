@@ -2,7 +2,9 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
-import { status, stubEventSource, stubFetch, type Api } from "./network";
+import type { Node } from "@/api/generated/httpapi";
+import { json, status, stubEventSource, stubFetch, type Api } from "./network";
+import { aNode } from "./node-fixtures";
 
 /**
  * Renders the whole app at a path, as a browser opening that address
@@ -28,14 +30,18 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
     /** Reloads the page: a fresh app at the current address; localStorage survives. */
     reload() {
       view.unmount();
+      delete document.documentElement.dataset.theme; // a reload is a new document
       view = render(<App queryClient={testQueryClient()} />);
     },
   };
 }
 
-// The shell's session check finds the session live, unless a test's api
-// answers it otherwise.
-const liveSession: Api = { "GET /api/v1/sessions/current": () => status(204) };
+// The shell's session check finds the session live, and its footer a
+// healthy Node, unless a test's api answers them otherwise.
+const liveSession: Api = {
+  "GET /api/v1/sessions/current": () => status(204),
+  "GET /api/v1/node": () => json<Node>(aNode()),
+};
 
 // No retries, so an error shows at once instead of after the backoff.
 function testQueryClient() {

@@ -177,7 +177,8 @@ export interface GitHubWebhookURLRequest {
 // source: node_types.go
 
 /**
- * Node is GET /api/v1/node: the top bar and the stat band.
+ * Node is GET /api/v1/node: the top bar, the Node health panel and the
+ * sidebar's Node status.
  */
 export interface Node {
   /**

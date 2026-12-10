@@ -20,6 +20,36 @@ test("signs in and sees the overview", async ({ page, admin }) => {
   await expect(page.getByRole("region", { name: "Node health" })).toBeVisible();
 });
 
+// Both typefaces come from the Dashboard's own files (the CSP's default-src
+// 'self' would refuse any other), and text shows in the fallback font while
+// they load.
+test("sets the Dashboard in its own fonts", async ({ page, baseURL }) => {
+  const fontRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "font") fontRequests.push(request.url());
+  });
+  await page.goto("/login");
+
+  const faces = await page.evaluate(async () => {
+    const loaded = [
+      ...(await document.fonts.load('400 14px "Instrument Sans"')),
+      ...(await document.fonts.load('400 14px "JetBrains Mono"')),
+    ];
+    return loaded.map((face) => ({
+      family: face.family.replaceAll('"', ""),
+      status: face.status,
+      display: face.display,
+    }));
+  });
+
+  expect(faces).toEqual([
+    { family: "Instrument Sans", status: "loaded", display: "swap" },
+    { family: "JetBrains Mono", status: "loaded", display: "swap" },
+  ]);
+  expect(fontRequests.length).toBeGreaterThan(0);
+  for (const url of fontRequests) expect(url).toMatch(new RegExp(`^${baseURL}/assets/`));
+});
+
 // The guard every test relies on: the binary's CSP refuses an inline
 // <style> and the refusal reaches cspViolations, which fails a test.
 test("a CSP violation in the console is caught", async ({ page, cspViolations }) => {

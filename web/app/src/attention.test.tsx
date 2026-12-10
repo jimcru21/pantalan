@@ -1,0 +1,140 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { Deployment, Project } from "@/api/generated/domain";
+import type { Node, NodeDockerInfo } from "@/api/generated/httpapi";
+import { anAppListItem, appsListApi } from "@/test/app-fixtures";
+import { deploymentsServer } from "@/test/deployment-fixtures";
+import { aDeployment, anApp, aProject } from "@/test/fixtures";
+import { json } from "@/test/network";
+import { aDockerInfo, aNode, overviewApi } from "@/test/node-fixtures";
+import { renderApp } from "@/test/render";
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+const failed = aDeployment({
+  id: "dep-bad",
+  app_id: "app7",
+  status: "failed",
+  error: "build: exit status 1",
+  created_at: minutesAgo(14),
+  finished_at: minutesAgo(12),
+});
+const billing = anAppListItem({
+  id: "app7",
+  project_id: "p2",
+  name: "billing-worker",
+  latest_deployment: failed,
+});
+const live = aDeployment({ id: "dep-live", app_id: "app7", status: "live" });
+
+const block = () => screen.findByRole("region", { name: "Needs attention" });
+
+describe("the Overview's needs-attention block", () => {
+  it("lists an App whose latest Deployment failed, with its Project, error and age", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...appsListApi([anAppListItem(), billing]),
+        "GET /api/v1/projects": () =>
+          json<Project[]>([aProject(), aProject({ id: "p2", name: "storefront" })]),
+        "GET /api/v1/apps/app7/deployments": () => json<Deployment[]>([failed, live]),
+      },
+    });
+
+    const attention = await block();
+    expect(
+      within(attention).getByRole("heading", { name: "1 thing needs attention" }),
+    ).toBeInTheDocument();
+    const rows = within(attention).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(await within(rows[0]!).findByText(/storefront/)).toBeInTheDocument();
+    expect(rows[0]).toHaveTextContent(
+      "billing-worker in storefront failed to deploy 12m ago: build: exit status 1.",
+    );
+    expect(attention).not.toHaveTextContent("hello");
+  });
+
+  it("says the previous Deployment is still live only when one is", async () => {
+    const api = {
+      ...overviewApi(),
+      ...appsListApi([billing]),
+      "GET /api/v1/projects": () => json<Project[]>([aProject({ id: "p2", name: "storefront" })]),
+      "GET /api/v1/apps/app7/deployments": () => json<Deployment[]>([failed, live]),
+    };
+    const { reload } = renderApp("/", { api });
+    expect(await within(await block()).findByText(/still live/)).toHaveTextContent(
+      "The previous Deployment is still live.",
+    );
+
+    api["GET /api/v1/apps/app7/deployments"] = () => json<Deployment[]>([failed]);
+    reload();
+    const attention = await block();
+    await within(attention).findByText(/storefront/);
+    expect(attention).not.toHaveTextContent("still live");
+  });
+
+  it("opens the failed Deployment's log, and offers Redeploy when it resolved a commit", async () => {
+    const server = deploymentsServer(
+      anApp({ id: "app7", project_id: "p2", name: "billing-worker" }),
+      [live, failed],
+    );
+    // The server's own handlers, so a redeploy's new Deployment is readable.
+    const api = Object.assign(server.api, {
+      ...overviewApi(),
+      ...appsListApi([billing]),
+      "GET /api/v1/projects": () => json<Project[]>([aProject({ id: "p2", name: "storefront" })]),
+    });
+    const { user, reload } = renderApp("/", { api });
+
+    const attention = await block();
+    await user.click(within(attention).getByRole("button", { name: "View Deployment Log" }));
+    const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
+    expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" })[0]!);
+
+    await user.click(within(attention).getByRole("button", { name: "Redeploy this commit" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Deployment dep-1" }),
+    ).toBeInTheDocument();
+
+    window.history.replaceState(null, "", "/");
+    Object.assign(api, appsListApi([{ ...billing, latest_deployment: { ...failed, commit: "" } }]));
+    reload();
+    await within(await block()).findByText(/storefront/);
+    expect(screen.queryByRole("button", { name: /Redeploy/ })).not.toBeInTheDocument();
+  });
+
+  it("lists each of the Node's status reasons when its level is not ok", async () => {
+    const reasons = ["Disk / has under 10% free", "Container web is unhealthy"];
+    const { user } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node": () => json<Node>(aNode({ status: { level: "warn", reasons } })),
+        "GET /api/v1/node/docker": () => json<NodeDockerInfo>(aDockerInfo()),
+      },
+    });
+
+    const attention = await block();
+    expect(
+      within(attention).getByRole("heading", { name: "2 things need attention" }),
+    ).toBeInTheDocument();
+    const rows = within(attention).getAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringContaining(reasons[0]!),
+      expect.stringContaining(reasons[1]!),
+    ]);
+
+    // A full disk's fix: the Docker tab, with its disk usage.
+    expect(within(rows[1]!).queryByRole("link")).not.toBeInTheDocument();
+    await user.click(within(rows[0]!).getByRole("link", { name: "Open Docker disk usage" }));
+    expect(screen.getByRole("tab", { name: "Docker" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("region", { name: "Disk usage" })).toBeInTheDocument();
+  });
+  it("is not rendered when nothing needs attention", async () => {
+    renderApp("/", { api: { ...overviewApi(), ...appsListApi([anAppListItem()]) } });
+
+    await screen.findByRole("region", { name: "Node health" });
+    await screen.findByRole("row", { name: /postgres/ });
+    expect(screen.queryByRole("region", { name: "Needs attention" })).not.toBeInTheDocument();
+  });
+});

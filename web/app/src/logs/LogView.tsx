@@ -58,19 +58,17 @@ export function LogView({
         tabIndex={0}
         onScroll={onScroll}
         className={cn(
-          "max-h-[60vh] min-h-24 overflow-auto bg-secondary px-4 py-3 font-mono text-xs leading-[1.55]",
+          "max-h-[60vh] min-h-24 overflow-auto bg-log px-4 py-3 font-mono text-xs leading-[1.55] text-log-foreground",
           className,
         )}
       >
-        {stream.omitted && (
-          <p className="m-0 text-muted-foreground italic">Earlier output omitted</p>
-        )}
+        {stream.omitted && <p className="m-0 text-log-muted italic">Earlier output omitted</p>}
         {stream.text ? (
           <pre className="m-0 font-[inherit] break-all whitespace-pre-wrap">{stream.text}</pre>
         ) : (
-          stream.state === "open" && <p className="m-0 text-muted-foreground">{empty}</p>
+          stream.state === "open" && <p className="m-0 text-log-muted">{empty}</p>
         )}
-        {stream.state === "done" && <p className="m-0 text-muted-foreground">{end}</p>}
+        {stream.state === "done" && <p className="m-0 text-log-muted">{end}</p>}
       </div>
       {refusal && (
         <p role="status" className="m-0 border-t px-4 py-3 text-destructive">

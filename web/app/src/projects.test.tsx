@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BuildImage, type Project } from "@/api/generated/domain";
+import { BuildImage, type Deployment, type Project } from "@/api/generated/domain";
 import type { ErrorResponse, GitHubConnection, ProjectSettings } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDeployment, aDomain, aProject } from "@/test/fixtures";
@@ -26,8 +26,12 @@ describe("the Projects page", () => {
     );
   });
 
-  it("shows each Project's number of Apps and how their latest Deployments went", async () => {
-    const app = (id: string, project_id: string, status?: "live" | "failed" | "building") =>
+  it("counts each Project's Apps, and its failed, in-progress and live Apps", async () => {
+    const app = (
+      id: string,
+      project_id: string,
+      status?: "live" | "failed" | "building" | "queued" | "superseded",
+    ) =>
       anAppListItem({
         id,
         project_id,
@@ -42,6 +46,8 @@ describe("the Projects page", () => {
           app("a3", "p1", "failed"),
           app("a4", "p1"),
           app("a5", "p2", "building"),
+          app("a6", "p2", "queued"),
+          app("a7", "p2", "superseded"),
         ],
       ),
     });
@@ -49,10 +55,85 @@ describe("the Projects page", () => {
     const table = await screen.findByRole("table", { name: "Projects" });
     const cells = (name: string) =>
       within(within(table).getByRole("row", { name: new RegExp(name) })).getAllByRole("cell");
+    const row = (name: string) => within(table).getByRole("row", { name: new RegExp(name) });
     await vi.waitFor(() => expect(cells("Shop")[1]).toHaveTextContent("4"));
-    expect(cells("Shop")[2]).toHaveTextContent("2 live, 1 failed");
-    expect(cells("Blog")[1]).toHaveTextContent("1");
-    expect(cells("Blog")[2]).toHaveTextContent("None live or failed");
+    expect(within(row("Shop")).getByText("1 failed")).toBeInTheDocument();
+    expect(within(row("Shop")).getByText("2 live")).toBeInTheDocument();
+    expect(cells("Shop")[2]).not.toHaveTextContent("in progress");
+    expect(cells("Blog")[1]).toHaveTextContent("3");
+    expect(within(row("Blog")).getByText("2 in progress")).toBeInTheDocument();
+    expect(cells("Blog")[2]).not.toHaveTextContent(/failed|live/);
+  });
+
+  it("lists Projects with a failed or in-progress App first, the rest in creation order", async () => {
+    const project = (id: string, name: string, day: number) =>
+      aProject({ id, name, created_at: `2026-11-0${day}T08:00:00Z` });
+    const app = (id: string, project_id: string, status: "live" | "failed" | "starting") =>
+      anAppListItem({ id, project_id, latest_deployment: aDeployment({ app_id: id, status }) });
+    renderApp("/projects", {
+      // The API lists Projects by name.
+      api: projectsListApi(
+        [
+          project("p3", "Archive", 3),
+          project("p1", "Blog", 1),
+          project("p4", "Docs", 4),
+          project("p2", "Ops", 2),
+          project("p5", "Shop", 5),
+        ],
+        [app("a1", "p1", "live"), app("a2", "p4", "failed"), app("a3", "p2", "starting")],
+      ),
+    });
+
+    const table = await screen.findByRole("table", { name: "Projects" });
+    await within(table).findByText("1 failed");
+    expect(
+      within(table)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Ops", "Docs", "Blog", "Archive", "Shop"]);
+  });
+
+  it("says when a Project has no Apps, or none deployed", async () => {
+    renderApp("/projects", {
+      api: projectsListApi(
+        [blog, shop],
+        [anAppListItem({ id: "a1", project_id: "p1", latest_deployment: undefined })],
+      ),
+    });
+
+    const table = await screen.findByRole("table", { name: "Projects" });
+    const row = (name: string) => within(table).getByRole("row", { name: new RegExp(name) });
+    expect(await within(row("Shop")).findByText("Not deployed")).toBeInTheDocument();
+    expect(within(row("Blog")).getByText("No Apps")).toBeInTheDocument();
+  });
+
+  it("narrows the list by Project name as the Admin types, case ignored", async () => {
+    const { user } = renderApp("/projects", {
+      api: projectsListApi([blog, shop, aProject({ id: "p3", name: "Workshop" })]),
+    });
+
+    const table = await screen.findByRole("table", { name: "Projects" });
+    await user.type(screen.getByRole("searchbox", { name: "Filter Projects" }), "SHOP");
+
+    expect(within(table).getByRole("link", { name: "Shop" })).toBeInTheDocument();
+    expect(within(table).getByRole("link", { name: "Workshop" })).toBeInTheDocument();
+    expect(within(table).queryByRole("link", { name: "Blog" })).not.toBeInTheDocument();
+  });
+
+  it("says when the filter matches no Project, and clears it", async () => {
+    const { user } = renderApp("/projects", { api: projectsListApi([blog, shop]) });
+
+    const filter = await screen.findByRole("searchbox", { name: "Filter Projects" });
+    await user.type(filter, "docs");
+
+    const table = screen.getByRole("table", { name: "Projects" });
+    expect(within(table).getByText(/No Project's name contains “docs”/)).toBeInTheDocument();
+    await user.click(within(table).getByRole("button", { name: "Clear the filter" }));
+
+    expect(filter).toHaveValue("");
+    expect(filter).toHaveFocus();
+    expect(within(table).getByRole("link", { name: "Shop" })).toBeInTheDocument();
+    expect(within(table).getByRole("link", { name: "Blog" })).toBeInTheDocument();
   });
 
   it("shows an empty state with New Project on a fresh Node", async () => {
@@ -109,7 +190,7 @@ describe("the Projects page", () => {
 });
 
 describe("a Project's page", () => {
-  it("lists its own Apps as cards, under an All Projects link", async () => {
+  it("lists its own Apps as cards, under breadcrumbs: Projects, the Project", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
         anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
@@ -119,7 +200,10 @@ describe("a Project's page", () => {
     });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "All Projects" })).toHaveAttribute("href", "/projects");
+    const crumbs = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+    expect(crumbs.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/projects");
+    expect(crumbs.getAllByRole("link")).toHaveLength(1);
+    expect(crumbs.getByText("Shop")).toHaveAttribute("aria-current", "page");
     const list = await screen.findByRole("list", { name: "Apps" });
     const cards = within(list).getAllByRole("listitem");
     expect(cards).toHaveLength(2);
@@ -148,6 +232,28 @@ describe("a Project's page", () => {
     expect(web).toHaveTextContent("Links to api, redis");
     expect(api).toHaveTextContent("Links to redis");
     expect(redis).not.toHaveTextContent(/links/i);
+  });
+
+  it("explains the dashed arrow when its Apps link to each other", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [
+        anAppListItem({ id: "a1", project_id: "p1", name: "web", links: ["a2"] }),
+        anAppListItem({ id: "a2", project_id: "p1", name: "api" }),
+      ]),
+    });
+
+    expect(await screen.findByText(/A dashed arrow is a Link/)).toHaveTextContent(
+      "the App at its tail addresses the other by Internal name",
+    );
+  });
+
+  it("has no arrow to explain when its Apps don't link to each other", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [anAppListItem({ id: "a1", project_id: "p1", name: "web" })]),
+    });
+
+    await screen.findByRole("list", { name: "Apps" });
+    expect(screen.queryByText(/dashed arrow/)).not.toBeInTheDocument();
   });
 
   it("keeps its Apps a list in creation order, whatever links to what, two Apps linking each other included", async () => {
@@ -203,13 +309,47 @@ describe("a Project's page", () => {
     expect(card.getByText("abc1234")).toBeInTheDocument();
   });
 
-  it("shows an Image App's card: its Source, Private, Image and digest", async () => {
+  it("shows a failed App's error on its card, and opens its Deployment Log from there", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, [
+          anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
+          anAppListItem({
+            id: "a2",
+            project_id: "p1",
+            name: "worker",
+            latest_deployment: aDeployment({
+              id: "dep-bad",
+              app_id: "a2",
+              status: "failed",
+              error: "build: exit status 1",
+            }),
+          }),
+        ]),
+        // The dialog asks the App's Deployments whether one is still live.
+        "GET /api/v1/apps/a2/deployments": () => json<Deployment[]>([]),
+      },
+    });
+
+    const [web, worker] = within(await screen.findByRole("list", { name: "Apps" })).getAllByRole(
+      "listitem",
+    );
+    expect(web).not.toHaveTextContent("Deployment Log");
+    expect(worker).toHaveTextContent("build: exit status 1");
+    await user.click(within(worker!).getByRole("button", { name: "View Deployment Log" }));
+
+    const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
+    expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
+  });
+
+  it("shows an Image App's card: its Source, Internal name, Image and digest", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
         anAppListItem({
           id: "a1",
           project_id: "p1",
           name: "cache",
+          internal_name: "cache",
           build_type: BuildImage,
           repo_url: "",
           branch: "",
@@ -230,7 +370,7 @@ describe("a Project's page", () => {
       within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem"),
     );
     expect(card.getByRole("img", { name: "Image" })).toBeInTheDocument();
-    expect(card.getByText("Private")).toBeInTheDocument();
+    expect(card.getByText("Private: cache")).toBeInTheDocument();
     expect(card.getByText("5m ago")).toBeInTheDocument();
     expect(card.getByText("Image")).toBeInTheDocument();
     expect(card.getByText("redis:7")).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   Boxes,
@@ -9,9 +9,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { StatusOK, StatusWarn, type Node } from "@/api/generated/httpapi";
+import { useNode } from "@/api/node";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
+import { nodeLevels } from "@/components/node-level";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/use-theme";
 
 // A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
@@ -37,6 +41,8 @@ export function Shell() {
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
+  const node = useNode();
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -62,43 +68,49 @@ export function Shell() {
         </div>
         <nav aria-label="Dashboard" className="grid gap-0.5 p-2">
           {nav.map(({ to, label, icon: Icon, under }) => (
-            <Tooltip key={to}>
-              <TooltipTrigger asChild>
-                <Link
-                  to={to}
-                  aria-current={
-                    pathname === to || under.some((p) => pathname.startsWith(p))
-                      ? "page"
-                      : undefined
-                  }
-                  className={cn(
-                    navItem,
-                    "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
-                  )}
-                >
-                  <Icon aria-hidden className="size-4.5 flex-none" />
-                  <Label collapsed={collapsed}>{label}</Label>
-                </Link>
-              </TooltipTrigger>
-              {collapsed && <TooltipContent side="right">{label}</TooltipContent>}
-            </Tooltip>
+            <RailTip key={to} collapsed={collapsed} tip={label}>
+              <Link
+                to={to}
+                aria-current={
+                  pathname === to || under.some((p) => pathname.startsWith(p)) ? "page" : undefined
+                }
+                className={cn(
+                  navItem,
+                  "aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground",
+                )}
+              >
+                <Icon aria-hidden className="size-4.5 flex-none" />
+                <Label collapsed={collapsed}>{label}</Label>
+              </Link>
+            </RailTip>
           ))}
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <button
-                type="button"
-                disabled={signOut.isPending}
-                onClick={() => signOut.mutate()}
-                className={cn(navItem, "w-full cursor-pointer text-left")}
-              >
-                <LogOut aria-hidden className="size-4.5 flex-none" />
-                <Label collapsed={collapsed}>Sign out</Label>
-              </button>
-            </TooltipTrigger>
-            {collapsed && <TooltipContent side="right">Sign out</TooltipContent>}
-          </Tooltip>
+          {node.data && <NodeStatus node={node.data} collapsed={collapsed} />}
+          <RailTip collapsed={collapsed} tip={themeName}>
+            <button
+              type="button"
+              aria-label={themeName}
+              onClick={switchTheme}
+              className={cn(navItem, "w-full cursor-pointer text-left")}
+            >
+              <ThemeIcon aria-hidden className="size-4.5 flex-none" />
+              <Label collapsed={collapsed}>
+                {other === "light" ? "Light theme" : "Dark theme"}
+              </Label>
+            </button>
+          </RailTip>
+          <RailTip collapsed={collapsed} tip="Sign out">
+            <button
+              type="button"
+              disabled={signOut.isPending}
+              onClick={() => signOut.mutate()}
+              className={cn(navItem, "w-full cursor-pointer text-left")}
+            >
+              <LogOut aria-hidden className="size-4.5 flex-none" />
+              <Label collapsed={collapsed}>Sign out</Label>
+            </button>
+          </RailTip>
           <button
             type="button"
             aria-expanded={!collapsed}
@@ -126,6 +138,63 @@ export function Shell() {
         </div>
       )}
     </div>
+  );
+}
+
+// The Node's hostname and status dot, with its count of reasons unless it
+// is ok; the reasons are in its name, and its tooltip on the rail.
+function NodeStatus({ node, collapsed }: { node: Node; collapsed: boolean }) {
+  const { level, reasons } = node.status;
+  const host = node.host?.hostname ?? "Node";
+  const noun = level === StatusWarn ? "warning" : "problem";
+  const count =
+    level === StatusOK || reasons.length === 0
+      ? ""
+      : `${reasons.length} ${noun}${reasons.length === 1 ? "" : "s"}`;
+  return (
+    <RailTip collapsed={collapsed} tip={[host, ...reasons].join("\n")}>
+      <Link
+        to="/"
+        aria-label={[[host, count].filter(Boolean).join(", "), reasons.join("; ")]
+          .filter(Boolean)
+          .join(": ")}
+        className={navItem}
+      >
+        <span className="grid size-4.5 flex-none place-items-center">
+          <span
+            className={cn("size-2 rounded-full", nodeLevels[level]?.dot ?? "bg-sidebar-foreground")}
+          />
+        </span>
+        <Label collapsed={collapsed}>{host}</Label>
+        {count && (
+          <span className={cn("ml-auto text-xs max-sm:sr-only", collapsed && "sr-only")}>
+            {count}
+          </span>
+        )}
+      </Link>
+    </RailTip>
+  );
+}
+
+// A sidebar entry's tooltip, shown only where its label is hidden: on the
+// collapsed rail, and below the small breakpoint, where the sidebar is
+// always the rail.
+function RailTip({
+  collapsed,
+  tip,
+  children,
+}: {
+  collapsed: boolean;
+  tip: ReactNode;
+  children: ReactElement;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="right" className={cn("whitespace-pre-line", !collapsed && "sm:hidden")}>
+        {tip}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

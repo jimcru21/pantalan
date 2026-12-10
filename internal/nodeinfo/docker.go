@@ -67,7 +67,7 @@ func NewDocker(socket string, statfs func(path string, buf *syscall.Statfs_t) er
 	}
 }
 
-// DockerSummary is Docker as the top bar and the stat band show it.
+// DockerSummary is Docker as the top bar and the Node health panel show it.
 type DockerSummary struct {
 	// APIVersion is the version requests use: the daemon's, capped at
 	// MaxAPIVersion. DaemonAPIVersion is the one /_ping reported.

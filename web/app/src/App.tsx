@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -24,6 +24,7 @@ import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SignInPage } from "@/pages/SignInPage";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
+import { applyTheme, savedTheme } from "@/theme";
 
 /** The Dashboard's pages, by address. */
 const routes = [
@@ -71,6 +72,9 @@ const routes = [
 export function App({ queryClient }: { queryClient?: QueryClient }) {
   const [client] = useState(() => queryClient ?? newQueryClient());
   const [router] = useState(() => createBrowserRouter(routes));
+  // The head script did this before the first paint; tests and the dev
+  // server have no head script.
+  useLayoutEffect(() => applyTheme(savedTheme()), []);
 
   // Any 401 behind sign-in means the session ended (expired, signed out
   // elsewhere, reset-password): go to sign in, remembering this address,

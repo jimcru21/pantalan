@@ -5,7 +5,9 @@ import { useLocation, useNavigate } from "react-router";
 import { ApiError } from "@/api/client";
 import { fetchLoginInfo, signIn } from "@/api/sessions";
 import { Spinner } from "@/components/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { returnPath } from "@/lib/return-to";
+import { useTheme } from "@/use-theme";
 
 /**
  * The sign-in screen: which Node this is, the username and password form
@@ -21,7 +23,8 @@ export function SignInPage() {
   const noAdmin = info.data?.admin_exists === false || adminGone;
 
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-6">
+    <main className="relative grid min-h-screen place-items-center px-4 py-6">
+      <ThemeToggle />
       <div className="grid w-full max-w-95 gap-4.5 rounded-lg border bg-card p-7 shadow-card">
         <div className="flex items-center gap-2.5 text-lg font-bold">
           <span className="grid size-7.5 flex-none place-items-center rounded-md bg-primary font-extrabold text-primary-foreground">
@@ -134,6 +137,26 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
         Sign in
       </button>
     </form>
+  );
+}
+
+// The theme toggle, in the corner: an icon named for the theme it switches to.
+function ThemeToggle() {
+  const { switchTheme, name, Icon } = useTheme();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={name}
+          onClick={switchTheme}
+          className="absolute top-4 right-4 grid size-9 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          <Icon aria-hidden className="size-4.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="left">{name}</TooltipContent>
+    </Tooltip>
   );
 }
 

@@ -4,14 +4,15 @@ import { formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Sparkline } from "./Sparkline";
 
-/** The row of tiles under the top bar: the host's, then Docker's. */
-export function StatBand({ node }: { node: Node | undefined }) {
+/** The panel beside the App list: the host's figures, then Docker's, one under another. */
+export function NodeHealth({ node }: { node: Node | undefined }) {
   const host = node?.host;
   return (
-    <section
-      aria-label="Node health"
-      className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] overflow-hidden rounded-md border bg-card shadow-card max-sm:grid-cols-2"
-    >
+    <section aria-label="Node health" className="min-w-0 rounded-md border bg-card shadow-card">
+      <div className="flex items-baseline justify-between gap-3 px-4 py-3">
+        <h2 className="m-0 text-sm font-semibold">Node health</h2>
+        <span className="text-xs text-muted-foreground">last 10 minutes</span>
+      </div>
       {node && host && (
         <>
           <Tile label="CPU">
@@ -32,7 +33,7 @@ export function StatBand({ node }: { node: Node | undefined }) {
         </>
       )}
       {node && !host && (
-        <Tile label="Node" className="col-span-full">
+        <Tile label="Node">
           <Sub>Unavailable{node.host_error && `: ${node.host_error}`}</Sub>
         </Tile>
       )}
@@ -94,26 +95,10 @@ function Disk({ disk }: { disk: DiskTile }) {
   );
 }
 
-// One tile. Each draws a divider on its right and bottom; the band clips
-// the ones on its outer edge, so any number of tiles wraps cleanly.
-function Tile({
-  label,
-  className,
-  children,
-}: {
-  label: string;
-  className?: string;
-  children: ReactNode;
-}) {
+// One figure, under a divider.
+function Tile({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div
-      role="group"
-      aria-label={label}
-      className={cn(
-        "grid min-w-0 content-start gap-1 px-4.5 py-4 shadow-[1px_0_0_var(--border),0_1px_0_var(--border)]",
-        className,
-      )}
-    >
+    <div role="group" aria-label={label} className="grid min-w-0 gap-1 border-t px-4 py-3">
       <span className="text-xs text-muted-foreground" aria-hidden>
         {label}
       </span>
@@ -123,7 +108,7 @@ function Tile({
 }
 
 function Value({ children }: { children: ReactNode }) {
-  return <span className="text-2xl/[1.1] font-bold tabular-nums">{children}</span>;
+  return <span className="text-lg/[1.2] font-bold tabular-nums">{children}</span>;
 }
 
 function Sub({ bad, children }: { bad?: boolean; children: ReactNode }) {

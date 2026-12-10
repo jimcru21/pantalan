@@ -8,6 +8,7 @@ import type {
   NodeImage,
 } from "@/api/generated/httpapi";
 import type { LoginInfo } from "@/api/generated/httpapi";
+import { appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import {
@@ -96,7 +97,7 @@ describe("the Node overview", () => {
     expect(document.querySelectorAll("style")).toHaveLength(0);
   });
 
-  it("shows the Node's health as tiles", async () => {
+  it("shows the Node's health in its panel", async () => {
     renderApp("/", { api: overviewApi() });
 
     const band = await screen.findByRole("region", { name: "Node health" });
@@ -167,6 +168,7 @@ describe("the overview's session", () => {
     let signedIn = true;
     renderApp("/", {
       api: {
+        ...appsListApi(),
         "GET /api/v1/node": () => (signedIn ? json<Node>(aNode()) : status(401)),
         "GET /api/v1/node/containers": () =>
           signedIn ? json<NodeContainer[]>([aContainer()]) : status(401),
@@ -199,6 +201,7 @@ describe("the overview while Docker is down", () => {
     };
     renderApp("/", {
       api: {
+        ...appsListApi(),
         "GET /api/v1/node": () => json<Node>(node()),
         "GET /api/v1/node/containers": () =>
           dockerUp
@@ -240,6 +243,7 @@ describe("the overview while Docker is down", () => {
   it("shows the Docker card on every Docker tab, and keeps the events from before", async () => {
     const { user } = renderApp("/", {
       api: {
+        ...appsListApi(),
         "GET /api/v1/node": () => json<Node>(aNodeWithDockerDown()),
         "GET /api/v1/node/containers": () => dockerUnreachable(),
         "GET /api/v1/node/images": () => dockerUnreachable(),

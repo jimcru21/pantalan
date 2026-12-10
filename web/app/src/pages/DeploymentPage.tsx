@@ -1,15 +1,23 @@
 import { useEffect, type ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import type { App, Deployment } from "@/api/generated/domain";
-import { appKeys, isInProgress, isNotFound, useApp, useDeployments } from "@/api/apps";
+import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
+import {
+  appKeys,
+  isEarlier,
+  isInProgress,
+  isNotFound,
+  liveOf,
+  useApp,
+  useDeployments,
+} from "@/api/apps";
 import { useDeployment } from "@/api/deployments";
-import { DeploymentLog, PlainLogLink } from "@/apps/DeploymentLog";
+import { DeploymentLog, PlainLogLink, StillServing } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
-import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import { formatDuration, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 /**
@@ -59,7 +67,7 @@ export function DeploymentPage() {
     );
   }
 
-  const live = deployments.data?.find((d) => d.status === "live");
+  const live = liveOf(deployments.data);
   return (
     <Page title={title} up={up}>
       <Panel
@@ -75,8 +83,10 @@ export function DeploymentPage() {
         }
       >
         <Facts facts={facts(deployment.data)} />
-        {deployment.data.status === "failed" && live && app.data && (
-          <StillServing live={live} app={app.data} />
+        {deployment.data.status === DeploymentFailed && live && (
+          <p className="m-0 border-t px-4 py-3">
+            <StillServing live={live} />
+          </p>
         )}
       </Panel>
       <DeploymentLogPanel appId={appId} deploymentId={deploymentId} />
@@ -95,13 +105,6 @@ function DeploymentLogPanel({ appId, deploymentId }: { appId: string; deployment
   );
 }
 
-// An earlier Deployment, which the App can go back to: one that was
-// replaced or failed, and resolved a commit to deploy again. Not the live
-// one (it's serving already), nor one still on its way.
-function isEarlier(d: Deployment): boolean {
-  return (d.status === "superseded" || d.status === "failed") && d.commit !== "";
-}
-
 function facts(d: Deployment): [string, ReactNode][] {
   const rows: [string, ReactNode][] = [
     ["Status", <DeploymentStatus status={d.status} />],
@@ -117,20 +120,6 @@ function facts(d: Deployment): [string, ReactNode][] {
   }
   if (d.error) rows.push(["Error", <span className="text-destructive">{d.error}</span>]);
   return rows;
-}
-
-// A failed Deployment never takes the App down: the live one keeps serving.
-function StillServing({ live, app }: { live: Deployment; app: App }) {
-  return (
-    <p className="m-0 border-t px-4 py-3">
-      The App is still up: Deployment{" "}
-      <Link to={`/apps/${encodeURIComponent(app.id)}/deployments/${encodeURIComponent(live.id)}`}>
-        {live.id}
-      </Link>{" "}
-      ({live.ref}
-      {live.commit && <> at {formatRevision(live.commit)}</>}) is still live.
-    </p>
-  );
 }
 
 function utc(rfc3339: string) {

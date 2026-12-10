@@ -70,8 +70,9 @@ func (h *handler) readNode(ctx context.Context) nodeRead {
 	return n
 }
 
-// disks are the filesystems the band shows: Docker's root dir, plus /
-// when that is another filesystem; just / when Docker's is unknown.
+// disks are the filesystems the Node health panel shows: Docker's root
+// dir, plus / when that is another filesystem; just / when Docker's is
+// unknown.
 func (n nodeRead) disks(root nodeinfo.Disk) []nodeinfo.Disk {
 	if n.dockerErr != nil || n.docker.RootDiskErr != nil {
 		return []nodeinfo.Disk{root}
@@ -168,7 +169,7 @@ func (s *NodeStatus) warn(reason string) {
 	s.Reasons = append(s.Reasons, reason)
 }
 
-// hostStatus is the status the host gives: amber when a disk the band
+// hostStatus is the status the host gives: amber when a disk the panel
 // shows or memory runs under 10 % free, or when the latest read failed
 // (readErr) and s is an older sample. The thresholds are fixed in v1.
 func hostStatus(s nodeinfo.Sample, readErr error, disks []nodeinfo.Disk) NodeStatus {

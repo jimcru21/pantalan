@@ -1,6 +1,7 @@
 // Node overview API fixtures, typed by the generated types (see
 // fixtures.ts): GET /api/v1/node and its tabs' endpoints.
 import type {
+  AppListItem,
   NodeContainer,
   Node,
   NodeDockerInfo,
@@ -8,6 +9,8 @@ import type {
   NodeEventLog,
   NodeImage,
 } from "@/api/generated/httpapi";
+import type { Project } from "@/api/generated/domain";
+import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
 const GiB = 2 ** 30;
@@ -122,13 +125,15 @@ export function anEventLog(fields: Partial<NodeEventLog> = {}): NodeEventLog {
 
 /**
  * The endpoints the overview polls when it opens on its default tab: a
- * healthy Node with one container. Spread it and override what a test
+ * healthy Node with one container, no Apps, and one Project. Spread it and override what a test
  * cares about.
  */
 export function overviewApi(): Api {
   return {
     "GET /api/v1/node": () => json<Node>(aNode()),
     "GET /api/v1/node/containers": () => json<NodeContainer[]>([aContainer()]),
+    "GET /api/v1/apps": () => json<AppListItem[]>([]),
+    "GET /api/v1/projects": () => json<Project[]>([aProject()]),
   };
 }
 

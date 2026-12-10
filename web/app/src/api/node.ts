@@ -22,7 +22,7 @@ export function isDockerUnreachable(err: unknown): boolean {
 // (Docker going down) shows at once instead of after the backoff.
 const polled = { retry: false } as const;
 
-/** The top bar and the stat band, every 5 s. */
+/** The top bar, the Node health panel and the sidebar's Node status, every 5 s. */
 export function useNode() {
   return useQuery({
     ...polled,
