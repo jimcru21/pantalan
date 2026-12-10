@@ -88,7 +88,7 @@ FINGERPRINT=
 FIREWALL_MODE=       # ufw or off, as stored in ENV_FILE (PANTALAN_FIREWALL)
 FW_ACTION=           # enable, add (ufw already active), stage, skip or off
 SSH_PORTS=           # the SSH ports found, space-separated
-FW_TARGETS=          # the ports Pantalan's own ufw rules allow: 80, 443, the Dashboard's
+FW_TARGETS=          # the ports Pantalan's own ufw rules allow: 80, 443, the Dashboard's two
 FW_ADD=              # the ports apply_firewall allows with comment pantalan
 FW_ADD_SSH=          # the SSH ports it allows with comment pantalan-ssh
 FW_REMOVE=           # the ports whose pantalan rules it deletes
@@ -607,6 +607,8 @@ dashboard_port_problem() {
 		say "$1 isn't a port number: they go up to 65535"
 	elif [ "$1" -eq "$(proxy_port)" ]; then
 		say "port $1 is the app proxy's"
+	elif [ "$1" -eq "$(admin_tools_port)" ]; then
+		say "port $1 is the Databases' admin tools'"
 	elif [ "$1" -eq 443 ]; then
 		say "port 443 is kept for app HTTPS"
 	elif in_list "$1" "$SSH_PORTS"; then
@@ -630,6 +632,18 @@ proxy_port() {
 	case $pp_port in
 	'' | *[!0-9]*) say 80 ;;
 	*) say "$pp_port" ;;
+	esac
+}
+
+# admin_tools_port: the port of the Databases' admin tools (pgAdmin), the
+# Dashboard's second port, from PANTALAN_ADMIN_TOOLS_ADDR in the env file
+# when it's set there, else the service's default, 8444.
+admin_tools_port() {
+	at_addr=$(env_setting PANTALAN_ADMIN_TOOLS_ADDR)
+	at_port=${at_addr##*:}
+	case $at_port in
+	'' | *[!0-9]*) say 8444 ;;
+	*) say "$at_port" ;;
 	esac
 }
 
@@ -974,9 +988,10 @@ wait_for_dashboard() {
 
 # ---------------------------------------------------------------------------
 # Step 8: the firewall, last, once the service is up. Only SSH, 80, 443 and
-# the Dashboard port are let in, and enabling it must never lock the
-# operator out. Pantalan's rules carry the comment `pantalan` (80, 443, the
-# Dashboard port: made to match that set on every run) or `pantalan-ssh`
+# the Dashboard's two ports (its own and the admin tools') are let in, and
+# enabling it must never lock the operator out. Pantalan's rules carry the
+# comment `pantalan` (80, 443, the Dashboard's ports: made to match that
+# set on every run) or `pantalan-ssh`
 # (only ever added, never removed). The installer never runs `ufw disable`
 # or `ufw reset`, never edits /etc/default/ufw and adds no DOCKER-USER rules.
 # Its read-only half (classify_firewall) runs in preflight; here,
@@ -997,7 +1012,7 @@ classify_firewall() {
 	if [ -n "$FW_REASON" ]; then
 		# Two managers would fight over the same ruleset.
 		FW_ACTION=skip
-		warn "$FW_REASON, so Pantalan leaves ufw alone: open $(comma_list "80 443 $DASHBOARD_PORT") in it"
+		warn "$FW_REASON, so Pantalan leaves ufw alone: open $(comma_list "80 443 $DASHBOARD_PORT $(admin_tools_port)") in it"
 		check_published_containers "which Docker forwards ahead of any firewall on this Node"
 		return 0
 	fi
@@ -1180,7 +1195,7 @@ configure_firewall() {
 # makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE) and the summary's
 # FW_LINE. It changes nothing.
 plan_firewall() {
-	FW_TARGETS=$(port_set "80 443 $DASHBOARD_PORT")
+	FW_TARGETS=$(port_set "80 443 $DASHBOARD_PORT $(admin_tools_port)")
 	FW_ADD=
 	FW_ADD_SSH=
 	FW_REMOVE=
@@ -1334,7 +1349,7 @@ print_summary() {
 		say "                  Warning: $ps_warning"
 	done
 	say ""
-	say "  Cloud security groups are outside this server's firewall: open 80, 443 and $DASHBOARD_PORT there too."
+	say "  Cloud security groups are outside this server's firewall: open 80, 443, $DASHBOARD_PORT and $(admin_tools_port) there too."
 	say "  Install log: $LOG_FILE"
 }
 

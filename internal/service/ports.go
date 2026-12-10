@@ -128,6 +128,12 @@ type ContainerSpec struct {
 	// to Alias as well as to its name.
 	Network string
 	Alias   string
+	// AlsoNetwork, if set, is a second network it joins, answering there
+	// to Alias too.
+	AlsoNetwork string
+	// Entrypoint, if set, replaces the image's; Args are then its
+	// arguments.
+	Entrypoint string
 	// Mounts are the named volumes the container mounts, each made when
 	// missing.
 	Mounts []Mount

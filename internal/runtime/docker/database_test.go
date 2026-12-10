@@ -26,9 +26,7 @@ func TestAPostgreSQLDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing
 				Username: "shop", DatabaseName: "shop", Password: "Secret123abc"}
 			spec := service.DatabaseContainer(db)
 			cleanup := context.WithoutCancel(t.Context())
-			if err := r.EnsureNetwork(t.Context(), spec.Network, nil); err != nil {
-				t.Fatalf("EnsureNetwork: %v", err)
-			}
+			ensureNetworks(t, r, spec)
 			t.Cleanup(func() {
 				_ = r.Remove(cleanup, spec.Name)
 				_ = exec.Command("docker", "volume", "rm", spec.Mounts[0].Volume).Run()
@@ -111,9 +109,7 @@ func TestAMariaDBDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing.T)
 				Username: "shop", DatabaseName: "shop", Password: "Secret123abc", RootPassword: "Root123abc"}
 			spec := service.DatabaseContainer(db)
 			cleanup := context.WithoutCancel(t.Context())
-			if err := r.EnsureNetwork(t.Context(), spec.Network, nil); err != nil {
-				t.Fatalf("EnsureNetwork: %v", err)
-			}
+			ensureNetworks(t, r, spec)
 			t.Cleanup(func() {
 				_ = r.Remove(cleanup, spec.Name)
 				_ = exec.Command("docker", "volume", "rm", spec.Mounts[0].Volume).Run()

@@ -189,6 +189,7 @@ func TestEachRefusedDashboardPortSaysWhy(t *testing.T) {
 		{"22", "", "SSH listens on port 22, and the Dashboard can't share it"},
 		{"2222", "", "SSH listens on port 2222, and the Dashboard can't share it"},
 		{"8081", ":8081", "port 8081 is the app proxy's"},
+		{"8444", "", "port 8444 is the Databases' admin tools'"},
 		{"80", "0.0.0.0:8081", "port 80 is below 1024, where system services live"},
 		{"9000", "", "port 9000 is in use by perl"},
 		{"8x443", "", "8x443 isn't a port number"},
@@ -245,7 +246,7 @@ func TestTheDashboardPortComesFromTheFlagTheEnvFileOrTheDefault(t *testing.T) {
 			"PANTALAN_DASHBOARD_ADDR=:9000 in /etc/pantalan/pantalan.env: port 9000 is in use by perl. Free the port, or edit /etc/pantalan/pantalan.env",
 		}},
 		{name: "default taken with no terminal", taken: "8443", code: 1, want: []string{
-			"port 8443 is in use by perl, and it's the Dashboard's default port. Choose another with --dashboard-port N, e.g. --dashboard-port 8444",
+			"port 8443 is in use by perl, and it's the Dashboard's default port. Choose another with --dashboard-port N, e.g. --dashboard-port 8445",
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -472,7 +473,7 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 			warns: []string{"these running containers publish ports on all addresses, which Docker forwards ahead of any firewall on this Node: web (0.0.0.0:8080->80/tcp, [::]:8080->80/tcp)"},
 			quiet: []string{"db (", "idle ("}},
 		{name: "firewalld", stubs: `unit_active() { [ "$1" = firewalld.service ]; }`, action: "skip", reason: "firewalld is active",
-			want: []string{"warning: firewalld is active, so Pantalan leaves ufw alone: open 80, 443, 8443 in it"}},
+			want: []string{"warning: firewalld is active, so Pantalan leaves ufw alone: open 80, 443, 8443, 8444 in it"}},
 		{name: "nftables with the operator's ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }`, action: "skip",
 			reason: "nftables.service is enabled with its own ruleset"},
 		{name: "nftables with the stock ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }; nftables_conf_is_stock() { return 0; }`,
@@ -526,7 +527,7 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 	// ufw's rules, as `ufw show added` prints them.
 	const (
-		earlierRun = "ufw allow 80/tcp comment 'pantalan'\nufw allow 443/tcp comment 'pantalan'\nufw allow 8443/tcp comment 'pantalan'\nufw allow 22/tcp comment 'pantalan-ssh'\n"
+		earlierRun = "ufw allow 80/tcp comment 'pantalan'\nufw allow 443/tcp comment 'pantalan'\nufw allow 8443/tcp comment 'pantalan'\nufw allow 8444/tcp comment 'pantalan'\nufw allow 22/tcp comment 'pantalan-ssh'\n"
 		operators  = "ufw allow OpenSSH\nufw allow 443/tcp comment 'web'\nufw deny 3306/tcp\nufw allow from 10.0.0.0/8 to any port 9000 proto tcp\n"
 	)
 	for _, c := range []struct {
@@ -544,29 +545,29 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 	}{
 		{name: "off", action: "off", line: "off (PANTALAN_FIREWALL=off)"},
 		{name: "skipped", action: "skip", reason: "firewalld is active",
-			line: "skipped: firewalld is active; open 80, 443, 8443 in it"},
+			line: "skipped: firewalld is active; open 80, 443, 8443, 8444 in it"},
 		{name: "enabled fresh", action: "enable",
-			line: "ufw enabled: allows SSH 22, 80, 443, 8443", plan: "80 443 8443|22|"},
+			line: "ufw enabled: allows SSH 22, 80, 443, 8443, 8444", plan: "80 443 8443 8444|22|"},
 		{name: "enabled again unchanged", action: "enable", rules: earlierRun,
-			line: "ufw enabled: allows SSH 22, 80, 443, 8443; unchanged", plan: "||"},
+			line: "ufw enabled: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
 		{name: "enabled again on a new Dashboard port", action: "enable", dashboard: "9443", rules: earlierRun,
-			line: "ufw enabled: allows SSH 22, 80, 443, 9443; added 9443, removed 8443", plan: "9443||8443"},
+			line: "ufw enabled: allows SSH 22, 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443"},
 		{name: "enabled again with a new SSH port", action: "enable", ssh: "22 2222", rules: earlierRun,
-			line: "ufw enabled: allows SSH 22, 2222, 80, 443, 8443; added SSH 2222", plan: "|2222|"},
+			line: "ufw enabled: allows SSH 22, 2222, 80, 443, 8443, 8444; added SSH 2222", plan: "|2222|"},
 		{name: "active again", action: "add", rules: operators + earlierRun,
-			line: "ufw active: allows SSH 22, 80, 443, 8443; unchanged", plan: "||"},
+			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
 		{name: "active again with changes", action: "add", dashboard: "9443", ssh: "22 2222", rules: earlierRun,
-			line: "ufw active: allows SSH 22, 2222, 80, 443, 9443; added 9443 and SSH 2222, removed 8443", plan: "9443|2222|8443"},
+			line: "ufw active: allows SSH 22, 2222, 80, 443, 8444, 9443; added 9443 and SSH 2222, removed 8443", plan: "9443|2222|8443"},
 		{name: "already active, one port taken", action: "add", rules: operators,
-			line: "ufw already active: added 80, 8443 and SSH 22 (443 was already allowed); your existing rules are unchanged", plan: "80 8443|22|"},
+			line: "ufw already active: added 80, 8443, 8444 and SSH 22 (443 was already allowed); your existing rules are unchanged", plan: "80 8443 8444|22|"},
 		{name: "already active, ports taken", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp comment 'web'\nufw allow 443/tcp\n",
-			line: "ufw already active: added 8443 (80, 443 were already allowed); your existing rules are unchanged", plan: "8443||"},
+			line: "ufw already active: added 8443, 8444 (80, 443 were already allowed); your existing rules are unchanged", plan: "8443 8444||"},
 		{name: "already active, nothing taken", action: "add", rules: "ufw allow 22/tcp\n",
-			line: "ufw already active: added 80, 443, 8443; your existing rules are unchanged", plan: "80 443 8443||"},
-		{name: "already active, all allowed", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp\nufw allow 443/tcp\nufw allow 8443/tcp\n",
-			line: "ufw already active: your rules already allow SSH 22, 80, 443, 8443, and are unchanged", plan: "||"},
+			line: "ufw already active: added 80, 443, 8443, 8444; your existing rules are unchanged", plan: "80 443 8443 8444||"},
+		{name: "already active, all allowed", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp\nufw allow 443/tcp\nufw allow 8443/tcp\nufw allow 8444/tcp\n",
+			line: "ufw already active: your rules already allow SSH 22, 80, 443, 8443, 8444, and are unchanged", plan: "||"},
 		{name: "staged fresh", action: "stage", reason: "no SSH server found", noSSH: true,
-			line: "ufw NOT enabled (no SSH server found): rules are staged; check SSH, then run: ufw --force enable", plan: "80 443 8443||"},
+			line: "ufw NOT enabled (no SSH server found): rules are staged; check SSH, then run: ufw --force enable", plan: "80 443 8443 8444||"},
 		{name: "staged again unchanged", action: "stage", reason: "MANAGE_BUILTINS=yes in /etc/default/ufw", rules: earlierRun,
 			line: "ufw NOT enabled (MANAGE_BUILTINS=yes in /etc/default/ufw): rules are staged (unchanged); check SSH, then run: ufw --force enable", plan: "||"},
 		{name: "staged again with changes", action: "stage", reason: "Docker uses its nftables firewall backend", dashboard: "9443", rules: earlierRun,

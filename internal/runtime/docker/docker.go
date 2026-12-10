@@ -61,6 +61,9 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		m := strconv.FormatInt(spec.Memory, 10)
 		args = append(args, "--memory", m, "--memory-swap", m)
 	}
+	if spec.Entrypoint != "" {
+		args = append(args, "--entrypoint", spec.Entrypoint)
+	}
 	if spec.ShmSize != 0 {
 		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmSize, 10))
 	}
@@ -84,6 +87,14 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 	id, err := execx.Output(cmd)
 	if err != nil {
 		return service.Container{}, err
+	}
+	if spec.AlsoNetwork != "" {
+		if err := r.Connect(ctx, spec.AlsoNetwork, id, spec.Alias); err != nil {
+			if rmErr := r.Remove(context.WithoutCancel(ctx), id); rmErr != nil {
+				err = errors.Join(err, rmErr)
+			}
+			return service.Container{}, fmt.Errorf("join %s: %w", spec.AlsoNetwork, err)
+		}
 	}
 	if spec.Port == 0 {
 		return service.Container{ID: id}, nil

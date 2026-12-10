@@ -167,6 +167,7 @@ func serveEnv(t *testing.T) []string {
 	return []string{
 		"PANTALAN_ADMIN_TOKEN=test-token",
 		"PANTALAN_DASHBOARD_ADDR=127.0.0.1:0",
+		"PANTALAN_ADMIN_TOOLS_ADDR=127.0.0.1:0",
 		"PANTALAN_PROXY_ADDR=127.0.0.1:0",
 		"PANTALAN_PROXY_TLS_ADDR=127.0.0.1:0",
 		"PANTALAN_DATA_DIR=" + t.TempDir(),
@@ -193,6 +194,25 @@ func TestServeRunsTheServiceUntilStopped(t *testing.T) {
 	s.stop()
 	if code := s.wait(t); code != 0 {
 		t.Errorf("exit code after stop = %d, want 0; output:\n%s", code, s.stdout)
+	}
+}
+
+// The admin tools have a port of their own, on the Dashboard's
+// certificate, which takes the Dashboard's session and not the Admin Token.
+func TestServeServesTheAdminToolsOnTheirOwnPort(t *testing.T) {
+	env := serveEnv(t)
+	s := startServe(t, env)
+	tools := s.addr(t, "admin-tools")
+
+	req, _ := http.NewRequest(http.MethodGet, "https://"+tools+"/pgadmin/p1/", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := pinnedClient(t, env).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("GET pgAdmin on the admin tools' port with the Admin Token = %d, want 401", resp.StatusCode)
 	}
 }
 

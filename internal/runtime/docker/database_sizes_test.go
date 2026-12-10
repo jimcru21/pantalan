@@ -70,23 +70,21 @@ func TestBothEnginesAtEverySizeGetHealthyWithTheSizesLimitsAndSettings(t *testin
 	if exec.Command("docker", "version").Run() != nil {
 		t.Skip("no Docker to talk to")
 	}
+	// One Project for them all: each Project takes two of Docker's networks.
+	r, project := New(), "test-"+domain.NewID()
+	ensureNetworks(t, r, service.DatabaseContainer(domain.Database{ProjectID: project}))
 	for engine, versions := range map[domain.Engine][]string{domain.EnginePostgreSQL: {"17", "18"}, domain.EngineMariaDB: {"10.11", "13.1"}} {
 		for _, version := range versions {
 			for size, limits := range sizeLimits {
 				t.Run(fmt.Sprintf("%s %s %s", engine, version, size), func(t *testing.T) {
 					t.Parallel()
-					r := New()
-					db := domain.Database{ID: domain.NewID(), ProjectID: "test-" + domain.NewID(), Name: "main", Engine: engine, Version: version, Size: size,
+					db := domain.Database{ID: domain.NewID(), ProjectID: project, Name: "main", Engine: engine, Version: version, Size: size,
 						Username: "shop", DatabaseName: "shop", Password: "Secret123abc", RootPassword: "Root123abc"}
 					spec := service.DatabaseContainer(db)
 					cleanup := context.WithoutCancel(t.Context())
-					if err := r.EnsureNetwork(t.Context(), spec.Network, nil); err != nil {
-						t.Fatalf("EnsureNetwork: %v", err)
-					}
 					t.Cleanup(func() {
 						_ = r.Remove(cleanup, spec.Name)
 						_ = r.RemoveVolume(cleanup, spec.Mounts[0].Volume)
-						_ = r.RemoveNetwork(cleanup, spec.Network)
 					})
 					startHealthy(t, r, db)
 
