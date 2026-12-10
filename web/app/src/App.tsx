@@ -22,6 +22,7 @@ import { OverviewPage } from "@/pages/OverviewPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SignInPage } from "@/pages/SignInPage";
+import { DatabasePagePrototype } from "@/prototype/DatabasePagePrototype";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
 import { applyTheme, savedTheme } from "@/theme";
@@ -51,6 +52,7 @@ const routes = [
       // Apps are listed, and new ones started, on their Project's page.
       { path: "apps", element: <Navigate to="/projects" replace /> },
       { path: "apps/new", element: <Navigate to="/projects" replace /> },
+      { path: "databases/prototype", element: <DatabasePagePrototype /> }, // PROTOTYPE
       { path: "github-connections", element: <GitHubConnectionsPage /> },
       { path: "github-connections/created", element: <GitHubConnectedPage /> },
       {

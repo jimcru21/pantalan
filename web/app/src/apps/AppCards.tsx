@@ -107,7 +107,7 @@ export function AppCards({
                   </span>
                   <div className="grid min-w-0">
                     <Link
-                      to={`/apps/${encodeURIComponent(app.id)}`}
+                      to={db ? "/databases/prototype" : `/apps/${encodeURIComponent(app.id)}`}
                       className="min-w-0 truncate font-semibold outline-none after:absolute after:inset-0"
                     >
                       {app.name}
