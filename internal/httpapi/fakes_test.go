@@ -334,6 +334,8 @@ type fakeRuntime struct {
 	// nodeCPUs and nodeMemory are the Node's totals; nodeHas sets them.
 	nodeCPUs   int
 	nodeMemory int64
+	// oomReport is how OutOfMemoryKills, while it runs, hears of a kill.
+	oomReport func(value string, at time.Time)
 	// listen, when set, is where containers started with a port are
 	// reached (listenAt).
 	listen string
@@ -877,6 +879,34 @@ func (r *fakeRuntime) nodeHas(cpus int, memory int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.nodeCPUs, r.nodeMemory = cpus, memory
+}
+
+// OutOfMemoryKills hears of each killOutOfMemory until ctx ends.
+func (r *fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, report func(string, time.Time)) error {
+	r.mu.Lock()
+	r.oomReport = report
+	r.mu.Unlock()
+	<-ctx.Done()
+	r.mu.Lock()
+	r.oomReport = nil
+	r.mu.Unlock()
+	return ctx.Err()
+}
+
+func (r *fakeRuntime) watchingOutOfMemory() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.oomReport != nil
+}
+
+// killOutOfMemory has the kernel kill the container labelled
+// pantalan.database=value for memory at at, and returns once the watch
+// has heard of it.
+func (r *fakeRuntime) killOutOfMemory(value string, at time.Time) {
+	r.mu.Lock()
+	report := r.oomReport
+	r.mu.Unlock()
+	report(value, at)
 }
 
 func (r *fakeRuntime) NodeTotals(context.Context) (int, int64, error) {

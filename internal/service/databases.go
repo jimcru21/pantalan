@@ -198,7 +198,11 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if err := s.deps.Databases.SetDatabaseSize(ctx, id, size); err != nil {
 		return domain.Database{}, err
 	}
-	db.Size = size
+	// The out-of-memory notice suggests another Size: this is it.
+	if err := s.deps.Databases.SetDatabaseOutOfMemory(ctx, id, nil); err != nil {
+		return domain.Database{}, err
+	}
+	db.Size, db.OutOfMemoryAt = size, nil
 	if db.State == domain.DatabaseStopped {
 		return db, nil
 	}
@@ -291,6 +295,38 @@ func (s *DatabaseService) replace(ctx context.Context, db domain.Database, wipe 
 		return
 	}
 	s.start(ctx, db)
+}
+
+// outOfMemoryRetry is how long the watch of out-of-memory kills waits
+// to follow them again after it couldn't.
+const outOfMemoryRetry = 10 * time.Second
+
+// WatchOutOfMemory records each out-of-memory kill in a Database's
+// container, which Docker then restarts, as its notice, until ctx ends.
+// shortcut: a kill while Pantalan isn't watching (it is down, or Docker's event stream broke) is missed; replay docker events --since if that bites.
+func (s *DatabaseService) WatchOutOfMemory(ctx context.Context) {
+	deps := s.deps
+	for {
+		err := deps.Runtime.OutOfMemoryKills(ctx, domain.DatabaseLabel, func(id string, at time.Time) {
+			if err := deps.Databases.SetDatabaseOutOfMemory(ctx, id, &at); err != nil && !errors.Is(err, domain.ErrNotFound) {
+				deps.Log.Error("record an out-of-memory kill", "database", id, "err", err)
+			}
+		})
+		if ctx.Err() != nil {
+			return
+		}
+		deps.Log.Warn("follow out-of-memory kills", "err", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-deps.After(outOfMemoryRetry):
+		}
+	}
+}
+
+// DismissOutOfMemory clears the Database's out-of-memory notice.
+func (s *DatabaseService) DismissOutOfMemory(ctx context.Context, id string) error {
+	return s.deps.Databases.SetDatabaseOutOfMemory(ctx, id, nil)
 }
 
 // StorageUsed returns how many bytes the Database's volume holds.

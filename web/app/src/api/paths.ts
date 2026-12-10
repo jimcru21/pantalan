@@ -63,6 +63,10 @@ export const databasePaths = {
   connection: (id: string) => `${database(id)}/connection`,
   /** GET how many bytes the Database's data takes. */
   storage: (id: string) => `${database(id)}/storage`,
+  /** GET the running Database's memory and CPU. */
+  stats: (id: string) => `${database(id)}/stats`,
+  /** DELETE the Database's out-of-memory notice. */
+  outOfMemory: (id: string) => `${database(id)}/out-of-memory`,
   /** PUT another Size for the Database. */
   size: (id: string) => `${database(id)}/size`,
   /** POST a new password for the running Database. */

@@ -243,6 +243,12 @@ export interface Database {
    */
   restore_error?: string;
   /**
+   * OutOfMemoryAt is when the kernel last killed something in its
+   * container for running out of memory, until the Admin dismisses it
+   * or changes the Size.
+   */
+  out_of_memory_at?: string /* RFC 3339 */;
+  /**
    * DailyBackups is whether it is backed up at 02:00 each day, and
    * KeepBackups how many of those scheduled Backups are kept.
    */

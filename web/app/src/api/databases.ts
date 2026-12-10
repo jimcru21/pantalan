@@ -6,6 +6,7 @@ import { request } from "@/api/client";
 import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
 import type {
   BackupSchedule,
+  ContainerStats,
   Database,
   DatabaseCapacity,
   DatabaseConnection,
@@ -23,6 +24,7 @@ export const databaseKeys = {
   connection: (id: string) => ["databases", id, "connection"] as const,
   capacity: ["databases", "capacity"] as const,
   storage: (id: string) => ["databases", id, "storage"] as const,
+  stats: (id: string) => ["databases", id, "stats"] as const,
   backups: (id: string) => ["databases", id, "backups"] as const,
 };
 
@@ -119,6 +121,29 @@ export function useDatabaseStorage(id: string) {
     queryFn: () => request<DatabaseStorage>(databasePaths.storage(id)),
     retry: retryUnlessAnswered,
     refetchInterval: 60_000,
+  });
+}
+
+/**
+ * The running Database's memory and CPU, every 5 s like the Node's
+ * containers. Not fetched while `enabled` is false.
+ */
+export function useDatabaseStats(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: databaseKeys.stats(id),
+    queryFn: () => request<ContainerStats>(databasePaths.stats(id)),
+    retry: retryUnlessAnswered,
+    refetchInterval: 5_000,
+    enabled,
+  });
+}
+
+/** DELETE the notice that the Database ran out of memory. */
+export function useDismissOutOfMemory(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<void>(databasePaths.outOfMemory(id), { method: "DELETE" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
   });
 }
 

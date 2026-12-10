@@ -185,6 +185,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	backupTicks := time.NewTicker(time.Minute)
 	defer backupTicks.Stop()
 	go databases.RunSchedule(ctx, backupTicks.C)
+	go databases.WatchOutOfMemory(ctx)
 
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})

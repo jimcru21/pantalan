@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"mime"
 	"net/http"
 	"slices"
@@ -264,6 +265,44 @@ func (h *handler) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusAccepted, databaseOf(db))
+}
+
+// errDatabaseNotRunning answers the stats of a Database with no running
+// container.
+var errDatabaseNotRunning = fmt.Errorf("%w: the Database isn't running", domain.ErrConflict)
+
+// databaseStats answers the running Database's memory and CPU, read as
+// the Node's containers tab reads them.
+func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	db, err := h.deps.Databases.Get(ctx, r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	n := h.readNode(ctx)
+	if n.dockerErr != nil {
+		h.dockerUnreachable(w, n.dockerErr)
+		return
+	}
+	for _, c := range n.docker.Containers {
+		if c.Labels[domain.DatabaseLabel] != db.ID || !c.Running() {
+			continue
+		}
+		if s, ok := h.deps.Docker.Stats(ctx, n.docker.APIVersion, []string{c.ID})[c.ID]; ok {
+			h.writeJSON(w, http.StatusOK, containerStats(s))
+			return
+		}
+	}
+	h.writeError(w, errDatabaseNotRunning)
+}
+
+func (h *handler) dismissOutOfMemory(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Databases.DismissOutOfMemory(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {
