@@ -9,14 +9,15 @@ import {
 import { Link } from "react-router";
 import { Container, GitBranch } from "lucide-react";
 import { BuildImage, DeploymentFailed } from "@/api/generated/domain";
-import type { AppListItem } from "@/api/generated/httpapi";
+import type { AppListItem, Database } from "@/api/generated/httpapi";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DomainLink } from "@/apps/Domains";
-import { NewAppButton } from "@/apps/NewAppButton";
 import { columnsOf } from "@/apps/canvas-layout";
+import { DatabaseCard } from "@/databases/DatabaseCard";
 import { formatAge, formatRevision } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { AddMenu } from "@/projects/AddMenu";
 
 /**
  * Apps as cards, each with its Source's icon, name and Domain (or, for a
@@ -29,13 +30,22 @@ import { cn } from "@/lib/utils";
  * From the small breakpoint up, the cards sit on a canvas in columns (see
  * columnsOf), with a dashed arrow for each Link and a caption saying what
  * one is; below it they stack. Either
- * way the list stays in creation order.
- * With no Apps, it offers New App in the Project.
+ * way the list stays in creation order. The Project's Databases follow
+ * the Apps, as cards of their own (see DatabaseCard).
+ * With no Apps and no Databases, it offers Add in the Project.
  */
-export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: string }) {
+export function AppCards({
+  apps,
+  databases,
+  projectId,
+}: {
+  apps: AppListItem[];
+  databases: Database[];
+  projectId: string;
+}) {
   const emptyId = useId();
   const cards = useRef(new Map<string, HTMLLIElement>());
-  if (apps.length === 0) {
+  if (apps.length === 0 && databases.length === 0) {
     return (
       <section
         aria-labelledby={emptyId}
@@ -44,13 +54,21 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
         <p id={emptyId} className="m-0 text-meta text-muted-foreground">
           No Apps in this Project yet.
         </p>
-        <NewAppButton projectId={projectId} />
+        <AddMenu projectId={projectId} />
       </section>
     );
   }
-  const names = new Map(apps.map((a) => [a.id, a.name]));
+  const names = new Map([...apps, ...databases].map((a) => [a.id, a.name]));
   const place: Place = new Map();
-  const columns = columnsOf(apps);
+  const columns = columnsOf([...apps, ...databases.map((db) => ({ id: db.id, links: [] }))]);
+  const cardRef = (id: string) => (li: HTMLLIElement | null) => {
+    if (li) cards.current.set(id, li);
+    else cards.current.delete(id);
+  };
+  const cardStyle = (id: string) => {
+    const [col, row] = place.get(id)!;
+    return { "--row": row + 1, "--col": col + 1 } as CSSProperties;
+  };
   columns.forEach((ids, col) => ids.forEach((id, row) => place.set(id, [col, row])));
   const linked = apps.some((a) => a.links.some((id) => names.has(id) && id !== a.id));
   return (
@@ -72,17 +90,13 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                     refLabel: "Branch",
                     refValue: app.branch,
                   };
-            const [col, row] = place.get(app.id)!;
             return (
               <li
                 key={app.id}
-                ref={(li) => {
-                  if (li) cards.current.set(app.id, li);
-                  else cards.current.delete(app.id);
-                }}
-                style={{ "--row": row + 1, "--col": col + 1 } as CSSProperties}
+                ref={cardRef(app.id)}
+                style={cardStyle(app.id)}
                 className={cn(
-                  "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent",
+                  cardClass,
                   latest?.status === DeploymentFailed && "border-destructive/40",
                 )}
               >
@@ -145,6 +159,15 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
               </li>
             );
           })}
+          {databases.map((db) => (
+            <DatabaseCard
+              key={db.id}
+              db={db}
+              className={cardClass}
+              style={cardStyle(db.id)}
+              cardRef={cardRef(db.id)}
+            />
+          ))}
         </ul>
         {/* After the list, so its cards are in the lookup when the arrows measure them. */}
         <LinkArrows apps={apps} place={place} cards={cards} />
@@ -160,7 +183,10 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
   );
 }
 
-/** Where each App's card sits on the canvas, by App ID. */
+const cardClass =
+  "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent";
+
+/** Where each App's (or Database's) card sits on the canvas, by ID. */
 type Place = Map<string, [col: number, row: number]>;
 
 /**

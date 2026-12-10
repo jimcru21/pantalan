@@ -5,7 +5,7 @@ import type { ErrorResponse, GitHubConnection, ProjectSettings } from "@/api/gen
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDeployment, aDomain, aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
-import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
+import { openAddChoice, projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const shop = aProject({ id: "p1", name: "Shop" });
@@ -445,7 +445,7 @@ describe("a Project's page", () => {
     expect(screen.queryByRole("img", { name: "In progress" })).not.toBeInTheDocument();
   });
 
-  it("offers New App in its empty state when it has no Apps", async () => {
+  it("offers Add in its empty state when it has no Apps", async () => {
     const { user } = renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, []),
@@ -455,8 +455,9 @@ describe("a Project's page", () => {
 
     const empty = await screen.findByRole("region", { name: "No Apps in this Project yet." });
     expect(screen.queryByRole("list", { name: "Apps" })).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "New App" })).toHaveLength(1);
-    await user.click(within(empty).getByRole("button", { name: "New App" }));
+    expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(1);
+    await user.click(within(empty).getByRole("button", { name: "Add" }));
+    await user.click(within(empty).getByRole("button", { name: "GitHub repository" }));
 
     const dialog = screen.getByRole("dialog", { name: "New App" });
     expect(within(dialog).getByRole("button", { name: "Create App" })).toBeInTheDocument();
@@ -475,7 +476,7 @@ describe("a Project's page", () => {
     expect(screen.queryByText("No Apps in this Project yet.")).not.toBeInTheDocument();
   });
 
-  it("opens the App form for this Project in a dialog from New App", async () => {
+  it("opens the App form for this Project in a dialog from Add", async () => {
     const { user } = renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, []),
@@ -483,7 +484,7 @@ describe("a Project's page", () => {
       },
     });
 
-    await user.click(await screen.findByRole("button", { name: "New App" }));
+    await openAddChoice(user, "GitHub repository");
 
     const dialog = screen.getByRole("dialog", { name: "New App" });
     expect(within(dialog).getByRole("button", { name: "Create App" })).toBeInTheDocument();
@@ -592,6 +593,7 @@ describe("a Project's page", () => {
         "GET /api/v1/projects/nosuch": () =>
           json<ErrorResponse>({ error: "project nosuch: not found" }, { status: 404 }),
         "GET /api/v1/apps": () => json([]),
+        "GET /api/v1/databases": () => json([]),
       },
     });
 
