@@ -58,18 +58,34 @@ describe("the Deploy button", () => {
     expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
   });
 
-  it("queues three Deployments for three quick clicks: the first runs, the rest wait in order", async () => {
+  it("shows a spinner and Deploying… while its request is in flight, and ignores a second press", async () => {
     const server = deploymentsServer(app, [live]);
     const { user, calls } = renderApp("/apps/app7", { api: server.api });
-    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    const release = server.holdNextDeploy();
 
-    // The first click's answer arrives after the others'.
-    const releaseFirst = server.holdNextDeploy();
-    await user.click(deploy);
-    await user.click(deploy);
-    await user.click(deploy);
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+
+    const pending = await screen.findByRole("button", { name: /Deploying…/ });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+
+    release();
+    expect(await screen.findByRole("button", { name: "Deploy" })).toBeEnabled();
+  });
+
+  it("queues another Deployment for each click once the last is queued: the first runs, the rest wait in order", async () => {
+    const server = deploymentsServer(app, [live]);
+    const { user, calls } = renderApp("/apps/app7", { api: server.api });
+
+    for (const id of ["dep-1", "dep-2", "dep-3"]) {
+      const deploy = await screen.findByRole("button", { name: "Deploy" });
+      await waitFor(() => expect(deploy).toBeEnabled());
+      await user.click(deploy);
+      await within(screen.getByRole("region", { name: "Recent Deployments" })).findByText(id);
+    }
     await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-3");
-    releaseFirst();
 
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
     // The queue runs oldest first: dep-1 runs, dep-2 then dep-3 wait.
