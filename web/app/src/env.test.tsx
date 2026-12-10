@@ -354,6 +354,30 @@ describe("the env editor", () => {
     expect(env.sent).toEqual([{ env: added }]);
   });
 
+  it("marks the text unsaved on Add, as typing does", async () => {
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({
+          password: "s3cret",
+          url: "postgresql://shop:s3cret@main-db:5432/app",
+        }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+    await user.click(d.getByRole("button", { name: "Save" }));
+    expect(await d.findByRole("status")).toHaveTextContent(/^Saved\./);
+
+    await user.click(d.getByRole("button", { name: "Add main-db" }));
+
+    await waitFor(() =>
+      expect((editor as HTMLTextAreaElement).value).toContain("MAIN_DB_NAME=app"),
+    );
+    expect(d.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("prefixes all six names with the Internal name when one of them is already defined", async () => {
     const url = "postgresql://shop:s3cret@main-db:5432/app";
     const { user, dialog } = await openEnv({
