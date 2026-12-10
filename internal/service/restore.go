@@ -51,6 +51,18 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	return withActivity(db, s.activity(db.ID)), nil
 }
 
+// DismissRestoreError clears why the Database's last restore failed.
+// Refused while a restore runs: its error is the one in case Pantalan
+// stops.
+func (s *DatabaseService) DismissRestoreError(ctx context.Context, id string) error {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	if s.activity(id) == domain.DatabaseRestoring {
+		return errRestoring
+	}
+	return s.deps.Databases.SetDatabaseRestoreError(ctx, id, "")
+}
+
 // restore takes Backup before of db, then, if it is done, loads Backup
 // from into db, and records how both ended.
 func (s *DatabaseService) restore(db domain.Database, from, before domain.Backup) {

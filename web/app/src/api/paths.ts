@@ -67,6 +67,8 @@ export const databasePaths = {
   stats: (id: string) => `${database(id)}/stats`,
   /** DELETE the Database's out-of-memory notice. */
   outOfMemory: (id: string) => `${database(id)}/out-of-memory`,
+  /** DELETE why the Database's last restore failed. */
+  restoreError: (id: string) => `${database(id)}/restore-error`,
   /** PUT another Size for the Database. */
   size: (id: string) => `${database(id)}/size`,
   /** POST a new password for the running Database. */

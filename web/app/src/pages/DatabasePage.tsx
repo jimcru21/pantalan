@@ -25,7 +25,7 @@ import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
-import { BackupsPanel, DatabaseActivity, RecentBackups } from "@/databases/Backups";
+import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
 import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
@@ -180,8 +180,8 @@ function StateButtons({ db }: { db: Database }) {
 }
 
 /**
- * The Overview tab: why it failed, if it did, and the out-of-memory
- * notice; the Connection; memory and CPU while it runs; the three newest
+ * The Overview tab: why it failed, if it did, why its last restore
+ * failed, and the out-of-memory notice; the Connection; memory and CPU while it runs; the three newest
  * Backups; a short Database Log.
  */
 export function DatabaseOverviewTab() {
@@ -193,6 +193,11 @@ export function DatabaseOverviewTab() {
           <Alert>
             <span className="whitespace-pre-wrap">{db.error}</span>
           </Alert>
+        </div>
+      )}
+      {db.restore_error && (
+        <div className="rounded-md border bg-card shadow-card">
+          <RestoreFailed db={db} />
         </div>
       )}
       {db.out_of_memory_at && <OutOfMemory db={db} />}

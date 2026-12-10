@@ -194,6 +194,36 @@ func TestARestoreCutOffByAPantalanRestartIsFailedAndNamesTheBeforeRestoreBackup(
 	}
 }
 
+func TestTheAdminDismissesAFailedRestoresError(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningDatabaseID("main")
+	old := s.backupWith(id, "PGDMP the old data")
+	s.runtime.restoreAnswers(1, "pg_restore: error: out of memory\n")
+	s.restore(id, old)
+	if done := s.waitForRestore(id); !strings.Contains(done.body, "restore_error") {
+		t.Fatalf("GET after a failed restore = %q, want a restore error", done.body)
+	}
+
+	if got := s.do(http.MethodDelete, "/api/v1/databases/"+id+"/restore-error", "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE restore-error = %d %q, want 204", got.status, got.body)
+	}
+	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); strings.Contains(got.body, "restore_error") {
+		t.Errorf("GET after dismissing = %q, want no restore error", got.body)
+	}
+	if got := s.do(http.MethodDelete, "/api/v1/databases/nope/restore-error", "", withToken(adminToken)); got.status != http.StatusNotFound {
+		t.Errorf("DELETE restore-error of no Database = %d, want 404", got.status)
+	}
+
+	held := s.runtime.holdStreams()
+	s.restore(id, old)
+	<-held.logs
+	if got := s.do(http.MethodDelete, "/api/v1/databases/"+id+"/restore-error", "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Errorf("DELETE restore-error while restoring = %d %q, want 409", got.status, got.body)
+	}
+	held.finish()
+	s.waitForRestore(id)
+}
+
 func TestWhileARestoreRunsTheOtherActionsAreRefused(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")

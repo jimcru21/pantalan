@@ -594,6 +594,26 @@ describe("restoring a Backup", () => {
     const rows = within(await within(panel).findByRole("table")).getAllByRole("row");
     expect(rows[1]).toHaveTextContent("Before restore");
   });
+
+  it("shows why it failed on the Overview too, and dismisses that", async () => {
+    const why =
+      'The restore failed, and the data is as it was; the "Before restore" Backup taken 2026-12-10 09:00:00 UTC holds it too.';
+    const api = databasePageApi({ restore_error: why });
+    api["DELETE /api/v1/databases/db1/restore-error"] = () => {
+      api["GET /api/v1/databases/db1"] = () => json<Database>({ ...db });
+      return status(204);
+    };
+    const { user, calls } = await openPage("/databases/db1", api);
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(why);
+    await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/restore-error",
+    ]);
+  });
 });
 
 describe("changing the password", () => {
