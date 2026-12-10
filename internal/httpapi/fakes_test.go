@@ -321,6 +321,11 @@ type fakeRuntime struct {
 	execOutput string
 	// volumes are the named volumes, each with what a test wrote to it.
 	volumes map[string]string
+	// streamCode, streamStdout and streamStderr are what every
+	// ExecStream in a running container answers (streamAnswers).
+	streamCode                 int
+	streamStdout, streamStderr string
+	heldStreams                *heldBuilds
 	// nodeCPUs and nodeMemory are the Node's totals; nodeHas sets them.
 	nodeCPUs   int
 	nodeMemory int64
@@ -486,7 +491,8 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{}}
+	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
+		streamStdout: fakePGDump}
 }
 
 func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {
@@ -671,6 +677,51 @@ func (r *fakeRuntime) Exec(_ context.Context, idOrName string, _ []string) (int,
 		return 1, "Error response from daemon: container " + id + " is not running", nil
 	}
 	return r.execCode, r.execOutput, nil
+}
+
+// streamAnswers makes every ExecStream from now on write stdout to its
+// writer and exit with code, having written stderr.
+func (r *fakeRuntime) streamAnswers(code int, stdout, stderr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.streamCode, r.streamStdout, r.streamStderr = code, stdout, stderr
+}
+
+// holdStreams makes every ExecStream from now on wait, having written
+// nothing, until the test calls finish on what it returns.
+func (r *fakeRuntime) holdStreams() *heldBuilds {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heldStreams = &heldBuilds{logs: make(chan io.Writer, 16), release: make(chan struct{})}
+	return r.heldStreams
+}
+
+// ExecStream answers as streamAnswers says in a running container, and
+// as Docker does in any other.
+func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []string, stdout io.Writer) (int, string, error) {
+	r.mu.Lock()
+	id, ok := r.find(idOrName)
+	exited := ok && r.containers[id].exited
+	code, out, stderr, held := r.streamCode, r.streamStdout, r.streamStderr, r.heldStreams
+	r.mu.Unlock()
+	switch {
+	case !ok:
+		return 1, "Error response from daemon: No such container: " + idOrName, nil
+	case exited:
+		return 1, "Error response from daemon: container " + id + " is not running", nil
+	}
+	if held != nil {
+		held.logs <- stdout
+		select {
+		case <-held.release:
+		case <-ctx.Done():
+			return -1, "", nil
+		}
+	}
+	if _, err := io.WriteString(stdout, out); err != nil {
+		return 0, "", err
+	}
+	return code, stderr, nil
 }
 
 // Logs is the container's last tail lines, stdout and stderr together.

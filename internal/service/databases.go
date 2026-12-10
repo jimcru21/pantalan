@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -34,7 +36,9 @@ type DatabaseDeps struct {
 	Runtime   Runtime
 	// Containers reads the Database Log.
 	Containers ContainerLogs
-	Log        *slog.Logger
+	// BackupDir is where Backups are kept, one folder per Database.
+	BackupDir string
+	Log       *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
 	Now   func() time.Time
@@ -56,6 +60,10 @@ type DatabaseService struct {
 type databaseRuns struct {
 	mu sync.Mutex
 	m  map[string]databaseRun
+	// activity is what Pantalan does to a Database beside its state, by
+	// ID; set under mu, read under actMu alone.
+	actMu    sync.Mutex
+	activity map[string]domain.DatabaseActivity
 }
 
 type databaseRun struct {
@@ -70,7 +78,7 @@ func NewDatabaseService(deps DatabaseDeps) *DatabaseService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &DatabaseService{deps: deps, runs: &databaseRuns{m: map[string]databaseRun{}}}
+	return &DatabaseService{deps: deps, runs: &databaseRuns{m: map[string]databaseRun{}, activity: map[string]domain.DatabaseActivity{}}}
 }
 
 // Create stores the Database as starting and returns it; its container
@@ -97,8 +105,11 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 }
 
 // Recover watches again every Database that was starting when Pantalan
-// stopped. Call it once at startup.
+// stopped, and fails the Backups it cut off. Call it once at startup.
 func (s *DatabaseService) Recover(ctx context.Context) error {
+	if err := s.recoverBackups(ctx); err != nil {
+		return err
+	}
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
 		return fmt.Errorf("list databases: %w", err)
@@ -120,6 +131,9 @@ func (s *DatabaseService) Stop(ctx context.Context, id string) (domain.Database,
 	defer s.runs.mu.Unlock()
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
 	if err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
 	s.halt(id)
@@ -151,7 +165,10 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 		return domain.Database{}, err
 	}
 	if !always && (db.State == domain.DatabaseStarting || db.State == domain.DatabaseRunning) {
-		return db, nil
+		return s.withActivity(db), nil
+	}
+	if err := s.refuseBusy(id); err != nil {
+		return domain.Database{}, err
 	}
 	s.halt(id)
 	wipe := db.State == domain.DatabaseFailed && !db.Ran
@@ -163,11 +180,14 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 }
 
 // Delete removes the Database's container, its volume and so its data,
-// and then the Database.
+// its Backups, and then the Database.
 func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+		return err
+	}
+	if err := s.refuseBusy(id); err != nil {
 		return err
 	}
 	s.halt(id)
@@ -177,6 +197,9 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 	}
 	if err := s.deps.Runtime.RemoveVolume(ctx, databaseContainerName(id)); err != nil {
 		return fmt.Errorf("remove the volume: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(s.deps.BackupDir, id)); err != nil {
+		return fmt.Errorf("remove the backups: %w", err)
 	}
 	return s.deps.Databases.DeleteDatabase(ctx, id)
 }
@@ -298,11 +321,22 @@ func (s *DatabaseService) FollowLog(ctx context.Context, id string, since time.T
 }
 
 func (s *DatabaseService) Get(ctx context.Context, id string) (domain.Database, error) {
-	return s.deps.Databases.GetDatabase(ctx, id)
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	return s.withActivity(db), err
 }
 
 func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
-	return s.deps.Databases.ListDatabases(ctx)
+	dbs, err := s.deps.Databases.ListDatabases(ctx)
+	for i := range dbs {
+		dbs[i] = s.withActivity(dbs[i])
+	}
+	return dbs, err
+}
+
+// withActivity is db with what Pantalan is doing to it now.
+func (s *DatabaseService) withActivity(db domain.Database) domain.Database {
+	db.Activity = s.activity(db.ID)
+	return db
 }
 
 // Capacity returns the Node's CPUs and memory, and the memory the Sizes
@@ -470,9 +504,12 @@ func (s *DatabaseService) setState(ctx context.Context, db domain.Database, stat
 	if ctx.Err() != nil {
 		return
 	}
-	if err := s.deps.Databases.SetDatabaseState(ctx, db.ID, state, reason); err != nil {
-		s.deps.Log.Error("record database state", "database", db.ID, "state", state, "err", err)
+	// Read before recording: once recorded, a restart in the seam tests
+	// may replace s.
+	repo, log := s.deps.Databases, s.deps.Log
+	if err := repo.SetDatabaseState(ctx, db.ID, state, reason); err != nil {
+		log.Error("record database state", "database", db.ID, "state", state, "err", err)
 		return
 	}
-	s.deps.Log.Info("database "+string(state), "database", db.ID, "reason", reason)
+	log.Info("database "+string(state), "database", db.ID, "reason", reason)
 }

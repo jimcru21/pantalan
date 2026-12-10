@@ -16,6 +16,7 @@ import {
   AppSettingsTab,
 } from "@/pages/AppPage";
 import {
+  DatabaseBackupsTab,
   DatabaseLogsTab,
   DatabaseOverviewTab,
   DatabasePage,
@@ -59,6 +60,7 @@ const routes = [
         element: <DatabasePage />,
         children: [
           { index: true, element: <DatabaseOverviewTab /> },
+          { path: "backups", element: <DatabaseBackupsTab /> },
           { path: "logs", element: <DatabaseLogsTab /> },
           { path: "settings", element: <DatabaseSettingsTab /> },
         ],

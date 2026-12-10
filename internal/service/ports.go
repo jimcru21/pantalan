@@ -77,6 +77,22 @@ type DatabaseRepository interface {
 	DeleteDatabase(ctx context.Context, id string) error
 	GetDatabase(ctx context.Context, id string) (domain.Database, error)
 	ListDatabases(ctx context.Context) ([]domain.Database, error)
+	// CreateBackup returns domain.ErrNotFound when there is no Database
+	// with b.DatabaseID. DeleteDatabase deletes the Database's Backups.
+	CreateBackup(ctx context.Context, b domain.Backup) error
+	// FinishBackup records the Backup's end: its state, size and, for
+	// failed, why. It returns domain.ErrNotFound when there is no such
+	// Backup.
+	FinishBackup(ctx context.Context, id string, state domain.BackupState, size int64, reason string) error
+	// FailRunningBackups records every running Backup as failed, for
+	// reason.
+	FailRunningBackups(ctx context.Context, reason string) error
+	// DeleteBackup returns domain.ErrNotFound when there is no such
+	// Backup.
+	DeleteBackup(ctx context.Context, id string) error
+	GetBackup(ctx context.Context, id string) (domain.Backup, error)
+	// ListBackups returns the Database's Backups, newest first.
+	ListBackups(ctx context.Context, databaseID string) ([]domain.Backup, error)
 }
 
 type DeploymentRepository interface {
@@ -211,6 +227,10 @@ type Runtime interface {
 	// with Docker's message as the output; err is for docker not running
 	// at all.
 	Exec(ctx context.Context, containerID string, cmd []string) (exitCode int, output string, err error)
+	// ExecStream runs cmd as Exec does, copying what it writes to stdout
+	// to stdout as it comes, and returns its exit code and what it wrote
+	// to stderr. err is for docker not running at all, or stdout failing.
+	ExecStream(ctx context.Context, containerID string, cmd []string, stdout io.Writer) (exitCode int, stderr string, err error)
 	// Logs returns the last tail lines the container (given its ID or its
 	// name) wrote to stdout and stderr.
 	Logs(ctx context.Context, containerID string, tail int) (string, error)

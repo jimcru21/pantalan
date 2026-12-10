@@ -144,6 +144,10 @@ func TestEveryDatabaseRouteNeedsACredential(t *testing.T) {
 		{http.MethodPost, "/api/v1/databases/" + id + "/start", ""},
 		{http.MethodPost, "/api/v1/databases/" + id + "/restart", ""},
 		{http.MethodDelete, "/api/v1/databases/" + id, ""},
+		{http.MethodGet, "/api/v1/databases/" + id + "/backups", ""},
+		{http.MethodPost, "/api/v1/databases/" + id + "/backups", ""},
+		{http.MethodGet, "/api/v1/databases/" + id + "/backups/x/download", ""},
+		{http.MethodDelete, "/api/v1/databases/" + id + "/backups/x", ""},
 	} {
 		if got := s.do(req.method, req.path, req.body); got.status != http.StatusUnauthorized {
 			t.Errorf("%s %s with no credential = %d, want 401", req.method, req.path, got.status)
