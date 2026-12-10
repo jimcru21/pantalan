@@ -190,7 +190,7 @@ function RailTip({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger render={children} />
       <TooltipContent side="right" className={cn("whitespace-pre-line", !collapsed && "sm:hidden")}>
         {tip}
       </TooltipContent>

@@ -199,7 +199,7 @@ export function AppForm({
       <Field label="Name" error={byField.name}>
         {text("name", { autoComplete: "off" })}
       </Field>
-      <Tabs value={source} onValueChange={pickSource} className="gap-3">
+      <Tabs value={source} onValueChange={(next) => next && pickSource(next)} className="gap-3">
         <TabsList aria-label="Source">
           <TabsTrigger value="github">GitHub</TabsTrigger>
           <TabsTrigger value="url">Git URL</TabsTrigger>

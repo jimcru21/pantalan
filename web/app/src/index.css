@@ -1,3 +1,5 @@
+@layer ui-sdk;
+
 /* The Dashboard's styles: Tailwind, compiled to a file (the CSP allows no
    inline <style>). The colours, radii and shadows are the Harbor look of
    the redesign canvas's Dark and Light pages (spec #179), under shadcn/ui's
@@ -12,6 +14,7 @@
    ports (below). */
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
 /* The canvas's typefaces, served from the Dashboard's own assets (the CSP
    allows no other origin): variable woff2 files from Fontsource 5.3.1, Latin
@@ -220,5 +223,9 @@
   }
   body {
     @apply min-h-screen bg-background font-sans text-sm/[1.45] text-foreground antialiased;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
   }
 }
