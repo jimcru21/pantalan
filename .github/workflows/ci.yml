@@ -17,8 +17,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether anything besides docs changed. A docs-only PR or push skips the
+  # jobs below instead of the workflow: a workflow skipped by a paths filter
+  # never reports the required "installer matrix" check. The release gate
+  # (a tag) always runs everything.
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: diff
+        name: Anything besides docs changed
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
+        run: |
+          code=true
+          # An unknown base (a tag, a new branch, a force push) runs everything.
+          if [ -n "$BASE" ] && files=$(git diff --name-only "$BASE...HEAD"); then
+            printf '%s\n' "$files"
+            printf '%s\n' "$files" | grep -qvE '^docs/|\.md$' || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   check:
     name: make check and cross-build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -68,6 +99,8 @@ jobs:
   # check and the CSP work together (web/app/e2e).
   smoke:
     name: smoke tests on the built binary
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -111,6 +144,8 @@ jobs:
 
   shellcheck:
     name: ShellCheck
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -129,6 +164,8 @@ jobs:
   # is a convergence bug until shown otherwise.
   installer:
     name: installer (${{ matrix.distro }}, ${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:
@@ -159,15 +196,16 @@ jobs:
         run: make installtest
 
   # One stable name for the branch ruleset to require, whatever the matrix
-  # holds.
+  # holds. Passes when the matrix passed, or was skipped as docs-only.
   installer-matrix:
     name: installer matrix
     if: always()
-    needs: installer
+    needs: [changes, installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Every installer job passed
         env:
+          CODE: ${{ needs.changes.outputs.code }}
           RESULT: ${{ needs.installer.result }}
-        run: test "$RESULT" = success
+        run: test "$RESULT" = success || test "$CODE/$RESULT" = false/skipped
