@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { NavLink, Outlet, useOutletContext, useParams } from "react-router";
+import { Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { isNotFound, liveOf, useApp, useDeployments } from "@/api/apps";
@@ -18,8 +18,8 @@ import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
+import { TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
 
@@ -69,7 +69,7 @@ export function AppPage() {
       }
       meta={deployments.data && <LiveDeployment app={app.data} deployment={live} />}
       actions={<DeployButton appId={appId} />}
-      tabs={<Tabs app={app.data} deployments={deployments.data} />}
+      tabs={<AppTabs app={app.data} deployments={deployments.data} />}
     >
       {deployments.error && <ErrorCard error={deployments.error} />}
       <Outlet context={{ app: app.data, deployments: deployments.data } satisfies AppTab} />
@@ -77,41 +77,20 @@ export function AppPage() {
   );
 }
 
-// The tabs, as links: each tab is an address, so reloading or sharing it
-// lands on the same tab. Counts say what's inside before the click.
-function Tabs({ app, deployments }: AppTab) {
+function AppTabs({ app, deployments }: AppTab) {
   const base = `/apps/${encodeURIComponent(app.id)}`;
-  const tabs: [string, string, number?][] = [
-    [base, "Overview"],
-    [`${base}/deployments`, "Deployments", deployments?.length],
-    [`${base}/logs`, "Logs"],
-    [`${base}/env`, "Env vars", app.env_names.length],
-    [`${base}/domains`, "Domains", app.domains.length],
-    [`${base}/settings`, "Settings"],
-  ];
   return (
-    <nav aria-label="App" className="-mx-2 flex gap-1 overflow-x-auto">
-      {tabs.map(([to, label, count]) => (
-        <NavLink
-          key={to}
-          to={to}
-          end
-          className={({ isActive }) =>
-            cn(
-              "mx-0 flex items-center gap-1.5 border-b-2 px-3 pt-1.5 pb-2.5 font-medium whitespace-nowrap text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-accent",
-              isActive ? "border-primary text-foreground" : "border-transparent",
-            )
-          }
-        >
-          {label}{" "}
-          {count !== undefined && (
-            <span className="rounded-full bg-secondary px-1.5 text-2xs font-semibold text-muted-foreground tabular-nums">
-              {count}
-            </span>
-          )}
-        </NavLink>
-      ))}
-    </nav>
+    <Tabs
+      label="App"
+      tabs={[
+        [base, "Overview"],
+        [`${base}/deployments`, "Deployments", deployments?.length],
+        [`${base}/logs`, "Logs"],
+        [`${base}/env`, "Env vars", app.env_names.length],
+        [`${base}/domains`, "Domains", app.domains.length],
+        [`${base}/settings`, "Settings"],
+      ]}
+    />
   );
 }
 
@@ -366,14 +345,6 @@ function History({ deployments }: { deployments: Deployment[] }) {
 function Took({ deployment: d }: { deployment: Deployment }) {
   if (!d.finished_at) return <span className="text-muted-foreground">–</span>;
   return <>{formatDuration((Date.parse(d.finished_at) - Date.parse(d.created_at)) / 1000)}</>;
-}
-
-function TabLink({ to, children }: { to: string; children: ReactNode }) {
-  return (
-    <NavLink to={to} className="text-meta font-medium text-primary no-underline hover:underline">
-      {children}
-    </NavLink>
-  );
 }
 
 // A commit or digest as its first 7 characters, the full value on hover.

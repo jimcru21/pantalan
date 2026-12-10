@@ -18,15 +18,17 @@ function PostgreSQLLogo({ className }: { className?: string }) {
 
 /**
  * The engines a Database can run, with the versions the API accepts,
- * newest first: the first is the one a new Database starts on.
+ * newest first (the first is the one a new Database starts on), and the
+ * port Apps reach it on.
  */
 export const engines: Record<
   string,
-  { label: string; versions: string[]; Logo: typeof PostgreSQLLogo }
+  { label: string; versions: string[]; port: number; Logo: typeof PostgreSQLLogo }
 > = {
   [EnginePostgreSQL]: {
     label: "PostgreSQL",
     versions: ["19", "18", "17", "16", "15"],
+    port: 5432,
     Logo: PostgreSQLLogo,
   },
 };
