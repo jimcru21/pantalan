@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 const looks: Record<string, { label: string; className: string }> = {
   starting: { label: "Starting", className: "bg-progress-soft text-progress" },
   running: { label: "Running", className: "bg-ok-soft text-ok" },
+  stopped: { label: "Stopped", className: "bg-secondary text-muted-foreground" },
   failed: { label: "Failed", className: "bg-destructive-soft text-destructive" },
 };
 

@@ -224,6 +224,7 @@ describe("Databases on the Project's canvas", () => {
             version: "16",
             state: "failed",
           }),
+          aDatabase({ id: "db3", name: "Spare", internal_name: "spare", state: "stopped" }),
         ],
       ),
     });
@@ -243,6 +244,7 @@ describe("Databases on the Project's canvas", () => {
       "/databases/db1",
     );
     expect(card("Old DB").getByText("Failed")).toBeInTheDocument();
+    expect(card("Spare").getByText("Stopped")).toBeInTheDocument();
     expect(calls.some((c) => c.path === "/api/v1/databases?project_id=p1")).toBe(true);
   });
 
