@@ -127,6 +127,93 @@ describe("the bell", () => {
   });
 });
 
+describe("the Notifications panel", () => {
+  async function openPanel(notifications: Notification[]) {
+    const view = renderApp("/", { api: { ...overviewApi(), ...notificationsApi(notifications) } });
+    await view.user.click(await screen.findByRole("button", { name: /^Notifications/ }));
+    return { ...view, panel: await screen.findByRole("dialog", { name: "Notifications" }) };
+  }
+
+  it("titles each card by kind and links it to the page of what failed", async () => {
+    const database = { id: "db-1", name: "main", project_id: "p1", project_name: "shop" };
+    const { panel } = await openPanel([
+      aNotification({ id: "n0" }),
+      aNotification({ id: "n1", kind: "backup_failed", subject: database }),
+      aNotification({ id: "n2", kind: "out_of_memory", subject: database }),
+      aNotification({
+        id: "n3",
+        kind: "certificate_failed",
+        subject: {
+          id: "shop.test",
+          name: "shop.test",
+          project_id: "p1",
+          project_name: "shop",
+          app_id: "app-1",
+        },
+      }),
+      aNotification({
+        id: "n4",
+        kind: "dashboard_certificate_failed",
+        subject: {
+          id: "dashboard-certificate",
+          name: "Dashboard certificate",
+          project_id: "",
+          project_name: "",
+        },
+      }),
+      aNotification({
+        id: "n5",
+        kind: "node_status_worse",
+        subject: { id: "node", name: "node-1", project_id: "", project_name: "" },
+      }),
+    ]);
+
+    const cards = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(
+      cards.map((card) => {
+        const link = within(card).getByRole("link");
+        return [
+          within(card).getByRole("heading").textContent,
+          link.textContent,
+          link.getAttribute("href"),
+        ];
+      }),
+    ).toEqual([
+      ["Deployment failed", "Open storefront", "/apps/app-1"],
+      ["Backup failed", "Open main", "/databases/db-1"],
+      ["Database ran out of memory", "Open main", "/databases/db-1"],
+      ["Certificate failed", "Open shop.test", "/apps/app-1"],
+      ["Dashboard certificate failed", "Open Overview", "/"],
+      ["Node status worse", "Open Overview", "/"],
+    ]);
+  });
+
+  it("says what will appear there when there are none", async () => {
+    const { panel } = await openPanel([]);
+
+    expect(
+      await within(panel).findByText(
+        "No Notifications yet. Pantalan tells you here when something fails while you aren't watching.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("links to the Notifications page from its footer", async () => {
+    const { user, panel } = await openPanel([aNotification()]);
+
+    const footer = within(panel).getByRole("link", { name: "All notifications & webhook" });
+    expect(footer).toHaveAttribute("href", "/notifications");
+    await user.click(footer);
+
+    expect(
+      await screen.findByRole("heading", { name: "Notifications", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument();
+  });
+});
+
 describe("the Notifications page", () => {
   it("lists them newest first, each linking to its App, and marks them all seen", async () => {
     const { calls } = renderApp("/notifications", {
