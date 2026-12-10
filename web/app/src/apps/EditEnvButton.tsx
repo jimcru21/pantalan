@@ -58,13 +58,14 @@ function EnvLoader({
 }) {
   const env = useEnv(appId);
   // Fetched on open, whether or not the env vars load; Add only once they have.
-  const apps = (edit?: Edit) => (
+  const reachable = (edit?: Edit) => (
     <>
       <ReachableApps appId={appId} projectId={projectId} />
       <ProjectDatabases projectId={projectId} edit={edit} />
     </>
   );
-  if (env.data) return <EnvEditor appId={appId} initial={env.data.env} apps={apps} close={close} />;
+  if (env.data)
+    return <EnvEditor appId={appId} initial={env.data.env} reachable={reachable} close={close} />;
   return (
     <>
       {env.error ? (
@@ -72,7 +73,7 @@ function EnvLoader({
       ) : (
         <p className="m-0 text-muted-foreground">Loading…</p>
       )}
-      {apps()}
+      {reachable()}
       <div className="flex gap-2.5">
         <button type="button" onClick={close} className={buttonClass.secondary}>
           Close
@@ -85,12 +86,12 @@ function EnvLoader({
 function EnvEditor({
   appId,
   initial,
-  apps,
+  reachable,
   close,
 }: {
   appId: string;
   initial: string;
-  apps: (edit: Edit) => ReactNode;
+  reachable: (edit: Edit) => ReactNode;
   close: () => void;
 }) {
   const [text, setText] = useState(initial);
@@ -138,7 +139,7 @@ function EnvEditor({
           />
         )}
       </Field>
-      {apps((change) => {
+      {reachable((change) => {
         setText(change);
         setSaved(false);
       })}
@@ -295,14 +296,16 @@ function withConnection(
   port: number,
   connection: DatabaseConnection,
 ): string {
-  const lines = [
-    ["DATABASE_URL", "URL", connection.url],
-    ["DB_HOST", "HOST", db.internal_name],
-    ["DB_PORT", "PORT", String(port)],
-    ["DB_USER", "USER", db.username],
-    ["DB_PASSWORD", "PASSWORD", connection.password],
-    ["DB_NAME", "NAME", db.database_name],
-  ];
+  // Each part's value, by what its name ends in.
+  const parts = {
+    URL: connection.url,
+    HOST: db.internal_name,
+    PORT: String(port),
+    USER: db.username,
+    PASSWORD: connection.password,
+    NAME: db.database_name,
+  };
+  const plain = (part: string) => (part === "URL" ? "DATABASE_URL" : `DB_${part}`);
   // Defined as the server's env parser reads it: the name before the first "=", comments aside.
   const defined = new Set(
     text
@@ -310,11 +313,11 @@ function withConnection(
       .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
       .map((line) => line.replace(/^[ \t]+/, "").split("=")[0]),
   );
-  const prefix = lines.some(([name]) => defined.has(name))
+  const prefix = Object.keys(parts).some((part) => defined.has(plain(part)))
     ? db.internal_name.toUpperCase().replaceAll("-", "_") + "_"
     : undefined;
-  const added = lines
-    .map(([name, part, value]) => `${prefix ? prefix + part : name}=${value}\n`)
+  const added = Object.entries(parts)
+    .map(([part, value]) => `${prefix ? prefix + part : plain(part)}=${value}\n`)
     .join("");
   return (text === "" || text.endsWith("\n") ? text : text + "\n") + added;
 }
