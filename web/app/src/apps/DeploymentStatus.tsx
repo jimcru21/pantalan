@@ -21,6 +21,11 @@ export function statusClass(status: Status | undefined): string {
   return (status !== undefined && looks[status]?.className) || "bg-secondary text-muted-foreground";
 }
 
+/** A stopped App's pill, in place of its live Deployment's: grey, as it isn't trouble. */
+export function StoppedPill() {
+  return <span className={cn(pillClass, "bg-secondary text-muted-foreground")}>Stopped</span>;
+}
+
 /**
  * A Deployment's status as a pill: green when live, red when failed, the
  * in-progress colour with a spinner on the way there, grey once

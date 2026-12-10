@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
-import { BuildImage, type Deployment } from "@/api/generated/domain";
+import { AppStopped, BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
-import { useDismissAppOutOfMemory } from "@/api/app-mutations";
+import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
@@ -16,12 +16,13 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
-import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { DeploymentStatus, StoppedPill } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { StateButtons } from "@/components/state-buttons";
 import { UsagePanel } from "@/components/usage";
 import { formatRevision, formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
@@ -69,17 +70,48 @@ export function AppPage() {
           label: project.data?.name ?? "Project",
         },
       ]}
-      // Live while one serves, else how the newest Deployment went.
+      // Live while one serves (Stopped if the Admin stopped it), else
+      // how the newest Deployment went.
       badge={
-        deployments.data && <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
+        deployments.data &&
+        (live && app.data.run_state === AppStopped ? (
+          <StoppedPill />
+        ) : (
+          <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
+        ))
       }
       meta={deployments.data && <LiveDeployment app={app.data} deployment={live} />}
-      actions={<DeployButton appId={appId} />}
+      actions={
+        live ? (
+          <AppStateButtons app={app.data}>
+            <DeployButton appId={appId} />
+          </AppStateButtons>
+        ) : (
+          <DeployButton appId={appId} />
+        )
+      }
       tabs={<AppTabs app={app.data} deployments={deployments.data} />}
     >
       {deployments.error && <ErrorCard error={deployments.error} />}
       <Outlet context={{ app: app.data, deployments: deployments.data } satisfies AppTab} />
     </Page>
+  );
+}
+
+// Stop while the App runs, Start once stopped, then `children`; a
+// refusal shows under them. Only for an App with a live Deployment.
+function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
+  const action = useAppAction(app.id);
+  return (
+    <StateButtons
+      actions={app.run_state === AppStopped ? ["start"] : ["stop"]}
+      disabled={action.isPending}
+      pending={action.isPending ? action.variables : undefined}
+      error={action.error}
+      onAction={(name) => action.mutate(name)}
+    >
+      {children}
+    </StateButtons>
   );
 }
 
@@ -147,7 +179,7 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
 
 /**
  * The Overview tab: the out-of-memory notice, what's on its way, memory
- * and CPU while live, the App Log, the newest Deployments.
+ * and CPU while live and not stopped, the App Log, the newest Deployments.
  */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
@@ -158,7 +190,7 @@ export function AppOverviewTab() {
     <>
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
-      {live && <Usage appId={app.id} />}
+      {live && app.run_state !== AppStopped && <Usage appId={app.id} />}
       <AppLog
         appId={app.id}
         liveID={live?.id}

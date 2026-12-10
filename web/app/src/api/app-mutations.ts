@@ -46,6 +46,23 @@ export function forgetApp(client: QueryClient, appId: string) {
   client.removeQueries({ queryKey: appKeys.app(appId) });
 }
 
+/**
+ * POST /api/v1/apps/{id}/stop (or start): acts on the App's live
+ * container and resolves to the App with its run state, already in the
+ * cache. Refused with a 409 when nothing is live.
+ */
+export function useAppAction(appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (action: "stop" | "start" | "restart") =>
+      request<App>(appPaths.action(appId, action), { method: "POST" }),
+    onSuccess: (app) => {
+      client.setQueryData(appKeys.app(appId), app);
+      void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
+    },
+  });
+}
+
 /** DELETE the notice that the App was killed for running out of memory. */
 export function useDismissAppOutOfMemory(appId: string) {
   const client = useQueryClient();
