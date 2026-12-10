@@ -68,9 +68,13 @@ type DatabaseRepository interface {
 	// Project has db.ProjectID, and a domain.ErrConflict about name when
 	// an App or another Database of the Project has its Internal name.
 	CreateDatabase(ctx context.Context, db domain.Database) error
-	// SetDatabaseState records the Database's state and, for failed, why.
-	// It returns domain.ErrNotFound when there is no such Database.
+	// SetDatabaseState records the Database's state and, for failed, why;
+	// running also marks it as having run. It returns domain.ErrNotFound
+	// when there is no such Database.
 	SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error
+	// DeleteDatabase returns domain.ErrNotFound when there is no such
+	// Database.
+	DeleteDatabase(ctx context.Context, id string) error
 	GetDatabase(ctx context.Context, id string) (domain.Database, error)
 	ListDatabases(ctx context.Context) ([]domain.Database, error)
 }
@@ -129,6 +133,9 @@ type ContainerSpec struct {
 	Mounts []Mount
 	// Args are appended to the image's command.
 	Args []string
+	// StopTimeout is how long a stop waits for the container to exit
+	// before killing it; 0 is Docker's default, 10 seconds.
+	StopTimeout time.Duration
 }
 
 // Mount is a named volume mounted at Path.
@@ -151,6 +158,13 @@ type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
+	// Stop stops a container, given its ID or its name, waiting its
+	// StopTimeout for it to exit. A stopped container stays stopped, also
+	// when the Node restarts. It succeeds when there is no such container.
+	Stop(ctx context.Context, containerID string) error
+	// RemoveVolume removes a named volume and its data. It succeeds when
+	// there is none.
+	RemoveVolume(ctx context.Context, name string) error
 	// ExposedPorts returns the TCP ports image declares it listens on
 	// (EXPOSE), sorted; none is an empty list.
 	ExposedPorts(ctx context.Context, image string) ([]int, error)

@@ -49,6 +49,9 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 	if spec.Port != 0 {
 		args = append(args, "--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port))
 	}
+	if spec.StopTimeout != 0 {
+		args = append(args, "--stop-timeout", strconv.Itoa(int(spec.StopTimeout.Seconds())))
+	}
 	for _, m := range spec.Mounts {
 		args = append(args, "--mount", "type=volume,source="+m.Volume+",target="+m.Path)
 	}
@@ -159,6 +162,26 @@ func (r *Runtime) Logs(ctx context.Context, containerID string, tail int) (strin
 		return "", fmt.Errorf("docker logs %s: %w: %s", containerID, err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+// Stop stops the container with docker stop, which waits the
+// container's own stop timeout; no such container is no error.
+func (r *Runtime) Stop(ctx context.Context, containerID string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "stop", containerID))
+	if err != nil && strings.Contains(err.Error(), "No such container") {
+		return nil
+	}
+	return err
+}
+
+// RemoveVolume removes the named volume; one that isn't there counts as
+// removed.
+func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
+	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "volume", "rm", name))
+	if err != nil && strings.Contains(err.Error(), "no such volume") {
+		return nil
+	}
+	return err
 }
 
 func (r *Runtime) Remove(ctx context.Context, containerID string) error {
