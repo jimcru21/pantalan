@@ -52,7 +52,7 @@ func TestUninstallKeepsDataAndAReinstallBringsItBack(t *testing.T) {
 			t.Errorf("the reinstall with a differing --admin-user doesn't say %q", want)
 		}
 		s := parseKeptAdminSummary(t, r.Output())
-		assertFirewallLine(t, r.Output(), "ufw active: allows SSH 22, 80, 443, 8443; added 80, 443, 8443")
+		assertFirewallLine(t, r.Output(), "ufw active: allows SSH 22, 80, 443, 8443, 8444; added 80, 443, 8443, 8444")
 		if s.Fingerprint != first.Fingerprint {
 			t.Errorf("the reinstall's certificate is %s, want the kept %s", s.Fingerprint, first.Fingerprint)
 		}

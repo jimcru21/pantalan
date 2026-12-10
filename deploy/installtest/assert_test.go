@@ -60,7 +60,7 @@ const (
 
 func (f firewall) pantalanPorts(dashboardPort int) []int {
 	if f.Pantalan == nil {
-		return []int{80, 443, dashboardPort}
+		return []int{80, 443, dashboardPort, 8444} // 8444: the admin tools' port
 	}
 	return f.Pantalan
 }

@@ -88,7 +88,7 @@ func TestDashboardPortTakenWithNoTTYAbortsNamingTheHolderAndTheFlag(t *testing.T
 
 		r := installer{}.run(t, n, "--admin-user", "alice")
 
-		assertFailedNaming(t, r, "8443", "in use by perl", "--dashboard-port 8444")
+		assertFailedNaming(t, r, "8443", "in use by perl", "--dashboard-port 8445")
 		assertUntouched(t, n, before)
 	})
 }
@@ -112,7 +112,7 @@ func TestDashboardPortTakenAtATerminalAsksAndInstalls(t *testing.T) {
 		out := strings.ReplaceAll(r.Output(), "\r", "")
 		for _, want := range []string{
 			"port 8443 is in use by perl",
-			"Dashboard port [8444]: ",
+			"Dashboard port [8445]: ",
 			"port 443 is kept for app HTTPS",
 			"start with a letter",
 		} {
@@ -121,12 +121,12 @@ func TestDashboardPortTakenAtATerminalAsksAndInstalls(t *testing.T) {
 			}
 		}
 		s := parseSummary(t, out)
-		if want := "https://" + n.Addr() + ":8444"; s.DashboardURL != want {
+		if want := "https://" + n.Addr() + ":8445"; s.DashboardURL != want {
 			t.Errorf("the summary's Dashboard is %s, want %s", s.DashboardURL, want)
 		}
 		assertInstalled(t, n, installed{
 			Version:       tag,
-			DashboardPort: 8444,
+			DashboardPort: 8445,
 			Fingerprint:   s.Fingerprint,
 			AdminUser:     "alice",
 			AdminPassword: s.AdminPassword,
