@@ -248,8 +248,9 @@ const (
 	BackupFailed BackupState = "failed"
 )
 
-// Backup is a copy of one Database's data taken at one moment: a dump
-// of the database named at its creation, kept as a file by Pantalan.
+// Backup is a copy of one Database's data taken at one moment: of the
+// database named at its creation, written by the engine's own dump tool
+// and kept as a file by Pantalan.
 type Backup struct {
 	ID         string      `json:"id"`
 	DatabaseID string      `json:"database_id"`
@@ -257,7 +258,8 @@ type Backup struct {
 	State      BackupState `json:"state"`
 	// Size is how many bytes its file takes, once done.
 	Size int64 `json:"size"`
-	// Error is why it failed, with the last lines the dump wrote.
+	// Error is why it failed, with the last lines the engine's dump tool
+	// wrote.
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
