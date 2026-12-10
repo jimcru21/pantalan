@@ -25,6 +25,7 @@ import {
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
+import { NotificationsPage } from "@/pages/NotificationsPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
@@ -71,6 +72,7 @@ const routes = [
       { path: "apps/new", element: <Navigate to="/projects" replace /> },
       { path: "github-connections", element: <GitHubConnectionsPage /> },
       { path: "github-connections/created", element: <GitHubConnectedPage /> },
+      { path: "notifications", element: <NotificationsPage /> },
       {
         path: "*",
         element: (
