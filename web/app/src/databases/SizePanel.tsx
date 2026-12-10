@@ -7,7 +7,7 @@ import { buttonClass, FormAlert } from "@/components/form";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { sizeLabel, sizes } from "@/databases/engines";
-import { Overcommit, SizeChoices } from "@/databases/NewDatabaseDialog";
+import { Overcommit, SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
 
 /**
  * The Settings tab's Size cards. Picking another asks first: the
@@ -62,7 +62,7 @@ export function SizePanel({ db }: { db: Database }) {
                     ? "none"
                     : linked.map((a) => a.name).join(", ")}
               </p>
-              <Overcommit node={node} size={picked} current={db.size} />
+              <Overcommit node={node} bytes={sizeBytes(picked)} current={sizeBytes(db.size)} />
             </div>
             {change.error && (
               <FormAlert>Couldn't change the Size: {change.error.message}</FormAlert>

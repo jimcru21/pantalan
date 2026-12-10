@@ -146,7 +146,7 @@ function Settings({
           </Choices>
           <Choices legend="Size" error={byField.size}>
             <SizeChoices node={node} value={values.size} onChange={(size) => set({ size })} />
-            <Overcommit node={node} size={values.size} />
+            <Overcommit node={node} bytes={sizeBytes(values.size)} />
           </Choices>
         </div>
         <div className="grid content-start gap-4">
@@ -254,27 +254,29 @@ export function SizeChoices({
   );
 }
 
+/** The memory, in bytes, Size `size` gives a Database; 0 for none. */
+export const sizeBytes = (size?: string) => sizes.find((s) => s.size === size)?.bytes ?? 0;
+
 /**
- * The warning, which doesn't block, that all Databases would get more
- * memory than the Node has once one gets size: a new one, or one whose
- * Size is `current` now.
+ * The warning, which doesn't block, that all Databases' Sizes and Apps'
+ * memory Limits would add up to more memory than the Node has once a
+ * Database or an App that has `current` bytes now gets `bytes`.
  */
 export function Overcommit({
   node,
-  size,
-  current,
+  bytes,
+  current = 0,
 }: {
   node?: DatabaseCapacity;
-  size?: string;
-  current?: string;
+  bytes: number;
+  current?: number;
 }) {
-  const bytes = (size?: string) => sizes.find((s) => s.size === size)?.bytes ?? 0;
-  const total = (node?.databases_memory ?? 0) - bytes(current) + bytes(size);
+  const total = (node?.committed_memory ?? 0) - current + bytes;
   if (!node || total <= node.memory) return null;
   return (
     <p className="m-0 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-meta">
-      All Databases together would get {formatBytes(total)}, more memory than this Node has (
-      {formatBytes(node.memory)}). They may be killed when they use it all.
+      All Databases and Apps together would get {formatBytes(total)}, more memory than this Node has
+      ({formatBytes(node.memory)}). They may be killed when they use it all.
     </p>
   );
 }

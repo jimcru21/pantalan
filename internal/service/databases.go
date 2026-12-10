@@ -32,7 +32,11 @@ const (
 
 type DatabaseDeps struct {
 	Databases DatabaseRepository
-	Runtime   Runtime
+	// Apps' memory Limits count toward the Capacity.
+	Apps interface {
+		ListApps(ctx context.Context) ([]domain.App, error)
+	}
+	Runtime Runtime
 	// Containers reads the Database Log.
 	Containers ContainerLogs
 	// AdminTools is told of each Database created, deleted or given a
@@ -468,7 +472,7 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 }
 
 // Capacity returns the Node's CPUs and memory, and the memory the Sizes
-// of all Databases add up to.
+// of all Databases and the memory Limits of all Apps add up to.
 func (s *DatabaseService) Capacity(ctx context.Context) (domain.DatabaseCapacity, error) {
 	var c domain.DatabaseCapacity
 	var err error
@@ -480,7 +484,14 @@ func (s *DatabaseService) Capacity(ctx context.Context) (domain.DatabaseCapacity
 		return c, err
 	}
 	for _, db := range dbs {
-		c.DatabasesMemory += domain.DatabaseSizes[db.Size].Memory
+		c.CommittedMemory += domain.DatabaseSizes[db.Size].Memory
+	}
+	apps, err := s.deps.Apps.ListApps(ctx)
+	if err != nil {
+		return c, err
+	}
+	for _, app := range apps {
+		c.CommittedMemory += memoryLimit(app)
 	}
 	return c, nil
 }

@@ -71,7 +71,7 @@ func (noNewBackups) CreateBackup(context.Context, domain.Backup) error {
 func TestAScheduledBackupThatCantStartNotifies(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: noNewBackups{s.store}, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: noNewBackups{s.store}, Apps: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 
 	s.runSchedule()
 

@@ -217,7 +217,7 @@ export function useLinkedApps(db: Database) {
   return useApps().data?.filter((a) => a.project_id === db.project_id && a.links.includes(db.id));
 }
 
-/** The Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
+/** The Node's CPUs and memory, and the memory all Databases' Sizes and Apps' memory Limits add up to. */
 export function useDatabaseCapacity() {
   return useQuery({
     queryKey: databaseKeys.capacity,

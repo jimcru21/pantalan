@@ -68,6 +68,14 @@ export interface App {
   docker_context: string;
   build_stage: string;
   /**
+   * The App's Limits, each nil for none: the CPUs (a decimal number)
+   * and the memory (whole MB) its container may use. Every Deployment
+   * starts its container with the Limits the App has then; builds
+   * aren't limited.
+   */
+  cpu_limit: number | null;
+  memory_limit_mb: number | null;
+  /**
    * Domains are the App's own, oldest first. Its settings never change
    * them: each Domain is added and removed on its own.
    */
@@ -194,14 +202,14 @@ export const SizeXLarge: Size = "xlarge";
 export const Size2XLarge: Size = "2xlarge";
 /**
  * DatabaseCapacity is the Node's CPUs and memory (bytes), which no
- * Size may exceed, and the memory all Databases' Sizes add up to,
- * whatever their state: the Dashboard warns when that exceeds the
- * Node's.
+ * Size or Limit may exceed, and the memory all Databases' Sizes and all
+ * Apps' memory Limits add up to, whatever their state: the Dashboard
+ * warns when that exceeds the Node's.
  */
 export interface DatabaseCapacity {
   cpus: number /* int */;
   memory: number /* int64 */;
-  databases_memory: number /* int64 */;
+  committed_memory: number /* int64 */;
 }
 /**
  * SizeLimits are what a Size gives a Database.

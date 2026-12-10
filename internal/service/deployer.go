@@ -188,6 +188,8 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		Network: network,
 		Alias:   domain.InternalName(app.Name),
 		Mounts:  mounts(app),
+		CPUs:    cpuLimit(app),
+		Memory:  memoryLimit(app),
 	})
 	if err != nil {
 		return fmt.Errorf("start container: %w", err)
@@ -657,4 +659,20 @@ func (d *Deployer) createLog(deploymentID string) (*os.File, error) {
 		return nil, fmt.Errorf("create log: %w", err)
 	}
 	return f, nil
+}
+
+// cpuLimit and memoryLimit are the App's Limits as its container takes
+// them: CPUs and bytes, 0 for none.
+func cpuLimit(app domain.App) float64 {
+	if app.CPULimit == nil {
+		return 0
+	}
+	return *app.CPULimit
+}
+
+func memoryLimit(app domain.App) int64 {
+	if app.MemoryLimitMB == nil {
+		return 0
+	}
+	return *app.MemoryLimitMB << 20
 }

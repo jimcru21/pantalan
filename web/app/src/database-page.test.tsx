@@ -41,7 +41,7 @@ function databasePageApi(
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases/capacity": () =>
-      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, databases_memory: 256 * 2 ** 20 }),
+      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 256 * 2 ** 20 }),
   };
   const set = (f: Partial<Database>) => (current = { ...current, ...f });
   const action = (state: Database["state"]) => () => json<Database>(set({ state }));
@@ -782,7 +782,7 @@ describe("changing the Size", () => {
   it("greys out Sizes larger than the Node and warns when all Databases would exceed its memory", async () => {
     const api = sizeApi({ size: "medium" });
     api["GET /api/v1/databases/capacity"] = () =>
-      json<DatabaseCapacity>({ cpus: 1, memory: 1.25 * GiB, databases_memory: 1 * GiB });
+      json<DatabaseCapacity>({ cpus: 1, memory: 1.25 * GiB, committed_memory: 1 * GiB });
     const { user, sizes } = await openSettings(api);
 
     await waitFor(() => expect(sizes.getByRole("radio", { name: /^XLarge/ })).toBeDisabled());
@@ -793,7 +793,7 @@ describe("changing the Size", () => {
     await user.click(sizes.getByRole("radio", { name: /^Large/ }));
     const dialog = screen.getByRole("dialog", { name: "Change the Size of main-db to Large?" });
     expect(dialog).toHaveTextContent(
-      /All Databases together would get 1\.5 GiB, more memory than this Node has/,
+      /All Databases and Apps together would get 1\.5 GiB, more memory than this Node has/,
     );
   });
 
