@@ -55,6 +55,10 @@ type AppRepository interface {
 	// DeleteApp deletes the App with ID id, its Deployments, its Domains
 	// and its Volumes, all at once. It returns domain.ErrNotFound when there is no such App.
 	DeleteApp(ctx context.Context, id string) error
+	// SetAppOutOfMemory records when the App was last killed for running
+	// out of memory, or clears it with nil. It returns domain.ErrNotFound
+	// when there is no such App.
+	SetAppOutOfMemory(ctx context.Context, id string, at *time.Time) error
 	GetApp(ctx context.Context, id string) (domain.App, error)
 	ListApps(ctx context.Context) ([]domain.App, error)
 	FindAppsByRepo(ctx context.Context, repoURL, branch string) ([]domain.App, error)

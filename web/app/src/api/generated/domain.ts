@@ -76,6 +76,13 @@ export interface App {
   cpu_limit: number | null;
   memory_limit_mb: number | null;
   /**
+   * OutOfMemoryAt is when the kernel last killed something in its
+   * container for running out of memory, while the Admin hasn't
+   * dismissed it and no new Deployment has gone live since; nil for
+   * none. Saving Limits keeps it: they apply from the next Deployment.
+   */
+  out_of_memory_at?: string /* RFC 3339 */;
+  /**
    * Domains are the App's own, oldest first. Its settings never change
    * them: each Domain is added and removed on its own.
    */
@@ -476,8 +483,9 @@ export const NotificationDeploymentFailed: NotificationKind = "deployment_failed
  */
 export const NotificationBackupFailed: NotificationKind = "backup_failed";
 /**
- * NotificationOutOfMemory is a Database Docker killed for running out
- * of memory; its subject is the Database.
+ * NotificationOutOfMemory is a Database or an App Docker killed for
+ * running out of memory; its subject is the Database, or the App with
+ * AppID set.
  */
 export const NotificationOutOfMemory: NotificationKind = "out_of_memory";
 /**
@@ -506,8 +514,9 @@ export interface NotificationSubject {
   project_id: string;
   project_name: string;
   /**
-   * AppID is the App of a Domain, the subject of a failed Certificate;
-   * missing for any other subject.
+   * AppID is the App of a Domain, the subject of a failed Certificate,
+   * or the App itself, the subject of an out-of-memory kill; missing for
+   * any other subject.
    */
   app_id?: string;
 }

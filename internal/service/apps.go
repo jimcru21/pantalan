@@ -270,6 +270,11 @@ func withDefaults(app *domain.App) {
 	}
 }
 
+// DismissOutOfMemory clears the App's out-of-memory notice.
+func (s *AppService) DismissOutOfMemory(ctx context.Context, id string) error {
+	return s.apps.SetAppOutOfMemory(ctx, id, nil)
+}
+
 // Get returns the App with ID id, with how each Domain's Certificate stands.
 func (s *AppService) Get(ctx context.Context, id string) (domain.App, error) {
 	app, err := s.apps.GetApp(ctx, id)

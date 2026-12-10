@@ -24,6 +24,10 @@ func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano
 
 const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at`
 
+// selectApps reads appColumns and out_of_memory_at, which only
+// SetAppOutOfMemory writes.
+const selectApps = `SELECT ` + appColumns + `, out_of_memory_at FROM apps`
+
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
@@ -156,6 +160,20 @@ func (s *Store) DeleteApp(ctx context.Context, id string) error {
 	})
 }
 
+// SetAppOutOfMemory records when the App was last killed for running out
+// of memory, or clears it with nil.
+func (s *Store) SetAppOutOfMemory(ctx context.Context, id string, at *time.Time) error {
+	value := ""
+	if at != nil {
+		value = formatTime(*at)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET out_of_memory_at = ? WHERE id = ?`, value, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, appNotFound(id))
+}
+
 func appNotFound(id string) error { return fmt.Errorf("app %s: %w", id, domain.ErrNotFound) }
 
 // touchedRow is nil when the write whose result is res changed a row,
@@ -209,7 +227,7 @@ func noSuchProject(id string) error {
 }
 
 func (s *Store) GetApp(ctx context.Context, id string) (domain.App, error) {
-	app, err := scanApp(s.db.QueryRowContext(ctx, `SELECT `+appColumns+` FROM apps WHERE id = ?`, id))
+	app, err := scanApp(s.db.QueryRowContext(ctx, selectApps+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.App{}, fmt.Errorf("app %s: %w", id, domain.ErrNotFound)
 	}
@@ -276,13 +294,13 @@ func (s *Store) domains(ctx context.Context, where string, args ...any) (map[str
 }
 
 func (s *Store) ListApps(ctx context.Context) ([]domain.App, error) {
-	return s.queryApps(ctx, `SELECT `+appColumns+` FROM apps ORDER BY created_at, id`)
+	return s.queryApps(ctx, selectApps+` ORDER BY created_at, id`)
 }
 
 // FindAppsByRepo matches the branch in SQL and the repository with
 // domain.SameRepo, which no index can express.
 func (s *Store) FindAppsByRepo(ctx context.Context, repoURL, branch string) ([]domain.App, error) {
-	apps, err := s.queryApps(ctx, `SELECT `+appColumns+` FROM apps WHERE branch = ? ORDER BY created_at, id`, branch)
+	apps, err := s.queryApps(ctx, selectApps+` WHERE branch = ? ORDER BY created_at, id`, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -335,9 +353,10 @@ func scanApp(row scanner) (domain.App, error) {
 		buildType string
 		env       string
 		createdAt string
+		outOfMem  string
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt); err != nil {
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &outOfMem); err != nil {
 		return domain.App{}, err
 	}
 	app.BuildType = domain.BuildType(buildType)
@@ -350,6 +369,13 @@ func scanApp(row scanner) (domain.App, error) {
 	var err error
 	if app.CreatedAt, err = parseTime(createdAt); err != nil {
 		return domain.App{}, fmt.Errorf("app %s created_at: %w", app.ID, err)
+	}
+	if outOfMem != "" {
+		t, err := parseTime(outOfMem)
+		if err != nil {
+			return domain.App{}, fmt.Errorf("app %s out_of_memory_at: %w", app.ID, err)
+		}
+		app.OutOfMemoryAt = &t
 	}
 	return app, nil
 }
