@@ -91,6 +91,40 @@ describe("the Overview's App list", () => {
     expect(names).toEqual(["failed", "building", "new-live", "mid-live", "old-live", "never"]);
   });
 
+  it("shows a stopped App as Stopped, below failed Apps: stopping isn't trouble", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...projectsApi,
+        ...appsListApi([
+          anAppListItem({
+            id: "failed",
+            name: "failed",
+            latest_deployment: aDeployment({ id: "dep-f", app_id: "failed", status: "failed" }),
+          }),
+          anAppListItem({
+            id: "stopped",
+            name: "stopped",
+            run_state: "stopped",
+            latest_deployment: aDeployment({
+              id: "dep-s",
+              app_id: "stopped",
+              status: "live",
+              created_at: minutesAgo(1),
+            }),
+          }),
+        ]),
+        "GET /api/v1/apps/failed/deployments": () => json([]),
+      },
+    });
+
+    const [failed, stopped] = await rows();
+    expect(within(failed!).getAllByRole("link")[0]).toHaveTextContent("failed");
+    expect(within(stopped!).getAllByRole("link")[0]).toHaveTextContent("stopped");
+    expect(within(stopped!).getByText("Stopped")).toHaveClass("bg-secondary");
+    expect(stopped).not.toHaveTextContent("Live");
+  });
+
   it("shows at most 8 Apps with 12 Projects, says how many, and links to all Projects", async () => {
     const many = Array.from({ length: 12 }, (_, p) =>
       aProject({ id: `p${p}`, name: `project-${p}` }),
