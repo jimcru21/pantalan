@@ -12,8 +12,10 @@ import (
 
 // LiveMover moves what an App has live along with an edit: its routes
 // when its Domains change, and its container when its network or
-// Internal name does. Deployer provides it, since go-live routes the
-// Domains and starts the container.
+// Internal name does; and it keeps an edit of its Volumes apart from a
+// go-live deleting removed Volumes' files. Deployer provides it, since
+// go-live routes the Domains, starts the container and mounts the
+// Volumes.
 type LiveMover interface {
 	// ChangeDomains stores a change to the App's Domains (change, given
 	// the App as it is before), then serves its live Deployment at the

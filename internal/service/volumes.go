@@ -39,10 +39,8 @@ func (s *AppService) UpdateVolume(ctx context.Context, appID, volumeID string, p
 		if removed != nil {
 			v.Removed = *removed
 		}
-		if !v.Removed {
-			if err := domain.CheckVolume(app.Volumes, v); err != nil {
-				return err
-			}
+		if err := domain.CheckVolume(app.Volumes, v); err != nil {
+			return err
 		}
 		return s.apps.UpdateVolume(ctx, appID, v)
 	})

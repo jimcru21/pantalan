@@ -279,6 +279,12 @@ func TestAVolumesPathMustBeACleanAbsolutePathOfItsOwn(t *testing.T) {
 		}
 	}
 	s.mustAddVolume(app, "/srv/database") // a sibling with a common prefix is fine
+
+	removed := s.mustAddVolume(app, "/cache")
+	s.removeVolume(app, removed)
+	if got := s.patchVolume(app, removed, `{"path":"/proc/x"}`); got.status != http.StatusBadRequest {
+		t.Errorf("move a removed Volume to /proc/x = %d %q, want 400", got.status, got.body)
+	}
 }
 
 func TestTheVolumesListReportsTheStorageEachUses(t *testing.T) {
