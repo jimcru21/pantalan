@@ -29,7 +29,11 @@ const overview = () => ({ to: "/", name: "Overview" });
 const kinds: Record<NotificationKind, Kind> = {
   [NotificationDeploymentFailed]: { title: "Deployment failed", page: app },
   [NotificationBackupFailed]: { title: "Backup failed", page: database },
-  [NotificationOutOfMemory]: { title: "Database ran out of memory", page: database },
+  // An App's kill sets app_id; a Database's doesn't.
+  [NotificationOutOfMemory]: {
+    title: "Ran out of memory",
+    page: (s) => (s.app_id ? app(s) : database(s)),
+  },
   [NotificationCertificateFailed]: {
     title: "Certificate failed",
     page: (s) => ({ to: `/apps/${encodeURIComponent(s.app_id ?? "")}`, name: s.name }),
