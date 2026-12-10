@@ -25,7 +25,7 @@ Something the Admin deploys from one **Source**, served at its **Domains** if it
 _Avoid_: Service, application
 
 **Database**:
-A PostgreSQL or MariaDB server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts, has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
+A PostgreSQL or MariaDB server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
 _Avoid_: DB service, database app, template
 
 **Domain**:
