@@ -1,56 +1,17 @@
-import { useEffect } from "react";
-import { Link } from "react-router";
-import {
-  NotificationBackupFailed,
-  NotificationCertificateFailed,
-  NotificationDashboardCertificateFailed,
-  NotificationNodeStatusWorse,
-  NotificationOutOfMemory,
-  type Notification,
-} from "@/api/generated/domain";
-import { useMarkNotificationsSeen, useNotifications } from "@/api/notifications";
+import { useShownNotifications } from "@/api/notifications";
 import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatAge } from "@/lib/format";
+import { NotificationLink } from "@/notifications/NotificationLink";
 import { NotificationWebhookPanel } from "@/notifications/NotificationWebhookPanel";
 import { Page } from "@/shell/Page";
-
-/** The link to the page of what failed: its Database, its App, or the Overview. */
-function NotificationLink({ notification: n }: { notification: Notification }) {
-  let to = `/apps/${encodeURIComponent(n.subject.id)}`;
-  let name = n.subject.name;
-  switch (n.kind) {
-    case NotificationBackupFailed:
-    case NotificationOutOfMemory:
-      to = `/databases/${encodeURIComponent(n.subject.id)}`;
-      break;
-    case NotificationCertificateFailed:
-      to = `/apps/${encodeURIComponent(n.subject.app_id ?? "")}`;
-      break;
-    case NotificationDashboardCertificateFailed:
-    case NotificationNodeStatusWorse:
-      to = "/";
-      name = "Overview";
-  }
-  return (
-    <Link to={to} className="font-medium">
-      Open {name}
-    </Link>
-  );
-}
 
 /**
  * The Notification Webhook, then the Notifications, newest first. Opening
  * the page marks them all seen.
  */
 export function NotificationsPage() {
-  const { data, error } = useNotifications();
-  const { mutate: markSeen } = useMarkNotificationsSeen();
-  const loaded = data !== undefined;
-  // Once they are on screen, so none is marked seen unshown.
-  useEffect(() => {
-    if (loaded) markSeen();
-  }, [loaded, markSeen]);
+  const { data, error } = useShownNotifications();
 
   return (
     <Page title="Notifications">

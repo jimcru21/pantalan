@@ -138,22 +138,28 @@ class Streams {
         update({ events: { ...entry.snapshot.events, [name]: e.data } }),
       );
     }
-    source.addEventListener("error", () => {
-      // CONNECTING: the browser is retrying a drop. CLOSED: the server
-      // refused the stream (not 200 text/event-stream). An EventSource
-      // can't read the status, so ask the session check whether it was a
-      // 401 or the stream itself.
-      if (source.readyState !== EventSource.CLOSED) return;
-      void sessionState().then((session) =>
-        update({ state: session === "live" ? "refused" : session }),
-      );
-    });
+    // Ask the session check whether it was a 401 or the stream itself.
+    onRefused(source, () =>
+      sessionState().then((session) => update({ state: session === "live" ? "refused" : session })),
+    );
   }
 
   private drop(url: string, entry: Entry): void {
     entry.source.close();
     if (this.entries.get(url) === entry) this.entries.delete(url);
   }
+}
+
+/**
+ * Calls refused when the server refuses source's (re)connect (not 200
+ * text/event-stream), not on a drop the browser retries. An EventSource
+ * can't read the status: refused asks the session check why.
+ */
+export function onRefused(source: EventSource, refused: () => void): void {
+  source.addEventListener("error", () => {
+    // CONNECTING: the browser is retrying a drop. CLOSED: refused.
+    if (source.readyState === EventSource.CLOSED) refused();
+  });
 }
 
 // Appends text, dropping whole lines from the top past maxLogText.

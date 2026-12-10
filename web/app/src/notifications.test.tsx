@@ -1,12 +1,16 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import * as domain from "@/api/generated/domain";
 import type { Notification } from "@/api/generated/domain";
-import type {
-  ErrorResponse,
-  NotificationWebhook,
-  NotificationWebhookURL,
-  UnseenNotifications,
+import {
+  NotificationsChanged,
+  type ErrorResponse,
+  type LoginInfo,
+  type NotificationWebhook,
+  type NotificationWebhookURL,
+  type UnseenNotifications,
 } from "@/api/generated/httpapi";
+import { aLoginInfo } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -24,15 +28,14 @@ function aNotification(over: Partial<Notification> = {}): Notification {
 }
 
 // The Notifications the server keeps, newest first, which opening the
-// page marks seen.
-function notificationsApi(notifications: Notification[]): Api {
-  let kept = notifications;
+// page marks seen. A test records a new one by adding it to the front.
+function notificationsApi(kept: Notification[]): Api {
   return {
     "GET /api/v1/notifications": () => json<Notification[]>(kept),
     "GET /api/v1/notifications/unseen": () =>
       json<UnseenNotifications>({ count: kept.filter((n) => !n.seen).length }),
     "POST /api/v1/notifications/seen": () => {
-      kept = kept.map((n) => ({ ...n, seen: true }));
+      for (const n of kept) n.seen = true;
       return status(204);
     },
     ...webhookApi(),
@@ -58,26 +61,23 @@ function webhookApi(host = ""): Api {
   };
 }
 
-describe("the Notifications link", () => {
-  it("counts the unseen Notifications beside the bell, in both widths", async () => {
-    const { user } = renderApp("/", {
+describe("the bell", () => {
+  it("counts the unseen Notifications in the top bar, and the sidebar has no Notifications entry", async () => {
+    renderApp("/", {
       api: {
         ...overviewApi(),
         ...notificationsApi([aNotification(), aNotification({ id: "n2" })]),
       },
     });
 
-    const link = await screen.findByRole("link", { name: "Notifications, 2 unseen" });
-    expect(link).toHaveAttribute("href", "/notifications");
-    expect(link).toHaveTextContent(/^Notifications2$/);
-    expect(within(link).getByText("2")).not.toHaveClass("sr-only");
-
-    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    const rail = screen.getByRole("link", { name: "Notifications, 2 unseen" });
-    expect(within(rail).getByText("2")).not.toHaveClass("sr-only");
-    expect(within(rail).getByText("Notifications")).toHaveClass("sr-only");
-    while (document.activeElement !== rail) await user.tab();
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Notifications, 2 unseen");
+    const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
+    expect(bell.closest("header")).toHaveAttribute("aria-label", "Top bar");
+    expect(bell).toHaveTextContent(/^2$/);
+    expect(
+      within(screen.getByRole("navigation", { name: "Dashboard" })).queryByRole("link", {
+        name: /Notifications/,
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows no count while every Notification is seen", async () => {
@@ -85,8 +85,315 @@ describe("the Notifications link", () => {
       api: { ...overviewApi(), ...notificationsApi([aNotification({ seen: true })]) },
     });
 
-    const link = await screen.findByRole("link", { name: "Notifications" });
-    expect(link).toHaveTextContent(/^Notifications$/);
+    const bell = await screen.findByRole("button", { name: "Notifications" });
+    expect(bell).toHaveTextContent(/^$/);
+  });
+
+  it("opens a panel of cards, newest first, and marks them all seen", async () => {
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...notificationsApi([
+          aNotification({
+            id: "n2",
+            subject: { id: "app-2", name: "api", project_id: "p1", project_name: "shop" },
+            message: "api in shop failed to deploy: pull: denied",
+          }),
+          aNotification({ created_at: new Date(Date.now() - 2 * 3600_000).toISOString() }),
+        ]),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 2 unseen" }));
+
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(within(panel).getByRole("heading", { name: "Notifications" })).toHaveTextContent(
+      /^Notifications$/,
+    );
+    const [newest, older] = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(within(newest!).getByRole("heading", { name: "Deployment failed" })).toBeInTheDocument();
+    expect(newest).toHaveTextContent("api in shop failed to deploy: pull: denied");
+    expect(newest).toHaveTextContent("5m ago");
+    expect(within(newest!).getByRole("link", { name: "Open api" })).toHaveAttribute(
+      "href",
+      "/apps/app-2",
+    );
+    expect(older).toHaveTextContent("storefront in shop failed to deploy: build: compile error");
+    expect(older).toHaveTextContent("2h ago");
+
+    expect(await screen.findByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(1);
+  });
+});
+
+describe("the Notifications panel", () => {
+  async function openPanel(notifications: Notification[]) {
+    const view = renderApp("/", { api: { ...overviewApi(), ...notificationsApi(notifications) } });
+    await view.user.click(await screen.findByRole("button", { name: /^Notifications/ }));
+    return { ...view, panel: await screen.findByRole("dialog", { name: "Notifications" }) };
+  }
+
+  it("titles each card by kind and links it to the page of what failed", async () => {
+    const database = { id: "db-1", name: "main", project_id: "p1", project_name: "shop" };
+    const { panel } = await openPanel([
+      aNotification({ id: "n0" }),
+      aNotification({ id: "n1", kind: "backup_failed", subject: database }),
+      aNotification({ id: "n2", kind: "out_of_memory", subject: database }),
+      aNotification({
+        id: "n3",
+        kind: "certificate_failed",
+        subject: {
+          id: "shop.test",
+          name: "shop.test",
+          project_id: "p1",
+          project_name: "shop",
+          app_id: "app-1",
+        },
+      }),
+      aNotification({
+        id: "n4",
+        kind: "dashboard_certificate_failed",
+        subject: {
+          id: "dashboard-certificate",
+          name: "Dashboard certificate",
+          project_id: "",
+          project_name: "",
+        },
+      }),
+      aNotification({
+        id: "n5",
+        kind: "node_status_worse",
+        subject: { id: "node", name: "node-1", project_id: "", project_name: "" },
+      }),
+    ]);
+
+    const cards = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(
+      cards.map((card) => {
+        const link = within(card).getByRole("link");
+        return [
+          within(card).getByRole("heading").textContent,
+          link.textContent,
+          link.getAttribute("href"),
+        ];
+      }),
+    ).toEqual([
+      ["Deployment failed", "Open storefront", "/apps/app-1"],
+      ["Backup failed", "Open main", "/databases/db-1"],
+      ["Database ran out of memory", "Open main", "/databases/db-1"],
+      ["Certificate failed", "Open shop.test", "/apps/app-1"],
+      ["Dashboard certificate failed", "Open Overview", "/"],
+      ["Node status worse", "Open Overview", "/"],
+    ]);
+  });
+
+  it("has a title and a page for every kind the server knows", async () => {
+    // The kinds tygo generates from the Go constants: a new one fails here
+    // until the per-kind table has it.
+    const kinds = Object.entries(domain)
+      .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
+      .map(([, kind]) => kind as string);
+    expect(kinds).toHaveLength(6);
+    const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
+
+    const cards = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(cards).toHaveLength(kinds.length);
+    for (const card of cards) {
+      expect(within(card).getByRole("heading").textContent).not.toBe("");
+      expect(within(card).getByRole("link")).toHaveAttribute("href");
+    }
+  });
+
+  it("says what will appear there when there are none", async () => {
+    const { panel } = await openPanel([]);
+
+    expect(
+      await within(panel).findByText(
+        "No Notifications yet. Pantalan tells you here when something fails while you aren't watching.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("links to the Notifications page from its footer", async () => {
+    const { user, panel } = await openPanel([aNotification()]);
+
+    const footer = within(panel).getByRole("link", { name: "All notifications & webhook" });
+    expect(footer).toHaveAttribute("href", "/notifications");
+    await user.click(footer);
+
+    expect(
+      await screen.findByRole("heading", { name: "Notifications", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument();
+  });
+
+  it("works by keyboard, and Escape closes it with focus back on the bell", async () => {
+    const { user } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi([aNotification()]) },
+    });
+    const bell = await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+    while (document.activeElement !== bell) await user.tab();
+
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    await within(panel).findByRole("link", { name: "Open storefront" });
+    const visited: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      await user.tab();
+      visited.push(document.activeElement?.textContent ?? "");
+    }
+    expect(visited).toEqual(["Open storefront", "All notifications & webhook"]);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument(),
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Notifications/ }));
+  });
+});
+
+describe("live Notifications", () => {
+  const stream = "/api/v1/notifications/stream";
+
+  it("update the badge when the stream says they changed", async () => {
+    const kept = [aNotification()];
+    const { eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+
+    kept.unshift(aNotification({ id: "n2" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 2 unseen" }),
+    ).toBeInTheDocument();
+  });
+
+  it("are read again each time the stream (re)opens, to catch up on missed ones", async () => {
+    const kept = [aNotification()];
+    const { eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+    const source = eventSources.latest(stream)!;
+
+    kept.unshift(aNotification({ id: "n2" }));
+    act(() => source.open());
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 2 unseen" }),
+    ).toBeInTheDocument();
+
+    act(() => source.fail()); // dropped: the browser reconnects
+    kept.unshift(aNotification({ id: "n3" }));
+    act(() => source.open());
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 3 unseen" }),
+    ).toBeInTheDocument();
+  });
+
+  it("go to sign in when a reconnect is refused as signed out", async () => {
+    let live = true;
+    const { eventSources } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...notificationsApi([]),
+        "GET /api/v1/login-info": () => json<LoginInfo>(aLoginInfo()),
+        "GET /api/v1/sessions/current": () =>
+          live ? status(204) : json({ error: "not signed in" }, { status: 401 }),
+      },
+    });
+    await screen.findByRole("button", { name: "Notifications" });
+
+    live = false;
+    act(() => eventSources.latest(stream)!.fail({ closed: true })); // the reconnect got 401
+
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("show a new one at once in the open panel, and count it seen", async () => {
+    const kept = [aNotification()];
+    const { user, calls, eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unseen" }));
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    await screen.findByRole("button", { name: "Notifications" });
+
+    kept.unshift(aNotification({ id: "n2", message: "api in shop failed to deploy: oops" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    expect(
+      await within(panel).findByText("api in shop failed to deploy: oops"),
+    ).toBeInTheDocument();
+    const seen = () =>
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
+    await waitFor(() => expect(seen()).toBe(2));
+    expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(kept.every((n) => n.seen)).toBe(true);
+  });
+
+  it("are not marked seen before the bell is clicked", async () => {
+    const kept = [aNotification()];
+    const { calls, eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+
+    kept.unshift(aNotification({ id: "n2" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+    await screen.findByRole("button", { name: "Notifications, 2 unseen" });
+
+    expect(calls.filter((c) => c.path === "/api/v1/notifications")).toHaveLength(0);
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(0);
+  });
+
+  it("show a new one at once on the Notifications page, and count it seen", async () => {
+    const kept = [aNotification()];
+    const { calls, eventSources } = renderApp("/notifications", {
+      api: notificationsApi(kept),
+    });
+    await screen.findByRole("list", { name: "Notifications" });
+    const seen = () =>
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
+    await waitFor(() => expect(seen()).toBe(1));
+
+    kept.unshift(aNotification({ id: "n2", message: "api in shop failed to deploy: oops" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    expect(await screen.findByText("api in shop failed to deploy: oops")).toBeInTheDocument();
+    await waitFor(() => expect(seen()).toBe(2));
+    expect(kept.every((n) => n.seen)).toBe(true);
+  });
+
+  it("don't mark them seen again when the change was only their being seen", async () => {
+    const kept = [aNotification()];
+    const { user, calls, eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unseen" }));
+    await screen.findByRole("button", { name: "Notifications" });
+    const lists = () => calls.filter((c) => c.path === "/api/v1/notifications").length;
+    const before = lists();
+
+    // The server announces the marking, in every tab: this one too.
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    await waitFor(() => expect(lists()).toBe(before + 1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(1);
   });
 });
 
@@ -127,10 +434,6 @@ describe("the Notifications page", () => {
       expect(
         calls.some((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
       ).toBe(true),
-    );
-    expect(await screen.findByRole("link", { name: "Notifications" })).toHaveAttribute(
-      "aria-current",
-      "page",
     );
   });
 

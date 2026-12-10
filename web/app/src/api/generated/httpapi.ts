@@ -621,8 +621,8 @@ export interface SignInRequest {
 // source: stream_events.go
 
 /**
- * StreamEvent names a Server-Sent Event of a log stream. Output itself
- * comes in unnamed "message" events.
+ * StreamEvent names a Server-Sent Event of a stream. A log's output
+ * itself comes in unnamed "message" events.
  */
 export type StreamEvent = string;
 /**
@@ -636,6 +636,12 @@ export const StreamOmitted: StreamEvent = "omitted";
  * the StreamEnd reasons.
  */
 export const StreamDone: StreamEvent = "done";
+/**
+ * NotificationsChanged is the Notification stream's only event, with
+ * no meaningful data: a Notification was recorded or all were marked
+ * seen, so the Notifications are worth reading again.
+ */
+export const NotificationsChanged: StreamEvent = "changed";
 /**
  * StreamEnd is a done event's data when a stream ends for a reason other
  * than its Deployment finishing.
