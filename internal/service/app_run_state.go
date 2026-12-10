@@ -15,21 +15,33 @@ var errNotLive = fmt.Errorf("%w: the App has no live Deployment", domain.ErrConf
 // stopped when the Node restarts, and Recover still routes its Domains,
 // which the proxy answers with a 502.
 func (d *Deployer) StopApp(ctx context.Context, appID string) error {
-	return d.setRunState(ctx, appID, domain.AppStopped, d.deps.Runtime.Stop)
+	return d.setRunState(ctx, appID, "stop", domain.AppStopped, d.deps.Runtime.Stop)
 }
 
 // StartApp starts the App's live Deployment's container again, the same
 // one with the same revision, env vars and Limits, then records the App
 // as running.
 func (d *Deployer) StartApp(ctx context.Context, appID string) error {
-	return d.setRunState(ctx, appID, domain.AppRunning, d.deps.Runtime.Resume)
+	return d.setRunState(ctx, appID, "start", domain.AppRunning, d.deps.Runtime.Resume)
+}
+
+// RestartApp stops the App's live Deployment's container and starts the
+// same one again, with no new Deployment, then records the App as
+// running, also when it was stopped.
+func (d *Deployer) RestartApp(ctx context.Context, appID string) error {
+	return d.setRunState(ctx, appID, "restart", domain.AppRunning, func(ctx context.Context, id string) error {
+		if err := d.deps.Runtime.Stop(ctx, id); err != nil {
+			return err
+		}
+		return d.deps.Runtime.Resume(ctx, id)
+	})
 }
 
 // setRunState runs act on the App's live container, then records state;
-// an error from act leaves the stored state as it was. It doesn't wait
+// an error from act, named by verb, leaves the stored state as it was. It doesn't wait
 // for a Deployment of the App that is building.
 // shortcut: a Stop racing a go-live can record stopped after the new container went live; take the App's lock here if that bites.
-func (d *Deployer) setRunState(ctx context.Context, appID string, state domain.AppRunState, act func(context.Context, string) error) error {
+func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state domain.AppRunState, act func(context.Context, string) error) error {
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
 		return err
 	}
@@ -41,7 +53,7 @@ func (d *Deployer) setRunState(ctx context.Context, appID string, state domain.A
 		return fmt.Errorf("find live deployment: %w", err)
 	}
 	if err := act(context.WithoutCancel(ctx), dep.ContainerID); err != nil {
-		return fmt.Errorf("%s the container: %w", map[domain.AppRunState]string{domain.AppStopped: "stop", domain.AppRunning: "start"}[state], err)
+		return fmt.Errorf("%s the container: %w", verb, err)
 	}
 	return d.deps.Apps.SetAppRunState(ctx, appID, state)
 }

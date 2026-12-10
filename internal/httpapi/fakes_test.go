@@ -301,6 +301,7 @@ func (b *fakeBuilder) fail(reason string) {
 type fakeRuntime struct {
 	mu         sync.Mutex
 	started    int
+	stops      map[string]int               // how many times Stop stopped each container, by ID
 	containers map[string]fakeContainer     // by ID
 	imageSet   map[string]bool              // by "repository:tag"
 	exposed    []int                        // the ports every image exposes
@@ -830,6 +831,10 @@ func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
 		c := r.containers[id]
 		c.exited = true
 		r.containers[id] = c
+		if r.stops == nil {
+			r.stops = map[string]int{}
+		}
+		r.stops[id]++
 		r.output.changed()
 	}
 	return nil
