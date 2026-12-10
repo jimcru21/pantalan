@@ -192,7 +192,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	project, err := service.NewProjectService(h.store, h.store, h.runtime).Create(context.Background(), name)
+	project, err := service.NewProjectService(h.store, h.store, h.store, h.runtime).Create(context.Background(), name)
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -310,6 +310,24 @@ func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) er
 func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
 func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
 func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
+
+// Databases are tested at the HTTP seam too.
+func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error) {
+	return 1, "", errors.New("the service tests run no Databases")
+}
+func (*fakeRuntime) ExecStream(context.Context, string, []string, io.Reader, io.Writer) (int, string, error) {
+	return 1, "", errors.New("the service tests run no Databases")
+}
+func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
+func (*fakeRuntime) Stop(context.Context, string) error                { return nil }
+func (*fakeRuntime) Resume(context.Context, string) error              { return nil }
+func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }
+func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)    { return 0, 0, nil }
+func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(string, time.Time)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (*fakeRuntime) VolumeSize(context.Context, string) (int64, error) { return 0, nil }
 
 func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
 	_, ok := r.containers[id]

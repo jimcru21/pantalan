@@ -53,6 +53,18 @@ func TestAnAppLinksToEachAppItsEnvVarsAddressAsAHost(t *testing.T) {
 	}
 }
 
+func TestAnAppLinksToADatabaseItsEnvVarsAddressAsAHost(t *testing.T) {
+	s := newSeam(t)
+	web := s.createApp("web")
+	db := s.createDatabase("Main DB")
+	s.createDatabase("unused")
+	s.setEnv(web, "DATABASE_URL=postgresql://shop:secret@main-db:5432/shop\n")
+
+	if got := s.linksOf(web); !slices.Equal(got, []string{db}) {
+		t.Errorf("web's links = %v, want only the Database %s", got, db)
+	}
+}
+
 func TestAnAppLinksWhateverTheCaseOfTheHostname(t *testing.T) {
 	s := newSeam(t)
 	web := s.createApp("web")

@@ -15,11 +15,13 @@ import (
 type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
-	Deployer *service.Deployer
-	AppLogs  *service.AppLogs
-	GitHub   *service.GitHubService
-	Sessions Sessions // signs in and out, and checks the session cookie on /api/v1
-	Hostname string   // the Node's, for the sign-in screen
+	// Databases runs the Projects' Databases.
+	Databases *service.DatabaseService
+	Deployer  *service.Deployer
+	AppLogs   *service.AppLogs
+	GitHub    *service.GitHubService
+	Sessions  Sessions // signs in and out, and checks the session cookie on /api/v1
+	Hostname  string   // the Node's, for the sign-in screen
 	// Host, Docker and Events are what the Node overview reads; nil
 	// shows that source as unavailable.
 	Host   NodeHost
@@ -39,7 +41,12 @@ type Deps struct {
 	AdminToken    string
 	WebhookSecret string
 	Dashboard     http.Handler // everything outside /api, /webhooks and /healthz
-	Log           *slog.Logger
+	// AdminTools runs the Projects' admin tools, which
+	// NewAdminToolsHandler serves on the Dashboard's second port,
+	// AdminToolsPort.
+	AdminTools     *service.AdminToolService
+	AdminToolsPort string
+	Log            *slog.Logger
 }
 
 type handler struct {
@@ -81,6 +88,29 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}/log/stream", h.streamDeploymentLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/log/stream", h.streamAppLog)
 	api.HandleFunc("GET /api/v1/deployments/{id}/logs", h.deploymentLogs)
+	api.HandleFunc("GET /api/v1/databases", h.listDatabases)
+	api.HandleFunc("POST /api/v1/databases", h.createDatabase)
+	api.HandleFunc("GET /api/v1/databases/capacity", h.databaseCapacity)
+	api.HandleFunc("GET /api/v1/databases/{id}", h.getDatabase)
+	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
+	api.HandleFunc("GET /api/v1/databases/{id}/storage", h.databaseStorage)
+	api.HandleFunc("GET /api/v1/databases/{id}/stats", h.databaseStats)
+	api.HandleFunc("DELETE /api/v1/databases/{id}/out-of-memory", h.databaseNoContent(h.deps.Databases.DismissOutOfMemory))
+	api.HandleFunc("DELETE /api/v1/databases/{id}/restore-error", h.databaseNoContent(h.deps.Databases.DismissRestoreError))
+	api.HandleFunc("GET /api/v1/databases/{id}/log/stream", h.streamDatabaseLog)
+	api.HandleFunc("GET /api/v1/databases/{id}/admin-tool", h.openAdminTool)
+	api.HandleFunc("DELETE /api/v1/databases/{id}", h.databaseNoContent(h.deps.Databases.Delete))
+	api.HandleFunc("POST /api/v1/databases/{id}/stop", h.databaseAction(h.deps.Databases.Stop))
+	api.HandleFunc("POST /api/v1/databases/{id}/start", h.databaseAction(h.deps.Databases.Start))
+	api.HandleFunc("POST /api/v1/databases/{id}/restart", h.databaseAction(h.deps.Databases.Restart))
+	api.HandleFunc("POST /api/v1/databases/{id}/password", h.changeDatabasePassword)
+	api.HandleFunc("PUT /api/v1/databases/{id}/size", h.changeDatabaseSize)
+	api.HandleFunc("PUT /api/v1/databases/{id}/backup-schedule", h.setBackupSchedule)
+	api.HandleFunc("GET /api/v1/databases/{id}/backups", h.listBackups)
+	api.HandleFunc("POST /api/v1/databases/{id}/backups", h.backUp)
+	api.HandleFunc("GET /api/v1/databases/{id}/backups/{backupID}/download", h.downloadBackup)
+	api.HandleFunc("DELETE /api/v1/databases/{id}/backups/{backupID}", h.deleteBackup)
+	api.HandleFunc("POST /api/v1/databases/{id}/backups/{backupID}/restore", h.restoreBackup)
 	api.HandleFunc("GET /api/v1/github-connections", h.listGitHubConnections)
 	api.HandleFunc("POST /api/v1/github-connections", h.connectGitHub)
 	api.HandleFunc("POST /api/v1/github-connections/manifests", h.gitHubManifest)

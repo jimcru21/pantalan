@@ -1,0 +1,101 @@
+package service
+
+import (
+	"context"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// backupHour is when the daily Backup is due, by the server's clock.
+const backupHour = 2
+
+// RunSchedule takes the daily Backups until ctx ends: it checks at once,
+// so a Backup missed while Pantalan was down is taken at its start, then
+// on each tick (once a minute). Databases due are backed up one after
+// another.
+func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Time) {
+	for {
+		s.backUpDue(ctx)
+		select {
+		case <-ticks:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// backUpDue takes a scheduled Backup of each running Database whose daily
+// Backup is on and which has had no scheduled attempt since the last
+// 02:00, so a new Database's first is taken once it runs. One stopped or failed is skipped, which is no
+// failure; one busy is tried again at the next check.
+func (s *DatabaseService) backUpDue(ctx context.Context) {
+	dbs, err := s.deps.Databases.ListDatabases(ctx)
+	if err != nil {
+		s.deps.Log.Error("list databases for the daily backups", "err", err)
+		return
+	}
+	since := lastBackupHour(s.deps.Now())
+	for _, db := range dbs {
+		if ctx.Err() != nil {
+			return
+		}
+		if !db.DailyBackups || db.State != domain.DatabaseRunning || !s.dueSince(ctx, db.ID, since) {
+			continue
+		}
+		db, b, err := s.startBackup(ctx, db.ID, domain.BackupScheduled)
+		if err != nil {
+			continue
+		}
+		s.takeBackup(db, b)
+		s.prune(ctx, db)
+	}
+}
+
+// lastBackupHour is the last 02:00 at or before now, in now's location.
+func lastBackupHour(now time.Time) time.Time {
+	at := time.Date(now.Year(), now.Month(), now.Day(), backupHour, 0, 0, 0, now.Location())
+	if now.Before(at) {
+		at = at.AddDate(0, 0, -1)
+	}
+	return at
+}
+
+// dueSince reports whether the Database has had no scheduled Backup,
+// failed or not, since since.
+func (s *DatabaseService) dueSince(ctx context.Context, id string, since time.Time) bool {
+	backups, err := s.deps.Databases.ListBackups(ctx, id)
+	if err != nil {
+		s.deps.Log.Error("list backups for the daily backup", "database", id, "err", err)
+		return false
+	}
+	for _, b := range backups { // newest first
+		if b.Kind == domain.BackupScheduled {
+			return b.CreatedAt.Before(since)
+		}
+	}
+	return true
+}
+
+// prune removes db's scheduled Backups older than its KeepBackups newest
+// done ones, failed ones among them too; failed ones newer are kept and
+// don't count. Manual and "Before restore" Backups stay.
+func (s *DatabaseService) prune(ctx context.Context, db domain.Database) {
+	backups, err := s.deps.Databases.ListBackups(ctx, db.ID)
+	if err != nil {
+		s.deps.Log.Error("list backups to prune", "database", db.ID, "err", err)
+		return
+	}
+	kept := 0
+	for _, b := range backups { // newest first
+		switch {
+		case b.Kind != domain.BackupScheduled || b.State == domain.BackupRunning:
+		case kept >= db.KeepBackups:
+			if err := s.DeleteBackup(ctx, db.ID, b.ID); err != nil {
+				s.deps.Log.Error("prune a backup", "database", db.ID, "backup", b.ID, "err", err)
+			}
+		case b.State == domain.BackupDone:
+			kept++
+		}
+	}
+}

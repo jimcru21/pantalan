@@ -70,11 +70,77 @@ export interface App extends domain.App {
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
  * Deployment so the list can show each App's status without a request per
  * App. LatestDeployment is missing for an App never deployed. Links are
- * the IDs of the Apps it links to (ADR 0007), sorted, empty for none.
+ * the IDs of the Apps and Databases it links to (ADR 0007), sorted, empty
+ * for none.
  */
 export interface AppListItem extends App {
   links: string[];
   latest_deployment?: domain.Deployment;
+}
+
+//////////
+// source: databases.go
+
+/**
+ * DatabaseSettings is the body of POST /api/v1/databases. Size is
+ * optional: small.
+ */
+export interface DatabaseSettings {
+  project_id: string;
+  name: string;
+  engine: domain.Engine;
+  version: string;
+  size?: domain.Size;
+  username: string;
+  database_name: string;
+  password: string;
+}
+/**
+ * Database is how every Database response shows a Database: its
+ * settings but the password, and its Internal name.
+ */
+export interface Database extends domain.Database {
+  internal_name: string;
+}
+/**
+ * DatabaseConnection is the answer of
+ * GET /api/v1/databases/{id}/connection, the only one that holds the
+ * Database's password.
+ */
+export interface DatabaseConnection {
+  password: string;
+  url: string;
+}
+/**
+ * DatabasePassword is the body of POST /api/v1/databases/{id}/password:
+ * the new password, under the same rules as at creation.
+ */
+export interface DatabasePassword {
+  password: string;
+}
+/**
+ * DatabaseSize is the body of PUT /api/v1/databases/{id}/size: one of
+ * the five Sizes.
+ */
+export interface DatabaseSize {
+  size: domain.Size;
+}
+/**
+ * BackupSchedule is the body of PUT /api/v1/databases/{id}/backup-schedule:
+ * whether the Database is backed up at 02:00 each day, and how many of
+ * those scheduled Backups are kept, from 1 to 30.
+ */
+export interface BackupSchedule {
+  daily_backups: boolean;
+  keep_backups: number /* int */;
+}
+/**
+ * DatabaseStorage is the answer of GET /api/v1/databases/{id}/storage:
+ * how many bytes the Database's data takes on the Node. Reading it is
+ * slow (a second or so), so it isn't part of every Database response.
+ */
+export interface DatabaseStorage {
+  used: number /* int64 */;
 }
 
 //////////
@@ -564,3 +630,8 @@ export const AppLogNoLiveDeployment: StreamEnd = "no-live-deployment";
  * while its Deployment Log streamed.
  */
 export const DeploymentLogDeleted: StreamEnd = "deleted";
+/**
+ * DatabaseLogStopped: the Database is stopped or failed (or deleted),
+ * so its container writes no more.
+ */
+export const DatabaseLogStopped: StreamEnd = "stopped";

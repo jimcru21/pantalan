@@ -67,7 +67,7 @@ func TestActiveUfwOnlyGetsRulesAdded(t *testing.T) {
 			t.Fatalf("install exited %d", r.Code)
 		}
 		s := parseSummary(t, r.Output())
-		assertFirewallLine(t, r.Output(), "ufw already active: added 80, 8443 and SSH 22 (443 was already allowed); your existing rules are unchanged")
+		assertFirewallLine(t, r.Output(), "ufw already active: added 80, 8443, 8444 and SSH 22 (443 was already allowed); your existing rules are unchanged")
 		if got := operatorRules(t, n); got != rulesBefore {
 			t.Errorf("the operator's rules changed:\nbefore:\n%s\nafter:\n%s", rulesBefore, got)
 		}
@@ -86,7 +86,7 @@ func TestActiveUfwOnlyGetsRulesAdded(t *testing.T) {
 			Fingerprint:   s.Fingerprint,
 			AdminUser:     "alice",
 			AdminPassword: s.AdminPassword,
-			Firewall:      firewall{Pantalan: []int{80, 8443}},
+			Firewall:      firewall{Pantalan: []int{80, 8443, 8444}},
 		}
 		assertInstalled(t, n, want)
 
@@ -97,7 +97,7 @@ func TestActiveUfwOnlyGetsRulesAdded(t *testing.T) {
 		if r.Code != 0 {
 			t.Fatalf("re-run exited %d", r.Code)
 		}
-		assertFirewallLine(t, r.Output(), "ufw active: allows SSH 22, 80, 443, 8443; unchanged")
+		assertFirewallLine(t, r.Output(), "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged")
 		if !strings.Contains(r.Output(), "default incoming policy is allow") {
 			t.Errorf("the installer didn't warn about the allow incoming policy")
 		}
@@ -148,7 +148,7 @@ func TestReRunConvergesTheFirewallToTheEnvFile(t *testing.T) {
 		if r.Code != 0 {
 			t.Fatalf("re-run exited %d", r.Code)
 		}
-		assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 80, 443, 9443; added 9443, removed 8443")
+		assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 80, 443, 8444, 9443; added 9443, removed 8443")
 		assertInstalled(t, n, installed{
 			Version:       tag,
 			DashboardPort: 9443,
@@ -184,7 +184,7 @@ func TestSSHSocketOnAnotherPortIsAllowed(t *testing.T) {
 			t.Errorf("the installer didn't report 2222 from ssh.socket and only 22 from sshd -T")
 		}
 		s := parseSummary(t, r.Output())
-		assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 2222, 80, 443, 8443")
+		assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 2222, 80, 443, 8443, 8444")
 		assertInstalled(t, n, installed{
 			Version:       tag,
 			DashboardPort: 8443,
@@ -276,7 +276,7 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 			sh(t, n, `{ apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends firewalld; } >/dev/null
 				firewall-cmd --state`)
 			reason = "firewalld is active"
-			open = "firewall-cmd --add-port=80/tcp --add-port=443/tcp --add-port=8443/tcp"
+			open = "firewall-cmd --add-port=80/tcp --add-port=443/tcp --add-port=8443/tcp --add-port=8444/tcp"
 		}
 
 		r := installer{}.run(t, n, "--admin-user", "alice")
@@ -284,7 +284,7 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 			t.Fatalf("install exited %d, want 0: a skipped firewall is still a working install", r.Code)
 		}
 		s := parseSummary(t, r.Output())
-		assertFirewallLine(t, r.Output(), "skipped: "+reason+"; open 80, 443, 8443 in it")
+		assertFirewallLine(t, r.Output(), "skipped: "+reason+"; open 80, 443, 8443, 8444 in it")
 		assertPublishedWarning(t, r, "which Docker forwards ahead of any firewall on this Node")
 		if !strings.Contains(r.Output(), "warning: "+reason) {
 			t.Errorf("the installer didn't warn that %s", reason)

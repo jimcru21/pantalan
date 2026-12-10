@@ -14,7 +14,9 @@ import (
 
 type AppRepository interface {
 	// CreateApp returns a domain.ErrInvalid about project_id when no
-	// Project has app.ProjectID. It stores no Domains.
+	// Project has app.ProjectID, and a domain.ErrConflict about name
+	// when another App or a Database of the Project has its Internal
+	// name. It stores no Domains.
 	CreateApp(ctx context.Context, app domain.App) error
 	// UpdateApp replaces the settings (Project, name, repository, branch,
 	// build type, Image, registry username and password, port,
@@ -61,6 +63,56 @@ type ProjectRepository interface {
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
+type DatabaseRepository interface {
+	// CreateDatabase returns a domain.ErrInvalid about project_id when no
+	// Project has db.ProjectID, and a domain.ErrConflict about name when
+	// an App or another Database of the Project has its Internal name.
+	CreateDatabase(ctx context.Context, db domain.Database) error
+	// SetDatabaseState records the Database's state and, for failed, why;
+	// running also marks it as having run. It returns domain.ErrNotFound
+	// when there is no such Database.
+	SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error
+	// SetDatabaseSize returns domain.ErrNotFound when there is no such
+	// Database.
+	SetDatabaseSize(ctx context.Context, id string, size domain.Size) error
+	// SetDatabasePassword returns domain.ErrNotFound when there is no
+	// such Database.
+	SetDatabasePassword(ctx context.Context, id, password string) error
+	// SetDatabaseRestoreError records why the Database's last restore
+	// failed, or "" for none. It returns domain.ErrNotFound when there is
+	// no such Database.
+	SetDatabaseRestoreError(ctx context.Context, id, reason string) error
+	// SetDatabaseOutOfMemory records when the Database was last killed
+	// for running out of memory, or nil for its notice cleared. It
+	// returns domain.ErrNotFound when there is no such Database.
+	SetDatabaseOutOfMemory(ctx context.Context, id string, at *time.Time) error
+	// SetDatabaseBackupSchedule records whether the Database is backed up
+	// daily and how many scheduled Backups it keeps. It returns
+	// domain.ErrNotFound when there is no such Database.
+	SetDatabaseBackupSchedule(ctx context.Context, id string, daily bool, keep int) error
+	// DeleteDatabase returns domain.ErrNotFound when there is no such
+	// Database.
+	DeleteDatabase(ctx context.Context, id string) error
+	GetDatabase(ctx context.Context, id string) (domain.Database, error)
+	ListDatabases(ctx context.Context) ([]domain.Database, error)
+	// CreateBackup returns domain.ErrNotFound when there is no Database
+	// with b.DatabaseID. DeleteDatabase deletes the Database's Backups.
+	CreateBackup(ctx context.Context, b domain.Backup) error
+	// FinishBackup records the Backup's end: its state, size and, for
+	// failed, why. It returns domain.ErrNotFound when there is no such
+	// Backup.
+	FinishBackup(ctx context.Context, id string, state domain.BackupState, size int64, reason string) error
+	// FailRunningBackups records every running Backup as failed, for
+	// reason.
+	FailRunningBackups(ctx context.Context, reason string) error
+	// DeleteBackup returns domain.ErrNotFound when there is no such
+	// Backup.
+	DeleteBackup(ctx context.Context, id string) error
+	GetBackup(ctx context.Context, id string) (domain.Backup, error)
+	// ListBackups returns the Database's Backups, newest first.
+	ListBackups(ctx context.Context, databaseID string) ([]domain.Backup, error)
+}
+
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
@@ -99,8 +151,10 @@ type Builder interface {
 }
 
 type ContainerSpec struct {
-	Name   string
-	Image  string
+	Name  string
+	Image string
+	// Port is published on the Node's loopback for the proxy; 0 publishes
+	// nothing.
 	Port   int
 	Env    map[string]string
 	Labels map[string]string
@@ -108,11 +162,37 @@ type ContainerSpec struct {
 	// to Alias as well as to its name.
 	Network string
 	Alias   string
+	// AlsoNetwork, if set, is a second network it joins, answering there
+	// to Alias too.
+	AlsoNetwork string
+	// Entrypoint, if set, replaces the image's; Args are then its
+	// arguments.
+	Entrypoint string
+	// Mounts are the named volumes the container mounts, each made when
+	// missing.
+	Mounts []Mount
+	// Args are appended to the image's command.
+	Args []string
+	// StopTimeout is how long a stop waits for the container to exit
+	// before killing it; 0 is Docker's default, 10 seconds.
+	StopTimeout time.Duration
+	// CPUs and Memory (in bytes) limit the container; 0 is no limit.
+	// Under a memory limit it gets no swap.
+	CPUs   float64
+	Memory int64
+	// ShmSize is the size of its /dev/shm in bytes; 0 is Docker's
+	// default, 64 MB.
+	ShmSize int64
+}
+
+// Mount is a named volume mounted at Path.
+type Mount struct {
+	Volume, Path string
 }
 
 type Container struct {
 	ID       string
-	Upstream string // host:port reachable from the proxy
+	Upstream string // host:port reachable from the proxy; "" with no Port
 }
 
 // RegistryLogin is the username and password a pull logs in to its
@@ -125,6 +205,19 @@ type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
+	// Stop stops a container, given its ID or its name, waiting its
+	// StopTimeout for it to exit. A stopped container stays stopped, also
+	// when the Node restarts. It succeeds when there is no such container.
+	Stop(ctx context.Context, containerID string) error
+	// Resume starts a stopped container (given its ID or its name) again,
+	// as it was.
+	Resume(ctx context.Context, containerID string) error
+	// RemoveVolume removes a named volume and its data. It succeeds when
+	// there is none.
+	RemoveVolume(ctx context.Context, name string) error
+	// VolumeSize returns how many bytes the named volume holds; 0 when
+	// there is none.
+	VolumeSize(ctx context.Context, name string) (int64, error)
 	// ExposedPorts returns the TCP ports image declares it listens on
 	// (EXPOSE), sorted; none is an empty list.
 	ExposedPorts(ctx context.Context, image string) ([]int, error)
@@ -155,6 +248,28 @@ type Runtime interface {
 	// restarts it.
 	Connect(ctx context.Context, network, containerID, alias string) error
 	Disconnect(ctx context.Context, network, containerID string) error
+	// Exec runs cmd inside the running container (given its ID or its
+	// name) and returns its exit code and what it wrote to stdout and
+	// stderr. Docker refusing (no such container, say) is a non-zero exit
+	// with Docker's message as the output; err is for docker not running
+	// at all.
+	Exec(ctx context.Context, containerID string, cmd []string) (exitCode int, output string, err error)
+	// ExecStream runs cmd as Exec does, feeding it stdin when not nil,
+	// copying what it writes to stdout to stdout as it comes, and returns
+	// its exit code and what it wrote to stderr. err is for docker not
+	// running at all, or stdin or stdout failing.
+	ExecStream(ctx context.Context, containerID string, cmd []string, stdin io.Reader, stdout io.Writer) (exitCode int, stderr string, err error)
+	// Logs returns the last tail lines the container (given its ID or its
+	// name) wrote to stdout and stderr.
+	Logs(ctx context.Context, containerID string, tail int) (string, error)
+	// NodeTotals returns how many CPUs and how much memory, in bytes,
+	// the Node running the containers has.
+	NodeTotals(ctx context.Context) (cpus int, memory int64, err error)
+	// OutOfMemoryKills calls report for each out-of-memory kill in a
+	// container labelled key, with its label's value and when it was, as
+	// they happen, until ctx ends (its error) or it can't follow them.
+	// Asking a container afterwards won't do: its restart clears it.
+	OutOfMemoryKills(ctx context.Context, key string, report func(value string, at time.Time)) error
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,

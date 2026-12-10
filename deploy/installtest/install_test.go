@@ -34,7 +34,7 @@ func freshInstallFromBare(t *testing.T, n Node) summary {
 	if s.Admin != "alice" {
 		t.Errorf("the summary's Admin is %q, want alice", s.Admin)
 	}
-	assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 80, 443, 8443")
+	assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 80, 443, 8443, 8444")
 	if !strings.Contains(r.Output(), "Docker-published container ports bypass ufw") {
 		t.Errorf("the summary doesn't say that Docker-published ports bypass ufw")
 	}

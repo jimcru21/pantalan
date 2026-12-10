@@ -68,7 +68,7 @@ run.
 | **OS** | A fresh Debian 12, Debian 13, Ubuntu 24.04 LTS or Ubuntu 26.04 LTS |
 | **CPU** | amd64 or arm64 |
 | **Access** | A user who can `sudo` |
-| **Ports** | 80, 443 and 8443 free (8443 is the Dashboard, and can be changed) |
+| **Ports** | 80, 443, 8443 and 8444 free (8443 is the Dashboard, and can be changed; 8444 is its Databases' admin tools) |
 
 Docker, git and the firewall are set up by the installer. If Docker CE 28 or
 newer is already installed, it's used as it is.
@@ -120,8 +120,8 @@ the Node overview, showing your server's health.
 
 > [!TIP]
 > Using a cloud provider (AWS, Hetzner, DigitalOcean, ...)? Its firewall or
-> security group sits in front of your server: open ports **80**, **443**
-> and **8443** there too.
+> security group sits in front of your server: open ports **80**, **443**,
+> **8443** and **8444** there too.
 
 ## 📦 Deploy your first app
 
@@ -320,6 +320,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 |---|---|---|
 | `PANTALAN_ADMIN_TOKEN` | *(generated)* | Bearer token for the API |
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | Dashboard, API, webhooks (HTTPS) |
+| `PANTALAN_ADMIN_TOOLS_ADDR` | `:8444` | The Databases' admin tools (pgAdmin, phpMyAdmin), HTTPS, for the signed-in Admin |
 | `PANTALAN_PROXY_ADDR` | `:80` | Where apps are served |
 | `PANTALAN_PROXY_TLS_ADDR` | `:443` | Where apps are served over HTTPS, for Domains with a Certificate; if it can't be bound, apps are served over HTTP only |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | Database, builds, logs, certificate |

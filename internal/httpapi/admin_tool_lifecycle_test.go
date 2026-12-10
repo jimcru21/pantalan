@@ -1,0 +1,251 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// phpMyAdmin, a Project's admin tool for its MariaDB Databases, and the
+// lifecycle both tools share: recreated when a Database of their engine
+// comes, goes or gets a new password; stopped after 30 idle minutes and
+// started again on the next Open; removed with the last such Database.
+
+// phpMyAdminPath is where the Project's phpMyAdmin is served on the tools port.
+func phpMyAdminPath(project string) string { return "/phpmyadmin/" + project + "/" }
+
+// runningDatabaseFrom creates a Database from body and waits for it to run.
+func (s *seam) runningDatabaseFrom(body string) string {
+	s.t.Helper()
+	got := s.do(http.MethodPost, "/api/v1/databases", body, withToken(adminToken))
+	if got.status != http.StatusCreated {
+		s.t.Fatalf("POST /api/v1/databases = %d %q, want 201", got.status, got.body)
+	}
+	id := field(s.t, got, "id").(string)
+	if got := s.waitForDatabase(id); field(s.t, got, "state") != "running" {
+		s.t.Fatalf("Database %s = %q, want running", id, got.body)
+	}
+	return id
+}
+
+// deleteDatabase deletes the Database with the Admin Token.
+func (s *seam) deleteDatabase(id string) {
+	s.t.Helper()
+	if got := s.do(http.MethodDelete, "/api/v1/databases/"+id, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		s.t.Fatalf("DELETE database = %d %q, want 204", got.status, got.body)
+	}
+}
+
+// toolConfig is everything the Project's admin tool labelled label was
+// started with: its env values, base64 ones decoded too.
+func (s *seam) toolConfig(label string) string {
+	s.t.Helper()
+	c, ok := s.runtime.labelled(label, s.project())
+	if !ok {
+		s.t.Fatalf("no container labelled %s=%s", label, s.project())
+	}
+	var all []string
+	for _, v := range c.env {
+		all = append(all, v)
+		if decoded, err := base64.StdEncoding.DecodeString(v); err == nil {
+			all = append(all, string(decoded))
+		}
+	}
+	return strings.Join(append(all, c.args...), "\n")
+}
+
+func TestOpenPhpMyAdminLogsInToEachMariaDBDatabaseAsItsOwnUserNeverAsRoot(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	shop := s.runningDatabaseFrom(mariaDBBody(s.project(), "Shop DB"))
+	blog := s.runningDatabaseFrom(mariaDBBody(s.project(), "blog", "username", `"writer"`, "database_name", `"posts"`, "password", `"Other456def"`))
+
+	got := s.get("/api/v1/databases/"+shop+"/admin-tool", session)
+	if want := s.tools.URL + phpMyAdminPath(s.project()); got.status != http.StatusSeeOther || got.header.Get("Location") != want {
+		t.Fatalf("GET admin-tool of a MariaDB Database = %d, Location %q; want 303 to %s", got.status, got.header.Get("Location"), want)
+	}
+	first := s.toolGet(phpMyAdminPath(s.project()), session)
+	if first.status != http.StatusServiceUnavailable || !strings.Contains(first.body, "Starting phpMyAdmin") {
+		t.Fatalf("first GET of phpMyAdmin = %d %q, want 503 and its Starting page", first.status, first.body)
+	}
+	if got := s.openedTool(phpMyAdminPath(s.project()), session); got.body != "tool at "+phpMyAdminPath(s.project()) {
+		t.Errorf("phpMyAdmin once up = %q, want its answer at the same path", got.body)
+	}
+
+	pma, ok := s.runtime.labelled("pantalan.phpmyadmin", s.project())
+	if tools := "pantalan-" + s.project() + "-databases"; !ok || pma.network != tools || pma.alsoNetwork != "" || pma.port == 0 {
+		t.Errorf("phpMyAdmin = %+v (found %v), want it on %s alone, its port published for the proxy", pma, ok, tools)
+	}
+	config := s.toolConfig("pantalan.phpmyadmin")
+	for _, want := range []string{"shop-db", "shop", "Secret123abc", "blog", "writer", "Other456def"} {
+		if !strings.Contains(config, want) {
+			t.Errorf("phpMyAdmin's config has no %q: %s", want, config)
+		}
+	}
+	for _, id := range []string{shop, blog} {
+		db, _ := s.runtime.databaseContainer(id)
+		if root := db.env["MARIADB_ROOT_PASSWORD"]; root == "" || strings.Contains(config, root) {
+			t.Errorf("phpMyAdmin's config holds the root password %q (or there is none): %s", root, config)
+		}
+	}
+	if _, ok := pma.env["PMA_ARBITRARY"]; ok || strings.Contains(config, "AllowArbitraryServer'] = true") {
+		t.Errorf("phpMyAdmin may log in to any server: %s", config)
+	}
+	if got := s.toolGet(pgAdminPath(s.project()), session); got.status != http.StatusNotFound {
+		t.Errorf("GET pgAdmin of a Project with only MariaDB = %d %q, want 404", got.status, got.body)
+	}
+}
+
+func TestAnAdminToolReflectsADatabaseOfItsEngineCreatedRekeyedOrDeleted(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	main, _ := s.runningDatabase("main")
+	s.openedPgAdmin(s.project(), session)
+	first, _ := s.runtime.labelled("pantalan.pgadmin", s.project())
+
+	s.runningDatabaseFrom(mariaDBBody(s.project(), "shop"))
+	if c, _ := s.runtime.labelled("pantalan.pgadmin", s.project()); c.id != first.id {
+		t.Errorf("pgAdmin was replaced when a MariaDB Database was created")
+	}
+
+	other := s.runningDatabaseFrom(databaseBody(s.project(), "other", "username", `"writer"`, "password", `"Other456def"`))
+	s.openedPgAdmin(s.project(), session)
+	if config := s.toolConfig("pantalan.pgadmin"); !strings.Contains(config, "writer") || !strings.Contains(config, "Other456def") {
+		t.Errorf("pgAdmin opened after a new Database = %s, want it listed", config)
+	}
+
+	if got := s.changePassword(main, "N3wPassword"); got.status != http.StatusNoContent {
+		t.Fatalf("change password = %d %q", got.status, got.body)
+	}
+	s.openedPgAdmin(s.project(), session)
+	if config := s.toolConfig("pantalan.pgadmin"); !strings.Contains(config, "N3wPassword") || strings.Contains(config, "Secret123abc") {
+		t.Errorf("pgAdmin opened after a password change = %s, want the new password only", config)
+	}
+
+	s.deleteDatabase(other)
+	s.openedPgAdmin(s.project(), session)
+	if config := s.toolConfig("pantalan.pgadmin"); strings.Contains(config, "writer") {
+		t.Errorf("pgAdmin opened after a Database was deleted = %s, want it gone", config)
+	}
+}
+
+func TestAnAdminToolIsRemovedWithTheProjectsLastDatabaseOfItsEngine(t *testing.T) {
+	for _, tool := range []struct {
+		label, path string
+		body        func(project, name string, overrides ...string) string
+	}{
+		{"pantalan.pgadmin", "/pgadmin/", databaseBody},
+		{"pantalan.phpmyadmin", "/phpmyadmin/", mariaDBBody},
+	} {
+		t.Run(tool.label, func(t *testing.T) {
+			s := newSeam(t)
+			session := withSession(s.signedIn())
+			s.pgAdminAnswers()
+			one := s.runningDatabaseFrom(tool.body(s.project(), "one"))
+			two := s.runningDatabaseFrom(tool.body(s.project(), "two"))
+			path := tool.path + s.project() + "/"
+			s.openedTool(path, session)
+
+			s.deleteDatabase(one)
+			s.openedTool(path, session)
+			s.deleteDatabase(two)
+			if _, ok := s.runtime.labelled(tool.label, s.project()); ok {
+				t.Error("the tool is still there after the Project's last Database of its engine was deleted")
+			}
+			if got := s.toolGet(path, session); got.status != http.StatusNotFound {
+				t.Errorf("GET %s after = %d %q, want 404", path, got.status, got.body)
+			}
+		})
+	}
+}
+
+// idleStop is the admin tools' idle check running as Pantalan runs it,
+// with its ticks in the test's hands.
+type idleStop struct{ ticks chan time.Time }
+
+// runIdleStop starts the admin tools' idle check, as Pantalan does at its
+// start, and returns once its first check has ended; it is stopped when
+// the test ends.
+func (s *seam) runIdleStop() *idleStop {
+	s.t.Helper()
+	ctx, cancel := context.WithCancel(s.t.Context())
+	ticks, done := make(chan time.Time), make(chan struct{})
+	go func() {
+		defer close(done)
+		s.adminTools.RunIdleStop(ctx, ticks)
+	}()
+	s.t.Cleanup(sync.OnceFunc(func() { cancel(); <-done }))
+	idle := &idleStop{ticks: ticks}
+	idle.tick()
+	return idle
+}
+
+// tick runs a check and returns once it has ended.
+func (i *idleStop) tick() {
+	i.ticks <- time.Time{}
+	i.ticks <- time.Time{}
+}
+
+func TestAnAdminToolStopsAfter30IdleMinutesAndStartsAgainOnOpen(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabase("main")
+	idle := s.runIdleStop()
+	s.openedPgAdmin(s.project(), session)
+	before, _ := s.runtime.labelled("pantalan.pgadmin", s.project())
+
+	s.clock.advance(20 * time.Minute)
+	s.toolGet(pgAdminPath(s.project())+"browser/", session)
+	s.clock.advance(29 * time.Minute)
+	idle.tick()
+	if c, _ := s.runtime.labelled("pantalan.pgadmin", s.project()); c.exited {
+		t.Fatal("pgAdmin stopped after 29 minutes without a request")
+	}
+
+	s.clock.advance(time.Minute)
+	idle.tick()
+	switch c, ok := s.runtime.labelled("pantalan.pgadmin", s.project()); {
+	case !ok:
+		t.Fatal("pgAdmin was removed after 30 idle minutes, want it stopped")
+	case !c.exited:
+		t.Fatal("pgAdmin still runs after 30 minutes without a request")
+	}
+
+	if got := s.toolGet(pgAdminPath(s.project()), session); got.status != http.StatusServiceUnavailable {
+		t.Errorf("first GET of a stopped pgAdmin = %d %q, want the Starting page", got.status, got.body)
+	}
+	s.openedPgAdmin(s.project(), session)
+	after, _ := s.runtime.labelled("pantalan.pgadmin", s.project())
+	if after.exited || after.id != before.id {
+		t.Errorf("pgAdmin after Open = %+v, want the same container (%s) running again", after, before.id)
+	}
+}
+
+func TestAnAdminToolLeftRunningAcrossAPantalanRestartStopsAfter30IdleMinutes(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabase("main")
+	s.openedPgAdmin(s.project(), session)
+
+	s.restartAdminTools()
+	idle := s.runIdleStop()
+	s.clock.advance(29 * time.Minute)
+	idle.tick()
+	if c, _ := s.runtime.labelled("pantalan.pgadmin", s.project()); c.exited {
+		t.Fatal("pgAdmin stopped 29 minutes after Pantalan started")
+	}
+
+	s.clock.advance(time.Minute)
+	idle.tick()
+	if c, ok := s.runtime.labelled("pantalan.pgadmin", s.project()); !ok || !c.exited {
+		t.Errorf("pgAdmin left running across a restart = %+v (found %v), want it stopped after 30 idle minutes", c, ok)
+	}
+}

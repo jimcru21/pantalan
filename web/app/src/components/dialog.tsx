@@ -6,6 +6,8 @@ const widths = {
   md: "w-[min(32rem,calc(100vw-2rem))]",
   // Tall enough to need scrolling on a short screen.
   lg: "max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] overflow-y-auto",
+  // Two panes side by side.
+  xl: "max-h-[calc(100dvh-2rem)] w-[min(56rem,calc(100vw-2rem))] overflow-y-auto",
   // A log as tall and wide as the window allows.
   log: "max-h-[calc(100dvh-2rem)] w-[min(72rem,calc(100vw-2rem))] overflow-y-auto",
 };
@@ -35,27 +37,72 @@ export function Dialog({
   label,
   openerClass,
   openerTitle,
-  width,
-  described,
-  lazy,
+  openerDisabled,
   onOpen,
-  initialFocus,
-  children,
+  ...modal
 }: {
   label: ReactNode;
   openerClass: string;
   openerTitle?: string;
+  openerDisabled?: boolean;
+  onOpen?: () => void;
+} & Omit<ModalProps, "open" | "onClose">) {
+  const opener = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button
+        ref={opener}
+        type="button"
+        onClick={() => {
+          onOpen?.();
+          setOpen(true);
+        }}
+        title={openerTitle}
+        disabled={openerDisabled}
+        className={openerClass}
+      >
+        {label}
+      </button>
+      <Modal
+        {...modal}
+        open={open}
+        onClose={() => {
+          setOpen(false);
+          opener.current?.focus();
+        }}
+      />
+    </>
+  );
+}
+
+type ModalProps = {
+  open: boolean;
+  onClose: () => void;
   width: keyof typeof widths;
   described?: boolean;
   lazy?: boolean;
-  onOpen?: () => void;
   initialFocus?: RefObject<HTMLElement | null>;
   children: (parts: DialogParts) => ReactNode;
-}) {
+};
+
+/**
+ * Dialog's modal without its button, for a parent that opens it some
+ * other way (a menu): it shows while `open`, and `onClose` runs when it
+ * closes, where the parent sets `open` false and moves focus back.
+ */
+export function Modal({
+  open,
+  onClose,
+  width,
+  described,
+  lazy,
+  initialFocus,
+  children,
+}: ModalProps) {
   // State, not a ref: the body's close and isOpen read it during render.
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
   const titleId = useId();
   const descriptionId = useId();
 
@@ -74,34 +121,17 @@ export function Dialog({
   };
 
   return (
-    <>
-      <button
-        ref={opener}
-        type="button"
-        onClick={() => {
-          onOpen?.();
-          setOpen(true);
-        }}
-        title={openerTitle}
-        className={openerClass}
-      >
-        {label}
-      </button>
-      <dialog
-        ref={setDialog}
-        aria-labelledby={titleId}
-        aria-describedby={described ? descriptionId : undefined}
-        onClose={() => {
-          setOpen(false);
-          opener.current?.focus();
-        }}
-        className={cn(
-          "m-auto rounded-md border bg-card p-0 text-foreground shadow-dialog backdrop:bg-black/40",
-          widths[width],
-        )}
-      >
-        {(!lazy || open) && children(parts)}
-      </dialog>
-    </>
+    <dialog
+      ref={setDialog}
+      aria-labelledby={titleId}
+      aria-describedby={described ? descriptionId : undefined}
+      onClose={onClose}
+      className={cn(
+        "m-auto rounded-md border bg-card p-0 text-foreground shadow-dialog backdrop:bg-black/40",
+        widths[width],
+      )}
+    >
+      {(!lazy || open) && children(parts)}
+    </dialog>
   );
 }

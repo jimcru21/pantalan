@@ -236,6 +236,7 @@ Auth surfaces on the one listener:
 | the rest of `/api/v1/…` | yes, behind `http.CrossOriginProtection` (a cross-origin unsafe request gets 403) | yes, from any origin | an `Authorization` header is judged alone, whatever cookie comes with it; no credential, a wrong token or an ended session gets 401 |
 | `/webhooks/github` | no | no | HMAC signature: a GitHub App's delivery with its Connection's webhook secret (no Connection: 401), any other with `PANTALAN_WEBHOOK_SECRET` (empty: 401) |
 | `/healthz` | no | no | none needed |
+| the admin tools' port (`PANTALAN_ADMIN_TOOLS_ADDR`) | yes, a live session | no: a request with an `Authorization` header gets 401 | a separate origin; the session cookie is stripped before the tool |
 
 - The sign-in screen talks to `internal/httpapi/sessions.go`, and every
   rule behind it is `service.AdminService`'s. `GET /api/v1/login-info`
@@ -432,6 +433,80 @@ The page:
   "Docker unreachable" and every tab but Events shows one error card with a
   `systemctl status docker` hint; the open tab's next poll recovers.
 
+## Databases
+
+`service.DatabaseService` runs each Project's Databases. Pantalan reaches
+a Database only through the `Runtime` port
+([ADR 0008](adr/0008-pantalan-reaches-a-database-only-through-the-runtime.md)):
+health checks, Backups, restores and password changes are commands run
+inside its container (`Exec`, `ExecStream`), never a connection over the
+network or a read of its volume.
+
+- **Container.** `pantalan-db-<id>` runs the official `postgres` or
+  `mariadb` image on a volume of the same name, on the Project's network
+  under its Internal name and on the Project's Databases network
+  (`pantalan-<project>-databases`), with no published port, restart
+  policy `unless-stopped`, and its Size's CPUs, memory (swap off) and
+  engine settings as command-line flags (`service.DatabaseContainer`).
+  What differs between the engines (image, mount, flags, health check,
+  the Backup, restore and password commands) is one `engineSpec` each in
+  `service/engines.go`.
+- **States.** Starting, running, stopped and failed are stored. A start
+  runs in the background on the service's clock: the health check every
+  second until it passes, failed with the last 20 Database Log lines once
+  the container stops or 2 minutes pass. `Recover` watches the starting
+  ones again at startup. Actions run one at a time under one lock, and
+  Stop, Restart, Delete, a Size change and Change password are refused
+  while a Backup or a restore (the Database's activity, in memory) runs.
+- **Size.** Create and `ChangeSize` refuse a Size above the Node's
+  CPUs or memory (`Runtime.NodeTotals`). A Size change recreates the
+  container on the same volume; it is refused while the Database starts.
+- **Backups.** Each is a file in `$DATA/backups/<database-id>/` (`.dump`,
+  PostgreSQL's custom format, or `.sql.gz`, which Pantalan gzips),
+  written as `.tmp` and renamed once the engine's dump tool exited 0 and
+  its output passed a check. `RunSchedule` checks at Pantalan's start and
+  once a minute: a Database is due when its daily Backup is on, it runs,
+  and it has had no scheduled attempt since the last 02:00 by the
+  server's clock. After each scheduled Backup the scheduled ones past its
+  keep-last number are pruned. `Recover` fails the Backups a restart cut
+  off and removes their `.tmp` files.
+- **Restore.** A "Before restore" Backup first, then the Backup's file fed
+  to the restore command's stdin. Its error is recorded when it starts as
+  "Pantalan stopped while the restore ran", hidden while it runs and
+  replaced by how it ends, so a restore a restart cut off shows as failed.
+- **Out of memory.** `Runtime.OutOfMemoryKills` follows Docker's `oom`
+  events for containers labelled `pantalan.database`, and each is
+  recorded on its Database until dismissed or the Size changes.
+- **Usage.** `GET /api/v1/databases/{id}/stats` is the Node overview's
+  containers read narrowed to the Database's running container, found by
+  its `pantalan.database` label as the containers tab finds an App's, so
+  it stays inside that exception: no rule, only data to render.
+
+### Admin tools
+
+`service.AdminToolService` runs one pgAdmin per Project for its
+PostgreSQL Databases and one phpMyAdmin for its MariaDB ones, on the
+Project's Databases network only (no App joins it), with no login screen,
+logged in to each Database as its own user. A tool is created on the
+first Open, removed whenever a Database of its engine in the Project is
+created, deleted or given a new password (the next Open creates it
+afresh), stopped after 30 minutes without a request (`RunIdleStop`, which
+counts a tool left running from before Pantalan started as used at its
+start), and started again on the next Open.
+
+The tools are served on the Dashboard's second HTTPS listener,
+`PANTALAN_ADMIN_TOOLS_ADDR` (`:8444`), by `httpapi.NewAdminToolsHandler`:
+another origin, so a script-injection bug in a tool can't act as the
+Admin on the Dashboard, whose API refuses cross-origin requests on every
+state-changing route. Every request needs a live Dashboard session and no
+`Authorization` header. The proxy strips the session cookie and forwards
+the path unchanged (`/pgadmin/<project>/`, `/phpmyadmin/<project>/`) to the
+tool's port, published on the Node's loopback; a request it proxies, a
+WebSocket included, ends within a minute of its session ending, as a log
+stream does. While the tool doesn't answer yet, the proxy answers a
+Starting page that reloads every 2 s. `GET /api/v1/databases/{id}/admin-tool`
+redirects the browser there, on the host it reached the Dashboard by.
+
 ## Installer
 
 `deploy/install.sh` is a POSIX `sh` script (`set -eu`, ShellCheck-clean,
@@ -518,16 +593,16 @@ uploads and publishes last.
 | Path | Role |
 |---|---|
 | `cmd/pantalan` | Entrypoint, config and dependency wiring |
-| `internal/domain` | Entities (`App`, `Deployment`, `Admin`), validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
-| `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/` |
+| `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, validation, sentinel errors |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
-| `internal/store/sqlite` | App and deployment repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
+| `internal/store/sqlite` | App, deployment, Database and Backup repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
-| `internal/runtime/docker` | Container lifecycle through the docker CLI |
+| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port) |
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
@@ -607,14 +682,18 @@ them for design:
   "Dashboard listener" above.
 - One Admin and one shared Admin Token: no other users, roles or scoped API keys.
 - Env values are stored in plaintext. Encrypt them at rest before real use.
+  So are Databases' passwords, and Backups hold their data unencrypted.
+- An admin tool's port is published on the Node's loopback, where the
+  proxy reaches it, and asks for no password: any local user or process
+  on the Node can reach it without the Dashboard's session (see
+  [Administration](administration.md#databases-admin-tools)).
 
 ## Where it grows
 
 ```
 cmd/pantalan-agent/        node agent for multi-server (gRPC over WireGuard)
 internal/compose/         docker-compose stacks
-internal/databases/       managed Postgres/MySQL/Redis templates
-internal/backup/          scheduled dumps to S3-compatible storage
+internal/backup/          Backups copied to S3-compatible storage
 internal/auth/            more users, roles, scoped API keys
 internal/events/          pub/sub for live logs and status over SSE
 ```

@@ -1,0 +1,157 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, root_password, state, error, created_at, ran, restore_error, daily_backups, keep_backups`
+
+// selectDatabases reads databaseColumns, out_of_memory_at and whether the last scheduled
+// Backup that ended failed.
+const selectDatabases = `SELECT ` + databaseColumns + `, out_of_memory_at, COALESCE((SELECT b.state = 'failed' FROM backups b
+	WHERE b.database_id = databases.id AND b.kind = 'scheduled' AND b.state != 'running'
+	ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1), 0) FROM databases`
+
+func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
+	name := domain.InternalName(db.Name)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password, db.RootPassword,
+		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, db.RestoreError, db.DailyBackups, db.KeepBackups, name)
+	if isUniqueViolation(err) {
+		return s.internalNameTaken(ctx, db.ProjectID, name)
+	}
+	if isForeignKeyViolation(err) {
+		return noSuchProject(db.ProjectID)
+	}
+	return err
+}
+
+func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET state = ?1, error = ?2, ran = ran OR ?1 = 'running' WHERE id = ?3`, string(state), reason, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) SetDatabaseSize(ctx context.Context, id string, size domain.Size) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET size = ? WHERE id = ?`, size, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) SetDatabasePassword(ctx context.Context, id, password string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET password = ? WHERE id = ?`, password, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) SetDatabaseRestoreError(ctx context.Context, id, reason string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET restore_error = ? WHERE id = ?`, reason, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) SetDatabaseOutOfMemory(ctx context.Context, id string, at *time.Time) error {
+	value := ""
+	if at != nil {
+		value = formatTime(*at)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET out_of_memory_at = ? WHERE id = ?`, value, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) SetDatabaseBackupSchedule(ctx context.Context, id string, daily bool, keep int) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET daily_backups = ?, keep_backups = ? WHERE id = ?`, daily, keep, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+// DeleteDatabase deletes the Database's row.
+func (s *Store) DeleteDatabase(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM databases WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) GetDatabase(ctx context.Context, id string) (domain.Database, error) {
+	db, err := scanDatabase(s.db.QueryRowContext(ctx, selectDatabases+` WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Database{}, databaseNotFound(id)
+	}
+	return db, err
+}
+
+func (s *Store) ListDatabases(ctx context.Context) ([]domain.Database, error) {
+	rows, err := s.db.QueryContext(ctx, selectDatabases+` ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	dbs := []domain.Database{}
+	for rows.Next() {
+		db, err := scanDatabase(rows)
+		if err != nil {
+			return nil, err
+		}
+		dbs = append(dbs, db)
+	}
+	return dbs, rows.Err()
+}
+
+func scanDatabase(row scanner) (domain.Database, error) {
+	var (
+		db                      domain.Database
+		engine, size, state, at string
+		outOfMemoryAt           string
+	)
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
+		return domain.Database{}, err
+	}
+	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)
+	var err error
+	if db.CreatedAt, err = parseTime(at); err != nil {
+		return domain.Database{}, fmt.Errorf("database %s created_at: %w", db.ID, err)
+	}
+	if outOfMemoryAt != "" {
+		t, err := parseTime(outOfMemoryAt)
+		if err != nil {
+			return domain.Database{}, fmt.Errorf("database %s out_of_memory_at: %w", db.ID, err)
+		}
+		db.OutOfMemoryAt = &t
+	}
+	return db, nil
+}
+
+func databaseNotFound(id string) error { return fmt.Errorf("database %s: %w", id, domain.ErrNotFound) }
+
+// internalNameTaken is the conflict about name for an Internal name an
+// App or a Database of the Project has.
+func (s *Store) internalNameTaken(ctx context.Context, projectID, internalName string) error {
+	var kind, holder string
+	err := s.db.QueryRowContext(ctx, `SELECT 'app', name FROM apps WHERE project_id = ?1 AND internal_name = ?2
+		UNION ALL SELECT 'database', name FROM databases WHERE project_id = ?1 AND internal_name = ?2`, projectID, internalName).Scan(&kind, &holder)
+	if err != nil {
+		return domain.ConflictingField("name", fmt.Sprintf("another App or Database in this Project has the Internal name %s", internalName))
+	}
+	return domain.ConflictingField("name", fmt.Sprintf("%s %s in this Project has the Internal name %s", kind, holder, internalName))
+}

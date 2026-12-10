@@ -44,7 +44,7 @@ The one-line form `curl -fsSL <url> | sudo sh -s -- [flags]` also works.
 | Flag | |
 |---|---|
 | `--admin-user NAME` | The Admin's username. Asked for on the terminal when missing; with no terminal, the install stops and names the flag. When an Admin already exists it is kept, and a differing `--admin-user` is ignored with a warning saying so. |
-| `--dashboard-port N` | The Dashboard's HTTPS port, default `8443`. Ports below 1024 (80 and 443 among them), the ports SSH listens on and the app proxy's port (`PANTALAN_PROXY_ADDR` in the env file, `80` when unset) are refused. When the default is taken and the flag wasn't given, the installer names what holds it and asks on the terminal, suggesting the next free port; with no terminal, it stops and names the flag. It never picks a port by itself. |
+| `--dashboard-port N` | The Dashboard's HTTPS port, default `8443`. Ports below 1024 (80 and 443 among them), the ports SSH listens on, the app proxy's port (`PANTALAN_PROXY_ADDR` in the env file, `80` when unset) and the admin tools' port (`PANTALAN_ADMIN_TOOLS_ADDR`, `8444` when unset) are refused. When the default is taken and the flag wasn't given, the installer names what holds it and asks on the terminal, suggesting the next free port; with no terminal, it stops and names the flag. It never picks a port by itself. |
 | `--version vX.Y.Z` | Install that release instead of the one the script came with. |
 | `--no-firewall` | Leave the firewall entirely alone, on this run and every re-run (stored as `PANTALAN_FIREWALL=off`). |
 
@@ -83,8 +83,9 @@ Only then does it change the Node:
 - creates the Admin with a generated password, starts the service and waits
   for it to answer on HTTPS (printing the service's last 50 log lines if it
   doesn't).
-- last, configures ufw so only SSH, 80, 443 and the Dashboard port are
-  reachable (see [Firewall](#firewall)).
+- last, configures ufw so only SSH, 80, 443 and the Dashboard's two ports
+  (its own and the admin tools', `PANTALAN_ADMIN_TOOLS_ADDR`, 8444 by
+  default) are reachable (see [Firewall](#firewall)).
 
 It ends with a summary: the version, the Dashboard URL, the certificate
 fingerprint to compare with your browser's warning, the Admin and the
@@ -105,9 +106,9 @@ on the Node, so that hardening is defence in depth, not a boundary.
 
 ### Firewall
 
-The installer allows SSH, 80, 443 and the Dashboard port (TCP, IPv4 and
-IPv6) in ufw, installing ufw if needed. Its rules carry the comment
-`pantalan` (80, 443, the Dashboard port: made to match those on every run,
+The installer allows SSH, 80, 443 and the Dashboard's two ports (TCP, IPv4
+and IPv6) in ufw, installing ufw if needed. Its rules carry the comment
+`pantalan` (80, 443, the Dashboard's ports: made to match those on every run,
 so moving the Dashboard moves its rule) or `pantalan-ssh` (one per SSH
 port, only ever added, `allow` rather than `limit` so automation isn't
 throttled). SSH ports are everything sshd and `ssh.socket` listen on,
@@ -120,7 +121,7 @@ adds no `DOCKER-USER` rules. What it does depends on the Node:
 |---|---|
 | ufw inactive | Rules added, ufw enabled. A re-run enables it again if you disabled it by hand. |
 | ufw already active | Rules added only. Your rules and default policies are left as they are (a rule of yours for the same port stands in for Pantalan's); a default incoming policy other than deny or reject gets a warning. |
-| firewalld active, or `nftables.service` enabled with your own ruleset | ufw skipped: not installed, no rules. Open 80, 443 and the Dashboard port in that firewall. (The stock `/etc/nftables.conf` that Docker CE's dependencies bring doesn't count.) |
+| firewalld active, or `nftables.service` enabled with your own ruleset | ufw skipped: not installed, no rules. Open 80, 443 and the Dashboard's two ports in that firewall. (The stock `/etc/nftables.conf` that Docker CE's dependencies bring doesn't count.) |
 | `MANAGE_BUILTINS=yes` or `IPV6=no` (with a global IPv6 address) in `/etc/default/ufw`, Docker's nftables firewall backend, or no SSH server found | Rules staged: added, but ufw left off. Check SSH, then run `sudo ufw --force enable`. |
 | `--no-firewall` (`PANTALAN_FIREWALL=off`) | Nothing at all. |
 
@@ -138,7 +139,7 @@ Two things are outside ufw's reach:
   ports ahead of firewalld or an nftables ruleset too, and with
   `--no-firewall` nothing filters them).
 - **Cloud security groups are separate.** A provider's firewall in front of
-  the server knows nothing of ufw: open 80, 443 and the Dashboard port
+  the server knows nothing of ufw: open 80, 443 and the Dashboard's two ports
   there too.
 
 ### Upgrade and repair

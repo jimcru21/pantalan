@@ -35,7 +35,7 @@ func (o *fakeOutput) changed() {
 	o.changes = make(chan struct{})
 }
 
-// print has the container with ID id write text to stdout.
+// print has the container with ID or name id write text to stdout.
 func (r *fakeRuntime) print(id, text string) { r.write(id, false, text) }
 
 // printErr has the container with ID id write text to stderr.
@@ -44,6 +44,9 @@ func (r *fakeRuntime) printErr(id, text string) { r.write(id, true, text) }
 func (r *fakeRuntime) write(id string, stderr bool, text string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if found, ok := r.find(id); ok {
+		id = found
+	}
 	o := &r.output
 	if o.lines == nil {
 		o.lines = map[string][]fakeLine{}
@@ -60,6 +63,9 @@ func (r *fakeRuntime) write(id string, stderr bool, text string) {
 func (r *fakeRuntime) restart(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if found, ok := r.find(id); ok {
+		id = found
+	}
 	if r.output.stopped == nil {
 		r.output.stopped = map[string]int{}
 	}
@@ -69,12 +75,14 @@ func (r *fakeRuntime) restart(id string) {
 
 // FollowLogs follows the container's output as Docker's
 // containers/{id}/logs?follow=1 does: from start, until the container
-// stops or is removed.
-func (r *fakeRuntime) FollowLogs(ctx context.Context, id string, start service.LogStart, send func(service.LogLine) error) error {
+// stops or is removed. Given a name, it follows the container that has
+// it now.
+func (r *fakeRuntime) FollowLogs(ctx context.Context, idOrName string, start service.LogStart, send func(service.LogLine) error) error {
 	r.mu.Lock()
-	if _, ok := r.containers[id]; !ok {
+	id, ok := r.find(idOrName)
+	if !ok {
 		r.mu.Unlock()
-		return fmt.Errorf("no such container: %s: %w", id, domain.ErrNotFound)
+		return fmt.Errorf("no such container: %s: %w", idOrName, domain.ErrNotFound)
 	}
 	stops := r.output.stopped[id]
 	lines := r.output.lines[id]
@@ -97,8 +105,8 @@ func (r *fakeRuntime) FollowLogs(ctx context.Context, id string, start service.L
 			}
 		}
 		next = len(lines)
-		_, exists := r.containers[id]
-		running := exists && r.output.stopped[id] == stops
+		c, exists := r.containers[id]
+		running := exists && !c.exited && r.output.stopped[id] == stops
 		if r.output.changes == nil {
 			r.output.changed()
 		}

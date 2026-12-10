@@ -1,0 +1,126 @@
+package service
+
+import (
+	"compress/gzip"
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+var (
+	errRestoring     = fmt.Errorf("%w: a restore of this Database is running; wait for it to end", domain.ErrConflict)
+	errRestoreNotUp  = fmt.Errorf("%w: the Database isn't running; start it to restore a Backup", domain.ErrConflict)
+	errNothingToLoad = fmt.Errorf("%w: only a done Backup can be restored", domain.ErrConflict)
+)
+
+// Restore replaces the data of the running Database with ID id with its
+// done Backup backupID's. It returns the Database as restoring, and the
+// restore runs in the background: first a "Before restore" Backup, whose
+// failure stops it, then the Backup's file loaded inside the container.
+// How it ended is the Database's RestoreError.
+func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (domain.Database, error) {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	db, from, err := s.backupOf(ctx, id, backupID)
+	switch {
+	case err != nil:
+		return domain.Database{}, err
+	case from.State != domain.BackupDone:
+		return domain.Database{}, errNothingToLoad
+	case db.State != domain.DatabaseRunning:
+		return domain.Database{}, errRestoreNotUp
+	}
+	if err := s.refuseBusy(id); err != nil {
+		return domain.Database{}, err
+	}
+	before := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: domain.BackupBeforeRestore, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
+	if err := s.deps.Databases.CreateBackup(ctx, before); err != nil {
+		return domain.Database{}, fmt.Errorf("create backup: %w", err)
+	}
+	// Recorded up front, so a restore cut off by a Pantalan restart shows
+	// as failed; how it ends replaces it, and until then Get hides it.
+	cutOff := fmt.Sprintf(`Pantalan stopped while the restore ran, so it may have left the data half restored; if the "Before restore" Backup taken %s is done, restore it to get back.`, before.CreatedAt.Format(restoreTimes))
+	if err := s.deps.Databases.SetDatabaseRestoreError(ctx, id, cutOff); err != nil {
+		return domain.Database{}, err
+	}
+	s.setActivity(id, domain.DatabaseRestoring)
+	go s.restore(db, from, before)
+	return withActivity(db, s.activity(db.ID)), nil
+}
+
+// DismissRestoreError clears why the Database's last restore failed.
+// Refused while a restore runs: its error is the one in case Pantalan
+// stops.
+func (s *DatabaseService) DismissRestoreError(ctx context.Context, id string) error {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	if s.activity(id) == domain.DatabaseRestoring {
+		return errRestoring
+	}
+	return s.deps.Databases.SetDatabaseRestoreError(ctx, id, "")
+}
+
+// restore takes Backup before of db, then, if it is done, loads Backup
+// from into db, and records how both ended.
+func (s *DatabaseService) restore(db domain.Database, from, before domain.Backup) {
+	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
+	defer cancel()
+	size, reason := s.writeBackup(ctx, db, before)
+	s.finishBackup(db, before, size, reason)
+	if reason != "" {
+		reason = `The restore didn't start: its "Before restore" Backup failed, so the data is as it was.`
+	} else {
+		reason = s.load(ctx, db, from, before)
+	}
+	// Record first: a restore is seen to end when the activity goes.
+	if err := s.deps.Databases.SetDatabaseRestoreError(context.Background(), db.ID, reason); err != nil {
+		s.deps.Log.Error("record restore", "database", db.ID, "err", err)
+	}
+	s.deps.Log.Info("restore ended", "database", db.ID, "backup", from.ID, "reason", reason)
+	s.setActivity(db.ID, "")
+}
+
+// load feeds Backup from's file to db's restore command, and returns why
+// it failed, naming Backup before to get back with, or "".
+func (s *DatabaseService) load(ctx context.Context, db domain.Database, from, before domain.Backup) string {
+	engine := engineOf(db.Engine)
+	why := func() string {
+		f, err := os.Open(s.backupPath(db, from))
+		if err != nil {
+			return fmt.Sprintf("open the Backup: %v", err)
+		}
+		defer f.Close()
+		var in io.Reader = f
+		if engine.gzipped {
+			gz, err := gzip.NewReader(f)
+			if err != nil {
+				return fmt.Sprintf("read the Backup: %v", err)
+			}
+			in = gz
+		}
+		code, stderr, err := s.deps.Runtime.ExecStream(ctx, databaseContainerName(db.ID), RestoreCommand(db), in, io.Discard)
+		return execFailure(ctx, "restore", code, stderr, err)
+	}()
+	if why == "" {
+		return ""
+	}
+	return fmt.Sprintf(engine.restoreFailed, before.CreatedAt.Format(restoreTimes), why)
+}
+
+// restoreTimes is how a restore's error names when its "Before restore"
+// Backup was taken (in UTC, as Backups are recorded).
+const restoreTimes = "2006-01-02 15:04:05 UTC"
+
+// restoreScratch is the database a PostgreSQL restore loads into before
+// it takes the real one's place.
+const restoreScratch = "pantalan_restore"
+
+// RestoreCommand is the command that loads a Backup's dump, fed on its
+// stdin (gunzipped), into db's database inside its container.
+// PostgreSQL: pg_restore into a scratch database, which then replaces
+// the real one, so a failed restore leaves the data untouched. MariaDB:
+// the dump drops and recreates the database itself, as root.
+func RestoreCommand(db domain.Database) []string { return engineOf(db.Engine).restore(db) }

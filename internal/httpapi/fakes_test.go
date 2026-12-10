@@ -313,6 +313,33 @@ type fakeRuntime struct {
 	pullReason string                       // non-empty: every pull fails with it
 	heldPulls  *heldBuilds
 	crashes    bool // containers started from now on exit at once
+	// crashOutput is what each container that crashes writes first.
+	crashOutput string
+	// execCode and execOutput are what every Exec in a running
+	// container answers.
+	execCode   int
+	execOutput string
+	// volumes are the named volumes, each with what a test wrote to it.
+	volumes map[string]string
+	// streamCode, streamStdout and streamStderr are what every
+	// ExecStream in a running container answers (streamAnswers).
+	streamCode                 int
+	streamStdout, streamStderr string
+	heldStreams                *heldBuilds
+	// restoreCode and restoreStderr are what every ExecStream given a
+	// stdin answers (restoreAnswers); restored is each one's stdin.
+	restoreCode   int
+	restoreStderr string
+	restored      []string
+	// nodeCPUs and nodeMemory are the Node's totals, roomy unless a
+	// test sets them with nodeHas.
+	nodeCPUs   int
+	nodeMemory int64
+	// oomReport is how OutOfMemoryKills, while it runs, hears of a kill.
+	oomReport func(value string, at time.Time)
+	// listen, when set, is where containers started with a port are
+	// reached (listenAt).
+	listen string
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -390,11 +417,19 @@ func (r *fakeRuntime) pullsWithLogins() []fakePull {
 }
 
 type fakeContainer struct {
-	name, upstream string
-	network, alias string
-	env            map[string]string
-	labels         map[string]string
-	exited         bool // it stopped on its own
+	id, name, upstream string
+	image              string
+	port               int // published; 0 for none
+	network, alias     string
+	alsoNetwork        string // a second network, where it answers to alias too
+	env                map[string]string
+	labels             map[string]string
+	mounts             []service.Mount
+	stopTimeout        time.Duration
+	cpus               float64
+	memory, shm        int64
+	args               []string
+	exited             bool // it stopped, on its own or by Stop
 }
 
 func (r *fakeRuntime) addImage(image string) {
@@ -468,7 +503,8 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}}
+	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
+		streamStdout: fakePGDump, nodeCPUs: 8, nodeMemory: 16 << 30}
 }
 
 func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {
@@ -565,12 +601,36 @@ func (r *fakeRuntime) networkOf(id string) (network, alias string) {
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.networks[spec.Network]; !ok {
-		return service.Container{}, fmt.Errorf("network %s not found", spec.Network) // as docker run says
+	joins := []string{spec.Network}
+	if spec.AlsoNetwork != "" {
+		joins = append(joins, spec.AlsoNetwork)
+	}
+	for _, n := range joins {
+		if _, ok := r.networks[n]; !ok {
+			return service.Container{}, fmt.Errorf("network %s not found", n) // as docker run says
+		}
 	}
 	r.started++
-	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started), Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started)}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, network: spec.Network, alias: spec.Alias, env: spec.Env, labels: spec.Labels, exited: r.crashes}
+	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started)}
+	switch {
+	case spec.Port != 0 && r.listen != "":
+		ctr.Upstream = r.listen
+	case spec.Port != 0:
+		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
+	}
+	r.containers[ctr.ID] = fakeContainer{id: ctr.ID, name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
+		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes,
+		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args}
+	for _, m := range spec.Mounts {
+		if _, ok := r.volumes[m.Volume]; !ok {
+			r.volumes[m.Volume] = ""
+		}
+	}
+	if r.crashes && r.crashOutput != "" {
+		r.mu.Unlock()
+		r.printErr(ctr.ID, r.crashOutput)
+		r.mu.Lock()
+	}
 	return ctr, nil
 }
 
@@ -581,39 +641,315 @@ func (r *fakeRuntime) crash() {
 	r.crashes = true
 }
 
-// Running answers whether the container is still running.
-func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
+// crashSaying makes every container started from now on write output to
+// stderr and exit at once.
+func (r *fakeRuntime) crashSaying(output string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.containers[id]
-	if !ok {
-		return false, fmt.Errorf("no such container: %s", id)
+	r.crashes, r.crashOutput = true, output
+}
+
+// stopCrashing lets containers started from now on run.
+func (r *fakeRuntime) stopCrashing() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.crashes, r.crashOutput = false, ""
+}
+
+// execAnswers makes every Exec from now on exit with code, writing output.
+func (r *fakeRuntime) execAnswers(code int, output string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.execCode, r.execOutput = code, output
+}
+
+// find is the ID of the container with ID or name idOrName, as Docker
+// takes either. The runtime's mutex must be held.
+func (r *fakeRuntime) find(idOrName string) (string, bool) {
+	for id, c := range r.containers {
+		if id == idOrName || c.name == idOrName {
+			return id, true
+		}
 	}
-	return !c.exited, nil
+	return "", false
+}
+
+// Running answers whether the container is still running.
+func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return false, fmt.Errorf("no such container: %s", idOrName)
+	}
+	return !r.containers[id].exited, nil
+}
+
+// Exec answers as execAnswers says in a running container, and as
+// Docker does in any other.
+func (r *fakeRuntime) Exec(_ context.Context, idOrName string, _ []string) (int, string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	switch {
+	case !ok:
+		return 1, "Error response from daemon: No such container: " + idOrName, nil
+	case r.containers[id].exited:
+		return 1, "Error response from daemon: container " + id + " is not running", nil
+	}
+	return r.execCode, r.execOutput, nil
+}
+
+// streamAnswers makes every ExecStream from now on write stdout to its
+// writer and exit with code, having written stderr.
+func (r *fakeRuntime) streamAnswers(code int, stdout, stderr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.streamCode, r.streamStdout, r.streamStderr = code, stdout, stderr
+}
+
+// restoreAnswers makes every ExecStream given a stdin, a restore, from
+// now on exit with code, having written stderr.
+func (r *fakeRuntime) restoreAnswers(code int, stderr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.restoreCode, r.restoreStderr = code, stderr
+}
+
+// restoredInputs is what each restore was fed, in order.
+func (r *fakeRuntime) restoredInputs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.restored)
+}
+
+// holdStreams makes every ExecStream from now on wait, having written
+// nothing, until the test calls finish on what it returns.
+func (r *fakeRuntime) holdStreams() *heldBuilds {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heldStreams = &heldBuilds{logs: make(chan io.Writer, 16), release: make(chan struct{})}
+	return r.heldStreams
+}
+
+// ExecStream answers as streamAnswers says in a running container, or
+// as restoreAnswers says given a stdin, and as Docker does in any other.
+func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []string, stdin io.Reader, stdout io.Writer) (int, string, error) {
+	r.mu.Lock()
+	id, ok := r.find(idOrName)
+	exited := ok && r.containers[id].exited
+	code, out, stderr, held := r.streamCode, r.streamStdout, r.streamStderr, r.heldStreams
+	r.mu.Unlock()
+	switch {
+	case !ok:
+		return 1, "Error response from daemon: No such container: " + idOrName, nil
+	case exited:
+		return 1, "Error response from daemon: container " + id + " is not running", nil
+	}
+	if held != nil {
+		held.logs <- stdout
+		select {
+		case <-held.release:
+		case <-ctx.Done():
+			return -1, "", nil
+		}
+	}
+	if stdin != nil {
+		in, err := io.ReadAll(stdin)
+		if err != nil {
+			return 0, "", err
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.restored = append(r.restored, string(in))
+		return r.restoreCode, r.restoreStderr, nil
+	}
+	if _, err := io.WriteString(stdout, out); err != nil {
+		return 0, "", err
+	}
+	return code, stderr, nil
+}
+
+// Logs is the container's last tail lines, stdout and stderr together.
+func (r *fakeRuntime) Logs(_ context.Context, idOrName string, tail int) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return "", fmt.Errorf("no such container: %s", idOrName)
+	}
+	lines := r.output.lines[id]
+	var b strings.Builder
+	for _, l := range lines[max(0, len(lines)-tail):] {
+		b.WriteString(l.Text)
+	}
+	return b.String(), nil
+}
+
+// listenAt has every container started from now on with a port reached
+// at addr.
+func (r *fakeRuntime) listenAt(addr string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.listen = addr
+}
+
+// labelled is a container labelled key=value.
+func (r *fakeRuntime) labelled(key, value string) (fakeContainer, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if v, ok := c.labels[key]; ok && v == value {
+			return c, true
+		}
+	}
+	return fakeContainer{}, false
+}
+
+// databaseContainer is the container running the Database with ID id.
+func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if c.labels[domain.DatabaseLabel] == id {
+			return c, true
+		}
+	}
+	return fakeContainer{}, false
+}
+
+// Stop stops the container, given its ID or its name, as docker stop
+// does: it stays, stopped. No such container is no error.
+func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id, ok := r.find(idOrName); ok {
+		c := r.containers[id]
+		c.exited = true
+		r.containers[id] = c
+		r.output.changed()
+	}
+	return nil
+}
+
+// Resume starts the stopped container again, as docker start does.
+func (r *fakeRuntime) Resume(_ context.Context, idOrName string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return fmt.Errorf("no such container: %s", idOrName)
+	}
+	c := r.containers[id]
+	c.exited = false
+	r.containers[id] = c
+	return nil
+}
+
+// RemoveVolume removes the volume and what was written to it. No such
+// volume is no error.
+func (r *fakeRuntime) RemoveVolume(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if slices.ContainsFunc(c.mounts, func(m service.Mount) bool { return m.Volume == name }) {
+			return fmt.Errorf("remove %s: volume is in use", name)
+		}
+	}
+	delete(r.volumes, name)
+	return nil
+}
+
+// VolumeSize is how many bytes a test wrote to the volume.
+func (r *fakeRuntime) VolumeSize(_ context.Context, name string) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return int64(len(r.volumes[name])), nil
+}
+
+// writeVolume has the volume hold data, as an engine writing to it would.
+func (r *fakeRuntime) writeVolume(name, data string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.volumes[name] = data
+}
+
+// volume is what the volume holds, and whether it exists.
+func (r *fakeRuntime) volume(name string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.volumes[name]
+}
+
+// hasVolume reports whether the volume exists.
+func (r *fakeRuntime) hasVolume(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.volumes[name]
+	return ok
+}
+
+// nodeHas makes the Node's totals cpus CPUs and memory bytes.
+func (r *fakeRuntime) nodeHas(cpus int, memory int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nodeCPUs, r.nodeMemory = cpus, memory
+}
+
+// OutOfMemoryKills hears of each killOutOfMemory until ctx ends.
+func (r *fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, report func(string, time.Time)) error {
+	r.mu.Lock()
+	r.oomReport = report
+	r.mu.Unlock()
+	<-ctx.Done()
+	r.mu.Lock()
+	r.oomReport = nil
+	r.mu.Unlock()
+	return ctx.Err()
+}
+
+func (r *fakeRuntime) watchingOutOfMemory() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.oomReport != nil
+}
+
+// killOutOfMemory has the kernel kill the container labelled
+// pantalan.database=value for memory at at, and returns once the watch
+// has heard of it.
+func (r *fakeRuntime) killOutOfMemory(value string, at time.Time) {
+	r.mu.Lock()
+	report := r.oomReport
+	r.mu.Unlock()
+	report(value, at)
+}
+
+func (r *fakeRuntime) NodeTotals(context.Context) (int, int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nodeCPUs, r.nodeMemory, nil
 }
 
 // Remove accepts an ID or a name, as docker rm does.
 func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for id, c := range r.containers {
-		if id == idOrName || c.name == idOrName {
-			delete(r.containers, id)
-			r.output.changed()
-			return nil
-		}
+	if id, ok := r.find(idOrName); ok {
+		delete(r.containers, id)
+		r.output.changed()
+		return nil
 	}
 	return fmt.Errorf("no such container: %s", idOrName)
 }
 
-func (r *fakeRuntime) Upstream(_ context.Context, id string, _ int) (string, error) {
+func (r *fakeRuntime) Upstream(_ context.Context, idOrName string, _ int) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	c, ok := r.containers[id]
+	id, ok := r.find(idOrName)
 	if !ok {
-		return "", fmt.Errorf("no such container: %s", id)
+		return "", fmt.Errorf("no such container: %s", idOrName)
 	}
-	return c.upstream, nil
+	return r.containers[id].upstream, nil
 }
 
 // fakeHealth finds every upstream healthy, and records each it checked.

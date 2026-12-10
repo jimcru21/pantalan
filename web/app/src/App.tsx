@@ -15,6 +15,13 @@ import {
   AppPage,
   AppSettingsTab,
 } from "@/pages/AppPage";
+import {
+  DatabaseBackupsTab,
+  DatabaseLogsTab,
+  DatabaseOverviewTab,
+  DatabasePage,
+  DatabaseSettingsTab,
+} from "@/pages/DatabasePage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
@@ -48,6 +55,16 @@ const routes = [
         ],
       },
       { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
+      {
+        path: "databases/:databaseId",
+        element: <DatabasePage />,
+        children: [
+          { index: true, element: <DatabaseOverviewTab /> },
+          { path: "backups", element: <DatabaseBackupsTab /> },
+          { path: "logs", element: <DatabaseLogsTab /> },
+          { path: "settings", element: <DatabaseSettingsTab /> },
+        ],
+      },
       // Apps are listed, and new ones started, on their Project's page.
       { path: "apps", element: <Navigate to="/projects" replace /> },
       { path: "apps/new", element: <Navigate to="/projects" replace /> },

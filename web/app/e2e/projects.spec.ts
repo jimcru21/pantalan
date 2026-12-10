@@ -26,7 +26,8 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
 
   let appId = "";
   try {
-    await page.getByRole("button", { name: "New App" }).click();
+    await page.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("button", { name: "GitHub repository" }).click();
     const newApp = page.getByRole("dialog", { name: "New App" });
     await expect(page).toHaveURL(`/projects/${projectId}`);
     await newApp.getByRole("tab", { name: "Git URL" }).click();

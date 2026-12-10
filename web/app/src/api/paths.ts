@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps, /api/v1/projects and /api/v1/github-connections the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects, /api/v1/databases and /api/v1/github-connections the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -47,6 +47,51 @@ export const appPaths = {
     `${deploymentLog(appId, deploymentId)}/stream`,
   /** The App Log as Server-Sent Events. */
   appLogStream: (appId: string) => `${app(appId)}/log/stream`,
+};
+
+const databases = "/api/v1/databases";
+const database = (id: string) => `${databases}/${encodeURIComponent(id)}`;
+
+export const databasePaths = {
+  /** GET the Databases list (?project_id= for one Project's), POST a new Database. */
+  databases,
+  /** GET and DELETE one Database. */
+  database,
+  /** GET the Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
+  capacity: `${databases}/capacity`,
+  /** GET the Database's password and connection URL. */
+  connection: (id: string) => `${database(id)}/connection`,
+  /** GET how many bytes the Database's data takes. */
+  storage: (id: string) => `${database(id)}/storage`,
+  /** GET the running Database's memory and CPU. */
+  stats: (id: string) => `${database(id)}/stats`,
+  /** DELETE the Database's out-of-memory notice. */
+  outOfMemory: (id: string) => `${database(id)}/out-of-memory`,
+  /** DELETE why the Database's last restore failed. */
+  restoreError: (id: string) => `${database(id)}/restore-error`,
+  /** PUT another Size for the Database. */
+  size: (id: string) => `${database(id)}/size`,
+  /** POST a new password for the running Database. */
+  password: (id: string) => `${database(id)}/password`,
+  /** POST to stop, start or restart the Database. */
+  action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
+  /** The Database Log as Server-Sent Events. */
+  logStream: (id: string) => `${database(id)}/log/stream`,
+  /** A page that redirects to the Database's admin tool, on the Dashboard's second port. */
+  adminTool: (id: string) => `${database(id)}/admin-tool`,
+  /** PUT the daily Backup switch and how many scheduled Backups are kept. */
+  backupSchedule: (id: string) => `${database(id)}/backup-schedule`,
+  /** GET the Database's Backups, POST to take one now. */
+  backups: (id: string) => `${database(id)}/backups`,
+  /** DELETE one Backup. */
+  backup: (id: string, backupId: string) =>
+    `${database(id)}/backups/${encodeURIComponent(backupId)}`,
+  /** POST to restore one Backup into its Database. */
+  restore: (id: string, backupId: string) =>
+    `${database(id)}/backups/${encodeURIComponent(backupId)}/restore`,
+  /** GET one Backup's file, as stored. */
+  backupDownload: (id: string, backupId: string) =>
+    `${database(id)}/backups/${encodeURIComponent(backupId)}/download`,
 };
 
 const connections = "/api/v1/github-connections";

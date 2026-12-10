@@ -1,0 +1,163 @@
+package service
+
+import (
+	"bytes"
+	"crypto/rand"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// engineSpec is everything Pantalan does differently for one engine.
+type engineSpec struct {
+	// scheme and port are what a connection URL names.
+	scheme string
+	port   int
+	// rootPassword: the Database gets a root password Pantalan generates
+	// and keeps, for the statements it runs inside the container.
+	rootPassword bool
+	// gzipped: the engine's dump is plain text, which Pantalan gzips into
+	// the Backup's file, and gunzips to restore it.
+	gzipped bool
+	// backupExt is what a Backup's file name ends with.
+	backupExt string
+	// container fills in the image, its environment, the data mount and
+	// the Size's engine settings of db's container.
+	container func(db domain.Database, spec *ContainerSpec)
+	// healthCheck exits 0 inside the container once the engine accepts
+	// connections. Over TCP, not the socket: during the first start a
+	// temporary server answers on the socket only.
+	healthCheck func(db domain.Database) []string
+	// backup writes a dump of db's database to stdout, and validDump
+	// checks one by its first and last bytes.
+	backup    func(db domain.Database) []string
+	validDump func(head, tail []byte) bool
+	// restore loads a dump, fed on its stdin, into db's database.
+	restore func(db domain.Database) []string
+	// restoreFailed says how a failed restore left the data, naming when
+	// the "Before restore" Backup was taken, then why it failed.
+	restoreFailed string
+	// password gives db's user password.
+	password func(db domain.Database, password string) []string
+}
+
+func engineOf(engine domain.Engine) engineSpec {
+	if engine == domain.EngineMariaDB {
+		return mariadb
+	}
+	return postgres
+}
+
+var postgres = engineSpec{
+	scheme: "postgresql", port: 5432, backupExt: ".dump",
+	container: func(db domain.Database, spec *ContainerSpec) {
+		// From 18 the image keeps its data under a version's folder of
+		// /var/lib/postgresql; before, a mount there loses the data on a
+		// new container.
+		mount := "/var/lib/postgresql/data"
+		if major, _ := strconv.Atoi(db.Version); major >= 18 {
+			mount = "/var/lib/postgresql"
+		}
+		for _, setting := range postgresSettings[db.Size] {
+			spec.Args = append(spec.Args, "-c", setting)
+		}
+		spec.ShmSize = postgresShm[db.Size]
+		spec.Image = "postgres:" + db.Version
+		spec.Env = map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName}
+		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: mount}}
+	},
+	healthCheck: func(db domain.Database) []string {
+		return []string{"pg_isready", "-h", "127.0.0.1", "-U", db.Username, "-d", db.DatabaseName}
+	},
+	backup: func(db domain.Database) []string {
+		return []string{"pg_dump", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--format=custom"}
+	},
+	// A custom-format archive starts with PGDMP.
+	validDump: func(head, _ []byte) bool { return bytes.Equal(head, []byte("PGDMP")) },
+	// pg_restore into a scratch database, which then replaces the real
+	// one, so a failed restore leaves the data untouched.
+	restore: func(db domain.Database) []string {
+		scratch := restoreScratch
+		if db.DatabaseName == scratch {
+			scratch += "_2"
+		}
+		// $1 user, $2 database, $3 scratch: identifiers (domain.Validate),
+		// so quoting them is enough.
+		return []string{"sh", "-c", `set -e
+user=$1
+sql() { PGOPTIONS='-c client_min_messages=warning' psql --username="$user" --dbname=postgres --set=ON_ERROR_STOP=1 --quiet "$@"; }
+sql -c "DROP DATABASE IF EXISTS \"$3\"" -c "CREATE DATABASE \"$3\""
+if ! pg_restore --username="$user" --dbname="$3" --exit-on-error; then
+	sql -c "DROP DATABASE \"$3\""
+	exit 1
+fi
+sql -c "DROP DATABASE \"$2\" WITH (FORCE)" -c "ALTER DATABASE \"$3\" RENAME TO \"$2\""`,
+			"sh", db.Username, db.DatabaseName, scratch}
+	},
+	restoreFailed: "The restore failed, and the data is as it was; the \"Before restore\" Backup taken %s holds it too.\n%s",
+	// ALTER ROLE through local psql.
+	password: func(db domain.Database, password string) []string {
+		return []string{"psql", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--set=ON_ERROR_STOP=1",
+			"--command=" + fmt.Sprintf(`ALTER ROLE "%s" PASSWORD '%s'`, db.Username, password)}
+	},
+}
+
+var mariadb = engineSpec{
+	scheme: "mysql", port: 3306, rootPassword: true, gzipped: true, backupExt: ".sql.gz",
+	container: func(db domain.Database, spec *ContainerSpec) {
+		for _, setting := range mariadbSettings[db.Size] {
+			spec.Args = append(spec.Args, "--"+setting)
+		}
+		spec.Image = "mariadb:" + db.Version
+		// Root logs in only from inside the container, where Pantalan
+		// runs its own statements; the image grants the user its one
+		// database only.
+		spec.Env = map[string]string{"MARIADB_USER": db.Username, "MARIADB_PASSWORD": db.Password, "MARIADB_DATABASE": db.DatabaseName,
+			"MARIADB_ROOT_PASSWORD": db.RootPassword, "MARIADB_ROOT_HOST": "localhost"}
+		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/var/lib/mysql"}}
+	},
+	// The image's own script, logging in as the healthcheck user it
+	// creates.
+	healthCheck: func(domain.Database) []string {
+		return []string{"healthcheck.sh", "--connect", "--innodb_initialized"}
+	},
+	backup: func(db domain.Database) []string {
+		return asMariaDBRoot(`mariadb-dump --user=root --single-transaction --routines --events --hex-blob --add-drop-database --databases "$1"`, db.DatabaseName)
+	},
+	// mariadb-dump's last line says the dump completed.
+	validDump: func(_, tail []byte) bool {
+		lines := strings.Split(strings.TrimSpace(string(tail)), "\n")
+		return strings.HasPrefix(lines[len(lines)-1], "-- Dump completed")
+	},
+	// The dump drops and recreates the database itself, over the live one.
+	restore:       func(domain.Database) []string { return asMariaDBRoot("mariadb --user=root") },
+	restoreFailed: "The restore failed, and the Database is left as the restore left it; to get back, restore the \"Before restore\" Backup taken %s.\n%s",
+	// ALTER USER as root.
+	password: func(db domain.Database, password string) []string {
+		return asMariaDBRoot(`mariadb --user=root -e "$1"`, fmt.Sprintf("ALTER USER '%s'@'%%' IDENTIFIED BY '%s'", db.Username, password))
+	},
+}
+
+// asMariaDBRoot is the command that runs cmd as MariaDB's root, whose
+// password the container has in its environment, so it is on no command
+// line; args are cmd's $1 and on.
+func asMariaDBRoot(cmd string, args ...string) []string {
+	return append([]string{"sh", "-c", `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec ` + cmd, "sh"}, args...)
+}
+
+// generatePassword is a new password of 32 letters and digits, as the
+// Dashboard generates them.
+func generatePassword() string {
+	const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	out := make([]byte, 0, 32)
+	for buf := make([]byte, 1); len(out) < cap(out); {
+		rand.Read(buf)
+		// 248 is the largest multiple of 62 a byte holds: no letter is likelier.
+		if buf[0] < 248 {
+			out = append(out, letters[buf[0]%62])
+		}
+	}
+	return string(out)
+}

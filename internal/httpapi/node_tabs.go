@@ -86,15 +86,20 @@ func (h *handler) nodeContainers(w http.ResponseWriter, r *http.Request) {
 			ctr.App = &ContainerApp{ID: id, Name: names[id]}
 		}
 		if s, ok := stats[c.ID]; ok && c.Running() {
-			ctr.Stats = &ContainerStats{MemoryUsed: s.MemUsed, MemoryLimit: s.MemLimit}
-			if s.HasCPU {
-				cpu := s.CPUPercent / 100
-				ctr.Stats.CPU = &cpu
-			}
+			ctr.Stats = containerStats(s)
 		}
 		out = append(out, ctr)
 	}
 	h.writeJSON(w, http.StatusOK, out)
+}
+
+func containerStats(s nodeinfo.ContainerStats) *ContainerStats {
+	out := &ContainerStats{MemoryUsed: s.MemUsed, MemoryLimit: s.MemLimit}
+	if s.HasCPU {
+		cpu := s.CPUPercent / 100
+		out.CPU = &cpu
+	}
+	return out
 }
 
 func (h *handler) nodeImages(w http.ResponseWriter, r *http.Request) {

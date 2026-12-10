@@ -154,6 +154,193 @@ export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
 export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
 
 //////////
+// source: database.go
+
+/**
+ * DatabaseLabel is on every Database's container, its value the
+ * Database's ID.
+ */
+export const DatabaseLabel = "pantalan.database";
+/**
+ * PgAdminLabel marks a Project's pgAdmin container; its value is the
+ * Project's ID.
+ */
+export const PgAdminLabel = "pantalan.pgadmin";
+/**
+ * PhpMyAdminLabel marks a Project's phpMyAdmin container; its value is
+ * the Project's ID.
+ */
+export const PhpMyAdminLabel = "pantalan.phpmyadmin";
+/**
+ * Engine is the server a Database runs.
+ */
+export type Engine = string;
+export const EnginePostgreSQL: Engine = "postgresql";
+export const EngineMariaDB: Engine = "mariadb";
+/**
+ * Size is how much CPU and memory a Database may use and how many
+ * connections it accepts.
+ */
+export type Size = string;
+export const SizeSmall: Size = "small";
+export const SizeMedium: Size = "medium";
+export const SizeLarge: Size = "large";
+export const SizeXLarge: Size = "xlarge";
+export const Size2XLarge: Size = "2xlarge";
+/**
+ * DatabaseCapacity is the Node's CPUs and memory (bytes), which no
+ * Size may exceed, and the memory all Databases' Sizes add up to,
+ * whatever their state: the Dashboard warns when that exceeds the
+ * Node's.
+ */
+export interface DatabaseCapacity {
+  cpus: number /* int */;
+  memory: number /* int64 */;
+  databases_memory: number /* int64 */;
+}
+/**
+ * SizeLimits are what a Size gives a Database.
+ */
+export interface SizeLimits {
+  CPUs: number /* float64 */;
+  Memory: number /* int64 */; // bytes
+  Connections: number /* int */;
+}
+/**
+ * DatabaseState is where a Database stands.
+ */
+export type DatabaseState = string;
+/**
+ * DatabaseStarting: its container is starting, and the engine's
+ * health check hasn't passed yet.
+ */
+export const DatabaseStarting: DatabaseState = "starting";
+export const DatabaseRunning: DatabaseState = "running";
+/**
+ * DatabaseStopped: the Admin stopped it, and it stays stopped until
+ * they start it.
+ */
+export const DatabaseStopped: DatabaseState = "stopped";
+export const DatabaseFailed: DatabaseState = "failed";
+/**
+ * DatabaseActivity is what Pantalan is doing to a Database beside its
+ * state; while it lasts, the other actions are refused.
+ */
+export type DatabaseActivity = string;
+export const DatabaseBackingUp: DatabaseActivity = "backing_up";
+export const DatabaseRestoring: DatabaseActivity = "restoring";
+/**
+ * Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
+ * by the Project's Apps at its Internal name. Everything but its Size
+ * and its password is fixed once it exists.
+ */
+export interface Database {
+  id: string;
+  project_id: string;
+  name: string;
+  engine: Engine;
+  version: string;
+  size: Size;
+  /**
+   * Username and DatabaseName are the user and database the engine
+   * creates at its first start.
+   */
+  username: string;
+  database_name: string;
+  state: DatabaseState;
+  /**
+   * Error is why the Database failed, with the last lines of its
+   * Database Log, while State is failed.
+   */
+  error?: string;
+  /**
+   * RestoreError is why its last restore failed, with the last lines
+   * of output and the "Before restore" Backup to get back with.
+   */
+  restore_error?: string;
+  /**
+   * OutOfMemoryAt is when the kernel last killed something in its
+   * container for running out of memory, until the Admin dismisses it
+   * or changes the Size.
+   */
+  out_of_memory_at?: string /* RFC 3339 */;
+  /**
+   * DailyBackups is whether it is backed up at 02:00 each day, and
+   * KeepBackups how many of those scheduled Backups are kept.
+   */
+  daily_backups: boolean;
+  keep_backups: number /* int */;
+  /**
+   * ScheduledBackupFailed is whether its last scheduled Backup failed.
+   */
+  scheduled_backup_failed?: boolean;
+  /**
+   * Activity is what Pantalan is doing to it now, if anything.
+   */
+  activity?: DatabaseActivity;
+  created_at: string /* RFC 3339 */;
+}
+/**
+ * How many scheduled Backups a Database keeps: DefaultKeepBackups unless
+ * the Admin picks another, from 1 to MaxKeepBackups.
+ */
+export const DefaultKeepBackups = 7;
+/**
+ * How many scheduled Backups a Database keeps: DefaultKeepBackups unless
+ * the Admin picks another, from 1 to MaxKeepBackups.
+ */
+export const MaxKeepBackups = 30;
+/**
+ * BackupKind is why a Backup was taken.
+ */
+export type BackupKind = string;
+/**
+ * BackupManual: the Admin asked for it. It stays until they delete it.
+ */
+export const BackupManual: BackupKind = "manual";
+/**
+ * BackupScheduled: the daily Backup. Only the Database's last
+ * KeepBackups done ones are kept.
+ */
+export const BackupScheduled: BackupKind = "scheduled";
+/**
+ * BackupBeforeRestore: taken just before a restore, to get back to.
+ * It stays until the Admin deletes it.
+ */
+export const BackupBeforeRestore: BackupKind = "before_restore";
+/**
+ * BackupState is where a Backup stands.
+ */
+export type BackupState = string;
+export const BackupRunning: BackupState = "running";
+/**
+ * BackupDone: its file is complete and passed its check.
+ */
+export const BackupDone: BackupState = "done";
+export const BackupFailed: BackupState = "failed";
+/**
+ * Backup is a copy of one Database's data taken at one moment: of the
+ * database named at its creation, written by the engine's own dump tool
+ * and kept as a file by Pantalan.
+ */
+export interface Backup {
+  id: string;
+  database_id: string;
+  kind: BackupKind;
+  state: BackupState;
+  /**
+   * Size is how many bytes its file takes, once done.
+   */
+  size: number /* int64 */;
+  /**
+   * Error is why it failed, with the last lines the engine's dump tool
+   * wrote.
+   */
+  error?: string;
+  created_at: string /* RFC 3339 */;
+}
+
+//////////
 // source: deployment.go
 
 /**

@@ -31,12 +31,12 @@ func (s *Store) RenameProject(ctx context.Context, id, name string) error {
 	return touchedRow(res, projectNotFound(id))
 }
 
-// DeleteProject relies on apps.project_id's foreign key to refuse a
-// Project that still has Apps.
+// DeleteProject relies on the foreign keys of apps.project_id and
+// databases.project_id to refuse a Project that still has either.
 func (s *Store) DeleteProject(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id)
 	if isForeignKeyViolation(err) {
-		return fmt.Errorf("%w: the Project still has Apps; delete them first", domain.ErrConflict)
+		return fmt.Errorf("%w: the Project still has Apps or Databases; delete them first", domain.ErrConflict)
 	}
 	if err != nil {
 		return err
