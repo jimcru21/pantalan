@@ -123,6 +123,17 @@ type DatabaseRepository interface {
 	ListBackups(ctx context.Context, databaseID string) ([]domain.Backup, error)
 }
 
+type NotificationRepository interface {
+	// AddNotification stores n unless one of its kind about its subject
+	// was created after since, then deletes all but the newest keep. It
+	// reports whether it stored n.
+	AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error)
+	// ListNotifications returns them newest first.
+	ListNotifications(ctx context.Context) ([]domain.Notification, error)
+	CountUnseenNotifications(ctx context.Context) (int, error)
+	MarkNotificationsSeen(ctx context.Context) error
+}
+
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error

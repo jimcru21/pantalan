@@ -20,8 +20,10 @@ type Deps struct {
 	Deployer  *service.Deployer
 	AppLogs   *service.AppLogs
 	GitHub    *service.GitHubService
-	Sessions  Sessions // signs in and out, and checks the session cookie on /api/v1
-	Hostname  string   // the Node's, for the sign-in screen
+	// Notifications are the Admin's Notifications.
+	Notifications *service.NotificationService
+	Sessions      Sessions // signs in and out, and checks the session cookie on /api/v1
+	Hostname      string   // the Node's, for the sign-in screen
 	// Host, Docker and Events are what the Node overview reads; nil
 	// shows that source as unavailable.
 	Host   NodeHost
@@ -122,6 +124,9 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("DELETE /api/v1/github-connections/{id}", h.deleteGitHubConnection)
 	api.HandleFunc("GET /api/v1/github-connections/{id}/repositories", h.listGitHubRepositories)
 	api.HandleFunc("GET /api/v1/github-connections/{id}/repositories/{owner}/{repo}/branches", h.listGitHubBranches)
+	api.HandleFunc("GET /api/v1/notifications", h.listNotifications)
+	api.HandleFunc("GET /api/v1/notifications/unseen", h.unseenNotifications)
+	api.HandleFunc("POST /api/v1/notifications/seen", h.markNotificationsSeen)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)

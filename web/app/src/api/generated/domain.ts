@@ -451,6 +451,46 @@ export interface GitHubHook {
 }
 
 //////////
+// source: notification.go
+
+/**
+ * NotificationKind is what failed, for a Notification.
+ */
+export type NotificationKind = string;
+/**
+ * NotificationDeploymentFailed is a Deployment that ended failed; its
+ * subject is the App.
+ */
+export const NotificationDeploymentFailed: NotificationKind = "deployment_failed";
+/**
+ * NotificationSubject is what a Notification is about, as it was named
+ * when the Notification was recorded: the thing may since be renamed or
+ * deleted.
+ */
+export interface NotificationSubject {
+  id: string;
+  name: string;
+  project_id: string;
+  project_name: string;
+}
+/**
+ * Notification is a short message Pantalan keeps for the Admin when
+ * something fails while nobody is watching (see GLOSSARY.md).
+ */
+export interface Notification {
+  id: string;
+  kind: NotificationKind;
+  subject: NotificationSubject;
+  message: string;
+  created_at: string /* RFC 3339 */;
+  /**
+   * Seen is true once the Admin has opened the Notifications page
+   * since it was recorded.
+   */
+  seen: boolean;
+}
+
+//////////
 // source: project.go
 
 /**

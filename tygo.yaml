@@ -14,6 +14,7 @@ packages:
       - database.go
       - deployment.go
       - github.go
+      - notification.go
       - project.go
       - volume.go
     preserve_comments: types
@@ -29,6 +30,7 @@ packages:
       - env.go
       - github_connections.go
       - node_types.go
+      - notifications.go
       - projects.go
       - respond.go
       - sessions.go
