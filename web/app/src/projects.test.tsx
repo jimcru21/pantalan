@@ -90,6 +90,26 @@ describe("the Projects page", () => {
     expect(within(row).getByText("1 stopped")).toHaveClass("bg-secondary");
   });
 
+  it("counts a stopped App as stopped while a new Deployment of it builds", async () => {
+    renderApp("/projects", {
+      api: projectsListApi(
+        [shop],
+        [
+          anAppListItem({
+            id: "a2",
+            project_id: "p1",
+            run_state: "stopped",
+            latest_deployment: aDeployment({ app_id: "a2", status: "building" }),
+          }),
+        ],
+      ),
+    });
+
+    const row = await screen.findByRole("row", { name: /Shop/ });
+    expect(await within(row).findByText("1 stopped")).toBeInTheDocument();
+    expect(row).not.toHaveTextContent("in progress");
+  });
+
   it("lists Projects with a failed or in-progress App first, the rest in creation order", async () => {
     const project = (id: string, name: string, day: number) =>
       aProject({ id, name, created_at: `2026-11-0${day}T08:00:00Z` });
