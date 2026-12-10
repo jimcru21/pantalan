@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -83,6 +84,9 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 		return domain.Database{}, err
 	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
+	if db.Engine == domain.EngineMariaDB {
+		db.RootPassword = rand.Text()
+	}
 	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
 		return domain.Database{}, fmt.Errorf("create database: %w", err)
 	}
@@ -301,17 +305,37 @@ func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
 	return s.deps.Databases.ListDatabases(ctx)
 }
 
-// ConnectionURL is the URL the Project's Apps connect to db with.
+// ConnectionURL is the URL the Project's Apps connect to db with, on the
+// engine's usual port.
 func ConnectionURL(db domain.Database) string {
-	return fmt.Sprintf("postgresql://%s:%s@%s:%d/%s", db.Username, db.Password, domain.InternalName(db.Name), postgresPort, db.DatabaseName)
+	scheme, port := "postgresql", 5432
+	if db.Engine == domain.EngineMariaDB {
+		scheme, port = "mysql", 3306
+	}
+	return fmt.Sprintf("%s://%s:%s@%s:%d/%s", scheme, db.Username, db.Password, domain.InternalName(db.Name), port, db.DatabaseName)
 }
-
-const postgresPort = 5432
 
 // DatabaseContainer is how db runs: the official image, unmodified, on
 // a named volume, on its Project's network at its Internal name, with no
 // port published.
 func DatabaseContainer(db domain.Database) ContainerSpec {
+	spec := ContainerSpec{
+		Name:        databaseContainerName(db.ID),
+		Labels:      map[string]string{domain.DatabaseLabel: db.ID},
+		Network:     networkName(db.ProjectID),
+		Alias:       domain.InternalName(db.Name),
+		StopTimeout: stopTimeout,
+	}
+	if db.Engine == domain.EngineMariaDB {
+		spec.Image = "mariadb:" + db.Version
+		// Root logs in only from inside the container, where Pantalan
+		// runs its own statements; the image grants the user its one
+		// database only.
+		spec.Env = map[string]string{"MARIADB_USER": db.Username, "MARIADB_PASSWORD": db.Password, "MARIADB_DATABASE": db.DatabaseName,
+			"MARIADB_ROOT_PASSWORD": db.RootPassword, "MARIADB_ROOT_HOST": "localhost"}
+		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/var/lib/mysql"}}
+		return spec
+	}
 	// From 18 the image keeps its data under a version's folder of
 	// /var/lib/postgresql; before, a mount there loses the data on a new
 	// container.
@@ -319,22 +343,21 @@ func DatabaseContainer(db domain.Database) ContainerSpec {
 	if major, _ := strconv.Atoi(db.Version); major >= 18 {
 		mount = "/var/lib/postgresql"
 	}
-	return ContainerSpec{
-		Name:        databaseContainerName(db.ID),
-		Image:       "postgres:" + db.Version,
-		Env:         map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName},
-		Labels:      map[string]string{domain.DatabaseLabel: db.ID},
-		Network:     networkName(db.ProjectID),
-		Alias:       domain.InternalName(db.Name),
-		Mounts:      []Mount{{Volume: databaseContainerName(db.ID), Path: mount}},
-		StopTimeout: stopTimeout,
-	}
+	spec.Image = "postgres:" + db.Version
+	spec.Env = map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName}
+	spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: mount}}
+	return spec
 }
 
 // DatabaseHealthCheck is the command that exits 0 inside db's container
 // once the engine accepts connections. Over TCP, not the socket: during
 // the first start a temporary server answers on the socket only.
 func DatabaseHealthCheck(db domain.Database) []string {
+	if db.Engine == domain.EngineMariaDB {
+		// The image's own script, logging in as the healthcheck user it
+		// creates.
+		return []string{"healthcheck.sh", "--connect", "--innodb_initialized"}
+	}
 	return []string{"pg_isready", "-h", "127.0.0.1", "-U", db.Username, "-d", db.DatabaseName}
 }
 

@@ -166,6 +166,7 @@ export const DatabaseLabel = "pantalan.database";
  */
 export type Engine = string;
 export const EnginePostgreSQL: Engine = "postgresql";
+export const EngineMariaDB: Engine = "mariadb";
 /**
  * Size is how much CPU and memory a Database may use and how many
  * connections it accepts.
@@ -189,7 +190,7 @@ export const DatabaseRunning: DatabaseState = "running";
 export const DatabaseStopped: DatabaseState = "stopped";
 export const DatabaseFailed: DatabaseState = "failed";
 /**
- * Database is a PostgreSQL server Pantalan runs for one Project, reached
+ * Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
  * by the Project's Apps at its Internal name. Everything but its Size
  * and its password is fixed once it exists.
  */
