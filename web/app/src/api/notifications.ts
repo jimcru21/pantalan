@@ -1,5 +1,5 @@
 // The Notifications (under /api/v1/notifications): the list, the count of
-// unseen ones the sidebar polls, marking them all seen, and the
+// unseen ones the bell polls, marking them all seen, and the
 // Notification Webhook.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
@@ -25,7 +25,7 @@ export function useNotifications() {
   });
 }
 
-/** How many Notifications are unseen, every 30 s, for the sidebar. */
+/** How many Notifications are unseen, every 30 s, for the bell. */
 export function useUnseenNotifications() {
   return useQuery({
     queryKey: keys.unseen,

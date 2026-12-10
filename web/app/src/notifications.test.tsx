@@ -58,26 +58,23 @@ function webhookApi(host = ""): Api {
   };
 }
 
-describe("the Notifications link", () => {
-  it("counts the unseen Notifications beside the bell, in both widths", async () => {
-    const { user } = renderApp("/", {
+describe("the bell", () => {
+  it("counts the unseen Notifications in the top bar, and the sidebar has no Notifications entry", async () => {
+    renderApp("/", {
       api: {
         ...overviewApi(),
         ...notificationsApi([aNotification(), aNotification({ id: "n2" })]),
       },
     });
 
-    const link = await screen.findByRole("link", { name: "Notifications, 2 unseen" });
-    expect(link).toHaveAttribute("href", "/notifications");
-    expect(link).toHaveTextContent(/^Notifications2$/);
-    expect(within(link).getByText("2")).not.toHaveClass("sr-only");
-
-    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    const rail = screen.getByRole("link", { name: "Notifications, 2 unseen" });
-    expect(within(rail).getByText("2")).not.toHaveClass("sr-only");
-    expect(within(rail).getByText("Notifications")).toHaveClass("sr-only");
-    while (document.activeElement !== rail) await user.tab();
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Notifications, 2 unseen");
+    const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
+    expect(bell.closest("header")).toHaveAttribute("aria-label", "Top bar");
+    expect(bell).toHaveTextContent(/^2$/);
+    expect(
+      within(screen.getByRole("navigation", { name: "Dashboard" })).queryByRole("link", {
+        name: /Notifications/,
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows no count while every Notification is seen", async () => {
@@ -85,8 +82,159 @@ describe("the Notifications link", () => {
       api: { ...overviewApi(), ...notificationsApi([aNotification({ seen: true })]) },
     });
 
-    const link = await screen.findByRole("link", { name: "Notifications" });
-    expect(link).toHaveTextContent(/^Notifications$/);
+    const bell = await screen.findByRole("button", { name: "Notifications" });
+    expect(bell).toHaveTextContent(/^$/);
+  });
+
+  it("opens a panel of cards, newest first, and marks them all seen", async () => {
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...notificationsApi([
+          aNotification({
+            id: "n2",
+            subject: { id: "app-2", name: "api", project_id: "p1", project_name: "shop" },
+            message: "api in shop failed to deploy: pull: denied",
+          }),
+          aNotification({ created_at: new Date(Date.now() - 2 * 3600_000).toISOString() }),
+        ]),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 2 unseen" }));
+
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    expect(within(panel).getByRole("heading", { name: "Notifications" })).toHaveTextContent(
+      /^Notifications$/,
+    );
+    const [newest, older] = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(within(newest!).getByRole("heading", { name: "Deployment failed" })).toBeInTheDocument();
+    expect(newest).toHaveTextContent("api in shop failed to deploy: pull: denied");
+    expect(newest).toHaveTextContent("5m ago");
+    expect(within(newest!).getByRole("link", { name: "Open api" })).toHaveAttribute(
+      "href",
+      "/apps/app-2",
+    );
+    expect(older).toHaveTextContent("storefront in shop failed to deploy: build: compile error");
+    expect(older).toHaveTextContent("2h ago");
+
+    expect(await screen.findByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(1);
+  });
+});
+
+describe("the Notifications panel", () => {
+  async function openPanel(notifications: Notification[]) {
+    const view = renderApp("/", { api: { ...overviewApi(), ...notificationsApi(notifications) } });
+    await view.user.click(await screen.findByRole("button", { name: /^Notifications/ }));
+    return { ...view, panel: await screen.findByRole("dialog", { name: "Notifications" }) };
+  }
+
+  it("titles each card by kind and links it to the page of what failed", async () => {
+    const database = { id: "db-1", name: "main", project_id: "p1", project_name: "shop" };
+    const { panel } = await openPanel([
+      aNotification({ id: "n0" }),
+      aNotification({ id: "n1", kind: "backup_failed", subject: database }),
+      aNotification({ id: "n2", kind: "out_of_memory", subject: database }),
+      aNotification({
+        id: "n3",
+        kind: "certificate_failed",
+        subject: {
+          id: "shop.test",
+          name: "shop.test",
+          project_id: "p1",
+          project_name: "shop",
+          app_id: "app-1",
+        },
+      }),
+      aNotification({
+        id: "n4",
+        kind: "dashboard_certificate_failed",
+        subject: {
+          id: "dashboard-certificate",
+          name: "Dashboard certificate",
+          project_id: "",
+          project_name: "",
+        },
+      }),
+      aNotification({
+        id: "n5",
+        kind: "node_status_worse",
+        subject: { id: "node", name: "node-1", project_id: "", project_name: "" },
+      }),
+    ]);
+
+    const cards = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(
+      cards.map((card) => {
+        const link = within(card).getByRole("link");
+        return [
+          within(card).getByRole("heading").textContent,
+          link.textContent,
+          link.getAttribute("href"),
+        ];
+      }),
+    ).toEqual([
+      ["Deployment failed", "Open storefront", "/apps/app-1"],
+      ["Backup failed", "Open main", "/databases/db-1"],
+      ["Database ran out of memory", "Open main", "/databases/db-1"],
+      ["Certificate failed", "Open shop.test", "/apps/app-1"],
+      ["Dashboard certificate failed", "Open Overview", "/"],
+      ["Node status worse", "Open Overview", "/"],
+    ]);
+  });
+
+  it("says what will appear there when there are none", async () => {
+    const { panel } = await openPanel([]);
+
+    expect(
+      await within(panel).findByText(
+        "No Notifications yet. Pantalan tells you here when something fails while you aren't watching.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("links to the Notifications page from its footer", async () => {
+    const { user, panel } = await openPanel([aNotification()]);
+
+    const footer = within(panel).getByRole("link", { name: "All notifications & webhook" });
+    expect(footer).toHaveAttribute("href", "/notifications");
+    await user.click(footer);
+
+    expect(
+      await screen.findByRole("heading", { name: "Notifications", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument();
+  });
+
+  it("works by keyboard, and Escape closes it with focus back on the bell", async () => {
+    const { user } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi([aNotification()]) },
+    });
+    const bell = await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+    while (document.activeElement !== bell) await user.tab();
+
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    await within(panel).findByRole("link", { name: "Open storefront" });
+    const visited: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      await user.tab();
+      visited.push(document.activeElement?.textContent ?? "");
+    }
+    expect(visited).toEqual(["Open storefront", "All notifications & webhook"]);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument(),
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Notifications/ }));
   });
 });
 
@@ -127,10 +275,6 @@ describe("the Notifications page", () => {
       expect(
         calls.some((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
       ).toBe(true),
-    );
-    expect(await screen.findByRole("link", { name: "Notifications" })).toHaveAttribute(
-      "aria-current",
-      "page",
     );
   });
 
