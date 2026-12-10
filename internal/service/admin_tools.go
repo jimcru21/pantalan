@@ -9,72 +9,128 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// PgAdminImage is the pgAdmin every Project's PostgreSQL Databases are
-// browsed with: fixed by each Pantalan release, pulled on first use.
-const PgAdminImage = "dpage/pgadmin4:9.19"
+// The admin tools every Project's Databases are browsed with, one per
+// engine: fixed by each Pantalan release, pulled on first use.
+const (
+	PgAdminImage    = "dpage/pgadmin4:9.19"
+	PhpMyAdminImage = "phpmyadmin:5.2.3"
+)
 
-// pgAdminMemory is pgAdmin's own memory limit: it idles near 230 MiB.
-const pgAdminMemory = 512 << 20
+const (
+	// Each tool's own memory limit: pgAdmin idles near 230 MiB,
+	// phpMyAdmin near 39 MiB.
+	pgAdminMemory    = 512 << 20
+	phpMyAdminMemory = 256 << 20
+	// adminToolIdle is how long a tool runs without a request before it
+	// is stopped.
+	adminToolIdle = 30 * time.Minute
+	adminToolPort = 80
+)
 
 type AdminToolDeps struct {
 	Databases DatabaseRepository
 	Runtime   Runtime
 	Log       *slog.Logger
+	// Now is the clock a tool's idle time is measured by; nil means
+	// time.Now.
+	Now func() time.Time
 }
 
-// AdminToolService runs each Project's pgAdmin: one for all its
-// PostgreSQL Databases, logged in to each as its own user, on the
-// Project's Databases network (which no App joins), its port published
-// on the Node's loopback for the Dashboard's second port to proxy to.
+// AdminToolService runs each Project's admin tools: one pgAdmin for all
+// its PostgreSQL Databases and one phpMyAdmin for all its MariaDB ones,
+// each logged in to every Database as its own user, on the Project's
+// Databases network (which no App joins), its port published on the
+// Node's loopback for the Dashboard's second port to proxy to.
+//
+// A tool is created on the first Open, stopped after adminToolIdle
+// without a request (RunIdleStop) and started again on the next Open,
+// and removed whenever a Database of its engine in the Project is
+// created, deleted or given a new password (Changed): the next Open
+// creates it afresh.
 type AdminToolService struct {
 	deps  AdminToolDeps
 	mu    sync.Mutex
-	tools map[string]*adminTool // by Project ID
+	tools map[toolKey]*adminTool
 }
 
-// adminTool is what Pantalan knows of a Project's pgAdmin: where it
+type toolKey struct {
+	project string
+	engine  domain.Engine
+}
+
+// adminTool is what Pantalan knows of a Project's tool: where it
 // answers, or that it is being started, or why its start failed.
 type adminTool struct {
 	upstream string
 	starting bool
 	err      error
+	// stale: a Database changed while it was starting, or removing it
+	// failed; it lists Databases as they were.
+	stale bool
+	used  time.Time // its last request
+}
+
+// adminToolKind is one engine's admin tool.
+type adminToolKind struct {
+	name, engineName, segment, label string
+	container                        func(projectID string, dbs []domain.Database) ContainerSpec
+}
+
+func adminToolOf(engine domain.Engine) adminToolKind {
+	if engine == domain.EngineMariaDB {
+		return adminToolKind{"phpMyAdmin", "MariaDB", "phpmyadmin", domain.PhpMyAdminLabel, PhpMyAdminContainer}
+	}
+	return adminToolKind{"pgAdmin", "PostgreSQL", "pgadmin", domain.PgAdminLabel, PgAdminContainer}
+}
+
+func (k adminToolKind) containerName(projectID string) string {
+	return "pantalan-" + k.segment + "-" + projectID
 }
 
 func NewAdminToolService(deps AdminToolDeps) *AdminToolService {
-	return &AdminToolService{deps: deps, tools: map[string]*adminTool{}}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	return &AdminToolService{deps: deps, tools: map[toolKey]*adminTool{}}
 }
 
-// PgAdmin returns the address the Project's pgAdmin answers on, starting
-// it in the background (pulling its image may take minutes) when it
-// isn't running: then, and until it is, the address is "". It returns
-// domain.ErrNotFound when the Project has no PostgreSQL Database, and
-// once why the last start failed, the next call trying again.
-func (s *AdminToolService) PgAdmin(ctx context.Context, projectID string) (string, error) {
-	dbs, err := s.deps.Databases.ListDatabases(ctx)
+// Open returns the address the Project's admin tool for engine answers
+// on, starting it in the background (pulling its image may take
+// minutes) when it isn't running: then, and until it is, the address is
+// "". It returns domain.ErrNotFound when the Project has no Database of
+// that engine, and once why the last start failed, the next call trying
+// again. Every call counts as a request to the tool.
+func (s *AdminToolService) Open(ctx context.Context, projectID string, engine domain.Engine) (string, error) {
+	kind := adminToolOf(engine)
+	// Under the lock, so a Changed can't slip between the list and the start.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
 		return "", err
 	}
-	var postgres []domain.Database
-	for _, db := range dbs {
-		if db.ProjectID == projectID && db.Engine == domain.EnginePostgreSQL {
-			postgres = append(postgres, db)
+	var dbs []domain.Database
+	for _, db := range all {
+		if db.ProjectID == projectID && db.Engine == engine {
+			dbs = append(dbs, db)
 		}
 	}
-	if len(postgres) == 0 {
-		return "", fmt.Errorf("%w: the Project has no PostgreSQL Database", domain.ErrNotFound)
+	if len(dbs) == 0 {
+		return "", fmt.Errorf("%w: the Project has no %s Database", domain.ErrNotFound, kind.engineName)
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t := s.tools[projectID]
+	key := toolKey{projectID, engine}
+	t := s.tools[key]
 	if t == nil {
 		t = &adminTool{}
-		s.tools[projectID] = t
+		s.tools[key] = t
 	}
+	t.used = s.deps.Now()
 	switch {
 	case t.upstream != "":
 		return t.upstream, nil
@@ -84,58 +140,139 @@ func (s *AdminToolService) PgAdmin(ctx context.Context, projectID string) (strin
 		err, t.err = t.err, nil
 		return "", err
 	}
-	name := pgAdminContainerName(projectID)
+	name := kind.containerName(projectID)
 	running, err := s.deps.Runtime.Running(ctx, name)
 	if ctx.Err() != nil {
-		// The browser gave up on the request: that says nothing about pgAdmin.
+		// The browser gave up on the request: that says nothing about the tool.
 		return "", ctx.Err()
 	}
-	if err == nil && running {
-		if t.upstream, err = s.deps.Runtime.Upstream(ctx, name, pgAdminPort); err != nil {
+	if err == nil && running && !t.stale {
+		if t.upstream, err = s.deps.Runtime.Upstream(ctx, name, adminToolPort); err != nil {
 			return "", err
 		}
 		return t.upstream, nil
 	}
-	t.starting = true
-	go s.start(context.WithoutCancel(ctx), projectID, postgres, t)
+	// It exists but is stopped (idle): start it again as it was.
+	resume := err == nil && !t.stale
+	t.starting, t.stale = true, false
+	go s.start(context.WithoutCancel(ctx), key, dbs, t, resume)
 	return "", nil
 }
 
-// Forget drops where the Project's pgAdmin answers, once it didn't: Docker
-// may have restarted it on another port. The next PgAdmin asks again.
-func (s *AdminToolService) Forget(projectID string) {
+// Forget drops where the Project's tool for engine answers, once it
+// didn't: Docker may have restarted it on another port. The next Open
+// asks again.
+func (s *AdminToolService) Forget(projectID string, engine domain.Engine) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if t := s.tools[projectID]; t != nil {
+	if t := s.tools[toolKey{projectID, engine}]; t != nil {
 		t.upstream = ""
 	}
 }
 
-// start replaces whatever is left of the Project's pgAdmin with a new
-// one listing dbs.
-func (s *AdminToolService) start(ctx context.Context, projectID string, dbs []domain.Database, t *adminTool) {
-	err := s.deps.Runtime.RemoveLabelled(ctx, domain.PgAdminLabel, projectID)
-	if err == nil {
-		err = s.deps.Runtime.EnsureNetwork(ctx, databasesNetworkName(projectID), map[string]string{domain.ProjectLabel: projectID})
+// Changed removes the Project's tool for engine, as a Database of that
+// engine was created, deleted or given a new password: the next Open
+// creates one listing the Databases as they are now, and with the
+// Project's last such Database the tool is gone.
+func (s *AdminToolService) Changed(ctx context.Context, projectID string, engine domain.Engine) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := toolKey{projectID, engine}
+	if t := s.tools[key]; t != nil && t.starting {
+		t.stale = true // its start removes it once it ends
+		return
 	}
+	s.remove(context.WithoutCancel(ctx), key)
+}
+
+// remove removes the tool's container and forgets it; if Docker won't,
+// the next Open replaces it. s.mu must be held.
+func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
+	kind := adminToolOf(key.engine)
+	if err := s.deps.Runtime.RemoveLabelled(ctx, kind.label, key.project); err != nil {
+		s.deps.Log.Error("remove "+kind.name, "project", key.project, "err", err)
+		s.tools[key] = &adminTool{stale: true}
+		return
+	}
+	delete(s.tools, key)
+}
+
+// RunIdleStop stops, without removing, every tool that has had no
+// request for adminToolIdle, checking on each tick until ctx ends.
+func (s *AdminToolService) RunIdleStop(ctx context.Context, ticks <-chan time.Time) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			s.stopIdle(ctx)
+		}
+	}
+}
+
+// shortcut: stops run one after another under s.mu, so an Open waits for them (seconds each); stop outside the lock if that bites.
+func (s *AdminToolService) stopIdle(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, t := range s.tools {
+		switch {
+		case t.starting || s.deps.Now().Sub(t.used) < adminToolIdle:
+		case t.stale:
+			s.remove(ctx, key)
+		default:
+			kind := adminToolOf(key.engine)
+			if err := s.deps.Runtime.Stop(ctx, kind.containerName(key.project)); err != nil {
+				s.deps.Log.Error("stop idle "+kind.name, "project", key.project, "err", err)
+				continue
+			}
+			delete(s.tools, key)
+		}
+	}
+}
+
+// start starts the tool again when resume, or else (or when that fails)
+// replaces whatever is left of it with a new one listing dbs.
+func (s *AdminToolService) start(ctx context.Context, key toolKey, dbs []domain.Database, t *adminTool, resume bool) {
+	kind := adminToolOf(key.engine)
+	name := kind.containerName(key.project)
 	var c Container
-	if err == nil {
-		c, err = s.deps.Runtime.Start(ctx, PgAdminContainer(projectID, dbs))
+	var err error
+	if resume {
+		if err = s.deps.Runtime.Resume(ctx, name); err == nil {
+			c.Upstream, err = s.deps.Runtime.Upstream(ctx, name, adminToolPort)
+		}
+	}
+	if !resume || err != nil {
+		err = s.deps.Runtime.RemoveLabelled(ctx, kind.label, key.project)
+		if err == nil {
+			err = s.deps.Runtime.EnsureNetwork(ctx, databasesNetworkName(key.project), map[string]string{domain.ProjectLabel: key.project})
+		}
+		if err == nil {
+			c, err = s.deps.Runtime.Start(ctx, kind.container(key.project, dbs))
+		}
 	}
 	if err != nil {
-		s.deps.Log.Error("start pgAdmin", "project", projectID, "err", err)
-		err = fmt.Errorf("pgAdmin didn't start: %w", err)
+		s.deps.Log.Error("start "+kind.name, "project", key.project, "err", err)
+		err = fmt.Errorf("%s didn't start: %w", kind.name, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t.starting, t.upstream, t.err = false, c.Upstream, err
+	t.starting = false
+	if t.stale {
+		s.remove(ctx, key)
+		return
+	}
+	t.upstream, t.err = c.Upstream, err
 }
 
-// PgAdminPath is where the Project's pgAdmin is served on the
-// Dashboard's second port; pgAdmin itself serves under it.
-func PgAdminPath(projectID string) string { return "/pgadmin/" + projectID + "/" }
+// AdminToolName is the name of engine's admin tool.
+func AdminToolName(engine domain.Engine) string { return adminToolOf(engine).name }
 
-const pgAdminPort = 80
+// AdminToolPath is where the Project's admin tool for engine is served
+// on the Dashboard's second port; the tool itself serves under it.
+func AdminToolPath(engine domain.Engine, projectID string) string {
+	return "/" + adminToolOf(engine).segment + "/" + projectID + "/"
+}
 
 // pgAdminStart writes the server list and the passwords pgAdmin's
 // entrypoint loads at its first start from the environment into files,
@@ -161,9 +298,9 @@ func PgAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
 	}
 	list, _ := json.Marshal(map[string]any{"Servers": servers})
 	return ContainerSpec{
-		Name:       pgAdminContainerName(projectID),
+		Name:       adminToolOf(domain.EnginePostgreSQL).containerName(projectID),
 		Image:      PgAdminImage,
-		Port:       pgAdminPort,
+		Port:       adminToolPort,
 		Labels:     map[string]string{domain.PgAdminLabel: projectID},
 		Network:    databasesNetworkName(projectID),
 		Alias:      "pgadmin",
@@ -182,12 +319,47 @@ func PgAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
 			"PGADMIN_DISABLE_POSTFIX":                 "1",
 			"PGADMIN_SERVER_JSON_FILE":                "/tmp/servers.json",
 			"PGPASS_FILE":                             "/tmp/pgpass",
-			"SCRIPT_NAME":                             strings.TrimSuffix(PgAdminPath(projectID), "/"),
+			"SCRIPT_NAME":                             strings.TrimSuffix(AdminToolPath(domain.EnginePostgreSQL, projectID), "/"),
 		},
 	}
 }
 
-func pgAdminContainerName(projectID string) string { return "pantalan-pgadmin-" + projectID }
+// phpMyAdminStart writes the server list phpMyAdmin's image includes
+// last, and serves phpMyAdmin under its path on the second port, then
+// runs the image's entrypoint.
+const phpMyAdminStart = `printf '%s' "$PANTALAN_CONFIG" > /etc/phpmyadmin/config.user.inc.php && printf 'Alias %s /var/www/html\n' "$PANTALAN_PATH" > /etc/apache2/conf-enabled/pantalan.conf && unset PANTALAN_CONFIG PANTALAN_PATH && exec /docker-entrypoint.sh apache2-foreground`
+
+// PhpMyAdminContainer is how the Project's phpMyAdmin runs: logged in to
+// each of dbs (config authentication, so with no login page) as its own
+// user, reached at its Internal name. It is never given the root
+// password, and may reach no other server.
+func PhpMyAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
+	config := "<?php\n$cfg['AllowArbitraryServer'] = false;\n$cfg['Servers'] = [];\n"
+	for i, db := range dbs {
+		config += fmt.Sprintf("$cfg['Servers'][%d] = ['host' => %s, 'port' => '3306', 'verbose' => %s, 'auth_type' => 'config', 'user' => %s, 'password' => %s, 'AllowNoPassword' => false];\n",
+			i+1, phpString(domain.InternalName(db.Name)), phpString(db.Name), phpString(db.Username), phpString(db.Password))
+	}
+	return ContainerSpec{
+		Name:       adminToolOf(domain.EngineMariaDB).containerName(projectID),
+		Image:      PhpMyAdminImage,
+		Port:       adminToolPort,
+		Labels:     map[string]string{domain.PhpMyAdminLabel: projectID},
+		Network:    databasesNetworkName(projectID),
+		Alias:      "phpmyadmin",
+		Memory:     phpMyAdminMemory,
+		Entrypoint: "/bin/sh",
+		Args:       []string{"-c", phpMyAdminStart},
+		Env: map[string]string{
+			"PANTALAN_CONFIG": config,
+			"PANTALAN_PATH":   strings.TrimSuffix(AdminToolPath(domain.EngineMariaDB, projectID), "/"),
+		},
+	}
+}
+
+// phpString is s as a single-quoted PHP string.
+func phpString(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+}
 
 // databasesNetworkName is the Docker network a Project's Databases and
 // admin tools share, and no App joins: the admin tools ask for no

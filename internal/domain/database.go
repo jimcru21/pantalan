@@ -16,6 +16,10 @@ const DatabaseLabel = "pantalan.database"
 // Project's ID.
 const PgAdminLabel = "pantalan.pgadmin"
 
+// PhpMyAdminLabel marks a Project's phpMyAdmin container; its value is
+// the Project's ID.
+const PhpMyAdminLabel = "pantalan.phpmyadmin"
+
 // Engine is the server a Database runs.
 type Engine string
 

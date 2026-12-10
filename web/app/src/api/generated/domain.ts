@@ -167,6 +167,11 @@ export const DatabaseLabel = "pantalan.database";
  */
 export const PgAdminLabel = "pantalan.pgadmin";
 /**
+ * PhpMyAdminLabel marks a Project's phpMyAdmin container; its value is
+ * the Project's ID.
+ */
+export const PhpMyAdminLabel = "pantalan.phpmyadmin";
+/**
  * Engine is the server a Database runs.
  */
 export type Engine = string;

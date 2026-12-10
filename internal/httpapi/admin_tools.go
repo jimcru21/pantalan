@@ -18,15 +18,13 @@ import (
 
 // openAdminTool sends the browser to the Database's admin tool on the
 // Dashboard's second port, at the host the browser reached the Dashboard
-// by. The Dashboard's "Open pgAdmin" links here, in a new tab.
+// by. The Dashboard's "Open pgAdmin" and "Open phpMyAdmin" link here, in
+// a new tab.
 func (h *handler) openAdminTool(w http.ResponseWriter, r *http.Request) {
 	db, err := h.deps.Databases.Get(r.Context(), r.PathValue("id"))
 	switch {
 	case err != nil:
 		h.writeError(w, err)
-		return
-	case db.Engine != domain.EnginePostgreSQL:
-		h.writeError(w, fmt.Errorf("%w: no admin tool for %s yet", domain.ErrNotFound, db.Engine))
 		return
 	case db.State != domain.DatabaseRunning:
 		h.writeError(w, fmt.Errorf("%w: the Database isn't running", domain.ErrConflict))
@@ -40,7 +38,7 @@ func (h *handler) openAdminTool(w http.ResponseWriter, r *http.Request) {
 		host = r.Host // no port: the browser's default
 	}
 	host = net.JoinHostPort(strings.Trim(host, "[]"), h.deps.AdminToolsPort)
-	http.Redirect(w, r, "https://"+host+service.PgAdminPath(db.ProjectID), http.StatusSeeOther)
+	http.Redirect(w, r, "https://"+host+service.AdminToolPath(db.Engine, db.ProjectID), http.StatusSeeOther)
 }
 
 // NewAdminToolsHandler serves the Projects' admin tools on the
@@ -51,7 +49,9 @@ func (h *handler) openAdminTool(w http.ResponseWriter, r *http.Request) {
 func NewAdminToolsHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/pgadmin/{project}/", h.pgAdmin)
+	for _, engine := range []domain.Engine{domain.EnginePostgreSQL, domain.EngineMariaDB} {
+		mux.HandleFunc(service.AdminToolPath(engine, "{project}"), h.adminTool(engine))
+	}
 	return logRequests(deps.Log, requireSession(deps.Sessions, deps.Log, mux))
 }
 
@@ -76,45 +76,48 @@ func requireSession(sessions Sessions, log *slog.Logger, next http.Handler) http
 	})
 }
 
-// pgAdmin proxies to the Project's pgAdmin, with its path unchanged
-// (pgAdmin serves under it), or shows the Starting page while it isn't
-// answering yet.
-func (h *handler) pgAdmin(w http.ResponseWriter, r *http.Request) {
-	project := r.PathValue("project")
-	upstream, err := h.deps.AdminTools.PgAdmin(r.Context(), project)
-	switch {
-	case errors.Is(err, domain.ErrNotFound):
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	case upstream == "":
-		starting(w)
-		return
+// adminTool proxies to the Project's admin tool for engine, with its
+// path unchanged (the tool serves under it), or shows the Starting page
+// while it isn't answering yet.
+func (h *handler) adminTool(engine domain.Engine) http.HandlerFunc {
+	name := service.AdminToolName(engine)
+	return func(w http.ResponseWriter, r *http.Request) {
+		project := r.PathValue("project")
+		upstream, err := h.deps.AdminTools.Open(r.Context(), project, engine)
+		switch {
+		case errors.Is(err, domain.ErrNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		case upstream == "":
+			starting(w, name)
+			return
+		}
+		target := &url.URL{Scheme: "http", Host: upstream}
+		proxy := &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(target)
+				pr.SetXForwarded()
+				pr.Out.Host = pr.In.Host
+				// pgAdmin trusts these from its proxy; only Pantalan sets them.
+				for _, k := range []string{"X-Script-Name", "X-Scheme", "X-Forwarded-Port", "X-Forwarded-Prefix"} {
+					pr.Out.Header.Del(k)
+				}
+				withoutSessionCookie(pr.Out)
+			},
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+				if r.Context().Err() != nil {
+					return // the browser gave up on it, not the tool
+				}
+				// Not listening yet, or Docker restarted it on another port.
+				h.deps.AdminTools.Forget(project, engine)
+				starting(w, name)
+			},
+		}
+		proxy.ServeHTTP(w, r)
 	}
-	target := &url.URL{Scheme: "http", Host: upstream}
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
-			pr.SetXForwarded()
-			pr.Out.Host = pr.In.Host
-			// pgAdmin trusts these from its proxy; only Pantalan sets them.
-			for _, k := range []string{"X-Script-Name", "X-Scheme", "X-Forwarded-Port", "X-Forwarded-Prefix"} {
-				pr.Out.Header.Del(k)
-			}
-			withoutSessionCookie(pr.Out)
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if r.Context().Err() != nil {
-				return // the browser gave up on it, not pgAdmin
-			}
-			// Not listening yet, or Docker restarted it on another port.
-			h.deps.AdminTools.Forget(project)
-			starting(w)
-		},
-	}
-	proxy.ServeHTTP(w, r)
 }
 
 // withoutSessionCookie removes the Dashboard's session cookie from r,
@@ -133,15 +136,15 @@ func withoutSessionCookie(r *http.Request) {
 // in its place.
 const startingPage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="2">
-<title>Starting pgAdmin…</title></head>
-<body><h1>Starting pgAdmin…</h1>
-<p>This page switches to pgAdmin as soon as it answers. Its first start takes about a minute.</p></body></html>
+<title>Starting TOOL…</title></head>
+<body><h1>Starting TOOL…</h1>
+<p>This page switches to TOOL as soon as it answers. A first start can take about a minute.</p></body></html>
 `
 
-func starting(w http.ResponseWriter) {
+func starting(w http.ResponseWriter, tool string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Retry-After", "2")
 	w.WriteHeader(http.StatusServiceUnavailable)
-	io.WriteString(w, startingPage)
+	io.WriteString(w, strings.ReplaceAll(startingPage, "TOOL", tool))
 }

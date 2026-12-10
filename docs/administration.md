@@ -97,7 +97,7 @@ keeps them in `/etc/pantalan/pantalan.env`; after editing it, run
 |---|---|---|
 | `PANTALAN_ADMIN_TOKEN` | *(required)* | Bearer token for `/api` |
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | HTTPS: Dashboard, API, webhooks, `/healthz` |
-| `PANTALAN_ADMIN_TOOLS_ADDR` | `:8444` | HTTPS: the Databases' admin tools (pgAdmin), on their own origin so a tool can't act on the Dashboard. Only the signed-in Admin's Dashboard session gets in (the Admin Token is refused). If it can't be bound, Pantalan logs it and the tools stay off |
+| `PANTALAN_ADMIN_TOOLS_ADDR` | `:8444` | HTTPS: the Databases' admin tools (pgAdmin, phpMyAdmin), on their own origin so a tool can't act on the Dashboard. Only the signed-in Admin's Dashboard session gets in (the Admin Token is refused). If it can't be bound, Pantalan logs it and the tools stay off |
 | `PANTALAN_PROXY_ADDR` | `:80` | Public app traffic |
 | `PANTALAN_PROXY_TLS_ADDR` | `:443` | Public app traffic over HTTPS (TLS 1.2 or later), for Domains with a Certificate. If it can't be bound, Pantalan logs it and serves HTTP only |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | The database (`pantalan.db`), build checkouts, logs, `tls/`, the Domains' Certificates in `certs/` |

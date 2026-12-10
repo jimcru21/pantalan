@@ -37,6 +37,9 @@ type DatabaseDeps struct {
 	Runtime   Runtime
 	// Containers reads the Database Log.
 	Containers ContainerLogs
+	// AdminTools is told of each Database created, deleted or given a
+	// new password, so its Project's admin tool lists it as it is.
+	AdminTools *AdminToolService
 	// BackupDir is where Backups are kept, one folder per Database.
 	BackupDir string
 	Log       *slog.Logger
@@ -100,6 +103,7 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
 		return domain.Database{}, fmt.Errorf("create database: %w", err)
 	}
+	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	s.launch(ctx, db, func(ctx context.Context) { s.start(ctx, db) })
@@ -223,7 +227,8 @@ func (s *DatabaseService) relaunch(ctx context.Context, db domain.Database) (dom
 func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
-	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
 		return err
 	}
 	if err := s.refuseBusy(id); err != nil {
@@ -240,7 +245,11 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 	if err := os.RemoveAll(filepath.Join(s.deps.BackupDir, id)); err != nil {
 		return fmt.Errorf("remove the backups: %w", err)
 	}
-	return s.deps.Databases.DeleteDatabase(ctx, id)
+	if err := s.deps.Databases.DeleteDatabase(ctx, id); err != nil {
+		return err
+	}
+	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
+	return nil
 }
 
 // launch runs run in the background as db's start, until it ends or an

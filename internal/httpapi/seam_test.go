@@ -43,6 +43,8 @@ type seam struct {
 	hashWait *fakeTimer // AdminService's wait for a hash slot
 	admins   *service.AdminService
 	apps     *service.AppService
+	// adminTools runs the Projects' admin tools.
+	adminTools *service.AdminToolService
 	// databases is the handler's DatabaseService (see restartDatabases).
 	databases *service.DatabaseService
 	deployer  *service.Deployer
@@ -187,7 +189,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	})
 	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
 	s.backupDir = t.TempDir()
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, BackupDir: s.backupDir, Log: log, Now: s.clock.Now, After: s.clock.After})
+	s.adminTools = service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: s.runtime, Log: log, Now: s.clock.Now})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Log: log, Now: s.clock.Now, After: s.clock.After})
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -215,7 +218,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		AdminToken:     adminToken,
 		WebhookSecret:  cfg.webhookSecret,
 		Dashboard:      dash,
-		AdminTools:     service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: s.runtime, Log: log}),
+		AdminTools:     s.adminTools,
 		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		Log:            log,
 	}
@@ -247,7 +250,7 @@ func (s *seam) restartCertificates() {
 // handler reads it. The one before keeps waiting on the clock.
 func (s *seam) restartDatabases() {
 	s.t.Helper()
-	*s.databases = *service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, BackupDir: s.backupDir, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	*s.databases = *service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.databases.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover databases: %v", err)
 	}
