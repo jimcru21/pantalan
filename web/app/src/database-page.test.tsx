@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
 import type { Backup } from "@/api/generated/domain";
@@ -8,6 +8,8 @@ import type {
   DatabaseConnection,
   BackupSchedule,
   DatabasePassword,
+  DatabaseCapacity,
+  DatabaseSize,
   ErrorResponse,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
@@ -36,6 +38,8 @@ function databasePageApi(
     "GET /api/v1/databases/db1/connection": () => json<DatabaseConnection>({ password, url }),
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
+    "GET /api/v1/databases/capacity": () =>
+      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, databases_memory: 256 * 2 ** 20 }),
   };
   const set = (f: Partial<Database>) => (current = { ...current, ...f });
   const action = (state: Database["state"]) => () => json<Database>(set({ state }));
@@ -595,5 +599,114 @@ describe("changing the password", () => {
     const connection = screen.getByRole("region", { name: "Connection" });
     await user.click(within(connection).getByRole("button", { name: "Reveal" }));
     expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
+  });
+});
+
+describe("changing the Size", () => {
+  const GiB = 2 ** 30;
+  // databasePageApi whose size route changes the Size and answers the
+  // Database starting again, or still stopped, at it.
+  function sizeApi(fields: Partial<Database> = {}, apps: AppListItem[] = []) {
+    const api = databasePageApi(fields, apps);
+    let current: Database = { ...db, ...fields };
+    api["GET /api/v1/databases/db1"] = () => json<Database>(current);
+    api["PUT /api/v1/databases/db1/size"] = async (req) => {
+      const { size } = (await req.json()) as DatabaseSize;
+      const state = current.state === "stopped" ? "stopped" : "starting";
+      current = { ...current, size, state };
+      return json<Database>(current);
+    };
+    return api;
+  }
+
+  async function openSettings(api: Api) {
+    const view = await openPage("/databases/db1/settings", api);
+    const panel = screen.getByRole("region", { name: "Size" });
+    return { ...view, panel, sizes: within(panel) };
+  }
+
+  it("shows the Size cards in Settings with the current one picked", async () => {
+    const { sizes } = await openSettings(sizeApi({ size: "medium" }));
+
+    expect(sizes.getByRole("radio", { name: /^Medium/ })).toBeChecked();
+    expect(sizes.getByRole("radio", { name: /^Medium/ }).closest("label")).toHaveTextContent(
+      "1 CPU · 512 MB · 50 connections",
+    );
+  });
+
+  it("asks first, warning of a short outage and naming the Linked Apps, then changes it", async () => {
+    const apps = [
+      anAppListItem({ id: "app1", name: "web", links: ["db1"] }),
+      anAppListItem({ id: "app3", name: "blog", links: [] }),
+    ];
+    const { user, sizes, calls } = await openSettings(sizeApi({}, apps));
+    await screen.findByText("Small", { selector: "dd" });
+
+    await user.click(sizes.getByRole("radio", { name: /^Large/ }));
+
+    const dialog = screen.getByRole("dialog", { name: "Change the Size of main-db to Large?" });
+    expect(dialog).toHaveTextContent(/short outage/);
+    expect(await within(dialog).findByText(/web/)).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("blog");
+    expect(dialog).not.toHaveTextContent(/connections/);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Change Size" }));
+
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    const puts = calls.filter((c) => c.method === "PUT");
+    expect(puts.map((c) => c.path)).toEqual(["/api/v1/databases/db1/size"]);
+    expect(await screen.findByText("Starting")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent("Large");
+    expect(sizes.getByRole("radio", { name: /^Large/ })).toBeChecked();
+  });
+
+  it("notes the lower connection limit when shrinking, and Cancel keeps the Size", async () => {
+    const { user, sizes, calls } = await openSettings(sizeApi({ size: "large" }));
+
+    await user.click(sizes.getByRole("radio", { name: /^Small/ }));
+    const dialog = screen.getByRole("dialog", { name: "Change the Size of main-db to Small?" });
+    expect(dialog).toHaveTextContent("at most 30 connections, down from 100");
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(sizes.getByRole("radio", { name: /^Large/ })).toBeChecked();
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
+  it("keeps a stopped Database stopped", async () => {
+    const { user, sizes } = await openSettings(sizeApi({ state: "stopped" }));
+
+    await user.click(sizes.getByRole("radio", { name: /^Medium/ }));
+    const dialog = screen.getByRole("dialog", { name: "Change the Size of main-db to Medium?" });
+    expect(dialog).toHaveTextContent(/stays stopped/);
+    await user.click(within(dialog).getByRole("button", { name: "Change Size" }));
+
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    expect(screen.getByText("Stopped")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent("Medium");
+  });
+
+  it("greys out Sizes larger than the Node and warns when all Databases would exceed its memory", async () => {
+    const api = sizeApi({ size: "medium" });
+    api["GET /api/v1/databases/capacity"] = () =>
+      json<DatabaseCapacity>({ cpus: 1, memory: 1.25 * GiB, databases_memory: 1 * GiB });
+    const { user, sizes } = await openSettings(api);
+
+    await waitFor(() => expect(sizes.getByRole("radio", { name: /^XLarge/ })).toBeDisabled());
+    expect(sizes.getByRole("radio", { name: /^2XLarge/ })).toBeDisabled();
+    expect(sizes.getByText(/larger than this Node are unavailable/)).toBeInTheDocument();
+
+    // Its own 512 MB is replaced, not added: 1 GiB - 512 MB + 1 GiB.
+    await user.click(sizes.getByRole("radio", { name: /^Large/ }));
+    const dialog = screen.getByRole("dialog", { name: "Change the Size of main-db to Large?" });
+    expect(dialog).toHaveTextContent(
+      /All Databases together would get 1\.5 GiB, more memory than this Node has/,
+    );
+  });
+
+  it("is refused while a Backup runs", async () => {
+    const { sizes } = await openSettings(sizeApi({ activity: "backing_up" }));
+
+    for (const radio of sizes.getAllByRole("radio")) expect(radio).toBeDisabled();
   });
 });

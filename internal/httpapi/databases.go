@@ -44,6 +44,12 @@ type DatabasePassword struct {
 	Password string `json:"password"`
 }
 
+// DatabaseSize is the body of PUT /api/v1/databases/{id}/size: one of
+// the five Sizes.
+type DatabaseSize struct {
+	Size domain.Size `json:"size" tstype:"domain.Size"`
+}
+
 // BackupSchedule is the body of PUT /api/v1/databases/{id}/backup-schedule:
 // whether the Database is backed up at 02:00 each day, and how many of
 // those scheduled Backups are kept, from 1 to 30.
@@ -178,6 +184,22 @@ func (h *handler) changeDatabasePassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// changeDatabaseSize answers the Database as the change left it:
+// starting again at its new Size, or still stopped.
+func (h *handler) changeDatabaseSize(w http.ResponseWriter, r *http.Request) {
+	var req DatabaseSize
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	db, err := h.deps.Databases.ChangeSize(r.Context(), r.PathValue("id"), req.Size)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, databaseOf(db))
 }
 
 func (h *handler) setBackupSchedule(w http.ResponseWriter, r *http.Request) {
