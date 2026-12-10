@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
-import { isNotFound, liveOf, useApp, useDeployments } from "@/api/apps";
+import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -18,6 +18,7 @@ import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { UsagePanel } from "@/components/usage";
 import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
@@ -140,23 +141,33 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
   );
 }
 
-/** The Overview tab: what's on its way, the App Log, the newest Deployments. */
+/**
+ * The Overview tab: what's on its way, memory and CPU while live, the App
+ * Log, the newest Deployments.
+ */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
   if (!deployments) return null;
   const base = `/apps/${encodeURIComponent(app.id)}`;
+  const live = liveOf(deployments);
   return (
     <>
       <DeploymentsInProgress deployments={deployments} />
+      {live && <Usage appId={app.id} />}
       <AppLog
         appId={app.id}
-        liveID={liveOf(deployments)?.id}
+        liveID={live?.id}
         logClass="h-72"
         action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
       />
       <Recent deployments={deployments} all={`${base}/deployments`} />
     </>
   );
+}
+
+// The live container's memory against its limit and its CPU now.
+function Usage({ appId }: { appId: string }) {
+  return <UsagePanel stats={useAppStats(appId, true).data} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */

@@ -12,7 +12,7 @@ import {
   DeploymentStarting,
   DeploymentSuperseded,
 } from "@/api/generated/domain";
-import type { App, AppListItem } from "@/api/generated/httpapi";
+import type { App, AppListItem, ContainerStats } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 
 /** Query keys, so mutations can invalidate what they change. */
@@ -21,6 +21,7 @@ export const appKeys = {
   app: (appId: string) => ["apps", appId] as const,
   deployments: (appId: string) => ["apps", appId, "deployments"] as const,
   volumes: (appId: string) => ["apps", appId, "volumes"] as const,
+  stats: (appId: string) => ["apps", appId, "stats"] as const,
 };
 
 /** True for the API's 404: no App (or Deployment) has that ID. */
@@ -83,6 +84,20 @@ export function useDeployments(appId: string) {
     retry: retryUnlessAnswered,
     refetchInterval: (query) =>
       query.state.data?.some((d) => isInProgress(d.status)) ? statusPollMs : false,
+  });
+}
+
+/**
+ * The memory and CPU of the App's live container, every 5 s like the
+ * Node's containers. Not fetched while `enabled` is false.
+ */
+export function useAppStats(appId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: appKeys.stats(appId),
+    queryFn: () => request<ContainerStats>(appPaths.stats(appId)),
+    retry: retryUnlessAnswered,
+    refetchInterval: 5_000,
+    enabled,
   });
 }
 

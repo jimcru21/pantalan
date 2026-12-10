@@ -372,6 +372,15 @@ splitting its multiplexed stdout/stderr frames apart.
   errors, because `EventSource` can't read a status: the Dashboard can
   only say a refused stream was refused.
 
+### App Usage
+
+`GET /api/v1/apps/{id}/stats` answers the memory and CPU of the App's
+live Deployment's container, found by its `pantalan.deployment` label,
+in the Database Usage's shape and read the same way (see Databases). A
+container without a memory limit reports the Node's memory as its limit.
+It is a 409 when the App has no live Deployment or its container isn't
+running.
+
 ### Node overview
 
 The Dashboard's home page shows the Node's health, read by
