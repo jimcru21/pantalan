@@ -311,7 +311,9 @@ describe("live Notifications", () => {
     kept.unshift(aNotification({ id: "n2", message: "api in shop failed to deploy: oops" }));
     act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
 
-    expect(await within(panel).findByText("api in shop failed to deploy: oops")).toBeInTheDocument();
+    expect(
+      await within(panel).findByText("api in shop failed to deploy: oops"),
+    ).toBeInTheDocument();
     const seen = () =>
       calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
     await waitFor(() => expect(seen()).toBe(2));
