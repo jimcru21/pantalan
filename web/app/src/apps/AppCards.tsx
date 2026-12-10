@@ -7,7 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { Link } from "react-router";
-import { Container, GitBranch } from "lucide-react";
+import { Container, Database, GitBranch } from "lucide-react";
 import { BuildImage, DeploymentFailed } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { DeploymentLink } from "@/apps/DeploymentLog";
@@ -32,7 +32,15 @@ import { cn } from "@/lib/utils";
  * way the list stays in creation order.
  * With no Apps, it offers New App in the Project.
  */
-export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: string }) {
+export function AppCards({
+  apps,
+  projectId,
+  databases, // PROTOTYPE: fake list items that are Databases, by id
+}: {
+  apps: AppListItem[];
+  projectId: string;
+  databases?: Map<string, { engine: string; version: string; size: string }>;
+}) {
   const emptyId = useId();
   const cards = useRef(new Map<string, HTMLLIElement>());
   if (apps.length === 0) {
@@ -63,8 +71,10 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
         >
           {apps.map((app) => {
             const latest = app.latest_deployment;
-            const { Icon, source, refLabel, refValue } =
-              app.build_type === BuildImage
+            const db = databases?.get(app.id);
+            const { Icon, source, refLabel, refValue } = db
+              ? { Icon: Database, source: "Database", refLabel: db.engine, refValue: db.version }
+              : app.build_type === BuildImage
                 ? { Icon: Container, source: "Image", refLabel: "Image", refValue: app.image }
                 : {
                     Icon: GitBranch,
@@ -87,7 +97,12 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                 )}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">
+                  <span
+                    className={cn(
+                      "grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground",
+                      db && "rounded-md bg-primary/15 text-primary",
+                    )}
+                  >
                     <Icon role="img" aria-label={source} className="size-4.5" />
                   </span>
                   <div className="grid min-w-0">
@@ -116,7 +131,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                       <span className="text-muted-foreground">{formatAge(latest.created_at)}</span>
                     </>
                   ) : (
-                    <span className="text-muted-foreground">Never deployed</span>
+                    <span className="text-muted-foreground">{db ? "Running" : "Never deployed"}</span>
                   )}
                 </p>
                 {latest?.status === DeploymentFailed && (
@@ -136,6 +151,7 @@ export function AppCards({ apps, projectId }: { apps: AppListItem[]; projectId: 
                 <p className="m-0 flex min-w-0 gap-2 border-t pt-3">
                   <span className="text-muted-foreground">{refLabel}</span>
                   <span className="truncate font-mono text-code">{refValue}</span>
+                  {db && <span className="ml-auto shrink-0 text-muted-foreground">{db.size}</span>}
                   {latest?.commit && (
                     <span className="ml-auto shrink-0 font-mono text-code text-muted-foreground">
                       {formatRevision(latest.commit)}

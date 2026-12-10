@@ -1,13 +1,12 @@
 import { useParams } from "react-router";
 import { isNotFound, useApps } from "@/api/apps";
 import { useProject, useRenameProject } from "@/api/projects";
-import { AppCards } from "@/apps/AppCards";
-import { NewAppButton } from "@/apps/NewAppButton";
 import { FormAlert } from "@/components/form";
 import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
+import { useAddDatabasePrototype } from "@/prototype/AddDatabasePrototype";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 const toList = { to: "/projects", label: "Projects" };
@@ -18,6 +17,7 @@ export function ProjectPage() {
   const project = useProject(projectId);
   const apps = useApps();
   const rename = useRenameProject(projectId);
+  const proto = useAddDatabasePrototype(projectId); // PROTOTYPE
 
   if (isNotFound(project.error)) {
     return (
@@ -43,8 +43,7 @@ export function ProjectPage() {
       crumbs={[toList]}
       actions={
         <>
-          {/* With no Apps, New App is in the empty state instead. */}
-          {own?.length !== 0 && <NewAppButton projectId={p.id} />}
+          {proto.addButton}
           <ProjectNameButton
             key={p.name}
             label="Rename"
@@ -58,7 +57,7 @@ export function ProjectPage() {
       }
     >
       {apps.error && !apps.data && <ErrorCard error={apps.error} />}
-      {own && <AppCards apps={own} projectId={p.id} />}
+      {own && proto.body(own)}
     </Page>
   );
 }
