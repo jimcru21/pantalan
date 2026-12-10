@@ -109,6 +109,57 @@ describe("the Notifications page", () => {
     );
   });
 
+  it("links each kind to the page of what failed", async () => {
+    const database = { id: "db-1", name: "main", project_id: "p1", project_name: "shop" };
+    renderApp("/notifications", {
+      api: notificationsApi([
+        aNotification({ id: "n1", kind: "backup_failed", subject: database }),
+        aNotification({ id: "n2", kind: "out_of_memory", subject: database }),
+        aNotification({
+          id: "n3",
+          kind: "certificate_failed",
+          subject: {
+            id: "shop.test",
+            name: "shop.test",
+            project_id: "p1",
+            project_name: "shop",
+            app_id: "app-1",
+          },
+        }),
+        aNotification({
+          id: "n4",
+          kind: "dashboard_certificate_failed",
+          subject: {
+            id: "dashboard-certificate",
+            name: "Dashboard certificate",
+            project_id: "",
+            project_name: "",
+          },
+        }),
+        aNotification({
+          id: "n5",
+          kind: "node_status_worse",
+          subject: { id: "node", name: "node-1", project_id: "", project_name: "" },
+        }),
+      ]),
+    });
+
+    const items = within(await screen.findByRole("list", { name: "Notifications" })).getAllByRole(
+      "listitem",
+    );
+    const links = items.map((item) => {
+      const link = within(item).getByRole("link");
+      return [link.textContent, link.getAttribute("href")];
+    });
+    expect(links).toEqual([
+      ["Open main", "/databases/db-1"],
+      ["Open main", "/databases/db-1"],
+      ["Open shop.test", "/apps/app-1"],
+      ["Open Overview", "/"],
+      ["Open Overview", "/"],
+    ]);
+  });
+
   it("says so when there are none", async () => {
     renderApp("/notifications", { api: notificationsApi([]) });
 

@@ -21,6 +21,7 @@ type notification struct {
 		Name        string `json:"name"`
 		ProjectID   string `json:"project_id"`
 		ProjectName string `json:"project_name"`
+		AppID       string `json:"app_id"`
 	} `json:"subject"`
 	Message   string `json:"message"`
 	CreatedAt string `json:"created_at"`

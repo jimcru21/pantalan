@@ -109,9 +109,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Now:         world.now,
 	})
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
-	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS})
-	certificates.CertificateService = domainCerts
 	notifications := service.NewNotificationService(store, world.now)
+	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS, Projects: store, Notifications: notifications})
+	certificates.CertificateService = domainCerts
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,
@@ -145,7 +145,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	}
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: world.now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, AdminTools: adminTools, BackupDir: filepath.Join(cfg.DataDir, "backups"), Log: log, Now: world.now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, AdminTools: adminTools, BackupDir: filepath.Join(cfg.DataDir, "backups"), Projects: store, Notifications: notifications, Log: log, Now: world.now})
 	if err := databases.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of databases: %w", err)
 	}
@@ -154,7 +154,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	if err != nil {
 		return err
 	}
-	renewCertificate(log, certs)
+	renewCertificate(ctx, log, certs, notifications)
 	cert := certs.Current()
 	log.Info("tls certificate", "fingerprint", cert.Fingerprint(), "expires", cert.Leaf().NotAfter, "generated", generated)
 
@@ -177,7 +177,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		for {
 			select {
 			case <-daily:
-				renewCertificate(log, certs)
+				renewCertificate(ctx, log, certs, notifications)
 				domainCerts.CheckExpiry(ctx)
 				pruneSessions(ctx, log, admins)
 			case <-ctx.Done():
@@ -263,6 +263,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Log:            log,
 	}
 	api := httpapi.NewHandler(deps)
+	// The Node's status is checked as often as the host is sampled.
+	nodeTicks := time.NewTicker(nodeinfo.SampleInterval)
+	defer nodeTicks.Stop()
+	workers.Go(func() { httpapi.WatchNodeStatus(ctx, deps, nodeTicks.C) })
 	// One each: serving HTTP/2 writes to it.
 	dashboardTLS := func() *tls.Config {
 		return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}

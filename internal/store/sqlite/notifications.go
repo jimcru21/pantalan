@@ -8,7 +8,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const notificationColumns = `id, kind, subject_id, subject_name, project_id, project_name, message, seen, created_at`
+const notificationColumns = `id, kind, subject_id, subject_name, project_id, project_name, app_id, message, seen, created_at`
 
 func (s *Store) AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil) // BEGIN IMMEDIATE (see dsn)
@@ -21,8 +21,8 @@ func (s *Store) AddNotification(ctx context.Context, n domain.Notification, sinc
 		string(n.Kind), n.Subject.ID, formatTime(since)).Scan(&recent); err != nil || recent {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notifications (`+notificationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, string(n.Kind), n.Subject.ID, n.Subject.Name, n.Subject.ProjectID, n.Subject.ProjectName, n.Message, n.Seen, formatTime(n.CreatedAt)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notifications (`+notificationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, string(n.Kind), n.Subject.ID, n.Subject.Name, n.Subject.ProjectID, n.Subject.ProjectName, n.Subject.AppID, n.Message, n.Seen, formatTime(n.CreatedAt)); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?)`, keep); err != nil {
@@ -43,7 +43,7 @@ func (s *Store) ListNotifications(ctx context.Context) ([]domain.Notification, e
 			n        domain.Notification
 			kind, at string
 		)
-		if err := rows.Scan(&n.ID, &kind, &n.Subject.ID, &n.Subject.Name, &n.Subject.ProjectID, &n.Subject.ProjectName, &n.Message, &n.Seen, &at); err != nil {
+		if err := rows.Scan(&n.ID, &kind, &n.Subject.ID, &n.Subject.Name, &n.Subject.ProjectID, &n.Subject.ProjectName, &n.Subject.AppID, &n.Message, &n.Seen, &at); err != nil {
 			return nil, err
 		}
 		n.Kind = domain.NotificationKind(kind)
