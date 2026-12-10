@@ -82,6 +82,10 @@ _Avoid_: Container log, runtime log
 The single person account that signs in to the Dashboard with a username and password, created during installation.
 _Avoid_: User, root, owner
 
+**Database Log**:
+What a **Database**'s container writes to stdout and stderr.
+_Avoid_: App Log (for a Database), engine log
+
 **Admin Token**:
 The shared secret that authenticates automation against the API, separate from the Admin's password.
 _Avoid_: API key, password
