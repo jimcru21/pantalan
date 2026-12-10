@@ -96,6 +96,83 @@ func TestAPostgreSQLDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing
 	}
 }
 
+// Against the Docker on this machine, when there is one: a MariaDB
+// Database run as Pantalan runs it, on the oldest and newest versions
+// Pantalan supports.
+func TestAMariaDBDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing.T) {
+	if exec.Command("docker", "version").Run() != nil {
+		t.Skip("no Docker to talk to")
+	}
+	for _, version := range []string{"10.11", "13.1"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			r := New()
+			db := domain.Database{ID: domain.NewID(), ProjectID: "test-" + domain.NewID(), Name: "main", Engine: domain.EngineMariaDB, Version: version,
+				Username: "shop", DatabaseName: "shop", Password: "Secret123abc", RootPassword: "Root123abc"}
+			spec := service.DatabaseContainer(db)
+			cleanup := context.WithoutCancel(t.Context())
+			if err := r.EnsureNetwork(t.Context(), spec.Network, nil); err != nil {
+				t.Fatalf("EnsureNetwork: %v", err)
+			}
+			t.Cleanup(func() {
+				_ = r.Remove(cleanup, spec.Name)
+				_ = exec.Command("docker", "volume", "rm", spec.Mounts[0].Volume).Run()
+				_ = r.RemoveNetwork(cleanup, spec.Network)
+			})
+			// sql runs statements as user over TCP, as an App would, and
+			// returns their output and exit code.
+			sql := func(user, password, stmt string) (int, string) {
+				t.Helper()
+				code, out, err := r.Exec(t.Context(), spec.Name, []string{"mariadb", "-h127.0.0.1", "-u" + user, "-p" + password, "-D", "shop", "-NBe", stmt})
+				if err != nil {
+					t.Fatalf("mariadb %q: %v", stmt, err)
+				}
+				return code, strings.TrimSpace(out)
+			}
+
+			ctr := startHealthy(t, r, db)
+			if ctr.Upstream != "" {
+				t.Errorf("Upstream = %q, want none: a Database publishes no port", ctr.Upstream)
+			}
+			if out, _ := exec.Command("docker", "port", spec.Name).Output(); len(out) != 0 {
+				t.Errorf("docker port = %q, want nothing published", out)
+			}
+			if code, out := sql("shop", "Secret123abc", "CREATE TABLE kept (v text); INSERT INTO kept VALUES ('still here')"); code != 0 {
+				t.Fatalf("CREATE TABLE as the user = %d %q", code, out)
+			}
+			if code, _ := sql("shop", "Secret123abc", "CREATE DATABASE other"); code == 0 {
+				t.Error("the user created another database, want it limited to its own")
+			}
+			if code, _ := sql("root", "Root123abc", "SELECT 1"); code == 0 {
+				t.Error("root logged in over TCP, want root only through the container's socket")
+			}
+			if code, out, err := r.Exec(t.Context(), spec.Name, []string{"mariadb", "-uroot", "-pRoot123abc", "-NBe", "SELECT 1"}); err != nil || code != 0 || strings.TrimSpace(out) != "1" {
+				t.Errorf("root inside the container = %d %q, %v; want it logged in", code, out, err)
+			}
+
+			if err := r.Remove(t.Context(), spec.Name); err != nil {
+				t.Fatalf("Remove: %v", err)
+			}
+			startHealthy(t, r, db)
+			if code, got := sql("shop", "Secret123abc", "SELECT v FROM kept"); code != 0 || got != "still here" {
+				t.Errorf("in a new container on the same volume, SELECT = %d %q, want still here", code, got)
+			}
+			// From another container on the Project's network, as an App
+			// reaches it: its Internal name, port 3306.
+			if out, err := exec.Command("docker", "run", "--rm", "--network", spec.Network, spec.Image,
+				"mariadb", "-h"+spec.Alias, "-P3306", "-ushop", "-pSecret123abc", "-D", "shop", "-NBe", "SELECT v FROM kept").CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "still here" {
+				t.Errorf("from the Project's network at %s:3306, SELECT = %q, %v; want still here", spec.Alias, out, err)
+			}
+			if err := r.Stop(t.Context(), spec.Name); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			if logs, _ := r.Logs(t.Context(), spec.Name, 20); !strings.Contains(logs, "Shutdown complete") {
+				t.Errorf("Logs after Stop = %q, want a clean shutdown", logs)
+			}
+		})
+	}
+}
+
 // startHealthy starts db's container and waits up to 3 minutes for its
 // health check to pass.
 func startHealthy(t *testing.T, r *Runtime, db domain.Database) service.Container {
