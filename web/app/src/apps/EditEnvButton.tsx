@@ -1,11 +1,13 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useApps } from "@/api/apps";
+import { useProjectDatabases } from "@/api/databases";
 import { useEnv, useSaveEnv } from "@/api/env";
 import { DeployButton } from "@/apps/DeployButton";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
+import { engines } from "@/databases/engines";
 import {
   buttonClass,
   errorsFor,
@@ -54,7 +56,12 @@ function EnvLoader({
 }) {
   const env = useEnv(appId);
   // Fetched on open, whether or not the env vars load.
-  const apps = <ReachableApps appId={appId} projectId={projectId} />;
+  const apps = (
+    <>
+      <ReachableApps appId={appId} projectId={projectId} />
+      <ProjectDatabases projectId={projectId} />
+    </>
+  );
   if (env.data) return <EnvEditor appId={appId} initial={env.data.env} apps={apps} close={close} />;
   return (
     <>
@@ -196,6 +203,44 @@ function ReachableApps({ appId, projectId }: { appId: string; projectId: string 
                   {address}
                 </span>
                 <CopyButton text={address} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The Databases of the edited App's Project, any status, each with its
+ * Connection URL built here with the password masked: the password isn't
+ * fetched for this list.
+ */
+function ProjectDatabases({ projectId }: { projectId: string }) {
+  const dbs = useProjectDatabases(projectId);
+  const headingId = useId();
+  const sorted = (dbs.data ?? []).toSorted((a, b) => a.name.localeCompare(b.name));
+  return (
+    <section aria-labelledby={headingId} className="grid gap-2">
+      <h3 id={headingId} className="m-0 text-meta font-medium">
+        Databases in this Project
+      </h3>
+      {dbs.error ? (
+        <FormAlert>{dbs.error.message}</FormAlert>
+      ) : !dbs.data ? (
+        <p className="m-0 text-meta text-muted-foreground">Loading…</p>
+      ) : sorted.length === 0 ? (
+        <p className="m-0 text-meta text-muted-foreground">No Databases in this Project</p>
+      ) : (
+        <ul aria-labelledby={headingId} className="m-0 grid list-none gap-1 p-0">
+          {sorted.map((db) => {
+            const engine = engines[db.engine];
+            const url = `${engine?.scheme ?? db.engine}://${db.username}:••••••••@${db.internal_name}:${engine?.port ?? ""}/${db.database_name}`;
+            return (
+              <li key={db.id} className="flex items-center gap-3 text-meta">
+                <span className="min-w-0 truncate">{db.name}</span>
+                <span className="ml-auto font-mono text-code [overflow-wrap:anywhere]">{url}</span>
               </li>
             );
           })}

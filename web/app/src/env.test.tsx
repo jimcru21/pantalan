@@ -1,9 +1,9 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { AppEnv, ErrorResponse } from "@/api/generated/httpapi";
+import type { AppEnv, Database, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi, openEnv } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
-import { aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -17,7 +17,8 @@ const envText = "DATABASE_URL=postgres://db/shop\nSTRIPE_KEY=sk_live_secret\n";
 
 /**
  * GET and PUT of app7's env vars; PUT answers `put` (by default, it stores
- * them). The App list, which the editor asks for, holds app7 alone.
+ * them). The App list, which the editor asks for, holds app7 alone, and
+ * its Project has no Databases.
  */
 function envApi(initial = envText, put?: (body: AppEnv) => Response) {
   let stored = initial;
@@ -26,6 +27,7 @@ function envApi(initial = envText, put?: (body: AppEnv) => Response) {
     sent,
     api: {
       ...appsListApi([anAppListItem(app)]),
+      "GET /api/v1/databases": () => json<Database[]>([]),
       "GET /api/v1/apps/app7/env": () => json<AppEnv>({ env: stored }),
       "PUT /api/v1/apps/app7/env": async (req: Request) => {
         const body = (await req.json()) as AppEnv;
@@ -210,6 +212,95 @@ describe("the env editor", () => {
 
     expect(await navigator.clipboard.readText()).toBe("shop-api:3000");
     expect(d.getByLabelText("Env vars")).toHaveValue(envText);
+  });
+
+  it("lists the Databases of its Project by name, any status, with the password hidden", async () => {
+    const { calls, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () =>
+        json<Database[]>([
+          aDatabase({ id: "db2", name: "orders", internal_name: "orders", state: "stopped" }),
+          aDatabase({ id: "db1", name: "main-db", internal_name: "main-db", state: "starting" }),
+        ]),
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
+    expect(within(list).getAllByRole("listitem")).toEqual([
+      expect.toHaveTextContent(/^main-db\s*postgresql:\/\/shop:•+@main-db:5432\/app$/),
+      expect.toHaveTextContent(/^orders\s*postgresql:\/\/shop:•+@orders:5432\/app$/),
+    ]);
+    // Only the edited App's Project's, and no password asked for.
+    expect(calls.map((c) => c.path)).toContain("/api/v1/databases?project_id=p1");
+    expect(calls.filter((c) => c.path.endsWith("/connection"))).toEqual([]);
+  });
+
+  it("lists only the Databases of the edited App's Project", async () => {
+    const all = [
+      aDatabase({ id: "db1", name: "main-db", internal_name: "main-db" }),
+      aDatabase({ id: "db3", project_id: "p2", name: "blog-db", internal_name: "blog-db" }),
+    ];
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": (req: Request) => {
+        const project = new URL(req.url).searchParams.get("project_id");
+        return json<Database[]>(all.filter((db) => db.project_id === project));
+      },
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
+    expect(within(list).getAllByRole("listitem")).toEqual([expect.toHaveTextContent(/^main-db/)]);
+  });
+
+  it("gives a MariaDB Database's URL the mysql scheme and port 3306", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () =>
+        json<Database[]>([aDatabase({ engine: "mariadb", version: "13.1", username: "shop" })]),
+    });
+
+    const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
+    expect(list).toHaveTextContent(/^main-db\s*mysql:\/\/shop:•+@main-db:3306\/app$/);
+  });
+
+  it("says so when its Project has no Databases", async () => {
+    const { dialog } = await openEnv({ ...appPageApi(app, []), ...envApi().api });
+
+    expect(await within(dialog).findByText("No Databases in this Project")).toBeVisible();
+    expect(
+      within(dialog).queryByRole("list", { name: "Databases in this Project" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows why the Databases didn't load", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () =>
+        json<ErrorResponse>({ error: "listing databases: disk on fire" }, { status: 500 }),
+    });
+
+    expect(await within(dialog).findByText("listing databases: disk on fire")).toBeVisible();
+  });
+
+  it("lists the Databases without waiting for the env vars, saying they load until then", async () => {
+    let answer: (r: Response) => void = () => {};
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...appsListApi([anAppListItem(app)]),
+      "GET /api/v1/apps/app7/env": () => new Promise<Response>(() => {}),
+      "GET /api/v1/databases": () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const section = within(dialog).getByRole("region", { name: "Databases in this Project" });
+    expect(section).toHaveTextContent("Loading…");
+
+    answer(json<Database[]>([aDatabase()]));
+
+    const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
+    expect(list).toHaveTextContent(/^main-db\s*postgresql:/);
+    expect(within(dialog).queryByLabelText("Env vars")).not.toBeInTheDocument();
   });
 
   it("loads the App's env vars as text", async () => {
