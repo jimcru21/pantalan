@@ -766,6 +766,22 @@ describe("an App's Limits", () => {
     expect(memory).toHaveAttribute("aria-invalid", "true");
   });
 
+  it("refuse a Limit that isn't a number beside its field, sending nothing", async () => {
+    const { user, dialog, calls } = await openEdit(editApi(app));
+    const d = within(dialog);
+
+    const cpu = await d.findByLabelText(/CPU limit/);
+    await user.clear(cpu);
+    await user.type(cpu, "two");
+    await user.click(d.getByRole("button", { name: "Save" }));
+
+    expect(await d.findByText("cpu_limit must be a number")).toBeVisible();
+    expect(cpu).toHaveAttribute("aria-invalid", "true");
+    expect(cpu).toHaveFocus();
+    expect(d.getByLabelText(/Memory limit/)).not.toHaveAttribute("aria-invalid", "true");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
   it("warn, without refusing, when Databases and Apps would get more memory than the Node has", async () => {
     // 1.5 GiB committed, 256 MB of it this App's own Limit.
     const limited = { ...app, memory_limit_mb: 256 };

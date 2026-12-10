@@ -2,6 +2,7 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import { Link } from "react-router";
 import { BuildDockerfile, BuildImage, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
+import { ApiError } from "@/api/client";
 import { useNodeCapacity } from "@/api/databases";
 import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
@@ -112,9 +113,11 @@ export function AppForm({
   pending: boolean;
 }) {
   const [values, setValues] = useState(initial);
+  // A Limit that isn't a number, refused here: JSON can't carry it.
+  const [notNumber, setNotNumber] = useState<ApiError | null>(null);
   const form = useRef<HTMLFormElement>(null);
   // Without the dropdown, an error about project_id shows above the form.
-  const { byField, other } = errorsFor(error, movable ? fields : fields.slice(1));
+  const { byField, other } = errorsFor(notNumber ?? error, movable ? fields : fields.slice(1));
   const projects = useProjects({ enabled: movable });
   const connections = useGitHubConnections();
   const [tab, setTab] = useState<string>();
@@ -148,6 +151,10 @@ export function AppForm({
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    const field = limits ? limitFields.find((f) => Number.isNaN(limitOf(values[f]))) : undefined;
+    const refused = field ? new ApiError(400, `${field} must be a number`, undefined, field) : null;
+    setNotNumber(refused);
+    if (refused) return focusFieldOf(form.current, refused);
     onSubmit(settingsOf(values, limits)).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
@@ -404,12 +411,14 @@ function LimitsOvercommit({
   );
 }
 
-// A Limit as the API takes it: absent when empty, for none. One that
-// isn't a number goes as typed, for the API to refuse on its field.
+const limitFields = ["cpu_limit", "memory_limit_mb"] as const;
+
+// A Limit as the API takes it: absent when empty, for none; NaN when it
+// isn't a number, which submit refuses before sending.
 function limitOf(value: string): number | undefined {
   if (value.trim() === "") return undefined;
   const n = Number(value);
-  return Number.isFinite(n) ? n : (value as unknown as number);
+  return Number.isFinite(n) ? n : NaN;
 }
 
 // The values as the API's settings. An empty port, or one that isn't a
