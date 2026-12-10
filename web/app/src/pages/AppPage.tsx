@@ -192,7 +192,7 @@ export function AppOverviewTab() {
       <DeploymentsInProgress deployments={deployments} />
       {live && app.run_state !== AppStopped && <Usage appId={app.id} />}
       <AppLog
-        appId={app.id}
+        app={app}
         liveID={live?.id}
         logClass="h-72"
         action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
@@ -236,7 +236,7 @@ export function AppLogsTab() {
   if (!deployments) return null;
   return (
     <AppLog
-      appId={app.id}
+      app={app}
       liveID={liveOf(deployments)?.id}
       logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
     />

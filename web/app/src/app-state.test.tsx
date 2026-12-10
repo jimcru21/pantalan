@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { App } from "@/api/generated/httpapi";
 import { appPageApi } from "@/test/app-fixtures";
@@ -104,5 +104,31 @@ describe("an App's Stop and Start", () => {
 
     const history = screen.getByRole("region", { name: "Deployments" });
     expect(within(history).getAllByRole("row")[1]).toHaveTextContent("Live");
+  });
+
+  it("says in the App Log that the App is stopped, and follows it again once started", async () => {
+    const { user, eventSources } = await openPage("/apps/app7", stateApi());
+    const logURL = "/api/v1/apps/app7/log/stream";
+    const stream = eventSources.latest(logURL)!;
+    act(() => stream.open());
+    act(() => stream.emit("serving\n", { id: "dep1@1794230238000000001" }));
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    act(() => stream.emit("stopped", { type: "done" }));
+    await within(header()).findByText("Stopped");
+
+    const log = screen.getByRole("region", { name: "App Log" });
+    expect(within(log).getByText(/The App is stopped/)).toBeInTheDocument();
+    expect(within(log).getByRole("log")).toHaveTextContent("serving");
+
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    await within(header()).findByText("Live");
+
+    const next = eventSources.latest(logURL)!;
+    expect(next).not.toBe(stream);
+    act(() => next.open());
+    act(() => next.emit("serving again\n", { id: "dep1@1794230239000000000" }));
+    expect(within(log).getByRole("log")).toHaveTextContent("serving again");
+    expect(within(log).queryByText(/The App is stopped/)).not.toBeInTheDocument();
   });
 });
