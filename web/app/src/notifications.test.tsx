@@ -1,12 +1,15 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Notification } from "@/api/generated/domain";
-import type {
-  ErrorResponse,
-  NotificationWebhook,
-  NotificationWebhookURL,
-  UnseenNotifications,
+import {
+  NotificationsChanged,
+  type ErrorResponse,
+  type LoginInfo,
+  type NotificationWebhook,
+  type NotificationWebhookURL,
+  type UnseenNotifications,
 } from "@/api/generated/httpapi";
+import { aLoginInfo } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -24,15 +27,14 @@ function aNotification(over: Partial<Notification> = {}): Notification {
 }
 
 // The Notifications the server keeps, newest first, which opening the
-// page marks seen.
-function notificationsApi(notifications: Notification[]): Api {
-  let kept = notifications;
+// page marks seen. A test records a new one by adding it to the front.
+function notificationsApi(kept: Notification[]): Api {
   return {
     "GET /api/v1/notifications": () => json<Notification[]>(kept),
     "GET /api/v1/notifications/unseen": () =>
       json<UnseenNotifications>({ count: kept.filter((n) => !n.seen).length }),
     "POST /api/v1/notifications/seen": () => {
-      kept = kept.map((n) => ({ ...n, seen: true }));
+      for (const n of kept) n.seen = true;
       return status(204);
     },
     ...webhookApi(),
@@ -235,6 +237,108 @@ describe("the Notifications panel", () => {
       expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument(),
     );
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Notifications/ }));
+  });
+});
+
+describe("live Notifications", () => {
+  const stream = "/api/v1/notifications/stream";
+
+  it("update the badge when the stream says they changed", async () => {
+    const kept = [aNotification()];
+    const { eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+
+    kept.unshift(aNotification({ id: "n2" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 2 unseen" }),
+    ).toBeInTheDocument();
+  });
+
+  it("are read again each time the stream (re)opens, to catch up on missed ones", async () => {
+    const kept = [aNotification()];
+    const { eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+    const source = eventSources.latest(stream)!;
+
+    kept.unshift(aNotification({ id: "n2" }));
+    act(() => source.open());
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 2 unseen" }),
+    ).toBeInTheDocument();
+
+    act(() => source.fail()); // dropped: the browser reconnects
+    kept.unshift(aNotification({ id: "n3" }));
+    act(() => source.open());
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 3 unseen" }),
+    ).toBeInTheDocument();
+  });
+
+  it("go to sign in when a reconnect is refused as signed out", async () => {
+    let live = true;
+    const { eventSources } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...notificationsApi([]),
+        "GET /api/v1/login-info": () => json<LoginInfo>(aLoginInfo()),
+        "GET /api/v1/sessions/current": () =>
+          live ? status(204) : json({ error: "not signed in" }, { status: 401 }),
+      },
+    });
+    await screen.findByRole("button", { name: "Notifications" });
+
+    live = false;
+    act(() => eventSources.latest(stream)!.fail({ closed: true })); // the reconnect got 401
+
+    expect(await screen.findByRole("button", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("show a new one at once in the open panel, and count it seen", async () => {
+    const kept = [aNotification()];
+    const { user, calls, eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unseen" }));
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    await screen.findByRole("button", { name: "Notifications" });
+
+    kept.unshift(aNotification({ id: "n2", message: "api in shop failed to deploy: oops" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    expect(
+      await within(panel).findByText("api in shop failed to deploy: oops"),
+    ).toBeInTheDocument();
+    const seen = () =>
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
+    await waitFor(() => expect(seen()).toBe(2));
+    expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(kept.every((n) => n.seen)).toBe(true);
+  });
+
+  it("don't mark them seen again when the change was only their being seen", async () => {
+    const kept = [aNotification()];
+    const { user, calls, eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unseen" }));
+    await screen.findByRole("button", { name: "Notifications" });
+    const lists = () => calls.filter((c) => c.path === "/api/v1/notifications").length;
+    const before = lists();
+
+    // The server announces the marking, in every tab: this one too.
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    await waitFor(() => expect(lists()).toBe(before + 1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(1);
   });
 });
 

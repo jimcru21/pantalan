@@ -18,8 +18,8 @@ func (h *handler) listNotifications(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, ns)
 }
 
-// unseenNotifications answers how many Notifications are unseen; the
-// Dashboard's sidebar polls it.
+// unseenNotifications answers how many Notifications are unseen, for the
+// Dashboard's bell.
 func (h *handler) unseenNotifications(w http.ResponseWriter, r *http.Request) {
 	n, err := h.deps.Notifications.Unseen(r.Context())
 	if err != nil {
@@ -27,6 +27,31 @@ func (h *handler) unseenNotifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, UnseenNotifications{Count: n})
+}
+
+// streamNotifications sends a NotificationsChanged event, as a
+// Server-Sent Event, each time the Notifications change. It sends nothing
+// on connect and has no ids: the browser reads them again on every
+// (re)connect.
+func (h *handler) streamNotifications(w http.ResponseWriter, r *http.Request) {
+	changed, stop := h.deps.Notifications.Changes()
+	defer stop()
+	ctx, cancel := h.streamContext(r)
+	defer cancel()
+	es, err := openEventStream(w)
+	if err != nil {
+		return // the client has gone
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return // the client left, the session ended or the service is stopping
+		case <-changed:
+			if es.send(NotificationsChanged, "", "") != nil {
+				return
+			}
+		}
+	}
 }
 
 // markNotificationsSeen marks every Notification seen.

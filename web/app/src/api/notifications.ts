@@ -1,15 +1,18 @@
 // The Notifications (under /api/v1/notifications): the list, the count of
-// unseen ones the bell polls, marking them all seen, and the
-// Notification Webhook.
+// unseen ones for the bell, the stream that says when either changed,
+// marking them all seen, and the Notification Webhook.
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import type { Notification } from "@/api/generated/domain";
-import type {
-  NotificationWebhook,
-  NotificationWebhookURL,
-  UnseenNotifications,
+import {
+  NotificationsChanged,
+  type NotificationWebhook,
+  type NotificationWebhookURL,
+  type UnseenNotifications,
 } from "@/api/generated/httpapi";
 import { notificationPaths } from "@/api/paths";
+import { checkSession } from "@/api/sessions";
 
 const keys = {
   list: ["notifications"] as const,
@@ -25,15 +28,37 @@ export function useNotifications() {
   });
 }
 
-/** How many Notifications are unseen, every 30 s, for the bell. */
+/** How many Notifications are unseen, for the bell. */
 export function useUnseenNotifications() {
   return useQuery({
     queryKey: keys.unseen,
     queryFn: () => request<UnseenNotifications>(notificationPaths.unseen),
-    // The next poll is the retry.
-    retry: false,
-    refetchInterval: 30_000,
   });
+}
+
+/**
+ * Follows the Notification stream while mounted (the signed-in shell):
+ * on every change it announces, and every (re)open, which may follow
+ * missed ones, the list and the unseen count are read again. A refused
+ * reconnect checks the session, as the log streams do, so a 401 ends at
+ * sign-in.
+ */
+export function useLiveNotifications() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const source = new EventSource(notificationPaths.stream);
+    const reload = () => {
+      void client.invalidateQueries({ queryKey: keys.list, exact: true });
+      void client.invalidateQueries({ queryKey: keys.unseen });
+    };
+    source.addEventListener("open", reload);
+    source.addEventListener(NotificationsChanged, reload);
+    source.addEventListener("error", () => {
+      // CONNECTING: the browser is retrying. CLOSED: the server refused it.
+      if (source.readyState === EventSource.CLOSED) checkSession().catch(() => {});
+    });
+    return () => source.close();
+  }, [client]);
 }
 
 /** Marks every Notification seen, then counts again. */

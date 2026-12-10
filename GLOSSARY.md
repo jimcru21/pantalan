@@ -113,7 +113,7 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 ### Notifications
 
 **Notification**:
-A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** is killed for running out of memory, or the **Node**'s status gets worse. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, where the ones not yet seen are counted; Pantalan keeps only the newest hundred.
+A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** is killed for running out of memory, or the **Node**'s status gets worse. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
 **Notification Webhook**:

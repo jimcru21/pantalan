@@ -75,9 +75,12 @@ export function NotificationBell() {
 function NotificationList() {
   const { data, error, dataUpdatedAt } = useNotifications();
   const { mutate: markSeen } = useMarkNotificationsSeen();
+  // Only when one is unseen: marking them seen is itself a change the
+  // stream announces, which would reload the list and mark them again.
+  const unseen = data?.some((n) => !n.seen) ?? false;
   useEffect(() => {
-    if (dataUpdatedAt) markSeen();
-  }, [dataUpdatedAt, markSeen]);
+    if (dataUpdatedAt && unseen) markSeen();
+  }, [dataUpdatedAt, unseen, markSeen]);
 
   if (error && !data) return <ErrorCard error={error} />;
   if (!data) return <Loading />;
