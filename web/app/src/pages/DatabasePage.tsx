@@ -5,7 +5,9 @@ import {
   useDatabase,
   useDatabaseAction,
   useDatabaseConnection,
+  useDatabaseStats,
   useDatabaseStorage,
+  useDismissOutOfMemory,
   useLinkedApps,
 } from "@/api/databases";
 import {
@@ -28,7 +30,7 @@ import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
 import { engines, sizeLabel } from "@/databases/engines";
-import { formatBytes, formatUTCDateTime } from "@/lib/format";
+import { formatBytes, formatBytesOf, formatPercentTenths, formatUTCDateTime } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -178,8 +180,9 @@ function StateButtons({ db }: { db: Database }) {
 }
 
 /**
- * The Overview tab: why it failed, if it did; the Connection; the three
- * newest Backups; a short Database Log.
+ * The Overview tab: why it failed, if it did, and the out-of-memory
+ * notice; the Connection; memory and CPU while it runs; the three newest
+ * Backups; a short Database Log.
  */
 export function DatabaseOverviewTab() {
   const db = useDb();
@@ -192,7 +195,9 @@ export function DatabaseOverviewTab() {
           </Alert>
         </div>
       )}
+      {db.out_of_memory_at && <OutOfMemory db={db} />}
       <Connection db={db} />
+      {db.state === DatabaseRunning && <Usage id={db.id} />}
       <RecentBackups
         db={db}
         action={
@@ -205,6 +210,57 @@ export function DatabaseOverviewTab() {
         action={<TabLink to={`/databases/${encodeURIComponent(db.id)}/logs`}>Open Logs</TabLink>}
       />
     </>
+  );
+}
+
+// The kernel killed something in the Database's container for running
+// out of memory; Docker restarted it. Shown until dismissed or the Size
+// changes.
+function OutOfMemory({ db }: { db: Database }) {
+  const dismiss = useDismissOutOfMemory(db.id);
+  return (
+    <div
+      role="status"
+      aria-label="Out of memory"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-meta shadow-card"
+    >
+      <span>
+        {db.name} restarted after running out of memory. A larger Size gives it more.{" "}
+        <Link to={`/databases/${encodeURIComponent(db.id)}/settings`} className="font-medium">
+          Change the Size
+        </Link>
+      </span>
+      <button
+        type="button"
+        className={buttonClass.small}
+        disabled={dismiss.isPending}
+        onClick={() => dismiss.mutate()}
+      >
+        Dismiss
+      </button>
+      {dismiss.error && (
+        <p role="alert" className="m-0 basis-full text-destructive">
+          {dismiss.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// The running Database's memory against its Size's limit and its CPU
+// now, as the Node's containers show them. No history.
+function Usage({ id }: { id: string }) {
+  const stats = useDatabaseStats(id, true);
+  const s = stats.data;
+  return (
+    <Panel title="Usage">
+      <Facts
+        facts={[
+          ["Memory", s ? formatBytesOf(s.memory_used, s.memory_limit) : "–"],
+          ["CPU", s?.cpu === undefined ? "–" : formatPercentTenths(s.cpu)],
+        ]}
+      />
+    </Panel>
   );
 }
 

@@ -5,15 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, root_password, state, error, created_at, ran, restore_error, daily_backups, keep_backups`
 
-// selectDatabases reads databaseColumns and whether the last scheduled
+// selectDatabases reads databaseColumns, out_of_memory_at and whether the last scheduled
 // Backup that ended failed.
-const selectDatabases = `SELECT ` + databaseColumns + `, COALESCE((SELECT b.state = 'failed' FROM backups b
+const selectDatabases = `SELECT ` + databaseColumns + `, out_of_memory_at, COALESCE((SELECT b.state = 'failed' FROM backups b
 	WHERE b.database_id = databases.id AND b.kind = 'scheduled' AND b.state != 'running'
 	ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1), 0) FROM databases`
 
@@ -57,6 +58,18 @@ func (s *Store) SetDatabasePassword(ctx context.Context, id, password string) er
 
 func (s *Store) SetDatabaseRestoreError(ctx context.Context, id, reason string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE databases SET restore_error = ? WHERE id = ?`, reason, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) SetDatabaseOutOfMemory(ctx context.Context, id string, at *time.Time) error {
+	value := ""
+	if at != nil {
+		value = formatTime(*at)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET out_of_memory_at = ? WHERE id = ?`, value, id)
 	if err != nil {
 		return err
 	}
@@ -109,14 +122,22 @@ func scanDatabase(row scanner) (domain.Database, error) {
 	var (
 		db                      domain.Database
 		engine, size, state, at string
+		outOfMemoryAt           string
 	)
-	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &db.ScheduledBackupFailed); err != nil {
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
 		return domain.Database{}, err
 	}
 	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)
 	var err error
 	if db.CreatedAt, err = parseTime(at); err != nil {
 		return domain.Database{}, fmt.Errorf("database %s created_at: %w", db.ID, err)
+	}
+	if outOfMemoryAt != "" {
+		t, err := parseTime(outOfMemoryAt)
+		if err != nil {
+			return domain.Database{}, fmt.Errorf("database %s out_of_memory_at: %w", db.ID, err)
+		}
+		db.OutOfMemoryAt = &t
 	}
 	return db, nil
 }

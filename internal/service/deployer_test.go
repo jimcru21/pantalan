@@ -323,6 +323,10 @@ func (*fakeRuntime) Stop(context.Context, string) error                { return 
 func (*fakeRuntime) Resume(context.Context, string) error              { return nil }
 func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }
 func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)    { return 0, 0, nil }
+func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(string, time.Time)) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
 func (*fakeRuntime) VolumeSize(context.Context, string) (int64, error) { return 0, nil }
 
 func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {

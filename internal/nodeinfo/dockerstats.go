@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"sync"
+	"time"
 )
 
 // MaxStatsInFlight is how many container stats requests run at once,
@@ -25,12 +26,18 @@ type ContainerStats struct {
 }
 
 // cpuSample is the cumulative CPU counters of one stats sample, in ns,
-// and the CPU % worked out from it, if any.
+// the CPU % worked out from it, if any, and when Stats took it.
 type cpuSample struct {
 	container, system uint64
 	percent           float64
 	hasPercent        bool
+	at                time.Time
 }
+
+// forgetSampleAfter is how long Stats keeps a container's last sample
+// unasked: the containers tab and each Database's Overview ask for
+// different containers, so one asking must not forget the others'.
+const forgetSampleAfter = 10 * time.Minute
 
 // statsBody is the part of a stats response Pantalan reads.
 type statsBody struct {
@@ -63,8 +70,8 @@ func (b statsBody) memUsed() uint64 {
 // Stats takes one-shot stats of each container in ids, through the
 // apiVersion a Summary negotiated, at most MaxStatsInFlight at a time.
 // A container whose stats fail is left out. Each container's CPU % is
-// a delta against its previous sample, which Stats keeps; containers not
-// in ids are forgotten.
+// a delta against its previous sample, which Stats keeps until no one
+// asked for it for forgetSampleAfter.
 func (d *Docker) Stats(ctx context.Context, apiVersion string, ids []string) map[string]ContainerStats {
 	var mu sync.Mutex
 	bodies := make(map[string]statsBody, len(ids))
@@ -91,6 +98,7 @@ func (d *Docker) Stats(ctx context.Context, apiVersion string, ids []string) map
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	now := d.now()
 	out := make(map[string]ContainerStats, len(bodies))
 	for id, b := range bodies {
 		s := ContainerStats{MemUsed: b.memUsed(), MemLimit: b.MemoryStats.Limit}
@@ -107,15 +115,12 @@ func (d *Docker) Stats(ctx context.Context, apiVersion string, ids []string) map
 			cur.hasPercent = true
 		}
 		s.CPUPercent, s.HasCPU = cur.percent, cur.hasPercent
+		cur.at = now
 		d.prevCPU[id] = cur
 		out[id] = s
 	}
-	keep := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		keep[id] = true
-	}
-	for id := range d.prevCPU {
-		if !keep[id] {
+	for id, sample := range d.prevCPU {
+		if now.Sub(sample.at) > forgetSampleAfter {
 			delete(d.prevCPU, id)
 		}
 	}

@@ -4,6 +4,7 @@ import type { Project } from "@/api/generated/domain";
 import type { Backup } from "@/api/generated/domain";
 import type {
   AppListItem,
+  ContainerStats,
   Database,
   DatabaseConnection,
   BackupSchedule,
@@ -35,6 +36,8 @@ function databasePageApi(
     "GET /api/v1/databases/db1": () => json<Database>(current),
     "GET /api/v1/databases/db1/backups": () => json<Backup[]>(backups),
     "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 412 * 2 ** 20 }),
+    "GET /api/v1/databases/db1/stats": () =>
+      json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20, cpu: 0.125 }),
     "GET /api/v1/databases/db1/connection": () => json<DatabaseConnection>({ password, url }),
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
@@ -185,6 +188,47 @@ describe("the Database page", () => {
 
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("the container stopped while starting");
+  });
+
+  it("shows memory used against the Size's limit and current CPU while running", async () => {
+    await openPage();
+
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(await within(usage).findByText("100.0 of 256.0 MiB")).toBeInTheDocument();
+    expect(within(usage).getByText("12.5%")).toBeInTheDocument();
+  });
+
+  it("shows no usage for a stopped Database", async () => {
+    const { calls } = await openPage("/databases/db1", databasePageApi({ state: "stopped" }));
+
+    expect(screen.getByRole("region", { name: "Connection" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith("/stats"))).toBe(false);
+  });
+
+  it("says it restarted after running out of memory, suggests a larger Size, and dismisses that", async () => {
+    const api = databasePageApi({ out_of_memory_at: "2026-11-02T03:04:05Z" });
+    api["DELETE /api/v1/databases/db1/out-of-memory"] = () => {
+      api["GET /api/v1/databases/db1"] = () => json<Database>({ ...db });
+      return status(204);
+    };
+    const { user, calls } = await openPage("/databases/db1", api);
+
+    const notice = screen.getByRole("status", { name: "Out of memory" });
+    expect(notice).toHaveTextContent("main-db restarted after running out of memory");
+    expect(within(notice).getByRole("link", { name: "Change the Size" })).toHaveAttribute(
+      "href",
+      "/databases/db1/settings",
+    );
+
+    await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("status", { name: "Out of memory" })).not.toBeInTheDocument(),
+    );
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/out-of-memory",
+    ]);
   });
 
   it("says so for an ID no Database has", async () => {

@@ -82,6 +82,10 @@ type DatabaseRepository interface {
 	// failed, or "" for none. It returns domain.ErrNotFound when there is
 	// no such Database.
 	SetDatabaseRestoreError(ctx context.Context, id, reason string) error
+	// SetDatabaseOutOfMemory records when the Database was last killed
+	// for running out of memory, or nil for its notice cleared. It
+	// returns domain.ErrNotFound when there is no such Database.
+	SetDatabaseOutOfMemory(ctx context.Context, id string, at *time.Time) error
 	// SetDatabaseBackupSchedule records whether the Database is backed up
 	// daily and how many scheduled Backups it keeps. It returns
 	// domain.ErrNotFound when there is no such Database.
@@ -261,6 +265,11 @@ type Runtime interface {
 	// NodeTotals returns how many CPUs and how much memory, in bytes,
 	// the Node running the containers has.
 	NodeTotals(ctx context.Context) (cpus int, memory int64, err error)
+	// OutOfMemoryKills calls report for each out-of-memory kill in a
+	// container labelled key, with its label's value and when it was, as
+	// they happen, until ctx ends (its error) or it can't follow them.
+	// Asking a container afterwards won't do: its restart clears it.
+	OutOfMemoryKills(ctx context.Context, key string, report func(value string, at time.Time)) error
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,

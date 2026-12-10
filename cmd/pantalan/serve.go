@@ -190,6 +190,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	idleTicks := time.NewTicker(time.Minute)
 	defer idleTicks.Stop()
 	go adminTools.RunIdleStop(ctx, idleTicks.C)
+	go databases.WatchOutOfMemory(ctx)
 
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log)
 	samplerDone := make(chan struct{})
