@@ -11,6 +11,7 @@ import type {
   DatabaseConnection,
   DatabasePassword,
   DatabaseSettings,
+  DatabaseSize,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
@@ -144,6 +145,22 @@ export function useChangePassword(id: string) {
     mutationFn: (body: DatabasePassword) =>
       request<void>(databasePaths.password(id), { method: "POST", json: body }),
     onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.connection(id) }),
+  });
+}
+
+/**
+ * PUT another Size. Resolves to the Database starting again in a new
+ * container at it, or still stopped.
+ */
+export function useChangeSize(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DatabaseSize) =>
+      request<Database>(databasePaths.size(id), { method: "PUT", json: body }),
+    onSuccess: (db) => {
+      client.setQueryData(databaseKeys.one(id), db);
+      void client.invalidateQueries({ queryKey: databaseKeys.all });
+    },
   });
 }
 

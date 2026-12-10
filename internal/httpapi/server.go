@@ -101,6 +101,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/databases/{id}/start", h.databaseAction(h.deps.Databases.Start))
 	api.HandleFunc("POST /api/v1/databases/{id}/restart", h.databaseAction(h.deps.Databases.Restart))
 	api.HandleFunc("POST /api/v1/databases/{id}/password", h.changeDatabasePassword)
+	api.HandleFunc("PUT /api/v1/databases/{id}/size", h.changeDatabaseSize)
 	api.HandleFunc("PUT /api/v1/databases/{id}/backup-schedule", h.setBackupSchedule)
 	api.HandleFunc("GET /api/v1/databases/{id}/backups", h.listBackups)
 	api.HandleFunc("POST /api/v1/databases/{id}/backups", h.backUp)

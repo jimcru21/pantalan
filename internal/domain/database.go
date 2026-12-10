@@ -162,8 +162,9 @@ func (d Database) Validate() error {
 		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql or mariadb", d.Engine))
 	case !slices.Contains(DatabaseVersions[d.Engine], d.Version):
 		return InvalidField("version", fmt.Sprintf("version must be one of %s", strings.Join(DatabaseVersions[d.Engine], ", ")))
-	case DatabaseSizes[d.Size] == SizeLimits{}:
-		return InvalidField("size", fmt.Sprintf("unknown size %q: use small, medium, large, xlarge or 2xlarge", d.Size))
+	}
+	if err := CheckSize(d.Size); err != nil {
+		return err
 	}
 	if err := checkIdentifier("username", d.Username); err != nil {
 		return err
@@ -172,6 +173,14 @@ func (d Database) Validate() error {
 		return err
 	}
 	return CheckPassword(d.Password)
+}
+
+// CheckSize refuses anything but the five Sizes.
+func CheckSize(size Size) error {
+	if _, ok := DatabaseSizes[size]; !ok {
+		return InvalidField("size", fmt.Sprintf("unknown size %q: use small, medium, large, xlarge or 2xlarge", size))
+	}
+	return nil
 }
 
 // CheckPassword refuses a Database password that isn't letters and

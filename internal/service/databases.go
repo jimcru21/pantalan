@@ -172,9 +172,46 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	s.halt(id)
+	return s.relaunch(ctx, db)
+}
+
+// ChangeSize gives the Database another Size: a new container on its
+// volume, with the Size's limits and engine settings. A stopped Database
+// stays stopped, and Start gives it the new container; any other starts
+// again as Restart does. Shrinking isn't checked against what it uses.
+func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain.Size) (domain.Database, error) {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if err := domain.CheckSize(size); err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.refuseBusy(id); err != nil {
+		return domain.Database{}, err
+	}
+	if size == db.Size {
+		return db, nil
+	}
+	if err := s.deps.Databases.SetDatabaseSize(ctx, id, size); err != nil {
+		return domain.Database{}, err
+	}
+	db.Size = size
+	if db.State == domain.DatabaseStopped {
+		return db, nil
+	}
+	return s.relaunch(ctx, db)
+}
+
+// relaunch ends db's start, if any, records it as starting and starts it
+// in a new container in the background. s.runs.mu must be held.
+func (s *DatabaseService) relaunch(ctx context.Context, db domain.Database) (domain.Database, error) {
+	s.halt(db.ID)
 	wipe := db.State == domain.DatabaseFailed && !db.Ran
-	if db, err = s.record(ctx, db, domain.DatabaseStarting); err != nil {
+	db, err := s.record(ctx, db, domain.DatabaseStarting)
+	if err != nil {
 		return domain.Database{}, err
 	}
 	s.launch(ctx, db, func(ctx context.Context) { s.replace(ctx, db, wipe) })

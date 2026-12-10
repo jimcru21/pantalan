@@ -26,6 +26,7 @@ import { DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups } from "@/databases/Backups";
 import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
+import { SizePanel } from "@/databases/SizePanel";
 import { engines, sizeLabel } from "@/databases/engines";
 import { formatBytes, formatUTCDateTime } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
@@ -280,11 +281,12 @@ export function DatabaseLogsTab() {
   return <DatabaseLog db={useDb()} logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none" />;
 }
 
-/** The Settings tab: the Database's details, then deleting it, set apart. */
+/** The Settings tab: its Size, its details, then deleting it, set apart. */
 export function DatabaseSettingsTab() {
   const db = useDb();
   return (
     <>
+      <SizePanel db={db} />
       <Panel title="Details">
         <Facts
           facts={[

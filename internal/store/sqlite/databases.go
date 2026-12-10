@@ -39,6 +39,14 @@ func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.Da
 	return touchedRow(res, databaseNotFound(id))
 }
 
+func (s *Store) SetDatabaseSize(ctx context.Context, id string, size domain.Size) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET size = ? WHERE id = ?`, size, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
 func (s *Store) SetDatabasePassword(ctx context.Context, id, password string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE databases SET password = ? WHERE id = ?`, password, id)
 	if err != nil {
