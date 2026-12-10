@@ -24,6 +24,10 @@ _Avoid_: Workspace, stack, environment
 Something the Admin deploys from one **Source**, served at its **Domains** if it has any. An App with no Domain is private: only Apps in its Project reach it, by its **Internal name**.
 _Avoid_: Service, application
 
+**Backup**:
+A copy of one **Database**'s data taken at one moment and kept by Pantalan, either by the daily schedule or when the **Admin** asks. The Admin can download it or restore it into the Database it came from, which replaces that Database's current data.
+_Avoid_: Snapshot, dump, export
+
 **Database**:
 A PostgreSQL or MariaDB server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
 _Avoid_: DB service, database app, template
