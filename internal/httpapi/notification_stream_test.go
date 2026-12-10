@@ -33,7 +33,7 @@ func TestTheNotificationStreamSignalsNotificationsMarkedSeen(t *testing.T) {
 	session := s.signedIn()
 	es := s.stream(notificationStream, withSession(session))
 
-	if got := s.do(http.MethodPost, "/api/v1/notifications/seen", "", withSession(session)); got.status != http.StatusNoContent {
+	if got := s.do(http.MethodPost, "/api/v1/notifications/seen", seenBody(s.listNotifications()), withSession(session)); got.status != http.StatusNoContent {
 		t.Fatalf("POST seen = %d %q, want 204", got.status, got.body)
 	}
 

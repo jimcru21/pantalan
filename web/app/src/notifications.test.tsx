@@ -8,10 +8,11 @@ import {
   type LoginInfo,
   type NotificationWebhook,
   type NotificationWebhookURL,
+  type SeenNotifications,
   type UnseenNotifications,
 } from "@/api/generated/httpapi";
 import { aLoginInfo } from "@/test/fixtures";
-import { json, status, type Api } from "@/test/network";
+import { json, status, type Api, type ApiCall } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -34,12 +35,22 @@ function notificationsApi(kept: Notification[]): Api {
     "GET /api/v1/notifications": () => json<Notification[]>(kept),
     "GET /api/v1/notifications/unseen": () =>
       json<UnseenNotifications>({ count: kept.filter((n) => !n.seen).length }),
-    "POST /api/v1/notifications/seen": () => {
-      for (const n of kept) n.seen = true;
+    "POST /api/v1/notifications/seen": async (request) => {
+      const { ids } = (await request.clone().json()) as SeenNotifications;
+      for (const n of kept) if (ids.includes(n.id)) n.seen = true;
       return status(204);
     },
     ...webhookApi(),
   };
+}
+
+// The ids each mark-seen request named, in order.
+function seenIds(calls: ApiCall[]): Promise<string[][]> {
+  return Promise.all(
+    calls
+      .filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen")
+      .map(async (c) => ((await c.request.clone().json()) as SeenNotifications).ids),
+  );
 }
 
 // The Notification Webhook the server keeps: only its host is answered.
@@ -124,9 +135,35 @@ describe("the bell", () => {
     expect(older).toHaveTextContent("2h ago");
 
     expect(await screen.findByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(await seenIds(calls)).toEqual([["n2", "n1"]]);
+  });
+
+  it("leaves unseen one recorded after the panel loaded", async () => {
+    const kept = [aNotification()];
+    const api = notificationsApi(kept);
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...api,
+        // Another is recorded after the list is read, before it is marked seen.
+        "GET /api/v1/notifications": async (request) => {
+          const shown = await api["GET /api/v1/notifications"]!(request);
+          kept.unshift(aNotification({ id: "n2" }));
+          return shown;
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Notifications, 1 unseen" }));
+
     expect(
-      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
-    ).toHaveLength(1);
+      await screen.findByRole("button", { name: "Notifications, 1 unseen" }),
+    ).toBeInTheDocument();
+    await waitFor(async () => expect(await seenIds(calls)).toEqual([["n1"]]));
+    expect(kept.map((n) => [n.id, n.seen])).toEqual([
+      ["n2", false],
+      ["n1", true],
+    ]);
   });
 });
 
@@ -430,11 +467,7 @@ describe("the Notifications page", () => {
       "/apps/app-1",
     );
 
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
-      ).toBe(true),
-    );
+    await waitFor(async () => expect(await seenIds(calls)).toEqual([["n2", "n1"]]));
   });
 
   it("links each kind to the page of what failed", async () => {

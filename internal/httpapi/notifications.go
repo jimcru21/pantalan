@@ -54,9 +54,20 @@ func (h *handler) streamNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// markNotificationsSeen marks every Notification seen.
+// SeenNotifications is the body of POST /api/v1/notifications/seen: the
+// ids of the Notifications the Admin was shown, which are marked seen.
+type SeenNotifications struct {
+	IDs []string `json:"ids"`
+}
+
+// markNotificationsSeen marks the Notifications the Admin was shown seen.
 func (h *handler) markNotificationsSeen(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Notifications.MarkAllSeen(r.Context()); err != nil {
+	var req SeenNotifications
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Notifications.MarkSeen(r.Context(), req.IDs); err != nil {
 		h.writeError(w, err)
 		return
 	}

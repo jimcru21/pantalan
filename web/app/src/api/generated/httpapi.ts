@@ -558,6 +558,13 @@ export interface UnseenNotifications {
   count: number /* int */;
 }
 /**
+ * SeenNotifications is the body of POST /api/v1/notifications/seen: the
+ * ids of the Notifications the Admin was shown, which are marked seen.
+ */
+export interface SeenNotifications {
+  ids: string[];
+}
+/**
  * NotificationWebhook is the body of GET and PUT
  * /api/v1/notifications/webhook: the Notification Webhook's host, "" when
  * none is set. Its URL is never answered: it carries a token.

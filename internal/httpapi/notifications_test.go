@@ -84,6 +84,23 @@ func (s *seam) unseen() float64 {
 	return field(s.t, got, "count").(float64)
 }
 
+// markSeen sends POST /api/v1/notifications/seen with body and answers
+// its status.
+func (s *seam) markSeen(body string) int {
+	s.t.Helper()
+	return s.do(http.MethodPost, "/api/v1/notifications/seen", body, withToken(adminToken)).status
+}
+
+// seenBody is the mark-seen body naming the ids of ns.
+func seenBody(ns []notification) string {
+	ids := []string{}
+	for _, n := range ns {
+		ids = append(ids, n.ID)
+	}
+	b, _ := json.Marshal(map[string][]string{"ids": ids})
+	return string(b)
+}
+
 func TestOpeningTheNotificationsMarksThemAllSeen(t *testing.T) {
 	s := newSeam(t)
 	s.failDeployment(s.createApp("web"), "boom")
@@ -92,8 +109,8 @@ func TestOpeningTheNotificationsMarksThemAllSeen(t *testing.T) {
 		t.Fatalf("unseen = %v, want 2", got)
 	}
 
-	if got := s.do(http.MethodPost, "/api/v1/notifications/seen", "", withSession(s.signedIn())); got.status != http.StatusNoContent {
-		t.Fatalf("POST seen = %d %q, want 204", got.status, got.body)
+	if got := s.markSeen(seenBody(s.listNotifications())); got != http.StatusNoContent {
+		t.Fatalf("POST seen = %d, want 204", got)
 	}
 	if got := s.unseen(); got != 0 {
 		t.Errorf("unseen after marking them seen = %v, want 0", got)
@@ -102,6 +119,44 @@ func TestOpeningTheNotificationsMarksThemAllSeen(t *testing.T) {
 		if !n.Seen {
 			t.Errorf("Notification %+v, want seen", n)
 		}
+	}
+}
+
+func TestOneRecordedAfterTheListWasShownStaysUnseen(t *testing.T) {
+	s := newSeam(t)
+	s.failDeployment(s.createApp("web"), "boom")
+	shown := s.listNotifications()
+
+	s.failDeployment(s.createApp("api"), "boom") // lands before the mark-seen request
+	if got := s.markSeen(seenBody(shown)); got != http.StatusNoContent {
+		t.Fatalf("POST seen = %d, want 204", got)
+	}
+
+	if got := s.unseen(); got != 1 {
+		t.Errorf("unseen = %v, want 1: the one recorded after the list was shown", got)
+	}
+	for _, n := range s.listNotifications() {
+		if want := n.ID == shown[0].ID; n.Seen != want {
+			t.Errorf("Notification %s seen = %v, want %v", n.Subject.Name, n.Seen, want)
+		}
+	}
+}
+
+func TestMarkingSeenNeedsAListOfIds(t *testing.T) {
+	s := newSeam(t)
+	s.failDeployment(s.createApp("web"), "boom")
+	for _, body := range []string{"", "{", `{"ids": "n1"}`} {
+		if got := s.markSeen(body); got != http.StatusBadRequest {
+			t.Errorf("POST seen with %q = %d, want 400", body, got)
+		}
+	}
+	for _, body := range []string{`{"ids": []}`, `{"ids": ["no-such-id"]}`} {
+		if got := s.markSeen(body); got != http.StatusNoContent {
+			t.Errorf("POST seen with %q = %d, want 204", body, got)
+		}
+	}
+	if got := s.unseen(); got != 1 {
+		t.Errorf("unseen = %v, want 1: nothing marked", got)
 	}
 }
 

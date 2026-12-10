@@ -1,6 +1,6 @@
 // The Notifications (under /api/v1/notifications): the list, the count of
 // unseen ones for the bell, the stream that says when either changed,
-// marking them all seen, and the Notification Webhook.
+// marking the shown ones seen, and the Notification Webhook.
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
@@ -9,6 +9,7 @@ import {
   NotificationsChanged,
   type NotificationWebhook,
   type NotificationWebhookURL,
+  type SeenNotifications,
   type UnseenNotifications,
 } from "@/api/generated/httpapi";
 import { notificationPaths } from "@/api/paths";
@@ -32,17 +33,17 @@ function useNotifications() {
 /**
  * The Notifications, for a view that shows them all (the bell's panel, the
  * Notifications page): each load with an unseen one, once on screen, marks
- * them all seen. Only then: marking them seen is itself a change the
- * stream announces, which reloads the list.
+ * the ones it shows seen, so one recorded since stays unseen. Only then:
+ * marking them seen is itself a change the stream announces, which
+ * reloads the list.
  */
 export function useShownNotifications() {
   const query = useNotifications();
   const { mutate: markSeen } = useMarkNotificationsSeen();
   const { data, dataUpdatedAt } = query;
-  const unseen = data?.some((n) => !n.seen) ?? false;
   useEffect(() => {
-    if (dataUpdatedAt && unseen) markSeen();
-  }, [dataUpdatedAt, unseen, markSeen]);
+    if (data?.some((n) => !n.seen)) markSeen(data.map((n) => n.id));
+  }, [data, dataUpdatedAt, markSeen]);
   return query;
 }
 
@@ -76,11 +77,15 @@ export function useLiveNotifications() {
   }, [client]);
 }
 
-/** Marks every Notification seen, then counts again. */
+/** Marks the Notifications with ids seen, then counts again. */
 function useMarkNotificationsSeen() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => request<void>(notificationPaths.seen, { method: "POST" }),
+    mutationFn: (ids: string[]) =>
+      request<void>(notificationPaths.seen, {
+        method: "POST",
+        json: { ids } satisfies SeenNotifications,
+      }),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.unseen }),
   });
 }
