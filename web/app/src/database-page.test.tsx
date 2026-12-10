@@ -162,6 +162,15 @@ describe("the Database page", () => {
     expect(screen.queryByRole("link", { name: "Open pgAdmin" })).not.toBeInTheDocument();
   });
 
+  it("opens phpMyAdmin for a MariaDB Database", async () => {
+    await openPage("/databases/db1", databasePageApi({ engine: "mariadb", version: "11.8" }));
+
+    const open = screen.getByRole("link", { name: "Open phpMyAdmin" });
+    expect(open).toHaveAttribute("href", "/api/v1/databases/db1/admin-tool");
+    expect(open).toHaveAttribute("target", "_blank");
+    expect(screen.queryByRole("link", { name: "Open pgAdmin" })).not.toBeInTheDocument();
+  });
+
   it("offers no pgAdmin while the Database starts", async () => {
     await openPage("/databases/db1", databasePageApi({ state: "starting" }));
 
