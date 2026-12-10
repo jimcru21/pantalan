@@ -96,6 +96,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/apps/{id}/stats", h.appStats)
 	api.HandleFunc("POST /api/v1/apps/{id}/stop", h.appAction(h.deps.Deployer.StopApp))
 	api.HandleFunc("POST /api/v1/apps/{id}/start", h.appAction(h.deps.Deployer.StartApp))
+	api.HandleFunc("POST /api/v1/apps/{id}/restart", h.appAction(h.deps.Deployer.RestartApp))
 	api.HandleFunc("DELETE /api/v1/apps/{id}/out-of-memory", h.noContent(h.deps.Apps.DismissOutOfMemory))
 	api.HandleFunc("GET /api/v1/deployments/{id}/logs", h.deploymentLogs)
 	api.HandleFunc("GET /api/v1/databases", h.listDatabases)

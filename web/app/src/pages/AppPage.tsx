@@ -98,13 +98,13 @@ export function AppPage() {
   );
 }
 
-// Stop while the App runs, Start once stopped, then `children`; a
+// Stop and Restart while the App runs, Start once stopped, then `children`; a
 // refusal shows under them. Only for an App with a live Deployment.
 function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
   const action = useAppAction(app.id);
   return (
     <StateButtons
-      actions={app.run_state === AppStopped ? ["start"] : ["stop"]}
+      actions={app.run_state === AppStopped ? ["start"] : ["stop", "restart"]}
       disabled={action.isPending}
       pending={action.isPending ? action.variables : undefined}
       error={action.error}

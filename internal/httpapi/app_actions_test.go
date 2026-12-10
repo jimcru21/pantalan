@@ -11,7 +11,7 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 )
 
-// Stop and Start of an App: they act on its live Deployment's container,
+// Stop, Start and Restart of an App: they act on its live Deployment's container,
 // whose state is read off the runtime fake, and record its run state.
 
 // appAction POSTs to /api/v1/apps/{id}/{action} and returns the App it
@@ -127,19 +127,61 @@ func TestStartingAStoppedAppRunsTheSameContainerWithNoNewDeployment(t *testing.T
 	}
 }
 
-func TestStopAndStartAreAConflictWithNoLiveDeployment(t *testing.T) {
+// stops is how many times Stop stopped the container with ID id.
+func (s *seam) stops(id string) int {
+	s.runtime.mu.Lock()
+	defer s.runtime.mu.Unlock()
+	return s.runtime.stops[id]
+}
+
+func TestRestartingAnAppRunsTheSameContainerAgainWithNoNewDeployment(t *testing.T) {
+	for _, before := range []string{"running", "stopped"} {
+		t.Run(before, func(t *testing.T) {
+			s := newSeam(t)
+			app, ctr := s.liveApp("shop")
+			if before == "stopped" {
+				s.appAction(app, "stop")
+			}
+			stops, started := s.stops(ctr), s.runtime.started
+
+			if got := s.appAction(app, "restart"); field(t, got, "run_state") != "running" {
+				t.Errorf("POST restart = %q, want running", got.body)
+			}
+			if n := s.stops(ctr); n != stops+1 {
+				t.Errorf("container stopped %d times by Restart, want once", n-stops)
+			}
+			if !s.running(ctr) {
+				t.Error("the container doesn't run after Restart")
+			}
+			if s.runtime.started != started {
+				t.Error("Restart started a new container")
+			}
+			if now := s.liveContainer(app); now != ctr {
+				t.Errorf("live container after Restart = %s, want the same %s", now, ctr)
+			}
+			if n := s.deploymentCount(app); n != 1 {
+				t.Errorf("Deployments after Restart = %d, want the one", n)
+			}
+			if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "running" {
+				t.Errorf("GET after Restart = %q, want running", got.body)
+			}
+		})
+	}
+}
+
+func TestStopStartAndRestartAreAConflictWithNoLiveDeployment(t *testing.T) {
 	s := newSeam(t)
 	never := s.createApp("never")
 	queued := s.createApp("queued")
 	s.deploy(queued, "")
 	for _, app := range []string{never, queued} {
-		for _, action := range []string{"stop", "start"} {
+		for _, action := range []string{"stop", "start", "restart"} {
 			if got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/"+action, "", withToken(adminToken)); got.status != http.StatusConflict || field(t, got, "error") == "" {
 				t.Errorf("POST %s with no live Deployment = %d %q, want 409 with an error", action, got.status, got.body)
 			}
 		}
 	}
-	for _, action := range []string{"stop", "start"} {
+	for _, action := range []string{"stop", "start", "restart"} {
 		if got := s.do(http.MethodPost, "/api/v1/apps/nope/"+action, "", withToken(adminToken)); got.status != http.StatusNotFound {
 			t.Errorf("POST %s of an unknown App = %d %q, want 404", action, got.status, got.body)
 		}
