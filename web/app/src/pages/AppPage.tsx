@@ -14,6 +14,7 @@ import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
+import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
@@ -244,6 +245,7 @@ export function AppSettingsTab() {
       <Panel title="Settings" action={<EditAppButton app={app} />}>
         <Facts facts={settings(app, liveOf(deployments))} />
       </Panel>
+      <LimitsPanel app={app} />
       <section
         aria-label="Delete this App"
         className="rounded-md border border-destructive/30 bg-card shadow-card"

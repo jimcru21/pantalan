@@ -30,7 +30,6 @@ export function EditAppButton({ app }: { app: App }) {
           <AppForm
             bare
             movable
-            limits
             initial={valuesOf(app)}
             submitLabel="Save"
             onCancel={close}

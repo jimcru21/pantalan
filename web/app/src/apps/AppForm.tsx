@@ -2,8 +2,6 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import { Link } from "react-router";
 import { BuildDockerfile, BuildImage, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
-import { ApiError } from "@/api/client";
-import { useNodeCapacity } from "@/api/databases";
 import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
 import { GitHubSource } from "@/apps/GitHubSource";
@@ -16,7 +14,6 @@ import {
   inputClass,
   type FieldControl,
 } from "@/components/form";
-import { Overcommit } from "@/components/overcommit";
 import { Spinner } from "@/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -34,10 +31,10 @@ const fields = [
   "dockerfile_path",
   "docker_context",
   "build_stage",
-  "cpu_limit",
-  "memory_limit_mb",
 ] as const;
-type Values = Record<(typeof fields)[number], string>;
+/** The Limits, kept in the values but edited only in the Settings tab's Limits panel. */
+export const limitFields = ["cpu_limit", "memory_limit_mb"] as const;
+type Values = Record<(typeof fields)[number] | (typeof limitFields)[number], string>;
 
 /** A new App's starting values: branch main, a Dockerfile build, no Project yet. */
 export const newApp: Values = {
@@ -85,7 +82,7 @@ export function valuesOf(app: App): Values {
  * move the App; otherwise the page's Project is the App's. `bare` drops
  * the form's own card, for a dialog that is one; `onCancel`, when given,
  * makes Cancel a button calling it instead of a link to `cancelTo`.
- * `limits` adds the App's Limits, which only an edit sets.
+ * An edit sends the App's Limits back unchanged.
  */
 export function AppForm({
   initial,
@@ -95,7 +92,6 @@ export function AppForm({
   bare = false,
   note,
   movable = false,
-  limits = false,
   onSubmit,
   error,
   pending,
@@ -107,17 +103,14 @@ export function AppForm({
   bare?: boolean;
   note?: ReactNode;
   movable?: boolean;
-  limits?: boolean;
   onSubmit: (settings: AppSettings) => Promise<unknown>;
   error: Error | null;
   pending: boolean;
 }) {
   const [values, setValues] = useState(initial);
-  // A Limit that isn't a number, refused here: JSON can't carry it.
-  const [notNumber, setNotNumber] = useState<ApiError | null>(null);
   const form = useRef<HTMLFormElement>(null);
   // Without the dropdown, an error about project_id shows above the form.
-  const { byField, other } = errorsFor(notNumber ?? error, movable ? fields : fields.slice(1));
+  const { byField, other } = errorsFor(error, movable ? fields : fields.slice(1));
   const projects = useProjects({ enabled: movable });
   const connections = useGitHubConnections();
   const [tab, setTab] = useState<string>();
@@ -151,11 +144,7 @@ export function AppForm({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const field = limits ? limitFields.find((f) => Number.isNaN(limitOf(values[f]))) : undefined;
-    const refused = field ? new ApiError(400, `${field} must be a number`, undefined, field) : null;
-    setNotNumber(refused);
-    if (refused) return focusFieldOf(form.current, refused);
-    onSubmit(settingsOf(values, limits)).catch((err: unknown) => focusFieldOf(form.current, err));
+    onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
   // A Field's control: a text input bound to one setting.
@@ -345,29 +334,6 @@ export function AppForm({
           </Field>
         </div>
       )}
-      {limits && (
-        <div className="grid gap-4.5 sm:grid-cols-2">
-          <Field
-            label="CPU limit"
-            error={byField.cpu_limit}
-            hint="CPUs, e.g. 0.5. Empty: no limit. Takes effect on the next Deployment."
-          >
-            {text("cpu_limit", { inputMode: "decimal", placeholder: "No limit" })}
-          </Field>
-          <Field
-            label="Memory limit (MB)"
-            error={byField.memory_limit_mb}
-            hint="Whole MB, e.g. 512. Empty: no limit. Takes effect on the next Deployment."
-          >
-            {text("memory_limit_mb", { inputMode: "numeric", placeholder: "No limit" })}
-          </Field>
-          <LimitsOvercommit
-            className="sm:col-span-2"
-            mb={values.memory_limit_mb}
-            currentMB={initial.memory_limit_mb}
-          />
-        </div>
-      )}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">
         <button type="submit" disabled={pending} className={buttonClass.primary}>
@@ -388,42 +354,17 @@ export function AppForm({
   );
 }
 
-/**
- * The overcommit warning for an App whose memory Limit goes from
- * `currentMB` to `mb`, as typed; mounted only with the Limits, so the
- * New App form fetches no capacity.
- */
-function LimitsOvercommit({
-  className,
-  mb,
-  currentMB,
-}: {
-  className: string;
-  mb: string;
-  currentMB: string;
-}) {
-  const node = useNodeCapacity().data;
-  const bytes = (v: string) => (Number(v) || 0) * 2 ** 20;
-  return (
-    <div className={className}>
-      <Overcommit node={node} bytes={bytes(mb)} current={bytes(currentMB)} />
-    </div>
-  );
-}
-
-const limitFields = ["cpu_limit", "memory_limit_mb"] as const;
-
 // A Limit as the API takes it: absent when empty, for none; NaN when it
 // isn't a number, which submit refuses before sending.
-function limitOf(value: string): number | undefined {
+export function limitOf(value: string): number | undefined {
   if (value.trim() === "") return undefined;
   const n = Number(value);
   return Number.isFinite(n) ? n : NaN;
 }
 
 // The values as the API's settings. An empty port, or one that isn't a
-// number, is sent as 0: detect it. The Limits go only when `limits`.
-function settingsOf(values: Values, limits: boolean): AppSettings {
+// number, is sent as 0: detect it. Empty Limits are none.
+export function settingsOf(values: Values): AppSettings {
   const port = Number(values.port.trim());
   return {
     project_id: values.project_id,
@@ -438,9 +379,7 @@ function settingsOf(values: Values, limits: boolean): AppSettings {
     dockerfile_path: values.dockerfile_path,
     docker_context: values.docker_context,
     build_stage: values.build_stage,
-    ...(limits && {
-      cpu_limit: limitOf(values.cpu_limit),
-      memory_limit_mb: limitOf(values.memory_limit_mb),
-    }),
+    cpu_limit: limitOf(values.cpu_limit),
+    memory_limit_mb: limitOf(values.memory_limit_mb),
   };
 }
