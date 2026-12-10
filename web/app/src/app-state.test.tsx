@@ -1,0 +1,108 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { App } from "@/api/generated/httpapi";
+import { appPageApi } from "@/test/app-fixtures";
+import { aDeployment, anApp } from "@/test/fixtures";
+import { json, type Api } from "@/test/network";
+import { renderApp } from "@/test/render";
+
+// Stop and Start in an App's header, and how a stopped App looks.
+
+const app = anApp({ id: "app7", name: "shop" });
+const live = aDeployment({ id: "dep1", app_id: "app7" });
+
+/** app7's page API, live, whose Stop and Start answer it stopped and running. */
+function stateApi(fields: Partial<App> = {}, deployments = [live]): Api {
+  let current: App = { ...app, ...fields };
+  const api = appPageApi(current, deployments);
+  api["GET /api/v1/apps/app7"] = () => json<App>(current);
+  const action = (run_state: App["run_state"]) => () =>
+    json<App>((current = { ...current, run_state }));
+  api["POST /api/v1/apps/app7/stop"] = action("stopped");
+  api["POST /api/v1/apps/app7/start"] = action("running");
+  return api;
+}
+
+const header = () => screen.getByRole("heading", { level: 1, name: "shop" }).parentElement!;
+
+async function openPage(path: string, api: Api) {
+  const view = renderApp(path, { api });
+  await screen.findByRole("region", { name: "Live Deployment" });
+  return view;
+}
+
+describe("an App's Stop and Start", () => {
+  it("offers Stop while running, then Start once stopped, with a grey Stopped pill", async () => {
+    const { user, calls } = await openPage("/apps/app7", stateApi());
+    expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+    expect(header()).toHaveTextContent("Live");
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    const pill = await within(header()).findByText("Stopped");
+    expect(pill).toHaveClass("bg-secondary", "text-muted-foreground");
+    expect(screen.getByRole("button", { name: "Start" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7/stop",
+    ]);
+  });
+
+  it("starts a stopped App, and it shows Live again", async () => {
+    const { user, calls } = await openPage("/apps/app7", stateApi({ run_state: "stopped" }));
+    expect(within(header()).getByText("Stopped")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Start" }));
+
+    expect(await within(header()).findByText("Live")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7/start",
+    ]);
+  });
+
+  it("offers neither with no live Deployment", async () => {
+    const failed = aDeployment({ id: "dep2", app_id: "app7", status: "failed" });
+    await openPage("/apps/app7", stateApi({}, [failed]));
+
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+  });
+
+  it("disables Stop with a spinner while its request is pending, and shows a refusal inline", async () => {
+    let answer!: (r: Response) => void;
+    const api = stateApi();
+    api["POST /api/v1/apps/app7/stop"] = () => new Promise<Response>((r) => (answer = r));
+    const { user } = await openPage("/apps/app7", api);
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    const stop = screen.getByRole("button", { name: /Stop/ });
+    await waitFor(() => expect(stop).toBeDisabled());
+    expect(within(stop).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+
+    answer(json({ error: "stop the container: Docker is unreachable" }, { status: 500 }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "stop the container: Docker is unreachable",
+    );
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(header()).toHaveTextContent("Live");
+  });
+
+  it("hides Usage while stopped", async () => {
+    const { calls } = await openPage("/apps/app7", stateApi({ run_state: "stopped" }));
+
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith("/stats"))).toBe(false);
+  });
+
+  it("still marks the live Deployment Live in the history while stopped", async () => {
+    await openPage("/apps/app7/deployments", stateApi({ run_state: "stopped" }));
+
+    const history = screen.getByRole("region", { name: "Deployments" });
+    expect(within(history).getAllByRole("row")[1]).toHaveTextContent("Live");
+  });
+});

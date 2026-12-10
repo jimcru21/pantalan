@@ -1,0 +1,47 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+var errNotLive = fmt.Errorf("%w: the App has no live Deployment", domain.ErrConflict)
+
+// StopApp stops the App's live Deployment's container, then records the
+// App as stopped. Docker's unless-stopped policy keeps the container
+// stopped when the Node restarts, and Recover still routes its Domains,
+// which the proxy answers with a 502.
+func (d *Deployer) StopApp(ctx context.Context, appID string) error {
+	return d.setRunState(ctx, appID, domain.AppStopped, d.deps.Runtime.Stop)
+}
+
+// StartApp starts the App's live Deployment's container again, the same
+// one with the same revision, env vars and Limits, then records the App
+// as running.
+func (d *Deployer) StartApp(ctx context.Context, appID string) error {
+	return d.setRunState(ctx, appID, domain.AppRunning, d.deps.Runtime.Resume)
+}
+
+// setRunState runs act on the App's live container, then records state;
+// an error from act leaves the stored state as it was. It doesn't wait
+// for a Deployment of the App that is building.
+// shortcut: a Stop racing a go-live can record stopped after the new container went live; take the App's lock here if that bites.
+func (d *Deployer) setRunState(ctx context.Context, appID string, state domain.AppRunState, act func(context.Context, string) error) error {
+	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
+		return err
+	}
+	dep, err := d.deps.Deployments.LiveDeployment(ctx, appID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return errNotLive
+	}
+	if err != nil {
+		return fmt.Errorf("find live deployment: %w", err)
+	}
+	if err := act(context.WithoutCancel(ctx), dep.ContainerID); err != nil {
+		return fmt.Errorf("%s the container: %w", map[domain.AppRunState]string{domain.AppStopped: "stop", domain.AppRunning: "start"}[state], err)
+	}
+	return d.deps.Apps.SetAppRunState(ctx, appID, state)
+}

@@ -56,6 +56,8 @@ export const appPaths = {
   stats: (appId: string) => `${app(appId)}/stats`,
   /** DELETE the App's out-of-memory notice. */
   outOfMemory: (appId: string) => `${app(appId)}/out-of-memory`,
+  /** POST: stop or start the App's live container. */
+  action: (appId: string, action: "stop" | "start" | "restart") => `${app(appId)}/${action}`,
 };
 
 const databases = "/api/v1/databases";
