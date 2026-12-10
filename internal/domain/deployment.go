@@ -34,6 +34,7 @@ type Deployment struct {
 	Status      DeploymentStatus `json:"status"`
 	Error       string           `json:"error,omitempty"`
 	CreatedAt   time.Time        `json:"created_at"`
+	StartedAt   *time.Time       `json:"started_at,omitempty"` // when it left queued; empty until then
 	FinishedAt  *time.Time       `json:"finished_at,omitempty"`
 
 	// The Source the Deployment runs, as its App had it when it was asked
