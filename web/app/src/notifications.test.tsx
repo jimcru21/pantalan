@@ -212,6 +212,30 @@ describe("the Notifications panel", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument();
   });
+
+  it("works by keyboard, and Escape closes it with focus back on the bell", async () => {
+    const { user } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi([aNotification()]) },
+    });
+    const bell = await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+    while (document.activeElement !== bell) await user.tab();
+
+    await user.keyboard("{Enter}");
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    await within(panel).findByRole("link", { name: "Open storefront" });
+    const visited: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      await user.tab();
+      visited.push(document.activeElement?.textContent ?? "");
+    }
+    expect(visited).toEqual(["Open storefront", "All notifications & webhook"]);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument(),
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Notifications/ }));
+  });
 });
 
 describe("the Notifications page", () => {
