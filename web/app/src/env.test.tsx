@@ -265,6 +265,19 @@ describe("the env editor", () => {
     expect(list).toHaveTextContent(/^main-db\s*mysql:\/\/shop:•+@main-db:3306\/app(Add)?$/);
   });
 
+  it("lists a Database of an engine it doesn't know without a port, and offers no Add", async () => {
+    const { dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase({ engine: "oracle" })]),
+    });
+    await within(dialog).findByLabelText("Env vars");
+
+    const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
+    expect(list).toHaveTextContent(/^main-db\s*oracle:\/\/shop:•+@main-db\/app$/);
+    expect(within(list).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   it("says so when its Project has no Databases", async () => {
     const { dialog } = await openEnv({ ...appPageApi(app, []), ...envApi().api });
 
@@ -303,7 +316,7 @@ describe("the env editor", () => {
     expect(within(dialog).queryByLabelText("Env vars")).not.toBeInTheDocument();
   });
 
-  it("adds a Database's connection as six lines after the text on Add, and saves them", async () => {
+  it("adds a Database's Connection URL and its parts as six lines after the text on Add, and saves them", async () => {
     const url = "postgresql://shop:s3cret@main-db:5432/app";
     const env = envApi("# the shop\nSTRIPE_KEY=sk_live_secret");
     const { user, calls, dialog } = await openEnv({
@@ -341,6 +354,30 @@ describe("the env editor", () => {
     expect(env.sent).toEqual([{ env: added }]);
   });
 
+  it("marks the text unsaved on Add, as typing does", async () => {
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({
+          password: "s3cret",
+          url: "postgresql://shop:s3cret@main-db:5432/app",
+        }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+    await user.click(d.getByRole("button", { name: "Save" }));
+    expect(await d.findByRole("status")).toHaveTextContent(/^Saved\./);
+
+    await user.click(d.getByRole("button", { name: "Add main-db" }));
+
+    await waitFor(() =>
+      expect((editor as HTMLTextAreaElement).value).toContain("MAIN_DB_NAME=app"),
+    );
+    expect(d.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   it("prefixes all six names with the Internal name when one of them is already defined", async () => {
     const url = "postgresql://shop:s3cret@main-db:5432/app";
     const { user, dialog } = await openEnv({
@@ -365,6 +402,36 @@ describe("the env editor", () => {
           "MAIN_DB_USER=shop",
           "MAIN_DB_PASSWORD=s3cret",
           "MAIN_DB_NAME=app",
+          "",
+        ].join("\n"),
+      ),
+    );
+  });
+
+  it("keeps the default names when a default's line has no =, as the server reads no name there", async () => {
+    const url = "postgresql://shop:s3cret@main-db:5432/app";
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi("DB_HOST\n").api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+
+    await user.click(await d.findByRole("button", { name: "Add main-db" }));
+
+    await waitFor(() =>
+      expect(editor).toHaveValue(
+        [
+          "DB_HOST",
+          `DATABASE_URL=${url}`,
+          "DB_HOST=main-db",
+          "DB_PORT=5432",
+          "DB_USER=shop",
+          "DB_PASSWORD=s3cret",
+          "DB_NAME=app",
           "",
         ].join("\n"),
       ),
@@ -402,7 +469,7 @@ describe("the env editor", () => {
     );
   });
 
-  it("shows why a Database's connection didn't load, and leaves the text as it was", async () => {
+  it("shows why Add didn't get a Database's Connection URL, and leaves the text as it was", async () => {
     const { user, dialog } = await openEnv({
       ...appPageApi(app, []),
       ...envApi().api,

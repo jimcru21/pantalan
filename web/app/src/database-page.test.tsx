@@ -112,7 +112,7 @@ describe("the Database page", () => {
     expect(connection).not.toHaveTextContent(password);
     expect(calls.some((c) => c.path.endsWith("/connection"))).toBe(false);
     expect(connection).toHaveTextContent(
-      'To Link an App, add the connection from its env vars, under "Databases in this Project".',
+      'To Link an App, add the Connection URL in its env vars, under "Databases in this Project".',
     );
 
     await user.click(within(connection).getByRole("button", { name: "Reveal" }));

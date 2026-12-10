@@ -1,17 +1,15 @@
-import { useMutation } from "@tanstack/react-query";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useApps } from "@/api/apps";
-import { request } from "@/api/client";
-import { useProjectDatabases } from "@/api/databases";
+import { useFetchDatabaseConnection, useProjectDatabases } from "@/api/databases";
 import { useEnv, useSaveEnv } from "@/api/env";
 import type { Database, DatabaseConnection } from "@/api/generated/httpapi";
-import { databasePaths } from "@/api/paths";
 import { DeployButton } from "@/apps/DeployButton";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import { engines } from "@/databases/engines";
+import { secretMask } from "@/lib/format";
 import {
   buttonClass,
   errorsFor,
@@ -60,13 +58,14 @@ function EnvLoader({
 }) {
   const env = useEnv(appId);
   // Fetched on open, whether or not the env vars load; Add only once they have.
-  const apps = (edit?: Edit) => (
+  const reachable = (edit?: Edit) => (
     <>
       <ReachableApps appId={appId} projectId={projectId} />
       <ProjectDatabases projectId={projectId} edit={edit} />
     </>
   );
-  if (env.data) return <EnvEditor appId={appId} initial={env.data.env} apps={apps} close={close} />;
+  if (env.data)
+    return <EnvEditor appId={appId} initial={env.data.env} reachable={reachable} close={close} />;
   return (
     <>
       {env.error ? (
@@ -74,7 +73,7 @@ function EnvLoader({
       ) : (
         <p className="m-0 text-muted-foreground">Loading…</p>
       )}
-      {apps()}
+      {reachable()}
       <div className="flex gap-2.5">
         <button type="button" onClick={close} className={buttonClass.secondary}>
           Close
@@ -87,12 +86,12 @@ function EnvLoader({
 function EnvEditor({
   appId,
   initial,
-  apps,
+  reachable,
   close,
 }: {
   appId: string;
   initial: string;
-  apps: (edit: Edit) => ReactNode;
+  reachable: (edit: Edit) => ReactNode;
   close: () => void;
 }) {
   const [text, setText] = useState(initial);
@@ -140,7 +139,7 @@ function EnvEditor({
           />
         )}
       </Field>
-      {apps((change) => {
+      {reachable((change) => {
         setText(change);
         setSaved(false);
       })}
@@ -227,10 +226,7 @@ function ReachableApps({ appId, projectId }: { appId: string; projectId: string 
 function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit }) {
   const dbs = useProjectDatabases(projectId);
   // The password is fetched on Add only, not to list the Databases.
-  const add = useMutation({
-    mutationFn: (db: Database) => request<DatabaseConnection>(databasePaths.connection(db.id)),
-    onSuccess: (connection, db) => edit?.((text) => withConnection(text, db, connection)),
-  });
+  const add = useFetchDatabaseConnection();
   const headingId = useId();
   const sorted = (dbs.data ?? []).toSorted((a, b) => a.name.localeCompare(b.name));
   return (
@@ -250,19 +246,26 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
           <ul aria-labelledby={headingId} className="m-0 grid list-none gap-1 p-0">
             {sorted.map((db) => {
               const engine = engines[db.engine];
-              const url = `${engine?.scheme ?? db.engine}://${db.username}:••••••••@${db.internal_name}:${engine?.port ?? ""}/${db.database_name}`;
+              // An engine this UI doesn't know has no port to show, nor to add.
+              const address = engine ? `${db.internal_name}:${engine.port}` : db.internal_name;
+              const url = `${engine?.scheme ?? db.engine}://${db.username}:${secretMask}@${address}/${db.database_name}`;
               return (
                 <li key={db.id} className="flex items-center gap-3 text-meta">
                   <span className="min-w-0 truncate">{db.name}</span>
                   <span className="ml-auto font-mono text-code [overflow-wrap:anywhere]">
                     {url}
                   </span>
-                  {edit && (
+                  {edit && engine && (
                     <button
                       type="button"
                       aria-label={`Add ${db.name}`}
                       disabled={add.isPending}
-                      onClick={() => add.mutate(db)}
+                      onClick={() =>
+                        add.mutate(db, {
+                          onSuccess: (connection) =>
+                            edit((text) => withConnection(text, db, engine.port, connection)),
+                        })
+                      }
                       className={buttonClass.small}
                     >
                       {add.isPending && add.variables.id === db.id && <Spinner />}
@@ -287,27 +290,34 @@ type Edit = (change: (text: string) => string) => void;
  * URL, then each part of it. Should text define any of the six names
  * already, all six take the Internal name as prefix instead (main-db: MAIN_DB_URL, ...).
  */
-function withConnection(text: string, db: Database, connection: DatabaseConnection): string {
-  const lines = [
-    ["DATABASE_URL", "URL", connection.url],
-    ["DB_HOST", "HOST", db.internal_name],
-    ["DB_PORT", "PORT", String(engines[db.engine]?.port ?? "")],
-    ["DB_USER", "USER", db.username],
-    ["DB_PASSWORD", "PASSWORD", connection.password],
-    ["DB_NAME", "NAME", db.database_name],
-  ];
-  // Defined as the server's env parser reads it: the name before the first "=", comments aside.
+function withConnection(
+  text: string,
+  db: Database,
+  port: number,
+  connection: DatabaseConnection,
+): string {
+  // Each part's value, by what its name ends in.
+  const parts = {
+    URL: connection.url,
+    HOST: db.internal_name,
+    PORT: String(port),
+    USER: db.username,
+    PASSWORD: connection.password,
+    NAME: db.database_name,
+  };
+  const plain = (part: string) => (part === "URL" ? "DATABASE_URL" : `DB_${part}`);
+  // As the server's ParseEnv reads it: a non-comment line's name, before the first "=".
   const defined = new Set(
     text
       .split("\n")
-      .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
+      .filter((line) => line.includes("=") && !line.trim().startsWith("#"))
       .map((line) => line.replace(/^[ \t]+/, "").split("=")[0]),
   );
-  const prefix = lines.some(([name]) => defined.has(name))
+  const prefix = Object.keys(parts).some((part) => defined.has(plain(part)))
     ? db.internal_name.toUpperCase().replaceAll("-", "_") + "_"
     : undefined;
-  const added = lines
-    .map(([name, part, value]) => `${prefix ? prefix + part : name}=${value}\n`)
+  const added = Object.entries(parts)
+    .map(([part, value]) => `${prefix ? prefix + part : plain(part)}=${value}\n`)
     .join("");
   return (text === "" || text.endsWith("\n") ? text : text + "\n") + added;
 }

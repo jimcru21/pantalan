@@ -174,6 +174,16 @@ export function useDatabaseConnection(id: string, enabled = true) {
 }
 
 /**
+ * The Database's connection, fetched once per call to mutate: for a click
+ * that needs the password then, not before.
+ */
+export function useFetchDatabaseConnection() {
+  return useMutation({
+    mutationFn: (db: Database) => request<DatabaseConnection>(databasePaths.connection(db.id)),
+  });
+}
+
+/**
  * POST a new password for the running Database. The engine takes it,
  * then the connection answers it; Apps' env vars are left as they are.
  */
