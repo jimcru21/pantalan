@@ -38,9 +38,11 @@ func (d *Deployer) RestartApp(ctx context.Context, appID string) error {
 }
 
 // setRunState runs act on the App's live container, then records state;
-// an error from act, named by verb, leaves the stored state as it was. It doesn't wait
-// for a Deployment of the App that is building.
-// shortcut: a Stop racing a go-live can record stopped after the new container went live; take the App's lock here if that bites.
+// an error from act, named by verb, leaves the stored state as it was. It
+// doesn't wait for a Deployment of the App that is building: the state is
+// recorded only while the Deployment acted on is still live, and a conflict
+// once another went live (which records the App running itself). Both run
+// uncancelled, so a caller leaving can't split the container from its state.
 func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state domain.AppRunState, act func(context.Context, string) error) error {
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
 		return err
@@ -52,8 +54,9 @@ func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state do
 	if err != nil {
 		return fmt.Errorf("find live deployment: %w", err)
 	}
-	if err := act(context.WithoutCancel(ctx), dep.ContainerID); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := act(ctx, dep.ContainerID); err != nil {
 		return fmt.Errorf("%s the container: %w", verb, err)
 	}
-	return d.deps.Apps.SetAppRunState(ctx, appID, state)
+	return d.deps.Apps.SetAppRunState(ctx, appID, state, dep.ID)
 }

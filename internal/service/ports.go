@@ -59,9 +59,11 @@ type AppRepository interface {
 	// out of memory, or clears it with nil. It returns domain.ErrNotFound
 	// when there is no such App.
 	SetAppOutOfMemory(ctx context.Context, id string, at *time.Time) error
-	// SetAppRunState records the App's run state. It returns
+	// SetAppRunState records the App's run state. A non-empty whileLive
+	// records it only while the Deployment with that ID is the App's live
+	// one, and returns domain.ErrConflict when it isn't. It returns
 	// domain.ErrNotFound when there is no such App.
-	SetAppRunState(ctx context.Context, id string, state domain.AppRunState) error
+	SetAppRunState(ctx context.Context, id string, state domain.AppRunState, whileLive string) error
 	GetApp(ctx context.Context, id string) (domain.App, error)
 	ListApps(ctx context.Context) ([]domain.App, error)
 	FindAppsByRepo(ctx context.Context, repoURL, branch string) ([]domain.App, error)

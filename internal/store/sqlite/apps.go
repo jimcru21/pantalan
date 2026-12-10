@@ -174,11 +174,18 @@ func (s *Store) SetAppOutOfMemory(ctx context.Context, id string, at *time.Time)
 	return touchedRow(res, appNotFound(id))
 }
 
-// SetAppRunState records the App's run state.
-func (s *Store) SetAppRunState(ctx context.Context, id string, state domain.AppRunState) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE apps SET run_state = ? WHERE id = ?`, string(state), id)
+// SetAppRunState records the App's run state, while whileLive, unless
+// empty, is still its live Deployment: a compare-and-set, so a state
+// read off one live Deployment never lands after another went live.
+func (s *Store) SetAppRunState(ctx context.Context, id string, state domain.AppRunState, whileLive string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET run_state = ? WHERE id = ? AND (? = '' OR EXISTS (
+		SELECT 1 FROM deployments WHERE id = ? AND app_id = apps.id AND status = ?))`,
+		string(state), id, whileLive, whileLive, string(domain.DeploymentLive))
 	if err != nil {
 		return err
+	}
+	if whileLive != "" {
+		return touchedRow(res, fmt.Errorf("app %s: %w: its live Deployment changed", id, domain.ErrConflict))
 	}
 	return touchedRow(res, appNotFound(id))
 }

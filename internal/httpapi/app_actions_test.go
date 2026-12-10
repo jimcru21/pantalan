@@ -1,7 +1,9 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -229,4 +231,43 @@ func TestStoppingAnAppMakesNoNotification(t *testing.T) {
 	s.appAction(app, "stop")
 
 	s.wantNoNotification("after Stop")
+}
+
+func TestAStopTheCallerGaveUpOnStillRecordsTheAppStopped(t *testing.T) {
+	s := newSeam(t)
+	app, ctr := s.liveApp("shop")
+	ctx, cancel := context.WithCancel(t.Context())
+	s.runtime.onStop = cancel // the client leaves once the container has stopped
+
+	if err := s.deployer.StopApp(ctx, app); err != nil {
+		t.Fatalf("StopApp = %v", err)
+	}
+
+	if s.running(ctr) {
+		t.Error("the container still runs after Stop")
+	}
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "stopped" {
+		t.Errorf("GET after a Stop whose caller left = %q, want stopped", got.body)
+	}
+}
+
+func TestAStopRacingANewDeploymentGoingLiveLeavesTheAppRunning(t *testing.T) {
+	s := newSeam(t)
+	app, _ := s.liveApp("shop")
+	s.runtime.onStop = func() { // after Stop read the old live Deployment
+		s.runtime.onStop = nil
+		s.deploy(app, "")
+		s.runQueued()
+	}
+
+	if err := s.deployer.StopApp(t.Context(), app); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("StopApp racing a go-live = %v, want a conflict", err)
+	}
+
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "running" {
+		t.Errorf("GET after the new Deployment went live = %q, want running", got.body)
+	}
+	if !s.running(s.liveContainer(app)) {
+		t.Error("the new live container doesn't run")
+	}
 }
