@@ -331,7 +331,8 @@ type fakeRuntime struct {
 	restoreCode   int
 	restoreStderr string
 	restored      []string
-	// nodeCPUs and nodeMemory are the Node's totals; nodeHas sets them.
+	// nodeCPUs and nodeMemory are the Node's totals, roomy unless a
+	// test sets them with nodeHas.
 	nodeCPUs   int
 	nodeMemory int64
 	// oomReport is how OutOfMemoryKills, while it runs, hears of a kill.
@@ -503,7 +504,7 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 
 func newFakeRuntime() *fakeRuntime {
 	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
-		streamStdout: fakePGDump}
+		streamStdout: fakePGDump, nodeCPUs: 8, nodeMemory: 16 << 30}
 }
 
 func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {

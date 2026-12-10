@@ -93,6 +93,9 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
+	if err := s.fitsNode(ctx, db.Size); err != nil {
+		return domain.Database{}, err
+	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
 	db.DailyBackups, db.KeepBackups = true, domain.DefaultKeepBackups
 	if engineOf(db.Engine).rootPassword {
@@ -197,6 +200,9 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if size == db.Size {
 		return db, nil
 	}
+	if err := s.fitsNode(ctx, size); err != nil {
+		return domain.Database{}, err
+	}
 	if err := s.deps.Databases.SetDatabaseSize(ctx, id, size); err != nil {
 		return domain.Database{}, err
 	}
@@ -209,6 +215,18 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 		return db, nil
 	}
 	return s.relaunch(ctx, db)
+}
+
+// fitsNode refuses a Size whose CPUs or memory exceed the Node's.
+func (s *DatabaseService) fitsNode(ctx context.Context, size domain.Size) error {
+	cpus, memory, err := s.deps.Runtime.NodeTotals(ctx)
+	if err != nil {
+		return fmt.Errorf("read the Node's totals: %w", err)
+	}
+	if limits := domain.DatabaseSizes[size]; limits.CPUs > float64(cpus) || limits.Memory > memory {
+		return domain.InvalidField("size", fmt.Sprintf("size %s needs more than the Node has: %d CPUs and %d MB of memory", size, cpus, memory>>20))
+	}
+	return nil
 }
 
 // relaunch ends db's start, if any, records it as starting and starts it

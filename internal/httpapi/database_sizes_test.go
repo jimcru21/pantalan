@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -73,6 +74,25 @@ func TestOnlyTheFiveSizesAreAcceptedAndSmallIsTheDefault(t *testing.T) {
 	got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "main"), withToken(adminToken))
 	if got.status != http.StatusCreated || field(t, got, "size") != "small" {
 		t.Errorf("POST with no size = %d %q, want 201, small", got.status, got.body)
+	}
+}
+
+func TestASizeAboveTheNodesCPUsOrMemoryIsRefused(t *testing.T) {
+	s := newSeam(t)
+	s.runtime.nodeHas(1, 1<<30)
+	for _, size := range []string{"xlarge", "2xlarge"} {
+		got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "main", "size", fmt.Sprintf("%q", size)), withToken(adminToken))
+		if got.status != http.StatusBadRequest || field(t, got, "field") != "size" || !strings.Contains(got.body, "Node") {
+			t.Errorf("POST %s on a 1-CPU, 1 GB Node = %d %q, want 400 about size and the Node", size, got.status, got.body)
+		}
+	}
+	id := s.runningDatabaseID("main")
+	if got := s.changeSize(id, "large"); got.status != http.StatusOK {
+		t.Errorf("PUT size large, the Node's whole = %d %q, want 200", got.status, got.body)
+	}
+	s.waitForDatabase(id)
+	if got := s.changeSize(id, "xlarge"); got.status != http.StatusBadRequest || field(t, got, "field") != "size" {
+		t.Errorf("PUT size xlarge on a 1-CPU Node = %d %q, want 400 about size", got.status, got.body)
 	}
 }
 
