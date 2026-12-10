@@ -6,8 +6,10 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 )
 
@@ -88,7 +90,7 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 	out := Node{
 		IP:     localIP(r),
 		Arch:   runtime.GOARCH,
-		Status: NodeStatus{Level: StatusOff, Reasons: []string{"No Node information yet"}},
+		Status: n.status(),
 		Docker: dockerTile(n),
 	}
 	if h.deps.PublicIP != nil {
@@ -104,10 +106,6 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	disks := n.disks(latest.Disk)
-	out.Status = hostStatus(latest, snap.Err, disks)
-	out.Status.addDocker(n)
-	out.Status.healthy()
-
 	host := &NodeHostInfo{
 		Hostname:      latest.Hostname,
 		OS:            latest.OS,
@@ -159,7 +157,61 @@ func dockerTile(n nodeRead) DockerTile {
 }
 
 // The status rules: the level and its reasons are decided here, not in
-// the browser.
+// the browser, for both GET /api/v1/node and WatchNodeStatus.
+
+// status is the Node's status as n reads it: grey until the host has a
+// sample.
+func (n nodeRead) status() NodeStatus {
+	latest, ok := n.host.Latest()
+	if !ok {
+		return NodeStatus{Level: StatusOff, Reasons: []string{"No Node information yet"}}
+	}
+	st := hostStatus(latest, n.host.Err, n.disks(latest.Disk))
+	st.addDocker(n)
+	st.healthy()
+	return st
+}
+
+// worseLevels rank the levels a Node's status gets worse through; grey,
+// no information yet, isn't one.
+var worseLevels = map[StatusLevel]int{StatusOK: 0, StatusWarn: 1, StatusDown: 2}
+
+// WatchNodeStatus checks the Node's status at once, then on each tick,
+// until ctx ends, and records a Notification each time its level gets
+// worse than at the check before, starting from ok. Its inputs are the
+// ones GET /api/v1/node reads: deps.Host, deps.Docker.
+func WatchNodeStatus(ctx context.Context, deps Deps, ticks <-chan time.Time) {
+	h := &handler{deps: deps}
+	last := StatusOK
+	for {
+		st := h.readNode(ctx).status()
+		if rank, ok := worseLevels[st.Level]; ok {
+			if rank > worseLevels[last] {
+				h.notifyNodeWorse(ctx, st)
+			}
+			last = st.Level
+		}
+		select {
+		case <-ticks:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// notifyNodeWorse records the Notification of the Node's status st,
+// worse than before.
+func (h *handler) notifyNodeWorse(ctx context.Context, st NodeStatus) {
+	what := "a warning"
+	if st.Level == StatusDown {
+		what = "a problem"
+	}
+	subject := domain.NotificationSubject{ID: "node", Name: h.deps.Hostname}
+	message := h.deps.Hostname + " has " + what + ": " + strings.Join(st.Reasons, "; ")
+	if err := h.deps.Notifications.Notify(ctx, domain.NotificationNodeStatusWorse, subject, message); err != nil {
+		h.deps.Log.Error("notify of a worse node status", "err", err)
+	}
+}
 
 // warn turns the status amber for reason, unless it is red.
 func (s *NodeStatus) warn(reason string) {

@@ -10,6 +10,8 @@ import (
 
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // tlsDir is where the Dashboard's certificate lives under the data dir.
@@ -18,12 +20,16 @@ func tlsDir(dataDir string) string {
 }
 
 // renewCertificate replaces the Dashboard certificate in service when it
-// nears expiry. A failure keeps the current one serving and is logged, so
-// a full disk doesn't take the Dashboard down with it.
-func renewCertificate(log *slog.Logger, certs *dashtls.Manager) {
+// nears expiry. A failure keeps the current one serving, so a full disk
+// doesn't take the Dashboard down with it, and is logged and notified.
+func renewCertificate(ctx context.Context, log *slog.Logger, certs *dashtls.Manager, notifications *service.NotificationService) {
 	renewed, err := certs.RenewIfExpiring(time.Now())
 	if err != nil {
 		log.Error("tls certificate renewal failed", "err", err, "expires", certs.Current().Leaf().NotAfter)
+		subject := domain.NotificationSubject{ID: "dashboard-certificate", Name: "Dashboard certificate"}
+		if err := notifications.Notify(ctx, domain.NotificationDashboardCertificateFailed, subject, "The Dashboard certificate can't be renewed: "+err.Error()); err != nil {
+			log.Error("notify of a failed tls certificate renewal", "err", err)
+		}
 		return
 	}
 	if renewed {

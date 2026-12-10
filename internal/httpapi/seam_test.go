@@ -180,9 +180,9 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hostname:    "node",
 		Now:         s.clock.Now,
 	})
-	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After, NoHTTPS: cfg.noHTTPS})
-	s.noHTTPS = cfg.noHTTPS
 	s.notifications = service.NewNotificationService(store, s.clock.Now)
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After, NoHTTPS: cfg.noHTTPS, Projects: store, Notifications: s.notifications})
+	s.noHTTPS = cfg.noHTTPS
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
 		Deployments:   store,
@@ -203,7 +203,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
 	s.backupDir = t.TempDir()
 	s.adminTools = service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: s.runtime, Log: log, Now: s.clock.Now})
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Log: log, Now: s.clock.Now, After: s.clock.After})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: store, Notifications: s.notifications, Log: log, Now: s.clock.Now, After: s.clock.After})
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -254,7 +254,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 // The Deployer keeps the one before, so delete no App after it.
 func (s *seam) restartCertificates() {
 	s.t.Helper()
-	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After, NoHTTPS: s.noHTTPS})
+	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After, NoHTTPS: s.noHTTPS, Projects: s.store, Notifications: s.notifications})
 	if err := s.certificates.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover certificates: %v", err)
 	}
@@ -273,7 +273,7 @@ func (s *seam) serve() {
 // handlers serve it. The one before runs on, as nothing a test can see.
 func (s *seam) restartDatabases() {
 	s.t.Helper()
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.databases.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover databases: %v", err)
 	}

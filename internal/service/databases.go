@@ -40,7 +40,12 @@ type DatabaseDeps struct {
 	AdminTools *AdminToolService
 	// BackupDir is where Backups are kept, one folder per Database.
 	BackupDir string
-	Log       *slog.Logger
+	// Projects names a Database's Project in its Notifications.
+	Projects ProjectRepository
+	// Notifications records a Notification for each scheduled Backup that
+	// fails or can't start, and each out-of-memory kill; nil records none.
+	Notifications *NotificationService
+	Log           *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
 	Now   func() time.Time
@@ -339,8 +344,14 @@ func (s *DatabaseService) WatchOutOfMemory(ctx context.Context) {
 	deps := s.deps
 	for {
 		err := deps.Runtime.OutOfMemoryKills(ctx, domain.DatabaseLabel, func(id string, at time.Time) {
-			if err := deps.Databases.SetDatabaseOutOfMemory(ctx, id, &at); err != nil && !errors.Is(err, domain.ErrNotFound) {
-				deps.Log.Error("record an out-of-memory kill", "database", id, "err", err)
+			if err := deps.Databases.SetDatabaseOutOfMemory(ctx, id, &at); err != nil {
+				if !errors.Is(err, domain.ErrNotFound) {
+					deps.Log.Error("record an out-of-memory kill", "database", id, "err", err)
+				}
+				return
+			}
+			if db, err := deps.Databases.GetDatabase(ctx, id); err == nil {
+				s.notify(domain.NotificationOutOfMemory, db, "was killed for running out of memory")
 			}
 		})
 		if ctx.Err() != nil {

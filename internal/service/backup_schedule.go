@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -36,15 +37,20 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		return
 	}
 	since := lastBackupHour(s.deps.Now())
-	for _, db := range dbs {
+	for _, listed := range dbs {
 		if ctx.Err() != nil {
 			return
 		}
-		if !db.DailyBackups || db.State != domain.DatabaseRunning || !s.dueSince(ctx, db.ID, since) {
+		if !listed.DailyBackups || listed.State != domain.DatabaseRunning || !s.dueSince(ctx, listed.ID, since) {
 			continue
 		}
-		db, b, err := s.startBackup(ctx, db.ID, domain.BackupScheduled)
+		db, b, err := s.startBackup(ctx, listed.ID, domain.BackupScheduled)
 		if err != nil {
+			// A Database busy or stopped since is tried at the next check, and
+			// one deleted needs none.
+			if !errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) {
+				s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: "+err.Error())
+			}
 			continue
 		}
 		s.takeBackup(db, b)
