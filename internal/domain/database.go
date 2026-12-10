@@ -37,7 +37,10 @@ const (
 	// health check hasn't passed yet.
 	DatabaseStarting DatabaseState = "starting"
 	DatabaseRunning  DatabaseState = "running"
-	DatabaseFailed   DatabaseState = "failed"
+	// DatabaseStopped: the Admin stopped it, and it stays stopped until
+	// they start it.
+	DatabaseStopped DatabaseState = "stopped"
+	DatabaseFailed  DatabaseState = "failed"
 )
 
 // Database is a PostgreSQL server Pantalan runs for one Project, reached
@@ -62,6 +65,9 @@ type Database struct {
 	// Database Log, while State is failed.
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// Ran is whether it has ever been running: until then its volume
+	// holds no data worth keeping.
+	Ran bool `json:"-"`
 }
 
 // identifier is what a username or database name may be for every

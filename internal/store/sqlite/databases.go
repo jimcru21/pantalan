@@ -9,13 +9,13 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, state, error, created_at`
+const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, state, error, created_at, ran`
 
 func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
 	name := domain.InternalName(db.Name)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password,
-		string(db.State), db.Error, formatTime(db.CreatedAt), name)
+		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, name)
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, db.ProjectID, name)
 	}
@@ -26,7 +26,16 @@ func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
 }
 
 func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE databases SET state = ?, error = ? WHERE id = ?`, string(state), reason, id)
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET state = ?1, error = ?2, ran = ran OR ?1 = 'running' WHERE id = ?3`, string(state), reason, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
+// DeleteDatabase deletes the Database's row.
+func (s *Store) DeleteDatabase(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM databases WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -63,7 +72,7 @@ func scanDatabase(row scanner) (domain.Database, error) {
 		db                      domain.Database
 		engine, size, state, at string
 	)
-	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &state, &db.Error, &at); err != nil {
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &state, &db.Error, &at, &db.Ran); err != nil {
 		return domain.Database{}, err
 	}
 	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)

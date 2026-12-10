@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -20,6 +21,10 @@ const (
 	// failedLogTail is how many of its last Database Log lines a failed
 	// Database shows.
 	failedLogTail = 20
+	// stopTimeout is how long a Database's engine has to shut down
+	// cleanly on a stop: Docker's 10 seconds is too short for PostgreSQL,
+	// whose manual says even 90 may not be enough.
+	stopTimeout = 2 * time.Minute
 )
 
 type DatabaseDeps struct {
@@ -35,7 +40,24 @@ type DatabaseDeps struct {
 // DatabaseService creates Databases and runs them. Pantalan reaches a
 // Database only through the runtime (ADR 0008): its health check runs
 // inside its container, and it publishes no port.
-type DatabaseService struct{ deps DatabaseDeps }
+type DatabaseService struct {
+	deps DatabaseDeps
+	runs *databaseRuns
+}
+
+// databaseRuns are the starts running in the background, by Database
+// ID. mu is held through each action, so actions run one at a time and
+// each first ends the start before it.
+// shortcut: one lock for every Database, so a Stop's up to 2 minutes holds up actions on others; lock per Database if that bites.
+type databaseRuns struct {
+	mu sync.Mutex
+	m  map[string]databaseRun
+}
+
+type databaseRun struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
 
 func NewDatabaseService(deps DatabaseDeps) *DatabaseService {
 	if deps.Now == nil {
@@ -44,7 +66,7 @@ func NewDatabaseService(deps DatabaseDeps) *DatabaseService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &DatabaseService{deps: deps}
+	return &DatabaseService{deps: deps, runs: &databaseRuns{m: map[string]databaseRun{}}}
 }
 
 // Create stores the Database as starting and returns it; its container
@@ -61,7 +83,9 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
 		return domain.Database{}, fmt.Errorf("create database: %w", err)
 	}
-	go s.start(context.WithoutCancel(ctx), db)
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	s.launch(ctx, db, func(ctx context.Context) { s.start(ctx, db) })
 	return db, nil
 }
 
@@ -72,12 +96,132 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list databases: %w", err)
 	}
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
 	for _, db := range dbs {
 		if db.State == domain.DatabaseStarting {
-			go s.watch(context.WithoutCancel(ctx), db)
+			s.launch(ctx, db, func(ctx context.Context) { s.watch(ctx, db) })
 		}
 	}
 	return nil
+}
+
+// Stop stops the Database's container, giving its engine stopTimeout to
+// shut down. It stays stopped, also when the Node restarts, until Start.
+func (s *DatabaseService) Stop(ctx context.Context, id string) (domain.Database, error) {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	s.halt(id)
+	if err := s.deps.Runtime.Stop(context.WithoutCancel(ctx), databaseContainerName(id)); err != nil {
+		return domain.Database{}, fmt.Errorf("stop the container: %w", err)
+	}
+	return s.record(ctx, db, domain.DatabaseStopped)
+}
+
+// Start starts a Database that is stopped or failed in a new container
+// on its volume; one starting or running is left as it is. A Database
+// that failed before it ever ran starts from an empty volume, since its
+// first start may have left a half-made data directory behind.
+func (s *DatabaseService) Start(ctx context.Context, id string) (domain.Database, error) {
+	return s.restart(ctx, id, false)
+}
+
+// Restart stops the Database, as Stop does, and starts it again in a new
+// container on its volume, whatever its state.
+func (s *DatabaseService) Restart(ctx context.Context, id string) (domain.Database, error) {
+	return s.restart(ctx, id, true)
+}
+
+func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (domain.Database, error) {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if !always && (db.State == domain.DatabaseStarting || db.State == domain.DatabaseRunning) {
+		return db, nil
+	}
+	s.halt(id)
+	wipe := db.State == domain.DatabaseFailed && !db.Ran
+	if db, err = s.record(ctx, db, domain.DatabaseStarting); err != nil {
+		return domain.Database{}, err
+	}
+	s.launch(ctx, db, func(ctx context.Context) { s.replace(ctx, db, wipe) })
+	return db, nil
+}
+
+// Delete removes the Database's container, its volume and so its data,
+// and then the Database.
+func (s *DatabaseService) Delete(ctx context.Context, id string) error {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+		return err
+	}
+	s.halt(id)
+	ctx = context.WithoutCancel(ctx)
+	if err := s.deps.Runtime.RemoveLabelled(ctx, domain.DatabaseLabel, id); err != nil {
+		return fmt.Errorf("remove the container: %w", err)
+	}
+	if err := s.deps.Runtime.RemoveVolume(ctx, databaseContainerName(id)); err != nil {
+		return fmt.Errorf("remove the volume: %w", err)
+	}
+	return s.deps.Databases.DeleteDatabase(ctx, id)
+}
+
+// launch runs run in the background as db's start, until it ends or an
+// action halts it. s.runs.mu must be held.
+func (s *DatabaseService) launch(ctx context.Context, db domain.Database, run func(context.Context)) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	s.runs.m[db.ID] = databaseRun{cancel: cancel, done: done}
+	go func() {
+		defer close(done)
+		defer cancel()
+		run(ctx)
+	}()
+}
+
+// halt ends the Database's start in the background, if any, and waits
+// for it, so it records no state after this. s.runs.mu must be held.
+func (s *DatabaseService) halt(id string) {
+	if run, ok := s.runs.m[id]; ok {
+		run.cancel()
+		<-run.done
+		delete(s.runs.m, id)
+	}
+}
+
+// record stores db's new state, clearing any error, and returns db so.
+func (s *DatabaseService) record(ctx context.Context, db domain.Database, state domain.DatabaseState) (domain.Database, error) {
+	if err := s.deps.Databases.SetDatabaseState(ctx, db.ID, state, ""); err != nil {
+		return domain.Database{}, err
+	}
+	db.State, db.Error = state, ""
+	return db, nil
+}
+
+// replace stops and removes db's container, empties its volume if wipe,
+// and starts it in a new container.
+func (s *DatabaseService) replace(ctx context.Context, db domain.Database, wipe bool) {
+	name := databaseContainerName(db.ID)
+	err := s.deps.Runtime.Stop(ctx, name)
+	if err == nil {
+		err = s.deps.Runtime.RemoveLabelled(ctx, domain.DatabaseLabel, db.ID)
+	}
+	if err == nil && wipe {
+		err = s.deps.Runtime.RemoveVolume(ctx, name)
+	}
+	if err != nil {
+		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("replace the container: %v", err))
+		return
+	}
+	s.start(ctx, db)
 }
 
 func (s *DatabaseService) Get(ctx context.Context, id string) (domain.Database, error) {
@@ -107,13 +251,14 @@ func DatabaseContainer(db domain.Database) ContainerSpec {
 		mount = "/var/lib/postgresql"
 	}
 	return ContainerSpec{
-		Name:    databaseContainerName(db.ID),
-		Image:   "postgres:" + db.Version,
-		Env:     map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName},
-		Labels:  map[string]string{domain.DatabaseLabel: db.ID},
-		Network: networkName(db.ProjectID),
-		Alias:   domain.InternalName(db.Name),
-		Mounts:  []Mount{{Volume: databaseContainerName(db.ID), Path: mount}},
+		Name:        databaseContainerName(db.ID),
+		Image:       "postgres:" + db.Version,
+		Env:         map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName},
+		Labels:      map[string]string{domain.DatabaseLabel: db.ID},
+		Network:     networkName(db.ProjectID),
+		Alias:       domain.InternalName(db.Name),
+		Mounts:      []Mount{{Volume: databaseContainerName(db.ID), Path: mount}},
+		StopTimeout: stopTimeout,
 	}
 }
 
@@ -176,7 +321,12 @@ func (s *DatabaseService) watch(ctx context.Context, db domain.Database) {
 	}
 }
 
+// setState records what a start in the background found, unless an
+// action has halted it.
 func (s *DatabaseService) setState(ctx context.Context, db domain.Database, state domain.DatabaseState, reason string) {
+	if ctx.Err() != nil {
+		return
+	}
 	if err := s.deps.Databases.SetDatabaseState(ctx, db.ID, state, reason); err != nil {
 		s.deps.Log.Error("record database state", "database", db.ID, "state", state, "err", err)
 		return

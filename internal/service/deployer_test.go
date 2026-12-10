@@ -192,7 +192,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	project, err := service.NewProjectService(h.store, h.store, h.runtime).Create(context.Background(), name)
+	project, err := service.NewProjectService(h.store, h.store, h.store, h.runtime).Create(context.Background(), name)
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -316,6 +316,8 @@ func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error)
 	return 1, "", errors.New("the service tests run no Databases")
 }
 func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
+func (*fakeRuntime) Stop(context.Context, string) error                { return nil }
+func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }
 
 func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
 	_, ok := r.containers[id]
