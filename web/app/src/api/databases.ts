@@ -1,13 +1,14 @@
 // The Databases API as TanStack queries and mutations. A refused create
 // fails with an ApiError whose `field` names the setting it's about.
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { retryUnlessAnswered } from "@/api/apps";
+import { retryUnlessAnswered, useApps } from "@/api/apps";
 import { request } from "@/api/client";
 import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
 import type {
   Database,
   DatabaseCapacity,
   DatabaseConnection,
+  DatabasePassword,
   DatabaseSettings,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
@@ -103,6 +104,24 @@ export function useDatabaseConnection(id: string, enabled = true) {
     retry: retryUnlessAnswered,
     enabled,
   });
+}
+
+/**
+ * POST a new password for the running Database. The engine takes it,
+ * then the connection answers it; Apps' env vars are left as they are.
+ */
+export function useChangePassword(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DatabasePassword) =>
+      request<void>(databasePaths.password(id), { method: "POST", json: body }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.connection(id) }),
+  });
+}
+
+/** The Apps of the Database's Project whose env vars address it (ADR 0007); undefined while loading. */
+export function useLinkedApps(db: Database) {
+  return useApps().data?.filter((a) => a.project_id === db.project_id && a.links.includes(db.id));
 }
 
 /** The Node's CPUs and memory, and the memory all Databases' Sizes add up to. */

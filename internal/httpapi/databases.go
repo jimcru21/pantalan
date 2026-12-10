@@ -38,6 +38,12 @@ type DatabaseConnection struct {
 	URL      string `json:"url"`
 }
 
+// DatabasePassword is the body of POST /api/v1/databases/{id}/password:
+// the new password, under the same rules as at creation.
+type DatabasePassword struct {
+	Password string `json:"password"`
+}
+
 // DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
 // the Node's CPUs and memory (bytes), which no Size may exceed, and the
 // memory all Databases' Sizes add up to.
@@ -145,6 +151,21 @@ func (h *handler) databaseAction(action func(ctx context.Context, id string) (do
 // deleteDatabase takes no typed name: confirming is the Dashboard's.
 func (h *handler) deleteDatabase(w http.ResponseWriter, r *http.Request) {
 	if err := h.deps.Databases.Delete(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changeDatabasePassword answers no content: the new password is
+// read, as any password, from the connection route.
+func (h *handler) changeDatabasePassword(w http.ResponseWriter, r *http.Request) {
+	var req DatabasePassword
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Databases.ChangePassword(r.Context(), r.PathValue("id"), req.Password); err != nil {
 		h.writeError(w, err)
 		return
 	}

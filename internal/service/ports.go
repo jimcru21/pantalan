@@ -72,6 +72,9 @@ type DatabaseRepository interface {
 	// running also marks it as having run. It returns domain.ErrNotFound
 	// when there is no such Database.
 	SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error
+	// SetDatabasePassword returns domain.ErrNotFound when there is no
+	// such Database.
+	SetDatabasePassword(ctx context.Context, id, password string) error
 	// DeleteDatabase returns domain.ErrNotFound when there is no such
 	// Database.
 	DeleteDatabase(ctx context.Context, id string) error

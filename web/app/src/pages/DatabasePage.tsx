@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
-import { isNotFound, useApps } from "@/api/apps";
+import { isNotFound } from "@/api/apps";
 import {
   useDatabase,
   useDatabaseAction,
   useDatabaseConnection,
   useDatabaseStorage,
+  useLinkedApps,
 } from "@/api/databases";
 import { DatabaseFailed, DatabaseStarting, DatabaseRunning } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
@@ -14,6 +15,7 @@ import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups } from "@/databases/Backups";
 import { DatabaseLog } from "@/databases/DatabaseLog";
@@ -201,9 +203,12 @@ function Connection({ db }: { db: Database }) {
     <Panel
       title="Connection"
       action={
-        <button type="button" className={buttonClass.small} onClick={() => setShown((s) => !s)}>
-          {shown ? "Hide" : "Reveal"}
-        </button>
+        <span className="flex gap-2">
+          <button type="button" className={buttonClass.small} onClick={() => setShown((s) => !s)}>
+            {shown ? "Hide" : "Reveal"}
+          </button>
+          <ChangePasswordButton db={db} />
+        </span>
       }
     >
       {connection.error && <Alert>{connection.error.message}</Alert>}
@@ -233,10 +238,7 @@ function Connection({ db }: { db: Database }) {
 
 // The Apps whose env vars address the Database (ADR 0007).
 function LinkedApps({ db }: { db: Database }) {
-  const apps = useApps();
-  const linked = apps.data?.filter(
-    (a) => a.project_id === db.project_id && a.links.includes(db.id),
-  );
+  const linked = useLinkedApps(db);
   if (!linked) return <>–</>;
   if (linked.length === 0) return <span className="text-muted-foreground">None</span>;
   return (

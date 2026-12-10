@@ -6,6 +6,7 @@ import type {
   AppListItem,
   Database,
   DatabaseConnection,
+  DatabasePassword,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
@@ -372,5 +373,81 @@ describe("Backups", () => {
       "href",
       "/databases/db1/backups",
     );
+  });
+});
+
+describe("changing the password", () => {
+  // databasePageApi whose password route takes a new password and whose
+  // connection route then answers it.
+  function passwordApi(fields: Partial<Database> = {}, apps: AppListItem[] = []) {
+    const api = databasePageApi(fields, apps);
+    let current = password;
+    api["GET /api/v1/databases/db1/connection"] = () =>
+      json<DatabaseConnection>({
+        password: current,
+        url: `postgresql://shop:${current}@main-db:5432/app`,
+      });
+    api["POST /api/v1/databases/db1/password"] = async (req) => {
+      const body = (await req.json()) as DatabasePassword;
+      if (!/^[A-Za-z0-9]+$/.test(body.password))
+        return json(
+          { error: "password must be letters and digits only, and not empty", field: "password" },
+          { status: 400 },
+        );
+      current = body.password;
+      return status(204);
+    };
+    return api;
+  }
+
+  it("is offered only while the Database runs", async () => {
+    await openPage("/databases/db1", passwordApi({ state: "stopped" }));
+    const connection = screen.getByRole("region", { name: "Connection" });
+
+    expect(within(connection).getByRole("button", { name: "Change password" })).toBeDisabled();
+  });
+
+  it("warns that Apps using the old one stop connecting and names the Linked Apps", async () => {
+    const apps = [
+      anAppListItem({ id: "app1", name: "web", links: ["db1"] }),
+      anAppListItem({ id: "app3", name: "blog", links: [] }),
+    ];
+    const { user } = await openPage("/databases/db1", passwordApi({}, apps));
+    await screen.findByRole("link", { name: "web" });
+
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Change the password of main-db?" });
+    expect(dialog).toHaveTextContent(/stop connecting/);
+    expect(dialog).toHaveTextContent("web");
+    expect(dialog).not.toHaveTextContent("blog");
+  });
+
+  it("changes it to a generated or typed password, and Reveal shows the new one", async () => {
+    const { user, calls } = await openPage("/databases/db1", passwordApi());
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const dialog = screen.getByRole("dialog", { name: "Change the password of main-db?" });
+    const input = within(dialog).getByLabelText("New password");
+    const generated = (input as HTMLInputElement).value;
+    expect(generated).toMatch(/^[A-Za-z0-9]{32}$/);
+    await user.click(within(dialog).getByRole("button", { name: "Generate password" }));
+    expect((input as HTMLInputElement).value).toMatch(/^[A-Za-z0-9]{32}$/);
+    expect((input as HTMLInputElement).value).not.toBe(generated);
+
+    await user.clear(input);
+    await user.type(input, "bad password!");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+    expect(await within(dialog).findByText(/letters and digits only/)).toBeInTheDocument();
+
+    await user.clear(input);
+    await user.type(input, "MyOwnPassword42");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    const posts = calls.filter((c) => c.path === "/api/v1/databases/db1/password");
+    expect(posts).toHaveLength(2);
+    const connection = screen.getByRole("region", { name: "Connection" });
+    await user.click(within(connection).getByRole("button", { name: "Reveal" }));
+    expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
   });
 });

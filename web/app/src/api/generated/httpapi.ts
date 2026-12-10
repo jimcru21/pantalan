@@ -112,6 +112,13 @@ export interface DatabaseConnection {
   url: string;
 }
 /**
+ * DatabasePassword is the body of POST /api/v1/databases/{id}/password:
+ * the new password, under the same rules as at creation.
+ */
+export interface DatabasePassword {
+  password: string;
+}
+/**
  * DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
  * the Node's CPUs and memory (bytes), which no Size may exceed, and the
  * memory all Databases' Sizes add up to.

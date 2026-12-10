@@ -140,7 +140,13 @@ func (d Database) Validate() error {
 	if err := checkIdentifier("database_name", d.DatabaseName); err != nil {
 		return err
 	}
-	if d.Password == "" || strings.ContainsFunc(d.Password, func(r rune) bool {
+	return CheckPassword(d.Password)
+}
+
+// CheckPassword refuses a Database password that isn't letters and
+// digits only, so it needs no escaping in a connection URL.
+func CheckPassword(password string) error {
+	if password == "" || strings.ContainsFunc(password, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 	}) {
 		return InvalidField("password", "password must be letters and digits only, and not empty")
