@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useChangeSize, useDatabaseCapacity, useLinkedApps } from "@/api/databases";
-import { DatabaseStopped } from "@/api/generated/domain";
+import { DatabaseStarting, DatabaseStopped } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { Modal } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
@@ -13,7 +13,7 @@ import { Overcommit, SizeChoices } from "@/databases/NewDatabaseDialog";
  * The Settings tab's Size cards. Picking another asks first: the
  * Database restarts in a new container (a short outage), its Linked Apps
  * are named, and shrinking notes the lower connection limit. Refused
- * while a Backup or restore runs.
+ * while a Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
   const node = useDatabaseCapacity().data;
@@ -29,7 +29,7 @@ export function SizePanel({ db }: { db: Database }) {
         <SizeChoices
           node={node}
           value={picked ?? db.size}
-          disabled={!!db.activity || change.isPending}
+          disabled={!!db.activity || db.state === DatabaseStarting || change.isPending}
           onChange={(size) => {
             change.reset();
             setPicked(size);

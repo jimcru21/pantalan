@@ -779,4 +779,10 @@ describe("changing the Size", () => {
 
     for (const radio of sizes.getAllByRole("radio")) expect(radio).toBeDisabled();
   });
+
+  it("is refused while the Database starts", async () => {
+    const { sizes } = await openSettings(sizeApi({ state: "starting" }));
+
+    for (const radio of sizes.getAllByRole("radio")) expect(radio).toBeDisabled();
+  });
 });

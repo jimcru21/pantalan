@@ -180,10 +180,13 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	return s.relaunch(ctx, db)
 }
 
+var errSizeStarting = fmt.Errorf("%w: the Database is starting; change its Size once it runs or has failed", domain.ErrConflict)
+
 // ChangeSize gives the Database another Size: a new container on its
 // volume, with the Size's limits and engine settings. A stopped Database
-// stays stopped, and Start gives it the new container; any other starts
-// again as Restart does. Shrinking isn't checked against what it uses.
+// stays stopped, and Start gives it the new container; a running or
+// failed one starts again as Restart does; one starting is refused.
+// Shrinking isn't checked against what it uses.
 func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain.Size) (domain.Database, error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
@@ -196,6 +199,9 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	}
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
+	}
+	if db.State == domain.DatabaseStarting {
+		return domain.Database{}, errSizeStarting
 	}
 	if size == db.Size {
 		return db, nil
