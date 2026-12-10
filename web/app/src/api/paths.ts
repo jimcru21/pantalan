@@ -65,6 +65,14 @@ export const databasePaths = {
   action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
   /** The Database Log as Server-Sent Events. */
   logStream: (id: string) => `${database(id)}/log/stream`,
+  /** GET the Database's Backups, POST to take one now. */
+  backups: (id: string) => `${database(id)}/backups`,
+  /** DELETE one Backup. */
+  backup: (id: string, backupId: string) =>
+    `${database(id)}/backups/${encodeURIComponent(backupId)}`,
+  /** GET one Backup's file, as stored. */
+  backupDownload: (id: string, backupId: string) =>
+    `${database(id)}/backups/${encodeURIComponent(backupId)}/download`,
 };
 
 const connections = "/api/v1/github-connections";

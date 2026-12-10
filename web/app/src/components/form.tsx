@@ -17,9 +17,9 @@ export const buttonClass = {
   primary:
     "inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70",
   secondary:
-    "inline-flex cursor-pointer items-center justify-center rounded-sm border bg-card px-3.5 py-2 font-medium text-foreground no-underline hover:bg-secondary",
+    "inline-flex cursor-pointer items-center justify-center rounded-sm border bg-card px-3.5 py-2 font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60",
   small:
-    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline hover:bg-secondary",
+    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60",
   icon: "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60",
 };
 

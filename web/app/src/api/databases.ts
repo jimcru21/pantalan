@@ -3,7 +3,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered } from "@/api/apps";
 import { request } from "@/api/client";
-import { DatabaseStarting } from "@/api/generated/domain";
+import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
 import type {
   Database,
   DatabaseConnection,
@@ -18,6 +18,7 @@ export const databaseKeys = {
   one: (id: string) => ["databases", id] as const,
   connection: (id: string) => ["databases", id, "connection"] as const,
   storage: (id: string) => ["databases", id, "storage"] as const,
+  backups: (id: string) => ["databases", id, "backups"] as const,
 };
 
 /**
@@ -44,7 +45,38 @@ export function useDatabase(id: string) {
     queryKey: databaseKeys.one(id),
     queryFn: () => request<Database>(databasePaths.database(id)),
     retry: retryUnlessAnswered,
-    refetchInterval: (query) => (query.state.data?.state === DatabaseStarting ? 2_000 : 5_000),
+    refetchInterval: (query) =>
+      query.state.data?.state === DatabaseStarting || query.state.data?.activity ? 2_000 : 5_000,
+  });
+}
+
+/** The Database's Backups, newest first: every 2 s while one runs. */
+export function useDatabaseBackups(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.backups(id),
+    queryFn: () => request<Backup[]>(databasePaths.backups(id)),
+    retry: retryUnlessAnswered,
+    refetchInterval: (query) =>
+      query.state.data?.some((b) => b.state === BackupRunning) ? 2_000 : 10_000,
+  });
+}
+
+/** POST a Backup now. It runs on; the Database shows it as its activity. */
+export function useBackUpNow(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<Backup>(databasePaths.backups(id), { method: "POST" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
+  });
+}
+
+/** DELETE one of the Database's Backups, and its file. */
+export function useDeleteBackup(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (backupId: string) =>
+      request<void>(databasePaths.backup(id, backupId), { method: "DELETE" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.backups(id) }),
   });
 }
 
