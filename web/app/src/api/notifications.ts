@@ -13,6 +13,7 @@ import {
 } from "@/api/generated/httpapi";
 import { notificationPaths } from "@/api/paths";
 import { checkSession } from "@/api/sessions";
+import { onRefused } from "@/api/streams";
 
 const keys = {
   list: ["notifications"] as const,
@@ -21,11 +22,28 @@ const keys = {
 };
 
 /** The Notifications, newest first. */
-export function useNotifications() {
+function useNotifications() {
   return useQuery({
     queryKey: keys.list,
     queryFn: () => request<Notification[]>(notificationPaths.notifications),
   });
+}
+
+/**
+ * The Notifications, for a view that shows them all (the bell's panel, the
+ * Notifications page): each load with an unseen one, once on screen, marks
+ * them all seen. Only then: marking them seen is itself a change the
+ * stream announces, which reloads the list.
+ */
+export function useShownNotifications() {
+  const query = useNotifications();
+  const { mutate: markSeen } = useMarkNotificationsSeen();
+  const { data, dataUpdatedAt } = query;
+  const unseen = data?.some((n) => !n.seen) ?? false;
+  useEffect(() => {
+    if (dataUpdatedAt && unseen) markSeen();
+  }, [dataUpdatedAt, unseen, markSeen]);
+  return query;
 }
 
 /** How many Notifications are unseen, for the bell. */
@@ -53,16 +71,13 @@ export function useLiveNotifications() {
     };
     source.addEventListener("open", reload);
     source.addEventListener(NotificationsChanged, reload);
-    source.addEventListener("error", () => {
-      // CONNECTING: the browser is retrying. CLOSED: the server refused it.
-      if (source.readyState === EventSource.CLOSED) checkSession().catch(() => {});
-    });
+    onRefused(source, () => checkSession().catch(() => {}));
     return () => source.close();
   }, [client]);
 }
 
 /** Marks every Notification seen, then counts again. */
-export function useMarkNotificationsSeen() {
+function useMarkNotificationsSeen() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => request<void>(notificationPaths.seen, { method: "POST" }),

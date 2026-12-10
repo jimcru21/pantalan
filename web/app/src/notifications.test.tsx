@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import * as domain from "@/api/generated/domain";
 import type { Notification } from "@/api/generated/domain";
 import {
   NotificationsChanged,
@@ -192,6 +193,25 @@ describe("the Notifications panel", () => {
     ]);
   });
 
+  it("has a title and a page for every kind the server knows", async () => {
+    // The kinds tygo generates from the Go constants: a new one fails here
+    // until the per-kind table has it.
+    const kinds = Object.entries(domain)
+      .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
+      .map(([, kind]) => kind as string);
+    expect(kinds).toHaveLength(6);
+    const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
+
+    const cards = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(cards).toHaveLength(kinds.length);
+    for (const card of cards) {
+      expect(within(card).getByRole("heading").textContent).not.toBe("");
+      expect(within(card).getByRole("link")).toHaveAttribute("href");
+    }
+  });
+
   it("says what will appear there when there are none", async () => {
     const { panel } = await openPanel([]);
 
@@ -318,6 +338,41 @@ describe("live Notifications", () => {
       calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
     await waitFor(() => expect(seen()).toBe(2));
     expect(screen.getByRole("button", { name: "Notifications" })).toBeInTheDocument();
+    expect(kept.every((n) => n.seen)).toBe(true);
+  });
+
+  it("are not marked seen before the bell is clicked", async () => {
+    const kept = [aNotification()];
+    const { calls, eventSources } = renderApp("/", {
+      api: { ...overviewApi(), ...notificationsApi(kept) },
+    });
+    await screen.findByRole("button", { name: "Notifications, 1 unseen" });
+
+    kept.unshift(aNotification({ id: "n2" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+    await screen.findByRole("button", { name: "Notifications, 2 unseen" });
+
+    expect(calls.filter((c) => c.path === "/api/v1/notifications")).toHaveLength(0);
+    expect(
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
+    ).toHaveLength(0);
+  });
+
+  it("show a new one at once on the Notifications page, and count it seen", async () => {
+    const kept = [aNotification()];
+    const { calls, eventSources } = renderApp("/notifications", {
+      api: notificationsApi(kept),
+    });
+    await screen.findByRole("list", { name: "Notifications" });
+    const seen = () =>
+      calls.filter((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen").length;
+    await waitFor(() => expect(seen()).toBe(1));
+
+    kept.unshift(aNotification({ id: "n2", message: "api in shop failed to deploy: oops" }));
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+
+    expect(await screen.findByText("api in shop failed to deploy: oops")).toBeInTheDocument();
+    await waitFor(() => expect(seen()).toBe(2));
     expect(kept.every((n) => n.seen)).toBe(true);
   });
 

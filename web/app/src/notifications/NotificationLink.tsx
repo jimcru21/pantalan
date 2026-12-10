@@ -3,28 +3,54 @@ import {
   NotificationBackupFailed,
   NotificationCertificateFailed,
   NotificationDashboardCertificateFailed,
+  NotificationDeploymentFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
   type Notification,
+  type NotificationKind,
+  type NotificationSubject,
 } from "@/api/generated/domain";
+
+type Kind = {
+  /** A card's title in the bell's panel. */
+  title: string;
+  /** The page of what failed, and its name in the link. */
+  page: (subject: NotificationSubject) => { to: string; name: string };
+};
+
+const app = (s: NotificationSubject) => ({ to: `/apps/${encodeURIComponent(s.id)}`, name: s.name });
+const database = (s: NotificationSubject) => ({
+  to: `/databases/${encodeURIComponent(s.id)}`,
+  name: s.name,
+});
+const overview = () => ({ to: "/", name: "Overview" });
+
+// Every kind's title and page in one table, so a new kind gets both.
+const kinds: Record<NotificationKind, Kind> = {
+  [NotificationDeploymentFailed]: { title: "Deployment failed", page: app },
+  [NotificationBackupFailed]: { title: "Backup failed", page: database },
+  [NotificationOutOfMemory]: { title: "Database ran out of memory", page: database },
+  [NotificationCertificateFailed]: {
+    title: "Certificate failed",
+    page: (s) => ({ to: `/apps/${encodeURIComponent(s.app_id ?? "")}`, name: s.name }),
+  },
+  [NotificationDashboardCertificateFailed]: {
+    title: "Dashboard certificate failed",
+    page: overview,
+  },
+  [NotificationNodeStatusWorse]: { title: "Node status worse", page: overview },
+};
+
+/** A kind's entry in the table. A kind missing from it is a bug: it throws, rather than guess. */
+export function notificationKind(kind: NotificationKind): Kind {
+  const k = kinds[kind];
+  if (!k) throw new Error(`no title or page for the Notification kind ${kind}`);
+  return k;
+}
 
 /** The link to the page of what failed: its Database, its App, or the Overview. */
 export function NotificationLink({ notification: n }: { notification: Notification }) {
-  let to = `/apps/${encodeURIComponent(n.subject.id)}`;
-  let name = n.subject.name;
-  switch (n.kind) {
-    case NotificationBackupFailed:
-    case NotificationOutOfMemory:
-      to = `/databases/${encodeURIComponent(n.subject.id)}`;
-      break;
-    case NotificationCertificateFailed:
-      to = `/apps/${encodeURIComponent(n.subject.app_id ?? "")}`;
-      break;
-    case NotificationDashboardCertificateFailed:
-    case NotificationNodeStatusWorse:
-      to = "/";
-      name = "Overview";
-  }
+  const { to, name } = notificationKind(n.kind).page(n.subject);
   return (
     <Link to={to} className="font-medium">
       Open {name}
