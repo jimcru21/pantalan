@@ -152,6 +152,13 @@ type ContainerSpec struct {
 	// StopTimeout is how long a stop waits for the container to exit
 	// before killing it; 0 is Docker's default, 10 seconds.
 	StopTimeout time.Duration
+	// CPUs and Memory (in bytes) limit the container; 0 is no limit.
+	// Under a memory limit it gets no swap.
+	CPUs   float64
+	Memory int64
+	// ShmSize is the size of its /dev/shm in bytes; 0 is Docker's
+	// default, 64 MB.
+	ShmSize int64
 }
 
 // Mount is a named volume mounted at Path.
@@ -227,6 +234,9 @@ type Runtime interface {
 	// Logs returns the last tail lines the container (given its ID or its
 	// name) wrote to stdout and stderr.
 	Logs(ctx context.Context, containerID string, tail int) (string, error)
+	// NodeTotals returns how many CPUs and how much memory, in bytes,
+	// the Node running the containers has.
+	NodeTotals(ctx context.Context) (cpus int, memory int64, err error)
 }
 
 // LogLine is one piece of what a container wrote: normally a whole line,

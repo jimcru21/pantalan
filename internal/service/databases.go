@@ -339,6 +339,23 @@ func (s *DatabaseService) withActivity(db domain.Database) domain.Database {
 	return db
 }
 
+// Capacity returns the Node's CPUs and memory, and the memory the Sizes
+// of all Databases add up to, whatever their state: the Dashboard warns
+// when that exceeds the Node's.
+func (s *DatabaseService) Capacity(ctx context.Context) (cpus int, memory, databases int64, err error) {
+	if cpus, memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
+		return 0, 0, 0, fmt.Errorf("read the Node's totals: %w", err)
+	}
+	dbs, err := s.deps.Databases.ListDatabases(ctx)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	for _, db := range dbs {
+		databases += domain.DatabaseSizes[db.Size].Memory
+	}
+	return cpus, memory, databases, nil
+}
+
 // ConnectionURL is the URL the Project's Apps connect to db with, on the
 // engine's usual port.
 func ConnectionURL(db domain.Database) string {
@@ -349,18 +366,48 @@ func ConnectionURL(db domain.Database) string {
 	return fmt.Sprintf("%s://%s:%s@%s:%d/%s", scheme, db.Username, db.Password, domain.InternalName(db.Name), port, db.DatabaseName)
 }
 
+// The engine settings Pantalan tunes for each Size, so the engine fits
+// the Size's memory and accepts its connections. Never shown, never
+// editable.
+var (
+	postgresSettings = map[domain.Size][]string{
+		domain.SizeSmall:   {"shared_buffers=40MB", "effective_cache_size=128MB", "max_connections=30", "work_mem=4MB", "maintenance_work_mem=16MB", "autovacuum_work_mem=8MB", "max_parallel_workers_per_gather=0", "max_parallel_maintenance_workers=0"},
+		domain.SizeMedium:  {"shared_buffers=80MB", "effective_cache_size=256MB", "max_connections=50", "work_mem=5MB", "maintenance_work_mem=32MB", "autovacuum_work_mem=16MB", "max_parallel_workers_per_gather=0", "max_parallel_maintenance_workers=0"},
+		domain.SizeLarge:   {"shared_buffers=256MB", "effective_cache_size=768MB", "max_connections=100", "work_mem=5MB", "maintenance_work_mem=64MB", "autovacuum_work_mem=32MB", "max_parallel_workers_per_gather=0", "max_parallel_maintenance_workers=0"},
+		domain.SizeXLarge:  {"shared_buffers=512MB", "effective_cache_size=1536MB", "max_connections=150", "work_mem=6MB", "maintenance_work_mem=128MB", "autovacuum_work_mem=64MB", "max_parallel_workers_per_gather=1", "max_parallel_maintenance_workers=1"},
+		domain.Size2XLarge: {"shared_buffers=1GB", "effective_cache_size=3GB", "max_connections=200", "work_mem=10MB", "maintenance_work_mem=256MB", "autovacuum_work_mem=128MB", "max_parallel_workers_per_gather=1", "max_parallel_maintenance_workers=1"},
+	}
+	// postgresShm is /dev/shm for the Sizes whose parallel workers need
+	// more than Docker's 64 MB.
+	postgresShm     = map[domain.Size]int64{domain.SizeXLarge: 256 << 20, domain.Size2XLarge: 512 << 20}
+	mariadbSettings = map[domain.Size][]string{
+		domain.SizeSmall:   {"innodb_buffer_pool_size=64M", "max_connections=30", "aria_pagecache_buffer_size=8M", "key_buffer_size=1M", "innodb_log_buffer_size=4M", "tmp_memory_table_size=4M", "max_heap_table_size=4M", "sort_buffer_size=512K"},
+		domain.SizeMedium:  {"innodb_buffer_pool_size=160M", "max_connections=50", "aria_pagecache_buffer_size=16M", "key_buffer_size=1M", "innodb_log_buffer_size=8M", "tmp_memory_table_size=8M", "max_heap_table_size=8M", "sort_buffer_size=1M"},
+		domain.SizeLarge:   {"innodb_buffer_pool_size=384M", "max_connections=100", "aria_pagecache_buffer_size=32M", "key_buffer_size=8M", "innodb_log_buffer_size=16M", "tmp_memory_table_size=8M", "max_heap_table_size=8M", "sort_buffer_size=1M"},
+		domain.SizeXLarge:  {"innodb_buffer_pool_size=896M", "max_connections=150", "aria_pagecache_buffer_size=64M", "key_buffer_size=16M", "innodb_log_buffer_size=16M", "tmp_memory_table_size=8M", "max_heap_table_size=8M", "sort_buffer_size=1M"},
+		domain.Size2XLarge: {"innodb_buffer_pool_size=2048M", "max_connections=200", "aria_pagecache_buffer_size=128M", "key_buffer_size=16M", "innodb_log_buffer_size=16M", "tmp_memory_table_size=8M", "max_heap_table_size=8M", "sort_buffer_size=1M"},
+	}
+)
+
 // DatabaseContainer is how db runs: the official image, unmodified, on
 // a named volume, on its Project's network at its Internal name, with no
-// port published.
+// port published, limited to its Size's CPU and memory and with its
+// engine tuned for the Size by command-line flags.
 func DatabaseContainer(db domain.Database) ContainerSpec {
+	limits := domain.DatabaseSizes[db.Size]
 	spec := ContainerSpec{
 		Name:        databaseContainerName(db.ID),
 		Labels:      map[string]string{domain.DatabaseLabel: db.ID},
 		Network:     networkName(db.ProjectID),
 		Alias:       domain.InternalName(db.Name),
 		StopTimeout: stopTimeout,
+		CPUs:        limits.CPUs,
+		Memory:      limits.Memory,
 	}
 	if db.Engine == domain.EngineMariaDB {
+		for _, setting := range mariadbSettings[db.Size] {
+			spec.Args = append(spec.Args, "--"+setting)
+		}
 		spec.Image = "mariadb:" + db.Version
 		// Root logs in only from inside the container, where Pantalan
 		// runs its own statements; the image grants the user its one
@@ -377,6 +424,10 @@ func DatabaseContainer(db domain.Database) ContainerSpec {
 	if major, _ := strconv.Atoi(db.Version); major >= 18 {
 		mount = "/var/lib/postgresql"
 	}
+	for _, setting := range postgresSettings[db.Size] {
+		spec.Args = append(spec.Args, "-c", setting)
+	}
+	spec.ShmSize = postgresShm[db.Size]
 	spec.Image = "postgres:" + db.Version
 	spec.Env = map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName}
 	spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: mount}}

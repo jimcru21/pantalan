@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
-import { useCreateDatabase, useDatabaseConnection } from "@/api/databases";
-import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
+import { useCreateDatabase, useDatabaseCapacity, useDatabaseConnection } from "@/api/databases";
+import type { Database, DatabaseCapacity, DatabaseSettings } from "@/api/generated/httpapi";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
 import {
@@ -15,6 +15,7 @@ import {
 import { Loading } from "@/components/spinner";
 import { generatePassword, generateUsername } from "@/databases/credentials";
 import { engines, sizes } from "@/databases/engines";
+import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /**
@@ -65,6 +66,10 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
+  // Until the Node's totals are known, every Size is offered.
+  const node = useDatabaseCapacity().data;
+  const tooLarge = (s: (typeof sizes)[number]) =>
+    !!node && (s.cpus > node.cpus || s.bytes > node.memory);
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",
@@ -144,11 +149,18 @@ function Settings({
           <Choices legend="Size" error={byField.size}>
             <div className="grid gap-1.5">
               {sizes.map((s) => (
-                <label key={s.size} className={cn(choice, "flex items-baseline gap-3 px-3 py-2")}>
+                <label
+                  key={s.size}
+                  className={cn(
+                    choice,
+                    "flex items-baseline gap-3 px-3 py-2 has-disabled:cursor-not-allowed has-disabled:opacity-50 has-disabled:hover:border-border",
+                  )}
+                >
                   <input
                     type="radio"
                     name="size"
                     className="sr-only"
+                    disabled={tooLarge(s)}
                     checked={values.size === s.size}
                     onChange={() => set({ size: s.size })}
                   />
@@ -159,6 +171,13 @@ function Settings({
                 </label>
               ))}
             </div>
+            {node && sizes.some(tooLarge) && (
+              <p className="m-0 text-meta text-muted-foreground">
+                Sizes larger than this Node are unavailable: it has {node.cpus} CPU and{" "}
+                {formatBytes(node.memory)} of memory.
+              </p>
+            )}
+            <Overcommit node={node} size={values.size} />
           </Choices>
         </div>
         <div className="grid content-start gap-4">
@@ -209,6 +228,21 @@ function Settings({
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The warning, which doesn't block, that all Databases with this new one
+ * would get more memory than the Node has.
+ */
+function Overcommit({ node, size }: { node?: DatabaseCapacity; size?: string }) {
+  const bytes = sizes.find((s) => s.size === size)?.bytes ?? 0;
+  if (!node || node.databases_memory + bytes <= node.memory) return null;
+  return (
+    <p className="m-0 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-meta">
+      All Databases together would get {formatBytes(node.databases_memory + bytes)}, more memory
+      than this Node has ({formatBytes(node.memory)}). They may be killed when they use it all.
+    </p>
   );
 }
 

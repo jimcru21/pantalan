@@ -2,7 +2,7 @@
 // types.
 import { screen } from "@testing-library/react";
 import type { Project } from "@/api/generated/domain";
-import type { AppListItem, Database } from "@/api/generated/httpapi";
+import type { AppListItem, Database, DatabaseCapacity } from "@/api/generated/httpapi";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 import { renderApp } from "./render";
@@ -21,7 +21,10 @@ export function projectsListApi(projects: Project[] = [], apps: AppListItem[] = 
   };
 }
 
-/** What a Project's page fetches: the Project, the Apps list and its Databases. */
+/**
+ * What a Project's page fetches: the Project, the Apps list and its
+ * Databases, and for New Database, a Node with room for every Size.
+ */
 export function projectPageApi(
   project: Project = aProject(),
   apps: AppListItem[] = [],
@@ -31,6 +34,8 @@ export function projectPageApi(
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases": () => json<Database[]>(databases),
+    "GET /api/v1/databases/capacity": () =>
+      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, databases_memory: 0 }),
   };
 }
 

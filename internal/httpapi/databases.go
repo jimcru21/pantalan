@@ -38,6 +38,15 @@ type DatabaseConnection struct {
 	URL      string `json:"url"`
 }
 
+// DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
+// the Node's CPUs and memory (bytes), which no Size may exceed, and the
+// memory all Databases' Sizes add up to.
+type DatabaseCapacity struct {
+	CPUs            int   `json:"cpus"`
+	Memory          int64 `json:"memory"`
+	DatabasesMemory int64 `json:"databases_memory"`
+}
+
 // DatabaseStorage is the answer of GET /api/v1/databases/{id}/storage:
 // how many bytes the Database's data takes on the Node. Reading it is
 // slow (a second or so), so it isn't part of every Database response.
@@ -91,6 +100,15 @@ func (h *handler) getDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, databaseOf(db))
+}
+
+func (h *handler) databaseCapacity(w http.ResponseWriter, r *http.Request) {
+	cpus, memory, databases, err := h.deps.Databases.Capacity(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, DatabaseCapacity{CPUs: cpus, Memory: memory, DatabasesMemory: databases})
 }
 
 func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {

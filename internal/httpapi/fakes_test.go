@@ -326,6 +326,9 @@ type fakeRuntime struct {
 	streamCode                 int
 	streamStdout, streamStderr string
 	heldStreams                *heldBuilds
+	// nodeCPUs and nodeMemory are the Node's totals; nodeHas sets them.
+	nodeCPUs   int
+	nodeMemory int64
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -411,6 +414,9 @@ type fakeContainer struct {
 	labels         map[string]string
 	mounts         []service.Mount
 	stopTimeout    time.Duration
+	cpus           float64
+	memory, shm    int64
+	args           []string
 	exited         bool // it stopped, on its own or by Stop
 }
 
@@ -592,7 +598,8 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
 	}
 	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias,
-		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes}
+		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes,
+		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args}
 	for _, m := range spec.Mounts {
 		if _, ok := r.volumes[m.Volume]; !ok {
 			r.volumes[m.Volume] = ""
@@ -800,6 +807,19 @@ func (r *fakeRuntime) hasVolume(name string) bool {
 	defer r.mu.Unlock()
 	_, ok := r.volumes[name]
 	return ok
+}
+
+// nodeHas makes the Node's totals cpus CPUs and memory bytes.
+func (r *fakeRuntime) nodeHas(cpus int, memory int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nodeCPUs, r.nodeMemory = cpus, memory
+}
+
+func (r *fakeRuntime) NodeTotals(context.Context) (int, int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.nodeCPUs, r.nodeMemory, nil
 }
 
 // Remove accepts an ID or a name, as docker rm does.

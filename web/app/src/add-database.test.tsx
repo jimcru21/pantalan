@@ -1,7 +1,8 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type {
   Database,
+  DatabaseCapacity,
   DatabaseConnection,
   DatabaseSettings,
   ErrorResponse,
@@ -69,6 +70,8 @@ describe("the Add button on a Project", () => {
   });
 });
 
+const MiB = 2 ** 20;
+const GiB = 2 ** 30;
 const username = /^[a-z][a-z0-9_]*$/;
 const password = /^[A-Za-z0-9]{32}$/;
 
@@ -133,6 +136,69 @@ describe("New Database", () => {
       .getAllByRole("radio")
       .map((r) => r.closest("label")!.textContent);
     expect(versions).toEqual(["13.1", "12.3", "11.8", "11.4", "10.11"]);
+  });
+
+  it("shows each Size with its CPU, memory and connections only", async () => {
+    const { dialog } = await openNewDatabase();
+
+    const names = within(within(dialog).getByRole("group", { name: "Size" }))
+      .getAllByRole("radio")
+      .map((r) => r.closest("label")!.textContent);
+    expect(names).toEqual([
+      "Small 0.5 CPU · 256 MB · 30 connections",
+      "Medium 1 CPU · 512 MB · 50 connections",
+      "Large 1 CPU · 1 GB · 100 connections",
+      "XLarge 2 CPU · 2 GB · 150 connections",
+      "2XLarge 2 CPU · 4 GB · 200 connections",
+    ]);
+  });
+
+  it.each([
+    ["CPUs", { cpus: 1, memory: 16 * GiB }, ["Small", "Medium", "Large"]],
+    ["memory", { cpus: 8, memory: 1.5 * GiB }, ["Small", "Medium", "Large"]],
+    ["memory, at a Size's exact limit", { cpus: 8, memory: 512 * MiB }, ["Small", "Medium"]],
+  ])("makes the Sizes larger than the Node's %s unavailable", async (_, node, available) => {
+    const { dialog } = await openNewDatabase({
+      "GET /api/v1/databases/capacity": () =>
+        json<DatabaseCapacity>({ ...node, databases_memory: 0 }),
+    });
+    const group = within(within(dialog).getByRole("group", { name: "Size" }));
+
+    await waitFor(() => expect(group.getByRole("radio", { name: /^2XLarge/ })).toBeDisabled());
+    const enabled = group
+      .getAllByRole("radio")
+      .filter((r) => !(r as HTMLInputElement).disabled)
+      .map((r) => r.closest("label")!.textContent!.split(" ")[0]);
+    expect(enabled).toEqual(available);
+    expect(group.getByText(/larger than this Node are unavailable/)).toBeInTheDocument();
+  });
+
+  it("warns, and still creates, when all Databases' memory together would exceed the Node's", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "GET /api/v1/databases/capacity": () =>
+        json<DatabaseCapacity>({ cpus: 8, memory: 2 * GiB, databases_memory: 1.5 * GiB }),
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aDatabase({ state: "starting" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "postgresql://x" }),
+    });
+    const d = within(dialog);
+    const warning = /more memory than this Node has/;
+
+    await waitFor(() => expect(d.getByRole("radio", { name: /^Large/ })).toBeEnabled());
+    expect(d.queryByText(warning)).not.toBeInTheDocument();
+    await user.click(d.getByRole("radio", { name: /^Large/ }));
+    expect(d.getByText(warning)).toHaveTextContent(
+      "All Databases together would get 2.5 GiB, more memory than this Node has (2.0 GiB). They may be killed when they use it all.",
+    );
+
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+    expect(await d.findByLabelText("Connection URL")).toBeInTheDocument();
+    expect(sent).toMatchObject({ size: "large" });
   });
 
   it("takes typed credentials instead", async () => {

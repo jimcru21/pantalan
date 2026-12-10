@@ -57,6 +57,8 @@ export const databasePaths = {
   databases,
   /** GET and DELETE one Database. */
   database,
+  /** GET the Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
+  capacity: `${databases}/capacity`,
   /** GET the Database's password and connection URL. */
   connection: (id: string) => `${database(id)}/connection`,
   /** GET how many bytes the Database's data takes. */
