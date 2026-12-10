@@ -205,10 +205,10 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Log:           log,
 		After:         s.settleAfter,
 	})
-	s.apps = service.NewAppService(store, store, s.deployer, s.certificates)
+	s.apps = service.NewAppService(store, store, s.deployer, s.certificates, s.runtime.NodeTotals)
 	s.backupDir = t.TempDir()
 	s.adminTools = service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: s.runtime, Log: log, Now: s.clock.Now})
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: store, Notifications: s.notifications, Log: log, Now: s.clock.Now, After: s.clock.After})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: store, Notifications: s.notifications, Log: log, Now: s.clock.Now, After: s.clock.After})
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: s.admins,
 		Files:    cfg.frontend,
@@ -263,7 +263,7 @@ func (s *seam) restartCertificates() {
 	if err := s.certificates.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover certificates: %v", err)
 	}
-	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates)
+	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates, s.runtime.NodeTotals)
 }
 
 // serve builds the handlers from s.deps and serves them.
@@ -278,7 +278,7 @@ func (s *seam) serve() {
 // handlers serve it. The one before runs on, as nothing a test can see.
 func (s *seam) restartDatabases() {
 	s.t.Helper()
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Apps: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
 	if err := s.databases.Recover(s.t.Context()); err != nil {
 		s.t.Fatalf("recover databases: %v", err)
 	}

@@ -61,6 +61,12 @@ type App struct {
 	DockerfilePath string `json:"dockerfile_path"`
 	DockerContext  string `json:"docker_context"`
 	BuildStage     string `json:"build_stage"`
+	// The App's Limits, each nil for none: the CPUs (a decimal number)
+	// and the memory (whole MB) its container may use. Every Deployment
+	// starts its container with the Limits the App has then; builds
+	// aren't limited.
+	CPULimit      *float64 `json:"cpu_limit" tstype:"number | null,required"`
+	MemoryLimitMB *int64   `json:"memory_limit_mb" tstype:"number | null,required"`
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
 	Env map[string]string `json:"-"`
@@ -246,6 +252,20 @@ func (a App) Validate() error {
 	default:
 		return InvalidField("build_type", fmt.Sprintf("unknown build_type %q", a.BuildType))
 	}
+}
+
+// CheckLimits refuses Limits a Node with cpus CPUs and memory bytes of
+// memory can't give: a CPU limit below 0.01 or above cpus, a memory
+// limit below Docker's 6 MB or above memory.
+func (a App) CheckLimits(cpus int, memory int64) error {
+	if c := a.CPULimit; c != nil && (*c < 0.01 || *c > float64(cpus)) {
+		return InvalidField("cpu_limit", fmt.Sprintf("cpu_limit must be from 0.01 to the Node's %d CPUs", cpus))
+	}
+	// Compared in MB, so a huge limit can't overflow into bytes.
+	if m := a.MemoryLimitMB; m != nil && (*m < 6 || *m > memory>>20) {
+		return InvalidField("memory_limit_mb", fmt.Sprintf("memory_limit_mb must be from 6 to the Node's %d MB", memory>>20))
+	}
+	return nil
 }
 
 // InternalName is the name an App answers to on its Project's network:

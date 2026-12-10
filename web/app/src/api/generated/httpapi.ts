@@ -32,6 +32,12 @@ export interface AppSettings {
   dockerfile_path?: string;
   docker_context?: string;
   build_stage?: string;
+  /**
+   * The App's Limits, each absent or null for none; see domain.App. They
+   * take effect on the next Deployment, and only an update sets them.
+   */
+  cpu_limit?: number /* float64 */;
+  memory_limit_mb?: number /* int64 */;
 }
 /**
  * CreateAppRequest is the body of POST /api/v1/apps: the settings, and

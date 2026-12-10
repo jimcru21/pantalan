@@ -28,6 +28,10 @@ type AppSettings struct {
 	DockerfilePath string `json:"dockerfile_path,omitempty"`
 	DockerContext  string `json:"docker_context,omitempty"`
 	BuildStage     string `json:"build_stage,omitempty"`
+	// The App's Limits, each absent or null for none; see domain.App. They
+	// take effect on the next Deployment, and only an update sets them.
+	CPULimit      *float64 `json:"cpu_limit,omitempty"`
+	MemoryLimitMB *int64   `json:"memory_limit_mb,omitempty"`
 }
 
 // CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -64,6 +68,9 @@ func (s AppSettings) app() domain.App {
 		DockerfilePath: s.DockerfilePath,
 		DockerContext:  s.DockerContext,
 		BuildStage:     s.BuildStage,
+
+		CPULimit:      s.CPULimit,
+		MemoryLimitMB: s.MemoryLimitMB,
 	}
 }
 

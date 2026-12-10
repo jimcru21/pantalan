@@ -361,3 +361,33 @@ func TestUpgradingToCertificateAuthoritiesPutsEachDomainOnLetsEncrypt(t *testing
 		t.Errorf("Domains = %+v, %v; want %s kept on staging", app.Domains, err, staging.Hostname)
 	}
 }
+
+func TestUpgradingToLimitsLeavesEveryAppWithNone(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(t.Context(), dir, releasedMigrations(t, 21))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO projects (id, name, created_at) VALUES ('p1', 'shop', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, port, created_at)
+			VALUES ('app1', 'p1', 'web', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 8080, '2026-01-01T00:00:00.000000000Z')`,
+	} {
+		if _, err := old.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	app, err := s.GetApp(t.Context(), "app1")
+	if err != nil || app.CPULimit != nil || app.MemoryLimitMB != nil {
+		t.Errorf("the App after the upgrade = %+v, %v; want it with no Limits", app, err)
+	}
+}

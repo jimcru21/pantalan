@@ -151,7 +151,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	}
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: world.now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, AdminTools: adminTools, BackupDir: filepath.Join(cfg.DataDir, "backups"), Projects: store, Notifications: notifications, Log: log, Now: world.now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: dockerAPI, AdminTools: adminTools, BackupDir: filepath.Join(cfg.DataDir, "backups"), Projects: store, Notifications: notifications, Log: log, Now: world.now})
 	if err := databases.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of databases: %w", err)
 	}
@@ -223,7 +223,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		workers.Wait()
 	}()
 
-	apps := service.NewAppService(store, store, deployer, domainCerts)
+	apps := service.NewAppService(store, store, deployer, domainCerts, runtime.NodeTotals)
 	dash := dashboard.New(dashboard.Deps{
 		Sessions: admins,
 		Files:    web.Dist(),

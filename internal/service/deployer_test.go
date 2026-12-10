@@ -125,7 +125,7 @@ func newHarness(t *testing.T) *harness {
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
-	h.apps = service.NewAppService(h.store, h.store, h.deployer, service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Log: slog.New(slog.DiscardHandler)}))
+	h.apps = service.NewAppService(h.store, h.store, h.deployer, service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Log: slog.New(slog.DiscardHandler)}), h.runtime.NodeTotals)
 	return h
 }
 

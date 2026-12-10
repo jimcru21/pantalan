@@ -35,11 +35,14 @@ type AppService struct {
 	projects ProjectRepository
 	live     LiveMover
 	certs    *CertificateService
-	now      func() time.Time
+	// nodeTotals is Runtime.NodeTotals: what the Node has, which no
+	// Limit may exceed.
+	nodeTotals func(ctx context.Context) (cpus int, memory int64, err error)
+	now        func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, certs: certs, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, nodeTotals func(context.Context) (int, int64, error)) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, certs: certs, nodeTotals: nodeTotals, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -47,6 +50,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	if err := app.Validate(); err != nil {
 		return domain.App{}, err
 	}
+	app.CPULimit, app.MemoryLimitMB = nil, nil // only an update sets them
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
@@ -81,6 +85,15 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	}
 	if err := settings.Validate(); err != nil {
 		return domain.App{}, err
+	}
+	if settings.CPULimit != nil || settings.MemoryLimitMB != nil {
+		cpus, memory, err := s.nodeTotals(ctx)
+		if err != nil {
+			return domain.App{}, fmt.Errorf("read the Node's totals: %w", err)
+		}
+		if err := settings.CheckLimits(cpus, memory); err != nil {
+			return domain.App{}, err
+		}
 	}
 	if before.ProjectID != settings.ProjectID {
 		// Checked before Reconnect, which would make the unknown Project a network.

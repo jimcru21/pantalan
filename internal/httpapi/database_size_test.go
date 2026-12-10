@@ -44,7 +44,7 @@ func TestARunningDatabaseComesBackRunningAtItsNewSizeWithItsData(t *testing.T) {
 	if c, _ := s.runtime.databaseContainer(id); c.memory != 256<<20 {
 		t.Errorf("container memory after shrinking = %d, want 256 MB", c.memory)
 	}
-	if got := s.get("/api/v1/databases/capacity", withToken(adminToken)); field(t, got, "databases_memory") != float64(256<<20) {
+	if got := s.get("/api/v1/databases/capacity", withToken(adminToken)); field(t, got, "committed_memory") != float64(256<<20) {
 		t.Errorf("GET capacity = %q, want the Database counted at its new Size", got.body)
 	}
 }

@@ -35,7 +35,7 @@ export function projectPageApi(
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases": () => json<Database[]>(databases),
     "GET /api/v1/databases/capacity": () =>
-      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, databases_memory: 0 }),
+      json<DatabaseCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
   };
 }
 
