@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/url"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -125,8 +126,9 @@ type DatabaseRepository interface {
 
 type NotificationRepository interface {
 	// AddNotification stores n unless one of its kind about its subject
-	// was created after since, then deletes all but the newest keep. It
-	// reports whether it stored n.
+	// was created after since, whether or not that one is still kept,
+	// then deletes all but the newest keep. It reports whether it stored
+	// n.
 	AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error)
 	// ListNotifications returns them newest first.
 	ListNotifications(ctx context.Context) ([]domain.Notification, error)
@@ -136,6 +138,24 @@ type NotificationRepository interface {
 	// none is set; SetNotificationWebhook saves it, "" removing it.
 	NotificationWebhook(ctx context.Context) (string, error)
 	SetNotificationWebhook(ctx context.Context, url string) error
+}
+
+// NodeReader reads the Node for its status.
+type NodeReader interface {
+	ReadNode(ctx context.Context) NodeReading
+}
+
+// ErrWebhook is a Notification Webhook that couldn't be reached or didn't
+// answer 2xx.
+var ErrWebhook = errors.New("the Notification Webhook failed")
+
+// WebhookSender sends to a Notification Webhook.
+type WebhookSender interface {
+	// Send POSTs n to u once, shaped for u's host: a Discord message for
+	// a Discord webhook, a Slack message for a Slack incoming webhook,
+	// plain JSON for anything else. Its error wraps ErrWebhook and names
+	// u's host, never u: Discord's and Slack's URLs carry a token.
+	Send(ctx context.Context, u *url.URL, n domain.Notification) error
 }
 
 type DeploymentRepository interface {

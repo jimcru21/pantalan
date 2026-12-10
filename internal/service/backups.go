@@ -214,12 +214,9 @@ func (s *DatabaseService) notify(kind domain.NotificationKind, db domain.Databas
 		return
 	}
 	ctx := context.Background()
-	project, err := s.deps.Projects.GetProject(ctx, db.ProjectID)
-	if err != nil {
-		project.Name = db.ProjectID
-	}
-	subject := domain.NotificationSubject{ID: db.ID, Name: db.Name, ProjectID: db.ProjectID, ProjectName: project.Name}
-	if err := s.deps.Notifications.Notify(ctx, kind, subject, db.Name+" in "+project.Name+" "+what); err != nil {
+	project := projectName(ctx, s.deps.Projects, db.ProjectID)
+	subject := domain.NotificationSubject{ID: db.ID, Name: db.Name, ProjectID: db.ProjectID, ProjectName: project}
+	if err := s.deps.Notifications.Notify(ctx, kind, subject, db.Name+" in "+project+" "+what); err != nil {
 		s.deps.Log.Error("notify", "kind", kind, "database", db.ID, "err", err)
 	}
 }

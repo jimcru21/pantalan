@@ -249,12 +249,9 @@ func (c *CertificateService) notify(hostname string, failure error) {
 		if !slices.ContainsFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname }) {
 			continue
 		}
-		project, err := c.projects.GetProject(ctx, app.ProjectID)
-		if err != nil {
-			project.Name = app.ProjectID
-		}
-		subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project.Name, AppID: app.ID}
-		message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project.Name, failure)
+		project := projectName(ctx, c.projects, app.ProjectID)
+		subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
+		message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project, failure)
 		if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, message); err != nil {
 			c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
 		}

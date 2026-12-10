@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -20,9 +19,8 @@ const (
 type NotificationDeps struct {
 	Repo NotificationRepository
 	Now  func() time.Time
-	// Client sends to the Notification Webhook; its Timeout bounds each
-	// attempt.
-	Client *http.Client
+	// Webhook sends to the Notification Webhook.
+	Webhook WebhookSender
 	// After times the wait between attempts; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 	Log   *slog.Logger
@@ -31,18 +29,18 @@ type NotificationDeps struct {
 // NotificationService keeps the Notifications and sends them to the
 // Notification Webhook. Notify is the one way one is recorded.
 type NotificationService struct {
-	repo   NotificationRepository
-	now    func() time.Time
-	client *http.Client
-	after  func(time.Duration) <-chan time.Time
-	log    *slog.Logger
+	repo          NotificationRepository
+	now           func() time.Time
+	webhookSender WebhookSender
+	after         func(time.Duration) <-chan time.Time
+	log           *slog.Logger
 }
 
 func NewNotificationService(deps NotificationDeps) *NotificationService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &NotificationService{repo: deps.Repo, now: deps.Now, client: deps.Client, after: deps.After, log: deps.Log}
+	return &NotificationService{repo: deps.Repo, now: deps.Now, webhookSender: deps.Webhook, after: deps.After, log: deps.Log}
 }
 
 // Notify records a Notification of kind about subject, unless one of the
@@ -57,7 +55,6 @@ func (s *NotificationService) Notify(ctx context.Context, kind domain.Notificati
 	if kind == domain.NotificationNodeStatusWorse {
 		since = now // none is recorded after now
 	}
-	// shortcut: the hour is checked against the kept Notifications, so a repeat whose last one was pushed out by 100 newer ones in the hour notifies again; keep a separate last-notified table if that floods.
 	stored, err := s.repo.AddNotification(ctx, n, since, keptNotifications)
 	if err != nil {
 		return fmt.Errorf("record notification: %w", err)
@@ -66,6 +63,15 @@ func (s *NotificationService) Notify(ctx context.Context, kind domain.Notificati
 		s.sendToWebhook(ctx, n)
 	}
 	return nil
+}
+
+// projectName is the name of the Project with ID id for a Notification,
+// or id when it can't be read: the Notification is recorded anyway.
+func projectName(ctx context.Context, projects ProjectRepository, id string) string {
+	if p, err := projects.GetProject(ctx, id); err == nil {
+		return p.Name
+	}
+	return id
 }
 
 // List returns the Notifications, newest first.

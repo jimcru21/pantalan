@@ -31,6 +31,7 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/source"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"github.com/pantalan/pantalan/internal/webhook"
 	"github.com/pantalan/pantalan/web"
 )
 
@@ -110,10 +111,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	})
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
 	notifications := service.NewNotificationService(service.NotificationDeps{
-		Repo:   store,
-		Now:    world.now,
-		Client: &http.Client{Timeout: 10 * time.Second},
-		Log:    log,
+		Repo:    store,
+		Now:     world.now,
+		Webhook: webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
+		Log:     log,
 	})
 	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS, Projects: store, Notifications: notifications})
 	certificates.CertificateService = domainCerts
@@ -268,10 +269,12 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Log:            log,
 	}
 	api := httpapi.NewHandler(deps)
-	// The Node's status is checked as often as the host is sampled.
+	// The Node's status is checked as often as the host is sampled, with
+	// Docker read once a minute.
 	nodeTicks := time.NewTicker(nodeinfo.SampleInterval)
 	defer nodeTicks.Stop()
-	workers.Go(func() { httpapi.WatchNodeStatus(ctx, deps, nodeTicks.C) })
+	nodeWatch := service.NodeWatchDeps{Node: &nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI, Now: world.now}, Notifications: notifications, Hostname: hostname, Log: log}
+	workers.Go(func() { service.WatchNodeStatus(ctx, nodeWatch, nodeTicks.C) })
 	// One each: serving HTTP/2 writes to it.
 	dashboardTLS := func() *tls.Config {
 		return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}

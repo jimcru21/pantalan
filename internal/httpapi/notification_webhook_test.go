@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/service"
+	"github.com/pantalan/pantalan/internal/webhook"
 )
 
 // The Notification Webhook's side of the seam: a fake internet the
@@ -168,11 +169,11 @@ func (b *lockedBuffer) String() string {
 // clock and fake internet; its log is s.notifyLog.
 func (s *seam) notificationDeps() service.NotificationDeps {
 	return service.NotificationDeps{
-		Repo:   s.store,
-		Now:    s.clock.Now,
-		Client: s.internet.client(webhookTimeout),
-		After:  s.clock.After,
-		Log:    slog.New(slog.NewTextHandler(s.notifyLog, nil)),
+		Repo:    s.store,
+		Now:     s.clock.Now,
+		Webhook: webhook.Sender{Client: s.internet.client(webhookTimeout)},
+		After:   s.clock.After,
+		Log:     slog.New(slog.NewTextHandler(s.notifyLog, nil)),
 	}
 }
 

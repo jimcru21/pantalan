@@ -26,10 +26,11 @@ func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Tim
 	}
 }
 
-// backUpDue takes a scheduled Backup of each running Database whose daily
-// Backup is on and which has had no scheduled attempt since the last
-// 02:00, so a new Database's first is taken once it runs. One stopped or failed is skipped, which is no
-// failure; one busy is tried again at the next check.
+// backUpDue takes a scheduled Backup of each Database whose daily Backup
+// is on and which has had no scheduled attempt since the last 02:00, so a
+// new Database's first is taken once it runs. One that can't start it
+// notifies, unless it is starting or busy with a Backup or a restore,
+// which the next check tries again, or deleted.
 func (s *DatabaseService) backUpDue(ctx context.Context) {
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
@@ -41,16 +42,18 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !listed.DailyBackups || listed.State != domain.DatabaseRunning || !s.dueSince(ctx, listed.ID, since) {
+		if !listed.DailyBackups || listed.State == domain.DatabaseStarting || !s.dueSince(ctx, listed.ID, since) {
 			continue
 		}
 		db, b, err := s.startBackup(ctx, listed.ID, domain.BackupScheduled)
-		if err != nil {
-			// A Database busy or stopped since is tried at the next check, and
-			// one deleted needs none.
-			if !errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) {
-				s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: "+err.Error())
-			}
+		switch {
+		case errors.Is(err, errNotUp):
+			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: it isn't running")
+			continue
+		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, domain.ErrNotFound):
+			continue
+		case err != nil:
+			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: "+err.Error())
 			continue
 		}
 		s.takeBackup(db, b)

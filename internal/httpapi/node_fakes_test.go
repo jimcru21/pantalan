@@ -64,6 +64,8 @@ type fakeDocker struct {
 	diskUsage nodeinfo.DiskUsage
 	dfErr     error
 	dfCalls   int
+	// summaries counts the Summary reads, each several Engine API calls.
+	summaries int
 }
 
 func (d *fakeDocker) change(f func(*fakeDocker)) {
@@ -75,10 +77,17 @@ func (d *fakeDocker) change(f func(*fakeDocker)) {
 func (d *fakeDocker) Summary(context.Context) (nodeinfo.DockerSummary, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.summaries++
 	if d.down != nil {
 		return nodeinfo.DockerSummary{}, d.down
 	}
 	return d.summary, nil
+}
+
+func (d *fakeDocker) summaryReads() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.summaries
 }
 
 func (d *fakeDocker) Stats(_ context.Context, _ string, ids []string) map[string]nodeinfo.ContainerStats {

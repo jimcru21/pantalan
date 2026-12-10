@@ -81,6 +81,19 @@ func TestAScheduledBackupThatCantStartNotifies(t *testing.T) {
 	}
 }
 
+func TestAScheduledBackupOfADatabaseThatIsntRunningNotifies(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningDatabaseID("main")
+	s.databaseAction(id, "stop")
+
+	s.runSchedule()
+
+	n := s.onlyNotification("after the schedule found the Database stopped")
+	if n.Kind != "backup_failed" || n.Subject.ID != id || n.Message != "main in default couldn't start its scheduled Backup: it isn't running" {
+		t.Errorf("Notification = %+v, want a backup_failed of main in default, as it isn't running", n)
+	}
+}
+
 func TestAScheduledBackupPutOffWhileTheDatabaseIsBusyDoesNotNotify(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
