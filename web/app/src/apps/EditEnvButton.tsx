@@ -306,11 +306,11 @@ function withConnection(
     NAME: db.database_name,
   };
   const plain = (part: string) => (part === "URL" ? "DATABASE_URL" : `DB_${part}`);
-  // Defined as the server's env parser reads it: the name before the first "=", comments aside.
+  // As the server's ParseEnv reads it: a non-comment line's name, before the first "=".
   const defined = new Set(
     text
       .split("\n")
-      .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
+      .filter((line) => line.includes("=") && !line.trim().startsWith("#"))
       .map((line) => line.replace(/^[ \t]+/, "").split("=")[0]),
   );
   const prefix = Object.keys(parts).some((part) => defined.has(plain(part)))

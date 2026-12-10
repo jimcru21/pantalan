@@ -408,6 +408,36 @@ describe("the env editor", () => {
     );
   });
 
+  it("keeps the default names when a default's line has no =, as the server reads no name there", async () => {
+    const url = "postgresql://shop:s3cret@main-db:5432/app";
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi("DB_HOST\n").api,
+      "GET /api/v1/databases": () => json<Database[]>([aDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    const editor = await d.findByLabelText("Env vars");
+
+    await user.click(await d.findByRole("button", { name: "Add main-db" }));
+
+    await waitFor(() =>
+      expect(editor).toHaveValue(
+        [
+          "DB_HOST",
+          `DATABASE_URL=${url}`,
+          "DB_HOST=main-db",
+          "DB_PORT=5432",
+          "DB_USER=shop",
+          "DB_PASSWORD=s3cret",
+          "DB_NAME=app",
+          "",
+        ].join("\n"),
+      ),
+    );
+  });
+
   it("keeps the default names when a default is only commented out, with MariaDB's port", async () => {
     const url = "mysql://shop:s3cret@main-db:3306/app";
     const { user, dialog } = await openEnv({
