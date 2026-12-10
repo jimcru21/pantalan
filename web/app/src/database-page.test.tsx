@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Project } from "@/api/generated/domain";
-import type { Backup } from "@/api/generated/domain";
+import type { Backup, DatabaseCapacity } from "@/api/generated/domain";
 import type {
   AppListItem,
   ContainerStats,
@@ -9,7 +9,6 @@ import type {
   DatabaseConnection,
   BackupSchedule,
   DatabasePassword,
-  DatabaseCapacity,
   DatabaseSize,
   ErrorResponse,
   DatabaseStorage,
@@ -353,7 +352,7 @@ describe("Backups", () => {
       created_at: "2026-12-10T07:00:00Z",
       state: "failed",
       size: 0,
-      error: "the dump exited with 1; its last lines:\npg_dump: error: out of memory",
+      error: "the Backup exited with 1; its last lines:\npg_dump: error: out of memory",
     }),
     aBackup({ id: "b2", created_at: "2026-12-09T08:00:00Z", size: 2 ** 20 }),
     aBackup({ id: "b1", created_at: "2026-12-08T08:00:00Z", size: 2 ** 20 }),
@@ -595,6 +594,26 @@ describe("restoring a Backup", () => {
     const rows = within(await within(panel).findByRole("table")).getAllByRole("row");
     expect(rows[1]).toHaveTextContent("Before restore");
   });
+
+  it("shows why it failed on the Overview too, and dismisses that", async () => {
+    const why =
+      'The restore failed, and the data is as it was; the "Before restore" Backup taken 2026-12-10 09:00:00 UTC holds it too.';
+    const api = databasePageApi({ restore_error: why });
+    api["DELETE /api/v1/databases/db1/restore-error"] = () => {
+      api["GET /api/v1/databases/db1"] = () => json<Database>({ ...db });
+      return status(204);
+    };
+    const { user, calls } = await openPage("/databases/db1", api);
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(why);
+    await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/restore-error",
+    ]);
+  });
 });
 
 describe("changing the password", () => {
@@ -777,6 +796,12 @@ describe("changing the Size", () => {
 
   it("is refused while a Backup runs", async () => {
     const { sizes } = await openSettings(sizeApi({ activity: "backing_up" }));
+
+    for (const radio of sizes.getAllByRole("radio")) expect(radio).toBeDisabled();
+  });
+
+  it("is refused while the Database starts", async () => {
+    const { sizes } = await openSettings(sizeApi({ state: "starting" }));
 
     for (const radio of sizes.getAllByRole("radio")) expect(radio).toBeDisabled();
   });

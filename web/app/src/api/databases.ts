@@ -3,12 +3,16 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered, useApps } from "@/api/apps";
 import { request } from "@/api/client";
-import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
+import {
+  BackupRunning,
+  DatabaseStarting,
+  type Backup,
+  type DatabaseCapacity,
+} from "@/api/generated/domain";
 import type {
   BackupSchedule,
   ContainerStats,
   Database,
-  DatabaseCapacity,
   DatabaseConnection,
   DatabasePassword,
   DatabaseSettings,
@@ -140,9 +144,18 @@ export function useDatabaseStats(id: string, enabled: boolean) {
 
 /** DELETE the notice that the Database ran out of memory. */
 export function useDismissOutOfMemory(id: string) {
+  return useDismiss(id, databasePaths.outOfMemory(id));
+}
+
+/** DELETE why the Database's last restore failed. */
+export function useDismissRestoreError(id: string) {
+  return useDismiss(id, databasePaths.restoreError(id));
+}
+
+function useDismiss(id: string, path: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => request<void>(databasePaths.outOfMemory(id), { method: "DELETE" }),
+    mutationFn: () => request<void>(path, { method: "DELETE" }),
     onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
   });
 }

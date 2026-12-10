@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -99,12 +100,15 @@ func NewAdminToolService(deps AdminToolDeps) *AdminToolService {
 	return &AdminToolService{deps: deps, tools: map[toolKey]*adminTool{}}
 }
 
+// ErrToolStarting is Open's answer while the tool starts.
+var ErrToolStarting = errors.New("the admin tool is starting")
+
 // Open returns the address the Project's admin tool for engine answers
 // on, starting it in the background (pulling its image may take
-// minutes) when it isn't running: then, and until it is, the address is
-// "". It returns domain.ErrNotFound when the Project has no Database of
-// that engine, and once why the last start failed, the next call trying
-// again. Every call counts as a request to the tool.
+// minutes) when it isn't running: then, and until it is, it returns
+// ErrToolStarting. It returns domain.ErrNotFound when the Project has no
+// Database of that engine, and once why the last start failed, the next
+// call trying again. Every call counts as a request to the tool.
 func (s *AdminToolService) Open(ctx context.Context, projectID string, engine domain.Engine) (string, error) {
 	kind := adminToolOf(engine)
 	// Under the lock, so a Changed can't slip between the list and the start.
@@ -135,7 +139,7 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 	case t.upstream != "":
 		return t.upstream, nil
 	case t.starting:
-		return "", nil
+		return "", ErrToolStarting
 	case t.err != nil:
 		err, t.err = t.err, nil
 		return "", err
@@ -156,7 +160,7 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 	resume := err == nil && !t.stale
 	t.starting, t.stale = true, false
 	go s.start(context.WithoutCancel(ctx), key, dbs, t, resume)
-	return "", nil
+	return "", ErrToolStarting
 }
 
 // Forget drops where the Project's tool for engine answers, once it
@@ -198,14 +202,35 @@ func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 }
 
 // RunIdleStop stops, without removing, every tool that has had no
-// request for adminToolIdle, checking on each tick until ctx ends.
+// request for adminToolIdle, checking on each tick until ctx ends. A
+// tool left running from before Pantalan started counts as used at the
+// start.
 func (s *AdminToolService) RunIdleStop(ctx context.Context, ticks <-chan time.Time) {
+	s.adopt(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks:
 			s.stopIdle(ctx)
+		}
+	}
+}
+
+// adopt tracks the tool every Project with a Database of its engine may
+// have running, as just used, so the idle check stops it in time; one
+// that isn't there is stopped as a no-op.
+func (s *AdminToolService) adopt(ctx context.Context) {
+	dbs, err := s.deps.Databases.ListDatabases(ctx)
+	if err != nil {
+		s.deps.Log.Error("list databases for the admin tools", "err", err)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, db := range dbs {
+		if key := (toolKey{db.ProjectID, db.Engine}); s.tools[key] == nil {
+			s.tools[key] = &adminTool{used: s.deps.Now()}
 		}
 	}
 }

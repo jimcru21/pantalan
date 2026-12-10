@@ -58,10 +58,10 @@ func TestAMariaDBDatabaseKeepsAGeneratedRootPasswordNoRouteReturns(t *testing.T)
 	s.waitForDatabase(id)
 	c, _ := s.runtime.databaseContainer(id)
 	root := c.env["MARIADB_ROOT_PASSWORD"]
-	if len(root) < 26 || strings.ContainsFunc(root, func(r rune) bool {
+	if len(root) != 32 || strings.ContainsFunc(root, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 	}) || root == "Secret123abc" {
-		t.Fatalf("MARIADB_ROOT_PASSWORD = %q, want a generated one of letters and digits", root)
+		t.Fatalf("MARIADB_ROOT_PASSWORD = %q, want a generated one of 32 letters and digits", root)
 	}
 	if c.env["MARIADB_ROOT_HOST"] != "localhost" {
 		t.Errorf("MARIADB_ROOT_HOST = %q, want localhost: root only from inside the container", c.env["MARIADB_ROOT_HOST"])

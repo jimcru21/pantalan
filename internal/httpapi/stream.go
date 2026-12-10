@@ -92,7 +92,8 @@ func cleanText(b []byte) string {
 	return s
 }
 
-// streamContext is the context a stream runs in: it ends when the client
+// streamContext is the context a stream, or a request proxied to an
+// admin tool, runs in: it ends when the client
 // goes away, when the service shuts down (Deps.Stopping) and, for a
 // request let in by its session cookie, when that session has ended.
 // The session is re-checked every sessionRecheck with

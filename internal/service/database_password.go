@@ -46,15 +46,9 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 }
 
 // PasswordCommand is the command that gives db's user password inside
-// its container: ALTER ROLE through local psql, or ALTER USER as root,
-// whose password the container has in its environment. The username is
-// an identifier and the password letters and digits (domain.Validate),
-// so neither needs escaping.
+// its container: ALTER ROLE through local psql, or ALTER USER as root.
+// The username is an identifier and the password letters and digits
+// (domain.Validate), so neither needs escaping.
 func PasswordCommand(db domain.Database, password string) []string {
-	if db.Engine == domain.EngineMariaDB {
-		return []string{"sh", "-c", `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb --user=root -e "$1"`,
-			"sh", fmt.Sprintf("ALTER USER '%s'@'%%' IDENTIFIED BY '%s'", db.Username, password)}
-	}
-	return []string{"psql", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--set=ON_ERROR_STOP=1",
-		"--command=" + fmt.Sprintf(`ALTER ROLE "%s" PASSWORD '%s'`, db.Username, password)}
+	return engineOf(db.Engine).password(db, password)
 }

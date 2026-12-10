@@ -2,14 +2,12 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"time"
 
@@ -95,10 +93,13 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
+	if err := s.fitsNode(ctx, db.Size); err != nil {
+		return domain.Database{}, err
+	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
 	db.DailyBackups, db.KeepBackups = true, domain.DefaultKeepBackups
-	if db.Engine == domain.EngineMariaDB {
-		db.RootPassword = rand.Text()
+	if engineOf(db.Engine).rootPassword {
+		db.RootPassword = generatePassword()
 	}
 	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
 		return domain.Database{}, fmt.Errorf("create database: %w", err)
@@ -171,7 +172,7 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 		return domain.Database{}, err
 	}
 	if !always && (db.State == domain.DatabaseStarting || db.State == domain.DatabaseRunning) {
-		return s.withActivity(db), nil
+		return withActivity(db, s.activity(db.ID)), nil
 	}
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
@@ -179,10 +180,13 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	return s.relaunch(ctx, db)
 }
 
+var errSizeStarting = fmt.Errorf("%w: the Database is starting; change its Size once it runs or has failed", domain.ErrConflict)
+
 // ChangeSize gives the Database another Size: a new container on its
 // volume, with the Size's limits and engine settings. A stopped Database
-// stays stopped, and Start gives it the new container; any other starts
-// again as Restart does. Shrinking isn't checked against what it uses.
+// stays stopped, and Start gives it the new container; a running or
+// failed one starts again as Restart does; one starting is refused.
+// Shrinking isn't checked against what it uses.
 func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain.Size) (domain.Database, error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
@@ -196,8 +200,14 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
+	if db.State == domain.DatabaseStarting {
+		return domain.Database{}, errSizeStarting
+	}
 	if size == db.Size {
 		return db, nil
+	}
+	if err := s.fitsNode(ctx, size); err != nil {
+		return domain.Database{}, err
 	}
 	if err := s.deps.Databases.SetDatabaseSize(ctx, id, size); err != nil {
 		return domain.Database{}, err
@@ -211,6 +221,18 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 		return db, nil
 	}
 	return s.relaunch(ctx, db)
+}
+
+// fitsNode refuses a Size whose CPUs or memory exceed the Node's.
+func (s *DatabaseService) fitsNode(ctx context.Context, size domain.Size) error {
+	cpus, memory, err := s.deps.Runtime.NodeTotals(ctx)
+	if err != nil {
+		return fmt.Errorf("read the Node's totals: %w", err)
+	}
+	if limits := domain.DatabaseSizes[size]; limits.CPUs > float64(cpus) || limits.Memory > memory {
+		return domain.InvalidField("size", fmt.Sprintf("size %s needs more than the Node has: %d CPUs and %d MB of memory", size, cpus, memory>>20))
+	}
+	return nil
 }
 
 // relaunch ends db's start, if any, records it as starting and starts it
@@ -346,9 +368,9 @@ func (s *DatabaseService) StorageUsed(ctx context.Context, id string) (int64, er
 	return s.deps.Runtime.VolumeSize(ctx, databaseContainerName(id))
 }
 
-// ErrDatabaseNotRunning ends a Database Log: the Database is stopped or
-// failed, so its container writes no more.
-var ErrDatabaseNotRunning = errors.New("the Database isn't running")
+// ErrDatabaseNotRunning is a conflict: the Database is stopped or
+// failed. It ends a Database Log, as its container writes no more.
+var ErrDatabaseNotRunning = fmt.Errorf("%w: the Database isn't running", domain.ErrConflict)
 
 // FollowLog sends the Database Log of the Database with ID id to send:
 // its current container's last AppLogTail lines (or, given since, what
@@ -406,12 +428,11 @@ func (s *DatabaseService) FollowLog(ctx context.Context, id string, since time.T
 
 // Get and List read the activity before the store: a restore records
 // how it ended before it lets go, so a Database seen with no activity
-// shows that end.
+// shows that end, and one restoring no error yet.
 func (s *DatabaseService) Get(ctx context.Context, id string) (domain.Database, error) {
 	activity := s.activity(id)
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
-	db.Activity = activity
-	return db, err
+	return withActivity(db, activity), err
 }
 
 func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
@@ -420,42 +441,44 @@ func (s *DatabaseService) List(ctx context.Context) ([]domain.Database, error) {
 	s.runs.actMu.Unlock()
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	for i := range dbs {
-		dbs[i].Activity = activity[dbs[i].ID]
+		dbs[i] = withActivity(dbs[i], activity[dbs[i].ID])
 	}
 	return dbs, err
 }
 
-// withActivity is db with what Pantalan is doing to it now.
-func (s *DatabaseService) withActivity(db domain.Database) domain.Database {
-	db.Activity = s.activity(db.ID)
+// withActivity is db with what Pantalan is doing to it, activity; while
+// it restores, the error recorded in case Pantalan stops isn't shown.
+func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.Database {
+	db.Activity = activity
+	if activity == domain.DatabaseRestoring {
+		db.RestoreError = ""
+	}
 	return db
 }
 
 // Capacity returns the Node's CPUs and memory, and the memory the Sizes
-// of all Databases add up to, whatever their state: the Dashboard warns
-// when that exceeds the Node's.
-func (s *DatabaseService) Capacity(ctx context.Context) (cpus int, memory, databases int64, err error) {
-	if cpus, memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
-		return 0, 0, 0, fmt.Errorf("read the Node's totals: %w", err)
+// of all Databases add up to.
+func (s *DatabaseService) Capacity(ctx context.Context) (domain.DatabaseCapacity, error) {
+	var c domain.DatabaseCapacity
+	var err error
+	if c.CPUs, c.Memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
+		return c, fmt.Errorf("read the Node's totals: %w", err)
 	}
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
-		return 0, 0, 0, err
+		return c, err
 	}
 	for _, db := range dbs {
-		databases += domain.DatabaseSizes[db.Size].Memory
+		c.DatabasesMemory += domain.DatabaseSizes[db.Size].Memory
 	}
-	return cpus, memory, databases, nil
+	return c, nil
 }
 
 // ConnectionURL is the URL the Project's Apps connect to db with, on the
 // engine's usual port.
 func ConnectionURL(db domain.Database) string {
-	scheme, port := "postgresql", 5432
-	if db.Engine == domain.EngineMariaDB {
-		scheme, port = "mysql", 3306
-	}
-	return fmt.Sprintf("%s://%s:%s@%s:%d/%s", scheme, db.Username, db.Password, domain.InternalName(db.Name), port, db.DatabaseName)
+	e := engineOf(db.Engine)
+	return fmt.Sprintf("%s://%s:%s@%s:%d/%s", e.scheme, db.Username, db.Password, domain.InternalName(db.Name), e.port, db.DatabaseName)
 }
 
 // The engine settings Pantalan tunes for each Size, so the engine fits
@@ -483,9 +506,9 @@ var (
 
 // DatabaseContainer is how db runs: the official image, unmodified, on
 // a named volume, on its Project's network and its Databases network at
-// its Internal name, with no
-// port published, limited to its Size's CPU and memory and with its
-// engine tuned for the Size by command-line flags.
+// its Internal name, with no port published, limited to its Size's CPU
+// and memory and with its engine tuned for the Size by command-line
+// flags.
 func DatabaseContainer(db domain.Database) ContainerSpec {
 	limits := domain.DatabaseSizes[db.Size]
 	spec := ContainerSpec{
@@ -498,47 +521,13 @@ func DatabaseContainer(db domain.Database) ContainerSpec {
 		CPUs:        limits.CPUs,
 		Memory:      limits.Memory,
 	}
-	if db.Engine == domain.EngineMariaDB {
-		for _, setting := range mariadbSettings[db.Size] {
-			spec.Args = append(spec.Args, "--"+setting)
-		}
-		spec.Image = "mariadb:" + db.Version
-		// Root logs in only from inside the container, where Pantalan
-		// runs its own statements; the image grants the user its one
-		// database only.
-		spec.Env = map[string]string{"MARIADB_USER": db.Username, "MARIADB_PASSWORD": db.Password, "MARIADB_DATABASE": db.DatabaseName,
-			"MARIADB_ROOT_PASSWORD": db.RootPassword, "MARIADB_ROOT_HOST": "localhost"}
-		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/var/lib/mysql"}}
-		return spec
-	}
-	// From 18 the image keeps its data under a version's folder of
-	// /var/lib/postgresql; before, a mount there loses the data on a new
-	// container.
-	mount := "/var/lib/postgresql/data"
-	if major, _ := strconv.Atoi(db.Version); major >= 18 {
-		mount = "/var/lib/postgresql"
-	}
-	for _, setting := range postgresSettings[db.Size] {
-		spec.Args = append(spec.Args, "-c", setting)
-	}
-	spec.ShmSize = postgresShm[db.Size]
-	spec.Image = "postgres:" + db.Version
-	spec.Env = map[string]string{"POSTGRES_USER": db.Username, "POSTGRES_PASSWORD": db.Password, "POSTGRES_DB": db.DatabaseName}
-	spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: mount}}
+	engineOf(db.Engine).container(db, &spec)
 	return spec
 }
 
 // DatabaseHealthCheck is the command that exits 0 inside db's container
-// once the engine accepts connections. Over TCP, not the socket: during
-// the first start a temporary server answers on the socket only.
-func DatabaseHealthCheck(db domain.Database) []string {
-	if db.Engine == domain.EngineMariaDB {
-		// The image's own script, logging in as the healthcheck user it
-		// creates.
-		return []string{"healthcheck.sh", "--connect", "--innodb_initialized"}
-	}
-	return []string{"pg_isready", "-h", "127.0.0.1", "-U", db.Username, "-d", db.DatabaseName}
-}
+// once the engine accepts connections.
+func DatabaseHealthCheck(db domain.Database) []string { return engineOf(db.Engine).healthCheck(db) }
 
 // databaseContainerName names a Database's container and its volume.
 func databaseContainerName(id string) string { return "pantalan-db-" + id }
@@ -600,12 +589,9 @@ func (s *DatabaseService) setState(ctx context.Context, db domain.Database, stat
 	if ctx.Err() != nil {
 		return
 	}
-	// Read before recording: once recorded, a restart in the seam tests
-	// may replace s.
-	repo, log := s.deps.Databases, s.deps.Log
-	if err := repo.SetDatabaseState(ctx, db.ID, state, reason); err != nil {
-		log.Error("record database state", "database", db.ID, "state", state, "err", err)
+	if err := s.deps.Databases.SetDatabaseState(ctx, db.ID, state, reason); err != nil {
+		s.deps.Log.Error("record database state", "database", db.ID, "state", state, "err", err)
 		return
 	}
-	log.Info("database "+string(state), "database", db.ID, "reason", reason)
+	s.deps.Log.Info("database "+string(state), "database", db.ID, "reason", reason)
 }

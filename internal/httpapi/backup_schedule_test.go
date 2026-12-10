@@ -54,9 +54,10 @@ type schedule struct {
 	stop  func()
 }
 
-// runSchedule starts the schedule, as Pantalan does at its start; stop
-// ends it, as Pantalan stopping. The schedule is the handler's
-// DatabaseService's, so stop it before restartDatabases.
+// runSchedule starts the schedule, as Pantalan does at its start, and
+// returns once its first check has ended; stop ends it, as Pantalan
+// stopping. The schedule is the DatabaseService's at its start, so stop
+// it before restartDatabases.
 func (s *seam) runSchedule() *schedule {
 	s.t.Helper()
 	ctx, cancel := context.WithCancel(s.t.Context())
@@ -68,6 +69,7 @@ func (s *seam) runSchedule() *schedule {
 	}()
 	sc := &schedule{t: s.t, ticks: ticks, stop: sync.OnceFunc(func() { cancel(); <-done })}
 	s.t.Cleanup(sc.stop)
+	sc.tick()
 	return sc
 }
 
@@ -122,42 +124,42 @@ func TestTheDailyBackupIsTakenAt0200OnceADay(t *testing.T) {
 	id := s.runningDatabaseID("main") // at 03:04 on the 2nd
 	sc := s.runSchedule()
 
-	sc.tick()
-	s.wantScheduled(id, "created after today's 02:00")
+	first := "2026-01-02T03:04:05Z done"
+	s.wantScheduled(id, "created after today's 02:00, so with no attempt since", first)
 	s.advanceTo(3, 1, 59)
 	sc.tick()
-	s.wantScheduled(id, "at 01:59")
+	s.wantScheduled(id, "at 01:59", first)
 
 	s.advanceTo(3, 2, 0)
 	sc.tick()
-	s.wantScheduled(id, "at 02:00", "2026-01-03T02:00:00Z done")
+	s.wantScheduled(id, "at 02:00", "2026-01-03T02:00:00Z done", first)
 	for _, at := range [][2]int{{2, 1}, {14, 0}, {23, 59}} {
 		s.advanceTo(3, at[0], at[1])
 		sc.tick()
 	}
-	s.wantScheduled(id, "through the day", "2026-01-03T02:00:00Z done")
+	s.wantScheduled(id, "through the day", "2026-01-03T02:00:00Z done", first)
 
 	s.advanceTo(4, 2, 0)
 	sc.tick()
-	s.wantScheduled(id, "the next day", "2026-01-04T02:00:00Z done", "2026-01-03T02:00:00Z done")
+	s.wantScheduled(id, "the next day", "2026-01-04T02:00:00Z done", "2026-01-03T02:00:00Z done", first)
 }
 
 func TestADailyBackupMissedWhilePantalanWasDownIsTakenAtItsStart(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
 	s.runSchedule().stop() // Pantalan stops, over the next 02:00
+	first := "2026-01-02T03:04:05Z done"
 
 	s.advanceTo(3, 5, 0)
 	s.restartDatabases()
 	sc := s.runSchedule()
-	sc.tick()
-	s.wantScheduled(id, "at the start after 02:00", "2026-01-03T05:00:00Z done")
+	s.wantScheduled(id, "at the start after 02:00", "2026-01-03T05:00:00Z done", first)
 
 	sc.stop()
 	s.advanceTo(3, 6, 0)
 	s.restartDatabases()
-	s.runSchedule().tick()
-	s.wantScheduled(id, "at another start that day", "2026-01-03T05:00:00Z done")
+	s.runSchedule()
+	s.wantScheduled(id, "at another start that day", "2026-01-03T05:00:00Z done", first)
 }
 
 func TestAStoppedDatabaseOrOneWithTheDailyBackupOffIsSkippedWithNoWarning(t *testing.T) {
@@ -169,7 +171,7 @@ func TestAStoppedDatabaseOrOneWithTheDailyBackupOffIsSkippedWithNoWarning(t *tes
 
 	s.advanceTo(3, 2, 0)
 	sc.tick()
-	s.wantScheduled(on, "a running one with it on, at 02:00", "2026-01-03T02:00:00Z done")
+	s.wantScheduled(on, "a running one with it on, at once and at 02:00", "2026-01-03T02:00:00Z done", "2026-01-02T03:04:05Z done")
 	for _, id := range []string{stopped, off} {
 		s.wantScheduled(id, "at 02:00")
 		if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); strings.Contains(got.body, "scheduled_backup_failed") {

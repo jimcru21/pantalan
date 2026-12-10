@@ -1,13 +1,20 @@
 package httpapi_test
 
 import (
+	"bufio"
+	"crypto/tls"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/sessioncookie"
 )
 
 // The admin tools: a Project's pgAdmin, served on the Dashboard's second
@@ -30,6 +37,10 @@ func (s *seam) pgAdminAnswers() *fakePgAdmin {
 		pg.mu.Lock()
 		pg.last = r.Clone(r.Context())
 		pg.mu.Unlock()
+		if r.Header.Get("Upgrade") == "websocket" {
+			echo(w) // as pgAdmin's query tool's socket, in miniature
+			return
+		}
 		io.WriteString(w, "tool at "+r.URL.Path)
 	}))
 	s.t.Cleanup(srv.Close)
@@ -218,4 +229,61 @@ func TestDeletingAProjectRemovesItsPgAdminAndItsDatabasesNetwork(t *testing.T) {
 			t.Errorf("network %s is still there after its Project was deleted", name)
 		}
 	}
+}
+
+// echo switches the request's connection to an upgraded one that sends
+// back each line it gets.
+func echo(w http.ResponseWriter) {
+	conn, rw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	rw.Flush()
+	for {
+		line, err := rw.ReadString('\n')
+		if err != nil {
+			return
+		}
+		rw.WriteString(line)
+		rw.Flush()
+	}
+}
+
+func TestAnAdminToolsWebSocketClosesWithinAMinuteOfItsSessionEnding(t *testing.T) {
+	s := newSeam(t)
+	token := s.signedIn()
+	s.pgAdminAnswers()
+	s.runningDatabase("main")
+	s.openedPgAdmin(s.project(), withSession(token))
+
+	conn, err := tls.Dial("tcp", s.tools.Listener.Addr().String(), s.tools.Client().Transport.(*http.Transport).TLSClientConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "GET %ssocket.io/ HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: %s\r\n\r\n",
+		pgAdminPath(s.project()), s.tools.Listener.Addr(), (&http.Cookie{Name: sessioncookie.Name, Value: token}).String())
+	in := bufio.NewReader(conn)
+	if resp, err := http.ReadResponse(in, nil); err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade through the tools port = %v, %v; want 101", resp, err)
+	}
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if fmt.Fprint(conn, "ping\n"); !strings.HasPrefix(readLine(in), "ping") {
+		t.Fatal("the WebSocket didn't echo")
+	}
+
+	if err := s.admins.SignOut(t.Context(), token); err != nil { // as another tab, or reset-password, would
+		t.Fatal(err)
+	}
+	s.clock.advance(time.Minute)
+	if _, err := in.ReadString('\n'); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("read a minute after sign-out = %v, want the WebSocket closed", err)
+	}
+}
+
+func readLine(r *bufio.Reader) string {
+	line, _ := r.ReadString('\n')
+	return line
 }

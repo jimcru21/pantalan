@@ -98,7 +98,7 @@ func TestADatabaseThatFailsAtItsNewSizeIsFailedAndCanBeChangedBack(t *testing.T)
 	}
 }
 
-func TestASizeChangeIsRefusedForAnUnknownSizeOrDatabaseAndWhileABackupRuns(t *testing.T) {
+func TestASizeChangeIsRefusedForAnUnknownSizeOrDatabaseWhileStartingAndWhileABackupRuns(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
 
@@ -110,6 +110,14 @@ func TestASizeChangeIsRefusedForAnUnknownSizeOrDatabaseAndWhileABackupRuns(t *te
 	if got := s.changeSize("nope", "large"); got.status != http.StatusNotFound {
 		t.Errorf("PUT size of an unknown Database = %d %q, want 404", got.status, got.body)
 	}
+
+	s.runtime.execAnswers(2, "127.0.0.1:5432 - no response")
+	starting := s.createDatabase("starting")
+	s.clock.waitForTimer(t)
+	if got := s.changeSize(starting, "large"); got.status != http.StatusConflict || !strings.Contains(got.body, "starting") {
+		t.Errorf("PUT size while starting = %d %q, want 409 about it starting", got.status, got.body)
+	}
+	s.runtime.execAnswers(0, "")
 
 	held := s.runtime.holdStreams()
 	backup := s.backUp(id)

@@ -3,6 +3,7 @@ import {
   useBackUpNow,
   useDatabaseBackups,
   useDeleteBackup,
+  useDismissRestoreError,
   useRestoreBackup,
   useSetBackupSchedule,
 } from "@/api/databases";
@@ -59,11 +60,7 @@ export function BackupsPanel({ db }: { db: Database }) {
       <DailyBackups db={db} />
       {backUp.error && <Alert>{backUp.error.message}</Alert>}
       {backups.error && <Alert>{backups.error.message}</Alert>}
-      {db.restore_error && (
-        <Alert>
-          <span className="whitespace-pre-wrap">{db.restore_error}</span>
-        </Alert>
-      )}
+      {db.restore_error && <RestoreFailed db={db} />}
       <BackupTable db={db} backups={backups.data} />
       <p className="m-0 flex flex-wrap justify-between gap-3 border-t px-4 py-2.5 text-meta text-muted-foreground">
         <span>
@@ -73,6 +70,30 @@ export function BackupsPanel({ db }: { db: Database }) {
         <span className="text-foreground">Total {formatBytes(total)}</span>
       </p>
     </Panel>
+  );
+}
+
+/**
+ * Why the last restore failed, pointing at its "Before restore" Backup,
+ * until dismissed. On the Overview and the Backups tab.
+ */
+export function RestoreFailed({ db }: { db: Database }) {
+  const dismiss = useDismissRestoreError(db.id);
+  return (
+    <Alert>
+      <span className="flex flex-wrap items-start justify-between gap-3">
+        <span className="whitespace-pre-wrap">{db.restore_error}</span>
+        <button
+          type="button"
+          className={buttonClass.small}
+          disabled={dismiss.isPending}
+          onClick={() => dismiss.mutate()}
+        >
+          Dismiss
+        </button>
+        {dismiss.error && <span className="basis-full">{dismiss.error.message}</span>}
+      </span>
+    </Alert>
   );
 }
 

@@ -26,8 +26,8 @@ func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Tim
 }
 
 // backUpDue takes a scheduled Backup of each running Database whose daily
-// Backup is on and which existed at the last 02:00 but has had no
-// scheduled Backup since. One stopped or failed is skipped, which is no
+// Backup is on and which has had no scheduled attempt since the last
+// 02:00, so a new Database's first is taken once it runs. One stopped or failed is skipped, which is no
 // failure; one busy is tried again at the next check.
 func (s *DatabaseService) backUpDue(ctx context.Context) {
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
@@ -40,14 +40,14 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !db.DailyBackups || db.State != domain.DatabaseRunning || db.CreatedAt.After(since) || !s.dueSince(ctx, db.ID, since) {
+		if !db.DailyBackups || db.State != domain.DatabaseRunning || !s.dueSince(ctx, db.ID, since) {
 			continue
 		}
 		db, b, err := s.startBackup(ctx, db.ID, domain.BackupScheduled)
 		if err != nil {
 			continue
 		}
-		s.dump(db, b)
+		s.takeBackup(db, b)
 		s.prune(ctx, db)
 	}
 }

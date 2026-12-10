@@ -63,9 +63,11 @@ func mariadbSettings(bufferPool, connections, ariaCache, keyBuffer, logBuffer, t
 	}
 }
 
-// Against the Docker on this machine, when there is one: both engines,
-// on the versions the other adapter tests run, at every Size get healthy within the Size's limits, with no swap, run
-// with the spec's settings, and stay up.
+// Against the Docker on this machine, when there is one: both engines
+// get healthy within the Size's limits, with no swap, run with the
+// spec's settings, and stay up. The versions the other adapter tests run
+// do so at every Size; every other supported version at Small, which
+// keeps the run near a minute.
 func TestBothEnginesAtEverySizeGetHealthyWithTheSizesLimitsAndSettings(t *testing.T) {
 	if exec.Command("docker", "version").Run() != nil {
 		t.Skip("no Docker to talk to")
@@ -73,9 +75,13 @@ func TestBothEnginesAtEverySizeGetHealthyWithTheSizesLimitsAndSettings(t *testin
 	// One Project for them all: each Project takes two of Docker's networks.
 	r, project := New(), "test-"+domain.NewID()
 	ensureNetworks(t, r, service.DatabaseContainer(domain.Database{ProjectID: project}))
-	for engine, versions := range map[domain.Engine][]string{domain.EnginePostgreSQL: {"17", "18"}, domain.EngineMariaDB: {"10.11", "13.1"}} {
+	everySize := map[string]bool{"17": true, "18": true, "10.11": true, "13.1": true}
+	for engine, versions := range domain.DatabaseVersions {
 		for _, version := range versions {
 			for size, limits := range sizeLimits {
+				if !everySize[version] && size != domain.SizeSmall {
+					continue
+				}
 				t.Run(fmt.Sprintf("%s %s %s", engine, version, size), func(t *testing.T) {
 					t.Parallel()
 					db := domain.Database{ID: domain.NewID(), ProjectID: project, Name: "main", Engine: engine, Version: version, Size: size,

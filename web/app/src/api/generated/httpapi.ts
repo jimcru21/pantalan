@@ -135,16 +135,6 @@ export interface BackupSchedule {
   keep_backups: number /* int */;
 }
 /**
- * DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
- * the Node's CPUs and memory (bytes), which no Size may exceed, and the
- * memory all Databases' Sizes add up to.
- */
-export interface DatabaseCapacity {
-  cpus: number /* int */;
-  memory: number /* int64 */;
-  databases_memory: number /* int64 */;
-}
-/**
  * DatabaseStorage is the answer of GET /api/v1/databases/{id}/storage:
  * how many bytes the Database's data takes on the Node. Reading it is
  * slow (a second or so), so it isn't part of every Database response.

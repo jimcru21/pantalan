@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
 	"mime"
 	"net/http"
 	"slices"
@@ -57,15 +56,6 @@ type DatabaseSize struct {
 type BackupSchedule struct {
 	DailyBackups bool `json:"daily_backups"`
 	KeepBackups  int  `json:"keep_backups"`
-}
-
-// DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
-// the Node's CPUs and memory (bytes), which no Size may exceed, and the
-// memory all Databases' Sizes add up to.
-type DatabaseCapacity struct {
-	CPUs            int   `json:"cpus"`
-	Memory          int64 `json:"memory"`
-	DatabasesMemory int64 `json:"databases_memory"`
 }
 
 // DatabaseStorage is the answer of GET /api/v1/databases/{id}/storage:
@@ -124,12 +114,12 @@ func (h *handler) getDatabase(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) databaseCapacity(w http.ResponseWriter, r *http.Request) {
-	cpus, memory, databases, err := h.deps.Databases.Capacity(r.Context())
+	c, err := h.deps.Databases.Capacity(r.Context())
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, DatabaseCapacity{CPUs: cpus, Memory: memory, DatabasesMemory: databases})
+	h.writeJSON(w, http.StatusOK, c)
 }
 
 func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {
@@ -163,13 +153,17 @@ func (h *handler) databaseAction(action func(ctx context.Context, id string) (do
 	}
 }
 
-// deleteDatabase takes no typed name: confirming is the Dashboard's.
-func (h *handler) deleteDatabase(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Databases.Delete(r.Context(), r.PathValue("id")); err != nil {
-		h.writeError(w, err)
-		return
+// databaseNoContent answers 204 once action on the Database is done:
+// Delete (which takes no typed name: confirming is the Dashboard's), or
+// dismissing a notice.
+func (h *handler) databaseNoContent(action func(ctx context.Context, id string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := action(r.Context(), r.PathValue("id")); err != nil {
+			h.writeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // changeDatabasePassword answers no content: the new password is
@@ -267,10 +261,6 @@ func (h *handler) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusAccepted, databaseOf(db))
 }
 
-// errDatabaseNotRunning answers the stats of a Database with no running
-// container.
-var errDatabaseNotRunning = fmt.Errorf("%w: the Database isn't running", domain.ErrConflict)
-
 // databaseStats answers the running Database's memory and CPU, read as
 // the Node's containers tab reads them.
 func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
@@ -294,15 +284,7 @@ func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.writeError(w, errDatabaseNotRunning)
-}
-
-func (h *handler) dismissOutOfMemory(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Databases.DismissOutOfMemory(r.Context(), r.PathValue("id")); err != nil {
-		h.writeError(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	h.writeError(w, service.ErrDatabaseNotRunning)
 }
 
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {

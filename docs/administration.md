@@ -80,12 +80,33 @@ the Dashboard.
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env
-vars, and each GitHub Connection's private key and webhook secret. So do its
+vars, each Database's passwords (MariaDB's root one too), and each GitHub
+Connection's private key and webhook secret. `$PANTALAN_DATA_DIR/backups`
+holds every Database's Backups, its data unencrypted. So do its
 `pantalan.db.bak-*` copies, the snapshots taken before each schema upgrade.
 The service creates them readable by its own user only; keep it that way, and
 treat any copy or backup of these files as you would the secrets themselves.
 The API and the Dashboard never show a Connection's private key or webhook
 secret.
+
+## Databases' admin tools
+
+"Open pgAdmin" and "Open phpMyAdmin" reach each Project's tool through
+the second port, `PANTALAN_ADMIN_TOOLS_ADDR`, which lets in only a
+signed-in Dashboard session. A tool stops after 30 minutes without a
+request, and a WebSocket open to it (pgAdmin's query tool) closes within
+a minute of signing out.
+
+Behind that port, Pantalan reaches each tool on a port Docker publishes
+on the Node's loopback (`127.0.0.1`), as it reaches Apps. The tools ask
+for no password, as they log in to every Database of the Project
+themselves, so **any user or process on the Node itself can reach a
+running tool, and through it the Project's Databases, without the
+Dashboard's session.** Nothing outside the Node can. On a Node shared
+with people who shouldn't see the Databases, stop the tools you opened
+when you're done (`docker stop pantalan-pgadmin-<project-id>`) or don't
+use them. This is a known limit; closing it needs a channel only the
+Pantalan service can open, such as a Unix socket.
 
 ## Configuration
 

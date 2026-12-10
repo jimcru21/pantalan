@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -28,20 +27,20 @@ var (
 )
 
 // BackUp takes a manual Backup of the running Database with ID id: it
-// returns the Backup as running, and the dump runs in the background,
-// one at a time per Database. While it runs, Stop, Restart and Delete
+// returns the Backup as running, and takes it in the background, one at
+// a time per Database. While it runs, Stop, Restart and Delete
 // are refused.
 func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup, error) {
 	db, b, err := s.startBackup(ctx, id, domain.BackupManual)
 	if err != nil {
 		return domain.Backup{}, err
 	}
-	go s.dump(db, b)
+	go s.takeBackup(db, b)
 	return b, nil
 }
 
 // startBackup records a running Backup of kind of the running Database
-// with ID id and makes it the Database's activity; the caller dumps it.
+// with ID id and makes it the Database's activity; the caller takes it.
 func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (domain.Database, domain.Backup, error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
@@ -148,29 +147,34 @@ func (s *DatabaseService) recoverBackups(ctx context.Context) error {
 	return nil
 }
 
-// dump takes Backup b of db and records how it ended.
-func (s *DatabaseService) dump(db domain.Database, b domain.Backup) {
+// takeBackup takes Backup b of db and records how it ended.
+func (s *DatabaseService) takeBackup(db domain.Database, b domain.Backup) {
 	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
 	size, reason := s.writeBackup(ctx, db, b)
+	// Let go of the Database first, so a Backup listed as ended no longer
+	// holds it.
+	s.setActivity(db.ID, "")
+	s.finishBackup(db, b, size, reason)
+}
+
+// finishBackup records how Backup b of db ended: done with its size, or
+// failed for reason.
+func (s *DatabaseService) finishBackup(db domain.Database, b domain.Backup, size int64, reason string) {
 	state := domain.BackupDone
 	if reason != "" {
 		state = domain.BackupFailed
 	}
-	// Let go of the Database first, so a Backup listed as ended no longer
-	// holds it; and read s before recording, as setState does.
-	s.setActivity(db.ID, "")
-	repo, log := s.deps.Databases, s.deps.Log
-	if err := repo.FinishBackup(context.Background(), b.ID, state, size, reason); err != nil {
-		log.Error("record backup", "database", db.ID, "backup", b.ID, "err", err)
+	if err := s.deps.Databases.FinishBackup(context.Background(), b.ID, state, size, reason); err != nil {
+		s.deps.Log.Error("record backup", "database", db.ID, "backup", b.ID, "err", err)
 		return
 	}
-	log.Info("backup "+string(state), "database", db.ID, "backup", b.ID, "reason", reason)
+	s.deps.Log.Info("backup "+string(state), "database", db.ID, "backup", b.ID, "reason", reason)
 }
 
-// writeBackup streams db's dump out of its container into a temporary
-// file, and renames it to b's file only once the dump exited 0 and
-// passed its check. It returns the file's size, or why it failed.
+// writeBackup streams the engine's dump of db out of its container into
+// a temporary file, and renames it to b's file only once the dump exited
+// 0 and passed its check. It returns the file's size, or why it failed.
 func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b domain.Backup) (int64, string) {
 	final := s.backupPath(db, b)
 	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
@@ -182,12 +186,13 @@ func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b
 		return 0, fmt.Sprintf("create the backup file: %v", err)
 	}
 	defer os.Remove(tmp) // after a rename, there is none
+	engine := engineOf(db.Engine)
 	check := &dumpEdges{}
 	var out io.Writer = io.MultiWriter(f, check)
 	var gz *gzip.Writer
-	if db.Engine == domain.EngineMariaDB {
-		// mariadb-dump writes plain SQL; gzipping here keeps its exit
-		// code the command's own, with no shell pipeline.
+	if engine.gzipped {
+		// Gzipping here keeps the dump's exit code the command's own, with
+		// no shell pipeline.
 		gz = gzip.NewWriter(f)
 		out = io.MultiWriter(gz, check)
 	}
@@ -198,21 +203,11 @@ func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	var reason string
-	switch {
-	case ctx.Err() != nil:
-		reason = fmt.Sprintf("the Backup didn't end within %s", backupTimeout)
-	case err != nil:
-		reason = fmt.Sprintf("write the Backup: %v", err)
-	case code != 0:
-		reason = fmt.Sprintf("the dump exited with %d", code)
-	case !check.valid(db.Engine):
-		reason = "the dump is incomplete"
+	reason := execFailure(ctx, "Backup", code, stderr, err)
+	if reason == "" && !engine.validDump(check.head, check.tail) {
+		reason = withLastLines("the Backup is incomplete", stderr)
 	}
 	if reason != "" {
-		if tail := lastLines(stderr, backupErrorTail); tail != "" {
-			reason += "; its last lines:\n" + tail
-		}
 		return 0, reason
 	}
 	if err := os.Rename(tmp, final); err != nil {
@@ -225,29 +220,47 @@ func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b
 	return info.Size(), ""
 }
 
-// BackupCommand is the command that writes a dump of db's database to
-// stdout inside its container: pg_dump's custom format, or mariadb-dump
-// as root, whose password the container has in its environment, so it
-// is in no command line.
-func BackupCommand(db domain.Database) []string {
-	if db.Engine == domain.EngineMariaDB {
-		return []string{"sh", "-c", `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" exec mariadb-dump --user=root --single-transaction --routines --events --hex-blob --add-drop-database --databases "$1"`,
-			"sh", db.DatabaseName}
+// execFailure is why the command a Backup or a restore (what) ran in the
+// container failed, with the last lines it wrote to stderr, or "" when
+// it exited 0 in time.
+func execFailure(ctx context.Context, what string, code int, stderr string, err error) string {
+	var reason string
+	switch {
+	case ctx.Err() != nil:
+		reason = fmt.Sprintf("the %s didn't end within %s", what, backupTimeout)
+	case err != nil:
+		reason = fmt.Sprintf("run the %s: %v", what, err)
+	case code != 0:
+		reason = fmt.Sprintf("the %s exited with %d", what, code)
+	default:
+		return ""
 	}
-	return []string{"pg_dump", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--format=custom"}
+	return withLastLines(reason, stderr)
 }
 
-// ValidDump reports whether dump, a whole dump as BackupCommand writes
-// it, passes the check a Backup must pass.
+// withLastLines is reason followed by the last lines of output, if any.
+func withLastLines(reason, output string) string {
+	if tail := lastLines(output, backupErrorTail); tail != "" {
+		reason += "; its last lines:\n" + tail
+	}
+	return reason
+}
+
+// BackupCommand is the command that writes the engine's dump of db's
+// database to stdout inside its container: pg_dump's custom format, or
+// mariadb-dump as root.
+func BackupCommand(db domain.Database) []string { return engineOf(db.Engine).backup(db) }
+
+// ValidDump reports whether dump, all a BackupCommand wrote, passes the
+// check a Backup must pass.
 func ValidDump(engine domain.Engine, dump []byte) bool {
 	var e dumpEdges
 	e.Write(dump)
-	return e.valid(engine)
+	return engineOf(engine).validDump(e.head, e.tail)
 }
 
-// dumpEdges keeps the start and the end of a dump as it streams past,
-// enough to check it: a PostgreSQL archive starts with PGDMP, and
-// mariadb-dump's last line says the dump completed.
+// dumpEdges keeps the start and the end of the engine's dump as it
+// streams past, enough for its engine's validDump.
 type dumpEdges struct {
 	head, tail []byte
 }
@@ -265,14 +278,6 @@ func (e *dumpEdges) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (e *dumpEdges) valid(engine domain.Engine) bool {
-	if engine == domain.EngineMariaDB {
-		lines := strings.Split(strings.TrimSpace(string(e.tail)), "\n")
-		return strings.HasPrefix(lines[len(lines)-1], "-- Dump completed")
-	}
-	return bytes.Equal(e.head, []byte("PGDMP"))
-}
-
 // lastLines is the last n lines of s.
 func lastLines(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
@@ -286,12 +291,7 @@ func (s *DatabaseService) backupPath(db domain.Database, b domain.Backup) string
 
 // backupExt is what a Backup of db's file is: a PostgreSQL custom-format
 // archive, or gzipped SQL.
-func backupExt(db domain.Database) string {
-	if db.Engine == domain.EngineMariaDB {
-		return ".sql.gz"
-	}
-	return ".dump"
-}
+func backupExt(db domain.Database) string { return engineOf(db.Engine).backupExt }
 
 // activity is what Pantalan is doing to the Database with ID id now.
 func (s *DatabaseService) activity(id string) domain.DatabaseActivity {

@@ -188,6 +188,17 @@ export const SizeLarge: Size = "large";
 export const SizeXLarge: Size = "xlarge";
 export const Size2XLarge: Size = "2xlarge";
 /**
+ * DatabaseCapacity is the Node's CPUs and memory (bytes), which no
+ * Size may exceed, and the memory all Databases' Sizes add up to,
+ * whatever their state: the Dashboard warns when that exceeds the
+ * Node's.
+ */
+export interface DatabaseCapacity {
+  cpus: number /* int */;
+  memory: number /* int64 */;
+  databases_memory: number /* int64 */;
+}
+/**
  * SizeLimits are what a Size gives a Database.
  */
 export interface SizeLimits {
@@ -308,8 +319,9 @@ export const BackupRunning: BackupState = "running";
 export const BackupDone: BackupState = "done";
 export const BackupFailed: BackupState = "failed";
 /**
- * Backup is a copy of one Database's data taken at one moment: a dump
- * of the database named at its creation, kept as a file by Pantalan.
+ * Backup is a copy of one Database's data taken at one moment: of the
+ * database named at its creation, written by the engine's own dump tool
+ * and kept as a file by Pantalan.
  */
 export interface Backup {
   id: string;
@@ -321,7 +333,8 @@ export interface Backup {
    */
   size: number /* int64 */;
   /**
-   * Error is why it failed, with the last lines the dump wrote.
+   * Error is why it failed, with the last lines the engine's dump tool
+   * wrote.
    */
   error?: string;
   created_at: string /* RFC 3339 */;

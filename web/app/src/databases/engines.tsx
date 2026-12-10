@@ -41,23 +41,31 @@ function MariaDBLogo({ className }: { className?: string }) {
 
 /**
  * The engines a Database can run, with the versions the API accepts,
- * newest first (the first is the one a new Database starts on), and the
- * port Apps reach it on.
+ * newest first (the first is the one a new Database starts on), the
+ * port Apps reach it on, and its admin tool's name.
  */
 export const engines: Record<
   string,
-  { label: string; versions: string[]; port: number; Logo: typeof PostgreSQLLogo }
+  {
+    label: string;
+    versions: string[];
+    port: number;
+    adminTool: string;
+    Logo: typeof PostgreSQLLogo;
+  }
 > = {
   [EnginePostgreSQL]: {
     label: "PostgreSQL",
     versions: ["19", "18", "17", "16", "15"],
     port: 5432,
+    adminTool: "pgAdmin",
     Logo: PostgreSQLLogo,
   },
   [EngineMariaDB]: {
     label: "MariaDB",
     versions: ["13.1", "12.3", "11.8", "11.4", "10.11"],
     port: 3306,
+    adminTool: "phpMyAdmin",
     Logo: MariaDBLogo,
   },
 };
