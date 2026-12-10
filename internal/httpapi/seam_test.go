@@ -49,6 +49,10 @@ type seam struct {
 	// notifications is the services' NotificationService (see
 	// restartNotifications).
 	notifications *service.NotificationService
+	// internet is where the NotificationService's client sends to the
+	// Notification Webhook, and notifyLog what it logs.
+	internet  *fakeInternet
+	notifyLog *lockedBuffer
 	// databases is the handler's DatabaseService (see restartDatabases).
 	databases *service.DatabaseService
 	// deps are what the handlers are built from, and handler and
@@ -182,7 +186,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	})
 	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After, NoHTTPS: cfg.noHTTPS})
 	s.noHTTPS = cfg.noHTTPS
-	s.notifications = service.NewNotificationService(store, s.clock.Now)
+	s.internet, s.notifyLog = newFakeInternet(t), &lockedBuffer{}
+	s.notifications = service.NewNotificationService(s.notificationDeps())
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
 		Deployments:   store,

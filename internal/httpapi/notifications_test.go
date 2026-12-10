@@ -146,7 +146,7 @@ func TestTheSameAppFailingAgainWithinTheHourNotifiesOnce(t *testing.T) {
 // Notifications: a new NotificationService on the same store, which the
 // Deployer and the handlers use.
 func (s *seam) restartNotifications() {
-	*s.notifications = *service.NewNotificationService(s.store, s.clock.Now)
+	*s.notifications = *service.NewNotificationService(s.notificationDeps())
 }
 
 func TestTheHourlyLimitHoldsAcrossARestart(t *testing.T) {

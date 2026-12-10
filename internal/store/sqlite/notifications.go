@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -63,5 +65,23 @@ func (s *Store) CountUnseenNotifications(ctx context.Context) (int, error) {
 
 func (s *Store) MarkNotificationsSeen(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE notifications SET seen = 1 WHERE seen = 0`)
+	return err
+}
+
+func (s *Store) NotificationWebhook(ctx context.Context) (string, error) {
+	var url string
+	err := s.db.QueryRowContext(ctx, `SELECT url FROM notification_webhook`).Scan(&url)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return url, err
+}
+
+func (s *Store) SetNotificationWebhook(ctx context.Context, url string) error {
+	if url == "" {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM notification_webhook`)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO notification_webhook (id, url) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET url = excluded.url`, url)
 	return err
 }

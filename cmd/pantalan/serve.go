@@ -111,7 +111,12 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
 	domainCerts := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: authorities, Log: log, Now: world.now, NoHTTPS: noHTTPS})
 	certificates.CertificateService = domainCerts
-	notifications := service.NewNotificationService(store, world.now)
+	notifications := service.NewNotificationService(service.NotificationDeps{
+		Repo:   store,
+		Now:    world.now,
+		Client: &http.Client{Timeout: 10 * time.Second},
+		Log:    log,
+	})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:        store,
 		Deployments: store,

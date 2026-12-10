@@ -557,6 +557,21 @@ export interface NodeEvent {
 export interface UnseenNotifications {
   count: number /* int */;
 }
+/**
+ * NotificationWebhook is the body of GET and PUT
+ * /api/v1/notifications/webhook: the Notification Webhook's host, "" when
+ * none is set. Its URL is never answered: it carries a token.
+ */
+export interface NotificationWebhook {
+  host: string;
+}
+/**
+ * NotificationWebhookURL is the body of PUT /api/v1/notifications/webhook:
+ * an absolute http or https URL, or "" to turn the webhook off.
+ */
+export interface NotificationWebhookURL {
+  url: string;
+}
 
 //////////
 // source: projects.go
