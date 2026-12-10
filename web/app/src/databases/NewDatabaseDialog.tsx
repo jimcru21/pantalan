@@ -66,10 +66,7 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
-  // Until the Node's totals are known, every Size is offered.
   const node = useDatabaseCapacity().data;
-  const tooLarge = (s: (typeof sizes)[number]) =>
-    !!node && (s.cpus > node.cpus || s.bytes > node.memory);
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",
@@ -147,36 +144,7 @@ function Settings({
             </div>
           </Choices>
           <Choices legend="Size" error={byField.size}>
-            <div className="grid gap-1.5">
-              {sizes.map((s) => (
-                <label
-                  key={s.size}
-                  className={cn(
-                    choice,
-                    "flex items-baseline gap-3 px-3 py-2 has-disabled:cursor-not-allowed has-disabled:opacity-50 has-disabled:hover:border-border",
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="size"
-                    className="sr-only"
-                    disabled={tooLarge(s)}
-                    checked={values.size === s.size}
-                    onChange={() => set({ size: s.size })}
-                  />
-                  <span className="font-semibold">{s.label}</span>{" "}
-                  <span className="ml-auto text-meta text-muted-foreground">
-                    {s.cpu} CPU · {s.memory} · {s.connections} connections
-                  </span>
-                </label>
-              ))}
-            </div>
-            {node && sizes.some(tooLarge) && (
-              <p className="m-0 text-meta text-muted-foreground">
-                Sizes larger than this Node are unavailable: it has {node.cpus} CPU and{" "}
-                {formatBytes(node.memory)} of memory.
-              </p>
-            )}
+            <SizeChoices node={node} value={values.size} onChange={(size) => set({ size })} />
             <Overcommit node={node} size={values.size} />
           </Choices>
         </div>
@@ -232,16 +200,80 @@ function Settings({
 }
 
 /**
- * The warning, which doesn't block, that all Databases with this new one
- * would get more memory than the Node has.
+ * The Sizes as cards, each with its CPU, memory and connections; those
+ * larger than the Node are unavailable. Until the Node's totals are
+ * known, every Size is offered.
  */
-function Overcommit({ node, size }: { node?: DatabaseCapacity; size?: string }) {
-  const bytes = sizes.find((s) => s.size === size)?.bytes ?? 0;
-  if (!node || node.databases_memory + bytes <= node.memory) return null;
+export function SizeChoices({
+  node,
+  value,
+  disabled,
+  onChange,
+}: {
+  node?: DatabaseCapacity;
+  value?: string;
+  disabled?: boolean;
+  onChange: (size: string) => void;
+}) {
+  const tooLarge = (s: (typeof sizes)[number]) =>
+    !!node && (s.cpus > node.cpus || s.bytes > node.memory);
+  return (
+    <>
+      <div className="grid gap-1.5">
+        {sizes.map((s) => (
+          <label
+            key={s.size}
+            className={cn(
+              choice,
+              "flex items-baseline gap-3 px-3 py-2 has-disabled:cursor-not-allowed has-disabled:opacity-50 has-disabled:hover:border-border",
+            )}
+          >
+            <input
+              type="radio"
+              name="size"
+              className="sr-only"
+              disabled={disabled || tooLarge(s)}
+              checked={value === s.size}
+              onChange={() => onChange(s.size)}
+            />
+            <span className="font-semibold">{s.label}</span>{" "}
+            <span className="ml-auto text-meta text-muted-foreground">
+              {s.cpu} CPU · {s.memory} · {s.connections} connections
+            </span>
+          </label>
+        ))}
+      </div>
+      {node && sizes.some(tooLarge) && (
+        <p className="m-0 text-meta text-muted-foreground">
+          Sizes larger than this Node are unavailable: it has {node.cpus} CPU and{" "}
+          {formatBytes(node.memory)} of memory.
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * The warning, which doesn't block, that all Databases would get more
+ * memory than the Node has once one gets size: a new one, or one whose
+ * Size is `current` now.
+ */
+export function Overcommit({
+  node,
+  size,
+  current,
+}: {
+  node?: DatabaseCapacity;
+  size?: string;
+  current?: string;
+}) {
+  const bytes = (size?: string) => sizes.find((s) => s.size === size)?.bytes ?? 0;
+  const total = (node?.databases_memory ?? 0) - bytes(current) + bytes(size);
+  if (!node || total <= node.memory) return null;
   return (
     <p className="m-0 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-meta">
-      All Databases together would get {formatBytes(node.databases_memory + bytes)}, more memory
-      than this Node has ({formatBytes(node.memory)}). They may be killed when they use it all.
+      All Databases together would get {formatBytes(total)}, more memory than this Node has (
+      {formatBytes(node.memory)}). They may be killed when they use it all.
     </p>
   );
 }
