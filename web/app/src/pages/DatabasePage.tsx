@@ -25,7 +25,13 @@ import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
 import { engines, sizeLabel } from "@/databases/engines";
-import { formatBytes, formatBytesOf, formatPercentTenths, formatUTCDateTime } from "@/lib/format";
+import {
+  formatBytes,
+  formatBytesOf,
+  formatPercentTenths,
+  formatUTCDateTime,
+  secretMask,
+} from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -264,15 +270,13 @@ function Usage({ id }: { id: string }) {
   );
 }
 
-const hidden = "••••••••";
-
 // How the Project's Apps connect, the password and URL hidden (and not
 // fetched) until Reveal, and the Apps Linked to it.
 function Connection({ db }: { db: Database }) {
   const [shown, setShown] = useState(false);
   const connection = useDatabaseConnection(db.id, shown);
   const secret = (value: string | undefined) =>
-    shown && value !== undefined ? <Mono>{value}</Mono> : hidden;
+    shown && value !== undefined ? <Mono>{value}</Mono> : secretMask;
   const url = connection.data?.url;
   return (
     <Panel
@@ -305,7 +309,8 @@ function Connection({ db }: { db: Database }) {
         ]}
       />
       <p className="m-0 border-t px-4 py-2.5 text-meta text-muted-foreground">
-        Only Apps in this Project reach it. Put the URL in an App's env vars to Link the App.
+        Only Apps in this Project reach it. To Link an App, add the Connection URL in its env vars,
+        under "Databases in this Project".
       </p>
     </Panel>
   );
