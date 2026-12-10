@@ -47,7 +47,7 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		s.dump(db, b)
+		s.takeBackup(db, b)
 		s.prune(ctx, db)
 	}
 }
