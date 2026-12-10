@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -135,8 +136,16 @@ func (s *DatabaseService) backupOf(ctx context.Context, id, backupID string) (do
 // recoverBackups records the Backups that were running when Pantalan
 // stopped as failed, and removes their partial files.
 func (s *DatabaseService) recoverBackups(ctx context.Context) error {
-	if err := s.deps.Databases.FailRunningBackups(ctx, "Pantalan stopped while the Backup ran"); err != nil {
+	const reason = "Pantalan stopped while the Backup ran"
+	cutOff, err := s.runningScheduledBackups(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.deps.Databases.FailRunningBackups(ctx, reason); err != nil {
 		return fmt.Errorf("fail running backups: %w", err)
+	}
+	for _, db := range cutOff {
+		s.notify(domain.NotificationBackupFailed, db, "failed its scheduled Backup: "+reason)
 	}
 	partial, _ := filepath.Glob(filepath.Join(s.deps.BackupDir, "*", "*.tmp"))
 	for _, p := range partial {
@@ -145,6 +154,28 @@ func (s *DatabaseService) recoverBackups(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// runningScheduledBackups are the Databases with a scheduled Backup
+// recorded as running.
+func (s *DatabaseService) runningScheduledBackups(ctx context.Context) ([]domain.Database, error) {
+	dbs, err := s.deps.Databases.ListDatabases(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list databases: %w", err)
+	}
+	var running []domain.Database
+	for _, db := range dbs {
+		backups, err := s.deps.Databases.ListBackups(ctx, db.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list backups: %w", err)
+		}
+		if slices.ContainsFunc(backups, func(b domain.Backup) bool {
+			return b.Kind == domain.BackupScheduled && b.State == domain.BackupRunning
+		}) {
+			running = append(running, db)
+		}
+	}
+	return running, nil
 }
 
 // takeBackup takes Backup b of db and records how it ended.
@@ -170,6 +201,24 @@ func (s *DatabaseService) finishBackup(db domain.Database, b domain.Backup, size
 		return
 	}
 	s.deps.Log.Info("backup "+string(state), "database", db.ID, "backup", b.ID, "reason", reason)
+	// The Admin watches a Backup they asked for.
+	if state == domain.BackupFailed && b.Kind == domain.BackupScheduled {
+		s.notify(domain.NotificationBackupFailed, db, "failed its scheduled Backup: "+reason)
+	}
+}
+
+// notify records a Notification of kind about db, its message db's name
+// and Project followed by what.
+func (s *DatabaseService) notify(kind domain.NotificationKind, db domain.Database, what string) {
+	if s.deps.Notifications == nil {
+		return
+	}
+	ctx := context.Background()
+	project := projectName(ctx, s.deps.Projects, db.ProjectID)
+	subject := domain.NotificationSubject{ID: db.ID, Name: db.Name, ProjectID: db.ProjectID, ProjectName: project}
+	if err := s.deps.Notifications.Notify(ctx, kind, subject, db.Name+" in "+project+" "+what); err != nil {
+		s.deps.Log.Error("notify", "kind", kind, "database", db.ID, "err", err)
+	}
 }
 
 // writeBackup streams the engine's dump of db out of its container into

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,11 +46,13 @@ const nearExpiry = 7 * 24 * time.Hour
 // failed request, and keeps how each stands. That is held in memory
 // only: Recover rebuilds it at startup from the Certificates held.
 type CertificateService struct {
-	apps  AppRepository
-	certs Certificates
-	log   *slog.Logger
-	now   func() time.Time
-	after func(time.Duration) <-chan time.Time
+	apps          AppRepository
+	projects      ProjectRepository
+	notifications *NotificationService
+	certs         Certificates
+	log           *slog.Logger
+	now           func() time.Time
+	after         func(time.Duration) <-chan time.Time
 
 	noHTTPS error
 
@@ -82,10 +85,15 @@ type CertificateDeps struct {
 	// NoHTTPS is why the HTTPS listener isn't up, nil when it is: without
 	// it, every Let's Encrypt Domain is failed and none is requested.
 	NoHTTPS error
+	// Projects names a Domain's Project in its Notifications.
+	Projects ProjectRepository
+	// Notifications records a Notification for each failed Certificate
+	// request; nil records none.
+	Notifications *NotificationService
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, certs: deps.Certificates, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -210,6 +218,7 @@ func (c *CertificateService) fail(hostname string, r *certificateRequest, expire
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	next := c.now().Add(r.delay).UTC()
 	r.cert = domain.Certificate{Status: domain.CertificateFailed, ExpiresAt: expires, Error: err.Error(), NextRetryAt: &next}
+	c.notify(hostname, err)
 	due := c.after(r.delay)
 	go func() {
 		<-due
@@ -221,6 +230,33 @@ func (c *CertificateService) fail(hostname string, r *certificateRequest, expire
 		r.cert = domain.Certificate{Status: domain.CertificatePending, ExpiresAt: r.cert.ExpiresAt}
 		go c.obtain(context.Background(), hostname, r)
 	}()
+}
+
+// notify records the Notification of hostname's failed Certificate; each
+// retry that fails calls it, and the hourly limit keeps that to one an
+// hour.
+func (c *CertificateService) notify(hostname string, failure error) {
+	if c.notifications == nil {
+		return
+	}
+	ctx := context.Background()
+	apps, err := c.apps.ListApps(ctx)
+	if err != nil {
+		c.log.Error("no notification of a failed certificate", "domain", hostname, "err", err)
+		return
+	}
+	for _, app := range apps {
+		if !slices.ContainsFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname }) {
+			continue
+		}
+		project := projectName(ctx, c.projects, app.ProjectID)
+		subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
+		message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project, failure)
+		if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, message); err != nil {
+			c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
+		}
+		return
+	}
 }
 
 // CheckExpiry, run daily, reads each issued Certificate as held now:

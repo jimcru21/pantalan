@@ -451,6 +451,76 @@ export interface GitHubHook {
 }
 
 //////////
+// source: notification.go
+
+/**
+ * NotificationKind is what failed, for a Notification.
+ */
+export type NotificationKind = string;
+/**
+ * NotificationDeploymentFailed is a Deployment that ended failed; its
+ * subject is the App.
+ */
+export const NotificationDeploymentFailed: NotificationKind = "deployment_failed";
+/**
+ * NotificationBackupFailed is a scheduled Backup that ended failed or
+ * couldn't start; its subject is the Database.
+ */
+export const NotificationBackupFailed: NotificationKind = "backup_failed";
+/**
+ * NotificationOutOfMemory is a Database Docker killed for running out
+ * of memory; its subject is the Database.
+ */
+export const NotificationOutOfMemory: NotificationKind = "out_of_memory";
+/**
+ * NotificationCertificateFailed is a Domain's Certificate that can't be
+ * obtained, or is near expiry unrenewed; its subject is the Domain.
+ */
+export const NotificationCertificateFailed: NotificationKind = "certificate_failed";
+/**
+ * NotificationDashboardCertificateFailed is the Dashboard certificate
+ * that can't be renewed.
+ */
+export const NotificationDashboardCertificateFailed: NotificationKind = "dashboard_certificate_failed";
+/**
+ * NotificationNodeStatusWorse is the Node's status level getting
+ * worse; it is the one kind with no hourly limit.
+ */
+export const NotificationNodeStatusWorse: NotificationKind = "node_status_worse";
+/**
+ * NotificationSubject is what a Notification is about, as it was named
+ * when the Notification was recorded: the thing may since be renamed or
+ * deleted.
+ */
+export interface NotificationSubject {
+  id: string;
+  name: string;
+  project_id: string;
+  project_name: string;
+  /**
+   * AppID is the App of a Domain, the subject of a failed Certificate;
+   * missing for any other subject.
+   */
+  app_id?: string;
+}
+/**
+ * Notification is a short message Pantalan keeps for the Admin when
+ * something fails while nobody is watching (see GLOSSARY.md).
+ */
+export interface Notification {
+  id: string;
+  kind: NotificationKind;
+  subject: NotificationSubject;
+  message: string;
+  created_at: string /* RFC 3339 */;
+  /**
+   * Seen is true once the Admin has opened the Notifications page
+   * since it was recorded.
+   */
+  seen: boolean;
+}
+
+//////////
 // source: project.go
 
 /**

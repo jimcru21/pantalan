@@ -1,0 +1,53 @@
+package domain
+
+import "time"
+
+// NotificationKind is what failed, for a Notification.
+type NotificationKind string
+
+const (
+	// NotificationDeploymentFailed is a Deployment that ended failed; its
+	// subject is the App.
+	NotificationDeploymentFailed NotificationKind = "deployment_failed"
+	// NotificationBackupFailed is a scheduled Backup that ended failed or
+	// couldn't start; its subject is the Database.
+	NotificationBackupFailed NotificationKind = "backup_failed"
+	// NotificationOutOfMemory is a Database Docker killed for running out
+	// of memory; its subject is the Database.
+	NotificationOutOfMemory NotificationKind = "out_of_memory"
+	// NotificationCertificateFailed is a Domain's Certificate that can't be
+	// obtained, or is near expiry unrenewed; its subject is the Domain.
+	NotificationCertificateFailed NotificationKind = "certificate_failed"
+	// NotificationDashboardCertificateFailed is the Dashboard certificate
+	// that can't be renewed.
+	NotificationDashboardCertificateFailed NotificationKind = "dashboard_certificate_failed"
+	// NotificationNodeStatusWorse is the Node's status level getting
+	// worse; it is the one kind with no hourly limit.
+	NotificationNodeStatusWorse NotificationKind = "node_status_worse"
+)
+
+// NotificationSubject is what a Notification is about, as it was named
+// when the Notification was recorded: the thing may since be renamed or
+// deleted.
+type NotificationSubject struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ProjectID   string `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	// AppID is the App of a Domain, the subject of a failed Certificate;
+	// missing for any other subject.
+	AppID string `json:"app_id,omitempty"`
+}
+
+// Notification is a short message Pantalan keeps for the Admin when
+// something fails while nobody is watching (see GLOSSARY.md).
+type Notification struct {
+	ID        string              `json:"id"`
+	Kind      NotificationKind    `json:"kind"`
+	Subject   NotificationSubject `json:"subject"`
+	Message   string              `json:"message"`
+	CreatedAt time.Time           `json:"created_at"`
+	// Seen is true once the Admin has opened the Notifications page
+	// since it was recorded.
+	Seen bool `json:"seen"`
+}

@@ -45,7 +45,13 @@ the `publicip` resolver in, and `httpapi` never builds one. There is no use case
 no rule, no state and no write, only data to render, so a service port
 would be a pass-through that re-declares every `nodeinfo` type. If a
 read ever grows a rule (an alert, a decision a deployment acts on), it
-moves into `service` behind a port.
+moves into `service` behind a port. The Node's status is one:
+`service.NodeReading.Status` decides it for the overview and for
+`service.WatchNodeStatus`, the background check that notifies when it
+gets worse, which reads the Node through the `NodeReader` port that
+`nodeinfo.StatusReader` implements: the host from the sampler, and
+Docker at most once a minute, since each read is several Engine API
+calls.
 
 ## Deploy pipeline
 
@@ -622,6 +628,7 @@ uploads and publishes last.
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | App, deployment, Database and Backup repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
+| `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
