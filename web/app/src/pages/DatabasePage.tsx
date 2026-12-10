@@ -19,6 +19,7 @@ import { buttonClass } from "@/components/form";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { StateButtons } from "@/components/state-buttons";
 import { UsagePanel } from "@/components/usage";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
@@ -83,7 +84,7 @@ export function DatabasePage() {
         </>
       }
       meta={<About db={db.data} />}
-      actions={<StateButtons db={db.data} />}
+      actions={<DatabaseStateButtons db={db.data} />}
       tabs={
         <Tabs
           label="Database"
@@ -133,29 +134,16 @@ function StorageUsed({ id }: { id: string }) {
 // Stop and Restart while it runs (or starts), Start otherwise, all
 // disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin) while it
 // runs. A refusal shows under them.
-function StateButtons({ db }: { db: Database }) {
+function DatabaseStateButtons({ db }: { db: Database }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
-  const button = (name: "stop" | "start" | "restart", label: string) => (
-    <button
-      type="button"
-      className={buttonClass.secondary}
-      disabled={action.isPending || !!db.activity}
-      onClick={() => action.mutate(name)}
-    >
-      {label}
-    </button>
-  );
   return (
-    <>
-      {runs ? (
-        <>
-          {button("stop", "Stop")}
-          {button("restart", "Restart")}
-        </>
-      ) : (
-        button("start", "Start")
-      )}
+    <StateButtons
+      actions={runs ? ["stop", "restart"] : ["start"]}
+      disabled={action.isPending || !!db.activity}
+      error={action.error}
+      onAction={(name) => action.mutate(name)}
+    >
       {db.state === DatabaseRunning && (
         // A new tab: the API sends it on to the tool's Starting page.
         <a
@@ -167,12 +155,7 @@ function StateButtons({ db }: { db: Database }) {
           Open {engines[db.engine]?.adminTool}
         </a>
       )}
-      {action.error && (
-        <p role="alert" className="m-0 basis-full text-meta text-destructive">
-          {action.error.message}
-        </p>
-      )}
-    </>
+    </StateButtons>
   );
 }
 
