@@ -315,6 +315,9 @@ func (*fakeRuntime) Disconnect(context.Context, string, string) error           
 func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error) {
 	return 1, "", errors.New("the service tests run no Databases")
 }
+func (*fakeRuntime) ExecStream(context.Context, string, []string, io.Reader, io.Writer) (int, string, error) {
+	return 1, "", errors.New("the service tests run no Databases")
+}
 func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
 func (*fakeRuntime) Stop(context.Context, string) error                { return nil }
 func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }

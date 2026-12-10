@@ -311,7 +311,8 @@ function Created({ db, titleId, close }: { db: Database } & DialogParts) {
   );
 }
 
-function Generate({ what, onClick }: { what: string; onClick: () => void }) {
+/** A Generate button beside a credential's input. */
+export function Generate({ what, onClick }: { what: string; onClick: () => void }) {
   return (
     <button
       type="button"

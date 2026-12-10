@@ -177,6 +177,26 @@ func (r *Runtime) Exec(ctx context.Context, containerID string, cmd []string) (i
 	return 0, string(out), err
 }
 
+// ExecStream runs cmd in the container with docker exec and no TTY, so
+// its stdout comes apart from its stderr, byte for byte; given a stdin,
+// with docker exec -i.
+// shortcut: cancelling ctx kills the docker client, not cmd inside the container; use the Engine API's exec if a cut-off dump that runs on bites.
+func (r *Runtime) ExecStream(ctx context.Context, containerID string, cmd []string, stdin io.Reader, stdout io.Writer) (int, string, error) {
+	args := []string{"exec", containerID}
+	if stdin != nil {
+		args = []string{"exec", "-i", containerID}
+	}
+	c := exec.CommandContext(ctx, r.bin, append(args, cmd...)...)
+	var stderr bytes.Buffer
+	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, &stderr
+	err := c.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode(), stderr.String(), nil
+	}
+	return 0, stderr.String(), err
+}
+
 // Logs reads the container's last tail lines, stdout and stderr as they
 // came.
 func (r *Runtime) Logs(ctx context.Context, containerID string, tail int) (string, error) {

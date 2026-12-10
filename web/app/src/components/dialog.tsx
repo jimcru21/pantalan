@@ -37,12 +37,14 @@ export function Dialog({
   label,
   openerClass,
   openerTitle,
+  openerDisabled,
   onOpen,
   ...modal
 }: {
   label: ReactNode;
   openerClass: string;
   openerTitle?: string;
+  openerDisabled?: boolean;
   onOpen?: () => void;
 } & Omit<ModalProps, "open" | "onClose">) {
   const opener = useRef<HTMLButtonElement>(null);
@@ -58,6 +60,7 @@ export function Dialog({
           setOpen(true);
         }}
         title={openerTitle}
+        disabled={openerDisabled}
         className={openerClass}
       >
         {label}

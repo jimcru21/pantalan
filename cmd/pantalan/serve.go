@@ -140,7 +140,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		return fmt.Errorf("startup recovery of certificates: %w", err)
 	}
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, Log: log, Now: world.now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Runtime: runtime, Containers: dockerAPI, BackupDir: filepath.Join(cfg.DataDir, "backups"), Log: log, Now: world.now})
 	if err := databases.Recover(ctx); err != nil {
 		return fmt.Errorf("startup recovery of databases: %w", err)
 	}

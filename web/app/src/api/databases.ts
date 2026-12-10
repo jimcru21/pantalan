@@ -1,13 +1,14 @@
 // The Databases API as TanStack queries and mutations. A refused create
 // fails with an ApiError whose `field` names the setting it's about.
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { retryUnlessAnswered } from "@/api/apps";
+import { retryUnlessAnswered, useApps } from "@/api/apps";
 import { request } from "@/api/client";
-import { DatabaseStarting } from "@/api/generated/domain";
+import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
 import type {
   Database,
   DatabaseCapacity,
   DatabaseConnection,
+  DatabasePassword,
   DatabaseSettings,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
@@ -20,6 +21,7 @@ export const databaseKeys = {
   connection: (id: string) => ["databases", id, "connection"] as const,
   capacity: ["databases", "capacity"] as const,
   storage: (id: string) => ["databases", id, "storage"] as const,
+  backups: (id: string) => ["databases", id, "backups"] as const,
 };
 
 /**
@@ -46,7 +48,52 @@ export function useDatabase(id: string) {
     queryKey: databaseKeys.one(id),
     queryFn: () => request<Database>(databasePaths.database(id)),
     retry: retryUnlessAnswered,
-    refetchInterval: (query) => (query.state.data?.state === DatabaseStarting ? 2_000 : 5_000),
+    refetchInterval: (query) =>
+      query.state.data?.state === DatabaseStarting || query.state.data?.activity ? 2_000 : 5_000,
+  });
+}
+
+/** The Database's Backups, newest first: every 2 s while one runs. */
+export function useDatabaseBackups(id: string) {
+  return useQuery({
+    queryKey: databaseKeys.backups(id),
+    queryFn: () => request<Backup[]>(databasePaths.backups(id)),
+    retry: retryUnlessAnswered,
+    refetchInterval: (query) =>
+      query.state.data?.some((b) => b.state === BackupRunning) ? 2_000 : 10_000,
+  });
+}
+
+/** POST a Backup now. It runs on; the Database shows it as its activity. */
+export function useBackUpNow(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<Backup>(databasePaths.backups(id), { method: "POST" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
+  });
+}
+
+/**
+ * POST a restore of one of the Database's Backups. It runs on, after a
+ * "Before restore" Backup; the Database shows it as its activity and,
+ * should it fail, why as its restore_error.
+ */
+export function useRestoreBackup(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (backupId: string) =>
+      request<Database>(databasePaths.restore(id, backupId), { method: "POST" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
+  });
+}
+
+/** DELETE one of the Database's Backups, and its file. */
+export function useDeleteBackup(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (backupId: string) =>
+      request<void>(databasePaths.backup(id, backupId), { method: "DELETE" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.backups(id) }),
   });
 }
 
@@ -71,6 +118,24 @@ export function useDatabaseConnection(id: string, enabled = true) {
     retry: retryUnlessAnswered,
     enabled,
   });
+}
+
+/**
+ * POST a new password for the running Database. The engine takes it,
+ * then the connection answers it; Apps' env vars are left as they are.
+ */
+export function useChangePassword(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DatabasePassword) =>
+      request<void>(databasePaths.password(id), { method: "POST", json: body }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.connection(id) }),
+  });
+}
+
+/** The Apps of the Database's Project whose env vars address it (ADR 0007); undefined while loading. */
+export function useLinkedApps(db: Database) {
+  return useApps().data?.filter((a) => a.project_id === db.project_id && a.links.includes(db.id));
 }
 
 /** The Node's CPUs and memory, and the memory all Databases' Sizes add up to. */

@@ -1,10 +1,12 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Project } from "@/api/generated/domain";
+import type { Backup } from "@/api/generated/domain";
 import type {
   AppListItem,
   Database,
   DatabaseConnection,
+  DatabasePassword,
   DatabaseStorage,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
@@ -19,10 +21,15 @@ const logURL = "/api/v1/databases/db1/log/stream";
 
 // What the Database page fetches, for db with fields; set changes what
 // the next GET of the Database answers.
-function databasePageApi(fields: Partial<Database> = {}, apps: AppListItem[] = []) {
+function databasePageApi(
+  fields: Partial<Database> = {},
+  apps: AppListItem[] = [],
+  backups: Backup[] = [],
+) {
   let current: Database = { ...db, ...fields };
   const api: Api = {
     "GET /api/v1/databases/db1": () => json<Database>(current),
+    "GET /api/v1/databases/db1/backups": () => json<Backup[]>(backups),
     "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 412 * 2 ** 20 }),
     "GET /api/v1/databases/db1/connection": () => json<DatabaseConnection>({ password, url }),
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
@@ -221,7 +228,7 @@ describe("deleting a Database", () => {
   function deletableApi(): Api {
     let deleted = false;
     return {
-      ...databasePageApi(),
+      ...databasePageApi({}, [], [aBackup({ id: "b1" }), aBackup({ id: "b2" })]),
       "DELETE /api/v1/databases/db1": () => {
         deleted = true;
         return status(204);
@@ -242,6 +249,7 @@ describe("deleting a Database", () => {
     const button = within(dialog).getByRole("button", { name: "Delete Database" });
 
     expect(dialog).toHaveAccessibleDescription(/all its data/);
+    expect(dialog).toHaveAccessibleDescription(/its 2 Backups/);
     expect(dialog).toHaveAccessibleDescription(/can't be undone/);
     expect(confirm).toHaveFocus();
     expect(button).toBeDisabled();
@@ -263,5 +271,295 @@ describe("deleting a Database", () => {
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       "/api/v1/databases/db1",
     ]);
+  });
+});
+
+function aBackup(fields: Partial<Backup> = {}): Backup {
+  return {
+    id: "b1",
+    database_id: "db1",
+    kind: "manual",
+    state: "done",
+    size: 3 * 2 ** 20,
+    created_at: "2026-12-09T02:00:00Z",
+    ...fields,
+  };
+}
+
+describe("Backups", () => {
+  const backups = [
+    aBackup({ id: "b4", created_at: "2026-12-10T08:00:00Z", size: 2 * 2 ** 20 }),
+    aBackup({
+      id: "b3",
+      created_at: "2026-12-10T07:00:00Z",
+      state: "failed",
+      size: 0,
+      error: "the dump exited with 1; its last lines:\npg_dump: error: out of memory",
+    }),
+    aBackup({ id: "b2", created_at: "2026-12-09T08:00:00Z", size: 2 ** 20 }),
+    aBackup({ id: "b1", created_at: "2026-12-08T08:00:00Z", size: 2 ** 20 }),
+  ];
+
+  it("lists each Backup with its time, size and kind, the total size and what a Backup holds", async () => {
+    await openPage("/databases/db1/backups", databasePageApi({}, [], backups));
+    const panel = screen.getByRole("region", { name: "Backups" });
+    const table = await within(panel).findByRole("table", { name: "Backups" });
+
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent("Dec 10, 2026");
+    expect(rows[0]).toHaveTextContent("2.0 MiB");
+    expect(rows[0]).toHaveTextContent("Manual");
+    expect(within(rows[0]!).getByRole("link", { name: "Download" })).toHaveAttribute(
+      "href",
+      "/api/v1/databases/db1/backups/b4/download",
+    );
+    expect(rows[1]).toHaveTextContent("Failed");
+    expect(rows[1]).toHaveTextContent("pg_dump: error: out of memory");
+    expect(within(rows[1]!).queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
+    expect(panel).toHaveTextContent("Total 4.0 MiB");
+    expect(panel).toHaveTextContent(/only the database app/);
+  });
+
+  it("takes a Backup now, showing Backing up beside the state and disabling the other actions", async () => {
+    let list: Backup[] = [];
+    const api = databasePageApi();
+    const getDb = api["GET /api/v1/databases/db1"];
+    let backingUp = false;
+    api["GET /api/v1/databases/db1"] = async (req) => {
+      const current = (await (await getDb!(req)).json()) as Database;
+      return json<Database>(backingUp ? { ...current, activity: "backing_up" } : current);
+    };
+    api["GET /api/v1/databases/db1/backups"] = () => json<Backup[]>(list);
+    api["POST /api/v1/databases/db1/backups"] = () => {
+      backingUp = true;
+      list = [aBackup({ id: "b9", state: "running", size: 0 })];
+      return json<Backup>(list[0]!, { status: 201 });
+    };
+    const { user, calls } = await openPage("/databases/db1/backups", api);
+
+    await user.click(screen.getByRole("button", { name: "Back up now" }));
+
+    expect(await screen.findByText("Backing up")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled();
+    expect(screen.getByRole("row", { name: /Running/ })).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/backups",
+    ]);
+  });
+
+  it("disables Delete on Settings while a Backup runs", async () => {
+    await openPage("/databases/db1/settings", databasePageApi({ activity: "backing_up" }));
+
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+  });
+
+  it("deletes a Backup once confirmed", async () => {
+    let list = backups;
+    const api = databasePageApi({}, [], backups);
+    api["GET /api/v1/databases/db1/backups"] = () => json<Backup[]>(list);
+    api["DELETE /api/v1/databases/db1/backups/b2"] = () => {
+      list = list.filter((b) => b.id !== "b2");
+      return status(204);
+    };
+    const { user, calls } = await openPage("/databases/db1/backups", api);
+    const table = await screen.findByRole("table", { name: "Backups" });
+
+    await user.click(
+      within(within(table).getAllByRole("row")[3]!).getByRole("button", { name: "Delete" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Delete this Backup?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Backup" }));
+
+    expect(await within(table).findAllByRole("row")).toHaveLength(4);
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/backups/b2",
+    ]);
+  });
+
+  it("shows the three newest on the Overview", async () => {
+    await openPage("/databases/db1", databasePageApi({}, [], backups));
+    const panel = screen.getByRole("region", { name: "Recent Backups" });
+
+    const rows = within(await within(panel).findByRole("table"))
+      .getAllByRole("row")
+      .slice(1);
+    expect(rows).toHaveLength(3);
+    expect(within(panel).getByRole("link", { name: "All Backups" })).toHaveAttribute(
+      "href",
+      "/databases/db1/backups",
+    );
+  });
+});
+
+describe("restoring a Backup", () => {
+  const backups = [
+    aBackup({ id: "b2", created_at: "2026-12-10T08:00:00Z" }),
+    aBackup({ id: "b1", created_at: "2026-12-09T02:00:00Z" }),
+  ];
+
+  async function openRestore(api = databasePageApi({}, [], backups)) {
+    const view = await openPage("/databases/db1/backups", api);
+    const table = await screen.findByRole("table", { name: "Backups" });
+    await view.user.click(
+      within(within(table).getAllByRole("row")[2]!).getByRole("button", { name: "Restore" }),
+    );
+    return { ...view, dialog: screen.getByRole("dialog", { name: "Restore main-db?" }) };
+  }
+
+  it("warns that everything is replaced, and needs the Database's name typed exactly", async () => {
+    const { user, dialog, calls } = await openRestore();
+    const button = within(dialog).getByRole("button", { name: "Restore Backup" });
+
+    expect(dialog).toHaveAccessibleDescription(/replaces everything in the database app/);
+    expect(dialog).toHaveAccessibleDescription(/Dec 9, 2026/);
+    expect(dialog).toHaveAccessibleDescription(/"Before restore" Backup/);
+    expect(button).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("Type main-db to confirm"), "main-d");
+    expect(button).toBeDisabled();
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  });
+
+  it("restores once confirmed, showing Restoring beside the state and disabling the other actions", async () => {
+    const api = databasePageApi({}, [], backups);
+    let restoring = false;
+    const getDb = api["GET /api/v1/databases/db1"];
+    api["GET /api/v1/databases/db1"] = async (req) => {
+      const current = (await (await getDb!(req)).json()) as Database;
+      return json<Database>(restoring ? { ...current, activity: "restoring" } : current);
+    };
+    api["POST /api/v1/databases/db1/backups/b1/restore"] = () => {
+      restoring = true;
+      return json<Database>({ ...db, activity: "restoring" }, { status: 202 });
+    };
+    const { user, dialog, calls } = await openRestore(api);
+
+    await user.type(within(dialog).getByLabelText("Type main-db to confirm"), "main-db");
+    await user.click(within(dialog).getByRole("button", { name: "Restore Backup" }));
+
+    expect(await screen.findByText("Restoring")).toBeInTheDocument();
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    for (const name of ["Stop", "Restart", "Back up now"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    for (const button of screen.getAllByRole("button", { name: "Restore" })) {
+      expect(button).toBeDisabled();
+    }
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/backups/b1/restore",
+    ]);
+  });
+
+  it("is offered only while the Database runs", async () => {
+    await openPage("/databases/db1/backups", databasePageApi({ state: "stopped" }, [], backups));
+    const table = await screen.findByRole("table", { name: "Backups" });
+
+    for (const button of within(table).getAllByRole("button", { name: "Restore" })) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it.each([
+    [
+      "the restore failed",
+      'The restore failed, and the data is as it was; the "Before restore" Backup taken 2026-12-10 09:00:00 UTC holds it too.\nthe restore exited with 1; its last lines:\npg_restore: error: out of memory',
+      "done",
+    ],
+    [
+      "its Before restore Backup failed",
+      'The restore didn\'t start: its "Before restore" Backup failed, so the data is as it was.',
+      "failed",
+    ],
+  ] as const)("says why when %s, with the Before restore Backup listed", async (_, why, state) => {
+    const list = [
+      aBackup({ id: "b3", kind: "before_restore", state, created_at: "2026-12-10T09:00:00Z" }),
+      ...backups,
+    ];
+    await openPage("/databases/db1/backups", databasePageApi({ restore_error: why }, [], list));
+    const panel = screen.getByRole("region", { name: "Backups" });
+
+    const alert = within(panel).getByRole("alert");
+    expect(alert).toHaveTextContent("Before restore");
+    expect(alert).toHaveTextContent(why.split("\n").at(-1)!);
+    const rows = within(await within(panel).findByRole("table")).getAllByRole("row");
+    expect(rows[1]).toHaveTextContent("Before restore");
+  });
+});
+
+describe("changing the password", () => {
+  // databasePageApi whose password route takes a new password and whose
+  // connection route then answers it.
+  function passwordApi(fields: Partial<Database> = {}, apps: AppListItem[] = []) {
+    const api = databasePageApi(fields, apps);
+    let current = password;
+    api["GET /api/v1/databases/db1/connection"] = () =>
+      json<DatabaseConnection>({
+        password: current,
+        url: `postgresql://shop:${current}@main-db:5432/app`,
+      });
+    api["POST /api/v1/databases/db1/password"] = async (req) => {
+      const body = (await req.json()) as DatabasePassword;
+      if (!/^[A-Za-z0-9]+$/.test(body.password))
+        return json(
+          { error: "password must be letters and digits only, and not empty", field: "password" },
+          { status: 400 },
+        );
+      current = body.password;
+      return status(204);
+    };
+    return api;
+  }
+
+  it("is offered only while the Database runs", async () => {
+    await openPage("/databases/db1", passwordApi({ state: "stopped" }));
+    const connection = screen.getByRole("region", { name: "Connection" });
+
+    expect(within(connection).getByRole("button", { name: "Change password" })).toBeDisabled();
+  });
+
+  it("warns that Apps using the old one stop connecting and names the Linked Apps", async () => {
+    const apps = [
+      anAppListItem({ id: "app1", name: "web", links: ["db1"] }),
+      anAppListItem({ id: "app3", name: "blog", links: [] }),
+    ];
+    const { user } = await openPage("/databases/db1", passwordApi({}, apps));
+    await screen.findByRole("link", { name: "web" });
+
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Change the password of main-db?" });
+    expect(dialog).toHaveTextContent(/stop connecting/);
+    expect(dialog).toHaveTextContent("web");
+    expect(dialog).not.toHaveTextContent("blog");
+  });
+
+  it("changes it to a generated or typed password, and Reveal shows the new one", async () => {
+    const { user, calls } = await openPage("/databases/db1", passwordApi());
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const dialog = screen.getByRole("dialog", { name: "Change the password of main-db?" });
+    const input = within(dialog).getByLabelText("New password");
+    const generated = (input as HTMLInputElement).value;
+    expect(generated).toMatch(/^[A-Za-z0-9]{32}$/);
+    await user.click(within(dialog).getByRole("button", { name: "Generate password" }));
+    expect((input as HTMLInputElement).value).toMatch(/^[A-Za-z0-9]{32}$/);
+    expect((input as HTMLInputElement).value).not.toBe(generated);
+
+    await user.clear(input);
+    await user.type(input, "bad password!");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+    expect(await within(dialog).findByText(/letters and digits only/)).toBeInTheDocument();
+
+    await user.clear(input);
+    await user.type(input, "MyOwnPassword42");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    const posts = calls.filter((c) => c.path === "/api/v1/databases/db1/password");
+    expect(posts).toHaveLength(2);
+    const connection = screen.getByRole("region", { name: "Connection" });
+    await user.click(within(connection).getByRole("button", { name: "Reveal" }));
+    expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
   });
 });

@@ -162,6 +162,11 @@ export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-st
  */
 export const DatabaseLabel = "pantalan.database";
 /**
+ * PgAdminLabel marks a Project's pgAdmin container; its value is the
+ * Project's ID.
+ */
+export const PgAdminLabel = "pantalan.pgadmin";
+/**
  * Engine is the server a Database runs.
  */
 export type Engine = string;
@@ -202,6 +207,13 @@ export const DatabaseRunning: DatabaseState = "running";
 export const DatabaseStopped: DatabaseState = "stopped";
 export const DatabaseFailed: DatabaseState = "failed";
 /**
+ * DatabaseActivity is what Pantalan is doing to a Database beside its
+ * state; while it lasts, the other actions are refused.
+ */
+export type DatabaseActivity = string;
+export const DatabaseBackingUp: DatabaseActivity = "backing_up";
+export const DatabaseRestoring: DatabaseActivity = "restoring";
+/**
  * Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
  * by the Project's Apps at its Internal name. Everything but its Size
  * and its password is fixed once it exists.
@@ -223,6 +235,57 @@ export interface Database {
   /**
    * Error is why the Database failed, with the last lines of its
    * Database Log, while State is failed.
+   */
+  error?: string;
+  /**
+   * RestoreError is why its last restore failed, with the last lines
+   * of output and the "Before restore" Backup to get back with.
+   */
+  restore_error?: string;
+  /**
+   * Activity is what Pantalan is doing to it now, if anything.
+   */
+  activity?: DatabaseActivity;
+  created_at: string /* RFC 3339 */;
+}
+/**
+ * BackupKind is why a Backup was taken.
+ */
+export type BackupKind = string;
+/**
+ * BackupManual: the Admin asked for it. It stays until they delete it.
+ */
+export const BackupManual: BackupKind = "manual";
+/**
+ * BackupBeforeRestore: taken just before a restore, to get back to.
+ * It stays until the Admin deletes it.
+ */
+export const BackupBeforeRestore: BackupKind = "before_restore";
+/**
+ * BackupState is where a Backup stands.
+ */
+export type BackupState = string;
+export const BackupRunning: BackupState = "running";
+/**
+ * BackupDone: its file is complete and passed its check.
+ */
+export const BackupDone: BackupState = "done";
+export const BackupFailed: BackupState = "failed";
+/**
+ * Backup is a copy of one Database's data taken at one moment: a dump
+ * of the database named at its creation, kept as a file by Pantalan.
+ */
+export interface Backup {
+  id: string;
+  database_id: string;
+  kind: BackupKind;
+  state: BackupState;
+  /**
+   * Size is how many bytes its file takes, once done.
+   */
+  size: number /* int64 */;
+  /**
+   * Error is why it failed, with the last lines the dump wrote.
    */
   error?: string;
   created_at: string /* RFC 3339 */;

@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
-import { isNotFound, useApps } from "@/api/apps";
+import { isNotFound } from "@/api/apps";
 import {
   useDatabase,
   useDatabaseAction,
   useDatabaseConnection,
   useDatabaseStorage,
+  useLinkedApps,
 } from "@/api/databases";
 import {
   DatabaseFailed,
@@ -20,7 +21,9 @@ import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
+import { BackupsPanel, DatabaseActivity, RecentBackups } from "@/databases/Backups";
 import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { engines, sizeLabel } from "@/databases/engines";
@@ -35,8 +38,8 @@ const useDb = () => useOutletContext<Database>();
 /**
  * A Database's page, shaped like an App's: a header band with its state,
  * what it runs, its Size, Internal name and storage used, Stop and Restart
- * (or Start), then its tabs at their own addresses: Overview, Logs and
- * Settings.
+ * (or Start), then its tabs at their own addresses: Overview, Backups,
+ * Logs and Settings.
  */
 export function DatabasePage() {
   const { databaseId = "" } = useParams();
@@ -73,7 +76,12 @@ export function DatabasePage() {
           label: project.data?.name ?? "Project",
         },
       ]}
-      badge={<DatabaseState state={db.data.state} />}
+      badge={
+        <>
+          <DatabaseState state={db.data.state} />
+          <DatabaseActivity db={db.data} />
+        </>
+      }
       meta={<About db={db.data} />}
       actions={<StateButtons db={db.data} />}
       tabs={
@@ -81,6 +89,7 @@ export function DatabasePage() {
           label="Database"
           tabs={[
             [base, "Overview"],
+            [`${base}/backups`, "Backups"],
             [`${base}/logs`, "Logs"],
             [`${base}/settings`, "Settings"],
           ]}
@@ -121,8 +130,9 @@ function StorageUsed({ id }: { id: string }) {
   return <>{storage.data ? formatBytes(storage.data.used) : "–"}</>;
 }
 
-// Stop and Restart while it runs (or starts), Start otherwise, and Open
-// pgAdmin while it runs. A refusal shows under them.
+// Stop and Restart while it runs (or starts), Start otherwise, all
+// disabled while a Backup runs, and Open pgAdmin while it runs. A refusal
+// shows under them.
 function StateButtons({ db }: { db: Database }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
@@ -130,7 +140,7 @@ function StateButtons({ db }: { db: Database }) {
     <button
       type="button"
       className={buttonClass.secondary}
-      disabled={action.isPending}
+      disabled={action.isPending || !!db.activity}
       onClick={() => action.mutate(name)}
     >
       {label}
@@ -166,7 +176,10 @@ function StateButtons({ db }: { db: Database }) {
   );
 }
 
-/** The Overview tab: why it failed, if it did; the Connection; a short Database Log. */
+/**
+ * The Overview tab: why it failed, if it did; the Connection; the three
+ * newest Backups; a short Database Log.
+ */
 export function DatabaseOverviewTab() {
   const db = useDb();
   return (
@@ -179,6 +192,12 @@ export function DatabaseOverviewTab() {
         </div>
       )}
       <Connection db={db} />
+      <RecentBackups
+        db={db}
+        action={
+          <TabLink to={`/databases/${encodeURIComponent(db.id)}/backups`}>All Backups</TabLink>
+        }
+      />
       <DatabaseLog
         db={db}
         logClass="h-72"
@@ -202,9 +221,12 @@ function Connection({ db }: { db: Database }) {
     <Panel
       title="Connection"
       action={
-        <button type="button" className={buttonClass.small} onClick={() => setShown((s) => !s)}>
-          {shown ? "Hide" : "Reveal"}
-        </button>
+        <span className="flex gap-2">
+          <button type="button" className={buttonClass.small} onClick={() => setShown((s) => !s)}>
+            {shown ? "Hide" : "Reveal"}
+          </button>
+          <ChangePasswordButton db={db} />
+        </span>
       }
     >
       {connection.error && <Alert>{connection.error.message}</Alert>}
@@ -234,10 +256,7 @@ function Connection({ db }: { db: Database }) {
 
 // The Apps whose env vars address the Database (ADR 0007).
 function LinkedApps({ db }: { db: Database }) {
-  const apps = useApps();
-  const linked = apps.data?.filter(
-    (a) => a.project_id === db.project_id && a.links.includes(db.id),
-  );
+  const linked = useLinkedApps(db);
   if (!linked) return <>–</>;
   if (linked.length === 0) return <span className="text-muted-foreground">None</span>;
   return (
@@ -249,6 +268,11 @@ function LinkedApps({ db }: { db: Database }) {
       ))}
     </span>
   );
+}
+
+/** The Backups tab. */
+export function DatabaseBackupsTab() {
+  return <BackupsPanel db={useDb()} />;
 }
 
 /** The Logs tab: the Database Log, as tall as the window allows. */

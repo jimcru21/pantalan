@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { forgetDatabase, useDeleteDatabase } from "@/api/databases";
+import { forgetDatabase, useDatabaseBackups, useDeleteDatabase } from "@/api/databases";
 import type { Database } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
@@ -9,13 +9,14 @@ import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
 /**
- * The Database page's Delete: a modal dialog that says the data goes and
- * makes the Admin type the Database's name, exactly, before its button
+ * The Database page's Delete, disabled while a Backup runs: a modal
+ * dialog that says the data and its Backups go and makes the Admin type the Database's name, exactly, before its button
  * works. Success lands on the Database's Project. A refusal shows in the
  * dialog, which stays open.
  */
 export function DeleteDatabaseButton({ db }: { db: Database }) {
   const del = useDeleteDatabase(db.id);
+  const backups = useDatabaseBackups(db.id).data?.length;
   const client = useQueryClient();
   const navigate = useNavigate();
   const confirm = useRef<HTMLInputElement>(null);
@@ -38,6 +39,7 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
     <Dialog
       label="Delete"
       openerClass={buttonClass.small}
+      openerDisabled={!!db.activity}
       width="md"
       described
       initialFocus={confirm}
@@ -55,7 +57,12 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
             <p className="m-0">Deleting the Database removes, from this Node:</p>
             <ul className="m-0 grid list-disc gap-1 pl-5">
               <li>its container, so Apps can no longer reach it,</li>
-              <li>its volume, and with it all its data, and its settings.</li>
+              <li>its volume, and with it all its data, and its settings,</li>
+              <li>
+                {backups === undefined
+                  ? "its Backups."
+                  : `its ${backups} ${backups === 1 ? "Backup" : "Backups"}.`}
+              </li>
             </ul>
             <p className="m-0 font-medium">This can't be undone.</p>
           </div>

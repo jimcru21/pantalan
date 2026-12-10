@@ -73,6 +73,15 @@ const (
 	DatabaseFailed  DatabaseState = "failed"
 )
 
+// DatabaseActivity is what Pantalan is doing to a Database beside its
+// state; while it lasts, the other actions are refused.
+type DatabaseActivity string
+
+const (
+	DatabaseBackingUp DatabaseActivity = "backing_up"
+	DatabaseRestoring DatabaseActivity = "restoring"
+)
+
 // Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
 // by the Project's Apps at its Internal name. Everything but its Size
 // and its password is fixed once it exists.
@@ -96,8 +105,13 @@ type Database struct {
 	State        DatabaseState `json:"state"`
 	// Error is why the Database failed, with the last lines of its
 	// Database Log, while State is failed.
-	Error     string    `json:"error,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Error string `json:"error,omitempty"`
+	// RestoreError is why its last restore failed, with the last lines
+	// of output and the "Before restore" Backup to get back with.
+	RestoreError string `json:"restore_error,omitempty"`
+	// Activity is what Pantalan is doing to it now, if anything.
+	Activity  DatabaseActivity `json:"activity,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
 	// Ran is whether it has ever been running: until then its volume
 	// holds no data worth keeping.
 	Ran bool `json:"-"`
@@ -136,7 +150,13 @@ func (d Database) Validate() error {
 	if err := checkIdentifier("database_name", d.DatabaseName); err != nil {
 		return err
 	}
-	if d.Password == "" || strings.ContainsFunc(d.Password, func(r rune) bool {
+	return CheckPassword(d.Password)
+}
+
+// CheckPassword refuses a Database password that isn't letters and
+// digits only, so it needs no escaping in a connection URL.
+func CheckPassword(password string) error {
+	if password == "" || strings.ContainsFunc(password, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
 	}) {
 		return InvalidField("password", "password must be letters and digits only, and not empty")
@@ -154,4 +174,39 @@ func checkIdentifier(field, name string) error {
 		return InvalidField(field, fmt.Sprintf("%s %s is reserved by the database engines; pick another", field, name))
 	}
 	return nil
+}
+
+// BackupKind is why a Backup was taken.
+type BackupKind string
+
+const (
+	// BackupManual: the Admin asked for it. It stays until they delete it.
+	BackupManual BackupKind = "manual"
+	// BackupBeforeRestore: taken just before a restore, to get back to.
+	// It stays until the Admin deletes it.
+	BackupBeforeRestore BackupKind = "before_restore"
+)
+
+// BackupState is where a Backup stands.
+type BackupState string
+
+const (
+	BackupRunning BackupState = "running"
+	// BackupDone: its file is complete and passed its check.
+	BackupDone   BackupState = "done"
+	BackupFailed BackupState = "failed"
+)
+
+// Backup is a copy of one Database's data taken at one moment: a dump
+// of the database named at its creation, kept as a file by Pantalan.
+type Backup struct {
+	ID         string      `json:"id"`
+	DatabaseID string      `json:"database_id"`
+	Kind       BackupKind  `json:"kind"`
+	State      BackupState `json:"state"`
+	// Size is how many bytes its file takes, once done.
+	Size int64 `json:"size"`
+	// Error is why it failed, with the last lines the dump wrote.
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
