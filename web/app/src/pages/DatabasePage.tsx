@@ -16,6 +16,7 @@ import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
+import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { UsagePanel } from "@/components/usage";
@@ -218,33 +219,13 @@ export function DatabaseOverviewTab() {
 // out of memory; Docker restarted it. Shown until dismissed or the Size
 // changes.
 function OutOfMemory({ db }: { db: Database }) {
-  const dismiss = useDismissOutOfMemory(db.id);
   return (
-    <div
-      role="status"
-      aria-label="Out of memory"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-card px-4 py-3 text-meta shadow-card"
-    >
-      <span>
-        {db.name} restarted after running out of memory. A larger Size gives it more.{" "}
-        <Link to={`/databases/${encodeURIComponent(db.id)}/settings`} className="font-medium">
-          Change the Size
-        </Link>
-      </span>
-      <button
-        type="button"
-        className={buttonClass.small}
-        disabled={dismiss.isPending}
-        onClick={() => dismiss.mutate()}
-      >
-        Dismiss
-      </button>
-      {dismiss.error && (
-        <p role="alert" className="m-0 basis-full text-destructive">
-          {dismiss.error.message}
-        </p>
-      )}
-    </div>
+    <OutOfMemoryNotice dismiss={useDismissOutOfMemory(db.id)}>
+      {db.name} restarted after running out of memory. A larger Size gives it more.{" "}
+      <Link to={`/databases/${encodeURIComponent(db.id)}/settings`} className="font-medium">
+        Change the Size
+      </Link>
+    </OutOfMemoryNotice>
   );
 }
 
