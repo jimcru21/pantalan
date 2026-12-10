@@ -352,7 +352,7 @@ describe("Backups", () => {
       created_at: "2026-12-10T07:00:00Z",
       state: "failed",
       size: 0,
-      error: "the dump exited with 1; its last lines:\npg_dump: error: out of memory",
+      error: "the Backup exited with 1; its last lines:\npg_dump: error: out of memory",
     }),
     aBackup({ id: "b2", created_at: "2026-12-09T08:00:00Z", size: 2 ** 20 }),
     aBackup({ id: "b1", created_at: "2026-12-08T08:00:00Z", size: 2 ** 20 }),
