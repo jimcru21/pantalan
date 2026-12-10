@@ -166,7 +166,8 @@ The Dashboard's frontend is a React, Vite and TypeScript SPA in `web/app`
 shadcn/ui on the UI SDK base (`components.json`,
 [ADR 0009](adr/0009-dashboard-components-on-ui-sdk.md); add a component
 with `npx shadcn add <name>` in `web/app`, the pinned CLI). Pages are routed by React
-Router and fetch through TanStack Query; log streams use `EventSource`.
+Router and fetch through TanStack Query; log streams and the Notification
+stream use `EventSource`.
 The CSP forbids `<style>` elements, so nothing may inject one: no CSS-in-JS,
 no shadcn/ui chart wrapper. React's `style` prop is fine.
 

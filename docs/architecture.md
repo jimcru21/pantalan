@@ -247,7 +247,7 @@ shadcn/ui components style it, and Recharts draws the sparklines.
 - **API types.** The TypeScript types of the API's responses are generated
   from the Go structs with `tygo` (`make types`, configured in `tygo.yaml`)
   into `web/app/src/api/generated`, and CI fails when they are stale.
-  The log streams' event names and `done` reasons are generated the same
+  The streams' event names and `done` reasons are generated the same
   way (`internal/httpapi/stream_events.go`), so a rename on either side
   fails the SPA's type check.
 - **Development.** `make web-dev`, or the compose stack's `web` service,
@@ -308,16 +308,20 @@ Auth surfaces on the one listener:
   next successful sign-in; a sign-in that finds another sign-in's rehash
   in its place checks the password against it once more, rather than
   taking it for a reset.
-- Log streams (`internal/httpapi/stream.go`) are Server-Sent Events over
-  either credential. A stream opened with the cookie re-checks its
-  session every 60 s with `AdminService.CheckSession`, which, unlike
+- Log streams (`internal/httpapi/stream.go`) and the Notification stream
+  (`GET /api/v1/notifications/stream`, a bare `changed` event each time
+  the Notifications change, which the bell reads them again on) are
+  Server-Sent Events over either credential. A stream opened with the
+  cookie re-checks its session every 60 s with
+  `AdminService.CheckSession`, which, unlike
   `Authenticate`, doesn't count as activity, so an open stream never keeps
   a session alive; it ends within a minute of a sign-out, an expiry or a
   reset-password, and the browser's reconnect then gets 401. An
   `EventSource` can't read the status of a refused reconnect, so the SPA
   asks `GET /api/v1/sessions/current` why: a 401 says "Signed out, reload
   to sign in", a live session that the server refused the stream itself
-  (a 404 or 400), and no answer that Pantalan can't be reached. Streams
+  (a 404 or 400), and no answer that Pantalan can't be reached; for the
+  Notification stream only a 401 matters, and goes to sign in. Streams
   also end when the service shuts down. The dashboard listener has no write
   timeout, so a long stream is fine.
 
