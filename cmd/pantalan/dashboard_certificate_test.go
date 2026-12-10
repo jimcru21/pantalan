@@ -35,7 +35,7 @@ func TestAFailedRenewalOfTheDashboardCertificateNotifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	notifications := service.NewNotificationService(store, time.Now)
+	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
 
 	renewCertificate(t.Context(), slog.New(slog.DiscardHandler), certs, notifications)
 

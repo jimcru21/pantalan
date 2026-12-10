@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -15,21 +17,39 @@ const (
 	keptNotifications = 100
 )
 
-// NotificationService keeps the Notifications. Notify is the one way
-// one is recorded.
-type NotificationService struct {
-	repo NotificationRepository
-	now  func() time.Time
+type NotificationDeps struct {
+	Repo NotificationRepository
+	Now  func() time.Time
+	// Client sends to the Notification Webhook; its Timeout bounds each
+	// attempt.
+	Client *http.Client
+	// After times the wait between attempts; nil is time.After.
+	After func(time.Duration) <-chan time.Time
+	Log   *slog.Logger
 }
 
-func NewNotificationService(repo NotificationRepository, now func() time.Time) *NotificationService {
-	return &NotificationService{repo: repo, now: now}
+// NotificationService keeps the Notifications and sends them to the
+// Notification Webhook. Notify is the one way one is recorded.
+type NotificationService struct {
+	repo   NotificationRepository
+	now    func() time.Time
+	client *http.Client
+	after  func(time.Duration) <-chan time.Time
+	log    *slog.Logger
+}
+
+func NewNotificationService(deps NotificationDeps) *NotificationService {
+	if deps.After == nil {
+		deps.After = time.After
+	}
+	return &NotificationService{repo: deps.Repo, now: deps.Now, client: deps.Client, after: deps.After, log: deps.Log}
 }
 
 // Notify records a Notification of kind about subject, unless one of the
 // same kind about the same subject was recorded in the last hour, and
 // keeps only the newest hundred. A dropped repeat is no error. The Node's
-// status getting worse has no hourly limit: each time is news.
+// status getting worse has no hourly limit: each time is news. A recorded
+// one is sent to the Notification Webhook in the background.
 func (s *NotificationService) Notify(ctx context.Context, kind domain.NotificationKind, subject domain.NotificationSubject, message string) error {
 	now := s.now().UTC()
 	n := domain.Notification{ID: domain.NewID(), Kind: kind, Subject: subject, Message: message, CreatedAt: now}
@@ -38,8 +58,12 @@ func (s *NotificationService) Notify(ctx context.Context, kind domain.Notificati
 		since = now // none is recorded after now
 	}
 	// shortcut: the hour is checked against the kept Notifications, so a repeat whose last one was pushed out by 100 newer ones in the hour notifies again; keep a separate last-notified table if that floods.
-	if _, err := s.repo.AddNotification(ctx, n, since, keptNotifications); err != nil {
+	stored, err := s.repo.AddNotification(ctx, n, since, keptNotifications)
+	if err != nil {
 		return fmt.Errorf("record notification: %w", err)
+	}
+	if stored {
+		s.sendToWebhook(ctx, n)
 	}
 	return nil
 }

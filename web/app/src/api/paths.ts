@@ -129,4 +129,8 @@ export const notificationPaths = {
   unseen: `${notifications}/unseen`,
   /** POST: mark them all seen. */
   seen: `${notifications}/seen`,
+  /** GET the Notification Webhook's host, PUT its URL ("" turns it off). */
+  webhook: `${notifications}/webhook`,
+  /** POST: send a test message to the Notification Webhook. */
+  webhookTest: `${notifications}/webhook/test`,
 };
