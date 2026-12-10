@@ -1,4 +1,12 @@
-import { EngineMariaDB, EnginePostgreSQL, SizeSmall } from "@/api/generated/domain";
+import {
+  EngineMariaDB,
+  EnginePostgreSQL,
+  Size2XLarge,
+  SizeLarge,
+  SizeMedium,
+  SizeSmall,
+  SizeXLarge,
+} from "@/api/generated/domain";
 import { cn } from "@/lib/utils";
 
 // The PostgreSQL elephant, from Simple Icons (CC0; the mark itself is the
@@ -51,9 +59,58 @@ export const engines: Record<
   },
 };
 
-/** The Sizes, smallest first: the first is the default. */
+const MiB = 2 ** 20;
+
+/**
+ * The Sizes, smallest first: the first is the default. cpus and bytes are
+ * what the container may use, to compare with the Node's.
+ */
 export const sizes = [
-  { size: SizeSmall, label: "Small", cpu: "0.5", memory: "256 MB", connections: 30 },
+  {
+    size: SizeSmall,
+    label: "Small",
+    cpu: "0.5",
+    memory: "256 MB",
+    connections: 30,
+    cpus: 0.5,
+    bytes: 256 * MiB,
+  },
+  {
+    size: SizeMedium,
+    label: "Medium",
+    cpu: "1",
+    memory: "512 MB",
+    connections: 50,
+    cpus: 1,
+    bytes: 512 * MiB,
+  },
+  {
+    size: SizeLarge,
+    label: "Large",
+    cpu: "1",
+    memory: "1 GB",
+    connections: 100,
+    cpus: 1,
+    bytes: 1024 * MiB,
+  },
+  {
+    size: SizeXLarge,
+    label: "XLarge",
+    cpu: "2",
+    memory: "2 GB",
+    connections: 150,
+    cpus: 2,
+    bytes: 2048 * MiB,
+  },
+  {
+    size: Size2XLarge,
+    label: "2XLarge",
+    cpu: "2",
+    memory: "4 GB",
+    connections: 200,
+    cpus: 2,
+    bytes: 4096 * MiB,
+  },
 ];
 
 /** A Size's name, e.g. "Small", or the API's value for one this list doesn't know. */

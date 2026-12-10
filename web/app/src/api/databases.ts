@@ -4,13 +4,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered } from "@/api/apps";
 import { request } from "@/api/client";
 import { DatabaseStarting } from "@/api/generated/domain";
-import type { Database, DatabaseConnection, DatabaseSettings } from "@/api/generated/httpapi";
+import type {
+  Database,
+  DatabaseCapacity,
+  DatabaseConnection,
+  DatabaseSettings,
+} from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 
 export const databaseKeys = {
   all: ["databases"] as const,
   project: (projectId: string) => ["databases", "project", projectId] as const,
   connection: (id: string) => ["databases", id, "connection"] as const,
+  capacity: ["databases", "capacity"] as const,
 };
 
 /**
@@ -33,6 +39,15 @@ export function useDatabaseConnection(id: string) {
   return useQuery({
     queryKey: databaseKeys.connection(id),
     queryFn: () => request<DatabaseConnection>(databasePaths.connection(id)),
+    retry: retryUnlessAnswered,
+  });
+}
+
+/** The Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
+export function useDatabaseCapacity() {
+  return useQuery({
+    queryKey: databaseKeys.capacity,
+    queryFn: () => request<DatabaseCapacity>(databasePaths.capacity),
     retry: retryUnlessAnswered,
   });
 }
