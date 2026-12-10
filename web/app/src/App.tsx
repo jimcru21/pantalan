@@ -4,7 +4,6 @@ import { createBrowserRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { onSignedOut, SignedOutError } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { loginPath } from "@/lib/return-to";
 import {
   AppDeploymentsTab,
@@ -109,9 +108,7 @@ export function App({ queryClient }: { queryClient?: QueryClient }) {
   return (
     <QueryClientProvider client={client}>
       <StreamsProvider>
-        <TooltipProvider>
-          <RouterProvider router={router} />
-        </TooltipProvider>
+        <RouterProvider router={router} />
       </StreamsProvider>
     </QueryClientProvider>
   );

@@ -163,8 +163,9 @@ start `make run` first.
 
 The Dashboard's frontend is a React, Vite and TypeScript SPA in `web/app`
 ([ADR 0003](adr/0003-react-spa-dashboard.md)), styled with Tailwind v4 and
-shadcn/ui (`components.json`; add a component with
-`npx shadcn@latest add <name>` in `web/app`). Pages are routed by React
+shadcn/ui on the UI SDK base (`components.json`,
+[ADR 0009](adr/0009-dashboard-components-on-ui-sdk.md); add a component
+with `npx shadcn add <name>` in `web/app`, the pinned CLI). Pages are routed by React
 Router and fetch through TanStack Query; log streams use `EventSource`.
 The CSP forbids `<style>` elements, so nothing may inject one: no CSS-in-JS,
 no shadcn/ui chart wrapper. React's `style` prop is fine.

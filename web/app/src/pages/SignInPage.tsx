@@ -145,15 +145,17 @@ function ThemeToggle() {
   const { switchTheme, name, Icon } = useTheme();
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={name}
-          onClick={switchTheme}
-          className="absolute top-4 right-4 grid size-9 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-        >
-          <Icon aria-hidden className="size-4.5" />
-        </button>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={name}
+            onClick={switchTheme}
+            className="absolute top-4 right-4 grid size-9 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          />
+        }
+      >
+        <Icon aria-hidden className="size-4.5" />
       </TooltipTrigger>
       <TooltipContent side="left">{name}</TooltipContent>
     </Tooltip>

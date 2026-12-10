@@ -21,6 +21,27 @@ if (!HTMLDialogElement.prototype.showModal) {
   };
 }
 
+declare global {
+  var __UI_SDK_STRICT__: boolean | undefined;
+}
+// UI SDK's development warnings fail the test.
+globalThis.__UI_SDK_STRICT__ = true;
+
+// UI SDK's popups use the Popover API and wait on animations, neither of
+// which jsdom has (the UI SDK testing guide's stubs).
+HTMLElement.prototype.showPopover = function () {};
+HTMLElement.prototype.hidePopover = function () {};
+Element.prototype.getAnimations = () => [];
+// jsdom hides [popover] but can't show one, so open popups would read as hidden.
+const popoverShown = new CSSStyleSheet();
+popoverShown.replaceSync("[popover] { display: block !important }");
+document.adoptedStyleSheets = [popoverShown];
+// As in index.html: UI SDK adds its CSS as constructed style sheets, not a
+// <style> element the CSP would block.
+const cspNonce = document.createElement("meta");
+cspNonce.setAttribute("property", "csp-nonce");
+document.head.append(cspNonce);
+
 function closeOnEscape(this: HTMLDialogElement, event: KeyboardEvent) {
   if (event.key !== "Escape") return;
   if (this.dispatchEvent(new Event("cancel", { cancelable: true }))) this.close();

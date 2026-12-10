@@ -64,7 +64,7 @@ describe("the Node overview", () => {
 
   it("lists the status dot's reasons in its tooltip", async () => {
     const reasons = ["Disk / has under 10% free", "Container web is unhealthy"];
-    renderApp("/", {
+    const { user } = renderApp("/", {
       api: {
         ...overviewApi(),
         "GET /api/v1/node": () => json<Node>(aNode({ status: { level: "warn", reasons } })),
@@ -72,7 +72,8 @@ describe("the Node overview", () => {
     });
 
     const dot = await screen.findByRole("button", { name: `Status: ${reasons.join("; ")}` });
-    act(() => dot.focus());
+    // UI SDK shows a tooltip on keyboard focus, not on focus from a script.
+    while (document.activeElement !== dot) await user.tab();
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent(reasons[0]!);
     expect(tooltip).toHaveTextContent(reasons[1]!);

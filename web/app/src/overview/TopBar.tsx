@@ -44,16 +44,18 @@ export function TopBar({ node }: { node: Node | undefined }) {
 function StatusDot({ status }: { status: NodeStatus }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Status: ${status.reasons.join("; ")}`}
-          className={cn(
-            "size-2.5 flex-none cursor-help rounded-full ring-3",
-            nodeLevels[status.level]?.dot ?? "bg-muted-foreground ring-transparent",
-          )}
-        />
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Status: ${status.reasons.join("; ")}`}
+            className={cn(
+              "size-2.5 flex-none cursor-help rounded-full ring-3",
+              nodeLevels[status.level]?.dot ?? "bg-muted-foreground ring-transparent",
+            )}
+          />
+        }
+      />
       <TooltipContent side="bottom" align="start" className="whitespace-pre-line">
         {status.reasons.join("\n")}
       </TooltipContent>

@@ -18,7 +18,7 @@ describe("the Dashboard shell", () => {
     expect(nav).toContainElement(screen.getByRole("link", { name: "Projects" }));
     expect(screen.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
-    // The nav styling reaches the link through TooltipTrigger's Slot.
+    // The nav styling reaches the link through TooltipTrigger's render.
     expect(screen.getByRole("link", { name: "Projects" })).toHaveClass("rounded-sm");
   });
 
@@ -121,7 +121,8 @@ describe("the Dashboard shell", () => {
 
     const node = await screen.findByRole("link", { name: /^node-1/ });
     expect(node).toHaveAccessibleName(`node-1, 1 problem: ${reason}`);
-    node.focus();
+    // UI SDK shows a tooltip on keyboard focus, not on focus from a script.
+    while (document.activeElement !== node) await user.tab();
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent("node-1");
     expect(tip).toHaveTextContent(reason);

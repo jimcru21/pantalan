@@ -1,4 +1,4 @@
-// The overview's tabs. Radix mounts only the open tab's panel, and each
+// The overview's tabs. UI SDK mounts only the open tab's panel, and each
 // panel owns its query, so only the open tab is fetched and polled.
 import type { ReactNode } from "react";
 import type { ContainerPort, NodeContainer, NodeEvent } from "@/api/generated/httpapi";
@@ -36,7 +36,7 @@ export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTa
     <Tabs
       id="docker"
       value={open}
-      onValueChange={(tab) => onOpen(tab as NodeTab)}
+      onValueChange={(tab) => tab && onOpen(tab as NodeTab)}
       className="min-w-0 gap-3"
     >
       <TabsList
@@ -48,7 +48,7 @@ export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTa
           <TabsTrigger
             key={value}
             value={value}
-            className="flex-none rounded-none border-0 border-b-2 border-transparent px-3 py-2 text-muted-foreground after:hidden data-[state=active]:border-primary data-[state=active]:text-foreground dark:data-[state=active]:border-primary"
+            className="flex-none rounded-none border-0 border-b-2 border-transparent px-3 py-2 text-muted-foreground after:hidden data-[selected]:border-primary data-[selected]:text-foreground dark:group-data-[variant=line]/tabs-list:data-[selected]:border-primary"
           >
             {label}
           </TabsTrigger>
