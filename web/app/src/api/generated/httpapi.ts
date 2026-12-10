@@ -119,6 +119,15 @@ export interface DatabasePassword {
   password: string;
 }
 /**
+ * BackupSchedule is the body of PUT /api/v1/databases/{id}/backup-schedule:
+ * whether the Database is backed up at 02:00 each day, and how many of
+ * those scheduled Backups are kept, from 1 to 30.
+ */
+export interface BackupSchedule {
+  daily_backups: boolean;
+  keep_backups: number /* int */;
+}
+/**
  * DatabaseCapacity is the answer of GET /api/v1/databases/capacity:
  * the Node's CPUs and memory (bytes), which no Size may exceed, and the
  * memory all Databases' Sizes add up to.

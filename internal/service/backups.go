@@ -32,25 +32,48 @@ var (
 // one at a time per Database. While it runs, Stop, Restart and Delete
 // are refused.
 func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup, error) {
+	db, b, err := s.startBackup(ctx, id, domain.BackupManual)
+	if err != nil {
+		return domain.Backup{}, err
+	}
+	go s.dump(db, b)
+	return b, nil
+}
+
+// startBackup records a running Backup of kind of the running Database
+// with ID id and makes it the Database's activity; the caller dumps it.
+func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (domain.Database, domain.Backup, error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
 	switch {
 	case err != nil:
-		return domain.Backup{}, err
+		return domain.Database{}, domain.Backup{}, err
 	case db.State != domain.DatabaseRunning:
-		return domain.Backup{}, errNotUp
+		return domain.Database{}, domain.Backup{}, errNotUp
 	}
 	if err := s.refuseBusy(id); err != nil {
-		return domain.Backup{}, err
+		return domain.Database{}, domain.Backup{}, err
 	}
-	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: domain.BackupManual, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
+	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
 	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
-		return domain.Backup{}, fmt.Errorf("create backup: %w", err)
+		return domain.Database{}, domain.Backup{}, fmt.Errorf("create backup: %w", err)
 	}
 	s.setActivity(id, domain.DatabaseBackingUp)
-	go s.dump(db, b)
-	return b, nil
+	return db, b, nil
+}
+
+// SetBackupSchedule switches the Database's daily Backup on or off and
+// sets how many scheduled Backups it keeps; fewer are pruned at its next
+// scheduled Backup.
+func (s *DatabaseService) SetBackupSchedule(ctx context.Context, id string, daily bool, keep int) (domain.Database, error) {
+	if err := domain.CheckKeepBackups(keep); err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.deps.Databases.SetDatabaseBackupSchedule(ctx, id, daily, keep); err != nil {
+		return domain.Database{}, err
+	}
+	return s.Get(ctx, id)
 }
 
 // Backups lists the Database's Backups, newest first.

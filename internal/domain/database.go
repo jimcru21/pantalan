@@ -109,12 +109,33 @@ type Database struct {
 	// RestoreError is why its last restore failed, with the last lines
 	// of output and the "Before restore" Backup to get back with.
 	RestoreError string `json:"restore_error,omitempty"`
+	// DailyBackups is whether it is backed up at 02:00 each day, and
+	// KeepBackups how many of those scheduled Backups are kept.
+	DailyBackups bool `json:"daily_backups"`
+	KeepBackups  int  `json:"keep_backups"`
+	// ScheduledBackupFailed is whether its last scheduled Backup failed.
+	ScheduledBackupFailed bool `json:"scheduled_backup_failed,omitempty"`
 	// Activity is what Pantalan is doing to it now, if anything.
 	Activity  DatabaseActivity `json:"activity,omitempty"`
 	CreatedAt time.Time        `json:"created_at"`
 	// Ran is whether it has ever been running: until then its volume
 	// holds no data worth keeping.
 	Ran bool `json:"-"`
+}
+
+// How many scheduled Backups a Database keeps: DefaultKeepBackups unless
+// the Admin picks another, from 1 to MaxKeepBackups.
+const (
+	DefaultKeepBackups = 7
+	MaxKeepBackups     = 30
+)
+
+// CheckKeepBackups refuses a keep-last number out of range.
+func CheckKeepBackups(n int) error {
+	if n < 1 || n > MaxKeepBackups {
+		return InvalidField("keep_backups", fmt.Sprintf("keep_backups must be from 1 to %d", MaxKeepBackups))
+	}
+	return nil
 }
 
 // identifier is what a username or database name may be for every
@@ -182,6 +203,9 @@ type BackupKind string
 const (
 	// BackupManual: the Admin asked for it. It stays until they delete it.
 	BackupManual BackupKind = "manual"
+	// BackupScheduled: the daily Backup. Only the Database's last
+	// KeepBackups done ones are kept.
+	BackupScheduled BackupKind = "scheduled"
 	// BackupBeforeRestore: taken just before a restore, to get back to.
 	// It stays until the Admin deletes it.
 	BackupBeforeRestore BackupKind = "before_restore"

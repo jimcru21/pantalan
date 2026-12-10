@@ -361,6 +361,25 @@ describe("Databases on the Project's canvas", () => {
     expect(calls.some((c) => c.path === "/api/v1/databases?project_id=p1")).toBe(true);
   });
 
+  it("warn on a Database whose last scheduled Backup failed", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(
+        aProject(),
+        [],
+        [
+          aDatabase({ scheduled_backup_failed: true }),
+          aDatabase({ id: "db2", name: "Fine", internal_name: "fine" }),
+        ],
+      ),
+    });
+
+    const canvas = await screen.findByRole("list", { name: "Apps" });
+    const card = (name: string) =>
+      within(within(canvas).getByRole("link", { name }).closest("li")!);
+    expect(card("main-db").getByText("Last daily Backup failed")).toBeInTheDocument();
+    expect(card("Fine").queryByText("Last daily Backup failed")).not.toBeInTheDocument();
+  });
+
   it("take the place of the empty state: a Project with only a Database has Add in its header", async () => {
     renderApp("/projects/p1", { api: projectPageApi(aProject(), [], [aDatabase()]) });
 
