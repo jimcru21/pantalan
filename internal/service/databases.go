@@ -368,9 +368,9 @@ func (s *DatabaseService) StorageUsed(ctx context.Context, id string) (int64, er
 	return s.deps.Runtime.VolumeSize(ctx, databaseContainerName(id))
 }
 
-// ErrDatabaseNotRunning ends a Database Log: the Database is stopped or
-// failed, so its container writes no more.
-var ErrDatabaseNotRunning = errors.New("the Database isn't running")
+// ErrDatabaseNotRunning is a conflict: the Database is stopped or
+// failed. It ends a Database Log, as its container writes no more.
+var ErrDatabaseNotRunning = fmt.Errorf("%w: the Database isn't running", domain.ErrConflict)
 
 // FollowLog sends the Database Log of the Database with ID id to send:
 // its current container's last AppLogTail lines (or, given since, what

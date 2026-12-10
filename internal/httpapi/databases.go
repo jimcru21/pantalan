@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"fmt"
 	"mime"
 	"net/http"
 	"slices"
@@ -262,10 +261,6 @@ func (h *handler) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusAccepted, databaseOf(db))
 }
 
-// errDatabaseNotRunning answers the stats of a Database with no running
-// container.
-var errDatabaseNotRunning = fmt.Errorf("%w: the Database isn't running", domain.ErrConflict)
-
 // databaseStats answers the running Database's memory and CPU, read as
 // the Node's containers tab reads them.
 func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
@@ -289,7 +284,7 @@ func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.writeError(w, errDatabaseNotRunning)
+	h.writeError(w, service.ErrDatabaseNotRunning)
 }
 
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {

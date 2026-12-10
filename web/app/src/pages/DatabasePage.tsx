@@ -10,12 +10,7 @@ import {
   useDismissOutOfMemory,
   useLinkedApps,
 } from "@/api/databases";
-import {
-  DatabaseFailed,
-  DatabaseStarting,
-  DatabaseRunning,
-  EnginePostgreSQL,
-} from "@/api/generated/domain";
+import { DatabaseFailed, DatabaseStarting, DatabaseRunning } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
@@ -167,7 +162,7 @@ function StateButtons({ db }: { db: Database }) {
           rel="noopener"
           className={buttonClass.secondary}
         >
-          Open {db.engine === EnginePostgreSQL ? "pgAdmin" : "phpMyAdmin"}
+          Open {engines[db.engine]?.adminTool}
         </a>
       )}
       {action.error && (

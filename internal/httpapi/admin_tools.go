@@ -28,7 +28,7 @@ func (h *handler) openAdminTool(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	case db.State != domain.DatabaseRunning:
-		h.writeError(w, fmt.Errorf("%w: the Database isn't running", domain.ErrConflict))
+		h.writeError(w, service.ErrDatabaseNotRunning)
 		return
 	case h.deps.AdminToolsPort == "":
 		h.writeError(w, fmt.Errorf("%w: the admin tools' port isn't open on this Node; the service's log says why", domain.ErrConflict))
@@ -89,14 +89,14 @@ func (h *handler) adminTool(engine domain.Engine) http.HandlerFunc {
 		project := r.PathValue("project")
 		upstream, err := h.deps.AdminTools.Open(r.Context(), project, engine)
 		switch {
+		case errors.Is(err, service.ErrToolStarting):
+			starting(w, name)
+			return
 		case errors.Is(err, domain.ErrNotFound):
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
 		case err != nil:
 			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		case upstream == "":
-			starting(w, name)
 			return
 		}
 		target := &url.URL{Scheme: "http", Host: upstream}
