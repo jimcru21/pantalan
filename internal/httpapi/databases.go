@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 
@@ -91,4 +92,26 @@ func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, DatabaseConnection{Password: db.Password, URL: service.ConnectionURL(db)})
+}
+
+// databaseAction answers a Stop, Start or Restart with the Database as
+// the action left it.
+func (h *handler) databaseAction(action func(ctx context.Context, id string) (domain.Database, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := action(r.Context(), r.PathValue("id"))
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		h.writeJSON(w, http.StatusOK, databaseOf(db))
+	}
+}
+
+// deleteDatabase takes no typed name: confirming is the Dashboard's.
+func (h *handler) deleteDatabase(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Databases.Delete(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

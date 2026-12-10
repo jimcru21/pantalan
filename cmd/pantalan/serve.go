@@ -213,7 +213,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	})
 	api := httpapi.NewHandler(httpapi.Deps{
 		Apps:          apps,
-		Projects:      service.NewProjectService(store, store, runtime),
+		Projects:      service.NewProjectService(store, store, store, runtime),
 		Databases:     databases,
 		Deployer:      deployer,
 		AppLogs:       service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: dockerAPI}),

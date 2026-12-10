@@ -319,6 +319,8 @@ type fakeRuntime struct {
 	// container answers.
 	execCode   int
 	execOutput string
+	// volumes are the named volumes, each with what a test wrote to it.
+	volumes map[string]string
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -403,7 +405,8 @@ type fakeContainer struct {
 	env            map[string]string
 	labels         map[string]string
 	mounts         []service.Mount
-	exited         bool // it stopped on its own
+	stopTimeout    time.Duration
+	exited         bool // it stopped, on its own or by Stop
 }
 
 func (r *fakeRuntime) addImage(image string) {
@@ -477,7 +480,7 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}}
+	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{}}
 }
 
 func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {
@@ -583,7 +586,12 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
 	}
 	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias,
-		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, exited: r.crashes}
+		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes}
+	for _, m := range spec.Mounts {
+		if _, ok := r.volumes[m.Volume]; !ok {
+			r.volumes[m.Volume] = ""
+		}
+	}
 	if r.crashes && r.crashOutput != "" {
 		r.mu.Unlock()
 		r.printErr(ctr.ID, r.crashOutput)
@@ -605,6 +613,13 @@ func (r *fakeRuntime) crashSaying(output string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.crashes, r.crashOutput = true, output
+}
+
+// stopCrashing lets containers started from now on run.
+func (r *fakeRuntime) stopCrashing() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.crashes, r.crashOutput = false, ""
 }
 
 // execAnswers makes every Exec from now on exit with code, writing output.
@@ -677,6 +692,55 @@ func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
 		}
 	}
 	return fakeContainer{}, false
+}
+
+// Stop stops the container, given its ID or its name, as docker stop
+// does: it stays, stopped. No such container is no error.
+func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id, ok := r.find(idOrName); ok {
+		c := r.containers[id]
+		c.exited = true
+		r.containers[id] = c
+	}
+	return nil
+}
+
+// RemoveVolume removes the volume and what was written to it. No such
+// volume is no error.
+func (r *fakeRuntime) RemoveVolume(_ context.Context, name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, c := range r.containers {
+		if slices.ContainsFunc(c.mounts, func(m service.Mount) bool { return m.Volume == name }) {
+			return fmt.Errorf("remove %s: volume is in use", name)
+		}
+	}
+	delete(r.volumes, name)
+	return nil
+}
+
+// writeVolume has the volume hold data, as an engine writing to it would.
+func (r *fakeRuntime) writeVolume(name, data string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.volumes[name] = data
+}
+
+// volume is what the volume holds, and whether it exists.
+func (r *fakeRuntime) volume(name string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.volumes[name]
+}
+
+// hasVolume reports whether the volume exists.
+func (r *fakeRuntime) hasVolume(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.volumes[name]
+	return ok
 }
 
 // Remove accepts an ID or a name, as docker rm does.

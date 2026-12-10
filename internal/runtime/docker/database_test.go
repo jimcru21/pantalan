@@ -65,6 +65,33 @@ func TestAPostgreSQLDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing
 			if got := psql("SELECT v FROM kept"); got != "still here" {
 				t.Errorf("in a new container on the same volume, SELECT = %q, want still here", got)
 			}
+
+			if out, _ := exec.Command("docker", "inspect", "--format", "{{.Config.StopTimeout}} {{.HostConfig.RestartPolicy.Name}}", spec.Name).Output(); strings.TrimSpace(string(out)) != "120 unless-stopped" {
+				t.Errorf("stop timeout and restart policy = %q, want 120 unless-stopped", out)
+			}
+			if err := r.Stop(t.Context(), spec.Name); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			if running, err := r.Running(t.Context(), spec.Name); err != nil || running {
+				t.Errorf("Running after Stop = %v, %v; want false", running, err)
+			}
+			if logs, _ := r.Logs(t.Context(), spec.Name, 20); !strings.Contains(logs, "database system is shut down") {
+				t.Errorf("Logs after Stop = %q, want a clean shutdown", logs)
+			}
+			if err := r.Remove(t.Context(), spec.Name); err != nil {
+				t.Fatalf("Remove: %v", err)
+			}
+			for range 2 { // the second time, there is none
+				if err := r.Stop(t.Context(), spec.Name); err != nil {
+					t.Errorf("Stop of no container: %v", err)
+				}
+				if err := r.RemoveVolume(t.Context(), spec.Mounts[0].Volume); err != nil {
+					t.Errorf("RemoveVolume: %v", err)
+				}
+			}
+			if exec.Command("docker", "volume", "inspect", spec.Mounts[0].Volume).Run() == nil {
+				t.Error("the volume is still there after RemoveVolume")
+			}
 		})
 	}
 }

@@ -182,6 +182,11 @@ export type DatabaseState = string;
  */
 export const DatabaseStarting: DatabaseState = "starting";
 export const DatabaseRunning: DatabaseState = "running";
+/**
+ * DatabaseStopped: the Admin stopped it, and it stays stopped until
+ * they start it.
+ */
+export const DatabaseStopped: DatabaseState = "stopped";
 export const DatabaseFailed: DatabaseState = "failed";
 /**
  * Database is a PostgreSQL server Pantalan runs for one Project, reached
