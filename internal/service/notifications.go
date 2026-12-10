@@ -65,6 +65,15 @@ func (s *NotificationService) Notify(ctx context.Context, kind domain.Notificati
 	return nil
 }
 
+// projectName is the name of the Project with ID id for a Notification,
+// or id when it can't be read: the Notification is recorded anyway.
+func projectName(ctx context.Context, projects ProjectRepository, id string) string {
+	if p, err := projects.GetProject(ctx, id); err == nil {
+		return p.Name
+	}
+	return id
+}
+
 // List returns the Notifications, newest first.
 func (s *NotificationService) List(ctx context.Context) ([]domain.Notification, error) {
 	return s.repo.ListNotifications(ctx)

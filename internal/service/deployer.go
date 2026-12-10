@@ -552,12 +552,9 @@ func (d *Deployer) notifyFailed(ctx context.Context, dep domain.Deployment) {
 		d.deps.Log.Warn("no notification of a failed deployment", "deployment", dep.ID, "err", err)
 		return
 	}
-	project, err := d.deps.Projects.GetProject(ctx, app.ProjectID)
-	if err != nil {
-		project.Name = app.ProjectID
-	}
-	subject := domain.NotificationSubject{ID: app.ID, Name: app.Name, ProjectID: app.ProjectID, ProjectName: project.Name}
-	message := fmt.Sprintf("%s in %s failed to deploy: %s", app.Name, project.Name, dep.Error)
+	project := projectName(ctx, d.deps.Projects, app.ProjectID)
+	subject := domain.NotificationSubject{ID: app.ID, Name: app.Name, ProjectID: app.ProjectID, ProjectName: project}
+	message := fmt.Sprintf("%s in %s failed to deploy: %s", app.Name, project, dep.Error)
 	if err := d.deps.Notifications.Notify(ctx, domain.NotificationDeploymentFailed, subject, message); err != nil {
 		d.deps.Log.Error("notify of a failed deployment", "deployment", dep.ID, "err", err)
 	}
