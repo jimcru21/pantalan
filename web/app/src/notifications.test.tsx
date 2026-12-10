@@ -58,26 +58,23 @@ function webhookApi(host = ""): Api {
   };
 }
 
-describe("the Notifications link", () => {
-  it("counts the unseen Notifications beside the bell, in both widths", async () => {
-    const { user } = renderApp("/", {
+describe("the bell", () => {
+  it("counts the unseen Notifications in the top bar, and the sidebar has no Notifications entry", async () => {
+    renderApp("/", {
       api: {
         ...overviewApi(),
         ...notificationsApi([aNotification(), aNotification({ id: "n2" })]),
       },
     });
 
-    const link = await screen.findByRole("link", { name: "Notifications, 2 unseen" });
-    expect(link).toHaveAttribute("href", "/notifications");
-    expect(link).toHaveTextContent(/^Notifications2$/);
-    expect(within(link).getByText("2")).not.toHaveClass("sr-only");
-
-    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    const rail = screen.getByRole("link", { name: "Notifications, 2 unseen" });
-    expect(within(rail).getByText("2")).not.toHaveClass("sr-only");
-    expect(within(rail).getByText("Notifications")).toHaveClass("sr-only");
-    while (document.activeElement !== rail) await user.tab();
-    expect(await screen.findByRole("tooltip")).toHaveTextContent("Notifications, 2 unseen");
+    const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
+    expect(bell.closest("header")).toHaveAttribute("aria-label", "Top bar");
+    expect(bell).toHaveTextContent(/^2$/);
+    expect(
+      within(screen.getByRole("navigation", { name: "Dashboard" })).queryByRole("link", {
+        name: /Notifications/,
+      }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows no count while every Notification is seen", async () => {
@@ -85,8 +82,8 @@ describe("the Notifications link", () => {
       api: { ...overviewApi(), ...notificationsApi([aNotification({ seen: true })]) },
     });
 
-    const link = await screen.findByRole("link", { name: "Notifications" });
-    expect(link).toHaveTextContent(/^Notifications$/);
+    const bell = await screen.findByRole("button", { name: "Notifications" });
+    expect(bell).toHaveTextContent(/^$/);
   });
 });
 
@@ -127,10 +124,6 @@ describe("the Notifications page", () => {
       expect(
         calls.some((c) => c.method === "POST" && c.path === "/api/v1/notifications/seen"),
       ).toBe(true),
-    );
-    expect(await screen.findByRole("link", { name: "Notifications" })).toHaveAttribute(
-      "aria-current",
-      "page",
     );
   });
 
