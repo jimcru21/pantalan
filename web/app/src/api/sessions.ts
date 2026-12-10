@@ -41,7 +41,7 @@ export const sessionCheckMs = 30_000;
 export function useSessionCheck() {
   useQuery({
     queryKey: ["session"],
-    queryFn: () => request<void>(currentSession).then(() => null),
+    queryFn: () => checkSession().then(() => null),
     // The page gate checked the session to serve this page: no check on
     // mount, the first one is 30 s in.
     initialData: null,
@@ -50,6 +50,11 @@ export function useSessionCheck() {
     refetchOnWindowFocus: "always",
     retry: false,
   });
+}
+
+/** Checks the session; a 401 goes through `request`'s redirect to /login. */
+export function checkSession(): Promise<void> {
+  return request<void>(currentSession);
 }
 
 /**

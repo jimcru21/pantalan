@@ -129,6 +129,8 @@ export const notificationPaths = {
   unseen: `${notifications}/unseen`,
   /** POST: mark them all seen. */
   seen: `${notifications}/seen`,
+  /** GET a Server-Sent Event stream: a NotificationsChanged event each time they change. */
+  stream: `${notifications}/stream`,
   /** GET the Notification Webhook's host, PUT its URL ("" turns it off). */
   webhook: `${notifications}/webhook`,
   /** POST: send a test message to the Notification Webhook. */

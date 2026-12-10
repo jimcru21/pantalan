@@ -11,6 +11,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { StatusOK, StatusWarn, type Node } from "@/api/generated/httpapi";
 import { useNode } from "@/api/node";
+import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { nodeLevels } from "@/components/node-level";
 import { NotificationBell } from "@/notifications/NotificationBell";
@@ -39,6 +40,7 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
  */
 export function Shell() {
   useSessionCheck();
+  useLiveNotifications();
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
   const { pathname } = useLocation();

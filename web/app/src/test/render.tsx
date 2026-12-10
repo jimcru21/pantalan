@@ -37,8 +37,8 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
 }
 
 // The shell's session check finds the session live, its footer a
-// healthy Node and its Notifications link nothing unseen, unless a test's
-// api answers them otherwise.
+// healthy Node and its bell nothing unseen, unless a test's api answers
+// them otherwise.
 const liveSession: Api = {
   "GET /api/v1/sessions/current": () => status(204),
   "GET /api/v1/node": () => json<Node>(aNode()),
