@@ -37,6 +37,13 @@ type DatabaseConnection struct {
 	URL      string `json:"url"`
 }
 
+// DatabaseStorage is the answer of GET /api/v1/databases/{id}/storage:
+// how many bytes the Database's data takes on the Node. Reading it is
+// slow (a second or so), so it isn't part of every Database response.
+type DatabaseStorage struct {
+	Used int64 `json:"used"`
+}
+
 func databaseOf(db domain.Database) Database {
 	return Database{Database: db, InternalName: domain.InternalName(db.Name)}
 }
@@ -92,6 +99,15 @@ func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, DatabaseConnection{Password: db.Password, URL: service.ConnectionURL(db)})
+}
+
+func (h *handler) databaseStorage(w http.ResponseWriter, r *http.Request) {
+	used, err := h.deps.Databases.StorageUsed(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, DatabaseStorage{Used: used})
 }
 
 // databaseAction answers a Stop, Start or Restart with the Database as

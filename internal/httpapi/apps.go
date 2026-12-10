@@ -19,6 +19,11 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 	if project := r.URL.Query().Get("project_id"); project != "" {
 		apps = slices.DeleteFunc(apps, func(a domain.App) bool { return a.ProjectID != project })
 	}
+	dbs, err := h.deps.Databases.List(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
 	latest, err := h.deps.Deployer.Latest(r.Context())
 	if err != nil {
 		h.writeError(w, err)
@@ -26,7 +31,7 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]AppListItem, len(apps))
 	for i, app := range apps {
-		items[i] = AppListItem{App: appOf(app), Links: domain.Links(app, apps)}
+		items[i] = AppListItem{App: appOf(app), Links: domain.Links(app, apps, dbs)}
 		if dep, ok := latest[app.ID]; ok {
 			items[i].LatestDeployment = &dep
 		}

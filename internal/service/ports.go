@@ -165,6 +165,9 @@ type Runtime interface {
 	// RemoveVolume removes a named volume and its data. It succeeds when
 	// there is none.
 	RemoveVolume(ctx context.Context, name string) error
+	// VolumeSize returns how many bytes the named volume holds; 0 when
+	// there is none.
+	VolumeSize(ctx context.Context, name string) (int64, error)
 	// ExposedPorts returns the TCP ports image declares it listens on
 	// (EXPOSE), sorted; none is an empty list.
 	ExposedPorts(ctx context.Context, image string) ([]int, error)

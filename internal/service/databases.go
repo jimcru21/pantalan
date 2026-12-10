@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -30,7 +31,9 @@ const (
 type DatabaseDeps struct {
 	Databases DatabaseRepository
 	Runtime   Runtime
-	Log       *slog.Logger
+	// Containers reads the Database Log.
+	Containers ContainerLogs
+	Log        *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
 	Now   func() time.Time
@@ -222,6 +225,72 @@ func (s *DatabaseService) replace(ctx context.Context, db domain.Database, wipe 
 		return
 	}
 	s.start(ctx, db)
+}
+
+// StorageUsed returns how many bytes the Database's volume holds.
+func (s *DatabaseService) StorageUsed(ctx context.Context, id string) (int64, error) {
+	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+		return 0, err
+	}
+	return s.deps.Runtime.VolumeSize(ctx, databaseContainerName(id))
+}
+
+// ErrDatabaseNotRunning ends a Database Log: the Database is stopped or
+// failed, so its container writes no more.
+var ErrDatabaseNotRunning = errors.New("the Database isn't running")
+
+// FollowLog sends the Database Log of the Database with ID id to send:
+// its current container's last AppLogTail lines (or, given since, what
+// it wrote after then), then each line as it writes it. While the
+// Database is starting or running, a container that stops (Docker
+// restarting it, or a Restart replacing it) is followed again.
+//
+// It returns domain.ErrNotFound when there is no such Database (or no
+// longer), ErrDatabaseNotRunning once the Database is stopped or failed
+// and everything its container wrote is sent, ctx's error when ctx ends,
+// or send's error.
+func (s *DatabaseService) FollowLog(ctx context.Context, id string, since time.Time, send func(LogLine) error) error {
+	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+		return err
+	}
+	start := LogStart{Tail: AppLogTail, Since: since}
+	for {
+		// Following from a time starts with the line sent last: skip it.
+		sent := start.Since
+		err := s.deps.Containers.FollowLogs(ctx, databaseContainerName(id), start, func(l LogLine) error {
+			if !sent.IsZero() && !l.Time.After(sent) {
+				return nil
+			}
+			sent = time.Time{}
+			if err := send(l); err != nil {
+				return err
+			}
+			start = LogStart{Since: l.Time}
+			return nil
+		})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+		// An action stopping or replacing the container records its
+		// state before it lets go of the lock: wait for that.
+		s.runs.mu.Lock()
+		db, err := s.deps.Databases.GetDatabase(ctx, id)
+		s.runs.mu.Unlock()
+		switch {
+		case err != nil:
+			return err
+		case db.State != domain.DatabaseStarting && db.State != domain.DatabaseRunning:
+			return ErrDatabaseNotRunning
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.deps.After(appLogRestartWait):
+		}
+	}
 }
 
 func (s *DatabaseService) Get(ctx context.Context, id string) (domain.Database, error) {
