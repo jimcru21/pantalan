@@ -33,6 +33,14 @@ func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.Da
 	return touchedRow(res, databaseNotFound(id))
 }
 
+func (s *Store) SetDatabasePassword(ctx context.Context, id, password string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET password = ? WHERE id = ?`, password, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, databaseNotFound(id))
+}
+
 // DeleteDatabase deletes the Database's row.
 func (s *Store) DeleteDatabase(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM databases WHERE id = ?`, id)

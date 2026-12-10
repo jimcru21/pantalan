@@ -63,6 +63,8 @@ export const databasePaths = {
   connection: (id: string) => `${database(id)}/connection`,
   /** GET how many bytes the Database's data takes. */
   storage: (id: string) => `${database(id)}/storage`,
+  /** POST a new password for the running Database. */
+  password: (id: string) => `${database(id)}/password`,
   /** POST to stop, start or restart the Database. */
   action: (id: string, action: "stop" | "start" | "restart") => `${database(id)}/${action}`,
   /** The Database Log as Server-Sent Events. */
