@@ -15,6 +15,15 @@ import { formatUTCDate, formatUTCDateTime } from "@/lib/format";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
+type User = ReturnType<typeof renderApp>["user"];
+
+// A Domain's change waits for its row's Save; press it, and wait until it's saved.
+async function saveRow(user: User, hostname: string) {
+  const strip = screen.getByRole("group", { name: `Unsaved change to ${hostname}` });
+  await user.click(within(strip).getByRole("button", { name: "Save" }));
+}
+const saved = (hostname: string) => screen.findByText(`Saved: ${hostname}`);
+
 const shop = aDomain({ hostname: "shop.example.com", created_at: "2026-11-01T09:00:00Z" });
 const www = aDomain({ hostname: "www.shop.example.com", created_at: "2026-11-02T09:00:00Z" });
 const app = anApp({
@@ -248,11 +257,16 @@ describe("an App's redirects", () => {
     await screen.findByRole("region", { name: "Domains" });
 
     await user.selectOptions(choice("www.shop.example.com"), "Redirects to shop.example.com");
-    await vi.waitFor(() =>
-      expect(choice("www.shop.example.com")).toHaveDisplayValue("Redirects to shop.example.com"),
-    );
+    expect(
+      screen.getByRole("group", { name: "Unsaved change to www.shop.example.com" }),
+    ).toHaveTextContent("It answers with a 308 to shop.example.com.");
+    await saveRow(user, "www.shop.example.com");
+    await saved("www.shop.example.com");
+    expect(choice("www.shop.example.com")).toHaveDisplayValue("Redirects to shop.example.com");
     await user.selectOptions(choice("www.shop.example.com"), "Serves");
-    await vi.waitFor(() => expect(choice("www.shop.example.com")).toHaveDisplayValue("Serves"));
+    await saveRow(user, "www.shop.example.com");
+    await saved("www.shop.example.com");
+    expect(choice("www.shop.example.com")).toHaveDisplayValue("Serves");
 
     const bodies = await Promise.all(
       calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
@@ -281,11 +295,16 @@ describe("an App's redirects", () => {
     await screen.findByRole("region", { name: "Domains" });
 
     await user.selectOptions(choice("shop.example.com"), "Redirects to www.shop.example.com");
+    await saveRow(user, "shop.example.com");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "old.shop.example.com redirects to shop.example.com: change that redirect first",
     );
+    // The draft stays, to fix or drop.
+    expect(choice("shop.example.com")).toHaveDisplayValue("Redirects to www.shop.example.com");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(choice("shop.example.com")).toHaveDisplayValue("Serves");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("adds a redirect, choosing its target from the serving Domains", async () => {
@@ -567,14 +586,34 @@ describe("turning a Domain off and on", () => {
     await screen.findByRole("region", { name: "Domains" });
 
     await user.click(toggle("shop.example.com"));
-    await vi.waitFor(() => expect(toggle("shop.example.com")).not.toBeChecked());
+    await saveRow(user, "shop.example.com");
+    await saved("shop.example.com");
+    expect(toggle("shop.example.com")).not.toBeChecked();
     await user.click(toggle("shop.example.com"));
-    await vi.waitFor(() => expect(toggle("shop.example.com")).toBeChecked());
+    await saveRow(user, "shop.example.com");
+    await saved("shop.example.com");
+    expect(toggle("shop.example.com")).toBeChecked();
 
     const bodies = await Promise.all(
       calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
     );
     expect(bodies).toEqual([{ enabled: false }, { enabled: true }] satisfies UpdateDomainRequest[]);
+  });
+
+  it("holds a change until Save, saying what it does, and Cancel drops it", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", { api: appPageApi(app) });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await user.click(toggle("shop.example.com"));
+
+    expect(toggle("shop.example.com")).not.toBeChecked();
+    expect(
+      screen.getByRole("group", { name: "Unsaved change to shop.example.com" }),
+    ).toHaveTextContent("shop.example.com stops answering.");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(toggle("shop.example.com")).toBeChecked();
+    expect(screen.queryByRole("group", { name: /Unsaved change/ })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
   });
 
   it("shows a spinner on the Domain's row while the change is saved", async () => {
@@ -591,6 +630,7 @@ describe("turning a Domain off and on", () => {
     expect(within(row("shop.example.com")).queryByRole("img", { name: "In progress" })).toBeNull();
 
     await user.click(toggle("shop.example.com"));
+    await saveRow(user, "shop.example.com");
 
     expect(
       await within(row("shop.example.com")).findByRole("img", { name: "In progress" }),
@@ -624,10 +664,13 @@ describe("turning a Domain off and on", () => {
     await screen.findByRole("region", { name: "Domains" });
 
     await user.click(toggle("shop.example.com"));
+    await saveRow(user, "shop.example.com");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "shop.example.net redirects to shop.example.com: change that redirect first",
     );
+    expect(toggle("shop.example.com")).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(toggle("shop.example.com")).toBeChecked();
   });
 
@@ -692,7 +735,7 @@ describe("a Domain's Certificate authority", () => {
     ).toEqual(["None", "Let's Encrypt", "Let's Encrypt staging"]);
   });
 
-  it("saves a change at once", async () => {
+  it("saves a change on Save, saying what it does", async () => {
     const { user, calls } = renderApp("/apps/app7/domains", {
       api: {
         ...appPageApi(app),
@@ -708,9 +751,12 @@ describe("a Domain's Certificate authority", () => {
     await screen.findByRole("region", { name: "Domains" });
 
     await user.selectOptions(authority("shop.example.com"), "Let's Encrypt staging");
-    await vi.waitFor(() =>
-      expect(authority("shop.example.com")).toHaveDisplayValue("Let's Encrypt staging"),
-    );
+    expect(
+      screen.getByRole("group", { name: "Unsaved change to shop.example.com" }),
+    ).toHaveTextContent("It gets a staging Certificate, which browsers don't trust.");
+    await saveRow(user, "shop.example.com");
+    await saved("shop.example.com");
+    expect(authority("shop.example.com")).toHaveDisplayValue("Let's Encrypt staging");
 
     const bodies = await Promise.all(
       calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
@@ -805,8 +851,10 @@ describe("a Domain's Certificate status", () => {
       },
     });
     await screen.findByRole("region", { name: "Domains" });
-    expect(row("www.shop.example.com")).toHaveTextContent(
-      `Next retry ${formatUTCDateTime("2026-12-09T12:05:00Z")}`,
+    expect(row("www.shop.example.com")).toHaveTextContent("Next retry");
+    expect(row("www.shop.example.com").querySelector("time")).toHaveAttribute(
+      "title",
+      expect.stringContaining(`${formatUTCDateTime("2026-12-09T12:05:00Z")} UTC`),
     );
     expect(
       within(row("shop.example.com")).queryByRole("button", { name: /Retry now/ }),
@@ -854,6 +902,16 @@ describe("a Domain's Certificate status", () => {
     await vi.waitFor(() =>
       expect(row("www.shop.example.com")).toHaveTextContent("Getting Certificate…"),
     );
+  });
+
+  it("marks the App's header when a Domain that's on has a failed Certificate, linking the Domains tab", async () => {
+    const failed = { ...www, certificate: { status: "failed", error: "DNS problem: NXDOMAIN" } };
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, domains: [shop, failed] }, [aDeployment({ app_id: "app7" })]),
+    });
+
+    const pill = await screen.findByRole("link", { name: "Certificate failed" });
+    expect(pill).toHaveAttribute("href", "/apps/app7/domains");
   });
 
   it("marks a staging Certificate untrusted by browsers", async () => {

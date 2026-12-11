@@ -1,4 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { Eye } from "lucide-react";
 import { useNavigate } from "react-router";
 import { useApps } from "@/api/apps";
 import { useFetchDatabaseConnection, useProjectDatabases } from "@/api/databases";
@@ -96,6 +98,8 @@ function EnvEditor({
 }) {
   const [text, setText] = useState(initial);
   const [saved, setSaved] = useState(false);
+  // Values stay hidden until asked for: someone may be watching the screen.
+  const [shown, setShown] = useState(initial === "");
   const save = useSaveEnv(appId);
   const navigate = useNavigate();
   const form = useRef<HTMLFormElement>(null);
@@ -110,35 +114,58 @@ function EnvEditor({
         setText(stored.env); // what the App holds now: comments aren't kept
         setSaved(true);
       })
-      .catch((err: unknown) => focusFieldOf(form.current, err));
+      .catch((err: unknown) => {
+        // The error shows beside the values, so they show too.
+        flushSync(() => setShown(true));
+        focusFieldOf(form.current, err);
+      });
   }
 
   return (
     <form ref={form} noValidate onSubmit={submit} className="grid gap-4.5">
       {other && <FormAlert>{other}</FormAlert>}
-      <Field
-        label="Env vars"
-        error={byField.env}
-        hint="One KEY=value per line, as in a .env file. Blank lines and # comments are ignored."
-      >
-        {(c) => (
-          <textarea
-            {...c}
-            name="env"
-            rows={14}
-            className={`${inputClass} font-mono text-meta`}
-            autoCapitalize="none"
-            autoComplete="off"
-            spellCheck={false}
-            wrap="off"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setSaved(false);
-            }}
-          />
-        )}
-      </Field>
+      {!shown && (
+        <div className="grid gap-1.5">
+          <p className="m-0 text-meta font-medium">Env vars</p>
+          <pre
+            aria-label="Env vars, values hidden"
+            className={`${inputClass} m-0 max-h-80 overflow-auto font-mono text-meta`}
+          >
+            {masked(text)}
+          </pre>
+          <div>
+            <button type="button" onClick={() => setShown(true)} className={buttonClass.small}>
+              <Eye aria-hidden className="size-3.5" />
+              Show values to edit
+            </button>
+          </div>
+        </div>
+      )}
+      {shown && (
+        <Field
+          label="Env vars"
+          error={byField.env}
+          hint="One KEY=value per line, as in a .env file. Blank lines and # comments are ignored."
+        >
+          {(c) => (
+            <textarea
+              {...c}
+              name="env"
+              rows={14}
+              className={`${inputClass} font-mono text-meta`}
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              wrap="off"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setSaved(false);
+              }}
+            />
+          )}
+        </Field>
+      )}
       {reachable((change) => {
         setText(change);
         setSaved(false);
@@ -280,6 +307,11 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
       )}
     </section>
   );
+}
+
+/** env text with each value masked; blank lines and comments as they are. */
+function masked(text: string): string {
+  return text.replace(/^([ \t]*[^#\s=][^=\n]*=).+$/gm, `$1${secretMask}`);
 }
 
 /** A change to the env vars text, as React's setState takes it. */

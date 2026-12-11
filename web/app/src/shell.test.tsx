@@ -74,6 +74,7 @@ describe("the Dashboard shell", () => {
 
     // Each link keeps its accessible name and shows it as a tooltip on focus.
     focusFromTop();
+    await user.tab(); // the skip link
     await user.tab();
     const focused = document.activeElement;
     expect(focused).toHaveAccessibleName("Overview");
@@ -84,12 +85,27 @@ describe("the Dashboard shell", () => {
     const { user } = renderApp("/", { api: shellApi });
     await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
     focusFromTop();
+    await user.tab(); // the skip link
     await user.tab();
     await screen.findByRole("tooltip");
     await user.click(screen.getByRole("link", { name: "Projects" }));
     await screen.findByRole("heading", { name: "Projects" });
 
     expect(document.querySelectorAll("style")).toHaveLength(0);
+  });
+});
+
+describe("the skip link", () => {
+  it("comes first, and moves focus past the sidebar to the page", async () => {
+    const { user } = renderApp("/", { api: shellApi });
+    await screen.findByRole("button", { name: "Collapse sidebar" });
+
+    focusFromTop();
+    await user.tab();
+    expect(document.activeElement).toHaveAccessibleName("Skip to content");
+    await user.keyboard("{Enter}");
+
+    expect(document.activeElement).toBe(screen.getByRole("main"));
   });
 });
 

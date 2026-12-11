@@ -182,14 +182,14 @@ Dark is the default and the base palette. Light applies only when the Admin pick
 Night-harbour navies carry the ground and the frame; one beacon blue marks action; four signal colours (green, red, violet, amber) mean live, failed, in progress and warning, and nothing else.
 
 ### Primary
-- **Beacon Blue** (#6aa9f2 dark, Harbor Blue #0e5fb8 light): the primary button, links, the current tab's underline, focus rings, the Node health sparklines. The light theme's primary is Harbor Blue, which is also the sidebar's logo tile and unseen-count chip in both themes.
+- **Beacon Blue** (#6aa9f2 dark, Harbor Blue #0e5fb8 light): the primary button, links, the current tab's underline, focus rings, the Node health sparklines, and a Domain that serves (its dot, wire and toggle on the Domains tab). Routing is wayfinding, not a state: a redirect and a Domain that's off are Fog, dashed, never a signal colour. The light theme's primary is Harbor Blue, which is also the sidebar's logo tile and unseen-count chip in both themes.
 
 ### Signal (status tones)
 Each has a text colour and a soft tint, in both themes.
 - **Signal Green** (#5fd693 / #116b3a on #12301f / #dff2e6): Live, Running, Done, a healthy disk meter.
 - **Flare Red** (#ff9c94 / #a8231c on #3a1917 / #fbe4e2): Failed, errors, and the danger button. A meter at 90% or more turns red.
 - **Dusk Violet** (#b9a6ff / #5233b0 on #2a2148 / #ece6fb): Queued, Building, Starting, Deploying, Backing up, Restoring.
-- **Lantern Amber** (#f5c66b / #6f4200 on #3a2a0e / #fcefd6): a Node that needs attention.
+- **Lantern Amber** (#f5c66b / #6f4200 on #3a2a0e / #fcefd6): needs attention. A Node that isn't ok, a Certificate from Let's Encrypt staging (browsers warn on it), and the frame of the Overview's "Needs attention" block, which gathers everything waiting on the Admin. Each row in that block still shows its own state in its own badge, so a failed deploy there is red.
 
 ### Neutral
 - **Night Water** (#0a141c) / **Day Ground** (#eef2f4): the page ground behind the cards.
@@ -256,7 +256,7 @@ Three radii: 7px for controls (buttons, inputs, badges' meter, sidebar entries),
 ## Components
 
 ### Status badge
-*The board's word for a thing's state.* The glossary label after an 8px dot, both in the status colour, at Meta size and weight 500. The dot is filled for settled states (Live, Running, Failed, Done) and a ring for idle ones (Stopped, Superseded, Not deployed), so the shape still tells them apart without colour. An in-progress state shows a spinner in place of the dot. In a page header it is the large badge: 26px tall, fully rounded, on the status's soft tint. In tables and cards it is the plain badge, with no tint. Code: `pillClass`, `AppStatus`, `DeploymentStatus`, `DatabaseState` (`web/app/src/apps/DeploymentStatus.tsx`).
+*The board's word for a thing's state.* The glossary label after an 8px dot, both in the status colour, at Meta size and weight 500. The dot is filled for settled states (Live, Running, Failed, Done) and a ring for idle ones (Stopped, Superseded, Not deployed), so the shape still tells them apart without colour. An in-progress state shows a spinner in place of the dot. In a page header it is the large badge: 26px tall, fully rounded, on the status's soft tint. In tables and cards it is the plain badge, with no tint. A Domain's Certificate uses the plain badge too: Getting Certificate (violet, with a spinner), HTTPS until a date (green, or amber from Let's Encrypt staging) and Certificate failed (red). Code: `pillClass`, `AppStatus`, `DeploymentStatus`, `DatabaseState` (`web/app/src/apps/DeploymentStatus.tsx`).
 
 ### Buttons
 *Familiar and quiet, except when they take something down.*

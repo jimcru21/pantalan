@@ -20,7 +20,8 @@ import { useTheme } from "@/use-theme";
 // A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
   "flex items-center gap-3 rounded-sm px-3.5 py-2.5 whitespace-nowrap text-sidebar-foreground no-underline outline-none",
-  "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:bg-sidebar-accent focus-visible:text-sidebar-accent-foreground",
+  // Focus is a ring, not the fill, so it never reads as the current page.
+  "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset",
 );
 
 const currentItem =
@@ -63,6 +64,16 @@ export function Shell() {
           : "[--sidebar-width:13.75rem] max-sm:[--sidebar-width:4rem]",
       )}
     >
+      <a
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("main")?.focus();
+        }}
+        className="sr-only rounded-sm bg-card px-3 py-2 font-medium shadow-dialog focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:outline-2 focus:outline-ring"
+      >
+        Skip to content
+      </a>
       <aside className="sticky top-0 flex h-screen flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <div className="flex h-14 items-center gap-2.5 px-4 font-extrabold whitespace-nowrap text-sidebar-accent-foreground">
           <span className="grid size-8 flex-none place-items-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">

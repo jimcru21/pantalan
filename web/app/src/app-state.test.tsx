@@ -87,9 +87,9 @@ describe("an App's Stop and Start", () => {
     await openPage("/apps/app7", stateApi({ state: "stopped" }));
 
     const meta = screen.getByRole("region", { name: "Live Deployment" });
-    expect(meta).toHaveTextContent("hello.example.com: stopped, so nothing is serving it.");
+    expect(meta).toHaveTextContent("hello.example.comStopped, so nothing is serving it.");
     expect(meta).toHaveTextContent("Deployed");
-    expect(meta).not.toHaveTextContent("Live since");
+    expect(meta).not.toHaveTextContent("Went live");
   });
 
   it("starts a stopped App, and it shows Running again", async () => {
@@ -115,8 +115,28 @@ describe("an App's Stop and Start", () => {
     expect(screen.queryByRole("button", { name: "Restart" })).not.toBeInTheDocument();
   });
 
-  it("restarts a running App next to Stop, with no confirmation", async () => {
+  it("restarts a running App with a Domain once asked, naming what stops answering for a while", async () => {
     const { user, calls } = await openPage("/apps/app7", stateApi());
+
+    await user.click(screen.getByRole("button", { name: "Restart" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Restart shop?" });
+    expect(dialog).toHaveAccessibleDescription(
+      /hello\.example\.com stops answering for a few seconds/,
+    );
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Restart App" }));
+
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+        "/api/v1/apps/app7/restart",
+      ]),
+    );
+    expect(header()).toHaveTextContent("Running");
+  });
+
+  it("restarts a running App without a Domain next to Stop, with no confirmation", async () => {
+    const { user, calls } = await openPage("/apps/app7", stateApi({ domains: [] }));
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Restart" }));
@@ -132,7 +152,7 @@ describe("an App's Stop and Start", () => {
 
   it("disables Restart with a spinner while its request is pending, and shows a refusal inline", async () => {
     let answer!: (r: Response) => void;
-    const api = stateApi();
+    const api = stateApi({ domains: [] });
     api["POST /api/v1/apps/app7/restart"] = () => new Promise<Response>((r) => (answer = r));
     const { user } = await openPage("/apps/app7", api);
 
@@ -235,10 +255,13 @@ describe("the Overview when the newest Deployment failed", () => {
     expect(within(p).getByRole("button", { name: "Redeploy this commit" })).toBeInTheDocument();
   });
 
-  it("says nothing is serving when no Deployment is live", async () => {
+  it("says nothing is serving, once, in the header when no Deployment is live", async () => {
     await openPage("/apps/app7", stateApi({ state: "failed" }, [failed]));
 
-    expect(await panel()).toHaveTextContent("nothing is serving the App");
+    expect(await panel()).not.toHaveTextContent(/serving/);
+    expect(screen.getByRole("region", { name: "Live Deployment" })).toHaveTextContent(
+      "No live Deployment, so nothing is serving it.",
+    );
   });
 
   it("isn't shown while stopped", async () => {

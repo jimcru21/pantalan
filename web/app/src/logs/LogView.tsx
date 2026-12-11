@@ -64,7 +64,9 @@ export function LogView({
       >
         {stream.omitted && <p className="m-0 text-log-muted italic">Earlier output omitted</p>}
         {stream.text ? (
-          <pre className="m-0 font-[inherit] break-all whitespace-pre-wrap">{stream.text}</pre>
+          <pre className="m-0 font-[inherit] whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {stream.text}
+          </pre>
         ) : (
           stream.state === "open" && <p className="m-0 text-log-muted">{empty}</p>
         )}

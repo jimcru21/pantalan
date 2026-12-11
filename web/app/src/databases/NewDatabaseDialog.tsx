@@ -260,7 +260,7 @@ export const sizeBytes = (size?: string) => sizes.find((s) => s.size === size)?.
 
 // A radio as a card: the input is visually hidden, the label shows its state.
 const choice =
-  "cursor-pointer rounded-md border hover:border-primary has-checked:border-primary has-checked:bg-accent has-focus-visible:ring-3 has-focus-visible:ring-accent";
+  "cursor-pointer rounded-md border hover:border-primary has-checked:border-primary has-checked:bg-accent has-focus-visible:ring-3 has-focus-visible:ring-ring";
 
 function Choices({
   legend,

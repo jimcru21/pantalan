@@ -135,7 +135,28 @@ export function formatUTCDateTime(rfc3339: string): string {
   return utcDateTime.format(new Date(rfc3339));
 }
 
+/** An RFC 3339 time as the browser's local date and time: "Oct 20, 2026, 11:15:30". */
+export function formatLocalDateTime(rfc3339: string): string {
+  return localDateTime.format(new Date(rfc3339));
+}
+
+const localDateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  hourCycle: "h23",
+});
+
 const relative = new Intl.RelativeTimeFormat(undefined, { style: "narrow" });
+
+/** How long until an RFC 3339 time, like formatAge: "in 5m"; a past time is formatAge's. */
+export function formatWhen(rfc3339: string, now = Date.now()): string {
+  const s = Math.floor((Date.parse(rfc3339) - now) / 1000);
+  if (s <= 0) return formatAge(rfc3339, now);
+  if (s < 60) return relative.format(s, "second");
+  if (s < 3600) return relative.format(Math.floor(s / 60), "minute");
+  if (s < 86400) return relative.format(Math.floor(s / 3600), "hour");
+  return relative.format(Math.floor(s / 86400), "day");
+}
 
 /** How long ago an RFC 3339 time was, in its largest whole unit: "2h ago", "5m ago". */
 export function formatAge(rfc3339: string, now = Date.now()): string {

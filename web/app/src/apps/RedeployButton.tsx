@@ -6,7 +6,7 @@ import { Spinner } from "@/components/spinner";
 /**
  * Rolls back: starts a new Deployment of the exact commit or digest
  * `deploymentId` resolved (`revision` names which), then lands on the new Deployment's page so the Admin watches
- * it go live. The earlier Deployment stays as it was in the history. A
+ * it go live; with `stay`, on a page that shows it on its way already, it stays, as Deploy does. The earlier Deployment stays as it was in the history. A
  * refused redeploy says why next to the button.
  */
 export function RedeployButton({
@@ -14,11 +14,13 @@ export function RedeployButton({
   deploymentId,
   revision,
   className = buttonClass.small,
+  stay = false,
 }: {
   appId: string;
   deploymentId: string;
   revision: "Commit" | "Digest";
   className?: string;
+  stay?: boolean;
 }) {
   const deploy = useDeploy(appId);
   const navigate = useNavigate();
@@ -27,6 +29,7 @@ export function RedeployButton({
       { redeployOf: deploymentId },
       {
         onSuccess: (dep) =>
+          !stay &&
           void navigate(
             `/apps/${encodeURIComponent(appId)}/deployments/${encodeURIComponent(dep.id)}`,
           ),

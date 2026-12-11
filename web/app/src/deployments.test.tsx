@@ -148,7 +148,7 @@ describe("the Deploy button", () => {
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Deploy failed: deploy queue is full",
+      "Couldn't start a Deployment: deploy queue is full",
     );
   });
 
@@ -215,18 +215,21 @@ describe("Started", () => {
       .findIndex((h) => h.textContent === header);
     return within(body[row]!).getAllByRole("cell")[at];
   };
+  // The Started cell shows how long ago; its UTC time is on hover.
+  const startedTitle = (region: string, row: number) =>
+    cell(region, row, "Started")?.querySelector("time")?.getAttribute("title");
 
   it("shows when a Deployment left the queue, or when it was queued if it never did", async () => {
     renderApp("/apps/app7", { api: api() });
     await screen.findByRole("region", { name: "Recent Deployments" });
-    expect(cell("Recent Deployments", 0, "Started (UTC)")).toHaveTextContent("13:00:00");
-    expect(cell("Recent Deployments", 1, "Started (UTC)")).toHaveTextContent("12:02:00");
+    expect(startedTitle("Recent Deployments", 0)).toContain("13:00:00 UTC");
+    expect(startedTitle("Recent Deployments", 1)).toContain("12:02:00 UTC");
   });
 
   it("shows when it left the queue in the Deployments history", async () => {
     renderApp("/apps/app7/deployments", { api: api() });
     await screen.findByRole("region", { name: "Deployments" });
-    expect(cell("Deployments", 1, "Started (UTC)")).toHaveTextContent("12:02:00");
+    expect(startedTitle("Deployments", 1)).toContain("12:02:00 UTC");
   });
 
   it("shows when it left the queue in the Deployment's window", async () => {

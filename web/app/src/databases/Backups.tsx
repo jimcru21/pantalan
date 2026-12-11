@@ -122,7 +122,7 @@ function DailyBackups({ db }: { db: Database }) {
             onChange={(e) =>
               save.mutate({ daily_backups: e.target.checked, keep_backups: db.keep_backups })
             }
-            className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
+            className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
           />
           Daily Backup at 02:00
         </label>

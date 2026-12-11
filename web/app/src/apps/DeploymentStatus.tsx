@@ -63,7 +63,7 @@ export const appLooks: Record<AppState, { label: string; className: string; soft
  * An App's pill, from its state, the same wherever the App shows. While
  * it has a live Deployment (running or stopped), its newest Deployment's
  * pill shows beside it when that one is on its way or failed, saying it's
- * the deploy's ("Deploy failed"), not the App's.
+ * the new Deployment's ("New Deployment: failed"), not the App's.
  */
 export function AppStatus({
   state,
@@ -96,7 +96,7 @@ export function AppStatus({
       {newer && (
         <DeploymentStatus
           status={newest.status}
-          label={`Deploy ${(looks[newest.status]?.label ?? newest.status).toLowerCase()}`}
+          label={`New Deployment: ${(looks[newest.status]?.label ?? newest.status).toLowerCase()}`}
           large={large}
         />
       )}

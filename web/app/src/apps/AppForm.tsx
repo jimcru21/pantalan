@@ -173,36 +173,6 @@ export function AppForm({
       }
     >
       {other && <FormAlert>{other}</FormAlert>}
-      {movable && (
-        <Field
-          label="Project"
-          error={byField.project_id}
-          hint="Moving the App, or renaming it, moves its live container to the new network or name at once."
-        >
-          {(c) => (
-            <select
-              {...c}
-              name="project_id"
-              className={`${inputClass} h-10`}
-              value={values.project_id}
-              onChange={(e) => setValues((v) => ({ ...v, project_id: e.target.value }))}
-            >
-              {(
-                projects.data ?? [
-                  {
-                    id: values.project_id,
-                    name: projects.error ? "The Projects didn't load" : "Loading…",
-                  },
-                ]
-              ).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-      )}
       <Field label="Name" error={byField.name}>
         {text("name", { autoComplete: "off" })}
       </Field>
@@ -333,6 +303,37 @@ export function AppForm({
             {text("build_stage")}
           </Field>
         </div>
+      )}
+      {/* Last: moving is rare, and the Source is what an edit is usually for. */}
+      {movable && (
+        <Field
+          label="Project"
+          error={byField.project_id}
+          hint="Moving the App, or renaming it, moves its live container to the new network or name at once."
+        >
+          {(c) => (
+            <select
+              {...c}
+              name="project_id"
+              className={`${inputClass} h-10`}
+              value={values.project_id}
+              onChange={(e) => setValues((v) => ({ ...v, project_id: e.target.value }))}
+            >
+              {(
+                projects.data ?? [
+                  {
+                    id: values.project_id,
+                    name: projects.error ? "The Projects didn't load" : "Loading…",
+                  },
+                ]
+              ).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
       )}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">

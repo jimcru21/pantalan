@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Lock, Trash2 } from "lucide-react";
+import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
+import { pillClass, spinning } from "@/apps/DeploymentStatus";
 import {
   AuthorityLetsEncrypt,
   AuthorityLetsEncryptStaging,
@@ -10,12 +11,12 @@ import {
   type Certificate,
   type Domain,
 } from "@/api/generated/domain";
-import type { AddDomainRequest, App } from "@/api/generated/httpapi";
+import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
 import { useNode } from "@/api/node";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
-import { Alert, Panel } from "@/components/panel";
+import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import {
   buttonClass,
@@ -25,7 +26,10 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { formatUTCDate, formatUTCDateTime } from "@/lib/format";
+import { formatUTCDate } from "@/lib/format";
+import { explainCertificateError } from "@/lib/explain";
+import { docs } from "@/lib/docs";
+import { Time } from "@/components/time";
 import { cn } from "@/lib/utils";
 
 /**
@@ -46,7 +50,16 @@ export function DomainLink({
   const [first, ...others] = app.domains.filter((d) => !d.redirect_to && d.enabled);
   if (!first)
     return (
-      <span className="text-muted-foreground">{app.domains.length > 0 ? "Off" : "Private"}</span>
+      <span
+        className="text-muted-foreground"
+        title={
+          app.domains.length > 0
+            ? "Every Domain is off"
+            : "No Domain: only Apps in its Project reach it"
+        }
+      >
+        {app.domains.length > 0 ? "Off" : "Private"}
+      </span>
     );
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1.5">
@@ -54,7 +67,7 @@ export function DomainLink({
         href={urlOf(first)}
         target="_blank"
         rel="noreferrer"
-        className={cn("inline-flex min-w-0 items-center gap-1", className)}
+        className={cn("inline-flex min-w-0 items-center gap-1 max-sm:min-h-6", className)}
       >
         <span className="truncate font-mono text-code">{first.hostname}</span>
         {icon && <ExternalLink aria-hidden className="size-3.5 shrink-0" />}
@@ -75,19 +88,21 @@ const urlOf = (d: Domain) => `${d.certificate.expires_at ? "https" : "http"}://$
 type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
 
-// Each route's look, the same on the map's pills and wires and in the list.
+// Each route's look, the same on the map's pills and wires and in the
+// list. Routing is wayfinding, not a state, so no signal colour: Beacon
+// Blue for serving, Fog for a redirect, faded Fog for off (One Meaning Rule).
 const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
   serve: {
-    dot: "bg-ok",
+    dot: "bg-primary",
     wire: "stroke-primary border-primary",
   },
   redirect: {
-    dot: "bg-warn",
-    wire: "stroke-warn border-warn border-dashed",
+    dot: "bg-muted-foreground",
+    wire: "stroke-muted-foreground border-muted-foreground border-dashed",
     dash: "5 4",
   },
   off: {
-    dot: "bg-muted-foreground/60",
+    dot: "border border-muted-foreground/60",
     wire: "stroke-muted-foreground/50 border-muted-foreground/50 border-dashed",
     dash: "3 5",
   },
@@ -97,15 +112,13 @@ const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
  * An App's Domains: a map of where each one goes, then the Domains oldest
  * first, each with an on/off toggle, serving (to the App's port) or
  * redirecting to one of the App's serving Domains, with its Certificate
- * authority and how its Certificate stands, Copy and Remove, and a form to add one. A change takes effect at once. With no Domain, it
+ * authority and how its Certificate stands, Copy and Remove, and a form to add one. A change waits for its row's Save, which says what it does. With no Domain, it
  * says the App is private. When the Node's Public IP is known, it offers a
  * test domain at it. port is the App's, or the one its live Deployment
  * detected; unknown until then.
  */
 export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const add = useAddDomain(app.id);
-  const update = useUpdateDomain(app.id);
-  const retry = useRetryCertificate(app.id);
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
   const form = useRef<HTMLFormElement>(null);
@@ -137,156 +150,25 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
     <Panel title="Domains">
       {app.domains.length > 0 ? (
         <div className="grid gap-4 p-4">
-          <RouteMap app={app} port={port} />
+          {/* One Domain serving says nothing the row doesn't. */}
+          {(app.domains.length > 1 || app.domains.some((d) => d.redirect_to)) && (
+            <RouteMap app={app} port={port} />
+          )}
           <div aria-hidden className={cn(columns, "hidden text-meta font-semibold sm:grid")}>
             <span>Domain</span>
             <span className="col-start-3">Goes to</span>
           </div>
           <ul aria-label="Domains" className="m-0 grid list-none gap-2 p-0">
-            {app.domains.map((d) => {
-              const saving = update.isPending && update.variables.hostname === d.hostname;
-              const retrying = retry.isPending && retry.variables === d.hostname;
-              return (
-                <li key={d.hostname} className={columns}>
-                  <div
-                    className={cn(
-                      "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-md border bg-card py-1 pr-1.5 pl-4",
-                      // Only the Certificate badge carries colour, so it stands out.
-                      !d.enabled && "text-muted-foreground",
-                    )}
-                  >
-                    <Globe aria-hidden className="size-4.5 shrink-0" />
-                    <a
-                      href={urlOf(d)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="ml-1 min-w-[min(100%,12rem)] flex-1 truncate font-mono text-inherit no-underline hover:underline"
-                    >
-                      {d.hostname}
-                    </a>
-                    {!d.enabled && <span className="text-meta">Off</span>}
-                    <CertificateBadge
-                      certificate={d.certificate}
-                      staging={d.certificate_authority === AuthorityLetsEncryptStaging}
-                    />
-                    <select
-                      aria-label={`${d.hostname}: Certificate authority`}
-                      title="Certificate authority"
-                      value={d.certificate_authority}
-                      disabled={update.isPending}
-                      onChange={(e) =>
-                        update.mutate({
-                          hostname: d.hostname,
-                          certificate_authority: e.target.value,
-                        })
-                      }
-                      className={cn(
-                        inputClass,
-                        "h-8 w-auto shrink-0 bg-transparent px-2 py-0 text-meta",
-                      )}
-                    >
-                      <option value={AuthorityNone}>None</option>
-                      <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
-                      <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
-                    </select>
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label={`${d.hostname} is on`}
-                      title={d.enabled ? "Turn off" : "Turn on"}
-                      checked={d.enabled}
-                      disabled={update.isPending}
-                      onChange={(e) =>
-                        update.mutate({ hostname: d.hostname, enabled: e.target.checked })
-                      }
-                      className="relative mx-1.5 h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
-                    />
-                    {saving && <Spinner />}
-                    {/* The hostname is the link for keyboards and screen readers; this is its icon twin. */}
-                    <a
-                      aria-hidden
-                      tabIndex={-1}
-                      href={urlOf(d)}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Open"
-                      className={buttonClass.icon}
-                    >
-                      <ExternalLink className="size-4" />
-                    </a>
-                    <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
-                    <RemoveDomainButton appId={app.id} hostname={d.hostname} />
-                    {d.certificate.status === CertificatePending && (
-                      <span className="basis-full pb-1 text-meta text-muted-foreground">
-                        Usually under a minute. This page updates on its own.
-                      </span>
-                    )}
-                    {d.certificate.status === CertificateFailed && (
-                      <span className="flex basis-full flex-wrap items-center gap-x-2 pb-1 text-meta text-destructive">
-                        {d.certificate.error}
-                        {d.certificate.next_retry_at && (
-                          <span className="text-muted-foreground">
-                            Next retry {formatUTCDateTime(d.certificate.next_retry_at)} UTC
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`${retrying ? "Retrying" : "Retry now"}: ${d.hostname}`}
-                          disabled={retry.isPending}
-                          onClick={() => retry.mutate(d.hostname)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-foreground underline disabled:cursor-default disabled:opacity-60"
-                        >
-                          {retrying && <Spinner />}
-                          {retrying ? "Retrying…" : "Retry now"}
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                  <ArrowRight
-                    aria-hidden
-                    className="hidden size-5 text-muted-foreground sm:block"
-                  />
-                  {/* The select sits invisible over the target, so the target is what's clicked. */}
-                  <div
-                    className={cn(
-                      "relative flex h-12 min-w-0 items-center gap-3 rounded-md bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-accent",
-                      !d.enabled && "opacity-60",
-                    )}
-                  >
-                    {d.redirect_to ? (
-                      <>
-                        <Tag>308</Tag>
-                        <span className="min-w-0 truncate font-mono">{d.redirect_to}</span>
-                      </>
-                    ) : (
-                      <Port port={port} />
-                    )}
-                    <ChevronDown
-                      aria-hidden
-                      className="ml-auto size-4 shrink-0 text-muted-foreground"
-                    />
-                    <select
-                      aria-label={`${d.hostname}: serve or redirect`}
-                      value={d.redirect_to ?? ""}
-                      disabled={update.isPending}
-                      onChange={(e) =>
-                        update.mutate({ hostname: d.hostname, redirect_to: e.target.value })
-                      }
-                      className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
-                    >
-                      <option value="">Serves</option>
-                      {serving
-                        .filter((h) => h !== d.hostname)
-                        .map((h) => (
-                          <option key={h} value={h}>
-                            Redirects to {h}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                </li>
-              );
-            })}
+            {app.domains.map((d) => (
+              <DomainRow
+                key={d.hostname}
+                app={app}
+                domain={d}
+                port={port}
+                targets={serving.filter((h) => h !== d.hostname)}
+                columns={columns}
+              />
+            ))}
           </ul>
         </div>
       ) : (
@@ -295,8 +177,6 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           <span className="font-mono text-code text-foreground">{app.internal_name}</span>.
         </p>
       )}
-      {update.error && <Alert>Couldn't change the Domain: {update.error.message}</Alert>}
-      {retry.error && <Alert>Couldn't retry the Certificate: {retry.error.message}</Alert>}
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
         {other && <FormAlert>{other}</FormAlert>}
         <div className={cn(columns, "sm:items-start")}>
@@ -380,6 +260,251 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
 }
 
 /**
+ * One Domain's row. Turning it off, its Certificate authority and where it
+ * goes are held as a draft until Save, which says what the change does, so
+ * a stray arrow key or click never changes live routing. A refusal shows
+ * in the row, keeping the draft; Cancel drops it.
+ */
+function DomainRow({
+  app,
+  domain: d,
+  port,
+  targets,
+  columns,
+}: {
+  app: App;
+  domain: Domain;
+  port?: number;
+  targets: string[];
+  columns: string;
+}) {
+  const update = useUpdateDomain(app.id);
+  const retry = useRetryCertificate(app.id);
+  const [draft, setDraft] = useState<UpdateDomainRequest>({});
+  const [saved, setSaved] = useState(false);
+  const enabled = draft.enabled ?? d.enabled;
+  const authority = draft.certificate_authority ?? d.certificate_authority;
+  const redirectTo = draft.redirect_to ?? d.redirect_to ?? "";
+  // Only what differs from the Domain as saved.
+  const changes: UpdateDomainRequest = {
+    ...(enabled !== d.enabled && { enabled }),
+    ...(authority !== d.certificate_authority && { certificate_authority: authority }),
+    ...(redirectTo !== (d.redirect_to ?? "") && { redirect_to: redirectTo }),
+  };
+  const dirty = Object.keys(changes).length > 0;
+
+  function change(c: UpdateDomainRequest) {
+    setSaved(false);
+    update.reset();
+    setDraft((prev) => ({ ...prev, ...c }));
+  }
+
+  function save() {
+    update.mutate(
+      { hostname: d.hostname, ...changes },
+      {
+        onSuccess: () => {
+          setDraft({});
+          setSaved(true);
+        },
+      },
+    );
+  }
+
+  return (
+    <li className={columns}>
+      <div
+        className={cn(
+          "flex min-h-12 min-w-0 flex-wrap items-center gap-x-2 rounded-md border bg-card py-1 pr-1.5 pl-4",
+          // Only the Certificate badge carries colour, so it stands out.
+          !enabled && "text-muted-foreground",
+        )}
+      >
+        <Globe aria-hidden className="size-4.5 shrink-0" />
+        <a
+          href={urlOf(d)}
+          target="_blank"
+          rel="noreferrer"
+          className="ml-1 min-w-[min(100%,12rem)] flex-1 truncate font-mono text-inherit no-underline hover:underline"
+        >
+          {d.hostname}
+        </a>
+        {!enabled && <span className="text-meta">Off</span>}
+        <CertificateBadge
+          certificate={d.certificate}
+          staging={d.certificate_authority === AuthorityLetsEncryptStaging}
+        />
+        <select
+          aria-label={`${d.hostname}: Certificate authority`}
+          title="Certificate authority"
+          value={authority}
+          disabled={update.isPending}
+          onChange={(e) => change({ certificate_authority: e.target.value })}
+          className={cn(inputClass, "h-8 w-auto shrink-0 bg-transparent px-2 py-0 text-meta")}
+        >
+          <option value={AuthorityNone}>None</option>
+          <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
+          <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
+        </select>
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label={`${d.hostname} is on`}
+          title={enabled ? "Turn off" : "Turn on"}
+          checked={enabled}
+          disabled={update.isPending}
+          onChange={(e) => change({ enabled: e.target.checked })}
+          className="relative mx-1.5 h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-primary checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
+        />
+        <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
+        <RemoveDomainButton appId={app.id} hostname={d.hostname} />
+        {d.certificate.status === CertificatePending && (
+          <span className="basis-full pb-1 text-meta text-muted-foreground">
+            Usually under a minute. This page updates on its own.
+          </span>
+        )}
+        {d.certificate.status === CertificateFailed && (
+          <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pb-1 text-meta text-destructive">
+            {explainCertificateError(d.certificate.error) && (
+              <span className="basis-full font-medium">
+                {explainCertificateError(d.certificate.error)}
+                {explainCertificateError(d.certificate.error)?.includes("port 80") && (
+                  <>
+                    {" "}
+                    <a
+                      href={docs.firewall}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary"
+                    >
+                      Learn more
+                    </a>
+                  </>
+                )}
+              </span>
+            )}
+            <span className="font-mono text-code [overflow-wrap:anywhere]">
+              {d.certificate.error}
+            </span>
+            {d.certificate.next_retry_at && (
+              <span className="text-muted-foreground">
+                Next retry <Time at={d.certificate.next_retry_at} />
+              </span>
+            )}
+            <button
+              type="button"
+              aria-label={`${retry.isPending ? "Retrying" : "Retry now"}: ${d.hostname}`}
+              disabled={retry.isPending}
+              onClick={() => retry.mutate(d.hostname)}
+              className={buttonClass.small}
+            >
+              {retry.isPending && <Spinner />}
+              {retry.isPending ? "Retrying…" : "Retry now"}
+            </button>
+            {retry.error && (
+              <span role="alert" className="basis-full">
+                Couldn't retry the Certificate: {retry.error.message}
+              </span>
+            )}
+          </span>
+        )}
+      </div>
+      <ArrowRight aria-hidden className="hidden size-5 text-muted-foreground sm:block" />
+      {/* The select sits invisible over the target, so the target is what's clicked. */}
+      <div
+        className={cn(
+          "relative flex h-12 min-w-0 items-center gap-3 rounded-md bg-secondary px-3.5 focus-within:ring-3 focus-within:ring-ring",
+          !enabled && "opacity-60",
+        )}
+      >
+        {redirectTo ? (
+          <>
+            <Tag>308</Tag>
+            <span className="min-w-0 truncate font-mono">{redirectTo}</span>
+          </>
+        ) : (
+          <Port port={port} />
+        )}
+        <ChevronDown aria-hidden className="ml-auto size-4 shrink-0 text-muted-foreground" />
+        <select
+          aria-label={`${d.hostname}: serve or redirect`}
+          value={redirectTo}
+          disabled={update.isPending}
+          onChange={(e) => change({ redirect_to: e.target.value })}
+          className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
+        >
+          <option value="">Serves</option>
+          {targets.map((h) => (
+            <option key={h} value={h}>
+              Redirects to {h}
+            </option>
+          ))}
+        </select>
+      </div>
+      {dirty && (
+        <div
+          role="group"
+          aria-label={`Unsaved change to ${d.hostname}`}
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-dashed px-3 py-2 text-meta sm:col-span-3"
+        >
+          <p className="m-0 min-w-0 flex-1">{effectOf(d.hostname, changes)}</p>
+          <span className="flex gap-2">
+            <button
+              type="button"
+              disabled={update.isPending}
+              onClick={save}
+              className={cn(
+                buttonClass.small,
+                "border-transparent bg-primary text-primary-foreground enabled:hover:bg-primary enabled:hover:brightness-110",
+              )}
+            >
+              {update.isPending && <Spinner />}
+              Save
+            </button>
+            <button
+              type="button"
+              disabled={update.isPending}
+              onClick={() => {
+                update.reset();
+                setDraft({});
+              }}
+              className={buttonClass.small}
+            >
+              Cancel
+            </button>
+          </span>
+          {update.error && (
+            <FormAlert className="basis-full">
+              Couldn't change {d.hostname}: {update.error.message}
+            </FormAlert>
+          )}
+        </div>
+      )}
+      {/* Always there, so screen readers hear it fill. */}
+      <p role="status" className="m-0 text-meta text-muted-foreground empty:hidden sm:col-span-3">
+        {saved && !dirty ? `Saved: ${d.hostname}` : ""}
+      </p>
+    </li>
+  );
+}
+
+/** What saving changes does, in a sentence or two, for the Save strip. */
+function effectOf(hostname: string, c: UpdateDomainRequest): string {
+  const said: string[] = [];
+  if (c.enabled === false) said.push(`${hostname} stops answering.`);
+  if (c.enabled === true) said.push(`${hostname} starts answering.`);
+  if (c.redirect_to === "") said.push("It serves the App.");
+  else if (c.redirect_to) said.push(`It answers with a 308 to ${c.redirect_to}.`);
+  if (c.certificate_authority === AuthorityNone)
+    said.push("It is served over plain HTTP, with no Certificate.");
+  if (c.certificate_authority === AuthorityLetsEncrypt)
+    said.push("It gets a Certificate from Let's Encrypt.");
+  if (c.certificate_authority === AuthorityLetsEncryptStaging)
+    said.push("It gets a staging Certificate, which browsers don't trust.");
+  return said.join(" ");
+}
+
+/**
  * How a Domain's Certificate stands; nothing when it gets none. One from
  * Let's Encrypt staging is marked: browsers don't trust it.
  */
@@ -390,35 +515,25 @@ function CertificateBadge({
   certificate: Certificate;
   staging: boolean;
 }) {
-  const badge = "shrink-0 rounded-sm px-2 py-0.5 text-2xs font-semibold";
+  // The plain status badge, as every other state on the board.
+  const badge = cn(pillClass, "shrink-0");
   switch (certificate.status) {
     case CertificatePending:
       return (
-        <span
-          className={cn(badge, "inline-flex items-center gap-1.5 bg-progress-soft text-progress")}
-        >
+        <span className={cn(badge, spinning, "text-progress")}>
           <Spinner className="size-3" />
           Getting Certificate…
         </span>
       );
     case CertificateIssued:
       return (
-        <span
-          className={cn(
-            badge,
-            "inline-flex items-center gap-1.5",
-            staging ? "bg-warn/15 text-warn" : "bg-ok/15 text-ok",
-          )}
-        >
-          <Lock aria-hidden className="size-3" />
+        <span className={cn(badge, staging ? "text-warn" : "text-ok")}>
           HTTPS until {formatUTCDate(certificate.expires_at!)}
           {staging && ", untrusted by browsers"}
         </span>
       );
     case CertificateFailed:
-      return (
-        <span className={cn(badge, "bg-destructive/10 text-destructive")}>Certificate failed</span>
-      );
+      return <span className={cn(badge, "text-destructive")}>Certificate failed</span>;
     default:
       return null;
   }
@@ -618,7 +733,7 @@ function Wires({
               x={mid}
               y={(from + to) / 2 - 6}
               textAnchor="middle"
-              className="fill-warn font-mono text-2xs"
+              className="fill-muted-foreground font-mono text-2xs"
             >
               {label}
             </text>

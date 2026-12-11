@@ -3,7 +3,10 @@ import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import {
   AppStateRunning,
   AppStateStopped,
+  BuildDockerfile,
   BuildImage,
+  BuildRailpack,
+  CertificateFailed,
   type Deployment,
   DeploymentFailed,
 } from "@/api/generated/domain";
@@ -30,7 +33,7 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
-import { AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
+import { AppStatus, DeploymentStatus, largePill, pillClass } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Modal } from "@/components/dialog";
@@ -39,16 +42,13 @@ import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
-import { StateButtons } from "@/components/state-buttons";
+import { Time } from "@/components/time";
+import { explainDeployError } from "@/lib/explain";
+import { docs } from "@/lib/docs";
+import { CopyButton } from "@/components/copy-button";
+import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
-import {
-  formatAge,
-  formatRevision,
-  formatTook,
-  formatUTCDateTime,
-  revisionLabel,
-  startedAt,
-} from "@/lib/format";
+import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
@@ -95,17 +95,36 @@ export function AppPage() {
           label: project.data?.name ?? "Project",
         },
       ]}
-      badge={<AppStatus state={state} newest={deployments.data?.[0]} large />}
+      badge={
+        // A status region, so a change of state is read out as it happens.
+        <span role="status" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+          <AppStatus state={state} newest={deployments.data?.[0]} large />
+          {app.data.domains.some(
+            (d) => d.enabled && d.certificate.status === CertificateFailed,
+          ) && (
+            <Link
+              to={`/apps/${encodeURIComponent(appId)}/domains`}
+              className={cn(
+                pillClass,
+                largePill,
+                "bg-destructive-soft text-destructive no-underline",
+              )}
+            >
+              Certificate failed
+            </Link>
+          )}
+        </span>
+      }
       meta={
         deployments.data && <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
       }
       actions={
         hasLiveDeployment(state) ? (
           <AppStateButtons app={app.data}>
-            <DeployButton appId={appId} />
+            <DeployButton appId={appId} what={deployWhat(app.data)} />
           </AppStateButtons>
         ) : (
-          <DeployButton appId={appId} />
+          <DeployButton appId={appId} what={deployWhat(app.data)} />
         )
       }
       tabs={<AppTabs app={app.data} deployments={deployments.data} />}
@@ -116,12 +135,17 @@ export function AppPage() {
   );
 }
 
+// What Deploy runs: the Image, or the newest commit on the branch.
+const deployWhat = (app: App) =>
+  app.build_type === BuildImage ? app.image : `the newest commit on ${app.branch}`;
+
 // Stop and Restart while the App runs, Start once stopped, then `children`; a
 // refusal shows under them. Only for an App with a live Deployment. Stop
 // asks first, naming what stops answering: it takes the App offline.
+// Restart asks too when the App has a Domain: it stops, then starts.
 function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
   const action = useAppAction(app.id);
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState<StateAction>();
   // As the header's Domain link counts them: a redirect serves no content of its own.
   const served = app.domains.filter((d) => d.enabled && !d.redirect_to).map((d) => d.hostname);
   return (
@@ -131,11 +155,56 @@ function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
         disabled={action.isPending}
         pending={action.isPending ? action.variables : undefined}
         error={action.error}
-        onAction={(name) => (name === "stop" ? setConfirming(true) : action.mutate(name))}
+        onAction={(name) =>
+          name === "stop" || (name === "restart" && served.length > 0)
+            ? setConfirming(name)
+            : action.mutate(name)
+        }
       >
         {children}
       </StateButtons>
-      <Modal open={confirming} onClose={() => setConfirming(false)} width="md" described lazy>
+      <Modal
+        open={confirming === "restart"}
+        onClose={() => setConfirming(undefined)}
+        width="md"
+        described
+        lazy
+      >
+        {({ titleId, descriptionId, close }) => (
+          <div className="grid gap-4 p-5">
+            <h2 id={titleId} className="m-0 text-base font-semibold">
+              Restart {app.name}?
+            </h2>
+            <p id={descriptionId} className="m-0 text-meta">
+              Its container stops and starts again, so{" "}
+              <span className="font-mono">{served.join(", ")}</span>{" "}
+              {served.length > 1 ? "stop" : "stops"} answering for a few seconds.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={close} className={buttonClass.secondary}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={buttonClass.primary}
+                onClick={() => {
+                  close();
+                  action.mutate("restart");
+                }}
+              >
+                Restart App
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+      <Modal
+        open={confirming === "stop"}
+        onClose={() => setConfirming(undefined)}
+        width="md"
+        described
+        lazy
+      >
         {({ titleId, descriptionId, close }) => (
           <div className="grid gap-4 p-5">
             <h2 id={titleId} className="m-0 text-base font-semibold">
@@ -213,16 +282,27 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
                 stopped ? "text-muted-foreground" : "text-primary",
               )}
             />
-            {stopped && ": stopped, so nothing is serving it."}
           </p>
+          {stopped && <p className="m-0">Stopped, so nothing is serving it.</p>}
           <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
             {(
               [
-                [revisionLabel(deployment), <Commit sha={deployment.commit} />],
-                ["Ref", <Mono>{deployment.ref}</Mono>],
+                // One fact, as the Mono Means Machine Rule reads a Revision.
                 [
-                  stopped ? "Deployed" : "Live since",
-                  deployment.finished_at ? `${formatUTCDateTime(deployment.finished_at)} UTC` : "–",
+                  "Revision",
+                  <>
+                    <Mono>{deployment.ref}</Mono>
+                    {deployment.commit && (
+                      <>
+                        {" @ "}
+                        <Commit sha={deployment.commit} />
+                      </>
+                    )}
+                  </>,
+                ],
+                [
+                  stopped ? "Deployed" : "Went live",
+                  deployment.finished_at ? <Time at={deployment.finished_at} /> : "–",
                 ],
               ] as [string, ReactNode][]
             ).map(([term, value]) => (
@@ -232,15 +312,15 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
               </div>
             ))}
           </dl>
-          {app.state === AppStateRunning && <Usage appId={app.id} />}
+          {app.state === AppStateRunning && <Usage app={app} />}
         </>
       ) : (
-        <p className="m-0">
-          <span className="font-semibold text-foreground">
+        <>
+          <p className="m-0 font-semibold text-foreground">
             <DomainLink app={app} />
-          </span>
-          : no live Deployment, so nothing is serving it.
-        </p>
+          </p>
+          <p className="m-0">No live Deployment, so nothing is serving it.</p>
+        </>
       )}
     </section>
   );
@@ -260,25 +340,97 @@ export function AppOverviewTab() {
   return (
     <>
       {newest?.status === DeploymentFailed && app.state !== AppStateStopped && (
-        <NewestFailed deployment={newest} live={!!live} />
+        <NewestFailed app={app} deployment={newest} live={!!live} />
       )}
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
-      <AppLog
-        app={app}
-        liveID={live?.id}
-        logClass="max-h-72"
-        action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
-      />
-      <Recent deployments={deployments} all={`${base}/deployments`} />
+      {deployments.length === 0 ? (
+        <FirstDeploy app={app} base={base} />
+      ) : (
+        <>
+          {/* With nothing live there is nothing to follow, and the header says so already. */}
+          {live && (
+            <AppLog
+              app={app}
+              liveID={live?.id}
+              // The last few lines; the Logs tab has the rest.
+              logClass="max-h-40"
+              action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
+            />
+          )}
+          <Recent deployments={deployments} all={`${base}/deployments`} />
+        </>
+      )}
     </>
+  );
+}
+
+/**
+ * Before an App's first Deployment, its Overview has no log and no
+ * history to show: it shows what the first Deployment will run with
+ * instead, each with the tab that changes it, then Deploy.
+ */
+function FirstDeploy({ app, base }: { app: App; base: string }) {
+  const items: [string, ReactNode, string][] = [
+    [
+      "Source",
+      app.build_type === BuildImage ? (
+        <Mono>{app.image}</Mono>
+      ) : (
+        <>
+          <Mono>{app.repo_url}</Mono> on <Mono>{app.branch}</Mono>
+        </>
+      ),
+      `${base}/settings`,
+    ],
+    ["Port", app.port ? <Mono>{app.port}</Mono> : "Detected on deploy", `${base}/settings`],
+    ["Env vars", app.env_names.length ? `${app.env_names.length} set` : "None yet", `${base}/env`],
+    [
+      "Domains",
+      app.domains.length ? (
+        <DomainLink app={app} />
+      ) : (
+        "None: only Apps in its Project will reach it"
+      ),
+      `${base}/domains`,
+    ],
+  ];
+  return (
+    <Panel title="Before the first Deployment">
+      <dl className="m-0 grid gap-x-6 gap-y-2.5 px-4 py-3 text-meta sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
+        {items.map(([term, value, to]) => (
+          <div key={term} className="contents">
+            <dt className="text-muted-foreground">{term}</dt>
+            <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{value}</dd>
+            <dd className="m-0 max-sm:mb-2">
+              <TabLink to={to}>Change</TabLink>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
+        <p className="m-0 text-meta text-muted-foreground">
+          Its log and Deployments show here once it's deployed.
+        </p>
+        <DeployButton appId={app.id} what={deployWhat(app)} />
+      </div>
+    </Panel>
   );
 }
 
 // Why the newest Deployment failed, first on the Overview, with its log and,
 // once it resolved a revision, a retry of it. Not while stopped, as the
 // Overview's needs-attention block leaves it out too.
-function NewestFailed({ deployment: d, live }: { deployment: Deployment; live: boolean }) {
+function NewestFailed({
+  app,
+  deployment: d,
+  live,
+}: {
+  app: App;
+  deployment: Deployment;
+  live: boolean;
+}) {
+  const explained = explainDeployError(d.error);
   return (
     <section
       aria-label="Newest Deployment failed"
@@ -288,19 +440,34 @@ function NewestFailed({ deployment: d, live }: { deployment: Deployment; live: b
         The newest Deployment failed {formatAge(d.finished_at ?? d.created_at)}
       </h2>
       <div className="grid gap-3 px-4 py-3 text-meta">
-        <p className="m-0 font-medium break-words whitespace-pre-wrap text-destructive">
-          {d.error || "It failed without a reason: its Deployment Log may say more."}
-        </p>
+        {explained ? (
+          <div className="grid gap-1">
+            <p className="m-0 font-medium">{explained.says}</p>
+            <p className="m-0 font-mono text-code break-words whitespace-pre-wrap text-muted-foreground">
+              {d.error}
+            </p>
+          </div>
+        ) : (
+          <p className="m-0 font-medium break-words whitespace-pre-wrap text-destructive">
+            {d.error || "It failed without a reason: its Deployment Log may say more."}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <p className="m-0 text-muted-foreground">
-            {live
-              ? "The previous Deployment is still live, so the App keeps serving."
-              : "No Deployment is live, so nothing is serving the App."}
+            {live && "The previous Deployment is still live, so the App keeps serving."}
           </p>
           <span className="flex flex-wrap items-center gap-3">
+            {explained?.edit && (
+              <EditAppButton app={app} fix={{ label: explained.edit, failure: explained.says }} />
+            )}
             <DeploymentLink deployment={d} label="View Deployment Log" />
             {isEarlier(d) && (
-              <RedeployButton appId={d.app_id} deploymentId={d.id} revision={revisionLabel(d)} />
+              <RedeployButton
+                appId={d.app_id}
+                deploymentId={d.id}
+                revision={revisionLabel(d)}
+                stay
+              />
             )}
           </span>
         </div>
@@ -315,7 +482,7 @@ function NewestFailed({ deployment: d, live }: { deployment: Deployment; live: b
 function OutOfMemory({ app, at }: { app: App; at: string }) {
   return (
     <OutOfMemoryNotice dismiss={useDismissAppOutOfMemory(app.id)}>
-      {app.name} was killed for running out of memory at {formatUTCDateTime(at)} UTC.{" "}
+      {app.name} was killed for running out of memory <Time at={at} />.{" "}
       <Link to={`/apps/${encodeURIComponent(app.id)}/settings`} className="font-medium">
         Raise its memory Limit
       </Link>
@@ -325,10 +492,10 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
 
 // The live container's memory against its limit and its CPU now; none
 // while it isn't running (a 409), as a stopped Database shows none.
-function Usage({ appId }: { appId: string }) {
-  const stats = useAppStats(appId, true);
+function Usage({ app }: { app: App }) {
+  const stats = useAppStats(app.id, true);
   if (stats.error instanceof ApiError && stats.error.status === 409) return null;
-  return <UsageFacts stats={stats.data} />;
+  return <UsageFacts stats={stats.data} noLimit={!app.memory_limit_mb} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */
@@ -385,6 +552,7 @@ export function AppSettingsTab() {
         <Facts facts={settings(app, liveOf(deployments))} />
       </Panel>
       <LimitsPanel app={app} />
+      <ApiPanel app={app} />
       <section
         aria-label="Delete this App"
         className="rounded-md border border-destructive/30 bg-card shadow-card"
@@ -404,6 +572,30 @@ export function AppSettingsTab() {
   );
 }
 
+// How to deploy the App from a script or CI: the API, with the Admin Token.
+function ApiPanel({ app }: { app: App }) {
+  const curl = `curl -X POST ${window.location.origin}/api/v1/apps/${app.id}/deployments -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN"`;
+  return (
+    <Panel title="API">
+      <div className="grid gap-2 px-4 py-3 text-meta">
+        <p className="m-0 max-w-[70ch] text-muted-foreground">
+          Deploy from a script or CI with the Admin Token, kept as PANTALAN_ADMIN_TOKEN in{" "}
+          <Mono>/etc/pantalan/pantalan.env</Mono> on the Node.{" "}
+          <a href={docs.adminAccount} target="_blank" rel="noreferrer" className="text-primary">
+            Learn more
+          </a>
+        </p>
+        <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2">
+          <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
+            {curl}
+          </code>
+          <CopyButton text={curl} />
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 // live is the Deployment serving the App now, if any: with no port of
 // its own, the App listens on the port that Deployment detected.
 function settings(app: App, live?: Deployment): [string, ReactNode][] {
@@ -416,7 +608,7 @@ function settings(app: App, live?: Deployment): [string, ReactNode][] {
           ["Repository", <Mono>{app.repo_url}</Mono>] as [string, ReactNode],
           ["Branch", <Mono>{app.branch}</Mono>] as [string, ReactNode],
         ]),
-    ["Build type", app.build_type],
+    ["Build type", buildTypes[app.build_type] ?? app.build_type],
     [
       "Port",
       app.port ? (
@@ -429,9 +621,15 @@ function settings(app: App, live?: Deployment): [string, ReactNode][] {
         "Detect automatically"
       ),
     ],
-    ["Created", `${formatUTCDateTime(app.created_at)} UTC`],
+    ["Created", <Time at={app.created_at} />],
   ];
 }
+
+const buildTypes: Record<string, string> = {
+  [BuildImage]: "Docker image",
+  [BuildDockerfile]: "Dockerfile",
+  [BuildRailpack]: "Railpack",
+};
 
 // One label when every Deployment resolved the same kind, as a Source change mixes them.
 function revisionHeading(deployments: Deployment[]) {
@@ -449,7 +647,7 @@ function Recent({ deployments, all }: { deployments: Deployment[]; all: string }
     <Panel title="Recent Deployments">
       <Table
         bare
-        head={["Status", "Deployment", revisionHeading(shown), "Started (UTC)", "Took"]}
+        head={["Status", "Deployment", revisionHeading(shown), "Started", "Took"]}
         empty={deployments.length === 0 && "Not deployed yet."}
       >
         {shown.map((d) => (
@@ -463,7 +661,9 @@ function Recent({ deployments, all }: { deployments: Deployment[]; all: string }
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(startedAt(d))}</Td>
+            <Td>
+              <Time at={startedAt(d)} />
+            </Td>
             <Td>
               <Took deployment={d} />
             </Td>
@@ -490,7 +690,7 @@ function History({ deployments }: { deployments: Deployment[] }) {
           "Deployment",
           "Ref",
           revisionHeading(deployments),
-          "Started (UTC)",
+          "Started",
           "Took",
           "Error",
         ]}
@@ -508,7 +708,9 @@ function History({ deployments }: { deployments: Deployment[] }) {
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(startedAt(d))}</Td>
+            <Td>
+              <Time at={startedAt(d)} />
+            </Td>
             <Td>
               <Took deployment={d} />
             </Td>

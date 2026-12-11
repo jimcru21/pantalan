@@ -34,7 +34,7 @@ export function Page({
   children?: ReactNode;
 }) {
   const heading = (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
       {up && (
         <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
           <span aria-hidden>← </span>
@@ -53,12 +53,23 @@ export function Page({
     </div>
   );
   return (
-    <main className="grid min-w-0 content-start">
-      <div className={cn("grid gap-4 border-b bg-card px-6 pt-5 max-sm:px-4", !tabs && "pb-5")}>
+    <main
+      id="main"
+      tabIndex={-1}
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start outline-none"
+    >
+      <div
+        className={cn(
+          "grid grid-cols-[minmax(0,1fr)] gap-4 border-b bg-card px-6 pt-5 max-sm:px-4",
+          !tabs && "pb-5",
+        )}
+      >
         {heading}
         {tabs}
       </div>
-      <div className="grid min-w-0 content-start gap-5 p-6 max-sm:p-4">{children}</div>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 p-6 max-sm:p-4">
+        {children}
+      </div>
     </main>
   );
 }
@@ -68,8 +79,11 @@ function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
     <nav aria-label="Breadcrumb" className="text-meta">
       <ol className="m-0 flex list-none flex-wrap gap-1.5 p-0">
         {crumbs.map((c) => (
-          <li key={c.to} className="flex gap-1.5 text-muted-foreground">
-            <Link to={c.to} className="text-muted-foreground no-underline hover:text-foreground">
+          <li key={c.to} className="flex items-center gap-1.5 text-muted-foreground">
+            <Link
+              to={c.to}
+              className="inline-flex items-center text-muted-foreground no-underline hover:text-foreground max-sm:min-h-6"
+            >
               {c.label}
             </Link>
             <span aria-hidden>/</span>

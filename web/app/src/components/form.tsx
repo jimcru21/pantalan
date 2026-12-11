@@ -8,24 +8,23 @@ import { ApiError } from "@/api/client";
 import { cn } from "@/lib/utils";
 
 const control =
-  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
+  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-ring/30 placeholder:text-muted-foreground aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
 
 /** Classes for a text <input> (or <select>) inside a Field. */
 export const inputClass = control;
 
+// A button's keyboard focus: an outline clear of its edge, in the ring colour, so it shows on any fill.
+export const focusRing =
+  "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+
 export const buttonClass = {
-  primary:
-    "inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70",
-  secondary:
-    "inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border bg-card px-3.5 py-2 font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60",
+  primary: `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) enabled:hover:brightness-110 disabled:cursor-default disabled:opacity-70 ${focusRing}`,
+  secondary: `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border bg-card px-3.5 py-2 font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60 ${focusRing}`,
   /** For what takes something down or away (Stop, Delete): red, so it never reads as Restart or Rename. */
-  danger:
-    "inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-destructive/40 bg-card px-3.5 py-2 font-medium text-destructive no-underline enabled:hover:bg-destructive-soft disabled:cursor-default disabled:opacity-60",
-  dangerSmall:
-    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-destructive/40 bg-card px-2.5 py-1 text-meta font-medium text-destructive no-underline enabled:hover:bg-destructive-soft disabled:cursor-default disabled:opacity-60",
-  small:
-    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60",
-  icon: "grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent disabled:cursor-default disabled:opacity-60",
+  danger: `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-destructive/40 bg-card px-3.5 py-2 font-medium text-destructive no-underline enabled:hover:bg-destructive-soft disabled:cursor-default disabled:opacity-60 ${focusRing}`,
+  dangerSmall: `inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-destructive/40 bg-card px-2.5 py-1 text-meta font-medium text-destructive no-underline enabled:hover:bg-destructive-soft disabled:cursor-default disabled:opacity-60 ${focusRing}`,
+  small: `inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60 ${focusRing}`,
+  icon: `grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-default disabled:opacity-60 ${focusRing}`,
 };
 
 /** What a Field hands its control: spread it onto the <input> or <select>. */

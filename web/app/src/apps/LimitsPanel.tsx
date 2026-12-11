@@ -80,9 +80,9 @@ export function LimitsPanel({ app }: { app: App }) {
             {input("cpu_limit", "decimal")}
           </Field>
           <Field
-            label="Memory limit (MB)"
+            label="Memory limit (MiB)"
             error={byField.memory_limit_mb}
-            hint="Whole MB, e.g. 512. Empty: no limit. Takes effect on the next Deployment."
+            hint="Whole MiB, e.g. 512. Empty: no limit. Takes effect on the next Deployment."
           >
             {input("memory_limit_mb", "numeric")}
           </Field>

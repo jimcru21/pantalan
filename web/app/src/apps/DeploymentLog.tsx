@@ -79,7 +79,10 @@ export function DeploymentLink({
   return (
     <Dialog
       label={label ?? d.id}
-      openerClass={cn("cursor-pointer text-primary hover:underline", !label && "font-mono")}
+      openerClass={cn(
+        "inline-flex cursor-pointer items-center text-primary hover:underline max-sm:min-h-6",
+        !label && "font-mono",
+      )}
       width="log"
       described={d.status === DeploymentFailed}
       lazy

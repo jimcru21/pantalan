@@ -10,7 +10,7 @@ const labels: Record<StateAction, string> = { stop: "Stop", start: "Start", rest
 /**
  * Stop and Restart (or Start) for something that runs, all disabled
  * together; the `pending` one, whose request is in flight, shows a
- * spinner. Stop is the danger button, set apart from the rest by a rule. `children` sits after them, and `error` shows under them.
+ * spinner. Stop is the danger button, set apart from the rest by a rule. `children` sits after them (but comes first in tab order: it is the main action), and `error` shows under them. The parent must be a flex box.
  */
 export function StateButtons({
   actions,
@@ -29,6 +29,8 @@ export function StateButtons({
 }) {
   return (
     <>
+      {/* First to tab to, as the page's main action, but shown after the rest. */}
+      {children && <span className="order-1 flex">{children}</span>}
       {actions.map((name, i) => (
         <Fragment key={name}>
           <button
@@ -49,9 +51,8 @@ export function StateButtons({
           )}
         </Fragment>
       ))}
-      {children}
       {error && (
-        <p role="alert" className="m-0 basis-full text-meta text-destructive">
+        <p role="alert" className="order-2 m-0 basis-full text-meta text-destructive">
           {error.message}
         </p>
       )}
