@@ -159,7 +159,7 @@ describe("the Overview's App list", () => {
     expect(within(building!).getAllByRole("link")[0]).toHaveTextContent("building");
     expect(within(stopped!).getAllByRole("link")[0]).toHaveTextContent("stopped");
     expect(within(stopped!).getByText("Stopped")).toBeInTheDocument();
-    expect(within(stopped!).getByText("Failed")).toBeInTheDocument();
+    expect(within(stopped!).getByText("Deploy failed")).toBeInTheDocument();
   });
 
   it("shows at most 8 Apps with 12 Projects, says how many, and links to all Projects", async () => {

@@ -1,16 +1,18 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import {
   AppStateRunning,
   AppStateStopped,
   BuildImage,
   type Deployment,
+  DeploymentFailed,
 } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import {
   hasLiveDeployment,
+  isEarlier,
   isNotFound,
   liveOf,
   useApp,
@@ -30,6 +32,9 @@ import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
 import { AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
+import { RedeployButton } from "@/apps/RedeployButton";
+import { Modal } from "@/components/dialog";
+import { buttonClass } from "@/components/form";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
@@ -37,12 +42,14 @@ import { Loading } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
 import { UsagePanel } from "@/components/usage";
 import {
+  formatAge,
   formatRevision,
   formatTook,
   formatUTCDateTime,
   revisionLabel,
   startedAt,
 } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -88,7 +95,7 @@ export function AppPage() {
           label: project.data?.name ?? "Project",
         },
       ]}
-      badge={<AppStatus state={state} newest={deployments.data?.[0]} />}
+      badge={<AppStatus state={state} newest={deployments.data?.[0]} large />}
       meta={
         deployments.data && <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
       }
@@ -110,19 +117,61 @@ export function AppPage() {
 }
 
 // Stop and Restart while the App runs, Start once stopped, then `children`; a
-// refusal shows under them. Only for an App with a live Deployment.
+// refusal shows under them. Only for an App with a live Deployment. Stop
+// asks first, naming what stops answering: it takes the App offline.
 function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
   const action = useAppAction(app.id);
+  const [confirming, setConfirming] = useState(false);
+  // As the header's Domain link counts them: a redirect serves no content of its own.
+  const served = app.domains.filter((d) => d.enabled && !d.redirect_to).map((d) => d.hostname);
   return (
-    <StateButtons
-      actions={app.state === AppStateStopped ? ["start"] : ["stop", "restart"]}
-      disabled={action.isPending}
-      pending={action.isPending ? action.variables : undefined}
-      error={action.error}
-      onAction={(name) => action.mutate(name)}
-    >
-      {children}
-    </StateButtons>
+    <>
+      <StateButtons
+        actions={app.state === AppStateStopped ? ["start"] : ["stop", "restart"]}
+        disabled={action.isPending}
+        pending={action.isPending ? action.variables : undefined}
+        error={action.error}
+        onAction={(name) => (name === "stop" ? setConfirming(true) : action.mutate(name))}
+      >
+        {children}
+      </StateButtons>
+      <Modal open={confirming} onClose={() => setConfirming(false)} width="md" described lazy>
+        {({ titleId, descriptionId, close }) => (
+          <div className="grid gap-4 p-5">
+            <h2 id={titleId} className="m-0 text-base font-semibold">
+              Stop {app.name}?
+            </h2>
+            <p id={descriptionId} className="m-0 text-meta">
+              Its container stops, so{" "}
+              {served.length > 0 ? (
+                <>
+                  <span className="font-mono">{served.join(", ")}</span>{" "}
+                  {served.length > 1 ? "stop" : "stops"} answering
+                </>
+              ) : (
+                "nothing can reach it"
+              )}{" "}
+              until you start it again.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={close} className={buttonClass.secondary}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={cn(buttonClass.primary, "bg-destructive")}
+                onClick={() => {
+                  close();
+                  action.mutate("stop");
+                }}
+              >
+                Stop App
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }
 
@@ -146,6 +195,8 @@ function AppTabs({ app, deployments }: AppTab) {
 
 // Under the title: the App's Domain, and the Deployment serving it now.
 function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment }) {
+  // Stopped, the live Deployment still holds the App's place but serves nothing.
+  const stopped = app.state === AppStateStopped;
   return (
     <section
       aria-label="Live Deployment"
@@ -153,18 +204,24 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
     >
       {deployment ? (
         <>
-          <DomainLink
-            app={app}
-            icon
-            className="text-sm font-semibold text-primary no-underline hover:underline"
-          />
+          <p className="m-0">
+            <DomainLink
+              app={app}
+              icon
+              className={cn(
+                "text-sm font-semibold no-underline hover:underline",
+                stopped ? "text-muted-foreground" : "text-primary",
+              )}
+            />
+            {stopped && ": stopped, so nothing is serving it."}
+          </p>
           <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
             {(
               [
                 [revisionLabel(deployment), <Commit sha={deployment.commit} />],
                 ["Ref", <Mono>{deployment.ref}</Mono>],
                 [
-                  "Live since",
+                  stopped ? "Deployed" : "Live since",
                   deployment.finished_at ? `${formatUTCDateTime(deployment.finished_at)} UTC` : "–",
                 ],
               ] as [string, ReactNode][]
@@ -189,27 +246,66 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
 }
 
 /**
- * The Overview tab: the out-of-memory notice, what's on its way, memory
- * and CPU while live and not stopped, the App Log, the newest Deployments.
+ * The Overview tab: why the newest Deployment failed, the out-of-memory
+ * notice, what's on its way, memory and CPU while live and not stopped,
+ * the App Log, the newest Deployments.
  */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
   if (!deployments) return null;
   const base = `/apps/${encodeURIComponent(app.id)}`;
   const live = liveOf(deployments);
+  const newest = deployments[0];
   return (
     <>
+      {newest?.status === DeploymentFailed && app.state !== AppStateStopped && (
+        <NewestFailed deployment={newest} live={!!live} />
+      )}
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
       {app.state === AppStateRunning && <Usage appId={app.id} />}
       <AppLog
         app={app}
         liveID={live?.id}
-        logClass="h-72"
+        logClass="max-h-72"
         action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
       />
       <Recent deployments={deployments} all={`${base}/deployments`} />
     </>
+  );
+}
+
+// Why the newest Deployment failed, first on the Overview, with its log and,
+// once it resolved a revision, a retry of it. Not while stopped, as the
+// Overview's needs-attention block leaves it out too.
+function NewestFailed({ deployment: d, live }: { deployment: Deployment; live: boolean }) {
+  return (
+    <section
+      aria-label="Newest Deployment failed"
+      className="min-w-0 overflow-hidden rounded-md border border-destructive/40 bg-card shadow-card"
+    >
+      <h2 className="m-0 bg-destructive-soft px-4 py-3 text-sm font-semibold text-destructive">
+        The newest Deployment failed {formatAge(d.finished_at ?? d.created_at)}
+      </h2>
+      <div className="grid gap-3 px-4 py-3 text-meta">
+        <p className="m-0 font-medium break-words whitespace-pre-wrap text-destructive">
+          {d.error || "It failed without a reason: its Deployment Log may say more."}
+        </p>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <p className="m-0 text-muted-foreground">
+            {live
+              ? "The previous Deployment is still live, so the App keeps serving."
+              : "No Deployment is live, so nothing is serving the App."}
+          </p>
+          <span className="flex flex-wrap items-center gap-3">
+            <DeploymentLink deployment={d} label="View Deployment Log" />
+            {isEarlier(d) && (
+              <RedeployButton appId={d.app_id} deploymentId={d.id} revision={revisionLabel(d)} />
+            )}
+          </span>
+        </div>
+      </div>
+    </section>
   );
 }
 
