@@ -43,9 +43,20 @@ export const appLooks: Record<AppState, { label: string; className: string }> = 
 /**
  * An App's pill, from its state, the same wherever the App shows. While
  * it has a live Deployment (running or stopped), its newest Deployment's
- * pill shows beside it when that one is on its way or failed.
+ * pill shows beside it when that one is on its way or failed, saying it's
+ * the deploy's ("Deploy failed"), not the App's.
  */
-export function AppStatus({ state, newest }: { state: AppState; newest?: Deployment }) {
+export function AppStatus({
+  state,
+  newest,
+  large,
+}: {
+  state: AppState;
+  newest?: Deployment;
+  large?: boolean;
+}) {
+  // The App's header shows it larger: it's the page's first fact.
+  const size = large ? "px-2.5 py-0.5 text-meta" : undefined;
   const look = appLooks[state];
   const newer =
     hasLiveDeployment(state) &&
@@ -53,11 +64,17 @@ export function AppStatus({ state, newest }: { state: AppState; newest?: Deploym
     (newest.status === DeploymentFailed || isInProgress(newest.status));
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <span className={cn(pillClass, look?.className ?? statusClass(undefined))}>
+      <span className={cn(pillClass, look?.className ?? statusClass(undefined), size)}>
         {state === AppStateDeploying && <Spinner className="size-3" />}
         {look?.label ?? state}
       </span>
-      {newer && <DeploymentStatus status={newest.status} />}
+      {newer && (
+        <DeploymentStatus
+          status={newest.status}
+          label={`Deploy ${(looks[newest.status]?.label ?? newest.status).toLowerCase()}`}
+          className={size}
+        />
+      )}
     </span>
   );
 }
@@ -67,10 +84,18 @@ export function AppStatus({ state, newest }: { state: AppState; newest?: Deploym
  * in-progress colour with a spinner on the way there, grey once
  * superseded. With no status, the App has never been deployed.
  */
-export function DeploymentStatus({ status }: { status?: Status }) {
-  const label = status === undefined ? "Not deployed" : (looks[status]?.label ?? status);
+export function DeploymentStatus({
+  status,
+  label,
+  className,
+}: {
+  status?: Status;
+  label?: string;
+  className?: string;
+}) {
+  label ??= status === undefined ? "Not deployed" : (looks[status]?.label ?? status);
   return (
-    <span className={cn(pillClass, statusClass(status))}>
+    <span className={cn(pillClass, statusClass(status), className)}>
       {status !== undefined && isInProgress(status) && <Spinner className="size-3" />}
       {label}
     </span>

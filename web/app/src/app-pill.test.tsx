@@ -22,6 +22,9 @@ const labels = [
   "Building",
   "Starting",
   "Live",
+  "Deploy failed",
+  "Deploy queued",
+  "Deploy building",
 ];
 
 /** Every pill label in el, sorted. */
@@ -39,10 +42,10 @@ const cases: { state: App["state"]; newest?: DeploymentStatus; want: string[] }[
   { state: "deploying", newest: "building", want: ["Deploying"] },
   { state: "failed", newest: "failed", want: ["Failed"] },
   { state: "running", newest: "live", want: ["Running"] },
-  { state: "running", newest: "failed", want: ["Running", "Failed"] },
-  { state: "running", newest: "building", want: ["Running", "Building"] },
+  { state: "running", newest: "failed", want: ["Running", "Deploy failed"] },
+  { state: "running", newest: "building", want: ["Running", "Deploy building"] },
   { state: "stopped", newest: "live", want: ["Stopped"] },
-  { state: "stopped", newest: "queued", want: ["Stopped", "Queued"] },
+  { state: "stopped", newest: "queued", want: ["Stopped", "Deploy queued"] },
 ];
 
 const app = anApp({ id: "app7", name: "shop" });
