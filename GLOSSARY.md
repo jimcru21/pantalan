@@ -40,6 +40,18 @@ _Avoid_: Plan, tier, performance preset
 The CPU and memory an **App** may use while it runs, each set by the **Admin** or left empty for no limit. A change takes effect on the App's next **Deployment**; building the App is not limited.
 _Avoid_: Size (for an App), resources, quota
 
+**Usage**:
+The CPU and memory an **App**, a **Database** or the **Node** uses, now and over the last 7 days; a **Database**'s also counts its open connections against its **Size**'s and the size of its data. An App's and a Database's Usage stays with them across **Deployments**, renames and moves, and goes when they are deleted; there is none for the time Pantalan isn't running.
+_Avoid_: Metrics, stats, monitoring, telemetry, resources
+
+**Traffic**:
+The requests the proxy passes to an **App** through its **Domains**, counted together over the last 7 days: how many, how many failed with a server error, and how long they took. A Domain that redirects adds none; the proxy failing to reach the App counts as a failure.
+_Avoid_: Metrics, requests, analytics, hits
+
+**Crash**:
+An **App**'s live container or a **Database**'s container stopping when the **Admin** didn't stop, restart, deploy, restore or resize it, out of memory included.
+_Avoid_: Restart, failure, die, exit
+
 **Volume**:
 A path inside an **App**'s container whose files Pantalan keeps across **Deployments**, restarts and rollbacks: the App's own storage. An App can have several; each stays with its App when the App is renamed or moves **Project**, and its files are lost when it is removed or its App is deleted.
 _Avoid_: Disk, mount, persistent storage, bind mount
