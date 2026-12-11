@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"maps"
 	"net/http"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 )
 
 // Stop, Start and Restart of an App: they act on its live Deployment's container,
@@ -74,16 +72,7 @@ func TestAStoppedAppStaysStoppedAcrossARestartWithItsDomainsStillRouted(t *testi
 	ctr := s.liveContainer(app)
 	s.appAction(app, "stop")
 
-	// A restart: a new Deployer with an empty route table on the same store.
-	router := newFakeRouter()
-	restarted := service.NewDeployer(service.DeployerDeps{
-		Apps: s.store, Deployments: s.store, Runtime: s.runtime, Health: s.health,
-		Router: router, Scheduler: &fakeScheduler{}, DataDir: s.dataDir, Log: slog.New(slog.DiscardHandler),
-		Builders: map[domain.BuildType]service.Builder{},
-	})
-	if err := restarted.Recover(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	s.restart()
 
 	if s.running(ctr) {
 		t.Error("the container runs again after a restart")
@@ -93,7 +82,7 @@ func TestAStoppedAppStaysStoppedAcrossARestartWithItsDomainsStillRouted(t *testi
 	}
 	// Still routed to the stopped container, so the proxy answers its 502.
 	want := map[string]string{"shop.example.test": s.upstreamOf(app, live)}
-	if got := router.table(); !maps.Equal(got, want) {
+	if got := s.router.table(); !maps.Equal(got, want) {
 		t.Errorf("routes after a restart = %v, want %v", got, want)
 	}
 }

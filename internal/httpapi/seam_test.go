@@ -27,9 +27,9 @@ import (
 // The HTTP seam: Pantalan as pantalan.Start wires it, its handlers served
 // over TLS by httptest, on the real services and workers and a real
 // SQLite store in a temp dir. Fakes stand in only at the edges
-// (fakes_test.go). Tests drive
-// it with HTTP requests and assert only on the status, headers and body
-// of the response; the services and fakes are for setting a scene up.
+// (fakes_test.go). Tests drive it with HTTP requests and assert only on
+// the status, headers and body of the response; the services and fakes
+// are for setting a scene up.
 
 // adminToken is the Admin Token the seam's handler is configured with.
 const adminToken = "test-token"
@@ -260,10 +260,13 @@ func (s *seam) start() {
 
 // restart simulates a restart of Pantalan: it stops, and starts again on
 // the same store, runtime, certificate files and clock, its handlers
-// served on the same servers.
+// served on the same servers. The proxy's route table is in memory, so
+// it starts empty.
 func (s *seam) restart() {
 	s.t.Helper()
 	s.stop()
+	s.router = newFakeRouter()
+	s.edges.Router = s.router
 	s.start()
 }
 

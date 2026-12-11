@@ -32,11 +32,11 @@ Dependency rule: `domain` imports nothing internal. `service` imports only
 `domain`. Adapters import `service` and `domain`, never each other.
 `internal/pantalan` wires the services and the HTTP handlers from ports,
 runs startup recovery and starts the background workers (ADR 0010); it
-imports `service`, `httpapi` and `dashboard`, never an adapter. Only
-`cmd/pantalan` imports the adapters: it builds them and hands them to
-`pantalan.Start`, as the httpapi test seam hands it fakes. This keeps the deploy pipeline testable
-with fakes (`service/deployer_test.go`) and lets each adapter be replaced on
-its own. Small stdlib-only helpers that several adapters share and that
+imports `domain`, `service`, `httpapi` and `dashboard`, never an adapter.
+Only `cmd/pantalan` imports the adapters: it builds them and hands them
+to `pantalan.Start`, as the httpapi test seam hands it fakes. This keeps
+the deploy pipeline testable with fakes (`service/deployer_test.go`) and
+lets each adapter be replaced on its own. Small stdlib-only helpers that several adapters share and that
 import nothing internal (`execx`, `sessioncookie`) aren't adapters, and
 any adapter may import them.
 

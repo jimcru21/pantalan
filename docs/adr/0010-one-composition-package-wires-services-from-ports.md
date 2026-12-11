@@ -4,7 +4,7 @@ status: accepted
 
 # One composition package wires the services from ports
 
-`internal/pantalan` builds every service and the HTTP handlers, runs startup recovery in order and starts the background workers, all from the adapters it is handed (issue #264). `cmd/pantalan` builds the real adapters and hands them in; the httpapi test seam hands in fakes. The package imports `service`, `httpapi` and `dashboard`, never an adapter, so `cmd/pantalan` is still the only package that imports the adapters. This was decided so that the startup order and the workers live in one place, and every httpapi test runs the wiring production runs, because before this the wiring was typed out by hand in both `serve.go` and `seam_test.go`, and the two drifted.
+`internal/pantalan` builds every service and the HTTP handlers, runs startup recovery in order and starts the background workers, all from the adapters it is handed (issue #264). `cmd/pantalan` builds the real adapters and hands them in; the httpapi test seam hands in fakes. The package imports `domain`, `service`, `httpapi` and `dashboard`, never an adapter, so `cmd/pantalan` is still the only package that imports the adapters. This was decided so that the startup order and the workers live in one place, and every httpapi test runs the wiring production runs, because before this the wiring was typed out by hand in both `serve.go` and `seam_test.go`, and the two drifted.
 
 ## Considered Options
 
