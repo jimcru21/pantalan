@@ -43,7 +43,7 @@ func (h *handler) addDomain(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusCreated, appOf(app))
+	h.writeApp(w, r, http.StatusCreated, app)
 }
 
 // updateDomain changes a Domain of an App and answers the App. The routes
@@ -59,7 +59,7 @@ func (h *handler) updateDomain(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, appOf(app))
+	h.writeApp(w, r, http.StatusOK, app)
 }
 
 // retryCertificate requests a Domain's failed Certificate again at once
@@ -70,7 +70,7 @@ func (h *handler) retryCertificate(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, appOf(app))
+	h.writeApp(w, r, http.StatusOK, app)
 }
 
 // removeDomain removes a Domain from an App and answers the App. The
@@ -81,5 +81,5 @@ func (h *handler) removeDomain(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, appOf(app))
+	h.writeApp(w, r, http.StatusOK, app)
 }

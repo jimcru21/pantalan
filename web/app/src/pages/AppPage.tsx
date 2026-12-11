@@ -1,10 +1,22 @@
 import type { ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
-import { BuildImage, type Deployment } from "@/api/generated/domain";
+import {
+  AppStateRunning,
+  AppStateStopped,
+  BuildImage,
+  type Deployment,
+} from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
-import { isNotFound, isStopped, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
+import {
+  hasLiveDeployment,
+  isNotFound,
+  liveOf,
+  useApp,
+  useAppStats,
+  useDeployments,
+} from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -16,7 +28,7 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
-import { DeploymentStatus, StoppedPill } from "@/apps/DeploymentStatus";
+import { AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
@@ -65,7 +77,7 @@ export function AppPage() {
     );
   }
 
-  const live = liveOf(deployments.data);
+  const state = app.data.state;
   return (
     <Page
       title={app.data.name}
@@ -76,19 +88,12 @@ export function AppPage() {
           label: project.data?.name ?? "Project",
         },
       ]}
-      // Live while one serves (Stopped if the Admin stopped it), else
-      // how the newest Deployment went.
-      badge={
-        deployments.data &&
-        (live && isStopped(app.data) ? (
-          <StoppedPill />
-        ) : (
-          <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
-        ))
+      badge={<AppStatus state={state} newest={deployments.data?.[0]} />}
+      meta={
+        deployments.data && <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
       }
-      meta={deployments.data && <LiveDeployment app={app.data} deployment={live} />}
       actions={
-        live ? (
+        hasLiveDeployment(state) ? (
           <AppStateButtons app={app.data}>
             <DeployButton appId={appId} />
           </AppStateButtons>
@@ -110,7 +115,7 @@ function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
   const action = useAppAction(app.id);
   return (
     <StateButtons
-      actions={isStopped(app) ? ["start"] : ["stop", "restart"]}
+      actions={app.state === AppStateStopped ? ["start"] : ["stop", "restart"]}
       disabled={action.isPending}
       pending={action.isPending ? action.variables : undefined}
       error={action.error}
@@ -196,7 +201,7 @@ export function AppOverviewTab() {
     <>
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
-      {live && !isStopped(app) && <Usage appId={app.id} />}
+      {app.state === AppStateRunning && <Usage appId={app.id} />}
       <AppLog
         app={app}
         liveID={live?.id}

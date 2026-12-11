@@ -42,31 +42,29 @@ func (s *Store) GetDeployment(ctx context.Context, id string) (domain.Deployment
 
 // ListDeployments returns an app's deployments, newest first.
 func (s *Store) ListDeployments(ctx context.Context, appID string) ([]domain.Deployment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deploymentColumns+` FROM deployments
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments
 		WHERE app_id = ? ORDER BY created_at DESC, id DESC`, appID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	deps := []domain.Deployment{}
-	for rows.Next() {
-		dep, err := scanDeployment(rows)
-		if err != nil {
-			return nil, err
-		}
-		deps = append(deps, dep)
-	}
-	return deps, rows.Err()
 }
 
 // LatestDeployments returns the newest deployment of every app that has
 // one, in one query, ordered as ListDeployments would put them first.
 func (s *Store) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deploymentColumns+` FROM (
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM (
 		SELECT `+deploymentColumns+`, ROW_NUMBER() OVER (
 			PARTITION BY app_id ORDER BY created_at DESC, id DESC) AS newest
 		FROM deployments)
 		WHERE newest = 1`)
+}
+
+// LiveDeployments returns the live deployment of every app that has one,
+// in one query.
+func (s *Store) LiveDeployments(ctx context.Context) ([]domain.Deployment, error) {
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments WHERE status = ?`,
+		string(domain.DeploymentLive))
+}
+
+func (s *Store) queryDeployments(ctx context.Context, query string, args ...any) ([]domain.Deployment, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

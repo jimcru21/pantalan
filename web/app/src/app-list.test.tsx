@@ -83,7 +83,6 @@ describe("the Overview's App list", () => {
           app("failed", "failed", 200),
           app("mid-live", "superseded", 30),
         ]),
-        "GET /api/v1/apps/failed/deployments": () => json([]),
       },
     });
 
@@ -105,7 +104,7 @@ describe("the Overview's App list", () => {
           anAppListItem({
             id: "stopped",
             name: "stopped",
-            run_state: "stopped",
+            state: "stopped",
             latest_deployment: aDeployment({
               id: "dep-s",
               app_id: "stopped",
@@ -125,7 +124,7 @@ describe("the Overview's App list", () => {
     expect(stopped).not.toHaveTextContent("Live");
   });
 
-  it("shows a stopped App as Stopped, and no trouble, whatever its newest Deployment did", async () => {
+  it("shows a stopped App as Stopped beside its newer failed Deployment, and no trouble", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -134,7 +133,7 @@ describe("the Overview's App list", () => {
           anAppListItem({
             id: "stopped",
             name: "stopped",
-            run_state: "stopped",
+            state: "stopped",
             latest_deployment: aDeployment({
               id: "dep-s",
               app_id: "stopped",
@@ -153,8 +152,6 @@ describe("the Overview's App list", () => {
             }),
           }),
         ]),
-        // Its failed build still shows under Attention.
-        "GET /api/v1/apps/stopped/deployments": () => json([]),
       },
     });
 
@@ -162,7 +159,7 @@ describe("the Overview's App list", () => {
     expect(within(building!).getAllByRole("link")[0]).toHaveTextContent("building");
     expect(within(stopped!).getAllByRole("link")[0]).toHaveTextContent("stopped");
     expect(within(stopped!).getByText("Stopped")).toBeInTheDocument();
-    expect(stopped).not.toHaveTextContent("Failed");
+    expect(within(stopped!).getByText("Failed")).toBeInTheDocument();
   });
 
   it("shows at most 8 Apps with 12 Projects, says how many, and links to all Projects", async () => {

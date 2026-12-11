@@ -1,9 +1,11 @@
 // The Apps API (GET /api/v1/apps and an App's own routes), as TanStack
 // queries. Apps are addressed by ID: names aren't unique.
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
 import {
-  AppStopped,
+  type AppState,
+  AppStateRunning,
+  AppStateStopped,
   CertificatePending,
   type Deployment,
   DeploymentBuilding,
@@ -76,12 +78,26 @@ export function useApp(appId: string) {
 /**
  * An App's Deployments, newest first. Polled every 2 s while any of them is
  * on its way (queued, building or starting), so status moves on screen;
- * once all are final the polling stops.
+ * once all are final the polling stops. When one that was on its way
+ * finishes, the App and the Apps list are read again, as their state may
+ * have changed with it.
  */
 export function useDeployments(appId: string) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: appKeys.deployments(appId),
-    queryFn: () => request<Deployment[]>(appPaths.deployments(appId)),
+    queryFn: async () => {
+      const before = queryClient.getQueryData<Deployment[]>(appKeys.deployments(appId));
+      const deployments = await request<Deployment[]>(appPaths.deployments(appId));
+      const finished = (d: Deployment) =>
+        !isInProgress(d.status) &&
+        before?.some((b) => b.id === d.id && isInProgress(b.status)) === true;
+      if (deployments.some(finished)) {
+        void queryClient.invalidateQueries({ queryKey: appKeys.app(appId), exact: true });
+        void queryClient.invalidateQueries({ queryKey: appKeys.list, exact: true });
+      }
+      return deployments;
+    },
     retry: retryUnlessAnswered,
     refetchInterval: (query) =>
       query.state.data?.some((d) => isInProgress(d.status)) ? statusPollMs : false,
@@ -126,16 +142,9 @@ export function liveOf(deployments: Deployment[] | undefined): Deployment | unde
   return deployments?.find((d) => d.status === DeploymentLive);
 }
 
-/**
- * Whether the Admin stopped the App: shown Stopped, and no trouble,
- * whatever a newer Deployment of it is doing. A run state only means
- * something while the App has a live Deployment, and a stopped one always
- * has: it's recorded only while one is live, and the next one going live
- * records the App running. So a list row, whose latest Deployment can't
- * say whether one is live, needs nothing more.
- */
-export function isStopped(app: App): boolean {
-  return app.run_state === AppStopped;
+/** Whether an App in state has a live Deployment: it runs, or the Admin stopped it. */
+export function hasLiveDeployment(state: AppState): boolean {
+  return state === AppStateRunning || state === AppStateStopped;
 }
 
 /**
@@ -144,7 +153,7 @@ export function isStopped(app: App): boolean {
  * stopped (2).
  */
 export function troubleRank(app: AppListItem): number {
-  if (isStopped(app)) return 2;
+  if (app.state === AppStateStopped) return 2;
   const status = app.latest_deployment?.status;
   return status === DeploymentFailed ? 0 : status && isInProgress(status) ? 1 : 2;
 }

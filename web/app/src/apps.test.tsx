@@ -20,23 +20,25 @@ describe("the old Apps address", () => {
 describe("a Project's Apps", () => {
   it("update their status on their own every 5 s", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let status = "building";
+    let [state, status] = ["deploying", "building"];
     renderApp("/projects/p1", {
       api: {
         ...projectPageApi(aProject()),
         "GET /api/v1/apps": () =>
-          json<AppListItem[]>([anAppListItem({ latest_deployment: aDeployment({ status }) })]),
+          json<AppListItem[]>([
+            anAppListItem({ state, latest_deployment: aDeployment({ status }) }),
+          ]),
       },
     });
     const card = () => within(screen.getByRole("list", { name: "Apps" })).getByRole("listitem");
     await screen.findByRole("list", { name: "Apps" });
-    expect(card()).toHaveTextContent("Building");
+    expect(card()).toHaveTextContent("Deploying");
 
-    status = "live";
+    [state, status] = ["running", "live"];
     await act(() => vi.advanceTimersByTimeAsync(4_000));
-    expect(card()).toHaveTextContent("Building");
+    expect(card()).toHaveTextContent("Deploying");
     await act(() => vi.advanceTimersByTimeAsync(1_000));
-    expect(card()).toHaveTextContent("Live");
+    expect(card()).toHaveTextContent("Running");
   });
 
   it("pause while the browser tab is hidden and catch up on return", async () => {
@@ -164,9 +166,9 @@ describe("an App's page", () => {
     const current = await screen.findByRole("region", { name: "Live Deployment" });
     expect(current).toHaveTextContent(/Commit\s*1111111/);
     expect(current).toHaveTextContent(/Ref\s*v1/);
-    // Live, though a newer Deployment failed and another is queued.
+    // Running, though a newer Deployment failed and another is queued.
     expect(screen.getByRole("heading", { level: 1, name: "shop" }).parentElement).toHaveTextContent(
-      "Live",
+      "Running",
     );
   });
 
@@ -196,7 +198,9 @@ describe("an App's page", () => {
   });
 
   it("shows no usage on Overview with no live Deployment", async () => {
-    const { calls } = renderApp("/apps/app7", { api: appPageApi(app, [queued, failed]) });
+    const { calls } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, state: "deploying" }, [queued, failed]),
+    });
 
     await screen.findByRole("region", { name: "Recent Deployments" });
     expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
@@ -320,7 +324,7 @@ describe("an App's page", () => {
   });
 
   it("says when nothing is live and it has never been deployed", async () => {
-    renderApp("/apps/app7", { api: appPageApi(app, []) });
+    renderApp("/apps/app7", { api: appPageApi({ ...app, state: "not_deployed" }, []) });
 
     const current = await screen.findByRole("region", { name: "Live Deployment" });
     expect(current).toHaveTextContent("no live Deployment");

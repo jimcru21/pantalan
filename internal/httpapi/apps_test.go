@@ -14,6 +14,7 @@ type listedApp struct {
 	Name             string   `json:"name"`
 	InternalName     string   `json:"internal_name"`
 	Branch           string   `json:"branch"`
+	State            string   `json:"state"`
 	Links            []string `json:"links"`
 	LatestDeployment *struct {
 		ID     string `json:"id"`

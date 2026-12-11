@@ -87,6 +87,8 @@ type seam struct {
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
+	// deploymentReads counts the Deployer's reads of Deployments.
+	deploymentReads *countedDeployments
 	// projectID is the Project createApp puts Apps in (see project).
 	projectID string
 }
@@ -170,6 +172,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		stopping:  make(chan struct{}),
 		store:     store,
 	}
+	s.deploymentReads = &countedDeployments{Store: store}
 	s.builder = &fakeBuilder{docker: s.runtime}
 	s.docker = &fakeDocker{clock: s.clock}
 	s.admins = service.NewAdminService(service.AdminDeps{
@@ -190,7 +193,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.noHTTPS = cfg.noHTTPS
 	s.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
-		Deployments:   store,
+		Deployments:   s.deploymentReads,
 		Source:        s.source,
 		GitHub:        github,
 		Builders:      map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},

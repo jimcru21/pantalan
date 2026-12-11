@@ -40,17 +40,17 @@ func (s *seam) running(id string) bool {
 func TestStoppingAnAppStopsItsLiveContainerAndRecordsItStopped(t *testing.T) {
 	s := newSeam(t)
 	app, ctr := s.liveApp("shop")
-	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "running" {
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "running" {
 		t.Errorf("GET a live App = %q, want running", got.body)
 	}
 
-	if got := s.appAction(app, "stop"); field(t, got, "run_state") != "stopped" {
+	if got := s.appAction(app, "stop"); field(t, got, "state") != "stopped" {
 		t.Errorf("POST stop = %q, want stopped", got.body)
 	}
 	if s.running(ctr) {
 		t.Error("the container still runs after Stop")
 	}
-	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "stopped" {
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "stopped" {
 		t.Errorf("GET after Stop = %q, want stopped", got.body)
 	}
 }
@@ -88,7 +88,7 @@ func TestAStoppedAppStaysStoppedAcrossARestartWithItsDomainsStillRouted(t *testi
 	if s.running(ctr) {
 		t.Error("the container runs again after a restart")
 	}
-	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "stopped" {
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "stopped" {
 		t.Errorf("GET after a restart = %q, want still stopped", got.body)
 	}
 	// Still routed to the stopped container, so the proxy answers its 502.
@@ -115,7 +115,7 @@ func TestStartingAStoppedAppRunsTheSameContainerWithNoNewDeployment(t *testing.T
 	app, ctr := s.liveApp("shop")
 	s.appAction(app, "stop")
 
-	if got := s.appAction(app, "start"); field(t, got, "run_state") != "running" {
+	if got := s.appAction(app, "start"); field(t, got, "state") != "running" {
 		t.Errorf("POST start = %q, want running", got.body)
 	}
 	if !s.running(ctr) {
@@ -146,7 +146,7 @@ func TestRestartingAnAppRunsTheSameContainerAgainWithNoNewDeployment(t *testing.
 			}
 			stops, started := s.stops(ctr), s.runtime.started
 
-			if got := s.appAction(app, "restart"); field(t, got, "run_state") != "running" {
+			if got := s.appAction(app, "restart"); field(t, got, "state") != "running" {
 				t.Errorf("POST restart = %q, want running", got.body)
 			}
 			if n := s.stops(ctr); n != stops+1 {
@@ -164,7 +164,7 @@ func TestRestartingAnAppRunsTheSameContainerAgainWithNoNewDeployment(t *testing.
 			if n := s.deploymentCount(app); n != 1 {
 				t.Errorf("Deployments after Restart = %d, want the one", n)
 			}
-			if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "running" {
+			if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "running" {
 				t.Errorf("GET after Restart = %q, want running", got.body)
 			}
 		})
@@ -198,7 +198,7 @@ func TestStoppingAnAppDoesntWaitForADeploymentThatBuilds(t *testing.T) {
 	ran := s.runQueuedInBackground()
 	builds.started(t)
 
-	if got := s.appAction(app, "stop"); field(t, got, "run_state") != "stopped" {
+	if got := s.appAction(app, "stop"); field(t, got, "state") != "stopped" {
 		t.Errorf("POST stop while a Deployment builds = %q, want stopped", got.body)
 	}
 	if s.running(ctr) {
@@ -216,7 +216,7 @@ func TestANewDeploymentGoingLiveLeavesAStoppedAppRunning(t *testing.T) {
 	s.deploy(app, "")
 	s.runQueued()
 
-	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "running" {
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "running" {
 		t.Errorf("GET after a new Deployment went live = %q, want running", got.body)
 	}
 	if !s.running(s.liveContainer(app)) {
@@ -246,7 +246,7 @@ func TestAStopTheCallerGaveUpOnStillRecordsTheAppStopped(t *testing.T) {
 	if s.running(ctr) {
 		t.Error("the container still runs after Stop")
 	}
-	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "stopped" {
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "stopped" {
 		t.Errorf("GET after a Stop whose caller left = %q, want stopped", got.body)
 	}
 }
@@ -264,7 +264,7 @@ func TestAStopRacingANewDeploymentGoingLiveLeavesTheAppRunning(t *testing.T) {
 		t.Errorf("StopApp racing a go-live = %v, want a conflict", err)
 	}
 
-	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "run_state") != "running" {
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != "running" {
 		t.Errorf("GET after the new Deployment went live = %q, want running", got.body)
 	}
 	if !s.running(s.liveContainer(app)) {

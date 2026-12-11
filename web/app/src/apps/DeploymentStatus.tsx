@@ -1,6 +1,15 @@
-import type { DeploymentStatus as Status } from "@/api/generated/domain";
-import type { AppListItem } from "@/api/generated/httpapi";
-import { isInProgress, isStopped } from "@/api/apps";
+import {
+  type AppState,
+  AppStateDeploying,
+  AppStateFailed,
+  AppStateNotDeployed,
+  AppStateRunning,
+  AppStateStopped,
+  type Deployment,
+  DeploymentFailed,
+  type DeploymentStatus as Status,
+} from "@/api/generated/domain";
+import { hasLiveDeployment, isInProgress } from "@/api/apps";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
@@ -22,17 +31,34 @@ export function statusClass(status: Status | undefined): string {
   return (status !== undefined && looks[status]?.className) || "bg-secondary text-muted-foreground";
 }
 
-/** A stopped App's pill, in place of its live Deployment's: grey, as it isn't trouble. */
-export function StoppedPill() {
-  return <span className={cn(pillClass, "bg-secondary text-muted-foreground")}>Stopped</span>;
-}
+/** Each App state's pill: its label and colours. */
+export const appLooks: Record<AppState, { label: string; className: string }> = {
+  [AppStateNotDeployed]: { label: "Not deployed", className: "bg-secondary text-muted-foreground" },
+  [AppStateDeploying]: { label: "Deploying", className: "bg-progress-soft text-progress" },
+  [AppStateRunning]: { label: "Running", className: "bg-ok-soft text-ok" },
+  [AppStateStopped]: { label: "Stopped", className: "bg-secondary text-muted-foreground" },
+  [AppStateFailed]: { label: "Failed", className: "bg-destructive-soft text-destructive" },
+};
 
-/** An App's pill in a list: Stopped while the Admin has it stopped, else its latest Deployment's. */
-export function AppStatus({ app }: { app: AppListItem }) {
-  return isStopped(app) ? (
-    <StoppedPill />
-  ) : (
-    <DeploymentStatus status={app.latest_deployment?.status} />
+/**
+ * An App's pill, from its state, the same wherever the App shows. While
+ * it has a live Deployment (running or stopped), its newest Deployment's
+ * pill shows beside it when that one is on its way or failed.
+ */
+export function AppStatus({ state, newest }: { state: AppState; newest?: Deployment }) {
+  const look = appLooks[state];
+  const newer =
+    hasLiveDeployment(state) &&
+    newest &&
+    (newest.status === DeploymentFailed || isInProgress(newest.status));
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span className={cn(pillClass, look?.className ?? statusClass(undefined))}>
+        {state === AppStateDeploying && <Spinner className="size-3" />}
+        {look?.label ?? state}
+      </span>
+      {newer && <DeploymentStatus status={newest.status} />}
+    </span>
   );
 }
 

@@ -1,7 +1,17 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BuildImage, type Deployment, type Project } from "@/api/generated/domain";
-import type { ErrorResponse, GitHubConnection, ProjectSettings } from "@/api/generated/httpapi";
+import {
+  BuildImage,
+  type Deployment,
+  type DeploymentStatus,
+  type Project,
+} from "@/api/generated/domain";
+import type {
+  App,
+  ErrorResponse,
+  GitHubConnection,
+  ProjectSettings,
+} from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDeployment, aDomain, aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
@@ -26,28 +36,26 @@ describe("the Projects page", () => {
     );
   });
 
-  it("counts each Project's Apps, and its failed, in-progress and live Apps", async () => {
-    const app = (
-      id: string,
-      project_id: string,
-      status?: "live" | "failed" | "building" | "queued" | "superseded",
-    ) =>
+  it("counts each Project's Apps, and how many are in each state", async () => {
+    const app = (id: string, project_id: string, state: App["state"], newest?: DeploymentStatus) =>
       anAppListItem({
         id,
         project_id,
-        latest_deployment: status && aDeployment({ app_id: id, status }),
+        state,
+        latest_deployment: newest ? aDeployment({ app_id: id, status: newest }) : undefined,
       });
     renderApp("/projects", {
       api: projectsListApi(
         [blog, shop],
         [
-          app("a1", "p1", "live"),
-          app("a2", "p1", "live"),
-          app("a3", "p1", "failed"),
-          app("a4", "p1"),
-          app("a5", "p2", "building"),
-          app("a6", "p2", "queued"),
-          app("a7", "p2", "superseded"),
+          app("a1", "p1", "running", "live"),
+          // Its redeploy failed, but the live one still serves it.
+          app("a2", "p1", "running", "failed"),
+          app("a3", "p1", "failed", "failed"),
+          app("a4", "p1", "not_deployed"),
+          app("a5", "p2", "deploying", "building"),
+          app("a6", "p2", "deploying", "queued"),
+          app("a7", "p2", "stopped", "live"),
         ],
       ),
     });
@@ -57,37 +65,13 @@ describe("the Projects page", () => {
       within(within(table).getByRole("row", { name: new RegExp(name) })).getAllByRole("cell");
     const row = (name: string) => within(table).getByRole("row", { name: new RegExp(name) });
     await vi.waitFor(() => expect(cells("Shop")[1]).toHaveTextContent("4"));
-    expect(within(row("Shop")).getByText("1 failed")).toBeInTheDocument();
-    expect(within(row("Shop")).getByText("2 live")).toBeInTheDocument();
-    expect(cells("Shop")[2]).not.toHaveTextContent("in progress");
+    expect(within(row("Shop")).getByText("2 running")).toHaveClass("bg-ok-soft");
+    expect(within(row("Shop")).getByText("1 failed")).toHaveClass("bg-destructive-soft");
+    expect(cells("Shop")[2]).not.toHaveTextContent(/deploying|stopped|not deployed/i);
     expect(cells("Blog")[1]).toHaveTextContent("3");
-    expect(within(row("Blog")).getByText("2 in progress")).toBeInTheDocument();
-    expect(cells("Blog")[2]).not.toHaveTextContent(/failed|live/);
-  });
-
-  it("counts a stopped App as stopped, not live", async () => {
-    renderApp("/projects", {
-      api: projectsListApi(
-        [shop],
-        [
-          anAppListItem({
-            id: "a1",
-            project_id: "p1",
-            latest_deployment: aDeployment({ app_id: "a1", status: "live" }),
-          }),
-          anAppListItem({
-            id: "a2",
-            project_id: "p1",
-            run_state: "stopped",
-            latest_deployment: aDeployment({ app_id: "a2", status: "live" }),
-          }),
-        ],
-      ),
-    });
-
-    const row = await screen.findByRole("row", { name: /Shop/ });
-    expect(await within(row).findByText("1 live")).toBeInTheDocument();
-    expect(within(row).getByText("1 stopped")).toHaveClass("bg-secondary");
+    expect(within(row("Blog")).getByText("2 deploying")).toHaveClass("bg-progress-soft");
+    expect(within(row("Blog")).getByText("1 stopped")).toHaveClass("bg-secondary");
+    expect(cells("Blog")[2]).not.toHaveTextContent(/failed|running/);
   });
 
   it("counts a stopped App as stopped while a new Deployment of it builds", async () => {
@@ -98,7 +82,7 @@ describe("the Projects page", () => {
           anAppListItem({
             id: "a2",
             project_id: "p1",
-            run_state: "stopped",
+            state: "stopped",
             latest_deployment: aDeployment({ app_id: "a2", status: "building" }),
           }),
         ],
@@ -107,14 +91,20 @@ describe("the Projects page", () => {
 
     const row = await screen.findByRole("row", { name: /Shop/ });
     expect(await within(row).findByText("1 stopped")).toBeInTheDocument();
-    expect(row).not.toHaveTextContent("in progress");
+    expect(row).not.toHaveTextContent(/deploying|building/i);
   });
 
   it("lists Projects with a failed or in-progress App first, the rest in creation order", async () => {
     const project = (id: string, name: string, day: number) =>
       aProject({ id, name, created_at: `2026-11-0${day}T08:00:00Z` });
+    const stateOf = { live: "running", failed: "failed", starting: "deploying" } as const;
     const app = (id: string, project_id: string, status: "live" | "failed" | "starting") =>
-      anAppListItem({ id, project_id, latest_deployment: aDeployment({ app_id: id, status }) });
+      anAppListItem({
+        id,
+        project_id,
+        state: stateOf[status],
+        latest_deployment: aDeployment({ app_id: id, status }),
+      });
     renderApp("/projects", {
       // The API lists Projects by name.
       api: projectsListApi(
@@ -142,7 +132,14 @@ describe("the Projects page", () => {
     renderApp("/projects", {
       api: projectsListApi(
         [blog, shop],
-        [anAppListItem({ id: "a1", project_id: "p1", latest_deployment: undefined })],
+        [
+          anAppListItem({
+            id: "a1",
+            project_id: "p1",
+            state: "not_deployed",
+            latest_deployment: undefined,
+          }),
+        ],
       ),
     });
 
@@ -347,7 +344,7 @@ describe("a Project's page", () => {
     const domain = card.getByRole("link", { name: "web.example.com" });
     expect(domain).toHaveAttribute("href", "http://web.example.com");
     expect(domain).toHaveAttribute("target", "_blank");
-    expect(card.getByText("Live")).toBeInTheDocument();
+    expect(card.getByText("Running")).toBeInTheDocument();
     expect(card.getByText("2h ago")).toBeInTheDocument();
     expect(card.getByText("Branch")).toBeInTheDocument();
     expect(card.getByText("release")).toBeInTheDocument();
@@ -361,7 +358,7 @@ describe("a Project's page", () => {
           id: "a1",
           project_id: "p1",
           name: "web",
-          run_state: "stopped",
+          state: "stopped",
           latest_deployment: aDeployment({ app_id: "a1", status: "live" }),
         }),
       ]),
@@ -443,7 +440,7 @@ describe("a Project's page", () => {
     expect(card.queryByText("Branch")).not.toBeInTheDocument();
   });
 
-  it("says a never-deployed App's card was never deployed, with no age or revision", async () => {
+  it("says a never-deployed App's card is not deployed, with no age or revision", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
         anAppListItem({
@@ -451,6 +448,7 @@ describe("a Project's page", () => {
           project_id: "p1",
           name: "api",
           domains: [aDomain({ enabled: false })],
+          state: "not_deployed",
           latest_deployment: undefined,
         }),
       ]),
@@ -458,7 +456,7 @@ describe("a Project's page", () => {
 
     const item = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
     const card = within(item);
-    expect(card.getByText("Never deployed")).toBeInTheDocument();
+    expect(card.getByText("Not deployed")).toBeInTheDocument();
     expect(card.getByText("Off")).toBeInTheDocument();
     expect(card.getByText("Branch")).toBeInTheDocument();
     expect(card.getByText("main")).toBeInTheDocument();

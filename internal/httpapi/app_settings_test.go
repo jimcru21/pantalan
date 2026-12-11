@@ -32,8 +32,8 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 			t.Errorf("created App %s = %v, want %v", path, field(t, got, path), v)
 		}
 	}
-	if field(t, got, "run_state") != "running" {
-		t.Errorf("created App run_state = %v, want running", field(t, got, "run_state"))
+	if field(t, got, "state") != "not_deployed" {
+		t.Errorf("created App state = %v, want not_deployed", field(t, got, "state"))
 	}
 	if read := s.get("/api/v1/apps/"+id, withSession(session)); read.status != http.StatusOK || field(t, read, "name") != "shop" {
 		t.Errorf("GET the created App = %d %q, want 200 with it", read.status, read.body)
@@ -70,7 +70,7 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 
 	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","internal_name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
 		`"build_type":"dockerfile","image":"","registry_username":"","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod",` +
-		`"cpu_limit":null,"memory_limit_mb":null,"run_state":"running",` +
+		`"cpu_limit":null,"memory_limit_mb":null,"state":"not_deployed",` +
 		`"domains":[],"volumes":[],"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt) + `}`
 	assertJSON(t, "PUT /api/v1/apps/{id}", got, http.StatusOK, want)
 	assertJSON(t, "GET the updated App", s.get("/api/v1/apps/"+id, withSession(session)), http.StatusOK, want)

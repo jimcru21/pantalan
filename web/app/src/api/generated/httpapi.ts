@@ -63,12 +63,18 @@ export interface CreateAppRequest {
 // source: app_types.go
 
 /**
- * App is how every App response shows an App: its settings, its Internal
- * name (read-only: it follows the name), and the names of its env vars,
- * sorted. Values may be secrets, so they appear only in the env
- * endpoint's answer (AppEnv), never here.
+ * App is how every App response shows an App: its settings, its state,
+ * its Internal name (read-only: it follows the name), and the names of
+ * its env vars, sorted. Values may be secrets, so they appear only in the
+ * env endpoint's answer (AppEnv), never here.
  */
 export interface App extends domain.App {
+  /**
+   * State is worked out from the App's Deployments each time the App
+   * is read, never stored: a stored copy would have to follow every
+   * Deployment that goes live or fails.
+   */
+  state: domain.AppState;
   internal_name: string;
   env_names: string[];
 }

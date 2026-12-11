@@ -35,7 +35,7 @@ export function AppList() {
           return (
             <tr key={app.id} className="relative hover:bg-secondary/50">
               <Td>
-                <AppStatus app={app} />
+                <AppStatus state={app.state} newest={d} />
               </Td>
               <Td>
                 <Link

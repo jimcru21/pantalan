@@ -31,12 +31,18 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
+	live, err := h.deps.Deployer.LiveApps(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
 	items := make([]AppListItem, len(apps))
 	for i, app := range apps {
-		items[i] = AppListItem{App: appOf(app), Links: domain.Links(app, apps, dbs)}
+		var newest *domain.Deployment
 		if dep, ok := latest[app.ID]; ok {
-			items[i].LatestDeployment = &dep
+			newest = &dep
 		}
+		items[i] = AppListItem{App: appOf(app, app.State(newest, live[app.ID])), Links: domain.Links(app, apps, dbs), LatestDeployment: newest}
 	}
 	h.writeJSON(w, http.StatusOK, items)
 }
@@ -47,7 +53,18 @@ func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, appOf(app))
+	h.writeApp(w, r, http.StatusOK, app)
+}
+
+// writeApp answers app as every App response shows it, with its state
+// worked out now.
+func (h *handler) writeApp(w http.ResponseWriter, r *http.Request, status int, app domain.App) {
+	state, err := h.deps.Deployer.State(r.Context(), app)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, status, appOf(app, state))
 }
 
 // appAction answers the App, as GET does, once action on the App with

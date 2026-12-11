@@ -1,0 +1,161 @@
+package httpapi_test
+
+import (
+	"context"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
+)
+
+// An App's state, as every App response carries it: worked out from its
+// Deployments and whether the Admin stopped it.
+
+// heldDeploy starts a Deployment of the App and holds it building until
+// the test ends.
+func (s *seam) heldDeploy(app string) {
+	s.t.Helper()
+	builds := s.builder.hold()
+	s.deploy(app, "")
+	s.runQueuedInBackground()
+	s.t.Cleanup(builds.finish) // before runQueuedInBackground's wait
+	builds.started(s.t)
+}
+
+func TestAnAppsStateFollowsItsDeploymentsAndWhetherItIsStopped(t *testing.T) {
+	for _, tc := range []struct {
+		desc  string
+		scene func(s *seam) string // returns the App's ID
+		want  string
+	}{
+		{"never deployed", func(s *seam) string { return s.createApp("shop") }, "not_deployed"},
+		{"first Deployment queued", func(s *seam) string {
+			app := s.createApp("shop")
+			s.deploy(app, "")
+			return app
+		}, "deploying"},
+		{"first Deployment building", func(s *seam) string {
+			app := s.createApp("shop")
+			s.heldDeploy(app)
+			return app
+		}, "deploying"},
+		{"first Deployment failed", func(s *seam) string {
+			app := s.createApp("shop")
+			s.builder.fail("compile error")
+			s.deploy(app, "")
+			s.runQueued()
+			return app
+		}, "failed"},
+		{"live", func(s *seam) string {
+			app, _ := s.liveApp("shop")
+			return app
+		}, "running"},
+		{"live and stopped", func(s *seam) string {
+			app, _ := s.liveApp("shop")
+			s.appAction(app, "stop")
+			return app
+		}, "stopped"},
+		{"live with a newer Deployment failed", func(s *seam) string {
+			app, _ := s.liveApp("shop")
+			s.builder.fail("compile error")
+			s.deploy(app, "")
+			s.runQueued()
+			return app
+		}, "running"},
+		{"live with a newer Deployment building", func(s *seam) string {
+			app, _ := s.liveApp("shop")
+			s.heldDeploy(app)
+			return app
+		}, "running"},
+		{"stopped with a newer Deployment building", func(s *seam) string {
+			app, _ := s.liveApp("shop")
+			s.appAction(app, "stop")
+			s.heldDeploy(app)
+			return app
+		}, "stopped"},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			s := newSeam(t)
+			app := tc.scene(s)
+
+			if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "state") != tc.want {
+				t.Errorf("GET the App = %q, want state %s", got.body, tc.want)
+			}
+			listed := s.listApps(withToken(adminToken))
+			if len(listed) != 1 || listed[0].State != tc.want {
+				t.Errorf("GET /api/v1/apps = %+v, want the App with state %s", listed, tc.want)
+			}
+		})
+	}
+}
+
+func TestNoAppResponseCarriesItsRunState(t *testing.T) {
+	s := newSeam(t)
+	app, _ := s.liveApp("shop")
+
+	for desc, got := range map[string]response{
+		"GET the App":  s.get("/api/v1/apps/"+app, withToken(adminToken)),
+		"GET the list": s.get("/api/v1/apps", withToken(adminToken)),
+		"POST stop":    s.appAction(app, "stop"),
+		"POST start":   s.appAction(app, "start"),
+	} {
+		if strings.Contains(got.body, "run_state") {
+			t.Errorf("%s = %q, want no run_state: state says it", desc, got.body)
+		}
+	}
+}
+
+// countedDeployments is the store as the Deployer reads Deployments
+// through it, counting every read.
+type countedDeployments struct {
+	*sqlite.Store
+	reads atomic.Int64
+}
+
+func (c *countedDeployments) GetDeployment(ctx context.Context, id string) (domain.Deployment, error) {
+	c.reads.Add(1)
+	return c.Store.GetDeployment(ctx, id)
+}
+
+func (c *countedDeployments) ListDeployments(ctx context.Context, appID string) ([]domain.Deployment, error) {
+	c.reads.Add(1)
+	return c.Store.ListDeployments(ctx, appID)
+}
+
+func (c *countedDeployments) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
+	c.reads.Add(1)
+	return c.Store.LatestDeployments(ctx)
+}
+
+func (c *countedDeployments) LiveDeployments(ctx context.Context) ([]domain.Deployment, error) {
+	c.reads.Add(1)
+	return c.Store.LiveDeployments(ctx)
+}
+
+func (c *countedDeployments) LiveDeployment(ctx context.Context, appID string) (domain.Deployment, error) {
+	c.reads.Add(1)
+	return c.Store.LiveDeployment(ctx, appID)
+}
+
+func TestListingAppsReadsDeploymentsNoMoreOftenForMoreApps(t *testing.T) {
+	s := newSeam(t)
+	s.liveApp("one")
+	listReads := func() int64 {
+		before := s.deploymentReads.reads.Load()
+		s.listApps(withToken(adminToken))
+		return s.deploymentReads.reads.Load() - before
+	}
+	forOne := listReads()
+
+	s.liveApp("two")
+	failed := s.createApp("three")
+	s.builder.fail("compile error")
+	s.deploy(failed, "")
+	s.runQueued()
+
+	if forThree := listReads(); forThree != forOne {
+		t.Errorf("listing 3 Apps read Deployments %d times, listing 1 read them %d times: want the same", forThree, forOne)
+	}
+}
