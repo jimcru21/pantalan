@@ -693,6 +693,61 @@ export const AppLogStopped: StreamEnd = "stopped";
 export const DatabaseLogStopped: StreamEnd = "stopped";
 
 //////////
+// source: usage.go
+
+/**
+ * Usage is GET /api/v1/databases/{id}/usage?range=1h|24h|7d: a
+ * Database's Usage (see GLOSSARY.md) over the range, in groups of
+ * StepSeconds: 60 of a minute for 1h, 288 of 5 minutes for 24h, 336 of
+ * 30 minutes for 7d.
+ */
+export interface Usage {
+  range: string;
+  step_seconds: number /* int */;
+  /**
+   * Buckets are every group, oldest first, the last one holding now.
+   */
+  buckets: UsageBucket[];
+}
+/**
+ * UsageBucket is one group. A measure is null when the group has no
+ * point with it: a gap, while it wasn't running, its read failed or
+ * Pantalan wasn't running.
+ */
+export interface UsageBucket {
+  at: string; // RFC 3339: when the group starts
+  /**
+   * CPU is the CPUs used (1 is one whole CPU), averaged over the group.
+   */
+  cpu: number | null;
+  /**
+   * MemoryUsed and MemoryLimit are bytes, the highest in the group.
+   * The limit is the container's, or the Node's memory without one.
+   */
+  memory_used: number | null;
+  memory_limit: number | null;
+}
+/**
+ * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
+ * Usage has it, whether it has no memory Limit (its memory limit is then
+ * the Node's memory), and its Deployments that went live in the range,
+ * newest first.
+ */
+export interface AppUsage extends Usage {
+  no_limit: boolean;
+  deployments: UsageDeployment[];
+}
+/**
+ * UsageDeployment is a Deployment that went live: its commit, or for an
+ * Image App the digest it pulled, and when.
+ */
+export interface UsageDeployment {
+  id: string;
+  revision: string;
+  live_at: string; // RFC 3339
+}
+
+//////////
 // source: volumes.go
 
 /**

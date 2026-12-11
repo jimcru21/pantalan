@@ -65,8 +65,9 @@ type seam struct {
 	stop                  func() // stops Pantalan, and returns once it has stopped
 	cancel                func() // stops Pantalan without waiting
 	// Each tick runs its worker: the daily Backups', the admin tools'
-	// idle and the Node status checks (see tick).
-	backupTicks, idleTicks, nodeTicks chan time.Time
+	// idle and the Node status checks (see tick). usageTicks record the
+	// Usage of the minute each names (see usageMinute).
+	backupTicks, idleTicks, nodeTicks, usageTicks chan time.Time
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
@@ -175,6 +176,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		backupTicks: make(chan time.Time),
 		idleTicks:   make(chan time.Time),
 		nodeTicks:   make(chan time.Time),
+		usageTicks:  make(chan time.Time),
 		stop:        func() {},
 		cancel:      func() {},
 	}
@@ -200,6 +202,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Docker:         s.docker,
 		PublicIP:       s.publicIP,
 		NodeStatus:     &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
+		Usage:          nodeinfo.UsageReader{Docker: s.docker},
 		Queue:          s.scheduler,
 		Sampler:        s.host,
 		Events:         s.events,
@@ -216,6 +219,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		BackupTicks:    s.backupTicks,
 		IdleTicks:      s.idleTicks,
 		NodeTicks:      s.nodeTicks,
+		UsageTicks:     s.usageTicks,
 		After:          s.clock.After,
 		SettleAfter:    s.settleAfter,
 		HashAfter:      s.hashWait.After,

@@ -35,6 +35,7 @@ packages:
       - respond.go
       - sessions.go
       - stream_events.go
+      - usage.go
       - volumes.go
     preserve_comments: types
     frontmatter: |

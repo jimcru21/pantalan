@@ -22,8 +22,10 @@ type Deps struct {
 	GitHub    *service.GitHubService
 	// Notifications are the Admin's Notifications.
 	Notifications *service.NotificationService
-	Sessions      Sessions // signs in and out, and checks the session cookie on /api/v1
-	Hostname      string   // the Node's, for the sign-in screen
+	// Usage answers the Usage history of Apps and Databases.
+	Usage    *service.UsageService
+	Sessions Sessions // signs in and out, and checks the session cookie on /api/v1
+	Hostname string   // the Node's, for the sign-in screen
 	// Host, Docker and Events are what the Node overview reads; nil
 	// shows that source as unavailable.
 	Host   NodeHost
@@ -94,6 +96,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}/log/stream", h.streamDeploymentLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/log/stream", h.streamAppLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/stats", h.appStats)
+	api.HandleFunc("GET /api/v1/apps/{id}/usage", h.appUsage)
 	api.HandleFunc("POST /api/v1/apps/{id}/stop", h.appAction(h.deps.Deployer.StopApp))
 	api.HandleFunc("POST /api/v1/apps/{id}/start", h.appAction(h.deps.Deployer.StartApp))
 	api.HandleFunc("POST /api/v1/apps/{id}/restart", h.appAction(h.deps.Deployer.RestartApp))
@@ -106,6 +109,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
 	api.HandleFunc("GET /api/v1/databases/{id}/storage", h.databaseStorage)
 	api.HandleFunc("GET /api/v1/databases/{id}/stats", h.databaseStats)
+	api.HandleFunc("GET /api/v1/databases/{id}/usage", h.databaseUsage)
 	api.HandleFunc("DELETE /api/v1/databases/{id}/out-of-memory", h.noContent(h.deps.Databases.DismissOutOfMemory))
 	api.HandleFunc("DELETE /api/v1/databases/{id}/restore-error", h.noContent(h.deps.Databases.DismissRestoreError))
 	api.HandleFunc("GET /api/v1/databases/{id}/log/stream", h.streamDatabaseLog)
