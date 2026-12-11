@@ -23,6 +23,11 @@ type ContainerStats struct {
 	// it; MemLimit is the container's limit (the host's memory without
 	// one).
 	MemUsed, MemLimit uint64
+	// CPUTotal is the CPU time the container has used and SystemCPUTotal
+	// the Node's, both cumulative, in ns, and OnlineCPUs the CPUs they
+	// are spread over: a caller keeping its own previous sample works
+	// out the CPU between its own reads.
+	CPUTotal, SystemCPUTotal, OnlineCPUs uint64
 }
 
 // cpuSample is the cumulative CPU counters of one stats sample, in ns,
@@ -101,7 +106,10 @@ func (d *Docker) Stats(ctx context.Context, apiVersion string, ids []string) map
 	now := d.now()
 	out := make(map[string]ContainerStats, len(bodies))
 	for id, b := range bodies {
-		s := ContainerStats{MemUsed: b.memUsed(), MemLimit: b.MemoryStats.Limit}
+		s := ContainerStats{
+			MemUsed: b.memUsed(), MemLimit: b.MemoryStats.Limit,
+			CPUTotal: b.CPUStats.CPUUsage.TotalUsage, SystemCPUTotal: b.CPUStats.SystemCPUUsage, OnlineCPUs: b.CPUStats.OnlineCPUs,
+		}
 		cur := cpuSample{container: b.CPUStats.CPUUsage.TotalUsage, system: b.CPUStats.SystemCPUUsage}
 		prev, ok := d.prevCPU[id]
 		switch {

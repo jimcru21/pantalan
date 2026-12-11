@@ -14,6 +14,7 @@ import {
   AppOverviewTab,
   AppPage,
   AppSettingsTab,
+  AppUsageTab,
 } from "@/pages/AppPage";
 import {
   DatabaseBackupsTab,
@@ -21,6 +22,7 @@ import {
   DatabaseOverviewTab,
   DatabasePage,
   DatabaseSettingsTab,
+  DatabaseUsageTab,
 } from "@/pages/DatabasePage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
@@ -52,6 +54,7 @@ const routes = [
           { path: "env", element: <AppEnvTab /> },
           { path: "deployments", element: <AppDeploymentsTab /> },
           { path: "logs", element: <AppLogsTab /> },
+          { path: "usage", element: <AppUsageTab /> },
           { path: "domains", element: <AppDomainsTab /> },
           { path: "volumes", element: <AppVolumesTab /> },
           { path: "settings", element: <AppSettingsTab /> },
@@ -65,6 +68,7 @@ const routes = [
           { index: true, element: <DatabaseOverviewTab /> },
           { path: "backups", element: <DatabaseBackupsTab /> },
           { path: "logs", element: <DatabaseLogsTab /> },
+          { path: "usage", element: <DatabaseUsageTab /> },
           { path: "settings", element: <DatabaseSettingsTab /> },
         ],
       },

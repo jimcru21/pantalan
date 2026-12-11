@@ -389,6 +389,37 @@ container without a memory limit reports the Node's memory as its limit.
 It is a 409 when the App has no live Deployment or its container isn't
 running.
 
+### Usage history
+
+The **Usage** of Apps and Databases (see GLOSSARY.md) is kept in the
+SQLite file for 7 days (ADR 0011), in the `usage_points` table: one row
+per App or Database per minute, keyed by its ID and the minute, never by
+container, so the history goes on across Deployments, renames and
+Project moves. A row holds the CPU (CPUs used, on average over the
+minute; empty on a container's first read) and the memory used and its
+limit (the container's, or the Node's memory without one) at the read.
+
+`service.UsageService.Run` is the collector: `cmd/pantalan` ticks it at
+each whole minute. Each tick it reads the containers through the
+`UsageReader` port, which `nodeinfo.UsageReader` implements with one
+container list and one one-shot stats read per running container of an
+App or a Database (`Docker.Stats`, with its cap of 8 reads in flight).
+An App's container counts only while its Deployment is the live one;
+a stopped container, or one whose read fails, gets no row, which the
+charts show as a gap. The CPU is the difference of the cumulative
+counters since the collector's own read the minute before, so other
+readers of the stats (the Node's containers tab, the page headers) don't
+change it. Once an hour it deletes the rows older than 7 days; deleting
+an App or a Database deletes its rows in the same transaction.
+
+`GET /api/v1/apps/{id}/usage` and `/databases/{id}/usage` take
+`range=1h|24h|7d` and answer 60 one-minute, 288 five-minute or 336
+thirty-minute groups, the last one holding now: CPU averaged, memory the
+highest, `null` for a group with no row. The App's answer also lists
+the Deployments that went live in the range, for the charts' markers.
+The Usage tabs of the App and Database pages chart them with Recharts
+and refetch every minute while the browser tab is visible.
+
 ### Node overview
 
 The Dashboard's home page shows the Node's health, read by
@@ -651,7 +682,7 @@ uploads and publishes last.
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
-| `internal/store/sqlite` | App, deployment, Database and Backup repositories and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
+| `internal/store/sqlite` | App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |

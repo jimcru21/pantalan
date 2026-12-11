@@ -28,6 +28,7 @@ type Store interface {
 	service.GitHubConnections
 	service.Credentials
 	service.NotificationRepository
+	service.UsageRepository
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -74,10 +75,12 @@ type Edges struct {
 	PublicIP   httpapi.NodePublicIP
 	// NodeStatus reads the Node for its status's background check.
 	NodeStatus service.NodeReader
-	Queue      Queue
-	Workers    int // how many Deployments run at once
-	Sampler    Sampler
-	Events     EventStream
+	// Usage reads the containers of Apps and Databases for their Usage.
+	Usage   service.UsageReader
+	Queue   Queue
+	Workers int // how many Deployments run at once
+	Sampler Sampler
+	Events  EventStream
 	// CertificatesMade is handed the CertificateService before anything
 	// runs: Router and Certificates ask it, and it needs them.
 	CertificatesMade func(*service.CertificateService)
@@ -99,6 +102,9 @@ type Edges struct {
 	// Certificate expiry check and session pruning), the daily Backups'
 	// check, the admin tools' idle check and the Node status check.
 	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
+	// UsageTicks record the Usage of the minute each names; they come
+	// at each whole minute.
+	UsageTicks <-chan time.Time
 	// SampleTicks and EventsBackoff are the Sampler's and EventStream's.
 	SampleTicks   <-chan time.Time
 	EventsBackoff func(time.Duration) <-chan time.Time
@@ -178,6 +184,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Apps: store, Deployments: store, Databases: store, Log: log, Now: e.Now})
 
 	r := &Running{
 		Deployer:      deployer,
@@ -194,6 +201,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),
 		GitHub:         github,
 		Notifications:  notifications,
+		Usage:          usage,
 		Sessions:       admins,
 		Hostname:       e.Hostname,
 		Host:           e.Sampler,
@@ -220,6 +228,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { databases.WatchOutOfMemory(ctx) },
 		func() { deployer.WatchOutOfMemory(ctx) },
 		func() { service.WatchNodeStatus(ctx, nodeWatch, e.NodeTicks) },
+		func() { usage.Run(ctx, e.UsageTicks) },
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },
 		func() { e.Events.Run(ctx, e.EventsBackoff) },
 		func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) },

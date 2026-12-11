@@ -1,0 +1,180 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { Backup, Project } from "@/api/generated/domain";
+import type {
+  AppListItem,
+  AppUsage,
+  ContainerStats,
+  Database,
+  DatabaseStorage,
+  Usage,
+  UsageBucket,
+} from "@/api/generated/httpapi";
+import { appPageApi } from "@/test/app-fixtures";
+import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
+import { json, type Api } from "@/test/network";
+import { renderApp } from "@/test/render";
+
+const app = anApp({ id: "app1", name: "web" });
+const live = aDeployment({ id: "dep-live", app_id: "app1", status: "live" });
+const start = Date.parse("2026-11-01T10:00:00Z");
+
+// n groups of step seconds from 10:00 UTC, each a gap but those in points:
+// index to [cpu, memory used]; the memory limit is 1 GiB.
+function buckets(n: number, step: number, points: Record<number, [number, number]>): UsageBucket[] {
+  return Array.from({ length: n }, (_, i) => {
+    const p = points[i];
+    return {
+      at: new Date(start + i * step * 1000).toISOString().replace(".000", ""),
+      cpu: p ? p[0] : null,
+      memory_used: p ? p[1] : null,
+      memory_limit: p ? 2 ** 30 : null,
+    };
+  });
+}
+
+// An hour with points in its first and its 58th minute: a gap between,
+// and the last minute a gap too.
+const anHour: AppUsage = {
+  range: "1h",
+  step_seconds: 60,
+  buckets: buckets(60, 60, { 0: [0.25, 100 * 2 ** 20], 57: [0.5, 300 * 2 ** 20] }),
+  no_limit: false,
+  deployments: [{ id: "dep-live", revision: "1111111aaaaaaaaa", live_at: "2026-11-01T10:30:00Z" }],
+};
+
+// The App page's API, its Usage answering byRange.
+function usageApi(byRange: Record<string, AppUsage>): Api {
+  return {
+    ...appPageApi(app, [live]),
+    "GET /api/v1/apps/app1/usage": (req) =>
+      json<AppUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
+  };
+}
+
+function hover(chart: Element, x: number) {
+  fireEvent.mouseMove(chart, { clientX: x, clientY: 40 });
+}
+
+// A chart's region, once Recharts has drawn it.
+async function chart(name: string) {
+  const region = await screen.findByRole("region", { name });
+  await waitFor(() => expect(region.querySelector("svg.recharts-surface")).not.toBeNull());
+  return { region, svg: region.querySelector<SVGSVGElement>("svg.recharts-surface")! };
+}
+
+describe("the App's Usage tab", () => {
+  it("is a tab of the App page charting CPU and memory over the last hour", async () => {
+    const { user, calls } = renderApp("/apps/app1", { api: usageApi({ "1h": anHour }) });
+
+    const tabs = await screen.findByRole("navigation", { name: "App" });
+    await user.click(within(tabs).getByRole("link", { name: "Usage" }));
+
+    expect(window.location.pathname).toBe("/apps/app1/usage");
+    const cpu = await chart("CPU");
+    expect(cpu.region).toHaveTextContent("Average 37.5%, highest 50.0%");
+    const memory = await chart("Memory");
+    expect(memory.region).toHaveTextContent("Highest 300.0 MiB of 1.0 GiB");
+    expect(memory.region).toHaveTextContent("Dashed: its memory Limit");
+    expect(calls.map((c) => c.path)).toContain("/api/v1/apps/app1/usage?range=1h");
+    // The header's live Usage stays.
+    expect(
+      await within(screen.getByRole("region", { name: "Usage" })).findByText("100.0 MiB, no limit"),
+    ).toBeInTheDocument();
+  });
+
+  it("switches between 1 h, 24 h and 7 d", async () => {
+    const day: AppUsage = {
+      ...anHour,
+      range: "24h",
+      step_seconds: 300,
+      buckets: buckets(288, 300, { 3: [1, 2 ** 29] }),
+    };
+    const { user, calls } = renderApp("/apps/app1/usage", {
+      api: usageApi({ "1h": anHour, "24h": day }),
+    });
+    const range = await screen.findByRole("group", { name: "Range" });
+    expect(within(range).getByRole("button", { name: "1 h" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(within(range).getByRole("button", { name: "24 h" }));
+
+    expect(within(range).getByRole("button", { name: "24 h" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(await screen.findByText(/Average 100\.0%, highest 100\.0%/)).toBeInTheDocument();
+    expect(calls.map((c) => c.path)).toContain("/api/v1/apps/app1/usage?range=24h");
+    expect(window.location.search).toBe("?range=24h");
+  });
+
+  it("shows the value under the pointer with its time, and a gap as no reading", async () => {
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": anHour }) });
+    const cpu = await chart("CPU");
+    // The plot is between the value axis (64 px) and the right margin (16 px).
+    const right = Number(cpu.svg.getAttribute("width")) - 16;
+    const x = (minute: number) => 64 + ((right - 64) * minute) / 59;
+
+    hover(cpu.svg, x(59)); // the last minute: a gap
+    expect(await within(cpu.region).findByText(/No reading/)).toBeInTheDocument();
+    hover(cpu.svg, x(57)); // the 58th minute
+    expect(await within(cpu.region).findByText(/50\.0%/)).toBeInTheDocument();
+  });
+
+  it("marks each Deployment that went live with its revision", async () => {
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": anHour }) });
+    const cpu = await chart("CPU");
+    const memory = await chart("Memory");
+    expect(cpu.region).toHaveTextContent("1111111");
+    expect(memory.region).toHaveTextContent("1111111");
+  });
+
+  it("draws memory against the Node's for an App with no Limit, and says so", async () => {
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": { ...anHour, no_limit: true } }) });
+    expect((await chart("Memory")).region).toHaveTextContent(
+      "Dashed: the Node's memory, as it has no Limit",
+    );
+  });
+
+  it("says nothing is recorded yet before the first point", async () => {
+    const empty: AppUsage = { ...anHour, buckets: buckets(60, 60, {}), deployments: [] };
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": empty }) });
+
+    expect(await screen.findByText(/Nothing recorded in this range yet/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "CPU" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the Database's Usage tab", () => {
+  it("is a tab of the Database page charting CPU and memory against its Size", async () => {
+    const db = aDatabase({ id: "db1", name: "main-db" });
+    const usage: Usage = {
+      range: "1h",
+      step_seconds: 60,
+      buckets: buckets(60, 60, { 59: [0.1, 200 * 2 ** 20] }),
+    };
+    const { user, calls } = renderApp("/databases/db1", {
+      api: {
+        "GET /api/v1/databases/db1": () => json<Database>(db),
+        "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 1 }),
+        "GET /api/v1/databases/db1/stats": () =>
+          json<ContainerStats>({ memory_used: 1, memory_limit: 2, cpu: 0.1 }),
+        "GET /api/v1/projects/p1": () => json<Project>(aProject()),
+        "GET /api/v1/databases/db1/usage": () => json<Usage>(usage),
+        // The Overview, which the page opens on.
+        "GET /api/v1/databases/db1/backups": () => json<Backup[]>([]),
+        "GET /api/v1/apps": () => json<AppListItem[]>([]),
+      },
+    });
+
+    const tabs = await screen.findByRole("navigation", { name: "Database" });
+    await user.click(within(tabs).getByRole("link", { name: "Usage" }));
+
+    expect(window.location.pathname).toBe("/databases/db1/usage");
+    expect((await chart("Memory")).region).toHaveTextContent("Highest 200.0 MiB of 1.0 GiB");
+    expect((await chart("CPU")).region).toHaveTextContent("Average 10.0%");
+    expect(calls.map((c) => c.path)).toContain("/api/v1/databases/db1/usage?range=1h");
+  });
+});

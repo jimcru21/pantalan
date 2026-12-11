@@ -56,6 +56,8 @@ export const appPaths = {
   appLogStream: (appId: string) => `${app(appId)}/log/stream`,
   /** GET the memory and CPU of the App's live container. */
   stats: (appId: string) => `${app(appId)}/stats`,
+  /** GET the App's Usage history over a range: 1h, 24h or 7d. */
+  usage: (appId: string, range: string) => `${app(appId)}/usage?range=${encodeURIComponent(range)}`,
   /** DELETE the App's out-of-memory notice. */
   outOfMemory: (appId: string) => `${app(appId)}/out-of-memory`,
   /** POST: stop, start or restart the App's live container. */
@@ -78,6 +80,8 @@ export const databasePaths = {
   storage: (id: string) => `${database(id)}/storage`,
   /** GET the running Database's memory and CPU. */
   stats: (id: string) => `${database(id)}/stats`,
+  /** GET the Database's Usage history over a range: 1h, 24h or 7d. */
+  usage: (id: string, range: string) => `${database(id)}/usage?range=${encodeURIComponent(range)}`,
   /** DELETE the Database's out-of-memory notice. */
   outOfMemory: (id: string) => `${database(id)}/out-of-memory`,
   /** DELETE why the Database's last restore failed. */

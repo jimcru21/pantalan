@@ -1,0 +1,284 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// Usage (see GLOSSARY.md): once a minute, a point for each App and
+// Database from one stats read of its running container, kept for
+// usageKept in the SQLite file (ADR 0011). Points are an App's or a
+// Database's, never a container's, so the history goes on across
+// Deployments, renames and Project moves.
+
+const (
+	usageKept       = 7 * 24 * time.Hour
+	usagePruneEvery = time.Hour
+)
+
+// UsagePoint is one subject's Usage in one minute.
+type UsagePoint struct {
+	Subject string    // the App's or the Database's ID
+	At      time.Time // the minute
+	// CPU is the CPUs used on average over the minute (1 is one whole
+	// CPU); nil on the first read of a container.
+	CPU *float64
+	// MemoryUsed is what was used at the read; MemoryLimit is the
+	// container's limit, or the Node's memory without one.
+	MemoryUsed, MemoryLimit uint64
+}
+
+// UsageRepository keeps the Usage points. Deleting an App or a Database
+// (AppRepository.DeleteApp, DatabaseRepository.DeleteDatabase) deletes
+// its points too.
+type UsageRepository interface {
+	// AddUsagePoints stores points, each replacing any of its subject
+	// and minute.
+	AddUsagePoints(ctx context.Context, points []UsagePoint) error
+	// ListUsagePoints returns subject's points from from up to, not
+	// including, to, oldest first.
+	ListUsagePoints(ctx context.Context, subject string, from, to time.Time) ([]UsagePoint, error)
+	// DeleteUsagePointsBefore deletes every point older than t.
+	DeleteUsagePointsBefore(ctx context.Context, t time.Time) error
+}
+
+// ContainerUsage is one running container's read: its labels, its CPU
+// counters and its memory.
+type ContainerUsage struct {
+	ID string
+	// App and Deployment, or Database, are its labels' values.
+	App, Deployment, Database string
+	// CPUTotal is the CPU time it has used and SystemCPUTotal the
+	// Node's, both cumulative, in ns, spread over CPUs.
+	CPUTotal, SystemCPUTotal, CPUs uint64
+	// MemoryUsed is now; MemoryLimit is its limit, or the Node's memory
+	// without one.
+	MemoryUsed, MemoryLimit uint64
+}
+
+// UsageReader reads the containers the Usage points come from.
+type UsageReader interface {
+	// ReadContainers reads each running container of an App or a
+	// Database once, leaving out one whose read failed. Its error is
+	// Docker being unreachable.
+	ReadContainers(ctx context.Context) ([]ContainerUsage, error)
+}
+
+type UsageDeps struct {
+	Points      UsageRepository
+	Reader      UsageReader
+	Apps        AppRepository
+	Deployments DeploymentRepository
+	Databases   DatabaseRepository
+	Log         *slog.Logger
+	Now         func() time.Time
+}
+
+// UsageService records the Usage of Apps and Databases (Run) and answers
+// it per range.
+type UsageService struct {
+	deps UsageDeps
+	// Run's own: each container's read at the minute before, which the
+	// next one's CPU is worked out against, the last minute recorded,
+	// and when old points were last deleted.
+	before           map[string]ContainerUsage
+	recorded, pruned time.Time
+}
+
+func NewUsageService(deps UsageDeps) *UsageService {
+	return &UsageService{deps: deps}
+}
+
+// Run records the minute of each tick, until ctx ends. A tick for a
+// minute already recorded, or an earlier one, records nothing.
+func (u *UsageService) Run(ctx context.Context, ticks <-chan time.Time) {
+	for {
+		select {
+		case t := <-ticks:
+			if at := t.Truncate(time.Minute); at.After(u.recorded) {
+				u.recorded = at
+				u.record(ctx, at)
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// record writes the points of the minute at, and once an hour deletes
+// the points older than usageKept. A container that couldn't be read
+// gets no point: a gap.
+func (u *UsageService) record(ctx context.Context, at time.Time) {
+	if at.Sub(u.pruned) >= usagePruneEvery {
+		if err := u.deps.Points.DeleteUsagePointsBefore(ctx, at.Add(-usageKept)); err != nil {
+			u.deps.Log.Error("delete old usage points", "err", err)
+		} else {
+			u.pruned = at
+		}
+	}
+	read, err := u.deps.Reader.ReadContainers(ctx)
+	if err != nil {
+		u.deps.Log.Warn("read usage", "err", err)
+		return
+	}
+	live, err := u.deps.Deployments.LiveDeployments(ctx)
+	if err != nil {
+		u.deps.Log.Error("read usage: list live deployments", "err", err)
+		return
+	}
+	liveOf := make(map[string]string, len(live))
+	for _, d := range live {
+		liveOf[d.AppID] = d.ID
+	}
+	before := u.before
+	u.before = make(map[string]ContainerUsage, len(read))
+	var points []UsagePoint
+	for _, c := range read {
+		subject := c.Database
+		if c.App != "" {
+			if liveOf[c.App] != c.Deployment {
+				continue // a Deployment no longer live, on its way out
+			}
+			subject = c.App
+		}
+		if subject == "" {
+			continue
+		}
+		u.before[c.ID] = c
+		p := UsagePoint{Subject: subject, At: at, MemoryUsed: c.MemoryUsed, MemoryLimit: c.MemoryLimit}
+		if b, ok := before[c.ID]; ok && c.SystemCPUTotal > b.SystemCPUTotal && c.CPUTotal >= b.CPUTotal {
+			cpu := float64(c.CPUTotal-b.CPUTotal) / float64(c.SystemCPUTotal-b.SystemCPUTotal) * float64(max(c.CPUs, 1))
+			p.CPU = &cpu
+		}
+		points = append(points, p)
+	}
+	if err := u.deps.Points.AddUsagePoints(ctx, points); err != nil {
+		u.deps.Log.Error("record usage", "err", err)
+	}
+}
+
+// UsageRange is a range the Usage is answered over, in groups of Step.
+type UsageRange struct {
+	Name       string
+	Span, Step time.Duration
+}
+
+// UsageRanges are the ranges, each at most a few hundred groups.
+var UsageRanges = []UsageRange{
+	{"1h", time.Hour, time.Minute},
+	{"24h", 24 * time.Hour, 5 * time.Minute},
+	{"7d", 7 * 24 * time.Hour, 30 * time.Minute},
+}
+
+// UsageBucket is one group of points. A measure is nil when the group
+// has no point with it: a gap.
+type UsageBucket struct {
+	At time.Time // when the group starts
+	// CPU is averaged over the group's points; memory is the highest.
+	CPU                     *float64
+	MemoryUsed, MemoryLimit *uint64
+}
+
+// Usage is a subject's Usage over a range: every group, oldest first,
+// the last one holding now.
+type Usage struct {
+	Range   UsageRange
+	Buckets []UsageBucket
+}
+
+// AppUsage is an App's Usage, whether it has no memory Limit (its
+// memory limit is then the Node's memory), and the Deployments that went
+// live in the range, newest first.
+type AppUsage struct {
+	Usage
+	NoLimit     bool
+	Deployments []domain.Deployment
+}
+
+// App answers the Usage of the App with ID id over the range named
+// rangeName. It is domain.ErrNotFound when there is no such App, and
+// domain.ErrInvalid for an unknown range.
+func (u *UsageService) App(ctx context.Context, id, rangeName string) (AppUsage, error) {
+	app, err := u.deps.Apps.GetApp(ctx, id)
+	if err != nil {
+		return AppUsage{}, err
+	}
+	usage, err := u.usage(ctx, id, rangeName)
+	if err != nil {
+		return AppUsage{}, err
+	}
+	deps, err := u.deps.Deployments.ListDeployments(ctx, id)
+	if err != nil {
+		return AppUsage{}, err
+	}
+	out := AppUsage{Usage: usage, NoLimit: app.MemoryLimitMB == nil, Deployments: []domain.Deployment{}}
+	from := usage.Buckets[0].At
+	for _, d := range deps {
+		// Superseded means it was live; it went live when it finished.
+		wentLive := d.Status == domain.DeploymentLive || d.Status == domain.DeploymentSuperseded
+		if wentLive && d.FinishedAt != nil && !d.FinishedAt.Before(from) {
+			out.Deployments = append(out.Deployments, d)
+		}
+	}
+	return out, nil
+}
+
+// Database answers the Usage of the Database with ID id, as App does.
+func (u *UsageService) Database(ctx context.Context, id, rangeName string) (Usage, error) {
+	if _, err := u.deps.Databases.GetDatabase(ctx, id); err != nil {
+		return Usage{}, err
+	}
+	return u.usage(ctx, id, rangeName)
+}
+
+func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Usage, error) {
+	var r UsageRange
+	for _, known := range UsageRanges {
+		if known.Name == rangeName {
+			r = known
+		}
+	}
+	if r.Name == "" {
+		return Usage{}, domain.InvalidField("range", fmt.Sprintf("range must be 1h, 24h or 7d, not %q", rangeName))
+	}
+	n := int(r.Span / r.Step)
+	from := u.deps.Now().Truncate(r.Step).Add(-time.Duration(n-1) * r.Step)
+	points, err := u.deps.Points.ListUsagePoints(ctx, subject, from, from.Add(time.Duration(n)*r.Step))
+	if err != nil {
+		return Usage{}, err
+	}
+	buckets := make([]UsageBucket, n)
+	cpuSum, cpuCount := make([]float64, n), make([]int, n)
+	for i := range buckets {
+		buckets[i].At = from.Add(time.Duration(i) * r.Step)
+	}
+	for _, p := range points {
+		i := int(p.At.Sub(from) / r.Step)
+		b := &buckets[i]
+		if p.CPU != nil {
+			cpuSum[i] += *p.CPU
+			cpuCount[i]++
+		}
+		b.MemoryUsed = highest(b.MemoryUsed, p.MemoryUsed)
+		b.MemoryLimit = highest(b.MemoryLimit, p.MemoryLimit)
+	}
+	for i := range buckets {
+		if cpuCount[i] > 0 {
+			avg := cpuSum[i] / float64(cpuCount[i])
+			buckets[i].CPU = &avg
+		}
+	}
+	return Usage{Range: r, Buckets: buckets}, nil
+}
+
+// highest is the higher of *cur and v, v when cur is nil.
+func highest(cur *uint64, v uint64) *uint64 {
+	if cur != nil && *cur >= v {
+		return cur
+	}
+	return &v
+}

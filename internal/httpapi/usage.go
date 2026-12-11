@@ -1,0 +1,80 @@
+package httpapi
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+// Usage is GET /api/v1/databases/{id}/usage?range=1h|24h|7d: a
+// Database's Usage (see GLOSSARY.md) over the range, in groups of
+// StepSeconds: 60 of a minute for 1h, 288 of 5 minutes for 24h, 336 of
+// 30 minutes for 7d.
+type Usage struct {
+	Range       string `json:"range"`
+	StepSeconds int    `json:"step_seconds"`
+	// Buckets are every group, oldest first, the last one holding now.
+	Buckets []UsageBucket `json:"buckets"`
+}
+
+// UsageBucket is one group. A measure is null when the group has no
+// point with it: a gap, while it wasn't running, its read failed or
+// Pantalan wasn't running.
+type UsageBucket struct {
+	At string `json:"at"` // RFC 3339: when the group starts
+	// CPU is the CPUs used (1 is one whole CPU), averaged over the group.
+	CPU *float64 `json:"cpu" tstype:"number | null,required"`
+	// MemoryUsed and MemoryLimit are bytes, the highest in the group.
+	// The limit is the container's, or the Node's memory without one.
+	MemoryUsed  *uint64 `json:"memory_used" tstype:"number | null,required"`
+	MemoryLimit *uint64 `json:"memory_limit" tstype:"number | null,required"`
+}
+
+// AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
+// Usage has it, whether it has no memory Limit (its memory limit is then
+// the Node's memory), and its Deployments that went live in the range,
+// newest first.
+type AppUsage struct {
+	Usage       `tstype:",extends"`
+	NoLimit     bool              `json:"no_limit"`
+	Deployments []UsageDeployment `json:"deployments"`
+}
+
+// UsageDeployment is a Deployment that went live: its commit, or for an
+// Image App the digest it pulled, and when.
+type UsageDeployment struct {
+	ID       string `json:"id"`
+	Revision string `json:"revision"`
+	LiveAt   string `json:"live_at"` // RFC 3339
+}
+
+func usageOf(u service.Usage) Usage {
+	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets))}
+	for i, b := range u.Buckets {
+		out.Buckets[i] = UsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryLimit: b.MemoryLimit}
+	}
+	return out
+}
+
+func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
+	u, err := h.deps.Usage.App(r.Context(), r.PathValue("id"), r.URL.Query().Get("range"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	out := AppUsage{Usage: usageOf(u.Usage), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments))}
+	for i, d := range u.Deployments {
+		out.Deployments[i] = UsageDeployment{ID: d.ID, Revision: d.Commit, LiveAt: d.FinishedAt.UTC().Format(time.RFC3339)}
+	}
+	h.writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) databaseUsage(w http.ResponseWriter, r *http.Request) {
+	u, err := h.deps.Usage.Database(r.Context(), r.PathValue("id"), r.URL.Query().Get("range"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, usageOf(u))
+}

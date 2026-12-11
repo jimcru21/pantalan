@@ -7,6 +7,7 @@ import {
   useDatabaseConnection,
   useDatabaseStats,
   useDatabaseStorage,
+  useDatabaseUsage,
   useDismissOutOfMemory,
   useLinkedApps,
 } from "@/api/databases";
@@ -21,6 +22,7 @@ import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
+import { UsageHistory, useUsageRange } from "@/components/usage-history";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
@@ -40,7 +42,7 @@ const useDb = () => useOutletContext<Database>();
  * A Database's page, shaped like an App's: a header band with its state,
  * what it runs, its Size, Internal name and storage used, Stop and Restart
  * (or Start), then its tabs at their own addresses: Overview, Backups,
- * Logs and Settings.
+ * Logs, Usage and Settings.
  */
 export function DatabasePage() {
   const { databaseId = "" } = useParams();
@@ -92,6 +94,7 @@ export function DatabasePage() {
             [base, "Overview"],
             [`${base}/backups`, "Backups"],
             [`${base}/logs`, "Logs"],
+            [`${base}/usage`, "Usage"],
             [`${base}/settings`, "Settings"],
           ]}
         />
@@ -290,6 +293,13 @@ export function DatabaseBackupsTab() {
 /** The Logs tab: the Database Log, as tall as the window allows. */
 export function DatabaseLogsTab() {
   return <DatabaseLog db={useDb()} logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none" />;
+}
+
+/** The Usage tab: the Database's CPU and memory over a range, against its Size. */
+export function DatabaseUsageTab() {
+  const db = useDb();
+  const [range, setRange] = useUsageRange();
+  return <UsageHistory query={useDatabaseUsage(db.id, range)} range={range} onRange={setRange} />;
 }
 
 /** The Settings tab: its Size, its details, then deleting it, set apart. */
