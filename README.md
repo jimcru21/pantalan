@@ -274,7 +274,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
 | `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
 | `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL or MariaDB one at a Size; `/databases/capacity` says which Sizes the Node fits |
-| `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats`, `/usage?range=` and `/log/stream` under it read its Connection URL, disk use, usage now, Usage history (as an App's) and Database Log |
+| `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats`, `/usage?range=` and `/log/stream` under it read its Connection URL, disk use, usage now, Usage history (as an App's, with open connections (highest) and data size (last) per group, and its Size's `max_connections`) and Database Log |
 | `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password |
 | `PUT` | `/databases/{id}/size`, `/backup-schedule` | Change its Size, or its daily Backup and how many to keep |
 | `GET` `POST` | `/databases/{id}/backups` | List Backups, or back up now; under `/backups/{backup-id}`: `GET /download`, `DELETE`, `POST /restore` |

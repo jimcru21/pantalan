@@ -43,6 +43,27 @@ type UsageBucket struct {
 	MemoryLimit *uint64 `json:"memory_limit" tstype:"number | null,required"`
 }
 
+// DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
+// Database's Usage as Usage has it with its connections and data size in
+// each group, the most connections its Size accepts, and its Crashes
+// as Usage has them.
+type DatabaseUsage struct {
+	Range          string                `json:"range"`
+	StepSeconds    int                   `json:"step_seconds"`
+	Buckets        []DatabaseUsageBucket `json:"buckets"`
+	MaxConnections int                   `json:"max_connections"`
+	Crashes        []UsageCrash          `json:"crashes"`
+}
+
+// DatabaseUsageBucket is one group of a Database's: its Usage, the
+// highest of its open connections and the last size of its data, in
+// bytes. Both are null where its query failed.
+type DatabaseUsageBucket struct {
+	UsageBucket `tstype:",extends"`
+	Connections *uint64 `json:"connections" tstype:"number | null,required"`
+	DataBytes   *uint64 `json:"data_bytes" tstype:"number | null,required"`
+}
+
 // AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
 // Usage has it with its Traffic in each group, whether it has no memory
 // Limit (its memory limit is then the Node's memory), its Deployments
@@ -164,5 +185,10 @@ func (h *handler) databaseUsage(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, usageOf(u))
+	usage := usageOf(u.Usage)
+	out := DatabaseUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]DatabaseUsageBucket, len(usage.Buckets)), MaxConnections: u.MaxConnections, Crashes: usage.Crashes}
+	for i, b := range u.Buckets {
+		out.Buckets[i] = DatabaseUsageBucket{UsageBucket: usage.Buckets[i], Connections: b.Connections, DataBytes: b.DataBytes}
+	}
+	h.writeJSON(w, http.StatusOK, out)
 }

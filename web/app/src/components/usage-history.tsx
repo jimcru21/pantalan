@@ -16,6 +16,7 @@ import {
 import type {
   AppUsageBucket,
   NodeUsageBucket,
+  DatabaseUsageBucket,
   Usage,
   UsageBucket,
   UsageCrash,
@@ -304,6 +305,54 @@ export function NodeCharts({ buckets, step }: { buckets: NodeUsageBucket[]; step
           />
         );
       })}
+    </>
+  );
+}
+
+/**
+ * A Database's open connections, against the most its Size accepts, and
+ * the size of its data, as more charts of a Usage tab.
+ */
+export function DatabaseCharts({
+  buckets,
+  step,
+  maxConnections,
+  crashes,
+}: {
+  buckets: DatabaseUsageBucket[];
+  step: number;
+  maxConnections: number;
+  crashes: UsageCrash[];
+}) {
+  const connections = buckets.flatMap((b) => (b.connections === null ? [] : [b.connections]));
+  const latest = buckets.findLast((b) => b.data_bytes !== null)?.data_bytes;
+  return (
+    <>
+      <UsageChart
+        title="Connections"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.connections}
+        limit={() => maxConnections}
+        format={formatCount}
+        deployments={[]}
+        crashes={crashes}
+        summary={`${
+          connections.length === 0
+            ? "No reading yet."
+            : `Highest ${formatCount(Math.max(...connections))} of ${formatCount(maxConnections)}.`
+        } Dashed: the most its Size accepts.`}
+      />
+      <UsageChart
+        title="Data size"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.data_bytes}
+        format={formatBytes}
+        deployments={[]}
+        crashes={crashes}
+        summary={latest == null ? "No reading yet." : `Latest ${formatBytes(latest)}.`}
+      />
     </>
   );
 }

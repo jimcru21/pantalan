@@ -41,6 +41,9 @@ type engineSpec struct {
 	restoreFailed string
 	// password gives db's user password.
 	password func(db domain.Database, password string) []string
+	// usage writes db's open connections, its own left out, and the bytes
+	// its data takes, separated by blanks (see ParseDatabaseUsage).
+	usage func(db domain.Database) []string
 }
 
 func engineOf(engine domain.Engine) engineSpec {
@@ -102,6 +105,11 @@ sql -c "DROP DATABASE \"$2\" WITH (FORCE)" -c "ALTER DATABASE \"$3\" RENAME TO \
 		return []string{"psql", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--set=ON_ERROR_STOP=1",
 			"--command=" + fmt.Sprintf(`ALTER ROLE "%s" PASSWORD '%s'`, db.Username, password)}
 	},
+	usage: func(db domain.Database) []string {
+		return []string{"psql", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--no-psqlrc", "--tuples-only", "--no-align", "--field-separator= ",
+			"--command=SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()), " +
+				"(SELECT sum(pg_database_size(oid)) FROM pg_database WHERE NOT datistemplate)"}
+	},
 }
 
 var mariadb = engineSpec{
@@ -138,6 +146,29 @@ var mariadb = engineSpec{
 	password: func(db domain.Database, password string) []string {
 		return asMariaDBRoot(`mariadb --user=root -e "$1"`, fmt.Sprintf("ALTER USER '%s'@'%%' IDENTIFIED BY '%s'", db.Username, password))
 	},
+	// Threads_connected counts this statement's own connection too.
+	usage: func(domain.Database) []string {
+		return asMariaDBRoot(`mariadb --user=root -NBe "$1"`, "SELECT (SELECT VARIABLE_VALUE - 1 FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'THREADS_CONNECTED'), "+
+			"(SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema'))")
+	},
+}
+
+// DatabaseUsageCommand is the command that writes db's open connections
+// and data size inside its container, for ParseDatabaseUsage.
+func DatabaseUsageCommand(db domain.Database) []string { return engineOf(db.Engine).usage(db) }
+
+// ParseDatabaseUsage reads what DatabaseUsageCommand wrote: the open
+// connections, then the bytes of data.
+func ParseDatabaseUsage(output string) (connections, dataBytes uint64, err error) {
+	fields := strings.Fields(output)
+	if len(fields) == 2 {
+		if connections, err = strconv.ParseUint(fields[0], 10, 64); err == nil {
+			if dataBytes, err = strconv.ParseUint(fields[1], 10, 64); err == nil {
+				return connections, dataBytes, nil
+			}
+		}
+	}
+	return 0, 0, fmt.Errorf("unexpected database usage output %q", output)
 }
 
 // asMariaDBRoot is the command that runs cmd as MariaDB's root, whose

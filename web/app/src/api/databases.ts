@@ -18,7 +18,7 @@ import type {
   DatabaseSettings,
   DatabaseSize,
   DatabaseStorage,
-  Usage,
+  DatabaseUsage,
 } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 import type { StateAction } from "@/components/state-buttons";
@@ -148,7 +148,7 @@ export function useDatabaseStats(id: string, enabled: boolean) {
 export function useDatabaseUsage(id: string, range: string) {
   return useQuery({
     queryKey: [...databaseKeys.one(id), "usage", range],
-    queryFn: () => request<Usage>(databasePaths.usage(id, range)),
+    queryFn: () => request<DatabaseUsage>(databasePaths.usage(id, range)),
     retry: retryUnlessAnswered,
     refetchInterval: 60_000,
   });

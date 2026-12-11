@@ -20,8 +20,8 @@ func (s *Store) AddUsagePoints(ctx context.Context, points []service.UsagePoint)
 					p95 = t.P95.Milliseconds()
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO usage_points (subject, at, cpu, memory_used, memory_limit, requests, errors, p95_ms, load1, disk_used, disk_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				p.Subject, p.At.Unix(), p.CPU, nullable(p.MemoryUsed), nullable(p.MemoryLimit), requests, errors, p95, p.Load, nullable(p.DiskUsed), nullable(p.DiskTotal)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO usage_points (subject, at, cpu, memory_used, memory_limit, requests, errors, p95_ms, load1, disk_used, disk_total, connections, data_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				p.Subject, p.At.Unix(), p.CPU, nullable(p.MemoryUsed), nullable(p.MemoryLimit), requests, errors, p95, p.Load, nullable(p.DiskUsed), nullable(p.DiskTotal), nullable(p.Connections), nullable(p.DataBytes)); err != nil {
 				return err
 			}
 		}
@@ -41,7 +41,7 @@ func nullable(v *uint64) any {
 // (subject:part) from from up to, not including, to, oldest first.
 func (s *Store) ListUsagePoints(ctx context.Context, subject string, from, to time.Time) ([]service.UsagePoint, error) {
 	// subject:… sorts between subject: and subject; (';' is ':' + 1).
-	rows, err := s.db.QueryContext(ctx, `SELECT subject, at, cpu, memory_used, memory_limit, requests, errors, p95_ms, load1, disk_used, disk_total FROM usage_points
+	rows, err := s.db.QueryContext(ctx, `SELECT subject, at, cpu, memory_used, memory_limit, requests, errors, p95_ms, load1, disk_used, disk_total, connections, data_bytes FROM usage_points
 		WHERE (subject = ? OR subject > ? AND subject < ?) AND at >= ? AND at < ? ORDER BY at, subject`,
 		subject, subject+":", subject+";", from.Unix(), to.Unix())
 	if err != nil {
@@ -53,8 +53,8 @@ func (s *Store) ListUsagePoints(ctx context.Context, subject string, from, to ti
 		var p service.UsagePoint
 		var at int64
 		var cpu, load sql.NullFloat64
-		var used, limit, requests, errors, p95, diskUsed, diskTotal sql.NullInt64
-		if err := rows.Scan(&p.Subject, &at, &cpu, &used, &limit, &requests, &errors, &p95, &load, &diskUsed, &diskTotal); err != nil {
+		var used, limit, requests, errors, p95, diskUsed, diskTotal, connections, data sql.NullInt64
+		if err := rows.Scan(&p.Subject, &at, &cpu, &used, &limit, &requests, &errors, &p95, &load, &diskUsed, &diskTotal, &connections, &data); err != nil {
 			return nil, err
 		}
 		p.At = time.Unix(at, 0).UTC()
@@ -73,6 +73,10 @@ func (s *Store) ListUsagePoints(ctx context.Context, subject string, from, to ti
 		}
 		if requests.Valid {
 			p.Traffic = &service.Traffic{Requests: uint64(requests.Int64), Errors: uint64(errors.Int64), P95: time.Duration(p95.Int64) * time.Millisecond}
+		}
+		if connections.Valid {
+			c, d := uint64(connections.Int64), uint64(data.Int64)
+			p.Connections, p.DataBytes = &c, &d
 		}
 		points = append(points, p)
 	}

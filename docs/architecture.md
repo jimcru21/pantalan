@@ -406,7 +406,15 @@ path: used and total bytes, at the last sample). The sampler stamps each
 sample with its time, so the collector picks the minute's out of the
 10-minute ring, which stays as it is. An App's row also holds its **Traffic** (see GLOSSARY.md): requests,
 those answered 5xx and their p95 in ms, empty while the App has no
-Domain routed.
+Domain routed. A Database's row also holds its open connections and the
+bytes its data takes, from one query a minute in its container through
+`Runtime.Exec` (ADR 0008): `service.DatabaseUsageCommand` (PostgreSQL:
+client backends in `pg_stat_activity` and `pg_database_size` summed;
+MariaDB: `Threads_connected` and data plus index length from
+`information_schema`; the query's own connection left out), parsed by
+`service.ParseDatabaseUsage`. A failed query is logged, not notified,
+and leaves both empty; one exec costs about 70 ms of the Database's CPU,
+so it runs every minute.
 
 The proxy counts the Traffic (`proxy.Proxy.TakeTraffic`, on the
 `Router` port): each route carries its App, so all the App's Domains,
@@ -439,8 +447,9 @@ an App or a Database deletes its rows in the same transaction.
 `GET /api/v1/apps/{id}/usage`, `/databases/{id}/usage` and `/node/usage` take
 `range=1h|24h|7d` and answer 60 one-minute, 288 five-minute or 336
 thirty-minute groups, the last one holding now: CPU and load averaged,
-memory and disks the highest, requests and 5xx summed, p95 the highest, `null` for a group
-with no row. The App's answer also lists
+memory and disks the highest, requests and 5xx summed, p95 the highest,
+connections the highest, data size the last, `null` for a group with no
+row. The Database's answer also has its Size's `max_connections`. The App's answer also lists
 the Deployments that went live in the range, for the charts' markers.
 Both answers list the Crashes in the range too. The Usage tabs of the
 App and Database pages chart them with Recharts and refetch every

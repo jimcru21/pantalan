@@ -10,7 +10,8 @@ import type {
   DatabaseStorage,
   NodeUsage,
   NodeUsageBucket,
-  Usage,
+  DatabaseUsage,
+  DatabaseUsageBucket,
   UsageBucket,
 } from "@/api/generated/httpapi";
 import { appPageApi } from "@/test/app-fixtures";
@@ -248,28 +249,44 @@ describe("the App's Usage tab", () => {
   });
 });
 
+// buckets with the Database's connections and data size in those of
+// queried: index to [connections, data bytes].
+function withQueries(
+  bs: UsageBucket[],
+  queried: Record<number, [number, number]>,
+): DatabaseUsageBucket[] {
+  return bs.map((b, i) => {
+    const q = queried[i];
+    return { ...b, connections: q ? q[0] : null, data_bytes: q ? q[1] : null };
+  });
+}
+
+// The Database page's API, its Usage answering usage.
+function databaseApi(usage: DatabaseUsage): Api {
+  const db = aDatabase({ id: "db1", name: "main-db" });
+  return {
+    "GET /api/v1/databases/db1": () => json<Database>(db),
+    "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 1 }),
+    "GET /api/v1/databases/db1/stats": () =>
+      json<ContainerStats>({ memory_used: 1, memory_limit: 2, cpu: 0.1 }),
+    "GET /api/v1/projects/p1": () => json<Project>(aProject()),
+    "GET /api/v1/databases/db1/usage": () => json<DatabaseUsage>(usage),
+    // The Overview, which the page opens on.
+    "GET /api/v1/databases/db1/backups": () => json<Backup[]>([]),
+    "GET /api/v1/apps": () => json<AppListItem[]>([]),
+  };
+}
+
 describe("the Database's Usage tab", () => {
   it("is a tab of the Database page charting CPU and memory against its Size", async () => {
-    const db = aDatabase({ id: "db1", name: "main-db" });
-    const usage: Usage = {
+    const usage: DatabaseUsage = {
       range: "1h",
       step_seconds: 60,
-      buckets: buckets(60, 60, { 59: [0.1, 200 * 2 ** 20] }),
+      buckets: withQueries(buckets(60, 60, { 59: [0.1, 200 * 2 ** 20] }), {}),
+      max_connections: 30,
       crashes: [{ at: "2026-11-01T10:59:10Z", exit_code: 137, out_of_memory: true }],
     };
-    const { user, calls } = renderApp("/databases/db1", {
-      api: {
-        "GET /api/v1/databases/db1": () => json<Database>(db),
-        "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 1 }),
-        "GET /api/v1/databases/db1/stats": () =>
-          json<ContainerStats>({ memory_used: 1, memory_limit: 2, cpu: 0.1 }),
-        "GET /api/v1/projects/p1": () => json<Project>(aProject()),
-        "GET /api/v1/databases/db1/usage": () => json<Usage>(usage),
-        // The Overview, which the page opens on.
-        "GET /api/v1/databases/db1/backups": () => json<Backup[]>([]),
-        "GET /api/v1/apps": () => json<AppListItem[]>([]),
-      },
-    });
+    const { user, calls } = renderApp("/databases/db1", { api: databaseApi(usage) });
 
     const tabs = await screen.findByRole("navigation", { name: "Database" });
     await user.click(within(tabs).getByRole("link", { name: "Usage" }));
@@ -281,6 +298,39 @@ describe("the Database's Usage tab", () => {
     expect(await screen.findByRole("region", { name: "Crashes" })).toHaveTextContent(
       /1 Crash in 1 h.*out of memory/,
     );
+  });
+
+  it("charts its open connections against its Size's maximum, and its data size", async () => {
+    const usage: DatabaseUsage = {
+      range: "1h",
+      step_seconds: 60,
+      buckets: withQueries(buckets(60, 60, { 50: [0.1, 2 ** 20], 58: [0.1, 2 ** 20] }), {
+        50: [12, 3 * 2 ** 20],
+        58: [7, 5 * 2 ** 20],
+      }),
+      max_connections: 50,
+      crashes: [],
+    };
+    renderApp("/databases/db1/usage", { api: databaseApi(usage) });
+
+    const connections = await chart("Connections");
+    expect(connections.region).toHaveTextContent("Highest 12 of 50");
+    expect(connections.region).toHaveTextContent("Dashed: the most its Size accepts");
+    expect((await chart("Data size")).region).toHaveTextContent("Latest 5.0 MiB");
+  });
+
+  it("leaves both out of the summaries while no query has answered", async () => {
+    const usage: DatabaseUsage = {
+      range: "1h",
+      step_seconds: 60,
+      buckets: withQueries(buckets(60, 60, { 59: [0.1, 2 ** 20] }), {}),
+      max_connections: 30,
+      crashes: [],
+    };
+    renderApp("/databases/db1/usage", { api: databaseApi(usage) });
+
+    expect((await chart("Connections")).region).toHaveTextContent("No reading yet");
+    expect((await chart("Data size")).region).toHaveTextContent("No reading yet");
   });
 });
 
