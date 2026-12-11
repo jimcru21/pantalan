@@ -275,6 +275,7 @@ describe("an App's page", () => {
       ["Overview", "/apps/app7"],
       ["Deployments", "/apps/app7/deployments"],
       ["Logs", "/apps/app7/logs"],
+      ["Usage", "/apps/app7/usage"],
       ["Env vars", "/apps/app7/env"],
       ["Domains", "/apps/app7/domains"],
       ["Volumes", "/apps/app7/volumes"],

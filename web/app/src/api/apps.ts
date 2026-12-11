@@ -15,7 +15,7 @@ import {
   DeploymentStarting,
   DeploymentSuperseded,
 } from "@/api/generated/domain";
-import type { App, AppListItem, ContainerStats } from "@/api/generated/httpapi";
+import type { App, AppListItem, AppUsage, ContainerStats } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 
 /** Query keys, so mutations can invalidate what they change. */
@@ -115,6 +115,19 @@ export function useAppStats(appId: string, enabled: boolean) {
     retry: retryUnlessAnswered,
     refetchInterval: 5_000,
     enabled,
+  });
+}
+
+/**
+ * The App's Usage history over range, every minute, as it is recorded;
+ * TanStack pauses the interval while the browser tab is hidden.
+ */
+export function useAppUsage(appId: string, range: string) {
+  return useQuery({
+    queryKey: [...appKeys.app(appId), "usage", range],
+    queryFn: () => request<AppUsage>(appPaths.usage(appId, range)),
+    retry: retryUnlessAnswered,
+    refetchInterval: 60_000,
   });
 }
 
