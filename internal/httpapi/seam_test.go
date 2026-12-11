@@ -18,6 +18,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/pantalan"
+	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/sessioncookie"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
@@ -72,8 +73,11 @@ type seam struct {
 	runtime *fakeRuntime
 	builder *fakeBuilder
 	router  *fakeRouter
-	certs   *fakeCertificates
-	health  *fakeHealth
+	// proxy is the real proxy, in memory, when the seam runs on it
+	// (withProxy) instead of router.
+	proxy  *proxy.Proxy
+	certs  *fakeCertificates
+	health *fakeHealth
 	// timedSettle makes the settle period of a Deployment of an App with
 	// no serving Domain run on clock; while false, it passes at once.
 	timedSettle bool
@@ -122,6 +126,7 @@ type seamConfig struct {
 	frontend      fs.FS  // the Dashboard's built SPA
 	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
 	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
+	proxy         bool   // run on the real proxy, not the fake router
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -138,6 +143,13 @@ func withNodeWebhookSecret(secret string) seamOption {
 // withoutHTTPS runs the Node with its HTTPS listener down, for err.
 func withoutHTTPS(err error) seamOption {
 	return func(c *seamConfig) { c.noHTTPS = err }
+}
+
+// withProxy runs the Node on the real proxy, in memory, with no
+// Certificates, instead of the fake router: requests go through it with
+// throughProxy. A restart puts the fake router back.
+func withProxy() seamOption {
+	return func(c *seamConfig) { c.proxy = true }
 }
 
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.
@@ -227,6 +239,10 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		After:          s.clock.After,
 		SettleAfter:    s.settleAfter,
 		HashAfter:      s.hashWait.After,
+	}
+	if cfg.proxy {
+		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
+		s.edges.Router = s.proxy
 	}
 	t.Cleanup(func() { s.stop() }) // before the store closes
 	s.start()

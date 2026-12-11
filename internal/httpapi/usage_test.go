@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -350,6 +351,77 @@ func TestAnAppsTrafficIsSummedWithItsP95HighestPerGroupEvenWhileItIsDown(t *test
 	g := s.usage("/api/v1/apps/"+app+"/usage", "24h").Buckets[287]
 	if g.At != "2026-01-02T03:05:00Z" || val(g.Requests) != 15 || val(g.Errors) != 6 || val(g.P95Ms) != 250 {
 		t.Errorf("24h's last group = %+v at %s, want 15 requests, 6 5xx and p95 250 ms", g, g.At)
+	}
+}
+
+// throughProxy sends GET / for host through the seam's proxy (withProxy)
+// and returns the status it answered.
+func (s *seam) throughProxy(host string) int {
+	s.t.Helper()
+	rec := httptest.NewRecorder()
+	s.proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+	return rec.Code
+}
+
+func TestRequestsThroughTheProxyAddUpAcrossDomainsAndRedeploysWithAnUnreachableAppCountedAs5xx(t *testing.T) {
+	s := newSeam(t, withProxy())
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	s.runtime.listenAt(backend.Listener.Addr().String())
+	app := s.createApp("web")
+	s.mustAddDomain(app, "www.web.example.test")
+	if got := s.addRedirect(app, "web.test", "web.example.test"); got.status != http.StatusCreated {
+		t.Fatalf("add a redirect = %d %q", got.status, got.body)
+	}
+	s.deploy(app, "")
+	s.runQueued()
+
+	for _, host := range []string{"web.example.test", "www.web.example.test", "web.test"} {
+		s.throughProxy(host)
+	}
+	s.deploy(app, "") // its route replaced mid-minute
+	s.runQueued()
+	if got := s.throughProxy("web.example.test"); got != http.StatusOK {
+		t.Fatalf("after the redeploy = %d, want 200", got)
+	}
+	s.usageMinute()
+	backend.Close() // unreachable: the proxy answers 502
+	if got := s.throughProxy("www.web.example.test"); got != http.StatusBadGateway {
+		t.Fatalf("unreachable = %d, want 502", got)
+	}
+	s.usageMinute()
+
+	u := s.usage("/api/v1/apps/"+app+"/usage", "1h")
+	served, down := u.Buckets[58], u.Buckets[59]
+	if val(served.Requests) != 3 || val(served.Errors) != 0 {
+		t.Errorf("first minute = %v requests, %v 5xx, want 3 (both Domains, across the redeploy, not the redirect) and 0", val(served.Requests), val(served.Errors))
+	}
+	if val(down.Requests) != 1 || val(down.Errors) != 1 {
+		t.Errorf("unreachable minute = %v requests, %v 5xx, want 1 and 1", val(down.Requests), val(down.Errors))
+	}
+}
+
+func TestAStoppedAppGetsNoTrafficPointUnlessItWasRequested(t *testing.T) {
+	s := newSeam(t, withProxy())
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(backend.Close)
+	s.runtime.listenAt(backend.Listener.Addr().String())
+	app := s.createApp("web")
+	live := s.deploy(app, "")
+	s.runQueued()
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{appContainer("c-web", app, live)}
+		d.stats = map[string]nodeinfo.ContainerStats{"c-web": {MemUsed: 1}}
+	})
+	s.usageMinute() // running, routed, no request: 0
+	s.appAction(app, "stop")
+	s.docker.change(func(d *fakeDocker) { d.summary.Containers, d.stats = nil, nil })
+	s.usageMinute() // stopped, no request: no point
+	s.throughProxy("web.example.test")
+	s.usageMinute() // stopped, requested: counted
+
+	u := s.usage("/api/v1/apps/"+app+"/usage", "1h")
+	if running, stopped, requested := u.Buckets[57], u.Buckets[58], u.Buckets[59]; val(running.Requests) != 0 || stopped.Requests != nil || val(requested.Requests) != 1 {
+		t.Errorf("requests = %v running, %v stopped, %v stopped but requested; want 0, -1 (no point) and 1", val(running.Requests), val(stopped.Requests), val(requested.Requests))
 	}
 }
 

@@ -333,7 +333,6 @@ function UsageTab() {
       range={range}
       onRange={setRange}
       memoryLine="the Node's memory"
-      noCrashes
       more={(u) => <NodeCharts buckets={u.buckets} step={u.step_seconds} />}
     />
   );

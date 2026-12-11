@@ -45,8 +45,8 @@ type UsagePoint struct {
 	Load *float64
 	// DiskUsed and DiskTotal are a Node disk's, in bytes.
 	DiskUsed, DiskTotal *uint64
-	// Traffic is the App's, nil for a Database or an App the proxy has
-	// no route for.
+	// Traffic is the App's, nil for a Database, an App the proxy has no
+	// route for, or one with no request and no container read.
 	Traffic *Traffic
 	// Connections are a Database's open connections and DataBytes the
 	// size of its data, nil for an App or when its query failed.
@@ -180,8 +180,10 @@ func (u *UsageService) Run(ctx context.Context, ticks <-chan time.Time) {
 
 // record writes the points of the minute at, and once an hour deletes
 // the points older than usageKept. A container that couldn't be read
-// gets no point: a gap. An App's Traffic is written whether or not its
-// container was read, so an App that is down shows its 502s.
+// gets no point: a gap. An App's Traffic of no request is written only
+// with its container's point, so a stopped App, or one with no live
+// Deployment, charts no zeros that never happened; any request it had is
+// written regardless, so an App that is down shows its 502s.
 func (u *UsageService) record(ctx context.Context, at time.Time) {
 	if at.Sub(u.pruned) >= usagePruneEvery {
 		if err := errors.Join(u.deps.Points.DeleteUsagePointsBefore(ctx, at.Add(-usageKept)), u.deps.Points.DeleteCrashesBefore(ctx, at.Add(-usageKept))); err != nil {
@@ -205,7 +207,7 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 		}
 	}
 	for app, t := range traffic {
-		if !slices.ContainsFunc(points, func(p UsagePoint) bool { return p.Subject == app }) {
+		if t.Requests > 0 && !slices.ContainsFunc(points, func(p UsagePoint) bool { return p.Subject == app }) {
 			points = append(points, UsagePoint{Subject: app, At: at, Traffic: &t})
 		}
 	}
@@ -291,15 +293,15 @@ const databaseQueryTimeout = 10 * time.Second
 
 // UsageRange is a range the Usage is answered over, in groups of Step.
 type UsageRange struct {
-	Name       string
+	Name       domain.UsageRangeName
 	Span, Step time.Duration
 }
 
 // UsageRanges are the ranges, each at most a few hundred groups.
 var UsageRanges = []UsageRange{
-	{"1h", time.Hour, time.Minute},
-	{"24h", 24 * time.Hour, 5 * time.Minute},
-	{"7d", 7 * 24 * time.Hour, 30 * time.Minute},
+	{domain.UsageHour, time.Hour, time.Minute},
+	{domain.UsageDay, 24 * time.Hour, 5 * time.Minute},
+	{domain.UsageWeek, 7 * 24 * time.Hour, 30 * time.Minute},
 }
 
 // UsageBucket is one group of points. A measure is nil when the group
@@ -401,12 +403,12 @@ func (u *UsageService) Node(ctx context.Context, rangeName string) (Usage, error
 func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Usage, error) {
 	var r UsageRange
 	for _, known := range UsageRanges {
-		if known.Name == rangeName {
+		if string(known.Name) == rangeName {
 			r = known
 		}
 	}
 	if r.Name == "" {
-		return Usage{}, domain.InvalidField("range", fmt.Sprintf("range must be 1h, 24h or 7d, not %q", rangeName))
+		return Usage{}, domain.InvalidField("range", fmt.Sprintf("range must be %s, %s or %s, not %q", domain.UsageHour, domain.UsageDay, domain.UsageWeek, rangeName))
 	}
 	n := int(r.Span / r.Step)
 	from := u.deps.Now().Truncate(r.Step).Add(-time.Duration(n-1) * r.Step)

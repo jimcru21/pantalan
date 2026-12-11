@@ -696,23 +696,18 @@ export const DatabaseLogStopped: StreamEnd = "stopped";
 // source: usage.go
 
 /**
- * Usage is GET /api/v1/databases/{id}/usage?range=1h|24h|7d: a
- * Database's Usage (see GLOSSARY.md) over the range, in groups of
- * StepSeconds: 60 of a minute for 1h, 288 of 5 minutes for 24h, 336 of
- * 30 minutes for 7d.
+ * UsageOf is what every GET …/usage?range=… answers: the Usage (see
+ * GLOSSARY.md) of an App, a Database or the Node over the range, in
+ * groups of StepSeconds: 60 of a minute for UsageHour, 288 of 5 minutes
+ * for UsageDay, 336 of 30 minutes for UsageWeek.
  */
-export interface Usage {
-  range: string;
+export interface UsageOf<B extends any> {
+  range: domain.UsageRangeName;
   step_seconds: number /* int */;
   /**
    * Buckets are every group, oldest first, the last one holding now.
    */
-  buckets: UsageBucket[];
-  /**
-   * Crashes are its Crashes (see GLOSSARY.md) in the range, oldest
-   * first.
-   */
-  crashes: UsageCrash[];
+  buckets: B[];
 }
 /**
  * UsageCrash is a Crash: when, and its exit code, or that it ran out of
@@ -746,14 +741,11 @@ export interface UsageBucket {
 }
 /**
  * DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
- * Database's Usage as Usage has it with its connections and data size in
- * each group, the most connections its Size accepts, and its Crashes
- * as Usage has them.
+ * Database's Usage with its connections and data size in each group, the
+ * most connections its Size accepts, and its Crashes (see GLOSSARY.md)
+ * in the range, oldest first.
  */
-export interface DatabaseUsage {
-  range: string;
-  step_seconds: number /* int */;
-  buckets: DatabaseUsageBucket[];
+export interface DatabaseUsage extends UsageOf<DatabaseUsageBucket> {
   max_connections: number /* int */;
   crashes: UsageCrash[];
 }
@@ -767,16 +759,12 @@ export interface DatabaseUsageBucket extends UsageBucket {
   data_bytes: number | null;
 }
 /**
- * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
- * Usage has it with its Traffic in each group, whether it has no memory
- * Limit (its memory limit is then the Node's memory), its Deployments
- * that went live in the range, newest first, and its Crashes as Usage
- * has them.
+ * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage with
+ * its Traffic in each group, whether it has no memory Limit (its memory
+ * limit is then the Node's memory), its Deployments that went live in
+ * the range, newest first, and its Crashes as DatabaseUsage has them.
  */
-export interface AppUsage {
-  range: string;
-  step_seconds: number /* int */;
-  buckets: AppUsageBucket[];
+export interface AppUsage extends UsageOf<AppUsageBucket> {
   no_limit: boolean;
   deployments: UsageDeployment[];
   crashes: UsageCrash[];
@@ -809,14 +797,9 @@ export interface UsageDeployment {
   live_at: string; // RFC 3339
 }
 /**
- * NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage, in
- * groups as Usage has them.
+ * NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage.
  */
-export interface NodeUsage {
-  range: string;
-  step_seconds: number /* int */;
-  buckets: NodeUsageBucket[];
-}
+export type NodeUsage = UsageOf<NodeUsageBucket>;
 /**
  * NodeUsageBucket is one group of the Node's. A measure is null, and
  * Disks empty, when the group has no point: a gap.

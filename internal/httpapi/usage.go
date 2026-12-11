@@ -4,21 +4,19 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
-// Usage is GET /api/v1/databases/{id}/usage?range=1h|24h|7d: a
-// Database's Usage (see GLOSSARY.md) over the range, in groups of
-// StepSeconds: 60 of a minute for 1h, 288 of 5 minutes for 24h, 336 of
-// 30 minutes for 7d.
-type Usage struct {
-	Range       string `json:"range"`
-	StepSeconds int    `json:"step_seconds"`
+// UsageOf is what every GET …/usage?range=… answers: the Usage (see
+// GLOSSARY.md) of an App, a Database or the Node over the range, in
+// groups of StepSeconds: 60 of a minute for UsageHour, 288 of 5 minutes
+// for UsageDay, 336 of 30 minutes for UsageWeek.
+type UsageOf[B any] struct {
+	Range       domain.UsageRangeName `json:"range" tstype:"domain.UsageRangeName"`
+	StepSeconds int                   `json:"step_seconds"`
 	// Buckets are every group, oldest first, the last one holding now.
-	Buckets []UsageBucket `json:"buckets"`
-	// Crashes are its Crashes (see GLOSSARY.md) in the range, oldest
-	// first.
-	Crashes []UsageCrash `json:"crashes"`
+	Buckets []B `json:"buckets"`
 }
 
 // UsageCrash is a Crash: when, and its exit code, or that it ran out of
@@ -44,15 +42,13 @@ type UsageBucket struct {
 }
 
 // DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
-// Database's Usage as Usage has it with its connections and data size in
-// each group, the most connections its Size accepts, and its Crashes
-// as Usage has them.
+// Database's Usage with its connections and data size in each group, the
+// most connections its Size accepts, and its Crashes (see GLOSSARY.md)
+// in the range, oldest first.
 type DatabaseUsage struct {
-	Range          string                `json:"range"`
-	StepSeconds    int                   `json:"step_seconds"`
-	Buckets        []DatabaseUsageBucket `json:"buckets"`
-	MaxConnections int                   `json:"max_connections"`
-	Crashes        []UsageCrash          `json:"crashes"`
+	UsageOf[DatabaseUsageBucket] `tstype:",extends"`
+	MaxConnections               int          `json:"max_connections"`
+	Crashes                      []UsageCrash `json:"crashes"`
 }
 
 // DatabaseUsageBucket is one group of a Database's: its Usage, the
@@ -64,18 +60,15 @@ type DatabaseUsageBucket struct {
 	DataBytes   *uint64 `json:"data_bytes" tstype:"number | null,required"`
 }
 
-// AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
-// Usage has it with its Traffic in each group, whether it has no memory
-// Limit (its memory limit is then the Node's memory), its Deployments
-// that went live in the range, newest first, and its Crashes as Usage
-// has them.
+// AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage with
+// its Traffic in each group, whether it has no memory Limit (its memory
+// limit is then the Node's memory), its Deployments that went live in
+// the range, newest first, and its Crashes as DatabaseUsage has them.
 type AppUsage struct {
-	Range       string            `json:"range"`
-	StepSeconds int               `json:"step_seconds"`
-	Buckets     []AppUsageBucket  `json:"buckets"`
-	NoLimit     bool              `json:"no_limit"`
-	Deployments []UsageDeployment `json:"deployments"`
-	Crashes     []UsageCrash      `json:"crashes"`
+	UsageOf[AppUsageBucket] `tstype:",extends"`
+	NoLimit                 bool              `json:"no_limit"`
+	Deployments             []UsageDeployment `json:"deployments"`
+	Crashes                 []UsageCrash      `json:"crashes"`
 }
 
 // AppUsageBucket is one group of an App's: its Usage, and its Traffic
@@ -100,13 +93,8 @@ type UsageDeployment struct {
 	LiveAt   string `json:"live_at"` // RFC 3339
 }
 
-// NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage, in
-// groups as Usage has them.
-type NodeUsage struct {
-	Range       string            `json:"range"`
-	StepSeconds int               `json:"step_seconds"`
-	Buckets     []NodeUsageBucket `json:"buckets"`
-}
+// NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage.
+type NodeUsage = UsageOf[NodeUsageBucket]
 
 // NodeUsageBucket is one group of the Node's. A measure is null, and
 // Disks empty, when the group has no point: a gap.
@@ -132,13 +120,20 @@ type UsageDisk struct {
 	Total uint64 `json:"total"`
 }
 
-func usageOf(u service.Usage) Usage {
-	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets)), Crashes: make([]UsageCrash, len(u.Crashes))}
+// usageOf is u's range and groups, each made by bucket from its common
+// part and the group as the service has it.
+func usageOf[B any](u service.Usage, bucket func(UsageBucket, service.UsageBucket) B) UsageOf[B] {
+	out := UsageOf[B]{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]B, len(u.Buckets))}
 	for i, b := range u.Buckets {
-		out.Buckets[i] = UsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryLimit: b.MemoryLimit}
+		out.Buckets[i] = bucket(UsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryLimit: b.MemoryLimit}, b)
 	}
-	for i, c := range u.Crashes {
-		out.Crashes[i] = UsageCrash{At: c.At.UTC().Format(time.RFC3339), ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory}
+	return out
+}
+
+func crashesOf(cs []service.Crash) []UsageCrash {
+	out := make([]UsageCrash, len(cs))
+	for i, c := range cs {
+		out[i] = UsageCrash{At: c.At.UTC().Format(time.RFC3339), ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory}
 	}
 	return out
 }
@@ -149,13 +144,15 @@ func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	usage := usageOf(u.Usage)
-	out := AppUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]AppUsageBucket, len(usage.Buckets)), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments)), Crashes: usage.Crashes}
-	for i, b := range u.Buckets {
-		out.Buckets[i] = AppUsageBucket{UsageBucket: usage.Buckets[i], Requests: b.Requests, Errors: b.Errors}
-		if b.P95 != nil {
-			out.Buckets[i].P95Ms = new(b.P95.Milliseconds())
-		}
+	out := AppUsage{
+		UsageOf: usageOf(u.Usage, func(base UsageBucket, b service.UsageBucket) AppUsageBucket {
+			out := AppUsageBucket{UsageBucket: base, Requests: b.Requests, Errors: b.Errors}
+			if b.P95 != nil {
+				out.P95Ms = new(b.P95.Milliseconds())
+			}
+			return out
+		}),
+		NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments)), Crashes: crashesOf(u.Crashes),
 	}
 	for i, d := range u.Deployments {
 		out.Deployments[i] = UsageDeployment{ID: d.ID, Revision: d.Commit, LiveAt: d.FinishedAt.UTC().Format(time.RFC3339)}
@@ -169,13 +166,13 @@ func (h *handler) nodeUsage(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	out := NodeUsage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]NodeUsageBucket, len(u.Buckets))}
-	for i, b := range u.Buckets {
-		out.Buckets[i] = NodeUsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryTotal: b.MemoryLimit, Load1: b.Load, Disks: make([]UsageDisk, len(b.Disks))}
+	out := usageOf(u, func(base UsageBucket, b service.UsageBucket) NodeUsageBucket {
+		out := NodeUsageBucket{At: base.At, CPU: base.CPU, MemoryUsed: base.MemoryUsed, MemoryTotal: base.MemoryLimit, Load1: b.Load, Disks: make([]UsageDisk, len(b.Disks))}
 		for j, d := range b.Disks {
-			out.Buckets[i].Disks[j] = UsageDisk(d)
+			out.Disks[j] = UsageDisk(d)
 		}
-	}
+		return out
+	})
 	h.writeJSON(w, http.StatusOK, out)
 }
 
@@ -185,10 +182,10 @@ func (h *handler) databaseUsage(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	usage := usageOf(u.Usage)
-	out := DatabaseUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]DatabaseUsageBucket, len(usage.Buckets)), MaxConnections: u.MaxConnections, Crashes: usage.Crashes}
-	for i, b := range u.Buckets {
-		out.Buckets[i] = DatabaseUsageBucket{UsageBucket: usage.Buckets[i], Connections: b.Connections, DataBytes: b.DataBytes}
-	}
-	h.writeJSON(w, http.StatusOK, out)
+	h.writeJSON(w, http.StatusOK, DatabaseUsage{
+		UsageOf: usageOf(u.Usage, func(base UsageBucket, b service.UsageBucket) DatabaseUsageBucket {
+			return DatabaseUsageBucket{UsageBucket: base, Connections: b.Connections, DataBytes: b.DataBytes}
+		}),
+		MaxConnections: u.MaxConnections, Crashes: crashesOf(u.Crashes),
+	})
 }
