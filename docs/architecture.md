@@ -445,8 +445,21 @@ highest, requests and 5xx summed, p95 the highest, connections the
 highest, data size the last, `null` for a group with no row. The
 Database's answer also has its Size's `max_connections`. The App's answer also lists
 the Deployments that went live in the range, for the charts' markers.
-The Usage tabs of the App and Database pages chart them with Recharts
-and refetch every minute while the browser tab is visible.
+Both answers list the Crashes in the range too. The Usage tabs of the
+App and Database pages chart them with Recharts and refetch every
+minute while the browser tab is visible.
+
+**Crashes** (see GLOSSARY.md) are kept beside the Usage, in the
+`crashes` table, for 7 days and deleted with their App or Database.
+`service.UsageService.ObserveContainer` hears each container event of
+the Docker event stream the Node's Events tab already holds open
+(`nodeinfo.EventStream.Subscribe`): a `die` or an `oom` of an App's
+live container or of a Database's container is a Crash, its exit code
+from the `die`; an `oom` and its `die` within 10 s are one Crash. The
+stops Pantalan makes itself aren't: the services get the runtime through
+`UsageService.ExpectingStops`, which records each `Stop`, `Remove` and
+`RemoveLabelled` while it runs (and 5 s either side), and a `die` of
+that container in it is expected. A Crash makes no Notification.
 
 ### Node overview
 

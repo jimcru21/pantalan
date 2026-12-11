@@ -312,6 +312,7 @@ export function DatabaseUsageTab() {
           buckets={usage.buckets}
           step={usage.step_seconds}
           maxConnections={usage.max_connections}
+          crashes={usage.crashes}
         />
       )}
     />

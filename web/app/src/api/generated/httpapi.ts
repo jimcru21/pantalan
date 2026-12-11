@@ -708,6 +708,23 @@ export interface Usage {
    * Buckets are every group, oldest first, the last one holding now.
    */
   buckets: UsageBucket[];
+  /**
+   * Crashes are its Crashes (see GLOSSARY.md) in the range, oldest
+   * first.
+   */
+  crashes: UsageCrash[];
+}
+/**
+ * UsageCrash is a Crash: when, and its exit code, or that it ran out of
+ * memory.
+ */
+export interface UsageCrash {
+  at: string; // RFC 3339
+  /**
+   * ExitCode is null when Docker reported none.
+   */
+  exit_code: number | null;
+  out_of_memory: boolean;
 }
 /**
  * UsageBucket is one group. A measure is null when the group has no
@@ -730,13 +747,15 @@ export interface UsageBucket {
 /**
  * DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
  * Database's Usage as Usage has it with its connections and data size in
- * each group, and the most connections its Size accepts.
+ * each group, the most connections its Size accepts, and its Crashes
+ * as Usage has them.
  */
 export interface DatabaseUsage {
   range: string;
   step_seconds: number /* int */;
   buckets: DatabaseUsageBucket[];
   max_connections: number /* int */;
+  crashes: UsageCrash[];
 }
 /**
  * DatabaseUsageBucket is one group of a Database's: its Usage, the
@@ -750,8 +769,9 @@ export interface DatabaseUsageBucket extends UsageBucket {
 /**
  * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
  * Usage has it with its Traffic in each group, whether it has no memory
- * Limit (its memory limit is then the Node's memory), and its
- * Deployments that went live in the range, newest first.
+ * Limit (its memory limit is then the Node's memory), its Deployments
+ * that went live in the range, newest first, and its Crashes as Usage
+ * has them.
  */
 export interface AppUsage {
   range: string;
@@ -759,6 +779,7 @@ export interface AppUsage {
   buckets: AppUsageBucket[];
   no_limit: boolean;
   deployments: UsageDeployment[];
+  crashes: UsageCrash[];
 }
 /**
  * AppUsageBucket is one group of an App's: its Usage, and its Traffic

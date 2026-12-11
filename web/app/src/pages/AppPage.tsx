@@ -542,6 +542,7 @@ export function AppUsageTab() {
                 buckets={u.buckets}
                 step={u.step_seconds}
                 deployments={u.deployments}
+                crashes={u.crashes}
               />
             )
           : undefined

@@ -16,6 +16,18 @@ type Usage struct {
 	StepSeconds int    `json:"step_seconds"`
 	// Buckets are every group, oldest first, the last one holding now.
 	Buckets []UsageBucket `json:"buckets"`
+	// Crashes are its Crashes (see GLOSSARY.md) in the range, oldest
+	// first.
+	Crashes []UsageCrash `json:"crashes"`
+}
+
+// UsageCrash is a Crash: when, and its exit code, or that it ran out of
+// memory.
+type UsageCrash struct {
+	At string `json:"at"` // RFC 3339
+	// ExitCode is null when Docker reported none.
+	ExitCode    *int `json:"exit_code" tstype:"number | null,required"`
+	OutOfMemory bool `json:"out_of_memory"`
 }
 
 // UsageBucket is one group. A measure is null when the group has no
@@ -33,12 +45,14 @@ type UsageBucket struct {
 
 // DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
 // Database's Usage as Usage has it with its connections and data size in
-// each group, and the most connections its Size accepts.
+// each group, the most connections its Size accepts, and its Crashes
+// as Usage has them.
 type DatabaseUsage struct {
 	Range          string                `json:"range"`
 	StepSeconds    int                   `json:"step_seconds"`
 	Buckets        []DatabaseUsageBucket `json:"buckets"`
 	MaxConnections int                   `json:"max_connections"`
+	Crashes        []UsageCrash          `json:"crashes"`
 }
 
 // DatabaseUsageBucket is one group of a Database's: its Usage, the
@@ -52,14 +66,16 @@ type DatabaseUsageBucket struct {
 
 // AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
 // Usage has it with its Traffic in each group, whether it has no memory
-// Limit (its memory limit is then the Node's memory), and its
-// Deployments that went live in the range, newest first.
+// Limit (its memory limit is then the Node's memory), its Deployments
+// that went live in the range, newest first, and its Crashes as Usage
+// has them.
 type AppUsage struct {
 	Range       string            `json:"range"`
 	StepSeconds int               `json:"step_seconds"`
 	Buckets     []AppUsageBucket  `json:"buckets"`
 	NoLimit     bool              `json:"no_limit"`
 	Deployments []UsageDeployment `json:"deployments"`
+	Crashes     []UsageCrash      `json:"crashes"`
 }
 
 // AppUsageBucket is one group of an App's: its Usage, and its Traffic
@@ -85,9 +101,12 @@ type UsageDeployment struct {
 }
 
 func usageOf(u service.Usage) Usage {
-	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets))}
+	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets)), Crashes: make([]UsageCrash, len(u.Crashes))}
 	for i, b := range u.Buckets {
 		out.Buckets[i] = UsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryLimit: b.MemoryLimit}
+	}
+	for i, c := range u.Crashes {
+		out.Crashes[i] = UsageCrash{At: c.At.UTC().Format(time.RFC3339), ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory}
 	}
 	return out
 }
@@ -99,7 +118,7 @@ func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usage := usageOf(u.Usage)
-	out := AppUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]AppUsageBucket, len(usage.Buckets)), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments))}
+	out := AppUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]AppUsageBucket, len(usage.Buckets)), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments)), Crashes: usage.Crashes}
 	for i, b := range u.Buckets {
 		out.Buckets[i] = AppUsageBucket{UsageBucket: usage.Buckets[i], Requests: b.Requests, Errors: b.Errors}
 		if b.P95 != nil {
@@ -119,7 +138,7 @@ func (h *handler) databaseUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usage := usageOf(u.Usage)
-	out := DatabaseUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]DatabaseUsageBucket, len(usage.Buckets)), MaxConnections: u.MaxConnections}
+	out := DatabaseUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]DatabaseUsageBucket, len(usage.Buckets)), MaxConnections: u.MaxConnections, Crashes: usage.Crashes}
 	for i, b := range u.Buckets {
 		out.Buckets[i] = DatabaseUsageBucket{UsageBucket: usage.Buckets[i], Connections: b.Connections, DataBytes: b.DataBytes}
 	}
