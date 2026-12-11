@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // The Node information sources the overview reads through: the host
@@ -145,10 +146,29 @@ func (d *fakeDocker) diskUsageCalls() int {
 	return d.dfCalls
 }
 
-// fakeEvents is Docker's recent container events.
+// fakeEvents is Docker's recent container events, and its event stream:
+// send reports one event to the subscriber.
 type fakeEvents struct {
-	mu  sync.Mutex
-	log nodeinfo.EventLog
+	mu         sync.Mutex
+	log        nodeinfo.EventLog
+	subscriber func(service.ContainerEvent)
+}
+
+func (e *fakeEvents) Subscribe(f func(service.ContainerEvent)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.subscriber = f
+}
+
+// send has Docker report ev, and returns once the subscriber has heard
+// it.
+func (e *fakeEvents) send(ev nodeinfo.Event) {
+	e.mu.Lock()
+	f := e.subscriber
+	e.mu.Unlock()
+	if f != nil {
+		f(ev.Container())
+	}
 }
 
 func (e *fakeEvents) set(log nodeinfo.EventLog) {

@@ -3,10 +3,12 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -69,6 +71,14 @@ type UsageRepository interface {
 	ListUsagePoints(ctx context.Context, subject string, from, to time.Time) ([]UsagePoint, error)
 	// DeleteUsagePointsBefore deletes every point older than t.
 	DeleteUsagePointsBefore(ctx context.Context, t time.Time) error
+	// AddCrash stores c, replacing any of its subject and time. Deleting
+	// an App or a Database deletes its Crashes too.
+	AddCrash(ctx context.Context, c Crash) error
+	// ListCrashes returns subject's Crashes from from up to, not
+	// including, to, oldest first.
+	ListCrashes(ctx context.Context, subject string, from, to time.Time) ([]Crash, error)
+	// DeleteCrashesBefore deletes every Crash older than t.
+	DeleteCrashesBefore(ctx context.Context, t time.Time) error
 }
 
 // ContainerUsage is one running container's read: its labels, its CPU
@@ -135,10 +145,16 @@ type UsageService struct {
 	// and when old points were last deleted.
 	before           map[string]ContainerUsage
 	recorded, pruned time.Time
+
+	stops *expectedStops
+	// crashed is ObserveContainer's: the last Crash of each container,
+	// while the other half of it may still come.
+	crashMu sync.Mutex
+	crashed map[string]Crash
 }
 
 func NewUsageService(deps UsageDeps) *UsageService {
-	return &UsageService{deps: deps}
+	return &UsageService{deps: deps, stops: &expectedStops{now: deps.Now}, crashed: map[string]Crash{}}
 }
 
 // Run records the minute of each tick, until ctx ends. A tick for a
@@ -163,7 +179,7 @@ func (u *UsageService) Run(ctx context.Context, ticks <-chan time.Time) {
 // container was read, so an App that is down shows its 502s.
 func (u *UsageService) record(ctx context.Context, at time.Time) {
 	if at.Sub(u.pruned) >= usagePruneEvery {
-		if err := u.deps.Points.DeleteUsagePointsBefore(ctx, at.Add(-usageKept)); err != nil {
+		if err := errors.Join(u.deps.Points.DeleteUsagePointsBefore(ctx, at.Add(-usageKept)), u.deps.Points.DeleteCrashesBefore(ctx, at.Add(-usageKept))); err != nil {
 			u.deps.Log.Error("delete old usage points", "err", err)
 		} else {
 			u.pruned = at
@@ -271,10 +287,11 @@ type UsageDisk struct {
 }
 
 // Usage is a subject's Usage over a range: every group, oldest first,
-// the last one holding now.
+// the last one holding now, and its Crashes in the range, oldest first.
 type Usage struct {
 	Range   UsageRange
 	Buckets []UsageBucket
+	Crashes []Crash
 }
 
 // AppUsage is an App's Usage, whether it has no memory Limit (its
@@ -378,7 +395,11 @@ func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Us
 	for i := range buckets {
 		buckets[i].CPU, buckets[i].Load = cpu[i].value(), load[i].value()
 	}
-	return Usage{Range: r, Buckets: buckets}, nil
+	crashes, err := u.deps.Points.ListCrashes(ctx, subject, from, from.Add(time.Duration(n)*r.Step))
+	if err != nil {
+		return Usage{}, err
+	}
+	return Usage{Range: r, Buckets: buckets, Crashes: crashes}, nil
 }
 
 // mean is an average of values, some of them missing.

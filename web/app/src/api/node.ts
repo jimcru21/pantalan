@@ -92,6 +92,7 @@ export function useNodeUsage(range: string) {
     select: (u) => ({
       ...u,
       buckets: u.buckets.map((b) => ({ ...b, memory_limit: b.memory_total })),
+      crashes: [],
     }),
     refetchInterval: 60_000,
   });

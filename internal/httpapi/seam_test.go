@@ -183,6 +183,10 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.builder = &fakeBuilder{docker: s.runtime}
 	s.docker = &fakeDocker{clock: s.clock}
+	// Docker reports each container Pantalan stops or removes as it dies.
+	s.runtime.onDie = func(id string, attrs map[string]string) {
+		s.events.send(dockerEvent("die", id, attrs, s.clock.Now()))
+	}
 	s.internet, s.notifyLog = newFakeInternet(t), &lockedBuffer{}
 	// The admin tools' port: its address is part of the Dashboard's
 	// answers, so it is known before either serves.
