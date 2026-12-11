@@ -160,154 +160,39 @@ components:
 
 # Design System: Pantalan Dashboard
 
-## Overview
-
-**Creative North Star: "The Harbor Master's Board"**
-
-The Dashboard is the board a harbor master reads at a glance: which boats are in, which are loading, which ran aground. Every App, Deployment and Database has one state, and the board says it first, in the glossary's word, before any detail. The Admin is running other people's sites, often late and alone, so the board is calm when things are fine and plain about failure when they're not. Nothing on it is decoration. Night water, a lit deck, signal colours that mean exactly one thing each.
-
-It is a working tool for one person who also scripts the same work through the API. It favours familiar product patterns (a sidebar, breadcrumbs, tabs, tables) over invention, and spends its character on precision: the state badge, the one header band every page starts with, the line between what a person named and what a machine named, and danger that looks dangerous.
-
-Dark is the default and the base palette. Light applies only when the Admin picks it. The sidebar and the logs stay navy in both themes, so the frame and the terminal feel the same whichever theme the content takes.
-
-**Key Characteristics:**
-- State first: the glossary word and a shape-coded dot, larger in a page's header.
-- One header band on every page: breadcrumbs, title with state, one meta line, actions, tabs.
-- Flat cards resting on their borders; only dialogs are lifted.
-- Two typefaces with fixed jobs: Instrument Sans for what people named, JetBrains Mono for what machines named.
-- Restrained colour: one blue for action and selection, four signal colours for state, nothing decorative.
-
-## Colors
-
-Night-harbour navies carry the ground and the frame; one beacon blue marks action; four signal colours (green, red, violet, amber) mean live, failed, in progress and warning, and nothing else.
-
-### Primary
-- **Beacon Blue** (#6aa9f2 dark, Harbor Blue #0e5fb8 light): the primary button, links, the current tab's underline, focus rings, the Node health sparklines, and a Domain that serves (its dot, wire and toggle on the Domains tab). Routing is wayfinding, not a state: a redirect and a Domain that's off are Fog, dashed, never a signal colour. The light theme's primary is Harbor Blue, which is also the sidebar's logo tile and unseen-count chip in both themes.
-
-### Signal (status tones)
-Each has a text colour and a soft tint, in both themes.
-- **Signal Green** (#5fd693 / #116b3a on #12301f / #dff2e6): Live, Running, Done, a healthy disk meter.
-- **Flare Red** (#ff9c94 / #a8231c on #3a1917 / #fbe4e2): Failed, errors, and the danger button. A meter at 90% or more turns red.
-- **Dusk Violet** (#b9a6ff / #5233b0 on #2a2148 / #ece6fb): Queued, Building, Starting, Deploying, Backing up, Restoring.
-- **Lantern Amber** (#f5c66b / #6f4200 on #3a2a0e / #fcefd6): needs attention. A Node that isn't ok, a Certificate from Let's Encrypt staging (browsers warn on it), and the frame of the Overview's "Needs attention" block, which gathers everything waiting on the Admin. Each row in that block still shows its own state in its own badge, so a failed deploy there is red.
-
-### Neutral
-- **Night Water** (#0a141c) / **Day Ground** (#eef2f4): the page ground behind the cards.
-- **Deck** (#111f2a) / **Day Paper** (#ffffff): cards, the page header band, dialogs, inputs, secondary buttons.
-- **Shallows** (#1c2e3c) / (#e6ebee): table header rows, hovered rows and buttons, count chips, the idle badge tint.
-- **Lamplight** (#e3ebf0) / **Day Ink** (#0f2231): text.
-- **Fog** (#93a5b2) / **Day Slate** (#51626f): secondary text, labels, terms in a meta line, idle states.
-- **Rope Line** (#24384a) / (#d5dde2): borders of cards, inputs and buttons. **Hairline** (#1b2c3a) / (#e6ebee): row dividers inside a card.
-- **Pier Navy** (#071018; #0c1e2b in light): the sidebar and the logs. Log text is #d6e2ea, muted log text #8fa5b3.
-
-### Named Rules
-**The One Meaning Rule.** A signal colour means its state and only that state. Green is never decoration, and red is never a brand accent.
-
-**The Navy Frame Rule.** The sidebar and the logs are navy in both themes. Theme tokens that change with the theme (`--destructive`, `--muted-foreground`) never colour text on the navy; the log has its own `--log-*` tokens.
-
-## Typography
-
-**Body Font:** Instrument Sans (self-hosted variable woff2, 400 to 700; fallback system-ui). One workhorse sans for headings, labels, buttons and data.
-**Machine Font:** JetBrains Mono (self-hosted variable woff2; fallback ui-monospace). Only for what a machine named.
-
-Numbers use tabular figures everywhere (set on the body), so columns of times, sizes and counts line up.
-
-### Hierarchy
-- **Title** (600, 20px, 1.4): a page's `h1` in its header band. One per page.
-- **Figure** (700, 18px, 1.2): a Node health reading (4%, 327.2 GiB).
-- **Heading** (600, 14px): a panel's title, a dialog's title, the App name in a table.
-- **Body** (400, 14px, 1.45): everything else that reads.
-- **Meta** (400, 13px): breadcrumbs, the header's meta line, table cells, hints, alerts, status badges.
-- **Label** (600, 12px): table column headings, on the Shallows header row.
-- **Count** (600, 11px): the counts on tabs and the sidebar's unseen chip.
-- **Machine** (JetBrains Mono, 0.92em of the text around it): hostnames, refs, digests, ports, images, IDs, container names, internal names.
-- **Log** (JetBrains Mono, 12px, 1.55): the App, Deployment and Database Logs.
-
-### Named Rules
-**The Mono Means Machine Rule.** JetBrains Mono for anything a machine named: hostnames, refs, digests, ports, images, IDs, container and internal names. Instrument Sans for anything a person named: Apps, Projects, Databases, headings. A Revision always reads `ref @ digest`.
-
-**The Fixed Scale Rule.** Sizes come from the rem scale above. No fluid type and no sizes between steps.
-
-## Layout
-
-A fixed sidebar (220px, a 64px icon rail when collapsed or below 640px) and the page beside it. There is no bar above the page.
-
-Every page is a header band, then content. The band (Deck ground, bottom border) holds the breadcrumbs, the title with its state badge and the actions at its end, one meta line, then the tabs along its bottom edge. Its padding is 20px top and 24px sides (16px on a phone), and 20px bottom when there are no tabs. Content below sits in a single column with 24px padding (16px on a phone) and 20px between panels.
-
-The meta line holds up to a handful of facts, each a muted term and a value in ink, 20px apart. Short live figures (memory with a meter, CPU) belong there, not in a panel of their own.
-
-The Overview's Node health is a strip of tiles that fills the width (each at least 168px, wrapping on narrow screens), above a full-width Apps table. Tables scroll sideways inside their card rather than squeezing columns. Long machine names truncate with an ellipsis and keep the full value in a tooltip.
-
-Density is product density: 8px vertical padding in table cells, 12px in panel headers.
-
-## Elevation & Depth
-
-Flat by default. Cards rest on a 1px Rope Line border with no shadow (`--card-shadow` is a transparent shadow so focus rings still draw). Depth comes from tone: Night Water ground, Deck cards, Shallows header rows.
-
-**Shadow Vocabulary**
-- **Dialog** (`0 16px 40px rgb(0 0 0 / 0.55)` dark, `0 16px 40px rgb(0 0 0 / 0.22)` light): dialogs and the sign-out error toast, the only things above the page.
-
-**The Resting Card Rule.** A card never casts a shadow. If something must look lifted, it is a dialog.
-
-## Shapes
-
-Three radii: 7px for controls (buttons, inputs, badges' meter, sidebar entries), 10px for cards and panels, 14px for large surfaces (sign-in, the Domains map). Full rounding only for the large status badge, count chips, meters and toggles. Corners are gentle; nothing is sharp and nothing is a pill except those.
-
-## Components
-
-### Status badge
-*The board's word for a thing's state.* The glossary label after an 8px dot, both in the status colour, at Meta size and weight 500. The dot is filled for settled states (Live, Running, Failed, Done) and a ring for idle ones (Stopped, Superseded, Not deployed), so the shape still tells them apart without colour. An in-progress state shows a spinner in place of the dot. In a page header it is the large badge: 26px tall, fully rounded, on the status's soft tint. In tables and cards it is the plain badge, with no tint. A Domain's Certificate uses the plain badge too: Getting Certificate (violet, with a spinner), HTTPS until a date (green, or amber from Let's Encrypt staging) and Certificate failed (red). Code: `pillClass`, `AppStatus`, `DeploymentStatus`, `DatabaseState` (`web/app/src/apps/DeploymentStatus.tsx`).
-
-### Buttons
-*Familiar and quiet, except when they take something down.*
-- **Primary**: Beacon Blue ground, dark ink, weight 600, 7px radius, 8px by 14px padding. One per header (Deploy, Add, Save). Hover brightens by 10%.
-- **Secondary**: Deck ground, Rope Line border, ink text, weight 500. Hover fills with Shallows.
-- **Danger**: Deck ground, red text, a red border at 40%, hover fills with the red soft tint. For Stop and Delete openers (App, Database, Project, Backup, GitHub Connection). Stop carries a square icon and is set apart from Restart and the primary by a 1px vertical rule.
-- **Small** and **Danger small**: the same at Meta size, 4px by 10px padding, for actions inside a panel.
-- **Confirm in a dialog**: a primary button on the red ground ("Stop App", "Delete").
-- **Disabled**: 60% opacity (70% for primary), default cursor. **Pending**: a spinner before the label.
-- **Focus**: the primary shows a 3px ring in the ring colour at 50%; the others keep the outline every element gets, in the ring colour at 50%.
-
-### Page header band
-The page's frame (`web/app/src/shell/Page.tsx`). Breadcrumbs at Meta in Fog, the title, the large status badge beside it, actions at the end of the title row, the meta line under it, tabs along the bottom. Every page uses it, the Overview included.
-
-### Tabs
-Links along the band's bottom edge, each its own address. Weight 500 in Fog, the current one in ink with a 2px Beacon Blue underline. A count chip (Count size, Shallows) follows the label.
-
-### Panel
-A titled region (`Panel`): Deck card, 10px radius, a header row with the title at Heading size and an optional action link at its end, divided by a border. For a log, a table or a form, not for two or three facts.
-
-### Table
-Column headings at Label size in Fog on a Shallows row. Cells at Meta, 8px by 16px, separated by Hairlines, no wrap. Numeric columns align right. Machine values use the Machine face.
-
-### Inputs
-Deck ground, Rope Line border, 7px radius, 9px by 11px padding. Focus turns the border Beacon Blue with a 3px soft ring. Invalid turns the border red. The error sits beside the field, and every typed value is kept.
-
-### Sidebar
-Pier Navy in both themes. Entries are 7px-rounded rows with an 18px icon and a label; the current one is filled white at 8%. Notifications is an entry like the others, with the unseen count as a Harbor Blue chip after the label (on the icon's corner on the rail); it opens the Notifications panel beside the sidebar.
-
-### Log
-The terminal: Pier Navy, JetBrains Mono at 12px, 16px padding, scrolls and stays pinned to the end. Muted log lines (omitted output, the end message) use Log Fog.
-
-### Meter
-A 6px (inline) or 8px (Node health) fully rounded track on Shallows with a Signal Green fill, red at 90% or more. Always `role="meter"` with its value.
-
-## Do's and Don'ts
-
-### Do:
-- **Do** say a state with the status badge and the glossary's word, large in the page header and plain in rows.
-- **Do** start every page with the `Page` header band, and put its two or three live facts in the meta line.
-- **Do** use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule.
-- **Do** set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.
-- **Do** keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).
-- **Do** keep the sidebar and the logs Pier Navy in both themes, and colour log text only with the `--log-*` tokens.
-- **Do** truncate long machine names with an ellipsis and keep the full value in a tooltip.
-
-### Don't:
-- **Don't** use a signal colour for anything but its state: no green highlights, no red accents, no violet decoration.
-- **Don't** add a bar above the page, or a second header style for one page.
-- **Don't** put two or three numbers in a titled panel of their own.
-- **Don't** make Stop or Delete look like Restart or Rename.
-- **Don't** set a person-chosen name in monospace, or a machine name in the sans.
-- **Don't** give a resting card a shadow, or a status badge a tint outside a page header.
-- **Don't** use type sizes between the scale's steps, or fluid type.
+<!-- impeccable:design-map -->
+Name: Pantalan Dashboard
+Colors: primary: beacon-blue #6aa9f2; secondary: signal-green #5fd693; neutral: night-water #0a141c; primary: harbor-blue #0e5fb8; secondary: flare-red #ff9c94; secondary: dusk-violet #b9a6ff (+3 more in the sidecar)
+Fonts: Instrument Sans (title, figure, heading, body, meta, label, count); JetBrains Mono (machine, log)
+Type sizes: title 1.25rem, figure 1.125rem, heading 0.875rem, body 0.875rem, meta 0.8125rem, label 0.75rem, count 0.6875rem, machine 0.92em, log 0.75rem
+Spacing: hairline-gap 4px, control-y 8px, cell-x 16px, cell-y 12px, section 20px, page 24px, page-phone 16px
+Radius: sm 7px, md 10px, lg 14px, full 9999px
+North Star: "The Harbor Master's Board"
+Rules:
+- The One Meaning Rule. A signal colour means its state and only that state.
+- The Navy Frame Rule. The sidebar and the logs are navy in both themes.
+- The Mono Means Machine Rule. JetBrains Mono for anything a machine named: hostnames, refs, digests, ports, images, IDs, container and internal names.
+- The Fixed Scale Rule. Sizes come from the rem scale above.
+- The Resting Card Rule. A card never casts a shadow.
+Elevation:
+- Dialog: 0 16px 40px rgb(0 0 0 / 0.55)
+Don't:
+- Don't use a signal colour for anything but its state: no green highlights, no red accents, no violet decoration.
+- Don't add a bar above the page, or a second header style for one page.
+- Don't put two or three numbers in a titled panel of their own.
+- Don't make Stop or Delete look like Restart or Rename.
+- Don't set a person-chosen name in monospace, or a machine name in the sans.
+- Don't give a resting card a shadow, or a status badge a tint outside a page header.
+- Don't use type sizes between the scale's steps, or fluid type.
+Do:
+- Do say a state with the status badge and the glossary's word, large in the page header and plain in rows.
+- Do start every page with the `Page` header band, and put its two or three live facts in the meta line.
+- Do use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule.
+- Do set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.
+- Do keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).
+- Do keep the sidebar and the logs Pier Navy in both themes, and colour log text only with the `--log-*` tokens.
+- (+1 more)
+Components (17): Status badge, Buttons, Page header band, Tabs, Panel, Table, Inputs, Sidebar, Log, Meter, Primary Button, Secondary Button, Danger Button, Status Badge, Status Badge, header, Input, Sidebar Entry
+Map: web/app/src/apps/DeploymentStatus.tsx
+Map: web/app/src/shell/Page.tsx
+Full: .impeccable/design-full.md (read a section when you need its detail)
