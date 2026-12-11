@@ -59,16 +59,21 @@ test("Open pgAdmin lands in pgAdmin, logged in to the Database", async ({
       )
       .toBe("running");
 
-    // Docker's network changes can still drop the first load, or the
-    // Dashboard's first API call: load it again until it asks to sign in.
+    // Docker's network changes can still drop the first load, the
+    // Dashboard's first API call or the sign-in itself: load it again, and
+    // sign in if it asks, until the Database's page shows.
+    const username = page.getByLabel("Username");
+    const heading = page.getByRole("heading", { level: 1, name: "smoke-db" });
     await expect(async () => {
       await page.goto(`/databases/${db!.id}`);
-      await expect(page.getByLabel("Username")).toBeVisible({ timeout: 5_000 });
+      await expect(username.or(heading)).toBeVisible({ timeout: 5_000 });
+      if (await username.isVisible()) {
+        await username.fill(admin.username);
+        await page.getByLabel("Password").fill(admin.password);
+        await page.getByRole("button", { name: "Sign in" }).click();
+      }
+      await expect(heading).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 60_000 });
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "smoke-db" })).toBeVisible();
     await expect(page.getByText("Running", { exact: true })).toBeVisible();
 
     const opened = context.waitForEvent("page");
