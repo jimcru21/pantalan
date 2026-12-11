@@ -31,7 +31,8 @@ export function statusClass(status: Status | undefined): string {
   return (status !== undefined && looks[status]?.className) || "bg-secondary text-muted-foreground";
 }
 
-const appLooks: Record<AppState, { label: string; className: string }> = {
+/** Each App state's pill: its label and colours. */
+export const appLooks: Record<AppState, { label: string; className: string }> = {
   [AppStateNotDeployed]: { label: "Not deployed", className: "bg-secondary text-muted-foreground" },
   [AppStateDeploying]: { label: "Deploying", className: "bg-progress-soft text-progress" },
   [AppStateRunning]: { label: "Running", className: "bg-ok-soft text-ok" },

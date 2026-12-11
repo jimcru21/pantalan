@@ -1,17 +1,18 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { isInProgress, troubleRank, useApps } from "@/api/apps";
+import { troubleRank, useApps } from "@/api/apps";
 import {
+  AppStateDeploying,
+  AppStateFailed,
+  AppStateNotDeployed,
+  AppStateRunning,
   AppStateStopped,
-  DeploymentFailed,
-  DeploymentLive,
-  DeploymentQueued,
   type Project,
 } from "@/api/generated/domain";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
 import { buttonClass, inputClass } from "@/components/form";
-import { pillClass, statusClass } from "@/apps/DeploymentStatus";
+import { appLooks, pillClass, statusClass } from "@/apps/DeploymentStatus";
 import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
@@ -119,32 +120,28 @@ export function ProjectsPage() {
   );
 }
 
-// How many Apps are stopped, and how many of the others' latest
-// Deployments failed, are on their way and are live, each as a pill in
-// its status's colours, or that there is nothing to count.
+// How many of the Project's Apps are failed, deploying, running and
+// stopped, each as a pill in that state's colours, or that there is
+// nothing to count.
 function Pills({ apps }: { apps: AppListItem[] }) {
   const none =
-    apps.length === 0 ? "No Apps" : !apps.some((a) => a.latest_deployment) && "Not deployed";
+    apps.length === 0
+      ? "No Apps"
+      : apps.every((a) => a.state === AppStateNotDeployed) && "Not deployed";
   if (none) return <span className={cn(pillClass, statusClass(undefined))}>{none}</span>;
-  const running = apps.filter((a) => a.state !== AppStateStopped);
-  const count = (is: (s: string) => boolean) =>
-    running.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
-  const pills = [
-    [count((s) => s === DeploymentFailed), "failed", DeploymentFailed],
-    [count(isInProgress), "in progress", DeploymentQueued],
-    [count((s) => s === DeploymentLive), "live", DeploymentLive],
-    [apps.length - running.length, "stopped", undefined],
-  ] as const;
   return (
     <span className="flex flex-wrap gap-1.5">
-      {pills.map(
-        ([n, label, look]) =>
+      {[AppStateFailed, AppStateDeploying, AppStateRunning, AppStateStopped].map((state) => {
+        const n = apps.filter((a) => a.state === state).length;
+        const look = appLooks[state]!;
+        return (
           n > 0 && (
-            <span key={label} className={cn(pillClass, statusClass(look))}>
-              {n} {label}
+            <span key={state} className={cn(pillClass, look.className)}>
+              {n} {look.label.toLowerCase()}
             </span>
-          ),
-      )}
+          )
+        );
+      })}
     </span>
   );
 }
