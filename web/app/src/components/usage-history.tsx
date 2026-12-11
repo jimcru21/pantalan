@@ -13,7 +13,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { AppUsageBucket, Usage, UsageBucket, UsageDeployment } from "@/api/generated/httpapi";
+import type {
+  AppUsageBucket,
+  DatabaseUsageBucket,
+  Usage,
+  UsageBucket,
+  UsageDeployment,
+} from "@/api/generated/httpapi";
 import { buttonClass } from "@/components/form";
 import { ErrorCard, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
@@ -186,6 +192,50 @@ export function TrafficCharts({
             ? "No request yet."
             : `Highest ${formatMs(Math.max(...p95))}, until the App started answering.`
         }
+      />
+    </>
+  );
+}
+
+/**
+ * A Database's open connections, against the most its Size accepts, and
+ * the size of its data, as more charts of a Usage tab.
+ */
+export function DatabaseCharts({
+  buckets,
+  step,
+  maxConnections,
+}: {
+  buckets: DatabaseUsageBucket[];
+  step: number;
+  maxConnections: number;
+}) {
+  const connections = buckets.flatMap((b) => (b.connections === null ? [] : [b.connections]));
+  const latest = buckets.findLast((b) => b.data_bytes !== null)?.data_bytes;
+  return (
+    <>
+      <UsageChart
+        title="Connections"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.connections}
+        limit={() => maxConnections}
+        format={formatCount}
+        deployments={[]}
+        summary={`${
+          connections.length === 0
+            ? "No reading yet."
+            : `Highest ${formatCount(Math.max(...connections))} of ${formatCount(maxConnections)}.`
+        } Dashed: the most its Size accepts.`}
+      />
+      <UsageChart
+        title="Data size"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.data_bytes}
+        format={formatBytes}
+        deployments={[]}
+        summary={latest == null ? "No reading yet." : `Latest ${formatBytes(latest)}.`}
       />
     </>
   );
