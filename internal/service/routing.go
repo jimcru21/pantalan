@@ -53,7 +53,7 @@ func (d *Deployer) serve(app domain.App, upstream string) (hostnames []string) {
 			d.deps.Router.SetRedirect(dom.Hostname, dom.RedirectTo)
 			continue
 		}
-		d.deps.Router.SetRoute(dom.Hostname, upstream)
+		d.deps.Router.SetRoute(dom.Hostname, app.ID, upstream)
 		hostnames = append(hostnames, dom.Hostname)
 	}
 	return hostnames

@@ -9,6 +9,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // An App's and a Database's Usage: once a minute, a point from the
@@ -34,6 +35,9 @@ type usageBody struct {
 		CPU         *float64 `json:"cpu"`
 		MemoryUsed  *float64 `json:"memory_used"`
 		MemoryLimit *float64 `json:"memory_limit"`
+		Requests    *float64 `json:"requests"`
+		Errors      *float64 `json:"errors"`
+		P95Ms       *float64 `json:"p95_ms"`
 	} `json:"buckets"`
 	NoLimit     bool `json:"no_limit"`
 	Deployments []struct {
@@ -306,6 +310,41 @@ func TestPointsOlderThan7DaysAreDeletedHourlyAndWithTheirAppOrDatabase(t *testin
 	}
 	if a, d := points(app), points(db); a != 0 || d != 0 {
 		t.Errorf("points after deleting = App %d, Database %d, want none", a, d)
+	}
+}
+
+func TestAnAppsTrafficIsSummedWithItsP95HighestPerGroupEvenWhileItIsDown(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	live := s.deploy(app, "")
+	s.runQueued()
+	s.clock.advance(55 * time.Second) // to 03:05:00, a whole 5 minutes
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{appContainer("c-web", app, live)}
+		d.stats = map[string]nodeinfo.ContainerStats{"c-web": {MemUsed: 100 << 20, MemLimit: 1 << 30}}
+	})
+	s.router.served(app, service.Traffic{Requests: 10, Errors: 1, P95: 50 * time.Millisecond})
+	s.usageMinute() // 03:06
+	// Its container gone: the proxy answers 502 for it.
+	s.docker.change(func(d *fakeDocker) { d.summary.Containers, d.stats = nil, nil })
+	s.router.served(app, service.Traffic{Requests: 5, Errors: 5, P95: 250 * time.Millisecond})
+	s.usageMinute() // 03:07
+	s.usageMinute() // 03:08: nothing counted, a gap
+
+	u := s.usage("/api/v1/apps/"+app+"/usage", "1h")
+	up, down, none := u.Buckets[57], u.Buckets[58], u.Buckets[59]
+	if up.At != "2026-01-02T03:06:00Z" || val(up.Requests) != 10 || val(up.Errors) != 1 || val(up.P95Ms) != 50 || val(up.MemoryUsed) != 100<<20 {
+		t.Errorf("03:06 = %+v at %s, want 10 requests, 1 a 5xx, p95 50 ms and 100 MiB", up, up.At)
+	}
+	if val(down.Requests) != 5 || val(down.Errors) != 5 || val(down.P95Ms) != 250 || down.MemoryUsed != nil {
+		t.Errorf("03:07 = %+v, want 5 requests, all 5xx, p95 250 ms, and no memory", down)
+	}
+	if none.Requests != nil || none.Errors != nil || none.P95Ms != nil {
+		t.Errorf("03:08 = %+v, want a gap", none)
+	}
+	g := s.usage("/api/v1/apps/"+app+"/usage", "24h").Buckets[287]
+	if g.At != "2026-01-02T03:05:00Z" || val(g.Requests) != 15 || val(g.Errors) != 6 || val(g.P95Ms) != 250 {
+		t.Errorf("24h's last group = %+v at %s, want 15 requests, 6 5xx and p95 250 ms", g, g.At)
 	}
 }
 

@@ -32,13 +32,29 @@ type UsageBucket struct {
 }
 
 // AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
-// Usage has it, whether it has no memory Limit (its memory limit is then
-// the Node's memory), and its Deployments that went live in the range,
-// newest first.
+// Usage has it with its Traffic in each group, whether it has no memory
+// Limit (its memory limit is then the Node's memory), and its
+// Deployments that went live in the range, newest first.
 type AppUsage struct {
-	Usage       `tstype:",extends"`
+	Range       string            `json:"range"`
+	StepSeconds int               `json:"step_seconds"`
+	Buckets     []AppUsageBucket  `json:"buckets"`
 	NoLimit     bool              `json:"no_limit"`
 	Deployments []UsageDeployment `json:"deployments"`
+}
+
+// AppUsageBucket is one group of an App's: its Usage, and its Traffic
+// (see GLOSSARY.md) as the proxy counted it, across all its Domains.
+// Traffic is null for a group in which the App had no Domain routed.
+type AppUsageBucket struct {
+	UsageBucket `tstype:",extends"`
+	// Requests and Errors (answered 5xx, the proxy's own 502 when the
+	// App can't be reached too) are summed over the group.
+	Requests *uint64 `json:"requests" tstype:"number | null,required"`
+	Errors   *uint64 `json:"errors" tstype:"number | null,required"`
+	// P95Ms is the p95 time until the App started answering, in ms,
+	// the highest of the group's minutes; null with no request.
+	P95Ms *int64 `json:"p95_ms" tstype:"number | null,required"`
 }
 
 // UsageDeployment is a Deployment that went live: its commit, or for an
@@ -63,7 +79,14 @@ func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	out := AppUsage{Usage: usageOf(u.Usage), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments))}
+	usage := usageOf(u.Usage)
+	out := AppUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]AppUsageBucket, len(usage.Buckets)), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments))}
+	for i, b := range u.Buckets {
+		out.Buckets[i] = AppUsageBucket{UsageBucket: usage.Buckets[i], Requests: b.Requests, Errors: b.Errors}
+		if b.P95 != nil {
+			out.Buckets[i].P95Ms = new(b.P95.Milliseconds())
+		}
+	}
 	for i, d := range u.Deployments {
 		out.Deployments[i] = UsageDeployment{ID: d.ID, Revision: d.Commit, LiveAt: d.FinishedAt.UTC().Format(time.RFC3339)}
 	}

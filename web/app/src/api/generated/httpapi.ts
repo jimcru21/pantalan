@@ -729,13 +729,34 @@ export interface UsageBucket {
 }
 /**
  * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
- * Usage has it, whether it has no memory Limit (its memory limit is then
- * the Node's memory), and its Deployments that went live in the range,
- * newest first.
+ * Usage has it with its Traffic in each group, whether it has no memory
+ * Limit (its memory limit is then the Node's memory), and its
+ * Deployments that went live in the range, newest first.
  */
-export interface AppUsage extends Usage {
+export interface AppUsage {
+  range: string;
+  step_seconds: number /* int */;
+  buckets: AppUsageBucket[];
   no_limit: boolean;
   deployments: UsageDeployment[];
+}
+/**
+ * AppUsageBucket is one group of an App's: its Usage, and its Traffic
+ * (see GLOSSARY.md) as the proxy counted it, across all its Domains.
+ * Traffic is null for a group in which the App had no Domain routed.
+ */
+export interface AppUsageBucket extends UsageBucket {
+  /**
+   * Requests and Errors (answered 5xx, the proxy's own 502 when the
+   * App can't be reached too) are summed over the group.
+   */
+  requests: number | null;
+  errors: number | null;
+  /**
+   * P95Ms is the p95 time until the App started answering, in ms,
+   * the highest of the group's minutes; null with no request.
+   */
+  p95_ms: number | null;
 }
 /**
  * UsageDeployment is a Deployment that went live: its commit, or for an

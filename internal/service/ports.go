@@ -362,7 +362,9 @@ type HealthChecker interface {
 }
 
 type Router interface {
-	SetRoute(host, upstream string)
+	// SetRoute sends host's requests to upstream, counting them as the
+	// Traffic of the App with ID app.
+	SetRoute(host, app, upstream string)
 	// SetRedirect answers host with a 308 to the same path and query on
 	// target, replacing any route host had.
 	SetRedirect(host, target string)
@@ -371,6 +373,9 @@ type Router interface {
 	// RemoveRoutesTo removes every route to upstream, whatever its host.
 	// Redirects stay.
 	RemoveRoutesTo(upstream string)
+	// TakeTraffic returns the Traffic of each App with a route, or with
+	// a request since the last take, and starts counting again.
+	TakeTraffic() map[string]Traffic
 }
 
 // Scheduler hands a queued deployment to whatever runs it.
