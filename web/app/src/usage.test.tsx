@@ -41,6 +41,7 @@ const anHour: AppUsage = {
   buckets: buckets(60, 60, { 0: [0.25, 100 * 2 ** 20], 57: [0.5, 300 * 2 ** 20] }),
   no_limit: false,
   deployments: [{ id: "dep-live", revision: "1111111aaaaaaaaa", live_at: "2026-11-01T10:30:00Z" }],
+  crashes: [],
 };
 
 // The App page's API, its Usage answering byRange.
@@ -131,6 +132,49 @@ describe("the App's Usage tab", () => {
     expect(memory.region).toHaveTextContent("1111111");
   });
 
+  it("marks each Crash on the charts, with its exit code under the pointer", async () => {
+    const crashed: AppUsage = {
+      ...anHour,
+      crashes: [{ at: "2026-11-01T10:57:20Z", exit_code: 1, out_of_memory: false }],
+    };
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": crashed }) });
+    const cpu = await chart("CPU");
+    const memory = await chart("Memory");
+    // A marker beside the Deployment's on each chart.
+    expect(cpu.svg.querySelectorAll(".usage-crash")).toHaveLength(1);
+    expect(memory.svg.querySelectorAll(".usage-crash")).toHaveLength(1);
+
+    const right = Number(cpu.svg.getAttribute("width")) - 16;
+    hover(cpu.svg, 64 + ((right - 64) * 57) / 59);
+    expect(await within(cpu.region).findByText(/Crashed: exit code 1/)).toBeInTheDocument();
+  });
+
+  it("counts the Crashes in the range and lists each without hovering", async () => {
+    const crashed: AppUsage = {
+      ...anHour,
+      crashes: [
+        { at: "2026-11-01T10:20:00Z", exit_code: 1, out_of_memory: false },
+        { at: "2026-11-01T10:57:20Z", exit_code: 137, out_of_memory: true },
+      ],
+    };
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": crashed }) });
+
+    const crashes = await screen.findByRole("region", { name: "Crashes" });
+    expect(crashes).toHaveTextContent("2 Crashes in 1 h");
+    const items = within(crashes).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      expect.stringMatching(/exit code 1$/),
+      expect.stringMatching(/out of memory$/),
+    ]);
+  });
+
+  it("says when nothing crashed in the range", async () => {
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": anHour }) });
+    expect(await screen.findByRole("region", { name: "Crashes" })).toHaveTextContent(
+      "No Crashes in 1 h",
+    );
+  });
+
   it("draws memory against the Node's for an App with no Limit, and says so", async () => {
     renderApp("/apps/app1/usage", { api: usageApi({ "1h": { ...anHour, no_limit: true } }) });
     expect((await chart("Memory")).region).toHaveTextContent(
@@ -154,6 +198,7 @@ describe("the Database's Usage tab", () => {
       range: "1h",
       step_seconds: 60,
       buckets: buckets(60, 60, { 59: [0.1, 200 * 2 ** 20] }),
+      crashes: [{ at: "2026-11-01T10:59:10Z", exit_code: 137, out_of_memory: true }],
     };
     const { user, calls } = renderApp("/databases/db1", {
       api: {
@@ -176,5 +221,8 @@ describe("the Database's Usage tab", () => {
     expect((await chart("Memory")).region).toHaveTextContent("Highest 200.0 MiB of 1.0 GiB");
     expect((await chart("CPU")).region).toHaveTextContent("Average 10.0%");
     expect(calls.map((c) => c.path)).toContain("/api/v1/databases/db1/usage?range=1h");
+    expect(await screen.findByRole("region", { name: "Crashes" })).toHaveTextContent(
+      /1 Crash in 1 h.*out of memory/,
+    );
   });
 });
