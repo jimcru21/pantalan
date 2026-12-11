@@ -2,6 +2,7 @@
 // the Overview's sparklines are (the CSP blocks shadcn/ui's chart
 // wrapper's <style>). Colours come from CSS classes.
 import type { UseQueryResult } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import {
   Line,
@@ -12,12 +13,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { Usage, UsageBucket, UsageDeployment } from "@/api/generated/httpapi";
+import type { AppUsageBucket, Usage, UsageBucket, UsageDeployment } from "@/api/generated/httpapi";
 import { buttonClass } from "@/components/form";
 import { ErrorCard, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import {
   formatBytes,
+  formatCount,
   formatLocalDateTime,
   formatPercentTenths,
   formatRevision,
@@ -41,20 +43,22 @@ export function useUsageRange(): [string, (range: string) => void] {
  * A Usage tab: the range switch, then CPU and memory, each a chart of
  * every group, a gap where there is no point, with the Deployments that
  * went live marked by their revision. `noLimit` says the memory limit is
- * the Node's memory, not a Limit.
+ * the Node's memory, not a Limit. `more` adds charts after them.
  */
-export function UsageHistory({
+export function UsageHistory<U extends Usage>({
   query,
   range,
   onRange,
   noLimit,
   deployments = [],
+  more,
 }: {
-  query: UseQueryResult<Usage>;
+  query: UseQueryResult<U>;
   range: string;
   onRange: (range: string) => void;
   noLimit?: boolean;
   deployments?: UsageDeployment[];
+  more?: (usage: U) => ReactNode;
 }) {
   const usage = query.data;
   return (
@@ -76,7 +80,9 @@ export function UsageHistory({
         <ErrorCard error={query.error} />
       ) : !usage ? (
         <Loading />
-      ) : usage.buckets.every((b) => b.memory_used === null) ? (
+      ) : usage.buckets.every((b) =>
+          Object.entries(b).every(([k, v]) => k === "at" || v === null),
+        ) ? (
         <p className="m-0 rounded-md border bg-card px-4 py-3 text-meta text-muted-foreground">
           Nothing recorded in this range yet: a point is recorded each minute while it runs.
         </p>
@@ -101,6 +107,7 @@ export function UsageHistory({
             deployments={deployments}
             summary={memorySummary(usage.buckets, noLimit)}
           />
+          {more?.(usage)}
         </div>
       )}
     </>
@@ -129,6 +136,61 @@ function memorySummary(buckets: UsageBucket[], noLimit?: boolean) {
   return `Highest ${highest}. Dashed: ${dashed}.`;
 }
 
+const formatMs = (ms: number) => `${formatCount(ms)} ms`;
+
+/**
+ * An App's Traffic (see GLOSSARY.md), across all its Domains: requests,
+ * 5xx and p95, as more charts of a Usage tab.
+ */
+export function TrafficCharts({
+  buckets,
+  step,
+  deployments,
+}: {
+  buckets: AppUsageBucket[];
+  step: number;
+  deployments: UsageDeployment[];
+}) {
+  const total = (value: (b: AppUsageBucket) => number | null) =>
+    buckets.reduce((n, b) => n + (value(b) ?? 0), 0);
+  const p95 = buckets.flatMap((b) => (b.p95_ms === null ? [] : [b.p95_ms]));
+  return (
+    <>
+      <UsageChart
+        title="Requests"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.requests}
+        format={formatCount}
+        deployments={deployments}
+        summary={`${formatCount(total((b) => b.requests))} requests in this range, across all its Domains.`}
+      />
+      <UsageChart
+        title="5xx"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.errors}
+        format={formatCount}
+        deployments={deployments}
+        summary={`${formatCount(total((b) => b.errors))} answered with a server error (5xx), the proxy's own when the App couldn't be reached too.`}
+      />
+      <UsageChart
+        title="p95 response time"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.p95_ms}
+        format={formatMs}
+        deployments={deployments}
+        summary={
+          p95.length === 0
+            ? "No request yet."
+            : `Highest ${formatMs(Math.max(...p95))}, until the App started answering.`
+        }
+      />
+    </>
+  );
+}
+
 const tickTime = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
   minute: "2-digit",
@@ -143,7 +205,7 @@ const tickDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numer
  * shows with its time. The summary under it says the figures without
  * hovering.
  */
-function UsageChart({
+function UsageChart<B extends UsageBucket>({
   title,
   buckets,
   step,
@@ -154,10 +216,10 @@ function UsageChart({
   summary,
 }: {
   title: string;
-  buckets: UsageBucket[];
+  buckets: B[];
   step: number;
-  value: (b: UsageBucket) => number | null;
-  limit?: (b: UsageBucket) => number | null;
+  value: (b: B) => number | null;
+  limit?: (b: B) => number | null;
   format: (v: number) => string;
   deployments: UsageDeployment[];
   summary: string;

@@ -4,6 +4,7 @@ import type { Backup, Project } from "@/api/generated/domain";
 import type {
   AppListItem,
   AppUsage,
+  AppUsageBucket,
   ContainerStats,
   Database,
   DatabaseStorage,
@@ -33,12 +34,27 @@ function buckets(n: number, step: number, points: Record<number, [number, number
   });
 }
 
+// buckets with the App's Traffic in those of traffic: index to
+// [requests, 5xx, p95 ms].
+function withTraffic(
+  bs: UsageBucket[],
+  traffic: Record<number, [number, number, number]>,
+): AppUsageBucket[] {
+  return bs.map((b, i) => {
+    const t = traffic[i];
+    return { ...b, requests: t ? t[0] : null, errors: t ? t[1] : null, p95_ms: t ? t[2] : null };
+  });
+}
+
 // An hour with points in its first and its 58th minute: a gap between,
 // and the last minute a gap too.
 const anHour: AppUsage = {
   range: "1h",
   step_seconds: 60,
-  buckets: buckets(60, 60, { 0: [0.25, 100 * 2 ** 20], 57: [0.5, 300 * 2 ** 20] }),
+  buckets: withTraffic(buckets(60, 60, { 0: [0.25, 100 * 2 ** 20], 57: [0.5, 300 * 2 ** 20] }), {
+    0: [120, 0, 25],
+    57: [30, 6, 1000],
+  }),
   no_limit: false,
   deployments: [{ id: "dep-live", revision: "1111111aaaaaaaaa", live_at: "2026-11-01T10:30:00Z" }],
 };
@@ -88,7 +104,7 @@ describe("the App's Usage tab", () => {
       ...anHour,
       range: "24h",
       step_seconds: 300,
-      buckets: buckets(288, 300, { 3: [1, 2 ** 29] }),
+      buckets: withTraffic(buckets(288, 300, { 3: [1, 2 ** 29] }), {}),
     };
     const { user, calls } = renderApp("/apps/app1/usage", {
       api: usageApi({ "1h": anHour, "24h": day }),
@@ -138,8 +154,46 @@ describe("the App's Usage tab", () => {
     );
   });
 
+  it("charts its Traffic under CPU and memory, its Deployments marked", async () => {
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": anHour }) });
+
+    const requests = await chart("Requests");
+    expect(requests.region).toHaveTextContent("150 requests in this range");
+    expect(requests.region).toHaveTextContent("1111111");
+    expect((await chart("5xx")).region).toHaveTextContent("6 answered with a server error");
+    expect((await chart("p95 response time")).region).toHaveTextContent("Highest 1,000 ms");
+  });
+
+  it("shows no Traffic for an App with no Domain", async () => {
+    const noDomain = anApp({ id: "app1", name: "web", domains: [] });
+    renderApp("/apps/app1/usage", {
+      api: {
+        ...appPageApi(noDomain, [live]),
+        "GET /api/v1/apps/app1/usage": () => json<AppUsage>(anHour),
+      },
+    });
+
+    await chart("Memory");
+    expect(screen.queryByRole("region", { name: "Requests" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "5xx" })).not.toBeInTheDocument();
+  });
+
+  it("charts an App that is down by its Traffic alone", async () => {
+    const down: AppUsage = {
+      ...anHour,
+      buckets: withTraffic(buckets(60, 60, {}), { 59: [4, 4, 5] }),
+    };
+    renderApp("/apps/app1/usage", { api: usageApi({ "1h": down }) });
+
+    expect((await chart("5xx")).region).toHaveTextContent("4 answered with a server error");
+  });
+
   it("says nothing is recorded yet before the first point", async () => {
-    const empty: AppUsage = { ...anHour, buckets: buckets(60, 60, {}), deployments: [] };
+    const empty: AppUsage = {
+      ...anHour,
+      buckets: withTraffic(buckets(60, 60, {}), {}),
+      deployments: [],
+    };
     renderApp("/apps/app1/usage", { api: usageApi({ "1h": empty }) });
 
     expect(await screen.findByText(/Nothing recorded in this range yet/)).toBeInTheDocument();

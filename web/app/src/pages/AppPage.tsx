@@ -49,7 +49,7 @@ import { docs } from "@/lib/docs";
 import { CopyButton } from "@/components/copy-button";
 import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
-import { UsageHistory, useUsageRange } from "@/components/usage-history";
+import { TrafficCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
@@ -520,7 +520,10 @@ export function AppLogsTab() {
   );
 }
 
-/** The Usage tab: the App's CPU and memory over a range, its Deployments marked. */
+/**
+ * The Usage tab: the App's CPU and memory over a range, then its Traffic
+ * unless it has no Domain (no Traffic, not zeros), its Deployments marked.
+ */
 export function AppUsageTab() {
   const { app } = useTab();
   const [range, setRange] = useUsageRange();
@@ -532,6 +535,17 @@ export function AppUsageTab() {
       onRange={setRange}
       noLimit={usage.data?.no_limit}
       deployments={usage.data?.deployments}
+      more={
+        app.domains.length > 0
+          ? (u) => (
+              <TrafficCharts
+                buckets={u.buckets}
+                step={u.step_seconds}
+                deployments={u.deployments}
+              />
+            )
+          : undefined
+      }
     />
   );
 }
