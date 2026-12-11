@@ -56,7 +56,7 @@ export function DomainLink({
         rel="noreferrer"
         className={cn("inline-flex min-w-0 items-center gap-1", className)}
       >
-        <span className="truncate">{first.hostname}</span>
+        <span className="truncate font-mono text-code">{first.hostname}</span>
         {icon && <ExternalLink aria-hidden className="size-3.5 shrink-0" />}
       </a>
       {others.length > 0 && (

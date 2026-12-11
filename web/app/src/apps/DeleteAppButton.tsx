@@ -37,7 +37,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
   return (
     <Dialog
       label="Delete"
-      openerClass={buttonClass.small}
+      openerClass={buttonClass.dangerSmall}
       width="md"
       described
       initialFocus={confirm}

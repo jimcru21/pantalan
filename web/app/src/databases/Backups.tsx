@@ -18,7 +18,7 @@ import {
   type Backup,
 } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
-import { pillClass } from "@/apps/DeploymentStatus";
+import { largePill, pillClass, spinning } from "@/apps/DeploymentStatus";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
@@ -208,7 +208,7 @@ function BackupTable({ db, backups }: { db: Database; backups: Backup[] | undefi
 function BackupStatus({ backup }: { backup: Backup }) {
   if (backup.state === BackupRunning) {
     return (
-      <span className={cn(pillClass, "bg-progress-soft text-progress")}>
+      <span className={cn(pillClass, "text-progress", spinning)}>
         <Spinner className="size-3" />
         Running
       </span>
@@ -217,20 +217,25 @@ function BackupStatus({ backup }: { backup: Backup }) {
   if (backup.state === BackupFailed) {
     return (
       <span className="grid gap-1 whitespace-normal">
-        <span className={cn(pillClass, "w-fit bg-destructive-soft text-destructive")}>Failed</span>
+        <span className={cn(pillClass, "w-fit text-destructive")}>Failed</span>
         <span className="font-mono text-code whitespace-pre-wrap text-destructive">
           {backup.error}
         </span>
       </span>
     );
   }
-  return <span className={cn(pillClass, "bg-ok-soft text-ok")}>Done</span>;
+  return <span className={cn(pillClass, "text-ok")}>Done</span>;
 }
 
 function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
   const del = useDeleteBackup(db.id);
   return (
-    <Dialog label="Delete" openerClass={buttonClass.small} width="sm" onOpen={() => del.reset()}>
+    <Dialog
+      label="Delete"
+      openerClass={buttonClass.dangerSmall}
+      width="sm"
+      onOpen={() => del.reset()}
+    >
       {({ titleId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
@@ -351,7 +356,7 @@ function RestoreBackupButton({ db, backup }: { db: Database; backup: Backup }) {
 export function DatabaseActivity({ db }: { db: Database }) {
   if (!db.activity) return null;
   return (
-    <span className={cn(pillClass, "bg-progress-soft text-progress")}>
+    <span className={cn(pillClass, largePill, "bg-progress-soft text-progress", spinning)}>
       <Spinner className="size-3" />
       {db.activity === DatabaseRestoring ? "Restoring" : "Backing up"}
     </span>

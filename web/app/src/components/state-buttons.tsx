@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
+import { Square } from "lucide-react";
 import { buttonClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 
@@ -9,7 +10,7 @@ const labels: Record<StateAction, string> = { stop: "Stop", start: "Start", rest
 /**
  * Stop and Restart (or Start) for something that runs, all disabled
  * together; the `pending` one, whose request is in flight, shows a
- * spinner. `children` sits after them, and `error` shows under them.
+ * spinner. Stop is the danger button, set apart from the rest by a rule. `children` sits after them, and `error` shows under them.
  */
 export function StateButtons({
   actions,
@@ -28,17 +29,25 @@ export function StateButtons({
 }) {
   return (
     <>
-      {actions.map((name) => (
-        <button
-          key={name}
-          type="button"
-          className={buttonClass.secondary}
-          disabled={disabled}
-          onClick={() => onAction(name)}
-        >
-          {pending === name && <Spinner />}
-          {labels[name]}
-        </button>
+      {actions.map((name, i) => (
+        <Fragment key={name}>
+          <button
+            type="button"
+            className={name === "stop" ? buttonClass.danger : buttonClass.secondary}
+            disabled={disabled}
+            onClick={() => onAction(name)}
+          >
+            {pending === name ? (
+              <Spinner />
+            ) : (
+              name === "stop" && <Square aria-hidden className="size-3.5" />
+            )}
+            {labels[name]}
+          </button>
+          {name === "stop" && (i < actions.length - 1 || children) && (
+            <span aria-hidden className="mx-1 h-5 w-px self-center bg-border" />
+          )}
+        </Fragment>
       ))}
       {children}
       {error && (

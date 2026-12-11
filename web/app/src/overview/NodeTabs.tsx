@@ -85,7 +85,12 @@ function ContainersTab() {
         return (
           <tr key={c.id}>
             <Td>
-              <b>{c.name}</b>
+              <span
+                title={c.name}
+                className="inline-block max-w-[18rem] truncate align-bottom font-mono text-code font-medium"
+              >
+                {c.name}
+              </span>
               {c.app && (
                 <span
                   title="Pantalan App"
@@ -95,7 +100,11 @@ function ContainersTab() {
                 </span>
               )}
             </Td>
-            <Td mono>{c.image}</Td>
+            <Td mono>
+              <span title={c.image} className="inline-block max-w-[14rem] truncate align-bottom">
+                {c.image}
+              </span>
+            </Td>
             <Td bad={c.trouble !== undefined}>
               {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
             </Td>

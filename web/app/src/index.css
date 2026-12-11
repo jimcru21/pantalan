@@ -222,7 +222,7 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply min-h-screen bg-background font-sans text-sm/[1.45] text-foreground antialiased;
+    @apply min-h-screen bg-background font-sans text-sm/[1.45] text-foreground tabular-nums antialiased;
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {

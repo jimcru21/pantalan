@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Bell } from "lucide-react";
 import { Link } from "react-router";
 import { useShownNotifications, useUnseenNotifications } from "@/api/notifications";
@@ -6,30 +6,50 @@ import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { formatAge } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { NotificationLink, notificationTitle } from "@/notifications/NotificationLink";
 
 /**
- * The top bar's bell, with the count of unseen Notifications on its
- * corner. It opens the panel of Notifications.
+ * The sidebar's Notifications entry, styled as its other entries
+ * (`className`, `label`), with the count of unseen Notifications after
+ * the label, or on the icon's corner on the rail. It opens the panel of
+ * Notifications beside the sidebar.
  */
-export function NotificationBell() {
+export function NotificationBell({
+  className,
+  label,
+  collapsed,
+}: {
+  className: string;
+  label: ReactNode;
+  collapsed: boolean;
+}) {
   const unseen = useUnseenNotifications().data?.count ?? 0;
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         aria-label={unseen ? `Notifications, ${unseen} unseen` : "Notifications"}
-        className="relative grid size-9 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
+        className={cn(className, "relative w-full cursor-pointer text-left")}
       >
-        <Bell aria-hidden className="size-4.5" />
+        <Bell aria-hidden className="size-4.5 flex-none" />
+        {label}
         {unseen > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-4.5 rounded-full bg-primary px-1 text-center text-xs leading-4.5 font-semibold text-primary-foreground">
+          <span
+            className={cn(
+              "min-w-4.5 rounded-full bg-sidebar-primary px-1.5 text-center text-xs leading-4.5 font-semibold text-sidebar-primary-foreground",
+              collapsed
+                ? "absolute top-1 right-1"
+                : "ml-auto max-sm:absolute max-sm:top-1 max-sm:right-1",
+            )}
+          >
             {unseen}
           </span>
         )}
       </PopoverTrigger>
       <PopoverContent
-        align="end"
+        side="right"
+        align="start"
         className="w-96 gap-0 p-0 text-sm max-sm:w-[calc(100vw-1rem)]"
         // A link leaves for another page: the panel goes with it.
         onClick={(e) => {

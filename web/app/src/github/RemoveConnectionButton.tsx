@@ -28,7 +28,7 @@ export function RemoveConnectionButton({
   return (
     <Dialog
       label="Remove"
-      openerClass={buttonClass.small}
+      openerClass={buttonClass.dangerSmall}
       width="md"
       described
       onOpen={() => remove.reset()}

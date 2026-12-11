@@ -33,7 +33,7 @@ export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: (
         <Row
           key={reason}
           pill={
-            <span className={cn(pillClass, "bg-warn-soft text-warn")}>
+            <span className={cn(pillClass, "text-warn")}>
               {nodeLevels[node.status.level]?.label}
             </span>
           }

@@ -20,7 +20,7 @@ import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
-import { UsagePanel } from "@/components/usage";
+import { UsageFacts } from "@/components/usage";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
@@ -79,7 +79,7 @@ export function DatabasePage() {
       ]}
       badge={
         <>
-          <DatabaseState state={db.data.state} />
+          <DatabaseState state={db.data.state} large />
           <DatabaseActivity db={db.data} />
         </>
       }
@@ -103,11 +103,14 @@ export function DatabasePage() {
 }
 
 // Under the title: what the Database runs, its Size, Internal name and
-// storage used.
+// storage used, then memory and CPU while it runs.
 function About({ db }: { db: Database }) {
   return (
-    <section aria-label={`About ${db.name}`}>
-      <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 text-meta text-muted-foreground">
+    <section
+      aria-label={`About ${db.name}`}
+      className="flex flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground"
+    >
+      <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
         {(
           [
             ["Engine", `${engines[db.engine]?.label ?? db.engine} ${db.version}`],
@@ -122,6 +125,7 @@ function About({ db }: { db: Database }) {
           </div>
         ))}
       </dl>
+      {db.state === DatabaseRunning && <Usage id={db.id} />}
     </section>
   );
 }
@@ -161,8 +165,8 @@ function DatabaseStateButtons({ db }: { db: Database }) {
 
 /**
  * The Overview tab: why it failed, if it did, why its last restore
- * failed, and the out-of-memory notice; the Connection; memory and CPU while it runs; the three newest
- * Backups; a short Database Log.
+ * failed, and the out-of-memory notice; the Connection; the three newest Backups; a
+ * short Database Log. Memory and CPU are in the header while it runs.
  */
 export function DatabaseOverviewTab() {
   const db = useDb();
@@ -182,7 +186,6 @@ export function DatabaseOverviewTab() {
       )}
       {db.out_of_memory_at && <OutOfMemory db={db} />}
       <Connection db={db} />
-      {db.state === DatabaseRunning && <Usage id={db.id} />}
       <RecentBackups
         db={db}
         action={
@@ -214,7 +217,7 @@ function OutOfMemory({ db }: { db: Database }) {
 
 // The running Database's memory against its Size's limit and its CPU now.
 function Usage({ id }: { id: string }) {
-  return <UsagePanel stats={useDatabaseStats(id, true).data} />;
+  return <UsageFacts stats={useDatabaseStats(id, true).data} />;
 }
 
 // How the Project's Apps connect, the password and URL hidden (and not

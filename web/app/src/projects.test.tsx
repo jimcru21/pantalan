@@ -65,12 +65,12 @@ describe("the Projects page", () => {
       within(within(table).getByRole("row", { name: new RegExp(name) })).getAllByRole("cell");
     const row = (name: string) => within(table).getByRole("row", { name: new RegExp(name) });
     await vi.waitFor(() => expect(cells("Shop")[1]).toHaveTextContent("4"));
-    expect(within(row("Shop")).getByText("2 running")).toHaveClass("bg-ok-soft");
-    expect(within(row("Shop")).getByText("1 failed")).toHaveClass("bg-destructive-soft");
+    expect(within(row("Shop")).getByText("2 running")).toHaveClass("text-ok");
+    expect(within(row("Shop")).getByText("1 failed")).toHaveClass("text-destructive");
     expect(cells("Shop")[2]).not.toHaveTextContent(/deploying|stopped|not deployed/i);
     expect(cells("Blog")[1]).toHaveTextContent("3");
-    expect(within(row("Blog")).getByText("2 deploying")).toHaveClass("bg-progress-soft");
-    expect(within(row("Blog")).getByText("1 stopped")).toHaveClass("bg-secondary");
+    expect(within(row("Blog")).getByText("2 deploying")).toHaveClass("text-progress");
+    expect(within(row("Blog")).getByText("1 stopped")).toHaveClass("text-muted-foreground");
     expect(cells("Blog")[2]).not.toHaveTextContent(/failed|running/);
   });
 
@@ -367,7 +367,7 @@ describe("a Project's page", () => {
     const card = within(
       within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem"),
     );
-    expect(card.getByText("Stopped")).toHaveClass("bg-secondary");
+    expect(card.getByText("Stopped")).toHaveClass("text-muted-foreground");
     expect(card.queryByText("Live")).not.toBeInTheDocument();
   });
 
