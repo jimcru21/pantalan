@@ -53,7 +53,7 @@ type AppRepository interface {
 	// It returns domain.ErrNotFound when the App has no such Volume.
 	DeleteVolume(ctx context.Context, appID, id string) error
 	// DeleteApp deletes the App with ID id, its Deployments, its Domains,
-	// its Volumes and its Usage points, all at once. It returns domain.ErrNotFound when there is no such App.
+	// its Volumes, its Usage points and its Crashes, all at once. It returns domain.ErrNotFound when there is no such App.
 	DeleteApp(ctx context.Context, id string) error
 	// SetAppOutOfMemory records when the App was last killed for running
 	// out of memory, or clears it with nil. It returns domain.ErrNotFound
@@ -110,7 +110,8 @@ type DatabaseRepository interface {
 	// daily and how many scheduled Backups it keeps. It returns
 	// domain.ErrNotFound when there is no such Database.
 	SetDatabaseBackupSchedule(ctx context.Context, id string, daily bool, keep int) error
-	// DeleteDatabase deletes the Database and its Usage points at once.
+	// DeleteDatabase deletes the Database, its Usage points and its
+	// Crashes at once.
 	// It returns domain.ErrNotFound when there is no such Database.
 	DeleteDatabase(ctx context.Context, id string) error
 	GetDatabase(ctx context.Context, id string) (domain.Database, error)

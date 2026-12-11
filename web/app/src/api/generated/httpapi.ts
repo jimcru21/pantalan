@@ -708,6 +708,23 @@ export interface Usage {
    * Buckets are every group, oldest first, the last one holding now.
    */
   buckets: UsageBucket[];
+  /**
+   * Crashes are its Crashes (see GLOSSARY.md) in the range, oldest
+   * first.
+   */
+  crashes: UsageCrash[];
+}
+/**
+ * UsageCrash is a Crash: when, and its exit code, or that it ran out of
+ * memory.
+ */
+export interface UsageCrash {
+  at: string; // RFC 3339
+  /**
+   * ExitCode is null when Docker reported none.
+   */
+  exit_code: number | null;
+  out_of_memory: boolean;
 }
 /**
  * UsageBucket is one group. A measure is null when the group has no
