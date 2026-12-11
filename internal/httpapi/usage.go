@@ -16,6 +16,18 @@ type Usage struct {
 	StepSeconds int    `json:"step_seconds"`
 	// Buckets are every group, oldest first, the last one holding now.
 	Buckets []UsageBucket `json:"buckets"`
+	// Crashes are its Crashes (see GLOSSARY.md) in the range, oldest
+	// first.
+	Crashes []UsageCrash `json:"crashes"`
+}
+
+// UsageCrash is a Crash: when, and its exit code, or that it ran out of
+// memory.
+type UsageCrash struct {
+	At string `json:"at"` // RFC 3339
+	// ExitCode is null when Docker reported none.
+	ExitCode    *int `json:"exit_code" tstype:"number | null,required"`
+	OutOfMemory bool `json:"out_of_memory"`
 }
 
 // UsageBucket is one group. A measure is null when the group has no
@@ -66,9 +78,12 @@ type UsageDeployment struct {
 }
 
 func usageOf(u service.Usage) Usage {
-	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets))}
+	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets)), Crashes: make([]UsageCrash, len(u.Crashes))}
 	for i, b := range u.Buckets {
 		out.Buckets[i] = UsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryLimit: b.MemoryLimit}
+	}
+	for i, c := range u.Crashes {
+		out.Crashes[i] = UsageCrash{At: c.At.UTC().Format(time.RFC3339), ExitCode: c.ExitCode, OutOfMemory: c.OutOfMemory}
 	}
 	return out
 }

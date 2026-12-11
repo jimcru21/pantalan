@@ -54,6 +54,8 @@ type Sampler interface {
 type EventStream interface {
 	httpapi.NodeEvents
 	Run(ctx context.Context, backoff func(time.Duration) <-chan time.Time)
+	// Subscribe has f hear each container event, before Run.
+	Subscribe(f func(service.ContainerEvent))
 }
 
 // Edges are what Pantalan runs on: the adapters behind every port, the
@@ -142,6 +144,10 @@ func (r *Running) Wait() { r.workers.Wait() }
 // cut off and starts the workers, which run until ctx ends.
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Log: log, Now: e.Now})
+	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
+	// Every stop the services make is expected: its die is no Crash.
+	runtime := usage.ExpectingStops(e.Runtime)
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
@@ -154,7 +160,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Source:        e.Source,
 		GitHub:        github,
 		Builders:      e.Builders,
-		Runtime:       e.Runtime,
+		Runtime:       runtime,
 		Health:        e.Health,
 		Router:        e.Router,
 		Certificates:  certificates,
@@ -165,8 +171,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Log:           log,
 		After:         e.SettleAfter,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: e.Runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Log: log, Now: e.Now, After: e.After})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
@@ -184,18 +190,17 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Log: log, Now: e.Now})
 
 	r := &Running{
 		Deployer:      deployer,
 		Certificates:  certificates,
 		Notifications: notifications,
 		Admins:        admins,
-		Apps:          service.NewAppService(store, store, deployer, certificates, e.Runtime.NodeTotals),
+		Apps:          service.NewAppService(store, store, deployer, certificates, runtime.NodeTotals),
 	}
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
-		Projects:       service.NewProjectService(store, store, store, e.Runtime),
+		Projects:       service.NewProjectService(store, store, store, runtime),
 		Databases:      databases,
 		Deployer:       deployer,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),

@@ -45,6 +45,7 @@ type usageBody struct {
 		Revision string `json:"revision"`
 		LiveAt   string `json:"live_at"`
 	} `json:"deployments"`
+	Crashes []usageCrash `json:"crashes"`
 }
 
 // usage reads GET path?range=r, failing unless it is a 200.

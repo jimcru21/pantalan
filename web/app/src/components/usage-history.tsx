@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { AppUsageBucket, Usage, UsageBucket, UsageDeployment } from "@/api/generated/httpapi";
+import type { AppUsageBucket, Usage, UsageBucket, UsageCrash, UsageDeployment } from "@/api/generated/httpapi";
 import { buttonClass } from "@/components/form";
 import { ErrorCard, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
@@ -42,8 +42,10 @@ export function useUsageRange(): [string, (range: string) => void] {
 /**
  * A Usage tab: the range switch, then CPU and memory, each a chart of
  * every group, a gap where there is no point, with the Deployments that
- * went live marked by their revision. `noLimit` says the memory limit is
- * the Node's memory, not a Limit. `more` adds charts after them.
+ * went live marked by their revision and the Crashes marked, then the
+ * Crashes counted and listed. `noLimit` says the memory limit is the
+ * Node's memory, not a Limit. `more` adds
+ * charts after them.
  */
 export function UsageHistory<U extends Usage>({
   query,
@@ -80,37 +82,74 @@ export function UsageHistory<U extends Usage>({
         <ErrorCard error={query.error} />
       ) : !usage ? (
         <Loading />
-      ) : usage.buckets.every((b) =>
-          Object.entries(b).every(([k, v]) => k === "at" || v === null),
-        ) ? (
-        <p className="m-0 rounded-md border bg-card px-4 py-3 text-meta text-muted-foreground">
-          Nothing recorded in this range yet: a point is recorded each minute while it runs.
-        </p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <UsageChart
-            title="CPU"
-            buckets={usage.buckets}
-            step={usage.step_seconds}
-            value={(b) => b.cpu}
-            format={formatPercentTenths}
-            deployments={deployments}
-            summary={cpuSummary(usage.buckets)}
+        <>
+          {usage.buckets.every((b) =>
+            Object.entries(b).every(([k, v]) => k === "at" || v === null),
+          ) ? (
+            <p className="m-0 rounded-md border bg-card px-4 py-3 text-meta text-muted-foreground">
+              Nothing recorded in this range yet: a point is recorded each minute while it runs.
+            </p>
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <UsageChart
+                title="CPU"
+                buckets={usage.buckets}
+                step={usage.step_seconds}
+                value={(b) => b.cpu}
+                format={formatPercentTenths}
+                deployments={deployments}
+                crashes={usage.crashes}
+                summary={cpuSummary(usage.buckets)}
+              />
+              <UsageChart
+                title="Memory"
+                buckets={usage.buckets}
+                step={usage.step_seconds}
+                value={(b) => b.memory_used}
+                limit={(b) => b.memory_limit}
+                format={formatBytes}
+                deployments={deployments}
+                crashes={usage.crashes}
+                summary={memorySummary(usage.buckets, noLimit)}
+              />
+              {more?.(usage)}
+            </div>
+          )}
+          <CrashList
+            crashes={usage.crashes}
+            range={ranges.find(([name]) => name === range)?.[1] ?? range}
           />
-          <UsageChart
-            title="Memory"
-            buckets={usage.buckets}
-            step={usage.step_seconds}
-            value={(b) => b.memory_used}
-            limit={(b) => b.memory_limit}
-            format={formatBytes}
-            deployments={deployments}
-            summary={memorySummary(usage.buckets, noLimit)}
-          />
-          {more?.(usage)}
-        </div>
+        </>
       )}
     </>
+  );
+}
+
+// What a Crash was: out of memory, or its exit code.
+function crashText(c: UsageCrash) {
+  if (c.out_of_memory) return "out of memory";
+  return c.exit_code === null ? "no exit code" : `exit code ${c.exit_code}`;
+}
+
+/** The Crashes in the range, counted, then each with its time and why. */
+function CrashList({ crashes, range }: { crashes: UsageCrash[]; range: string }) {
+  const n = crashes.length;
+  return (
+    <Panel title="Crashes">
+      <p className="m-0 px-4 py-2.5 text-meta text-muted-foreground">
+        {n === 0 ? `No Crashes in ${range}.` : `${n} ${n === 1 ? "Crash" : "Crashes"} in ${range}:`}
+      </p>
+      {n > 0 && (
+        <ul className="m-0 list-none border-t px-4 py-2.5 text-meta tabular-nums">
+          {crashes.map((c) => (
+            <li key={c.at}>
+              {formatLocalDateTime(c.at)}: {crashText(c)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   );
 }
 
@@ -200,9 +239,10 @@ const tickDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numer
 
 /**
  * One measure over the range, in its own panel: the line breaks where a
- * group has no point, the limit is dashed, and the value under the
- * pointer (or the keyboard's, through Recharts' accessibility layer)
- * shows with its time. The summary under it says the figures without
+ * group has no point, the limit is dashed, Deployments and Crashes are
+ * marked, and the value under the pointer (or the keyboard's, through
+ * Recharts' accessibility layer) shows with its time and any Crash in
+ * that group. The summary under it says the figures without
  * hovering.
  */
 function UsageChart<B extends UsageBucket>({
@@ -213,6 +253,7 @@ function UsageChart<B extends UsageBucket>({
   limit,
   format,
   deployments,
+  crashes,
   summary,
 }: {
   title: string;
@@ -222,6 +263,7 @@ function UsageChart<B extends UsageBucket>({
   limit?: (b: B) => number | null;
   format: (v: number) => string;
   deployments: UsageDeployment[];
+  crashes: UsageCrash[];
   summary: string;
 }) {
   const data = buckets.map((b) => ({
@@ -232,6 +274,9 @@ function UsageChart<B extends UsageBucket>({
   const first = data[0]!.t;
   const last = data[data.length - 1]!.t;
   const tick = last - first > 2 * 86_400_000 ? tickDay : tickTime;
+  // The start of the group holding iso, where the group's point is drawn.
+  const groupOf = (iso: string) =>
+    first + Math.floor((Date.parse(iso) - first) / (step * 1000)) * step * 1000;
   return (
     <Panel title={title}>
       <div
@@ -240,6 +285,7 @@ function UsageChart<B extends UsageBucket>({
           "[&_.recharts-cartesian-axis-line]:stroke-border [&_.recharts-cartesian-axis-tick-line]:stroke-border [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground [&_.recharts-cartesian-axis-tick-value]:text-2xs",
           "[&_.usage-value_.recharts-line-curve]:stroke-primary [&_.recharts-dot]:fill-primary [&_.recharts-dot]:stroke-card",
           "[&_.usage-limit_.recharts-line-curve]:stroke-muted-foreground",
+          "[&_.usage-crash_.recharts-reference-line-line]:stroke-destructive",
           "[&_.recharts-reference-line-line]:stroke-border [&_.recharts-reference-line_text]:fill-muted-foreground [&_.recharts-reference-line_text]:text-2xs [&_.recharts-tooltip-cursor]:stroke-border",
         )}
       >
@@ -286,12 +332,18 @@ function UsageChart<B extends UsageBucket>({
             {deployments.map((d) => (
               <ReferenceLine
                 key={d.id}
-                // At the start of its group, where the group's point is drawn.
-                x={
-                  first + Math.floor((Date.parse(d.live_at) - first) / (step * 1000)) * step * 1000
-                }
+                x={groupOf(d.live_at)}
                 ifOverflow="hidden"
                 label={{ value: formatRevision(d.revision), position: "insideTopLeft" }}
+              />
+            ))}
+            {crashes.map((c) => (
+              <ReferenceLine
+                key={c.at}
+                className="usage-crash"
+                x={groupOf(c.at)}
+                strokeDasharray="2 2"
+                ifOverflow="hidden"
               />
             ))}
             <Tooltip
@@ -300,10 +352,12 @@ function UsageChart<B extends UsageBucket>({
               content={({ active, payload, label }) => {
                 if (!active || typeof label !== "number") return null;
                 const v = payload?.find((p) => p.dataKey === "value")?.value;
+                const crashed = crashes.filter((c) => groupOf(c.at) === label).map(crashText);
                 return (
                   <span className="rounded-sm bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
                     {formatLocalDateTime(new Date(label).toISOString())}:{" "}
                     {typeof v === "number" ? format(v) : "No reading"}
+                    {crashed.length > 0 && ` · Crashed: ${crashed.join(", ")}`}
                   </span>
                 );
               }}
