@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { isInProgress, troubleRank, useApps } from "@/api/apps";
+import { isInProgress, isStopped, troubleRank, useApps } from "@/api/apps";
 import {
   DeploymentFailed,
   DeploymentLive,
@@ -29,9 +29,7 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const [filter, setFilter] = useState("");
   const filterInput = useRef<HTMLInputElement>(null);
-  const troubled = new Set(
-    apps.data?.filter((a) => troubleRank(a.latest_deployment?.status) < 2).map((a) => a.project_id),
-  );
+  const troubled = new Set(apps.data?.filter((a) => troubleRank(a) < 2).map((a) => a.project_id));
   // Trouble first, then oldest first: the API lists Projects by name.
   const rank = (p: Project) => (troubled.has(p.id) ? 0 : 1);
   const matching = data
@@ -120,19 +118,21 @@ export function ProjectsPage() {
   );
 }
 
-// How many of apps' latest Deployments failed, are on their way and are
-// live, each as a pill in its status's colours, or that there is nothing
-// to count.
+// How many Apps are stopped, and how many of the others' latest
+// Deployments failed, are on their way and are live, each as a pill in
+// its status's colours, or that there is nothing to count.
 function Pills({ apps }: { apps: AppListItem[] }) {
   const none =
     apps.length === 0 ? "No Apps" : !apps.some((a) => a.latest_deployment) && "Not deployed";
   if (none) return <span className={cn(pillClass, statusClass(undefined))}>{none}</span>;
+  const running = apps.filter((a) => !isStopped(a));
   const count = (is: (s: string) => boolean) =>
-    apps.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
+    running.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
   const pills = [
     [count((s) => s === DeploymentFailed), "failed", DeploymentFailed],
     [count(isInProgress), "in progress", DeploymentQueued],
     [count((s) => s === DeploymentLive), "live", DeploymentLive],
+    [apps.length - running.length, "stopped", undefined],
   ] as const;
   return (
     <span className="flex flex-wrap gap-1.5">

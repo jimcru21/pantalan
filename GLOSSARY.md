@@ -21,7 +21,7 @@ A named group of Apps that the Admin manages together. Every App belongs to exac
 _Avoid_: Workspace, stack, environment
 
 **App**:
-Something the Admin deploys from one **Source**, served at its **Domains** if it has any. An App with no Domain is private: only Apps in its Project reach it, by its **Internal name**.
+Something the Admin deploys from one **Source**, served at its **Domains** if it has any. An App with no Domain is private: only Apps in its Project reach it, by its **Internal name**. An App is running or stopped. Stopping it keeps it stopped, across restarts of the **Node** too, until the Admin starts it or a new **Deployment** goes live; restarting it restarts its live Deployment's revision without a new Deployment.
 _Avoid_: Service, application
 
 **Backup**:

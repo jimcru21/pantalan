@@ -301,6 +301,7 @@ func (b *fakeBuilder) fail(reason string) {
 type fakeRuntime struct {
 	mu         sync.Mutex
 	started    int
+	stops      map[string]int               // how many times Stop stopped each container, by ID
 	containers map[string]fakeContainer     // by ID
 	imageSet   map[string]bool              // by "repository:tag"
 	exposed    []int                        // the ports every image exposes
@@ -327,7 +328,9 @@ type fakeRuntime struct {
 	// ExecStream in a running container answers (streamAnswers).
 	streamCode                 int
 	streamStdout, streamStderr string
-	heldStreams                *heldBuilds
+	// onStop, when set, runs after each Stop, outside the lock.
+	onStop      func()
+	heldStreams *heldBuilds
 	// restoreCode and restoreStderr are what every ExecStream given a
 	// stdin answers (restoreAnswers); restored is each one's stdin.
 	restoreCode   int
@@ -825,11 +828,21 @@ func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
 // does: it stays, stopped. No such container is no error.
 func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	defer func() {
+		hook := r.onStop
+		r.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}()
 	if id, ok := r.find(idOrName); ok {
 		c := r.containers[id]
 		c.exited = true
 		r.containers[id] = c
+		if r.stops == nil {
+			r.stops = map[string]int{}
+		}
+		r.stops[id]++
 		r.output.changed()
 	}
 	return nil

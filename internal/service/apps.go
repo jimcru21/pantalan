@@ -53,6 +53,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	app.CPULimit, app.MemoryLimitMB = nil, nil // only an update sets them
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
+	app.RunState = domain.AppRunning
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
 	app.Volumes = []domain.Volume{} // likewise
 	if err := s.apps.CreateApp(ctx, app); err != nil {

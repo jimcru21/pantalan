@@ -58,18 +58,34 @@ describe("the Deploy button", () => {
     expect(screen.queryByRole("region", { name: "Queue" })).not.toBeInTheDocument();
   });
 
-  it("queues three Deployments for three quick clicks: the first runs, the rest wait in order", async () => {
+  it("shows a spinner and Deploying… while its request is in flight, and ignores a second press", async () => {
     const server = deploymentsServer(app, [live]);
     const { user, calls } = renderApp("/apps/app7", { api: server.api });
-    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    const release = server.holdNextDeploy();
 
-    // The first click's answer arrives after the others'.
-    const releaseFirst = server.holdNextDeploy();
-    await user.click(deploy);
-    await user.click(deploy);
-    await user.click(deploy);
+    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+
+    const pending = await screen.findByRole("button", { name: /Deploying…/ });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    await user.click(pending);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+
+    release();
+    expect(await screen.findByRole("button", { name: "Deploy" })).toBeEnabled();
+  });
+
+  it("queues another Deployment for each click once the last is queued: the first runs, the rest wait in order", async () => {
+    const server = deploymentsServer(app, [live]);
+    const { user, calls } = renderApp("/apps/app7", { api: server.api });
+
+    for (const id of ["dep-1", "dep-2", "dep-3"]) {
+      const deploy = await screen.findByRole("button", { name: "Deploy" });
+      await waitFor(() => expect(deploy).toBeEnabled());
+      await user.click(deploy);
+      await within(screen.getByRole("region", { name: "Recent Deployments" })).findByText(id);
+    }
     await within(screen.getByRole("region", { name: "Queue" })).findByText("dep-3");
-    releaseFirst();
 
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
     // The queue runs oldest first: dep-1 runs, dep-2 then dep-3 wait.
@@ -147,6 +163,86 @@ describe("the Deploy button", () => {
   });
 });
 
+describe("Took in the Recent Deployments", () => {
+  it("counts from when a Deployment started, or from when it was queued if it never started", async () => {
+    const quick = aDeployment({
+      ...live,
+      created_at: "2026-11-09T12:00:00Z",
+      started_at: "2026-11-09T12:02:00Z",
+      finished_at: "2026-11-09T12:02:04Z",
+    });
+    const neverStarted = aDeployment({
+      id: "dep-never",
+      app_id: "app7",
+      status: "failed",
+      error: "enqueue: queue closed",
+      created_at: "2026-11-09T13:00:00Z",
+      finished_at: "2026-11-09T13:00:03Z",
+    });
+    renderApp("/apps/app7", { api: deploymentsServer(app, [quick, neverStarted]).api });
+
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    const took = (row: HTMLElement) => within(row).getAllByRole("cell").at(-1);
+    const [, never, quicker] = rows("Recent Deployments");
+    expect(never).toHaveTextContent("dep-never");
+    expect(took(never!)).toHaveTextContent(/^3s$/);
+    expect(quicker).toHaveTextContent("dep-live");
+    expect(took(quicker!)).toHaveTextContent(/^4s$/);
+  });
+});
+
+describe("Started", () => {
+  const started = aDeployment({
+    ...live,
+    created_at: "2026-11-09T12:00:00Z",
+    started_at: "2026-11-09T12:02:00Z",
+    finished_at: "2026-11-09T12:02:04Z",
+  });
+  const neverStarted = aDeployment({
+    id: "dep-never",
+    app_id: "app7",
+    status: "failed",
+    error: "enqueue: queue closed",
+    created_at: "2026-11-09T13:00:00Z",
+    finished_at: "2026-11-09T13:00:03Z",
+  });
+  const api = () => deploymentsServer(app, [started, neverStarted]).api;
+  // The cell of a table row under the given header.
+  const cell = (region: string, row: number, header: string) => {
+    const [head, ...body] = rows(region);
+    const at = within(head!)
+      .getAllByRole("columnheader")
+      .findIndex((h) => h.textContent === header);
+    return within(body[row]!).getAllByRole("cell")[at];
+  };
+
+  it("shows when a Deployment left the queue, or when it was queued if it never did", async () => {
+    renderApp("/apps/app7", { api: api() });
+    await screen.findByRole("region", { name: "Recent Deployments" });
+    expect(cell("Recent Deployments", 0, "Started (UTC)")).toHaveTextContent("13:00:00");
+    expect(cell("Recent Deployments", 1, "Started (UTC)")).toHaveTextContent("12:02:00");
+  });
+
+  it("shows when it left the queue in the Deployments history", async () => {
+    renderApp("/apps/app7/deployments", { api: api() });
+    await screen.findByRole("region", { name: "Deployments" });
+    expect(cell("Deployments", 1, "Started (UTC)")).toHaveTextContent("12:02:00");
+  });
+
+  it("shows when it left the queue in the Deployment's window", async () => {
+    const { user } = renderApp("/apps/app7", { api: api() });
+    await user.click(await screen.findByRole("button", { name: "dep-live" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Started").parentElement).toHaveTextContent("12:02:00");
+  });
+
+  it("shows when it was queued and when it started on its page", async () => {
+    renderApp("/apps/app7/deployments/dep-live", { api: api() });
+    expect((await screen.findByText("Started")).parentElement).toHaveTextContent("12:02:00");
+    expect(screen.getByText("Queued").parentElement).toHaveTextContent("12:00:00");
+  });
+});
+
 describe("a Deployment in progress", () => {
   const building = aDeployment({
     id: "dep-run",
@@ -178,6 +274,26 @@ describe("a Deployment in progress", () => {
       expect.stringMatching(/^4Live$/),
     ]);
     expect(steps().map((s) => s.getAttribute("aria-current"))).toEqual([null, "step", null, null]);
+  });
+
+  it("ticks the time since it started", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime("2026-11-09T15:16:00Z");
+    const started = { ...building, started_at: "2026-11-09T15:14:55Z" };
+    renderApp("/apps/app7", { api: deploymentsServer(app, [live, started]).api });
+
+    const block = await screen.findByRole("region", { name: "Deployment in progress" });
+    expect(within(block).getByRole("timer")).toHaveTextContent("1m 5s");
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(within(block).getByRole("timer")).toHaveTextContent("1m 7s");
+  });
+
+  it("says Queued, not a time, until it starts", async () => {
+    const queued = { ...building, status: "queued" as const, commit: "" };
+    renderApp("/apps/app7", { api: deploymentsServer(app, [live, queued]).api });
+
+    const block = await screen.findByRole("region", { name: "Deployment in progress" });
+    expect(within(block).getByRole("timer")).toHaveTextContent(/^Queued$/);
   });
 
   it("opens its Deployment Log", async () => {
@@ -227,6 +343,14 @@ describe("a Deployment's page", () => {
     ]) {
       expect(facts).toHaveTextContent(value);
     }
+  });
+
+  it("counts Took from when it started, leaving out the time it was queued", async () => {
+    const started = { ...failed, started_at: "2026-11-09T12:00:50Z" };
+    renderApp("/apps/app7/deployments/dep-bad", { api: deploymentsServer(app, [started]).api });
+
+    const facts = await screen.findByRole("region", { name: "Deployment" });
+    expect(facts).toHaveTextContent("Took40s");
   });
 
   it("labels an Image Deployment's revision Digest, even once its App is git", async () => {

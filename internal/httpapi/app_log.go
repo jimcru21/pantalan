@@ -19,9 +19,10 @@ import (
 // Last-Event-ID goes on after it. The stream ends with "done" (data:
 // "replaced") once a new Deployment has replaced that container. An App
 // with no live Deployment answers "done" (data: "no-live-deployment") at
-// once: nothing to follow, which isn't an empty log.
+// once: nothing to follow, which isn't an empty log. A stopped App's
+// ends with "done" (data: "stopped") once its last lines are sent.
 //
-// Both endings are events, not HTTP errors: the browser's EventSource
+// These endings are events, not HTTP errors: the browser's EventSource
 // can't read a status, so the Dashboard could only say the stream was
 // refused, not why.
 func (h *handler) streamAppLog(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +58,8 @@ func (h *handler) streamAppLog(w http.ResponseWriter, r *http.Request) {
 		_ = es.send(StreamDone, "", string(AppLogReplaced))
 	case errors.Is(err, service.ErrNoLiveDeployment):
 		_ = es.send(StreamDone, "", string(AppLogNoLiveDeployment))
+	case errors.Is(err, service.ErrAppStopped):
+		_ = es.send(StreamDone, "", string(AppLogStopped))
 	case ctx.Err() != nil:
 		// The client left, the session ended or the service is stopping.
 	default:

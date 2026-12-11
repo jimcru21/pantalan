@@ -83,6 +83,11 @@ export interface App {
    */
   out_of_memory_at?: string /* RFC 3339 */;
   /**
+   * RunState is whether the Admin stopped the App's live Deployment;
+   * it means nothing while the App has none.
+   */
+  run_state: AppRunState;
+  /**
    * Domains are the App's own, oldest first. Its settings never change
    * them: each Domain is added and removed on its own.
    */
@@ -94,6 +99,17 @@ export interface App {
   volumes: Volume[];
   created_at: string /* RFC 3339 */;
 }
+/**
+ * AppRunState is an App's run state. It is stored, since Docker's state
+ * alone can't tell a stop the Admin asked for from a crash.
+ */
+export type AppRunState = string;
+export const AppRunning: AppRunState = "running";
+/**
+ * AppStopped: the Admin stopped it, and it stays stopped, across
+ * restarts of the Node too, until Start or a new Deployment goes live.
+ */
+export const AppStopped: AppRunState = "stopped";
 /**
  * Domain is a public hostname that belongs to one App and either serves
  * it or redirects to another Domain of the App that serves it.
@@ -391,6 +407,7 @@ export interface Deployment {
   status: DeploymentStatus;
   error?: string;
   created_at: string /* RFC 3339 */;
+  started_at?: string /* RFC 3339 */; // when it left queued; empty until then
   finished_at?: string /* RFC 3339 */;
   /**
    * The Source the Deployment runs, as its App had it when it was asked

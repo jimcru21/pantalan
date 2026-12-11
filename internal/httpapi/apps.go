@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +48,18 @@ func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, appOf(app))
+}
+
+// appAction answers the App, as GET does, once action on the App with
+// the path's ID is done: its Stop, Start or Restart.
+func (h *handler) appAction(action func(ctx context.Context, id string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := action(r.Context(), r.PathValue("id")); err != nil {
+			h.writeError(w, err)
+			return
+		}
+		h.getApp(w, r)
+	}
 }
 
 // deleteApp removes the App, what it left on the Node and its

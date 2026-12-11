@@ -72,6 +72,9 @@ type App struct {
 	// dismissed it and no new Deployment has gone live since; nil for
 	// none. Saving Limits keeps it: they apply from the next Deployment.
 	OutOfMemoryAt *time.Time `json:"out_of_memory_at,omitempty"`
+	// RunState is whether the Admin stopped the App's live Deployment;
+	// it means nothing while the App has none.
+	RunState AppRunState `json:"run_state"`
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
 	Env map[string]string `json:"-"`
@@ -83,6 +86,17 @@ type App struct {
 	Volumes   []Volume  `json:"volumes"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+// AppRunState is an App's run state. It is stored, since Docker's state
+// alone can't tell a stop the Admin asked for from a crash.
+type AppRunState string
+
+const (
+	AppRunning AppRunState = "running"
+	// AppStopped: the Admin stopped it, and it stays stopped, across
+	// restarts of the Node too, until Start or a new Deployment goes live.
+	AppStopped AppRunState = "stopped"
+)
 
 // Domain is a public hostname that belongs to one App and either serves
 // it or redirects to another Domain of the App that serves it.

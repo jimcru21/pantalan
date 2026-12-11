@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import { BuildImage, type Deployment } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
-import { useDismissAppOutOfMemory } from "@/api/app-mutations";
+import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
-import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
+import { isNotFound, isStopped, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -16,14 +16,21 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
-import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { DeploymentStatus, StoppedPill } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import { StateButtons } from "@/components/state-buttons";
 import { UsagePanel } from "@/components/usage";
-import { formatDuration, formatRevision, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import {
+  formatRevision,
+  formatTook,
+  formatUTCDateTime,
+  revisionLabel,
+  startedAt,
+} from "@/lib/format";
 import { Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
@@ -69,17 +76,48 @@ export function AppPage() {
           label: project.data?.name ?? "Project",
         },
       ]}
-      // Live while one serves, else how the newest Deployment went.
+      // Live while one serves (Stopped if the Admin stopped it), else
+      // how the newest Deployment went.
       badge={
-        deployments.data && <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
+        deployments.data &&
+        (live && isStopped(app.data) ? (
+          <StoppedPill />
+        ) : (
+          <DeploymentStatus status={(live ?? deployments.data[0])?.status} />
+        ))
       }
       meta={deployments.data && <LiveDeployment app={app.data} deployment={live} />}
-      actions={<DeployButton appId={appId} />}
+      actions={
+        live ? (
+          <AppStateButtons app={app.data}>
+            <DeployButton appId={appId} />
+          </AppStateButtons>
+        ) : (
+          <DeployButton appId={appId} />
+        )
+      }
       tabs={<AppTabs app={app.data} deployments={deployments.data} />}
     >
       {deployments.error && <ErrorCard error={deployments.error} />}
       <Outlet context={{ app: app.data, deployments: deployments.data } satisfies AppTab} />
     </Page>
+  );
+}
+
+// Stop and Restart while the App runs, Start once stopped, then `children`; a
+// refusal shows under them. Only for an App with a live Deployment.
+function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
+  const action = useAppAction(app.id);
+  return (
+    <StateButtons
+      actions={isStopped(app) ? ["start"] : ["stop", "restart"]}
+      disabled={action.isPending}
+      pending={action.isPending ? action.variables : undefined}
+      error={action.error}
+      onAction={(name) => action.mutate(name)}
+    >
+      {children}
+    </StateButtons>
   );
 }
 
@@ -147,7 +185,7 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
 
 /**
  * The Overview tab: the out-of-memory notice, what's on its way, memory
- * and CPU while live, the App Log, the newest Deployments.
+ * and CPU while live and not stopped, the App Log, the newest Deployments.
  */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
@@ -158,9 +196,9 @@ export function AppOverviewTab() {
     <>
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
-      {live && <Usage appId={app.id} />}
+      {live && !isStopped(app) && <Usage appId={app.id} />}
       <AppLog
-        appId={app.id}
+        app={app}
         liveID={live?.id}
         logClass="h-72"
         action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
@@ -204,7 +242,7 @@ export function AppLogsTab() {
   if (!deployments) return null;
   return (
     <AppLog
-      appId={app.id}
+      app={app}
       liveID={liveOf(deployments)?.id}
       logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
     />
@@ -324,7 +362,7 @@ function Recent({ deployments, all }: { deployments: Deployment[]; all: string }
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
+            <Td>{formatUTCDateTime(startedAt(d))}</Td>
             <Td>
               <Took deployment={d} />
             </Td>
@@ -369,7 +407,7 @@ function History({ deployments }: { deployments: Deployment[] }) {
             <Td>
               <Commit sha={d.commit} />
             </Td>
-            <Td>{formatUTCDateTime(d.created_at)}</Td>
+            <Td>{formatUTCDateTime(startedAt(d))}</Td>
             <Td>
               <Took deployment={d} />
             </Td>
@@ -383,10 +421,9 @@ function History({ deployments }: { deployments: Deployment[] }) {
   );
 }
 
-// How long a finished Deployment ran, from queued to done.
+// How long a finished Deployment ran, from started to done.
 function Took({ deployment: d }: { deployment: Deployment }) {
-  if (!d.finished_at) return <span className="text-muted-foreground">–</span>;
-  return <>{formatDuration((Date.parse(d.finished_at) - Date.parse(d.created_at)) / 1000)}</>;
+  return <>{formatTook(d) ?? <span className="text-muted-foreground">–</span>}</>;
 }
 
 // A commit or digest as its first 7 characters, the full value on hover.

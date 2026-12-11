@@ -32,6 +32,7 @@ export function anApp(fields: Partial<App> = {}): App {
     cpu_limit: null,
     memory_limit_mb: null,
     env_names: [],
+    run_state: "running",
     created_at: "2026-11-01T09:00:00Z",
     ...fields,
   };

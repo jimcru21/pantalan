@@ -17,7 +17,7 @@ import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { ErrorCard, Facts, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
-import { formatDuration, formatUTCDateTime, revisionLabel } from "@/lib/format";
+import { formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 /**
@@ -112,12 +112,11 @@ function facts(d: Deployment): [string, ReactNode][] {
     [revisionLabel(d), d.commit ? <Mono>{d.commit}</Mono> : <Pending />],
     ["Image", d.image ? <Mono>{d.image}</Mono> : <Pending />],
     ["Queued", utc(d.created_at)],
+    ["Started", d.started_at ? utc(d.started_at) : <Pending />],
     ["Finished", d.finished_at ? utc(d.finished_at) : <Pending />],
   ];
-  if (d.finished_at) {
-    const seconds = (Date.parse(d.finished_at) - Date.parse(d.created_at)) / 1000;
-    rows.push(["Took", formatDuration(seconds)]);
-  }
+  const took = formatTook(d);
+  if (took) rows.push(["Took", took]);
   if (d.error) rows.push(["Error", <span className="text-destructive">{d.error}</span>]);
   return rows;
 }

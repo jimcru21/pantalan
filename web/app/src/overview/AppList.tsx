@@ -3,18 +3,19 @@ import type { AppListItem } from "@/api/generated/httpapi";
 import { troubleRank, useApps } from "@/api/apps";
 import { useProjectName } from "@/api/projects";
 import { DomainLink } from "@/apps/Domains";
-import { DeploymentStatus } from "@/apps/DeploymentStatus";
+import { AppStatus } from "@/apps/DeploymentStatus";
 import { Table, Td } from "@/components/panel";
 import { formatAge, formatRevision } from "@/lib/format";
 
 /**
- * Apps across every Project, one row each with its Project: trouble first,
+ * Apps across every Project, one row each with its Project: trouble first
+ * (a stopped App isn't),
  * then the newest Deployments, capped so the Overview doesn't grow with
  * the number of Projects.
  */
 export function AppList() {
   const all = [...(useApps().data ?? [])].sort(
-    (a, b) => rank(a) - rank(b) || deployed(b) - deployed(a),
+    (a, b) => troubleRank(a) - troubleRank(b) || deployed(b) - deployed(a),
   );
   const apps = all.slice(0, maxApps);
   const projectName = useProjectName({ enabled: all.length > 0 });
@@ -34,7 +35,7 @@ export function AppList() {
           return (
             <tr key={app.id} className="relative hover:bg-secondary/50">
               <Td>
-                <DeploymentStatus status={d?.status} />
+                <AppStatus app={app} />
               </Td>
               <Td>
                 <Link
@@ -71,8 +72,6 @@ export function AppList() {
 
 // How many Apps the list shows at most.
 const maxApps = 8;
-
-const rank = (app: AppListItem) => troubleRank(app.latest_deployment?.status);
 
 // When the App's latest Deployment started; never deployed sorts last.
 const deployed = ({ latest_deployment: d }: AppListItem) => (d ? Date.parse(d.created_at) : 0);

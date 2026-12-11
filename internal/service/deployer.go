@@ -149,6 +149,8 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	now := d.now().UTC()
+	dep.StartedAt = &now
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
@@ -226,6 +228,12 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 
 	if hasPrevious {
 		d.retire(ctx, previous)
+	}
+	// Asking for a new revision means the Admin wants it running. After
+	// retire: a Stop of the previous Deployment records stopped only while
+	// it is still live, so it can't land after this.
+	if err := d.deps.Apps.SetAppRunState(ctx, app.ID, domain.AppRunning, ""); err != nil {
+		d.deps.Log.Error("record the App running", "app", app.ID, "err", err)
 	}
 	d.dropRemovedVolumes(ctx, started)
 	return nil

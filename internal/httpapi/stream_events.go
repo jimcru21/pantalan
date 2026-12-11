@@ -36,6 +36,9 @@ const (
 	// DeploymentLogDeleted: the Deployment was deleted, with its App,
 	// while its Deployment Log streamed.
 	DeploymentLogDeleted StreamEnd = "deleted"
+	// AppLogStopped: the Admin stopped the App, so its container writes
+	// no more until it is started.
+	AppLogStopped StreamEnd = "stopped"
 	// DatabaseLogStopped: the Database is stopped or failed (or deleted),
 	// so its container writes no more.
 	DatabaseLogStopped StreamEnd = "stopped"

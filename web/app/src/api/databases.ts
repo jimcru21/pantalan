@@ -20,6 +20,7 @@ import type {
   DatabaseStorage,
 } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
+import type { StateAction } from "@/components/state-buttons";
 
 export const databaseKeys = {
   all: ["databases"] as const,
@@ -230,7 +231,7 @@ export function useNodeCapacity() {
 export function useDatabaseAction(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (action: "stop" | "start" | "restart") =>
+    mutationFn: (action: StateAction) =>
       request<Database>(databasePaths.action(id, action), { method: "POST" }),
     onSuccess: (db) => {
       client.setQueryData(databaseKeys.one(id), db);

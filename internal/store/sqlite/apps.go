@@ -24,9 +24,9 @@ func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano
 
 const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at`
 
-// selectApps reads appColumns and out_of_memory_at, which only
-// SetAppOutOfMemory writes.
-const selectApps = `SELECT ` + appColumns + `, out_of_memory_at FROM apps`
+// selectApps reads appColumns, out_of_memory_at, which only
+// SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
+const selectApps = `SELECT ` + appColumns + `, out_of_memory_at, run_state FROM apps`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	env, err := marshalEnv(app.Env)
@@ -170,6 +170,22 @@ func (s *Store) SetAppOutOfMemory(ctx context.Context, id string, at *time.Time)
 	res, err := s.db.ExecContext(ctx, `UPDATE apps SET out_of_memory_at = ? WHERE id = ?`, value, id)
 	if err != nil {
 		return err
+	}
+	return touchedRow(res, appNotFound(id))
+}
+
+// SetAppRunState records the App's run state, while whileLive, unless
+// empty, is still its live Deployment: a compare-and-set, so a state
+// read off one live Deployment never lands after another went live.
+func (s *Store) SetAppRunState(ctx context.Context, id string, state domain.AppRunState, whileLive string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET run_state = ? WHERE id = ? AND (? = '' OR EXISTS (
+		SELECT 1 FROM deployments WHERE id = ? AND app_id = apps.id AND status = ?))`,
+		string(state), id, whileLive, whileLive, string(domain.DeploymentLive))
+	if err != nil {
+		return err
+	}
+	if whileLive != "" {
+		return touchedRow(res, fmt.Errorf("app %s: %w: its live Deployment changed", id, domain.ErrConflict))
 	}
 	return touchedRow(res, appNotFound(id))
 }
@@ -354,12 +370,13 @@ func scanApp(row scanner) (domain.App, error) {
 		env       string
 		createdAt string
 		outOfMem  string
+		runState  string
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &outOfMem); err != nil {
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &outOfMem, &runState); err != nil {
 		return domain.App{}, err
 	}
-	app.BuildType = domain.BuildType(buildType)
+	app.BuildType, app.RunState = domain.BuildType(buildType), domain.AppRunState(runState)
 	if err := json.Unmarshal([]byte(env), &app.Env); err != nil {
 		return domain.App{}, fmt.Errorf("app %s env: %w", app.ID, err)
 	}

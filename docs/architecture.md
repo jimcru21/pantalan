@@ -361,14 +361,18 @@ splitting its multiplexed stdout/stderr frames apart.
   `<deployment-id>@<unix-nanoseconds>` (Docker's timestamp of the line), so
   a reconnect's `Last-Event-ID` follows on with `since` from there;
 - a first connect starts with the last 200 lines;
-- when the container stops while its Deployment is still live, Docker
-  restarts it and the stream follows it again (after 1 s, from the last
-  line sent);
+- when the container stops while its Deployment is still live and the
+  App is running, Docker restarts it and the stream follows it again
+  (after 1 s, from the last line sent);
+- once the Admin stopped the App (its run state is `stopped`; Docker
+  leaves a container stopped with `docker stop` stopped) the stream
+  sends `done` with data `stopped` and ends; the Dashboard follows it
+  again after Start or Restart;
 - once the Deployment isn't live any more (a new one replaced it) the
   stream sends `done` with data `replaced` and ends; a reconnect whose
   `Last-Event-ID` names an earlier Deployment gets the same;
 - an App with no live Deployment gets `done` with data
-  `no-live-deployment` at once. Both endings are events rather than HTTP
+  `no-live-deployment` at once. These endings are events rather than HTTP
   errors, because `EventSource` can't read a status: the Dashboard can
   only say a refused stream was refused.
 

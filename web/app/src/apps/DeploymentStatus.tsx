@@ -1,5 +1,6 @@
 import type { DeploymentStatus as Status } from "@/api/generated/domain";
-import { isInProgress } from "@/api/apps";
+import type { AppListItem } from "@/api/generated/httpapi";
+import { isInProgress, isStopped } from "@/api/apps";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +20,20 @@ const looks: Record<string, { label: string; className: string }> = {
 /** A status pill's colours; with no status, the never-deployed grey. */
 export function statusClass(status: Status | undefined): string {
   return (status !== undefined && looks[status]?.className) || "bg-secondary text-muted-foreground";
+}
+
+/** A stopped App's pill, in place of its live Deployment's: grey, as it isn't trouble. */
+export function StoppedPill() {
+  return <span className={cn(pillClass, "bg-secondary text-muted-foreground")}>Stopped</span>;
+}
+
+/** An App's pill in a list: Stopped while the Admin has it stopped, else its latest Deployment's. */
+export function AppStatus({ app }: { app: AppListItem }) {
+  return isStopped(app) ? (
+    <StoppedPill />
+  ) : (
+    <DeploymentStatus status={app.latest_deployment?.status} />
+  );
 }
 
 /**
