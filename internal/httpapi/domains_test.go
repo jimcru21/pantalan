@@ -3,15 +3,11 @@ package httpapi_test
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 )
 
 // An App has a list of Domains, oldest first, and the proxy serves its
@@ -220,20 +216,11 @@ func TestARestartServesEveryDomainOfEachLiveApp(t *testing.T) {
 	s.runQueued()
 	s.createApp("idle")
 
-	// A restart: a new Deployer with an empty route table on the same store.
-	router := newFakeRouter()
-	restarted := service.NewDeployer(service.DeployerDeps{
-		Apps: s.store, Deployments: s.store, Runtime: s.runtime, Health: s.health,
-		Router: router, Scheduler: &fakeScheduler{}, DataDir: s.dataDir, Log: slog.New(slog.DiscardHandler),
-		Builders: map[domain.BuildType]service.Builder{},
-	})
-	if err := restarted.Recover(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	s.restart()
 
 	up := s.upstreamOf(app, live)
 	want := map[string]string{"shop.example.test": up, "www.shop.test": up}
-	if got := router.table(); !maps.Equal(got, want) {
+	if got := s.router.table(); !maps.Equal(got, want) {
 		t.Errorf("routes after a restart = %v, want %v", got, want)
 	}
 }

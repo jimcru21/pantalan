@@ -1,7 +1,6 @@
 package httpapi_test
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -14,23 +13,6 @@ import (
 // A Database's memory and CPU on its Overview, and the notice of an
 // out-of-memory kill.
 
-// watchOutOfMemory runs the DatabaseService's watch of out-of-memory
-// kills until the test ends, and returns once it watches.
-func (s *seam) watchOutOfMemory() {
-	s.t.Helper()
-	ctx, cancel := context.WithCancel(s.t.Context())
-	done := make(chan struct{})
-	databases := s.databases
-	go func() {
-		defer close(done)
-		databases.WatchOutOfMemory(ctx)
-	}()
-	s.t.Cleanup(func() { cancel(); <-done })
-	for !s.runtime.watchingOutOfMemory(domain.DatabaseLabel) {
-		time.Sleep(time.Millisecond)
-	}
-}
-
 func (s *seam) dismissOutOfMemory(id string) response {
 	s.t.Helper()
 	return s.do(http.MethodDelete, "/api/v1/databases/"+id+"/out-of-memory", "", withToken(adminToken))
@@ -39,7 +21,6 @@ func (s *seam) dismissOutOfMemory(id string) response {
 func TestADatabaseKilledForMemoryShowsANoticeUntilDismissed(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.watchOutOfMemory()
 	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "out_of_memory_at") != nil {
 		t.Fatalf("GET before any kill = %q, want no out_of_memory_at", got.body)
 	}
@@ -68,7 +49,6 @@ func TestADatabaseKilledForMemoryShowsANoticeUntilDismissed(t *testing.T) {
 func TestASizeChangeClearsTheOutOfMemoryNotice(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.watchOutOfMemory()
 	s.runtime.killOutOfMemory(id, s.clock.Now())
 
 	if got := s.changeSize(id, "medium"); got.status != http.StatusOK || field(t, got, "out_of_memory_at") != nil {

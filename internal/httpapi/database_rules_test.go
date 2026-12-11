@@ -135,7 +135,7 @@ func TestADatabaseStartingWhenPantalanStoppedIsWatchedAgainAtStartup(t *testing.
 	id := s.createDatabase("main")
 	s.clock.waitForTimer(t)
 	s.runtime.execAnswers(0, "")
-	s.restartDatabases()
+	s.restart()
 	if got := s.waitForDatabase(id); field(t, got, "state") != "running" {
 		t.Errorf("GET after a restart = %q, want running", got.body)
 	}

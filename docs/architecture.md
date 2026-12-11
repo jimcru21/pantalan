@@ -12,7 +12,7 @@ the same model as Tugport.
 Inside, the code follows ports & adapters (hexagonal):
 
 ```
-                 ┌──────────────── cmd/pantalan (wiring) ─────────────────┐
+                 ┌─ cmd/pantalan + internal/pantalan (wiring) ────────────┐
                  │                                                       │
   HTTP ──► httpapi ──► service (use cases) ◄── ports.go: interfaces      │
              │  │         │                                              │
@@ -29,10 +29,14 @@ Inside, the code follows ports & adapters (hexagonal):
 ```
 
 Dependency rule: `domain` imports nothing internal. `service` imports only
-`domain`. Adapters import `service` and `domain`, never each other. Only
-`cmd/pantalan` imports everything. This keeps the deploy pipeline testable
-with fakes (`service/deployer_test.go`) and lets each adapter be replaced on
-its own. Small stdlib-only helpers that several adapters share and that
+`domain`. Adapters import `service` and `domain`, never each other.
+`internal/pantalan` wires the services and the HTTP handlers from ports,
+runs startup recovery and starts the background workers (ADR 0010); it
+imports `domain`, `service`, `httpapi` and `dashboard`, never an adapter.
+Only `cmd/pantalan` imports the adapters: it builds them and hands them
+to `pantalan.Start`, as the httpapi test seam hands it fakes. This keeps
+the deploy pipeline testable with fakes (`service/deployer_test.go`) and
+lets each adapter be replaced on its own. Small stdlib-only helpers that several adapters share and that
 import nothing internal (`execx`, `sessioncookie`) aren't adapters, and
 any adapter may import them.
 
@@ -640,7 +644,8 @@ uploads and publishes last.
 
 | Path | Role |
 |---|---|
-| `cmd/pantalan` | Entrypoint, config and dependency wiring |
+| `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start` |
+| `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
 | `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |

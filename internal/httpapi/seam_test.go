@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -12,20 +13,23 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
-	"github.com/pantalan/pantalan/internal/dashboard"
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/pantalan"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/sessioncookie"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"github.com/pantalan/pantalan/internal/webhook"
 )
 
-// The HTTP seam: httpapi.NewHandler with the Dashboard mounted, served
-// over TLS by httptest, on the real services and a real SQLite store in a
-// temp dir. Fakes stand in only at the edges (fakes_test.go). Tests drive
-// it with HTTP requests and assert only on the status, headers and body
-// of the response; the services and fakes are for setting a scene up.
+// The HTTP seam: Pantalan as pantalan.Start wires it, its handlers served
+// over TLS by httptest, on the real services and workers and a real
+// SQLite store in a temp dir. Fakes stand in only at the edges
+// (fakes_test.go). Tests drive it with HTTP requests and assert only on
+// the status, headers and body of the response; the services and fakes
+// are for setting a scene up.
 
 // adminToken is the Admin Token the seam's handler is configured with.
 const adminToken = "test-token"
@@ -42,35 +46,33 @@ type seam struct {
 	clock    *fakeClock
 	hasher   *fakeHasher
 	hashWait *fakeTimer // AdminService's wait for a hash slot
-	admins   *service.AdminService
-	apps     *service.AppService
-	// adminTools runs the Projects' admin tools.
-	adminTools *service.AdminToolService
-	// notifications is the services' NotificationService (see
-	// restartNotifications).
+	// The services of the Pantalan running now, for setting a scene up.
+	admins        *service.AdminService
+	apps          *service.AppService
 	notifications *service.NotificationService
+	deployer      *service.Deployer
+	certificates  *service.CertificateService
 	// internet is where the NotificationService's client sends to the
-	// Notification Webhook, and notifyLog what it logs.
+	// Notification Webhook, and notifyLog what the services log, from
+	// warnings up.
 	internet  *fakeInternet
 	notifyLog *lockedBuffer
-	// databases is the handler's DatabaseService (see restartDatabases).
-	databases *service.DatabaseService
-	// deps are what the handlers are built from, and handler and
-	// toolsHandler the ones serving now: a simulated restart builds them
-	// again around its new services (serve).
-	deps                  httpapi.Deps
+	// edges are what Pantalan runs on, and handler and toolsHandler the
+	// handlers serving now: a simulated restart starts it again on the
+	// same edges (restart).
+	edges                 pantalan.Edges
 	handler, toolsHandler atomic.Pointer[http.Handler]
+	stop                  func() // stops Pantalan, and returns once it has stopped
+	cancel                func() // stops Pantalan without waiting
+	// Each tick runs its worker: the daily Backups', the admin tools'
+	// idle and the Node status checks (see tick).
+	backupTicks, idleTicks, nodeTicks chan time.Time
 
-	deployer *service.Deployer
-	runtime  *fakeRuntime
-	builder  *fakeBuilder
-	router   *fakeRouter
-	certs    *fakeCertificates
-	// certificates is the services' Certificate status, for a simulated
-	// restart (see restartCertificates).
-	certificates *service.CertificateService
-	noHTTPS      error // see withoutHTTPS
-	health       *fakeHealth
+	runtime *fakeRuntime
+	builder *fakeBuilder
+	router  *fakeRouter
+	certs   *fakeCertificates
+	health  *fakeHealth
 	// timedSettle makes the settle period of a Deployment of an App with
 	// no serving Domain run on clock; while false, it passes at once.
 	timedSettle bool
@@ -81,13 +83,13 @@ type seam struct {
 	events      *fakeEvents
 	github      *fakeGitHub
 	source      *fakeSource
-	stopping    chan struct{} // close it to shut the service down
-	dataDir     string        // the Deployer's: Deployment Logs and build checkouts
-	backupDir   string        // where the DatabaseService keeps Backups
+	dataDir     string // the Deployer's: Deployment Logs and build checkouts
+	backupDir   string // where the DatabaseService keeps Backups
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
-	// deploymentReads counts the Deployer's reads of Deployments.
+	// deploymentReads is the store the services run on, counting their
+	// reads of Deployments.
 	deploymentReads *countedDeployments
 	// projectID is the Project createApp puts Apps in (see project).
 	projectID string
@@ -151,101 +153,75 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	log := slog.New(slog.DiscardHandler)
 
 	s := &seam{
-		t:         t,
-		clock:     newFakeClock(),
-		hasher:    &fakeHasher{},
-		hashWait:  newFakeTimer(),
-		runtime:   newFakeRuntime(),
-		dataDir:   t.TempDir(),
-		router:    newFakeRouter(),
-		certs:     newFakeCertificates(t),
-		health:    &fakeHealth{},
-		scheduler: &fakeScheduler{},
-		host:      &fakeHost{},
-		publicIP:  &fakePublicIP{},
-		events:    &fakeEvents{},
-		github:    newFakeGitHub(),
-		source:    newFakeSource(),
-		stopping:  make(chan struct{}),
-		store:     store,
+		t:           t,
+		clock:       newFakeClock(),
+		hasher:      &fakeHasher{},
+		hashWait:    newFakeTimer(),
+		runtime:     newFakeRuntime(),
+		dataDir:     t.TempDir(),
+		backupDir:   t.TempDir(),
+		router:      newFakeRouter(),
+		certs:       newFakeCertificates(t),
+		health:      &fakeHealth{},
+		scheduler:   &fakeScheduler{},
+		host:        &fakeHost{},
+		publicIP:    &fakePublicIP{},
+		events:      &fakeEvents{},
+		github:      newFakeGitHub(),
+		source:      newFakeSource(),
+		store:       store,
+		backupTicks: make(chan time.Time),
+		idleTicks:   make(chan time.Time),
+		nodeTicks:   make(chan time.Time),
+		stop:        func() {},
+		cancel:      func() {},
 	}
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.builder = &fakeBuilder{docker: s.runtime}
 	s.docker = &fakeDocker{clock: s.clock}
-	s.admins = service.NewAdminService(service.AdminDeps{
-		Credentials: store,
-		Hasher:      s.hasher,
-		Now:         s.clock.Now,
-		After:       s.hashWait.After,
-	})
-	github := service.NewGitHubService(service.GitHubDeps{
-		Connections: store,
-		GitHub:      s.github,
-		Hostname:    "node",
-		Now:         s.clock.Now,
-	})
 	s.internet, s.notifyLog = newFakeInternet(t), &lockedBuffer{}
-	s.notifications = service.NewNotificationService(s.notificationDeps())
-	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: s.certs, Log: log, Now: s.clock.Now, After: s.clock.After, NoHTTPS: cfg.noHTTPS, Projects: store, Notifications: s.notifications})
-	s.noHTTPS = cfg.noHTTPS
-	s.deployer = service.NewDeployer(service.DeployerDeps{
-		Apps:          store,
-		Deployments:   s.deploymentReads,
-		Source:        s.source,
-		GitHub:        github,
-		Builders:      map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		Runtime:       s.runtime,
-		Health:        s.health,
-		Router:        s.router,
-		Certificates:  s.certificates,
-		Scheduler:     s.scheduler,
-		Projects:      store,
-		Notifications: s.notifications,
-		DataDir:       s.dataDir,
-		Log:           log,
-		After:         s.settleAfter,
-	})
-	s.apps = service.NewAppService(store, store, s.deployer, s.certificates, s.runtime.NodeTotals)
-	s.backupDir = t.TempDir()
-	s.adminTools = service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: s.runtime, Log: log, Now: s.clock.Now})
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: store, Notifications: s.notifications, Log: log, Now: s.clock.Now, After: s.clock.After})
-	dash := dashboard.New(dashboard.Deps{
-		Sessions: s.admins,
-		Files:    cfg.frontend,
-		Log:      log,
-	})
 	// The admin tools' port: its address is part of the Dashboard's
 	// answers, so it is known before either serves.
 	s.tools = httptest.NewUnstartedServer(nil)
-	deps := httpapi.Deps{
-		Apps:           s.apps,
-		Projects:       service.NewProjectService(store, store, store, s.runtime),
-		Databases:      s.databases,
-		GitHub:         github,
-		Notifications:  s.notifications,
-		Deployer:       s.deployer,
-		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: s.runtime}),
-		Sessions:       s.admins,
-		Hostname:       "node",
-		Host:           s.host,
-		PublicIP:       s.publicIP,
+	s.edges = pantalan.Edges{
+		Store:          s.deploymentReads,
+		Source:         s.source,
+		Builders:       map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		Runtime:        s.runtime,
+		Health:         s.health,
+		Router:         s.router,
+		Certificates:   s.certs,
+		GitHub:         s.github,
+		Webhook:        webhook.Sender{Client: s.internet.client(webhookTimeout)},
+		Hasher:         s.hasher,
+		Containers:     s.runtime,
 		Docker:         s.docker,
+		PublicIP:       s.publicIP,
+		NodeStatus:     &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
+		Queue:          s.scheduler,
+		Sampler:        s.host,
 		Events:         s.events,
+		Log:            slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
 		Now:            s.clock.Now,
-		After:          s.clock.After,
-		Stopping:       s.stopping,
+		DataDir:        s.dataDir,
+		BackupDir:      s.backupDir,
+		Files:          cfg.frontend,
+		Hostname:       "node",
 		AdminToken:     adminToken,
 		WebhookSecret:  cfg.webhookSecret,
-		Dashboard:      dash,
-		AdminTools:     s.adminTools,
 		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
-		Log:            log,
+		NoHTTPS:        cfg.noHTTPS,
+		BackupTicks:    s.backupTicks,
+		IdleTicks:      s.idleTicks,
+		NodeTicks:      s.nodeTicks,
+		After:          s.clock.After,
+		SettleAfter:    s.settleAfter,
+		HashAfter:      s.hashWait.After,
 	}
-	s.deps = deps
-	s.serve()
+	t.Cleanup(func() { s.stop() }) // before the store closes
+	s.start()
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*s.handler.Load()).ServeHTTP(w, r) }))
 	t.Cleanup(s.srv.Close)
 	s.tools.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*s.toolsHandler.Load()).ServeHTTP(w, r) })
@@ -256,47 +232,64 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	return s
 }
 
-// restartCertificates simulates a restart of what holds the Domains'
-// Certificate status: a new CertificateService, on the same store and the
-// same certificate files, recovers, and the handler's AppService reads it.
-// The Deployer keeps the one before, so delete no App after it.
-func (s *seam) restartCertificates() {
+// start starts Pantalan on s.edges and serves its handlers. It returns
+// once the workers' checks at the start have ended, so they see none of
+// the scene a test sets up after, and both out-of-memory watches watch,
+// so a kill after it is heard.
+func (s *seam) start() {
 	s.t.Helper()
-	s.certificates = service.NewCertificateService(service.CertificateDeps{Apps: s.store, Certificates: s.certs, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After, NoHTTPS: s.noHTTPS, Projects: s.store, Notifications: s.notifications})
-	if err := s.certificates.Recover(s.t.Context()); err != nil {
-		s.t.Fatalf("recover certificates: %v", err)
+	ctx, cancel := context.WithCancel(s.t.Context())
+	running, err := pantalan.Start(ctx, s.edges)
+	if err != nil {
+		cancel()
+		s.t.Fatalf("start: %v", err)
 	}
-	*s.apps = *service.NewAppService(s.store, s.store, s.deployer, s.certificates, s.runtime.NodeTotals)
-}
-
-// serve builds the handlers from s.deps and serves them.
-func (s *seam) serve() {
-	handler, tools := httpapi.NewHandler(s.deps), httpapi.NewAdminToolsHandler(s.deps)
+	s.stop, s.cancel = func() { cancel(); running.Wait() }, cancel
+	s.admins, s.apps, s.notifications, s.deployer, s.certificates = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates
+	handler, tools := running.Handler(), running.AdminToolsHandler()
 	s.handler.Store(&handler)
 	s.toolsHandler.Store(&tools)
-}
-
-// restartDatabases simulates a restart of what runs the Databases: a new
-// DatabaseService, on the same store and runtime, recovers, and the
-// handlers serve it. The one before runs on, as nothing a test can see.
-func (s *seam) restartDatabases() {
-	s.t.Helper()
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: s.store, Apps: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
-	if err := s.databases.Recover(s.t.Context()); err != nil {
-		s.t.Fatalf("recover databases: %v", err)
+	// Each takes a tick only once its check at the start has ended.
+	for _, ticks := range []chan time.Time{s.backupTicks, s.idleTicks, s.nodeTicks} {
+		ticks <- time.Time{}
 	}
-	s.deps.Databases = s.databases
-	s.serve()
+	for !s.runtime.watchingOutOfMemory(domain.AppLabel) || !s.runtime.watchingOutOfMemory(domain.DatabaseLabel) {
+		time.Sleep(time.Millisecond)
+	}
 }
 
-// restartAdminTools simulates a restart of what runs the admin tools: a
-// new AdminToolService, on the same store and runtime, which the
-// handlers serve. The DatabaseService still tells the one before of
-// changes, so change no Database after it.
-func (s *seam) restartAdminTools() {
-	s.adminTools = service.NewAdminToolService(service.AdminToolDeps{Databases: s.store, Runtime: s.runtime, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now})
-	s.deps.AdminTools = s.adminTools
-	s.serve()
+// restart simulates a restart of Pantalan: it stops, and starts again on
+// the same store, runtime, certificate files and clock, its handlers
+// served on the same servers. The proxy's route table is in memory, so
+// it starts empty.
+func (s *seam) restart() {
+	s.t.Helper()
+	s.stop()
+	s.router = newFakeRouter()
+	s.edges.Router = s.router
+	s.start()
+}
+
+// killAndRestart simulates Pantalan killed and started again: the one
+// before is stopped but not waited for, so what it would wait for, such
+// as a scheduled Backup's dump, is cut off as a kill cuts it off. It is
+// waited for when the test ends.
+func (s *seam) killAndRestart() {
+	s.t.Helper()
+	s.cancel()
+	s.t.Cleanup(s.stop)
+	for s.runtime.watchingOutOfMemory(domain.AppLabel) || s.runtime.watchingOutOfMemory(domain.DatabaseLabel) {
+		time.Sleep(time.Millisecond)
+	}
+	s.start()
+}
+
+// tick sends a tick to a worker, and returns once the check it runs has
+// ended: ticks are taken only between checks, so a second one waits for
+// the first to end.
+func tick(ticks chan<- time.Time) {
+	ticks <- time.Time{}
+	ticks <- time.Time{}
 }
 
 // response is what a test may look at: status, headers and body.

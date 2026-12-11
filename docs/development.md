@@ -335,12 +335,13 @@ Delete any hand-added hook on such a repo, or each push deploys twice.
 ## Layout
 
 ```
-cmd/pantalan/            entrypoint + wiring
+cmd/pantalan/            entrypoint; builds the adapters
 compose.yaml, dev/        the Docker dev stack (docker compose up)
 deploy/install.sh       the installer (a release asset)
 deploy/release.sh       builds the release assets (used by release.yml)
 deploy/installtest/     installer harness (build tag installtest)
 internal/domain/        entities and rules
+internal/pantalan/      wires services, handlers and workers from ports
 internal/service/       use cases + port interfaces
 internal/httpapi/       REST API, webhooks, middleware
 internal/dashtls/       Dashboard certificate + HTTPS listener

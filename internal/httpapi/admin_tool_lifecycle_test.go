@@ -1,11 +1,9 @@
 package httpapi_test
 
 import (
-	"context"
 	"encoding/base64"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -167,50 +165,25 @@ func TestAnAdminToolIsRemovedWithTheProjectsLastDatabaseOfItsEngine(t *testing.T
 
 // idleStop is the admin tools' idle check running as Pantalan runs it,
 // with its ticks in the test's hands.
-type idleStop struct{ ticks chan time.Time }
-
-// runIdleStop starts the admin tools' idle check, as Pantalan does at its
-// start, and returns once its first check has ended; it is stopped when
-// the test ends.
-func (s *seam) runIdleStop() *idleStop {
-	s.t.Helper()
-	ctx, cancel := context.WithCancel(s.t.Context())
-	ticks, done := make(chan time.Time), make(chan struct{})
-	go func() {
-		defer close(done)
-		s.adminTools.RunIdleStop(ctx, ticks)
-	}()
-	s.t.Cleanup(sync.OnceFunc(func() { cancel(); <-done }))
-	idle := &idleStop{ticks: ticks}
-	idle.tick()
-	return idle
-}
-
-// tick runs a check and returns once it has ended.
-func (i *idleStop) tick() {
-	i.ticks <- time.Time{}
-	i.ticks <- time.Time{}
-}
-
 func TestAnAdminToolStopsAfter30IdleMinutesAndStartsAgainOnOpen(t *testing.T) {
 	s := newSeam(t)
 	session := withSession(s.signedIn())
 	s.pgAdminAnswers()
 	s.runningDatabase("main")
-	idle := s.runIdleStop()
+	tick(s.idleTicks)
 	s.openedPgAdmin(s.project(), session)
 	before, _ := s.runtime.labelled("pantalan.pgadmin", s.project())
 
 	s.clock.advance(20 * time.Minute)
 	s.toolGet(pgAdminPath(s.project())+"browser/", session)
 	s.clock.advance(29 * time.Minute)
-	idle.tick()
+	tick(s.idleTicks)
 	if c, _ := s.runtime.labelled("pantalan.pgadmin", s.project()); c.exited {
 		t.Fatal("pgAdmin stopped after 29 minutes without a request")
 	}
 
 	s.clock.advance(time.Minute)
-	idle.tick()
+	tick(s.idleTicks)
 	switch c, ok := s.runtime.labelled("pantalan.pgadmin", s.project()); {
 	case !ok:
 		t.Fatal("pgAdmin was removed after 30 idle minutes, want it stopped")
@@ -235,16 +208,16 @@ func TestAnAdminToolLeftRunningAcrossAPantalanRestartStopsAfter30IdleMinutes(t *
 	s.runningDatabase("main")
 	s.openedPgAdmin(s.project(), session)
 
-	s.restartAdminTools()
-	idle := s.runIdleStop()
+	s.restart()
+	tick(s.idleTicks)
 	s.clock.advance(29 * time.Minute)
-	idle.tick()
+	tick(s.idleTicks)
 	if c, _ := s.runtime.labelled("pantalan.pgadmin", s.project()); c.exited {
 		t.Fatal("pgAdmin stopped 29 minutes after Pantalan started")
 	}
 
 	s.clock.advance(time.Minute)
-	idle.tick()
+	tick(s.idleTicks)
 	if c, ok := s.runtime.labelled("pantalan.pgadmin", s.project()); !ok || !c.exited {
 		t.Errorf("pgAdmin left running across a restart = %+v (found %v), want it stopped after 30 idle minutes", c, ok)
 	}

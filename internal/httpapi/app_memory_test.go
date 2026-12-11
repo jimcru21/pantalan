@@ -1,32 +1,12 @@
 package httpapi_test
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // The notice and Notification of an App's out-of-memory kill.
-
-// watchAppsOutOfMemory runs the Deployer's watch of out-of-memory kills
-// until the test ends, and returns once it watches.
-func (s *seam) watchAppsOutOfMemory() {
-	s.t.Helper()
-	ctx, cancel := context.WithCancel(s.t.Context())
-	done := make(chan struct{})
-	deployer := s.deployer
-	go func() {
-		defer close(done)
-		deployer.WatchOutOfMemory(ctx)
-	}()
-	s.t.Cleanup(func() { cancel(); <-done })
-	for !s.runtime.watchingOutOfMemory(domain.AppLabel) {
-		time.Sleep(time.Millisecond)
-	}
-}
 
 func (s *seam) dismissAppOutOfMemory(id string) response {
 	s.t.Helper()
@@ -36,7 +16,6 @@ func (s *seam) dismissAppOutOfMemory(id string) response {
 func TestAnAppKilledForMemoryShowsANoticeUntilDismissed(t *testing.T) {
 	s := newSeam(t)
 	app, _ := s.liveApp("web")
-	s.watchAppsOutOfMemory()
 	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, got, "out_of_memory_at") != nil {
 		t.Fatalf("GET before any kill = %q, want no out_of_memory_at", got.body)
 	}
@@ -63,7 +42,6 @@ func TestAnAppKilledForMemoryNotifiesOnceAnHourNamingTheApp(t *testing.T) {
 	hook := s.webhookAt("chat.example.test")
 	s.setWebhook("https://chat.example.test/hooks/pantalan")
 	app, _ := s.liveApp("web")
-	s.watchAppsOutOfMemory()
 
 	s.runtime.killAppOutOfMemory(app, s.clock.Now())
 
@@ -93,7 +71,6 @@ func TestAnAppsOutOfMemoryNoticeClearsWhenANewDeploymentGoesLiveNotWhenLimitsCha
 	s := newSeam(t)
 	app := s.createPrivateApp("web")
 	s.deployNow(app, "")
-	s.watchAppsOutOfMemory()
 	s.runtime.killAppOutOfMemory(app, s.clock.Now())
 
 	if got := s.setLimits(app, "web", `"memory_limit_mb":512`); got.status != http.StatusOK || field(t, got, "out_of_memory_at") == nil {

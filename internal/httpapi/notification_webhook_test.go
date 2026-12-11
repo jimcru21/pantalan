@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/pantalan/pantalan/internal/service"
-	"github.com/pantalan/pantalan/internal/webhook"
 )
 
 // The Notification Webhook's side of the seam: a fake internet the
@@ -163,18 +159,6 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// notificationDeps are the NotificationService's, on the seam's store,
-// clock and fake internet; its log is s.notifyLog.
-func (s *seam) notificationDeps() service.NotificationDeps {
-	return service.NotificationDeps{
-		Repo:    s.store,
-		Now:     s.clock.Now,
-		Webhook: webhook.Sender{Client: s.internet.client(webhookTimeout)},
-		After:   s.clock.After,
-		Log:     slog.New(slog.NewTextHandler(s.notifyLog, nil)),
-	}
 }
 
 // webhookTimeout bounds each request to a webhook in the seam.

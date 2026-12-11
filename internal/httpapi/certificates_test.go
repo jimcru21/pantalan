@@ -135,7 +135,7 @@ func TestARestartKeepsEachCertificateHeldAndRequestsTheRest(t *testing.T) {
 	s.setEnabled(app, "parked.shop.test", false)
 	s.do(http.MethodPatch, "/api/v1/apps/"+app+"/domains/parked.shop.test", `{"certificate_authority":"letsencrypt"}`, withToken(adminToken))
 
-	s.restartCertificates()
+	s.restart()
 
 	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
 	if cert := certificateOf(t, got, "kept.shop.test"); cert["status"] != "issued" || cert["expires_at"] != expires.Format(time.RFC3339) {
@@ -207,7 +207,7 @@ func TestWithoutHTTPSALetsEncryptDomainFailsAndIsNeverRequested(t *testing.T) {
 		}
 	}
 
-	s.restartCertificates()
+	s.restart()
 	cert := certificateOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "held.shop.test")
 	if cert["status"] != "failed" || s.servedOverHTTPS("held.shop.test") != "" {
 		t.Errorf("certificate held at a restart without HTTPS = %v, want failed and not served", cert)

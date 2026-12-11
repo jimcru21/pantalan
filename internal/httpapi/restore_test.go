@@ -173,7 +173,8 @@ func TestARestoreCutOffByAPantalanRestartIsFailedAndNamesTheBeforeRestoreBackup(
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
 	old := s.backupWith(id, "PGDMP the old data")
-	s.runtime.holdStreams() // never let go: Pantalan stops meanwhile
+	s.setBackupSchedule(id, `{"daily_backups":false,"keep_backups":7}`) // none taken at the start after
+	s.runtime.holdStreams()                                             // never let go: Pantalan stops meanwhile
 	if got := s.restore(id, old); got.status != http.StatusAccepted || strings.Contains(got.body, "restore_error") {
 		t.Fatalf("POST restore = %d %q, want 202 and no restore error", got.status, got.body)
 	}
@@ -181,7 +182,7 @@ func TestARestoreCutOffByAPantalanRestartIsFailedAndNamesTheBeforeRestoreBackup(
 		t.Errorf("GET while restoring = %q, want no restore error", got.body)
 	}
 
-	s.restartDatabases()
+	s.restart()
 	got := s.get("/api/v1/databases/"+id, withToken(adminToken))
 	msg, _ := field(t, got, "restore_error").(string)
 	for _, want := range []string{"Pantalan stopped", "Before restore", "2026-01-02 03:04:05 UTC"} {

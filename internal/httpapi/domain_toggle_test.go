@@ -3,14 +3,10 @@ package httpapi_test
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 )
 
 // Each Domain can be turned off and on. A Domain that's off is absent
@@ -134,16 +130,8 @@ func TestDomainsThatAreOffStayOffThroughGoLiveAndARestart(t *testing.T) {
 	want := map[string]string{"shop.example.test": s.upstreamOf(app, next)}
 	s.wantRoutes("after go-live", want)
 
-	router := newFakeRouter()
-	restarted := service.NewDeployer(service.DeployerDeps{
-		Apps: s.store, Deployments: s.store, Runtime: s.runtime, Health: s.health,
-		Router: router, Scheduler: &fakeScheduler{}, DataDir: s.dataDir, Log: slog.New(slog.DiscardHandler),
-		Builders: map[domain.BuildType]service.Builder{},
-	})
-	if err := restarted.Recover(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := router.table(); !maps.Equal(got, want) {
+	s.restart()
+	if got := s.router.table(); !maps.Equal(got, want) {
 		t.Errorf("routes after a restart = %v, want %v", got, want)
 	}
 }
