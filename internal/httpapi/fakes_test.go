@@ -1023,15 +1023,34 @@ func (h *fakeHealth) calls() []string {
 	return slices.Clone(h.checked)
 }
 
-// fakeRouter is the proxy's route table.
+// fakeRouter is the proxy's route table, and the Traffic it counted.
 type fakeRouter struct {
-	mu     sync.Mutex
-	routes map[string]string
+	mu      sync.Mutex
+	routes  map[string]string
+	traffic map[string]service.Traffic // by App, since the last take
 }
 
 func newFakeRouter() *fakeRouter { return &fakeRouter{routes: map[string]string{}} }
 
-func (r *fakeRouter) SetRoute(host, upstream string) {
+// served has the proxy count t as the App's Traffic of this minute.
+func (r *fakeRouter) served(app string, t service.Traffic) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.traffic == nil {
+		r.traffic = map[string]service.Traffic{}
+	}
+	r.traffic[app] = t
+}
+
+func (r *fakeRouter) TakeTraffic() map[string]service.Traffic {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.traffic
+	r.traffic = nil
+	return t
+}
+
+func (r *fakeRouter) SetRoute(host, _, upstream string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.routes[host] = upstream

@@ -1,16 +1,19 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Usage (see GLOSSARY.md): once a minute, a point for each App and
-// Database from one stats read of its running container, kept for
+// Database from one stats read of its running container, and for each
+// App the proxy counted Traffic for, kept for
 // usageKept in the SQLite file (ADR 0011). Points are an App's or a
 // Database's, never a container's, so the history goes on across
 // Deployments, renames and Project moves.
@@ -28,8 +31,21 @@ type UsagePoint struct {
 	// CPU); nil on the first read of a container.
 	CPU *float64
 	// MemoryUsed is what was used at the read; MemoryLimit is the
-	// container's limit, or the Node's memory without one.
-	MemoryUsed, MemoryLimit uint64
+	// container's limit, or the Node's memory without one. Both nil
+	// without a read: a point of Traffic only.
+	MemoryUsed, MemoryLimit *uint64
+	// Traffic is the App's, nil for a Database or an App the proxy has
+	// no route for.
+	Traffic *Traffic
+}
+
+// Traffic (see GLOSSARY.md) is the requests the proxy passed to one App
+// in a minute: how many, how many were answered 5xx (the proxy's own
+// 502 too), and the p95 of the time until the App started answering, 0
+// with no requests.
+type Traffic struct {
+	Requests, Errors uint64
+	P95              time.Duration
 }
 
 // UsageRepository keeps the Usage points. Deleting an App or a Database
@@ -68,9 +84,17 @@ type UsageReader interface {
 	ReadContainers(ctx context.Context) ([]ContainerUsage, error)
 }
 
+// TrafficCounter is the proxy, counting each App's Traffic.
+type TrafficCounter interface {
+	// TakeTraffic returns the Traffic of each App with a route, or with
+	// a request since the last take, and starts counting again.
+	TakeTraffic() map[string]Traffic
+}
+
 type UsageDeps struct {
 	Points      UsageRepository
 	Reader      UsageReader
+	Traffic     TrafficCounter
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Databases   DatabaseRepository
@@ -111,7 +135,8 @@ func (u *UsageService) Run(ctx context.Context, ticks <-chan time.Time) {
 
 // record writes the points of the minute at, and once an hour deletes
 // the points older than usageKept. A container that couldn't be read
-// gets no point: a gap.
+// gets no point: a gap. An App's Traffic is written whether or not its
+// container was read, so an App that is down shows its 502s.
 func (u *UsageService) record(ctx context.Context, at time.Time) {
 	if at.Sub(u.pruned) >= usagePruneEvery {
 		if err := u.deps.Points.DeleteUsagePointsBefore(ctx, at.Add(-usageKept)); err != nil {
@@ -120,15 +145,35 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 			u.pruned = at
 		}
 	}
+	traffic := u.deps.Traffic.TakeTraffic()
+	points := u.read(ctx, at)
+	for i := range points {
+		if t, ok := traffic[points[i].Subject]; ok {
+			points[i].Traffic = &t
+		}
+	}
+	for app, t := range traffic {
+		if !slices.ContainsFunc(points, func(p UsagePoint) bool { return p.Subject == app }) {
+			points = append(points, UsagePoint{Subject: app, At: at, Traffic: &t})
+		}
+	}
+	if err := u.deps.Points.AddUsagePoints(ctx, points); err != nil {
+		u.deps.Log.Error("record usage", "err", err)
+	}
+}
+
+// read is a point of the minute at for each App's and Database's
+// running container that could be read.
+func (u *UsageService) read(ctx context.Context, at time.Time) []UsagePoint {
 	read, err := u.deps.Reader.ReadContainers(ctx)
 	if err != nil {
 		u.deps.Log.Warn("read usage", "err", err)
-		return
+		return nil
 	}
 	live, err := u.deps.Deployments.LiveDeployments(ctx)
 	if err != nil {
 		u.deps.Log.Error("read usage: list live deployments", "err", err)
-		return
+		return nil
 	}
 	liveOf := make(map[string]string, len(live))
 	for _, d := range live {
@@ -149,16 +194,14 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 			continue
 		}
 		u.before[c.ID] = c
-		p := UsagePoint{Subject: subject, At: at, MemoryUsed: c.MemoryUsed, MemoryLimit: c.MemoryLimit}
+		p := UsagePoint{Subject: subject, At: at, MemoryUsed: &c.MemoryUsed, MemoryLimit: &c.MemoryLimit}
 		if b, ok := before[c.ID]; ok && c.SystemCPUTotal > b.SystemCPUTotal && c.CPUTotal >= b.CPUTotal {
 			cpu := float64(c.CPUTotal-b.CPUTotal) / float64(c.SystemCPUTotal-b.SystemCPUTotal) * float64(max(c.CPUs, 1))
 			p.CPU = &cpu
 		}
 		points = append(points, p)
 	}
-	if err := u.deps.Points.AddUsagePoints(ctx, points); err != nil {
-		u.deps.Log.Error("record usage", "err", err)
-	}
+	return points
 }
 
 // UsageRange is a range the Usage is answered over, in groups of Step.
@@ -181,6 +224,10 @@ type UsageBucket struct {
 	// CPU is averaged over the group's points; memory is the highest.
 	CPU                     *float64
 	MemoryUsed, MemoryLimit *uint64
+	// Requests and Errors are summed; P95 is the highest of the minutes
+	// with a request.
+	Requests, Errors *uint64
+	P95              *time.Duration
 }
 
 // Usage is a subject's Usage over a range: every group, oldest first,
@@ -263,8 +310,16 @@ func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Us
 			cpuSum[i] += *p.CPU
 			cpuCount[i]++
 		}
-		b.MemoryUsed = highest(b.MemoryUsed, p.MemoryUsed)
-		b.MemoryLimit = highest(b.MemoryLimit, p.MemoryLimit)
+		if p.MemoryUsed != nil {
+			b.MemoryUsed = highest(b.MemoryUsed, *p.MemoryUsed)
+			b.MemoryLimit = highest(b.MemoryLimit, *p.MemoryLimit)
+		}
+		if t := p.Traffic; t != nil {
+			b.Requests, b.Errors = sum(b.Requests, t.Requests), sum(b.Errors, t.Errors)
+			if t.Requests > 0 {
+				b.P95 = highest(b.P95, t.P95)
+			}
+		}
 	}
 	for i := range buckets {
 		if cpuCount[i] > 0 {
@@ -276,9 +331,17 @@ func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Us
 }
 
 // highest is the higher of *cur and v, v when cur is nil.
-func highest(cur *uint64, v uint64) *uint64 {
+func highest[T cmp.Ordered](cur *T, v T) *T {
 	if cur != nil && *cur >= v {
 		return cur
+	}
+	return &v
+}
+
+// sum is *cur plus v, v when cur is nil.
+func sum(cur *uint64, v uint64) *uint64 {
+	if cur != nil {
+		v += *cur
 	}
 	return &v
 }

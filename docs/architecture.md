@@ -398,6 +398,24 @@ container, so the history goes on across Deployments, renames and
 Project moves. A row holds the CPU (CPUs used, on average over the
 minute; empty on a container's first read) and the memory used and its
 limit (the container's, or the Node's memory without one) at the read.
+An App's row also holds its **Traffic** (see GLOSSARY.md): requests,
+those answered 5xx and their p95 in ms, empty while the App has no
+Domain routed.
+
+The proxy counts the Traffic (`proxy.Proxy.TakeTraffic`, on the
+`Router` port): each route carries its App, so all the App's Domains,
+and a route replaced by a new Deployment mid-minute, count together. A
+redirecting Domain, plain HTTP sent to HTTPS and an unknown host are
+answered before that and add nothing; the proxy's own 502 when the App
+can't be reached is a 5xx. A request's duration is the time until the
+App starts answering (its status, or the hijack of a protocol switch),
+so downloads, streams and websockets count only their wait, and goes
+into fixed buckets (5 ms … 10 s, and more) per App, so memory stays
+bounded. The p95 is the upper bound of the bucket holding the 95th
+percentile, or the slowest request past 10 s. Each minute the collector
+takes and resets the counts, and writes them even when the App's
+container wasn't read, so an App that is down shows its 502s; counts in
+progress when Pantalan stops are lost, a gap.
 
 `service.UsageService.Run` is the collector: `cmd/pantalan` ticks it at
 each whole minute. Each tick it reads the containers through the
@@ -415,7 +433,8 @@ an App or a Database deletes its rows in the same transaction.
 `GET /api/v1/apps/{id}/usage` and `/databases/{id}/usage` take
 `range=1h|24h|7d` and answer 60 one-minute, 288 five-minute or 336
 thirty-minute groups, the last one holding now: CPU averaged, memory the
-highest, `null` for a group with no row. The App's answer also lists
+highest, requests and 5xx summed, p95 the highest, `null` for a group
+with no row. The App's answer also lists
 the Deployments that went live in the range, for the charts' markers.
 The Usage tabs of the App and Database pages chart them with Recharts
 and refetch every minute while the browser tab is visible.
@@ -689,7 +708,7 @@ uploads and publishes last.
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
-| `internal/proxy` | Host-based reverse proxy (the `Router` port) |
+| `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic |
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
 | `internal/queue` | In-process job queue |
 | `internal/execx` | Shared helpers for running external commands |
