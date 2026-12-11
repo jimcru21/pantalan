@@ -201,7 +201,10 @@ func TestVMUpgradeFromThePreviousRelease(t *testing.T) {
 			t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
 		}
 		first := parseSummary(t, r.Output())
-		assertBinaryVersion(t, n, previousTag)
+		// Not assertBinaryVersion: a release before the Railpack pin installs no railpack.
+		if got := sh(t, n, "/usr/local/bin/pantalan version"); got != previousTag {
+			t.Errorf("pantalan version = %q, want the published %q", got, previousTag)
+		}
 		app := plantAppState(t, n)
 
 		r = installer{}.run(t, n)
