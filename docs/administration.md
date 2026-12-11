@@ -124,4 +124,5 @@ keeps them in `/etc/pantalan/pantalan.env`; after editing it, run
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | The database (`pantalan.db`), build checkouts, logs, `tls/`, the Domains' Certificates in `certs/` |
 | `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | HMAC secret of webhooks added to repos by hand. Pushes from a GitHub Connection's App are checked against that Connection's own secret, so a Node that only deploys through Connections leaves this empty |
 | `PANTALAN_WORKERS` | `2` | Concurrent deployments |
+| `PANTALAN_PUBLIC_IP` | *(empty)* | The Node's Public IP, an IPv4 address, for test domains and the DNS hint. Without it, the first public IPv4 on the Node's interfaces, else the answer of `https://api.ipify.org`. Set it behind NAT, a load balancer or with several public IPs |
 | `PANTALAN_FIREWALL` | `ufw` | Installer only, ignored by the service: `off` leaves the firewall alone (see [Firewall](installation.md#firewall)) |

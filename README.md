@@ -39,27 +39,38 @@ run.
 
 ## ✨ Features
 
-- 🚀 **Deploy from git.** Any public repo, or a private GitHub repo through a GitHub Connection, built from its `Dockerfile` (at any path) or, with none, by Railpack.
+- 🚀 **Deploy from git or an image.** Any public repo, or a private GitHub
+  repo through a GitHub Connection, built from its `Dockerfile` (at any
+  path) or, with none, by Railpack. Or deploy a Docker image, public or
+  private.
 - 🔁 **Zero-downtime deploys.** Blue-green swap: the new container must pass
   a health check before it gets traffic.
 - 🪝 **Push to deploy.** A GitHub webhook redeploys every app tracking the
   pushed branch.
-- 🌐 **Built-in reverse proxy.** Routes each domain to its app, no Nginx or
-  Traefik needed.
-- 📊 **Dashboard.** See your server's CPU, memory, disk, containers, images
-  and Docker events at a glance.
-- 🔌 **REST API.** Everything the Dashboard can't do yet, the API can.
+- 🌐 **Domains and HTTPS.** A built-in reverse proxy routes each domain to
+  its app and gets it a Let's Encrypt certificate, no Nginx or Traefik
+  needed.
+- 🗂️ **Projects.** Group apps and databases on a private network, where
+  they reach each other by name.
+- 🐘 **Databases.** PostgreSQL and MariaDB, with daily backups, restore,
+  and pgAdmin or phpMyAdmin a click away.
+- 💾 **Volumes and limits.** Keep an app's files across deploys, and cap
+  its CPU and memory.
+- 🔔 **Notifications.** Hear when a deploy, backup or certificate fails,
+  in the Dashboard or on a webhook.
+- 📊 **Dashboard.** Run all of it from the browser, and see your server's
+  CPU, memory, disk, containers and Docker events at a glance.
+- 🔌 **REST API.** Everything the Dashboard does, for your scripts.
 - 🛡️ **Secure by default.** HTTPS Dashboard, generated passwords, throttled
   sign-ins, and a firewall that's configured for you.
 - 📦 **One-command install, upgrade and repair.** The same command does all
   three.
 
 > [!NOTE]
-> Pantalan is young (v0.x). Today it manages **one server**, apps are
-> created through the **API** (the Dashboard shows the server's health), and
-> apps are served over HTTP on port 80, and over HTTPS on port 443 once a
-> domain has its Let's Encrypt certificate. App management in the Dashboard
-> is on the way.
+> Pantalan is young (v0.x). Today it manages **one server**. Apps are
+> served over HTTP on port 80, and over HTTPS on port 443 once a domain has
+> its Let's Encrypt certificate. See the [changelog](CHANGELOG.md) before
+> upgrading, and the [roadmap](docs/roadmap.md) for what's next.
 
 ## 📋 Requirements
 
@@ -88,7 +99,7 @@ It asks for an Admin username, then does the rest. It takes a minute or
 two. When it's done you'll see a summary like this:
 
 ```text
-Pantalan v0.1.0 is running on this Node.
+Pantalan v0.2.0 is running on this Node.
 
   Dashboard       https://203.0.113.10:8443
   Fingerprint     SHA256:AB:CD:...  (compare this with what your browser shows when it warns)
@@ -114,7 +125,8 @@ browser shows matches the one in the summary, then continue.
 ### 3. Sign in
 
 Use the Admin username and the password from the summary. You'll land on
-the Node overview, showing your server's health.
+the Overview: what needs your attention, your Projects and the server's
+health.
 
 🎉 **That's it, Pantalan is running.**
 
@@ -125,7 +137,7 @@ the Node overview, showing your server's health.
 
 ## 📦 Deploy your first app
 
-Apps are created through the API for now. You'll need:
+You'll need:
 
 - a **git repo**, with a `Dockerfile` (at any path in it) or one Railpack
   can build without,
@@ -135,7 +147,19 @@ Apps are created through the API for now. You'll need:
   serves the web. An app with no domain is private: only apps in its
   Project reach it, by its Internal name.
 
-**1. Get your Admin Token** (on the server):
+In the Dashboard:
+
+1. **Projects → New Project**, and give it a name.
+2. In the Project, **New App**: pick the repo (or a Docker image), the
+   branch and, if you know it, the port. **Create App**.
+3. On the App's **Domains** tab, add your domain.
+4. Click **Deploy**, and watch the Deployment Log as it builds.
+5. Visit `http://hello.example.com`. 🎉 Once its certificate is issued,
+   `https://` works too.
+
+### Through the API
+
+The same steps, for scripts. **1. Get your Admin Token** (on the server):
 
 ```sh
 sudo grep PANTALAN_ADMIN_TOKEN /etc/pantalan/pantalan.env
@@ -220,6 +244,8 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 
 | Method | Path | What it does |
 |---|---|---|
+| `GET` `POST` | `/projects` | List Projects, or create one (`{"name": "demo"}`) |
+| `GET` `PUT` `DELETE` | `/projects/{id}` | Get, rename or delete a Project (`409` while it still has Apps or Databases) |
 | `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first); `?project_id=<id>` lists only that Project's |
 | `POST` | `/apps` | Create an app |
 | `GET` | `/apps/{id}` | Get one app |
@@ -242,7 +268,19 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps/{id}/deployments/{deployment-id}/log` | A Deployment's whole Deployment Log, as plain text |
 | `GET` | `/apps/{id}/deployments/{deployment-id}/log/stream` | The Deployment Log as Server-Sent Events: the last 1 MiB, then live until the Deployment is live or failed (`done`, data: the status; `deleted` if its App is deleted meanwhile). Each event's `id` is a byte offset; send it back as `Last-Event-ID` to resume |
 | `GET` | `/apps/{id}/log/stream` | The App Log (the live container's stdout and stderr) as Server-Sent Events: the last 200 lines, then live. Ends with `done`: `replaced` once a new Deployment replaces the container, `stopped` once the Admin stopped the App, or at once `no-live-deployment`. Send the last event's `id` back as `Last-Event-ID` to go on after it |
+| `GET` | `/apps/{id}/stats` | The live container's memory and CPU |
+| `POST` | `/apps/{id}/stop`, `/start`, `/restart` | Stop the live container (it stays stopped across restarts of Pantalan), start it again, or restart it with no new Deployment |
+| `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
 | `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
+| `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL or MariaDB one at a Size; `/databases/capacity` says which Sizes the Node fits |
+| `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats` and `/log/stream` under it read its Connection URL, disk use, usage and Database Log |
+| `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password |
+| `PUT` | `/databases/{id}/size`, `/backup-schedule` | Change its Size, or its daily Backup and how many to keep |
+| `GET` `POST` | `/databases/{id}/backups` | List Backups, or back up now; under `/backups/{backup-id}`: `GET /download`, `DELETE`, `POST /restore` |
+| `GET` | `/databases/{id}/admin-tool` | Redirect to the Project's pgAdmin or phpMyAdmin on the admin tools' port, which lets in only a signed-in Dashboard session |
+| `GET` `POST` | `/github-connections` | List or make GitHub Connections; `/{id}/repositories` and `/{id}/repositories/{owner}/{repo}/branches` list what one reaches |
+| `GET` | `/notifications` | Notifications, newest first; `/unseen` counts them, `POST /seen` marks them seen, `/stream` follows them live, `/webhook` reads or sets the Notification Webhook |
+| `GET` | `/node` | The Node's health; `/node/containers`, `/images`, `/docker` and `/events` go deeper |
 
 Errors answer `{"error": "..."}`. When the error is about one field of the
 body (a `400`, or a `409` for a hostname another app has), it also names it:
@@ -346,6 +384,8 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 | [Administration](docs/administration.md) | The Admin account, sign-in rules, the Dashboard certificate, all settings |
 | [Development](docs/development.md) | Running Pantalan locally, testing the installer, releasing, code layout |
 | [Architecture](docs/architecture.md) | How Pantalan is built and how a Deployment works |
+| [Changelog](CHANGELOG.md) | What changed in each release, and how to upgrade |
+| [Roadmap](docs/roadmap.md) | What may come next |
 | [Glossary](GLOSSARY.md) | What we mean by Node, App, Deployment, Admin, ... |
 | [Decisions](docs/adr) | Why things are the way they are |
 

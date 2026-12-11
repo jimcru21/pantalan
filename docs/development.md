@@ -270,7 +270,9 @@ INSTALLTEST_VM_DIR=/var/lib/libvirt/images/pantalan-installtest make installtest
 
 ### Release
 
-Push a `vX.Y.Z` tag. `.github/workflows/release.yml` refuses any other tag
+Move the `Unreleased` changes in `CHANGELOG.md` under the new version,
+with the date and an upgrade note for anything that breaks, and merge
+that first. Then push a `vX.Y.Z` tag. `.github/workflows/release.yml` refuses any other tag
 (no pre-releases), runs the same checks as a PR, builds the assets with
 `deploy/release.sh`, runs the installer's VM tier on exactly those assets,
 attests the binaries' provenance, and creates a draft release, uploads

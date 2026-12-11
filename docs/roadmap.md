@@ -6,10 +6,10 @@ A possible order for what comes next, written 2026-12-10. It is a direction, not
 
 Data safety and stability, so an App can run on Pantalan for real.
 
-- Persistent volumes for Apps (#231)
-- CPU and memory limits for Apps (#234)
+- ~~Persistent volumes for Apps (#231)~~ in v0.2.0
+- ~~CPU and memory limits for Apps (#234)~~ in v0.2.0
 - Copy Backups to S3-compatible storage (#232)
-- Notify the Admin when something fails (#233)
+- ~~Notify the Admin when something fails (#233)~~ in v0.2.0
 - Serve the Dashboard on its own domain through the proxy (#159)
 
 ## Phase 2: Day-to-day running
@@ -19,7 +19,6 @@ Data safety and stability, so an App can run on Pantalan for real.
 - A web terminal into a container (ADR 0003 expects it to be cheap)
 - Searchable App Logs kept across restarts
 - Redis or Valkey as a third Database engine
-- Bring the README's note on Dashboard App management up to date
 
 ## Phase 3: Developer workflow
 
