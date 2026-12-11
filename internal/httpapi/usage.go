@@ -45,14 +45,16 @@ type UsageBucket struct {
 
 // AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
 // Usage has it with its Traffic in each group, whether it has no memory
-// Limit (its memory limit is then the Node's memory), and its
-// Deployments that went live in the range, newest first.
+// Limit (its memory limit is then the Node's memory), its Deployments
+// that went live in the range, newest first, and its Crashes as Usage
+// has them.
 type AppUsage struct {
 	Range       string            `json:"range"`
 	StepSeconds int               `json:"step_seconds"`
 	Buckets     []AppUsageBucket  `json:"buckets"`
 	NoLimit     bool              `json:"no_limit"`
 	Deployments []UsageDeployment `json:"deployments"`
+	Crashes     []UsageCrash      `json:"crashes"`
 }
 
 // AppUsageBucket is one group of an App's: its Usage, and its Traffic
@@ -95,7 +97,7 @@ func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	usage := usageOf(u.Usage)
-	out := AppUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]AppUsageBucket, len(usage.Buckets)), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments))}
+	out := AppUsage{Range: usage.Range, StepSeconds: usage.StepSeconds, Buckets: make([]AppUsageBucket, len(usage.Buckets)), NoLimit: u.NoLimit, Deployments: make([]UsageDeployment, len(u.Deployments)), Crashes: usage.Crashes}
 	for i, b := range u.Buckets {
 		out.Buckets[i] = AppUsageBucket{UsageBucket: usage.Buckets[i], Requests: b.Requests, Errors: b.Errors}
 		if b.P95 != nil {

@@ -13,7 +13,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type { AppUsageBucket, Usage, UsageBucket, UsageCrash, UsageDeployment } from "@/api/generated/httpapi";
+import type {
+  AppUsageBucket,
+  Usage,
+  UsageBucket,
+  UsageCrash,
+  UsageDeployment,
+} from "@/api/generated/httpapi";
 import { buttonClass } from "@/components/form";
 import { ErrorCard, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
@@ -185,10 +191,12 @@ export function TrafficCharts({
   buckets,
   step,
   deployments,
+  crashes,
 }: {
   buckets: AppUsageBucket[];
   step: number;
   deployments: UsageDeployment[];
+  crashes: UsageCrash[];
 }) {
   const total = (value: (b: AppUsageBucket) => number | null) =>
     buckets.reduce((n, b) => n + (value(b) ?? 0), 0);
@@ -202,6 +210,7 @@ export function TrafficCharts({
         value={(b) => b.requests}
         format={formatCount}
         deployments={deployments}
+        crashes={crashes}
         summary={`${formatCount(total((b) => b.requests))} requests in this range, across all its Domains.`}
       />
       <UsageChart
@@ -211,6 +220,7 @@ export function TrafficCharts({
         value={(b) => b.errors}
         format={formatCount}
         deployments={deployments}
+        crashes={crashes}
         summary={`${formatCount(total((b) => b.errors))} answered with a server error (5xx), the proxy's own when the App couldn't be reached too.`}
       />
       <UsageChart
@@ -220,6 +230,7 @@ export function TrafficCharts({
         value={(b) => b.p95_ms}
         format={formatMs}
         deployments={deployments}
+        crashes={crashes}
         summary={
           p95.length === 0
             ? "No request yet."
