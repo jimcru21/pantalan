@@ -180,7 +180,7 @@ export function AppCards({
 }
 
 const cardClass =
-  "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-accent";
+  "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring";
 
 /** Where each App's (or Database's) card sits on the canvas, by ID. */
 type Place = Map<string, [col: number, row: number]>;

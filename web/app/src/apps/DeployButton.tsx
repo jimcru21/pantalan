@@ -12,9 +12,12 @@ import { Spinner } from "@/components/spinner";
  */
 export function DeployButton({
   appId,
+  what,
   onDeployed,
 }: {
   appId: string;
+  /** What a Deployment would run, for the tooltip: "nginx:alpine". */
+  what?: string;
   onDeployed?: (deployment: Deployment) => void;
 }) {
   const deploy = useDeploy(appId);
@@ -22,13 +25,14 @@ export function DeployButton({
     <span className="flex items-center gap-3">
       {deploy.error && (
         <span role="alert" className="text-meta text-destructive">
-          Deploy failed: {deploy.error.message}
+          Couldn't start a Deployment: {deploy.error.message}
         </span>
       )}
       <button
         type="button"
         onClick={() => deploy.mutate({}, { onSuccess: onDeployed })}
         disabled={deploy.isPending}
+        title={what && `Deploy ${what}`}
         className={buttonClass.primary}
       >
         {deploy.isPending && <Spinner />}

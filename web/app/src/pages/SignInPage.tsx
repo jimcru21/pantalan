@@ -221,7 +221,7 @@ function Alert({ children }: { children: ReactNode }) {
 }
 
 const inputClass =
-  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-accent";
+  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-ring/30 placeholder:text-muted-foreground";
 
 function Field({
   label,

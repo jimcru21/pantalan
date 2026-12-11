@@ -1,6 +1,7 @@
 // The overview's tabs. UI SDK mounts only the open tab's panel, and each
 // panel owns its query, so only the open tab is fetched and polled.
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import type { ContainerPort, NodeContainer, NodeEvent } from "@/api/generated/httpapi";
 import {
   isDockerUnreachable,
@@ -42,7 +43,7 @@ export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTa
       <TabsList
         variant="line"
         aria-label="Node overview tabs"
-        className="h-auto w-full justify-start gap-1 overflow-x-auto border-b p-0"
+        className="h-auto w-full justify-start gap-1 overflow-x-auto border-b p-0 max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]"
       >
         {tabs.map(({ value, label }) => (
           <TabsTrigger
@@ -69,14 +70,15 @@ function ContainersTab() {
   if (!data) return null;
   return (
     <Table
+      // What's checked most first, so it stays in view: Image and Ports scroll off first.
       head={[
         "Name",
-        "Image",
         "State",
-        "Ports",
-        "Uptime",
         { label: "CPU", num: true },
         { label: "Memory", num: true },
+        "Uptime",
+        "Image",
+        "Ports",
       ]}
       empty={data.length === 0 && "No containers on this Node."}
     >
@@ -91,27 +93,44 @@ function ContainersTab() {
               >
                 {c.name}
               </span>
-              {c.app && (
-                <span
-                  title="Pantalan App"
-                  className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary"
-                >
-                  {c.app.name ?? c.app.id}
-                </span>
-              )}
+              {/* An App's container links to it; with no name, its App is gone. */}
+              {c.app &&
+                (c.app.name ? (
+                  <Link
+                    to={`/apps/${encodeURIComponent(c.app.id)}`}
+                    title="Pantalan App"
+                    className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary no-underline hover:underline"
+                  >
+                    {c.app.name}
+                  </Link>
+                ) : (
+                  <span
+                    title={`App ${c.app.id}, deleted`}
+                    className="ml-1.5 inline-block rounded-full bg-secondary px-1.75 py-px align-[1px] text-2xs font-semibold text-muted-foreground"
+                  >
+                    Deleted App
+                  </span>
+                ))}
             </Td>
+            <Td bad={c.trouble !== undefined}>
+              {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
+            </Td>
+            <Td num>{c.stats?.cpu === undefined ? "–" : formatPercentTenths(c.stats.cpu)}</Td>
+            <Td num>{memory(c)}</Td>
+            <Td>{running ? uptime(c.status) : "–"}</Td>
             <Td mono>
               <span title={c.image} className="inline-block max-w-[14rem] truncate align-bottom">
                 {c.image}
               </span>
             </Td>
-            <Td bad={c.trouble !== undefined}>
-              {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
+            <Td mono>
+              <span
+                title={formatPorts(c.ports)}
+                className="inline-block max-w-[16rem] truncate align-bottom"
+              >
+                {formatPorts(c.ports)}
+              </span>
             </Td>
-            <Td mono>{formatPorts(c.ports)}</Td>
-            <Td>{running ? uptime(c.status) : "–"}</Td>
-            <Td num>{c.stats?.cpu === undefined ? "–" : formatPercentTenths(c.stats.cpu)}</Td>
-            <Td num>{memory(c)}</Td>
           </tr>
         );
       })}

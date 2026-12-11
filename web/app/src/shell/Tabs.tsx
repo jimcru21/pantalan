@@ -12,7 +12,11 @@ export type Tab = [to: string, label: string, count?: number];
  */
 export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
   return (
-    <nav aria-label={label} className="-mx-2 flex gap-1 overflow-x-auto">
+    // On a phone the strip scrolls; its right edge fades to say there's more.
+    <nav
+      aria-label={label}
+      className="-mx-2 flex gap-1 overflow-x-auto max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]"
+    >
       {tabs.map(([to, label, count]) => (
         <NavLink
           key={to}
@@ -20,7 +24,7 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
           end
           className={({ isActive }) =>
             cn(
-              "mx-0 flex items-center gap-1.5 border-b-2 px-3 pt-1.5 pb-2.5 font-medium whitespace-nowrap text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-accent",
+              "mx-0 flex items-center gap-1.5 border-b-2 px-3 pt-1.5 pb-2.5 font-medium whitespace-nowrap text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring",
               isActive ? "border-primary text-foreground" : "border-transparent",
             )
           }
@@ -40,7 +44,10 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
 /** A link to another tab of the page, e.g. a panel's "Open Logs". */
 export function TabLink({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <NavLink to={to} className="text-meta font-medium text-primary no-underline hover:underline">
+    <NavLink
+      to={to}
+      className="inline-flex items-center text-meta font-medium text-primary no-underline hover:underline max-sm:min-h-6"
+    >
       {children}
     </NavLink>
   );

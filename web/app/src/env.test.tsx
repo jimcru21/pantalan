@@ -7,6 +7,13 @@ import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
+import { secretMask } from "@/lib/format";
+
+// The editor opens with the values hidden; show them, as the Admin does to edit.
+async function showValues(dialog: HTMLElement, user: ReturnType<typeof renderApp>["user"]) {
+  await user.click(await within(dialog).findByRole("button", { name: "Show values to edit" }));
+  return within(dialog).getByLabelText("Env vars");
+}
 
 const app = anApp({
   id: "app7",
@@ -211,7 +218,7 @@ describe("the env editor", () => {
     await user.click(await d.findByRole("button", { name: "Copy shop-api:3000" }));
 
     expect(await navigator.clipboard.readText()).toBe("shop-api:3000");
-    expect(d.getByLabelText("Env vars")).toHaveValue(envText);
+    expect(await showValues(dialog, user)).toHaveValue(envText);
   });
 
   it("lists the Databases of its Project by name, any status, with the password hidden", async () => {
@@ -271,7 +278,7 @@ describe("the env editor", () => {
       ...envApi().api,
       "GET /api/v1/databases": () => json<Database[]>([aDatabase({ engine: "oracle" })]),
     });
-    await within(dialog).findByLabelText("Env vars");
+    await within(dialog).findByLabelText("Env vars, values hidden");
 
     const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
     expect(list).toHaveTextContent(/^main-db\s*oracle:\/\/shop:•+@main-db\/app$/);
@@ -327,7 +334,7 @@ describe("the env editor", () => {
         json<DatabaseConnection>({ password: "s3cret", url }),
     });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
     const list = await d.findByRole("list", { name: "Databases in this Project" });
     expect(calls.filter((c) => c.path.endsWith("/connection"))).toEqual([]);
 
@@ -366,7 +373,7 @@ describe("the env editor", () => {
         }),
     });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
     await user.click(d.getByRole("button", { name: "Save" }));
     expect(await d.findByRole("status")).toHaveTextContent(/^Saved\./);
 
@@ -388,7 +395,7 @@ describe("the env editor", () => {
         json<DatabaseConnection>({ password: "s3cret", url }),
     });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
 
     await user.click(await d.findByRole("button", { name: "Add main-db" }));
 
@@ -418,7 +425,7 @@ describe("the env editor", () => {
         json<DatabaseConnection>({ password: "s3cret", url }),
     });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
 
     await user.click(await d.findByRole("button", { name: "Add main-db" }));
 
@@ -449,7 +456,7 @@ describe("the env editor", () => {
         json<DatabaseConnection>({ password: "s3cret", url }),
     });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
 
     await user.click(await d.findByRole("button", { name: "Add main-db" }));
 
@@ -478,7 +485,7 @@ describe("the env editor", () => {
         json<ErrorResponse>({ error: "reading the password: disk on fire" }, { status: 500 }),
     });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
 
     await user.click(await d.findByRole("button", { name: "Add main-db" }));
 
@@ -486,11 +493,20 @@ describe("the env editor", () => {
     expect(editor).toHaveValue(envText);
   });
 
-  it("loads the App's env vars as text", async () => {
+  it("loads the App's env vars as text, values hidden until shown", async () => {
     const env = envApi();
-    const { dialog } = await openEnv({ ...appPageApi(app, []), ...env.api });
+    const { user, dialog } = await openEnv({ ...appPageApi(app, []), ...env.api });
 
-    expect(await within(dialog).findByLabelText("Env vars")).toHaveValue(envText);
+    const hidden = await within(dialog).findByLabelText("Env vars, values hidden");
+    expect(hidden).toHaveTextContent(`DATABASE_URL=${secretMask} STRIPE_KEY=${secretMask}`);
+    expect(dialog).not.toHaveTextContent("sk_live_secret");
+    expect(await showValues(dialog, user)).toHaveValue(envText);
+  });
+
+  it("shows the values at once when there are none to hide", async () => {
+    const { dialog } = await openEnv({ ...appPageApi(app, []), ...envApi("").api });
+
+    expect(await within(dialog).findByLabelText("Env vars")).toHaveValue("");
   });
 
   it("has no address of its own: the Env vars tab's address opens it closed", async () => {
@@ -509,7 +525,7 @@ describe("the env editor", () => {
     );
     const { user, dialog } = await openEnv({ ...appPageApi(app, []), ...env.api });
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
 
     await user.type(editor, "oops");
     await user.click(d.getByRole("button", { name: "Save" }));
@@ -530,7 +546,7 @@ describe("the env editor", () => {
     // The server adds a handler per Deployment it records, so pass its own api.
     const { user, calls, dialog } = await openEnv(Object.assign(server.api, env.api));
     const d = within(dialog);
-    const editor = await d.findByLabelText("Env vars");
+    const editor = await showValues(dialog, user);
 
     await user.clear(editor);
     await user.type(editor, "# the shop{Enter}GREETING=hi{Enter}");
@@ -560,11 +576,11 @@ describe("the env editor", () => {
     const { user, dialog } = await openEnv({ ...appPageApi(app, []), ...env.api });
     const d = within(dialog);
 
-    await user.type(await d.findByLabelText("Env vars"), "DRAFT=1");
+    await user.type(await showValues(dialog, user), "DRAFT=1");
     await user.click(d.getByRole("button", { name: "Close" }));
     expect(dialog).not.toHaveAttribute("open");
 
     await user.click(screen.getByRole("button", { name: "Edit env vars" }));
-    expect(await d.findByLabelText("Env vars")).toHaveValue(envText);
+    expect(await showValues(dialog, user)).toHaveValue(envText);
   });
 });

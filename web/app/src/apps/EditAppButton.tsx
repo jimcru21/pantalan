@@ -1,4 +1,5 @@
 import { useUpdateApp } from "@/api/app-mutations";
+import { useDeploy } from "@/api/deployments";
 import type { App } from "@/api/generated/domain";
 import { AppForm, valuesOf } from "@/apps/AppForm";
 import { Dialog } from "@/components/dialog";
@@ -10,17 +11,30 @@ import { buttonClass } from "@/components/form";
  * from what the App has now. Saving starts no Deployment: the settings
  * take effect on the next one, but a new Project or name applies to the
  * live one at once. Domains have their own tab.
+ *
+ * With `fix`, it is the way out of a failed Deployment: it opens as
+ * `fix.label`, says what failed, and Save deploys too.
  */
-export function EditAppButton({ app }: { app: App }) {
+export function EditAppButton({
+  app,
+  fix,
+}: {
+  app: App;
+  fix?: { label: string; failure: string };
+}) {
   const update = useUpdateApp(app.id);
+  const deploy = useDeploy(app.id);
 
   return (
     <Dialog
-      label="Edit"
+      label={fix?.label ?? "Edit"}
       openerClass={buttonClass.small}
       width="lg"
       lazy
-      onOpen={() => update.reset()}
+      onOpen={() => {
+        update.reset();
+        deploy.reset();
+      }}
     >
       {({ titleId, close }) => (
         <div className="grid gap-4 p-5">
@@ -31,12 +45,21 @@ export function EditAppButton({ app }: { app: App }) {
             bare
             movable
             initial={valuesOf(app)}
-            submitLabel="Save"
+            submitLabel={fix ? "Save and deploy" : "Save"}
             onCancel={close}
-            note="Changes take effect on the next Deployment, but a new Project or name applies to the live one at once. Saving doesn't deploy."
-            onSubmit={(settings) => update.mutateAsync(settings).then(() => close())}
-            error={update.error}
-            pending={update.isPending}
+            note={
+              fix
+                ? `The newest Deployment failed: ${fix.failure} Saving starts a new Deployment.`
+                : "Changes take effect on the next Deployment, but a new Project or name applies to the live one at once. Saving doesn't deploy."
+            }
+            onSubmit={(settings) =>
+              update
+                .mutateAsync(settings)
+                .then(() => fix && deploy.mutateAsync({}))
+                .then(() => close())
+            }
+            error={update.error ?? deploy.error}
+            pending={update.isPending || deploy.isPending}
           />
         </div>
       )}

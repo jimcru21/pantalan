@@ -2,19 +2,30 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { type AppListItem, type Node, StatusOK } from "@/api/generated/httpapi";
 import { isEarlier, useApps } from "@/api/apps";
-import { AppStateRunning, AppStateStopped, DeploymentFailed } from "@/api/generated/domain";
+import {
+  AppStateRunning,
+  AppStateStopped,
+  CertificateFailed,
+  type Domain,
+  DeploymentFailed,
+} from "@/api/generated/domain";
+import { useRetryCertificate } from "@/api/domains";
 import { useProjectName } from "@/api/projects";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus, pillClass } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { nodeLevels } from "@/components/node-level";
 import { formatAge, revisionLabel } from "@/lib/format";
+import { buttonClass } from "@/components/form";
+import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
+import { explainCertificateError, explainDeployError } from "@/lib/explain";
+import { EditAppButton } from "@/apps/EditAppButton";
 
 /**
  * What needs the Admin, in words, one row each with its fix: every App
- * whose latest Deployment failed (but a stopped one), then each reason
- * the Node isn't ok.
+ * whose latest Deployment failed (but a stopped one), every Domain that's
+ * on whose Certificate failed, then each reason the Node isn't ok.
  * Not rendered when there is nothing.
  */
 export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: () => void }) {
@@ -22,11 +33,19 @@ export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: (
   const failed = (apps.data ?? []).filter(
     (a) => a.latest_deployment?.status === DeploymentFailed && a.state !== AppStateStopped,
   );
+  const certificates = (apps.data ?? []).flatMap((app) =>
+    app.domains
+      .filter((d) => d.enabled && d.certificate.status === CertificateFailed)
+      .map((domain) => ({ app, domain })),
+  );
   const projectName = useProjectName({ enabled: failed.length > 0 });
 
   const rows: ReactNode[] = failed.map((app) => (
     <FailedApp key={app.id} app={app} project={projectName(app.project_id)} />
   ));
+  for (const { app, domain } of certificates) {
+    rows.push(<FailedCertificate key={domain.hostname} app={app} domain={domain} />);
+  }
   if (node && node.status.level !== StatusOK) {
     for (const reason of node.status.reasons) {
       rows.push(
@@ -38,7 +57,7 @@ export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: (
             </span>
           }
         >
-          <p className="m-0 min-w-0 flex-1">{reason}</p>
+          <p className="m-0 min-w-0 flex-1 max-sm:w-full">{reason}</p>
           {/* shortcut: reasons are plain strings, so a full disk is told by its wording; match a kind once the API has one */}
           {reason.startsWith("Disk ") && (
             <a href="#docker" onClick={onOpenDocker}>
@@ -65,7 +84,8 @@ export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: (
 
 function Row({ pill, children }: { pill: ReactNode; children: ReactNode }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-hairline px-4 py-3">
+    // Stacked on a phone, so the words get the full width.
+    <li className="grid justify-items-start gap-2 border-t border-hairline px-4 py-3 sm:flex sm:flex-wrap sm:items-center sm:gap-x-3">
       {pill}
       {children}
     </li>
@@ -74,14 +94,17 @@ function Row({ pill, children }: { pill: ReactNode; children: ReactNode }) {
 
 function FailedApp({ app, project }: { app: AppListItem; project: string }) {
   const d = app.latest_deployment!;
+  const explained = explainDeployError(d.error);
   return (
     <Row pill={<DeploymentStatus status={DeploymentFailed} />}>
-      <p className="m-0 min-w-0 flex-1">
+      <p className="m-0 min-w-0 flex-1 max-sm:w-full">
         <Link to={`/apps/${encodeURIComponent(app.id)}`} className="font-semibold">
           {app.name}
         </Link>{" "}
         in {project} failed to deploy {formatAge(d.finished_at ?? d.created_at)}
-        {d.error ? (
+        {explained ? (
+          <>. {explained.says}</>
+        ) : d.error ? (
           <>
             : <span className="text-destructive">{d.error}</span>.
           </>
@@ -89,10 +112,57 @@ function FailedApp({ app, project }: { app: AppListItem; project: string }) {
           "."
         )}
         {app.state === AppStateRunning && " The previous Deployment is still live."}
+        {explained && (
+          <span className="block font-mono text-code [overflow-wrap:anywhere] text-muted-foreground">
+            {d.error}
+          </span>
+        )}
       </p>
+      {explained?.edit && (
+        <EditAppButton app={app} fix={{ label: explained.edit, failure: explained.says }} />
+      )}
       <DeploymentLink deployment={d} label="View Deployment Log" />
       {isEarlier(d) && (
         <RedeployButton appId={app.id} deploymentId={d.id} revision={revisionLabel(d)} />
+      )}
+    </Row>
+  );
+}
+
+// A Domain that's on whose Certificate failed: browsers warn on it, or
+// soon will, while the rest of the board can look fine.
+function FailedCertificate({ app, domain: d }: { app: AppListItem; domain: Domain }) {
+  const retry = useRetryCertificate(app.id);
+  return (
+    <Row pill={<span className={cn(pillClass, "text-destructive")}>Certificate failed</span>}>
+      <p className="m-0 min-w-0 flex-1 max-sm:w-full">
+        <Link to={`/apps/${encodeURIComponent(app.id)}/domains`} className="font-semibold">
+          {app.name}
+        </Link>{" "}
+        couldn't get a Certificate for <span className="font-mono text-code">{d.hostname}</span>.
+        {explainCertificateError(d.certificate.error) && (
+          <> {explainCertificateError(d.certificate.error)}</>
+        )}
+        {d.certificate.error && (
+          <span className="block font-mono text-code [overflow-wrap:anywhere] text-muted-foreground">
+            {d.certificate.error}
+          </span>
+        )}
+      </p>
+      <button
+        type="button"
+        aria-label={`${retry.isPending ? "Retrying" : "Retry now"}: ${d.hostname}`}
+        disabled={retry.isPending}
+        onClick={() => retry.mutate(d.hostname)}
+        className={buttonClass.small}
+      >
+        {retry.isPending && <Spinner />}
+        {retry.isPending ? "Retrying…" : "Retry now"}
+      </button>
+      {retry.error && (
+        <p role="alert" className="m-0 basis-full text-meta text-destructive">
+          Couldn't retry the Certificate: {retry.error.message}
+        </p>
       )}
     </Row>
   );

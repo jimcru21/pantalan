@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   Node,
@@ -72,7 +72,10 @@ describe("the Node overview", () => {
       },
     });
 
-    const dot = await screen.findByRole("button", { name: `Status: ${reasons.join("; ")}` });
+    const dot = await screen.findByRole("button", {
+      name: `Status: Warning. ${reasons.join("; ")}`,
+    });
+    expect(dot).toHaveTextContent("Warning");
     // UI SDK shows a tooltip on keyboard focus, not on focus from a script.
     while (document.activeElement !== dot) await user.tab();
     const tooltip = await screen.findByRole("tooltip");
@@ -86,7 +89,10 @@ describe("the Node overview", () => {
     renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
 
     const cpu = await screen.findByRole("group", { name: "CPU" });
-    const chart = await within(cpu).findByRole("application", { name: "CPU, last 10 minutes" });
+    // Hidden from the accessibility tree and the tab order: the tile's figure says it.
+    await waitFor(() => expect(cpu.querySelector("svg.recharts-surface")).not.toBeNull());
+    const chart = cpu.querySelector<SVGSVGElement>("svg.recharts-surface")!;
+    expect(chart.closest("[aria-hidden]")).not.toBeNull();
     const width = Number(chart.getAttribute("width"));
 
     // The newest sample is at the right edge, the one before it a slot to its left.
@@ -116,7 +122,7 @@ describe("the Node overview", () => {
     );
     expect(tile("Disk /")).toHaveTextContent("30.0 GiB free");
     expect(tile("Containers")).toHaveTextContent("3/4 running");
-    expect(tile("Docker")).toHaveTextContent("29.1.3");
+    expect(tile("Containers")).toHaveTextContent("Docker 29.1.3");
   });
 
   it("shows swap in use and unhealthy containers", async () => {
@@ -151,12 +157,14 @@ describe("the Node overview", () => {
 
     const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText("Node information unavailable")).toBeInTheDocument();
-    expect(within(top).getByRole("button", { name: "Status: No Node information yet" }));
+    expect(within(top).getByRole("button", { name: "Status: Unknown. No Node information yet" }));
     const band = screen.getByRole("region", { name: "Node health" });
     expect(within(band).getByRole("group", { name: "Node" })).toHaveTextContent(
       "Unavailable: read /proc/meminfo: permission denied",
     );
-    expect(within(band).getByRole("group", { name: "Docker" })).toHaveTextContent("29.1.3");
+    expect(within(band).getByRole("group", { name: "Containers" })).toHaveTextContent(
+      "Docker 29.1.3",
+    );
   });
 });
 
@@ -222,10 +230,9 @@ describe("the overview while Docker is down", () => {
     expect(within(band).getByRole("group", { name: "Containers" })).toHaveTextContent(
       "Docker unreachable",
     );
-    expect(within(band).getByRole("group", { name: "Docker" })).toHaveTextContent(
-      "Docker unreachable",
-    );
-    expect(screen.getByRole("button", { name: /^Status: Docker unreachable/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /^Status: (Warning|Down)\. Docker unreachable/ }),
+    ).toBeInTheDocument();
 
     // The host keeps updating while Docker stays down.
     cpu = 0.55;
@@ -238,7 +245,9 @@ describe("the overview while Docker is down", () => {
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(await within(panel).findByRole("row", { name: /postgres/ })).toBeInTheDocument();
     expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
-    expect(within(band).getByRole("group", { name: "Docker" })).toHaveTextContent("29.1.3");
+    expect(within(band).getByRole("group", { name: "Containers" })).toHaveTextContent(
+      "Docker 29.1.3",
+    );
     expect(screen.getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
   });
 
@@ -310,18 +319,33 @@ describe("the overview's tabs", () => {
     expect(tab).toHaveAttribute("aria-selected", "true");
     const panel = await screen.findByRole("tabpanel", { name: "Containers" });
     const app = await within(panel).findByRole("row", { name: /pantalan-app1-dep7/ });
-    expect(within(app).getByText("hello")).toHaveAccessibleDescription("Pantalan App");
+    expect(within(app).getByRole("link", { name: "hello" })).toHaveAttribute("href", "/apps/app1");
     expect(app).toHaveTextContent("pantalan/hello:0123456");
     expect(app).toHaveTextContent("running · healthy");
     expect(app).toHaveTextContent("127.0.0.1:49153→8080/tcp, 9000/udp");
     expect(app).toHaveTextContent("3 hours");
     expect(app).toHaveTextContent("12.5%");
     expect(app).toHaveTextContent("256.0 MiB / 8.0 GiB");
-    // An App that no longer exists is named by its ID.
-    expect(within(panel).getByRole("row", { name: /orphan/ })).toHaveTextContent("gone1");
+    // An App that no longer exists is no link, its ID on hover.
+    const orphan = within(panel).getByRole("row", { name: /orphan/ });
+    expect(within(orphan).getByText("Deleted App")).toHaveAttribute("title", "App gone1, deleted");
     const stopped = within(panel).getByRole("row", { name: /postgres/ });
     expect(stopped).toHaveTextContent("Exited (0) 2 days ago");
     expect(stopped).not.toHaveTextContent("%");
+  });
+
+  it("keeps the open tab in the address", async () => {
+    renderApp("/?tab=docker", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node/docker": () => json<NodeDockerInfo>(aDockerInfo()),
+      },
+    });
+
+    expect(await screen.findByRole("tab", { name: "Docker" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("says when the Node has no containers", async () => {

@@ -1,0 +1,56 @@
+// Plain first sentences for the errors the deployer and Let's Encrypt
+// are known to give, matched by their wording. The raw error still shows
+// under them: it has the detail. Unknown errors get no sentence.
+
+/** What a deploy error means, and the App setting that fixes it, if one does. */
+export type Explained = { says: string; edit?: string };
+
+const deployErrors: [RegExp, Explained][] = [
+  [
+    /^pull: /,
+    { says: "Docker couldn't pull the Image: check its name and tag.", edit: "Change the Image" },
+  ],
+  [
+    /^fetch source: |no GitHub Connection can read/,
+    {
+      says: "Couldn't fetch the repository: check its URL, branch and access.",
+      edit: "Change the Source",
+    },
+  ],
+  [
+    /is not in the repository|leads outside the repository/,
+    { says: "The Dockerfile path isn't in the repository.", edit: "Change the Source" },
+  ],
+  [/^build: /, { says: "The build failed: its Deployment Log shows which step." }],
+  [
+    /set the App's port/,
+    { says: "Couldn't tell which port the App listens on: set its port.", edit: "Set the port" },
+  ],
+  [
+    /not healthy after|health check on port/,
+    {
+      says: "The App started but didn't answer on its port: check the port it listens on.",
+      edit: "Change the port",
+    },
+  ],
+  [/stopped within .* of starting/, { says: "The App exited right after starting." }],
+];
+
+/** A failed Deployment's error in plain words; undefined for one not known here. */
+export function explainDeployError(error: string | undefined): Explained | undefined {
+  return error ? deployErrors.find(([re]) => re.test(error))?.[1] : undefined;
+}
+
+const certificateErrors: [RegExp, string][] = [
+  [/DNS problem|NXDOMAIN|no valid A records/i, "Its DNS doesn't point at this Node yet."],
+  [/rateLimited|too many/i, "Let's Encrypt's rate limit was reached; it retries later."],
+  [
+    /timeout|connection refused|unauthorized|invalid response/i,
+    "Let's Encrypt couldn't reach this Node on port 80.",
+  ],
+];
+
+/** A failed Certificate's error in plain words; undefined for one not known here. */
+export function explainCertificateError(error: string | undefined): string | undefined {
+  return error ? certificateErrors.find(([re]) => re.test(error))?.[1] : undefined;
+}

@@ -15,10 +15,11 @@ afterEach(() => {
 });
 
 // The App's page, and the App Log stream it opened.
-async function openAppLog(deployments = [live]) {
+// Never deployed, the Overview shows no App Log; the Logs tab always does.
+async function openAppLog(deployments = [live], path = "/apps/app7") {
   const server = deploymentsServer(app, deployments);
   const api = { ...appsListApi([anAppListItem(app)]), ...server.api };
-  const view = renderApp("/apps/app7", { api });
+  const view = renderApp(path, { api });
   const log = await screen.findByRole("log", { name: "App Log" });
   const stream = latest(view.eventSources);
   act(() => stream.open());
@@ -82,7 +83,7 @@ describe("the App Log", () => {
   });
 
   it("says so when the App has no live Deployment, rather than showing an empty log", async () => {
-    const { stream } = await openAppLog([]);
+    const { stream } = await openAppLog([], "/apps/app7/logs");
 
     act(() => stream.emit("no-live-deployment", { type: "done" }));
 
@@ -96,7 +97,7 @@ describe("the App Log", () => {
 
   it("starts following once a Deployment goes live", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { user, server, stream, eventSources } = await openAppLog([]);
+    const { user, server, stream, eventSources } = await openAppLog([], "/apps/app7/logs");
     act(() => stream.emit("no-live-deployment", { type: "done" }));
 
     await user.click(screen.getByRole("button", { name: "Deploy" }));

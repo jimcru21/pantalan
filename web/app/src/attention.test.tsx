@@ -4,7 +4,7 @@ import type { Project } from "@/api/generated/domain";
 import type { Node, NodeDockerInfo } from "@/api/generated/httpapi";
 import { anAppListItem, appsListApi } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
-import { aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { aDockerInfo, aNode, overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -48,8 +48,10 @@ describe("the Overview's needs-attention block", () => {
     expect(rows).toHaveLength(1);
     expect(await within(rows[0]!).findByText(/storefront/)).toBeInTheDocument();
     expect(rows[0]).toHaveTextContent(
-      "billing-worker in storefront failed to deploy 12m ago: build: exit status 1.",
+      "billing-worker in storefront failed to deploy 12m ago. The build failed: its Deployment Log shows which step.",
     );
+    // The raw error, under the plain words.
+    expect(within(rows[0]!).getByText("build: exit status 1")).toHaveClass("font-mono");
     expect(attention).not.toHaveTextContent("hello");
   });
 
@@ -144,6 +146,42 @@ describe("the Overview's needs-attention block", () => {
     expect(screen.getByRole("tab", { name: "Docker" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("region", { name: "Disk usage" })).toBeInTheDocument();
   });
+  it("lists a Domain that's on whose Certificate failed, linking its App's Domains, and retries it", async () => {
+    const bad = aDomain({
+      hostname: "shop.example.com",
+      certificate: { status: "failed", error: "DNS problem: NXDOMAIN" },
+    });
+    const off = aDomain({
+      hostname: "old.example.com",
+      enabled: false,
+      certificate: { status: "failed", error: "ignored" },
+    });
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...appsListApi([anAppListItem({ id: "app7", name: "shop", domains: [bad, off] })]),
+        "POST /api/v1/apps/app7/domains/shop.example.com/certificate/retry": () =>
+          json(anApp({ id: "app7", domains: [{ ...bad, certificate: { status: "pending" } }] })),
+      },
+    });
+
+    const attention = await block();
+    const rows = within(attention).getAllByRole("listitem");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent(
+      "Certificate failedshop couldn't get a Certificate for shop.example.com. Its DNS doesn't point at this Node yet.DNS problem: NXDOMAIN",
+    );
+    expect(within(rows[0]!).getByRole("link", { name: "shop" })).toHaveAttribute(
+      "href",
+      "/apps/app7/domains",
+    );
+
+    await user.click(within(rows[0]!).getByRole("button", { name: "Retry now: shop.example.com" }));
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7/domains/shop.example.com/certificate/retry",
+    ]);
+  });
+
   it("is not rendered when nothing needs attention", async () => {
     renderApp("/", { api: { ...overviewApi(), ...appsListApi([anAppListItem()]) } });
 

@@ -81,7 +81,7 @@ describe("an Image App", () => {
     expect(within(settings).queryByText("Repository")).not.toBeInTheDocument();
     expect(within(settings).queryByText("Branch")).not.toBeInTheDocument();
     const live = screen.getByRole("region", { name: "Live Deployment" });
-    expect(live).toHaveTextContent(/Digest\s*9f86d08/);
+    expect(live).toHaveTextContent(/Revision\s*\S+ @ 9f86d08/);
     expect(within(live).getByTitle(digest)).toHaveTextContent(/^9f86d08$/);
   });
 
@@ -107,7 +107,7 @@ describe("an Image App", () => {
     });
 
     const live = await screen.findByRole("region", { name: "Live Deployment" });
-    expect(live).toHaveTextContent(/Digest\s*9f86d08/);
+    expect(live).toHaveTextContent(/Revision\s*\S+ @ 9f86d08/);
     const history = screen.getByRole("region", { name: "Deployments" });
     expect(within(history).getByRole("columnheader", { name: "Revision" })).toBeInTheDocument();
   });
@@ -164,8 +164,8 @@ describe("an App's page", () => {
     renderApp("/apps/app7", { api: appPageApi(app, [queued, failed, live]) });
 
     const current = await screen.findByRole("region", { name: "Live Deployment" });
-    expect(current).toHaveTextContent(/Commit\s*1111111/);
-    expect(current).toHaveTextContent(/Ref\s*v1/);
+    // One fact: ref @ commit.
+    expect(current).toHaveTextContent(/Revision\s*v1 @ 1111111/);
     // Running, though a newer Deployment failed and another is queued.
     expect(screen.getByRole("heading", { level: 1, name: "shop" }).parentElement).toHaveTextContent(
       "Running",
@@ -190,11 +190,18 @@ describe("an App's page", () => {
   });
 
   it("shows its live container's memory against its limit and current CPU on Overview", async () => {
-    renderApp("/apps/app7", { api: appPageApi(app, [failed, live]) });
+    renderApp("/apps/app7", { api: appPageApi({ ...app, memory_limit_mb: 256 }, [failed, live]) });
 
     const usage = await screen.findByRole("region", { name: "Usage" });
     expect(await within(usage).findByText("100.0 of 256.0 MiB")).toBeInTheDocument();
     expect(within(usage).getByText("12.5%")).toBeInTheDocument();
+  });
+
+  it("says its memory has no limit when it sets none, rather than the Node's as one", async () => {
+    renderApp("/apps/app7", { api: appPageApi({ ...app, memory_limit_mb: null }, [failed, live]) });
+
+    const usage = await screen.findByRole("region", { name: "Usage" });
+    expect(await within(usage).findByText("100.0 MiB, no limit")).toBeInTheDocument();
   });
 
   it("shows no usage on Overview with no live Deployment", async () => {
@@ -229,7 +236,10 @@ describe("an App's page", () => {
 
     const notice = await screen.findByRole("status", { name: "Out of memory" });
     expect(notice).toHaveTextContent("shop was killed for running out of memory");
-    expect(notice).toHaveTextContent("Nov 2, 2026, 03:04:05 UTC");
+    expect(notice.querySelector("time")).toHaveAttribute(
+      "title",
+      expect.stringContaining("Nov 2, 2026, 03:04:05 UTC"),
+    );
     expect(within(notice).getByRole("link", { name: "Raise its memory Limit" })).toHaveAttribute(
       "href",
       "/apps/app7/settings",
@@ -285,7 +295,7 @@ describe("an App's page", () => {
     renderApp("/apps/app7/settings", { api: appPageApi(app, [queued, failed, live]) });
 
     const settings = await screen.findByRole("region", { name: "Settings" });
-    for (const value of ["https://github.com/example/shop.git", "release", "dockerfile", "3000"]) {
+    for (const value of ["https://github.com/example/shop.git", "release", "Dockerfile", "3000"]) {
       expect(settings).toHaveTextContent(value);
     }
     expect(settings).toHaveTextContent(/Internal name\s*shop-internal/);
@@ -327,14 +337,43 @@ describe("an App's page", () => {
     renderApp("/apps/app7", { api: appPageApi({ ...app, state: "not_deployed" }, []) });
 
     const current = await screen.findByRole("region", { name: "Live Deployment" });
-    expect(current).toHaveTextContent("no live Deployment");
-    expect(screen.getByRole("region", { name: "Recent Deployments" })).toHaveTextContent(
-      "Not deployed yet.",
-    );
+    expect(current).toHaveTextContent("No live Deployment, so nothing is serving it.");
+    expect(screen.queryByRole("region", { name: "Recent Deployments" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "App Log" })).not.toBeInTheDocument();
     expect(screen.getByText("Not deployed")).toBeInTheDocument();
     expect(
       screen.queryByRole("region", { name: "Deployment in progress" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("before its first Deployment, shows what it will run with, each with where to change it, and Deploy", async () => {
+    renderApp("/apps/app7", {
+      api: appPageApi({ ...app, state: "not_deployed", domains: [] }, []),
+    });
+
+    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
+    expect(first).toHaveTextContent("https://github.com/example/shop.git on release");
+    expect(first).toHaveTextContent("None: only Apps in its Project will reach it");
+    expect(
+      within(first)
+        .getAllByRole("link", { name: "Change" })
+        .map((l) => l.getAttribute("href")),
+    ).toEqual([
+      "/apps/app7/settings",
+      "/apps/app7/settings",
+      "/apps/app7/env",
+      "/apps/app7/domains",
+    ]);
+    expect(within(first).getByRole("button", { name: "Deploy" })).toBeInTheDocument();
+  });
+
+  it("offers the API's deploy call to copy on its Settings tab", async () => {
+    renderApp("/apps/app7/settings", { api: appPageApi(app, []) });
+
+    const api = await screen.findByRole("region", { name: "API" });
+    expect(api).toHaveTextContent(
+      `curl -X POST ${window.location.origin}/api/v1/apps/app7/deployments -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN"`,
+    );
   });
 
   it("shows where it is as breadcrumbs: Projects, its Project, the App", async () => {

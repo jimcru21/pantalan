@@ -1,4 +1,6 @@
-import type { Node, NodeStatus } from "@/api/generated/httpapi";
+import { type Node, type NodeStatus, StatusOff } from "@/api/generated/httpapi";
+import { pillClass } from "@/apps/DeploymentStatus";
+import { focusRing } from "@/components/form";
 import { nodeLevels } from "@/components/node-level";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatLoad, formatUptime } from "@/lib/format";
@@ -10,7 +12,7 @@ export function NodeSummary({ node }: { node: Node | undefined }) {
   return (
     <section
       aria-label="Node"
-      className="flex min-h-5 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground"
+      className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground"
     >
       {node && (
         <>
@@ -21,7 +23,7 @@ export function NodeSummary({ node }: { node: Node | undefined }) {
                 <span className="font-mono text-code font-semibold whitespace-nowrap text-foreground">
                   {host.hostname}
                 </span>
-                <span className="truncate font-mono text-code">
+                <span className="min-w-0 truncate font-mono text-code">
                   {node.public_ip ?? node.ip} · {host.os} · {node.arch}
                 </span>
               </>
@@ -45,21 +47,32 @@ export function NodeSummary({ node }: { node: Node | undefined }) {
   );
 }
 
-// Green, amber, red or grey; the reasons are its name and its tooltip, one
-// per line. A button so a keyboard can reach the tooltip.
+// A status badge: its level in words, in its colour; the reasons are in
+// its name and its tooltip, one per line. A button so a keyboard can
+// reach the tooltip.
 function StatusDot({ status }: { status: NodeStatus }) {
+  const level = nodeLevels[status.level] ?? nodeLevels[StatusOff]!;
+  const reasons = status.reasons.join("; ");
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
             type="button"
-            aria-label={`Status: ${status.reasons.join("; ")}`}
+            aria-label={
+              reasons && reasons !== level.label
+                ? `Status: ${level.label}. ${reasons}`
+                : `Status: ${level.label}`
+            }
             className={cn(
-              "size-2.5 flex-none cursor-help rounded-full ring-3",
-              nodeLevels[status.level]?.dot ?? "bg-muted-foreground ring-transparent",
+              pillClass,
+              "h-5.5 flex-none cursor-help rounded-full px-2",
+              level.badge,
+              focusRing,
             )}
-          />
+          >
+            {level.label}
+          </button>
         }
       />
       <TooltipContent side="bottom" align="start" className="whitespace-pre-line">

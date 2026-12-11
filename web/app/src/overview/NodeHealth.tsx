@@ -53,14 +53,9 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
                   {node.docker.containers.unhealthy > 0 && (
                     <Sub bad>{node.docker.containers.unhealthy} unhealthy</Sub>
                   )}
+                  {/* A version is a fact, not a reading: it goes under the count. */}
+                  <Sub>Docker {node.docker.version}</Sub>
                 </>
-              ) : (
-                <Sub bad>Docker unreachable</Sub>
-              )}
-            </Tile>
-            <Tile label="Docker">
-              {node.docker.reachable ? (
-                <Value>{node.docker.version}</Value>
               ) : (
                 <Sub bad>Docker unreachable</Sub>
               )}

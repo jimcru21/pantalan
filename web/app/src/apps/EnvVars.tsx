@@ -84,7 +84,7 @@ function Value({ name, value }: { name: string; value?: string }) {
         onClick={() => setShown(!shown)}
         aria-label={`${shown ? "Hide" : "Show"} ${name}`}
         aria-pressed={shown}
-        className="-my-0.5 rounded p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-accent"
+        className="-my-0.5 rounded p-0.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring"
       >
         <Icon aria-hidden className="size-4" />
       </button>

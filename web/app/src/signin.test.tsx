@@ -180,7 +180,9 @@ describe("the session check", () => {
   // Opens the env editor on the App's Env vars tab.
   async function openEnvEditor(user: ReturnType<typeof renderApp>["user"]) {
     await user.click(await screen.findByRole("button", { name: "Edit env vars" }));
-    expect(await within(screen.getByRole("dialog")).findByLabelText("Env vars")).toBeVisible();
+    expect(
+      await within(screen.getByRole("dialog")).findByLabelText("Env vars, values hidden"),
+    ).toBeVisible();
   }
   const checks = (calls: ApiCall[]) =>
     calls.filter((c) => c.path === "/api/v1/sessions/current").length;

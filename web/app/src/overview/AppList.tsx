@@ -40,7 +40,7 @@ export function AppList() {
               <Td>
                 <Link
                   to={`/apps/${encodeURIComponent(app.id)}`}
-                  className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-accent"
+                  className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring"
                 >
                   {app.name}
                 </Link>
@@ -51,10 +51,14 @@ export function AppList() {
               </Td>
               <Td>{projectName(app.project_id)}</Td>
               <Td mono>
-                {d && [d.ref, d.commit && formatRevision(d.commit)].filter(Boolean).join(" @ ")}
+                {d ? (
+                  [d.ref, d.commit && formatRevision(d.commit)].filter(Boolean).join(" @ ")
+                ) : (
+                  <span className="text-muted-foreground">–</span>
+                )}
               </Td>
               <Td num muted>
-                {d && formatAge(d.finished_at ?? d.created_at)}
+                {d ? formatAge(d.finished_at ?? d.created_at) : "–"}
               </Td>
             </tr>
           );
