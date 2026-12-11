@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { isInProgress, isStopped, troubleRank, useApps } from "@/api/apps";
+import { isInProgress, troubleRank, useApps } from "@/api/apps";
 import {
+  AppStateStopped,
   DeploymentFailed,
   DeploymentLive,
   DeploymentQueued,
@@ -125,7 +126,7 @@ function Pills({ apps }: { apps: AppListItem[] }) {
   const none =
     apps.length === 0 ? "No Apps" : !apps.some((a) => a.latest_deployment) && "Not deployed";
   if (none) return <span className={cn(pillClass, statusClass(undefined))}>{none}</span>;
-  const running = apps.filter((a) => !isStopped(a));
+  const running = apps.filter((a) => a.state !== AppStateStopped);
   const count = (is: (s: string) => boolean) =>
     running.filter((a) => a.latest_deployment && is(a.latest_deployment.status)).length;
   const pills = [

@@ -501,6 +501,29 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	})
 }
 
+// State works out where app stands from its Deployments.
+func (d *Deployer) State(ctx context.Context, app domain.App) (domain.AppState, error) {
+	deps, err := d.deps.Deployments.ListDeployments(ctx, app.ID)
+	if err != nil || len(deps) == 0 {
+		return app.State(nil, false), err
+	}
+	live := slices.ContainsFunc(deps, func(dep domain.Deployment) bool { return dep.Status == domain.DeploymentLive })
+	return app.State(&deps[0], live), nil
+}
+
+// HasLive tells, by App ID, every App that has a live Deployment.
+func (d *Deployer) HasLive(ctx context.Context) (map[string]bool, error) {
+	deps, err := d.deps.Deployments.LiveDeployments(ctx)
+	if err != nil {
+		return nil, err
+	}
+	live := make(map[string]bool, len(deps))
+	for _, dep := range deps {
+		live[dep.AppID] = true
+	}
+	return live, nil
+}
+
 // Latest returns every App's newest Deployment, by App ID. An App with no
 // Deployments has no entry.
 func (d *Deployer) Latest(ctx context.Context) (map[string]domain.Deployment, error) {

@@ -175,6 +175,9 @@ type DeploymentRepository interface {
 	// LatestDeployments returns the newest deployment of each app that
 	// has any, all at once.
 	LatestDeployments(ctx context.Context) ([]domain.Deployment, error)
+	// LiveDeployments returns the live deployment of each app that has
+	// one, all at once.
+	LiveDeployments(ctx context.Context) ([]domain.Deployment, error)
 	// LiveDeployment returns domain.ErrNotFound when the app has nothing live.
 	LiveDeployment(ctx context.Context, appID string) (domain.Deployment, error)
 }

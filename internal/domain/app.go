@@ -73,8 +73,9 @@ type App struct {
 	// none. Saving Limits keeps it: they apply from the next Deployment.
 	OutOfMemoryAt *time.Time `json:"out_of_memory_at,omitempty"`
 	// RunState is whether the Admin stopped the App's live Deployment;
-	// it means nothing while the App has none.
-	RunState AppRunState `json:"run_state"`
+	// it means nothing while the App has none. It is never written as
+	// JSON: the App's state, worked out on read, says it.
+	RunState AppRunState `json:"-"`
 	// Env is never written as JSON: env values may be secrets, and only
 	// the env endpoint, which reads them as dotenv text, hands them out.
 	Env map[string]string `json:"-"`
@@ -85,6 +86,41 @@ type App struct {
 	// their files are deleted. Each is added, changed and removed on its own.
 	Volumes   []Volume  `json:"volumes"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// AppState is where an App stands, as the Dashboard shows it: whether
+// it is serving, worked out from its Deployments and its run state.
+type AppState string
+
+const (
+	// AppStateNotDeployed: it has no Deployments.
+	AppStateNotDeployed AppState = "not_deployed"
+	// AppStateDeploying: it has no live Deployment, and its newest is on its way.
+	AppStateDeploying AppState = "deploying"
+	// AppStateRunning: it has a live Deployment the Admin hasn't stopped.
+	AppStateRunning AppState = "running"
+	// AppStateStopped: it has a live Deployment the Admin stopped.
+	AppStateStopped AppState = "stopped"
+	// AppStateFailed: it has no live Deployment, and its newest failed.
+	AppStateFailed AppState = "failed"
+)
+
+// State is where a stands, given its newest Deployment (nil for none) and
+// whether it has a live one. A newer Deployment on its way or failed
+// leaves the state of an App with a live one as it is.
+func (a App) State(newest *Deployment, live bool) AppState {
+	switch {
+	case live && a.RunState == AppStopped:
+		return AppStateStopped
+	case live:
+		return AppStateRunning
+	case newest == nil:
+		return AppStateNotDeployed
+	case newest.Status == DeploymentFailed:
+		return AppStateFailed
+	default:
+		return AppStateDeploying
+	}
 }
 
 // AppRunState is an App's run state. It is stored, since Docker's state

@@ -1,7 +1,7 @@
 // The App Log on an App's page: what its live container prints, followed
 // live from its last 200 lines.
 import { useEffect, useRef, type ReactNode } from "react";
-import { isStopped } from "@/api/apps";
+import { AppStateStopped } from "@/api/generated/domain";
 import {
   type App,
   AppLogNoLiveDeployment,
@@ -46,7 +46,7 @@ export function AppLog({
 
   // Follow again on a start, not merely while running: the stream ends
   // just before the page learns of a stop.
-  const runs = !isStopped(app);
+  const runs = app.state !== AppStateStopped;
   const ran = useRef(runs);
   useEffect(() => {
     const started = runs && !ran.current;

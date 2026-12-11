@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { type AppListItem, type Node, StatusOK } from "@/api/generated/httpapi";
-import { isEarlier, liveOf, useApps, useDeployments } from "@/api/apps";
-import { DeploymentFailed } from "@/api/generated/domain";
+import { isEarlier, useApps } from "@/api/apps";
+import { AppStateRunning, AppStateStopped, DeploymentFailed } from "@/api/generated/domain";
 import { useProjectName } from "@/api/projects";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus, pillClass } from "@/apps/DeploymentStatus";
@@ -13,12 +13,15 @@ import { cn } from "@/lib/utils";
 
 /**
  * What needs the Admin, in words, one row each with its fix: every App
- * whose latest Deployment failed, then each reason the Node isn't ok.
+ * whose latest Deployment failed (but a stopped one), then each reason
+ * the Node isn't ok.
  * Not rendered when there is nothing.
  */
 export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: () => void }) {
   const apps = useApps();
-  const failed = (apps.data ?? []).filter((a) => a.latest_deployment?.status === DeploymentFailed);
+  const failed = (apps.data ?? []).filter(
+    (a) => a.latest_deployment?.status === DeploymentFailed && a.state !== AppStateStopped,
+  );
   const projectName = useProjectName({ enabled: failed.length > 0 });
 
   const rows: ReactNode[] = failed.map((app) => (
@@ -71,9 +74,6 @@ function Row({ pill, children }: { pill: ReactNode; children: ReactNode }) {
 
 function FailedApp({ app, project }: { app: AppListItem; project: string }) {
   const d = app.latest_deployment!;
-  // The list carries only the newest Deployment: the App's own list says
-  // whether an earlier one is still serving.
-  const live = liveOf(useDeployments(app.id).data);
   return (
     <Row pill={<DeploymentStatus status={DeploymentFailed} />}>
       <p className="m-0 min-w-0 flex-1">
@@ -88,7 +88,7 @@ function FailedApp({ app, project }: { app: AppListItem; project: string }) {
         ) : (
           "."
         )}
-        {live && " The previous Deployment is still live."}
+        {app.state === AppStateRunning && " The previous Deployment is still live."}
       </p>
       <DeploymentLink deployment={d} label="View Deployment Log" />
       {isEarlier(d) && (

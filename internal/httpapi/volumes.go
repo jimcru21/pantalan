@@ -56,7 +56,7 @@ func (h *handler) addVolume(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusCreated, appOf(app))
+	h.writeApp(w, r, http.StatusCreated, app)
 }
 
 // updateVolume changes a Volume of an App and answers the App.
@@ -71,7 +71,7 @@ func (h *handler) updateVolume(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, appOf(app))
+	h.writeApp(w, r, http.StatusOK, app)
 }
 
 // removeVolume removes a Volume of an App and answers the App. Its files
@@ -82,5 +82,5 @@ func (h *handler) removeVolume(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, appOf(app))
+	h.writeApp(w, r, http.StatusOK, app)
 }

@@ -16,8 +16,7 @@ function stateApi(fields: Partial<App> = {}, deployments = [live]): Api {
   let current: App = { ...app, ...fields };
   const api = appPageApi(current, deployments);
   api["GET /api/v1/apps/app7"] = () => json<App>(current);
-  const action = (run_state: App["run_state"]) => () =>
-    json<App>((current = { ...current, run_state }));
+  const action = (state: App["state"]) => () => json<App>((current = { ...current, state }));
   api["POST /api/v1/apps/app7/stop"] = action("stopped");
   api["POST /api/v1/apps/app7/start"] = action("running");
   api["POST /api/v1/apps/app7/restart"] = action("running");
@@ -36,7 +35,7 @@ describe("an App's Stop and Start", () => {
   it("offers Stop while running, then Start once stopped, with a grey Stopped pill", async () => {
     const { user, calls } = await openPage("/apps/app7", stateApi());
     expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
-    expect(header()).toHaveTextContent("Live");
+    expect(header()).toHaveTextContent("Running");
 
     await user.click(screen.getByRole("button", { name: "Stop" }));
 
@@ -50,13 +49,13 @@ describe("an App's Stop and Start", () => {
     ]);
   });
 
-  it("starts a stopped App, and it shows Live again", async () => {
-    const { user, calls } = await openPage("/apps/app7", stateApi({ run_state: "stopped" }));
+  it("starts a stopped App, and it shows Running again", async () => {
+    const { user, calls } = await openPage("/apps/app7", stateApi({ state: "stopped" }));
     expect(within(header()).getByText("Stopped")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Start" }));
 
-    expect(await within(header()).findByText("Live")).toBeInTheDocument();
+    expect(await within(header()).findByText("Running")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
       "/api/v1/apps/app7/start",
@@ -65,7 +64,7 @@ describe("an App's Stop and Start", () => {
 
   it("offers neither with no live Deployment", async () => {
     const failed = aDeployment({ id: "dep2", app_id: "app7", status: "failed" });
-    await openPage("/apps/app7", stateApi({}, [failed]));
+    await openPage("/apps/app7", stateApi({ state: "failed" }, [failed]));
 
     expect(screen.getByRole("button", { name: "Deploy" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
@@ -85,7 +84,7 @@ describe("an App's Stop and Start", () => {
       ]),
     );
     expect(await screen.findByRole("button", { name: "Restart" })).toBeEnabled();
-    expect(header()).toHaveTextContent("Live");
+    expect(header()).toHaveTextContent("Running");
   });
 
   it("disables Restart with a spinner while its request is pending, and shows a refusal inline", async () => {
@@ -127,11 +126,11 @@ describe("an App's Stop and Start", () => {
       "stop the container: Docker is unreachable",
     );
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
-    expect(header()).toHaveTextContent("Live");
+    expect(header()).toHaveTextContent("Running");
   });
 
   it("hides Usage while stopped", async () => {
-    const { calls } = await openPage("/apps/app7", stateApi({ run_state: "stopped" }));
+    const { calls } = await openPage("/apps/app7", stateApi({ state: "stopped" }));
 
     await screen.findByRole("region", { name: "Recent Deployments" });
     expect(screen.queryByRole("region", { name: "Usage" })).not.toBeInTheDocument();
@@ -139,7 +138,7 @@ describe("an App's Stop and Start", () => {
   });
 
   it("still marks the live Deployment Live in the history while stopped", async () => {
-    await openPage("/apps/app7/deployments", stateApi({ run_state: "stopped" }));
+    await openPage("/apps/app7/deployments", stateApi({ state: "stopped" }));
 
     const history = screen.getByRole("region", { name: "Deployments" });
     expect(within(history).getAllByRole("row")[1]).toHaveTextContent("Live");
@@ -161,7 +160,7 @@ describe("an App's Stop and Start", () => {
     expect(within(log).getByRole("log")).toHaveTextContent("serving");
 
     await user.click(screen.getByRole("button", { name: "Start" }));
-    await within(header()).findByText("Live");
+    await within(header()).findByText("Running");
 
     const next = eventSources.latest(logURL)!;
     expect(next).not.toBe(stream);

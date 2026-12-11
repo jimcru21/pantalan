@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Deployment, Project } from "@/api/generated/domain";
+import type { Project } from "@/api/generated/domain";
 import type { Node, NodeDockerInfo } from "@/api/generated/httpapi";
 import { anAppListItem, appsListApi } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
@@ -37,7 +37,6 @@ describe("the Overview's needs-attention block", () => {
         ...appsListApi([anAppListItem(), billing]),
         "GET /api/v1/projects": () =>
           json<Project[]>([aProject(), aProject({ id: "p2", name: "storefront" })]),
-        "GET /api/v1/apps/app7/deployments": () => json<Deployment[]>([failed, live]),
       },
     });
 
@@ -54,23 +53,38 @@ describe("the Overview's needs-attention block", () => {
     expect(attention).not.toHaveTextContent("hello");
   });
 
-  it("says the previous Deployment is still live only when one is", async () => {
+  it("says the previous Deployment is still live only while the App runs, asking for no Deployments", async () => {
     const api = {
       ...overviewApi(),
       ...appsListApi([billing]),
       "GET /api/v1/projects": () => json<Project[]>([aProject({ id: "p2", name: "storefront" })]),
-      "GET /api/v1/apps/app7/deployments": () => json<Deployment[]>([failed, live]),
     };
-    const { reload } = renderApp("/", { api });
+    const { reload, calls } = renderApp("/", { api });
     expect(await within(await block()).findByText(/still live/)).toHaveTextContent(
       "The previous Deployment is still live.",
     );
 
-    api["GET /api/v1/apps/app7/deployments"] = () => json<Deployment[]>([failed]);
+    Object.assign(api, appsListApi([{ ...billing, state: "failed" }]));
     reload();
     const attention = await block();
     await within(attention).findByText(/storefront/);
     expect(attention).not.toHaveTextContent("still live");
+    expect(calls.filter((c) => c.path.endsWith("/deployments"))).toEqual([]);
+  });
+
+  it("leaves out a stopped App whose newer Deployment failed", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...appsListApi([{ ...billing, state: "stopped" }]),
+        "GET /api/v1/node": () =>
+          json<Node>(aNode({ status: { level: "warn", reasons: ["Disk / has under 10% free"] } })),
+      },
+    });
+
+    const attention = await block();
+    expect(within(attention).getAllByRole("listitem")).toHaveLength(1);
+    expect(attention).not.toHaveTextContent("billing-worker");
   });
 
   it("opens the failed Deployment's log, and offers Redeploy when it resolved a commit", async () => {

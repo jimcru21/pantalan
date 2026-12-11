@@ -123,14 +123,10 @@ export function AppCards({
                   </div>
                 </div>
                 <p className="m-0 flex items-center gap-2">
-                  {latest ? (
-                    <>
-                      <AppStatus app={app} />
-                      {/* shortcut: the age redraws only when the list's data changes; add a ticking clock if it reads stale. */}
-                      <span className="text-muted-foreground">{formatAge(latest.created_at)}</span>
-                    </>
-                  ) : (
-                    <span className="text-muted-foreground">Never deployed</span>
+                  <AppStatus state={app.state} newest={latest} />
+                  {/* shortcut: the age redraws only when the list's data changes; add a ticking clock if it reads stale. */}
+                  {latest && (
+                    <span className="text-muted-foreground">{formatAge(latest.created_at)}</span>
                   )}
                 </p>
                 {latest?.status === DeploymentFailed && (

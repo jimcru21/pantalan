@@ -78,7 +78,7 @@ describe("the Projects page", () => {
           anAppListItem({
             id: "a2",
             project_id: "p1",
-            run_state: "stopped",
+            state: "stopped",
             latest_deployment: aDeployment({ app_id: "a2", status: "live" }),
           }),
         ],
@@ -98,7 +98,7 @@ describe("the Projects page", () => {
           anAppListItem({
             id: "a2",
             project_id: "p1",
-            run_state: "stopped",
+            state: "stopped",
             latest_deployment: aDeployment({ app_id: "a2", status: "building" }),
           }),
         ],
@@ -347,7 +347,7 @@ describe("a Project's page", () => {
     const domain = card.getByRole("link", { name: "web.example.com" });
     expect(domain).toHaveAttribute("href", "http://web.example.com");
     expect(domain).toHaveAttribute("target", "_blank");
-    expect(card.getByText("Live")).toBeInTheDocument();
+    expect(card.getByText("Running")).toBeInTheDocument();
     expect(card.getByText("2h ago")).toBeInTheDocument();
     expect(card.getByText("Branch")).toBeInTheDocument();
     expect(card.getByText("release")).toBeInTheDocument();
@@ -361,7 +361,7 @@ describe("a Project's page", () => {
           id: "a1",
           project_id: "p1",
           name: "web",
-          run_state: "stopped",
+          state: "stopped",
           latest_deployment: aDeployment({ app_id: "a1", status: "live" }),
         }),
       ]),
@@ -443,7 +443,7 @@ describe("a Project's page", () => {
     expect(card.queryByText("Branch")).not.toBeInTheDocument();
   });
 
-  it("says a never-deployed App's card was never deployed, with no age or revision", async () => {
+  it("says a never-deployed App's card is not deployed, with no age or revision", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [
         anAppListItem({
@@ -451,6 +451,7 @@ describe("a Project's page", () => {
           project_id: "p1",
           name: "api",
           domains: [aDomain({ enabled: false })],
+          state: "not_deployed",
           latest_deployment: undefined,
         }),
       ]),
@@ -458,7 +459,7 @@ describe("a Project's page", () => {
 
     const item = within(await screen.findByRole("list", { name: "Apps" })).getByRole("listitem");
     const card = within(item);
-    expect(card.getByText("Never deployed")).toBeInTheDocument();
+    expect(card.getByText("Not deployed")).toBeInTheDocument();
     expect(card.getByText("Off")).toBeInTheDocument();
     expect(card.getByText("Branch")).toBeInTheDocument();
     expect(card.getByText("main")).toBeInTheDocument();
