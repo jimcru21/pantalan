@@ -36,7 +36,8 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
 
 /**
  * The frame around every signed-in page: a dark sidebar that collapses to
- * an icon rail (remembered across reloads), then the page. Below the small
+ * an icon rail (remembered across reloads), then the page. The sidebar
+ * also holds Notifications, so there is no bar above the page. Below the small
  * breakpoint it is always the rail, so a phone has room for the page.
  */
 export function Shell() {
@@ -84,6 +85,11 @@ export function Shell() {
               </Link>
             </RailTip>
           ))}
+          <NotificationBell
+            className={navItem}
+            collapsed={collapsed}
+            label={<Label collapsed={collapsed}>Notifications</Label>}
+          />
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
           <RailTip collapsed={collapsed} tip="Settings">
@@ -136,12 +142,6 @@ export function Shell() {
         </div>
       </aside>
       <div className="min-w-0">
-        <header
-          aria-label="Top bar"
-          className="sticky top-0 z-10 flex h-12 items-center justify-end border-b bg-card px-6 max-sm:px-4"
-        >
-          <NotificationBell />
-        </header>
         <Outlet />
       </div>
       {signOut.isError && (

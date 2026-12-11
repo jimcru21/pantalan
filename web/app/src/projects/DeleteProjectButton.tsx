@@ -33,7 +33,7 @@ export function DeleteProjectButton({ project }: { project: Project }) {
   return (
     <Dialog
       label="Delete"
-      openerClass={buttonClass.secondary}
+      openerClass={buttonClass.danger}
       width="sm"
       described
       onOpen={() => del.reset()}

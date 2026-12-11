@@ -26,10 +26,11 @@ import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
 describe("the Node overview", () => {
-  it("names the Node in the top bar", async () => {
+  it("names the Node in the Overview's header", async () => {
     renderApp("/", { api: overviewApi() });
 
-    const top = await screen.findByRole("banner", { name: "Node" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+    const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText("node-1")).toBeInTheDocument();
     expect(top).toHaveTextContent("203.0.113.10 · Linux 6.12.38 · amd64");
     expect(top).toHaveTextContent("up 12d 4h 17m");
@@ -37,7 +38,7 @@ describe("the Node overview", () => {
     expect(within(top).getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
   });
 
-  it("shows the Node's Public IP in the top bar when it is known", async () => {
+  it("shows the Node's Public IP in the header when it is known", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -45,12 +46,12 @@ describe("the Node overview", () => {
       },
     });
 
-    const top = await screen.findByRole("banner", { name: "Node" });
+    const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText(/198\.51\.100\.7 · Linux/)).toBeInTheDocument();
     expect(top).not.toHaveTextContent("10.0.0.5");
   });
 
-  it("shows the address the request came in on in the top bar when the Public IP is unknown", async () => {
+  it("shows the address the request came in on in the header when the Public IP is unknown", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -58,7 +59,7 @@ describe("the Node overview", () => {
       },
     });
 
-    const top = await screen.findByRole("banner", { name: "Node" });
+    const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText(/10\.0\.0\.5 · Linux/)).toBeInTheDocument();
   });
 
@@ -148,7 +149,7 @@ describe("the Node overview", () => {
       },
     });
 
-    const top = await screen.findByRole("banner", { name: "Node" });
+    const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText("Node information unavailable")).toBeInTheDocument();
     expect(within(top).getByRole("button", { name: "Status: No Node information yet" }));
     const band = screen.getByRole("region", { name: "Node health" });

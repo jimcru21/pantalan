@@ -38,7 +38,7 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
   return (
     <Dialog
       label="Delete"
-      openerClass={buttonClass.small}
+      openerClass={buttonClass.dangerSmall}
       openerDisabled={!!db.activity}
       width="md"
       described

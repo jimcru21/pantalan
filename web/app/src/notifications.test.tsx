@@ -76,7 +76,7 @@ function webhookApi(host = ""): Api {
 }
 
 describe("the bell", () => {
-  it("counts the unseen Notifications in the top bar, and the sidebar has no Notifications entry", async () => {
+  it("counts the unseen Notifications in the sidebar, after its label", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -85,13 +85,13 @@ describe("the bell", () => {
     });
 
     const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
-    expect(bell.closest("header")).toHaveAttribute("aria-label", "Top bar");
-    expect(bell).toHaveTextContent(/^2$/);
     expect(
-      within(screen.getByRole("navigation", { name: "Dashboard" })).queryByRole("link", {
-        name: /Notifications/,
+      within(screen.getByRole("navigation", { name: "Dashboard" })).getByRole("button", {
+        name: "Notifications, 2 unseen",
       }),
-    ).not.toBeInTheDocument();
+    ).toBe(bell);
+    expect(bell).toHaveTextContent(/^Notifications2$/);
+    expect(screen.queryByRole("banner")).not.toBeInTheDocument();
   });
 
   it("shows no count while every Notification is seen", async () => {
@@ -100,7 +100,7 @@ describe("the bell", () => {
     });
 
     const bell = await screen.findByRole("button", { name: "Notifications" });
-    expect(bell).toHaveTextContent(/^$/);
+    expect(bell).toHaveTextContent(/^Notifications$/);
   });
 
   it("opens a panel of cards, newest first, and marks the shown ones seen", async () => {

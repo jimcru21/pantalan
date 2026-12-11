@@ -40,7 +40,7 @@ import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
-import { UsagePanel } from "@/components/usage";
+import { UsageFacts } from "@/components/usage";
 import {
   formatAge,
   formatRevision,
@@ -209,7 +209,7 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
               app={app}
               icon
               className={cn(
-                "text-sm font-semibold no-underline hover:underline",
+                "font-medium no-underline hover:underline",
                 stopped ? "text-muted-foreground" : "text-primary",
               )}
             />
@@ -232,6 +232,7 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
               </div>
             ))}
           </dl>
+          {app.state === AppStateRunning && <Usage appId={app.id} />}
         </>
       ) : (
         <p className="m-0">
@@ -247,8 +248,8 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
 
 /**
  * The Overview tab: why the newest Deployment failed, the out-of-memory
- * notice, what's on its way, memory and CPU while live and not stopped,
- * the App Log, the newest Deployments.
+ * notice, what's on its way, the App Log, the newest Deployments. Memory
+ * and CPU are in the header, on every tab.
  */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
@@ -263,7 +264,6 @@ export function AppOverviewTab() {
       )}
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
       <DeploymentsInProgress deployments={deployments} />
-      {app.state === AppStateRunning && <Usage appId={app.id} />}
       <AppLog
         app={app}
         liveID={live?.id}
@@ -328,7 +328,7 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
 function Usage({ appId }: { appId: string }) {
   const stats = useAppStats(appId, true);
   if (stats.error instanceof ApiError && stats.error.status === 409) return null;
-  return <UsagePanel stats={stats.data} />;
+  return <UsageFacts stats={stats.data} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */

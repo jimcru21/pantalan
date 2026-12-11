@@ -3,23 +3,30 @@ import { TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { DatabaseFailed, DatabaseStarting } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
-import { pillClass } from "@/apps/DeploymentStatus";
+import { idle, largePill, pillClass, spinning } from "@/apps/DeploymentStatus";
 import { Spinner } from "@/components/spinner";
 import { engines, sizeLabel } from "@/databases/engines";
 import { cn } from "@/lib/utils";
 
-const looks: Record<string, { label: string; className: string }> = {
-  starting: { label: "Starting", className: "bg-progress-soft text-progress" },
-  running: { label: "Running", className: "bg-ok-soft text-ok" },
-  stopped: { label: "Stopped", className: "bg-secondary text-muted-foreground" },
-  failed: { label: "Failed", className: "bg-destructive-soft text-destructive" },
+const looks: Record<string, { label: string; className: string; soft: string }> = {
+  starting: { label: "Starting", className: "text-progress", soft: "bg-progress-soft" },
+  running: { label: "Running", className: "text-ok", soft: "bg-ok-soft" },
+  stopped: { label: "Stopped", className: idle, soft: "bg-secondary" },
+  failed: { label: "Failed", className: "text-destructive", soft: "bg-destructive-soft" },
 };
 
-/** A Database's state as a pill, like a Deployment's status. */
-export function DatabaseState({ state }: { state: Database["state"] }) {
-  const look = looks[state] ?? { label: state, className: "bg-secondary text-muted-foreground" };
+/** A Database's state as a badge, like a Deployment's status; `large` in its page's header. */
+export function DatabaseState({ state, large }: { state: Database["state"]; large?: boolean }) {
+  const look = looks[state] ?? { label: state, className: idle, soft: "bg-secondary" };
   return (
-    <span className={cn(pillClass, look.className)}>
+    <span
+      className={cn(
+        pillClass,
+        look.className,
+        large && [largePill, look.soft],
+        state === DatabaseStarting && spinning,
+      )}
+    >
       {state === DatabaseStarting && <Spinner className="size-3" />}
       {look.label}
     </span>

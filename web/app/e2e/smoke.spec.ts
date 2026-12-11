@@ -14,9 +14,9 @@ test("signs in and sees the overview", async ({ page, admin }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page).toHaveURL("/");
-  // The top bar shows the Node's hostname, read by the binary from the
+  // The overview shows the Node's hostname, read by the binary from the
   // same machine the browser runs on.
-  await expect(page.getByRole("banner", { name: "Node" })).toContainText(hostname());
+  await expect(page.getByRole("region", { name: "Node", exact: true })).toContainText(hostname());
   await expect(page.getByRole("region", { name: "Node health" })).toBeVisible();
 });
 

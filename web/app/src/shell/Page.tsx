@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { cn } from "@/lib/utils";
 
 /** A link to another page, by its address and what it's called. */
 export type Crumb = { to: string; label: string };
@@ -9,8 +10,9 @@ export type Crumb = { to: string; label: string };
  * are the pages above this one, outermost first, shown as breadcrumbs ending
  * in this page's title; `up` links to the page above this one instead;
  * `actions` sit at the heading's end (e.g. a "New App" link), `badge`
- * beside the title and `meta` under it. With `tabs`, the heading is a
- * band across the page with the tabs along its bottom edge.
+ * beside the title and `meta` under it. The heading is always a band
+ * across the page, so every page starts the same way; `tabs` run along
+ * its bottom edge.
  */
 export function Page({
   title,
@@ -50,21 +52,13 @@ export function Page({
       {meta}
     </div>
   );
-  if (!tabs) {
-    return (
-      <main className="grid min-w-0 content-start gap-5 p-6">
-        {heading}
-        {children}
-      </main>
-    );
-  }
   return (
     <main className="grid min-w-0 content-start">
-      <div className="grid gap-4 border-b bg-card px-6 pt-5">
+      <div className={cn("grid gap-4 border-b bg-card px-6 pt-5 max-sm:px-4", !tabs && "pb-5")}>
         {heading}
         {tabs}
       </div>
-      <div className="grid min-w-0 content-start gap-5 p-6">{children}</div>
+      <div className="grid min-w-0 content-start gap-5 p-6 max-sm:p-4">{children}</div>
     </main>
   );
 }

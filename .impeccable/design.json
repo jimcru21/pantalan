@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T06:37:33.496Z",
+  "title": "Design System: Pantalan Dashboard",
+  "extensions": {
+    "colorMeta": {
+      "night-water": {
+        "role": "neutral",
+        "displayName": "Night Water",
+        "canonical": "#0a141c",
+        "tonalRamp": [
+          "color-mix(in oklch, #0a141c 60%, #000)",
+          "color-mix(in oklch, #0a141c 70%, #000)",
+          "color-mix(in oklch, #0a141c 80%, #000)",
+          "color-mix(in oklch, #0a141c 90%, #000)",
+          "color-mix(in oklch, #0a141c 95%, #fff)",
+          "color-mix(in oklch, #0a141c 83%, #fff)",
+          "color-mix(in oklch, #0a141c 71%, #fff)",
+          "color-mix(in oklch, #0a141c 60%, #fff)"
+        ]
+      },
+      "deck": {
+        "role": "neutral",
+        "displayName": "Deck",
+        "canonical": "#111f2a",
+        "tonalRamp": [
+          "color-mix(in oklch, #111f2a 60%, #000)",
+          "color-mix(in oklch, #111f2a 70%, #000)",
+          "color-mix(in oklch, #111f2a 80%, #000)",
+          "color-mix(in oklch, #111f2a 90%, #000)",
+          "color-mix(in oklch, #111f2a 95%, #fff)",
+          "color-mix(in oklch, #111f2a 83%, #fff)",
+          "color-mix(in oklch, #111f2a 71%, #fff)",
+          "color-mix(in oklch, #111f2a 60%, #fff)"
+        ]
+      },
+      "beacon-blue": {
+        "role": "primary",
+        "displayName": "Beacon Blue",
+        "canonical": "#6aa9f2",
+        "tonalRamp": [
+          "color-mix(in oklch, #6aa9f2 60%, #000)",
+          "color-mix(in oklch, #6aa9f2 70%, #000)",
+          "color-mix(in oklch, #6aa9f2 80%, #000)",
+          "color-mix(in oklch, #6aa9f2 90%, #000)",
+          "color-mix(in oklch, #6aa9f2 95%, #fff)",
+          "color-mix(in oklch, #6aa9f2 83%, #fff)",
+          "color-mix(in oklch, #6aa9f2 71%, #fff)",
+          "color-mix(in oklch, #6aa9f2 60%, #fff)"
+        ]
+      },
+      "harbor-blue": {
+        "role": "primary",
+        "displayName": "Harbor Blue",
+        "canonical": "#0e5fb8",
+        "tonalRamp": [
+          "color-mix(in oklch, #0e5fb8 60%, #000)",
+          "color-mix(in oklch, #0e5fb8 70%, #000)",
+          "color-mix(in oklch, #0e5fb8 80%, #000)",
+          "color-mix(in oklch, #0e5fb8 90%, #000)",
+          "color-mix(in oklch, #0e5fb8 95%, #fff)",
+          "color-mix(in oklch, #0e5fb8 83%, #fff)",
+          "color-mix(in oklch, #0e5fb8 71%, #fff)",
+          "color-mix(in oklch, #0e5fb8 60%, #fff)"
+        ]
+      },
+      "pier-navy": {
+        "role": "neutral",
+        "displayName": "Pier Navy",
+        "canonical": "#071018",
+        "tonalRamp": [
+          "color-mix(in oklch, #071018 60%, #000)",
+          "color-mix(in oklch, #071018 70%, #000)",
+          "color-mix(in oklch, #071018 80%, #000)",
+          "color-mix(in oklch, #071018 90%, #000)",
+          "color-mix(in oklch, #071018 95%, #fff)",
+          "color-mix(in oklch, #071018 83%, #fff)",
+          "color-mix(in oklch, #071018 71%, #fff)",
+          "color-mix(in oklch, #071018 60%, #fff)"
+        ]
+      },
+      "signal-green": {
+        "role": "secondary",
+        "displayName": "Signal Green",
+        "canonical": "#5fd693",
+        "tonalRamp": [
+          "color-mix(in oklch, #5fd693 60%, #000)",
+          "color-mix(in oklch, #5fd693 70%, #000)",
+          "color-mix(in oklch, #5fd693 80%, #000)",
+          "color-mix(in oklch, #5fd693 90%, #000)",
+          "color-mix(in oklch, #5fd693 95%, #fff)",
+          "color-mix(in oklch, #5fd693 83%, #fff)",
+          "color-mix(in oklch, #5fd693 71%, #fff)",
+          "color-mix(in oklch, #5fd693 60%, #fff)"
+        ]
+      },
+      "flare-red": {
+        "role": "secondary",
+        "displayName": "Flare Red",
+        "canonical": "#ff9c94",
+        "tonalRamp": [
+          "color-mix(in oklch, #ff9c94 60%, #000)",
+          "color-mix(in oklch, #ff9c94 70%, #000)",
+          "color-mix(in oklch, #ff9c94 80%, #000)",
+          "color-mix(in oklch, #ff9c94 90%, #000)",
+          "color-mix(in oklch, #ff9c94 95%, #fff)",
+          "color-mix(in oklch, #ff9c94 83%, #fff)",
+          "color-mix(in oklch, #ff9c94 71%, #fff)",
+          "color-mix(in oklch, #ff9c94 60%, #fff)"
+        ]
+      },
+      "dusk-violet": {
+        "role": "secondary",
+        "displayName": "Dusk Violet",
+        "canonical": "#b9a6ff",
+        "tonalRamp": [
+          "color-mix(in oklch, #b9a6ff 60%, #000)",
+          "color-mix(in oklch, #b9a6ff 70%, #000)",
+          "color-mix(in oklch, #b9a6ff 80%, #000)",
+          "color-mix(in oklch, #b9a6ff 90%, #000)",
+          "color-mix(in oklch, #b9a6ff 95%, #fff)",
+          "color-mix(in oklch, #b9a6ff 83%, #fff)",
+          "color-mix(in oklch, #b9a6ff 71%, #fff)",
+          "color-mix(in oklch, #b9a6ff 60%, #fff)"
+        ]
+      },
+      "lantern-amber": {
+        "role": "secondary",
+        "displayName": "Lantern Amber",
+        "canonical": "#f5c66b",
+        "tonalRamp": [
+          "color-mix(in oklch, #f5c66b 60%, #000)",
+          "color-mix(in oklch, #f5c66b 70%, #000)",
+          "color-mix(in oklch, #f5c66b 80%, #000)",
+          "color-mix(in oklch, #f5c66b 90%, #000)",
+          "color-mix(in oklch, #f5c66b 95%, #fff)",
+          "color-mix(in oklch, #f5c66b 83%, #fff)",
+          "color-mix(in oklch, #f5c66b 71%, #fff)",
+          "color-mix(in oklch, #f5c66b 60%, #fff)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "A page's h1 in its header band."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "A Node health reading."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Panel and dialog titles, App names in tables."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running text."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Breadcrumbs, meta line, table cells, badges."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Table column headings."
+      },
+      "count": {
+        "displayName": "Count",
+        "purpose": "Tab counts and the unseen chip."
+      },
+      "machine": {
+        "displayName": "Machine",
+        "purpose": "Hostnames, refs, digests, ports, images, IDs."
+      },
+      "log": {
+        "displayName": "Log",
+        "purpose": "App, Deployment and Database Logs."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card",
+        "value": "0 0 #0000",
+        "purpose": "Cards rest flat; transparent so focus rings still draw."
+      },
+      {
+        "name": "dialog",
+        "value": "0 16px 40px rgb(0 0 0 / 0.55)",
+        "purpose": "Dialogs and the sign-out toast (0.22 alpha in light)."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration-hover",
+        "value": "120ms",
+        "purpose": "A hover's change."
+      },
+      {
+        "name": "duration-open",
+        "value": "200ms",
+        "purpose": "A dialog, panel or sidebar opening."
+      },
+      {
+        "name": "duration-spin",
+        "value": "800ms",
+        "purpose": "A spinner's turn."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px",
+        "purpose": "Below it the sidebar is always the icon rail and page padding drops to 16px."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action in a header or form (Deploy, Add, Save).",
+      "html": "<button class=\"ds-btn ds-btn-primary\">Deploy</button>",
+      "css": ".ds-btn{font-family:'Instrument Sans',system-ui,sans-serif;font-size:14px;line-height:1.45;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:7px;border:1px solid #24384a;background:#111f2a;color:#e3ebf0;font-weight:500;cursor:pointer;outline:none}.ds-btn-primary{background:#6aa9f2;border-color:transparent;color:#06121c;font-weight:600;transition:filter 120ms}.ds-btn-primary:hover{filter:brightness(1.1)}.ds-btn-primary:focus-visible{box-shadow:0 0 0 3px rgb(106 169 242/.5)}.ds-btn-primary:active{filter:brightness(.95)}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Every other action (Restart, Rename, Cancel).",
+      "html": "<button class=\"ds-btn2\">Restart</button>",
+      "css": ".ds-btn2{font-family:'Instrument Sans',system-ui,sans-serif;font-size:14px;line-height:1.45;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:7px;border:1px solid #24384a;background:#111f2a;color:#e3ebf0;font-weight:500;cursor:pointer}.ds-btn2:hover{background:#1c2e3c}.ds-btn2:focus-visible{outline:2px solid rgb(106 169 242/.5);outline-offset:2px}.ds-btn2:active{background:#24384a}"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Stop and Delete: red so it never reads as Restart or Rename; Stop is set apart by a rule.",
+      "html": "<span class=\"ds-group\"><button class=\"ds-danger\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"2\"/></svg>Stop</button><span class=\"ds-rule\"></span><button class=\"ds-danger ds-neutral\">Restart</button></span>",
+      "css": ".ds-group{display:inline-flex;align-items:center;gap:8px}.ds-rule{width:1px;height:20px;background:#24384a;margin:0 4px}.ds-danger{font-family:'Instrument Sans',system-ui,sans-serif;font-size:14px;line-height:1.45;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:7px;border:1px solid rgb(255 156 148/.4);background:#111f2a;color:#ff9c94;font-weight:500;cursor:pointer}.ds-danger:hover{background:#3a1917}.ds-danger:focus-visible{outline:2px solid rgb(106 169 242/.5);outline-offset:2px}.ds-danger:active{background:#3a1917}.ds-neutral{border-color:#24384a;color:#e3ebf0}.ds-neutral:hover{background:#1c2e3c}"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "A state in the glossary's word after a shape-coded dot: filled when settled, a ring when idle.",
+      "html": "<span class=\"ds-st ds-ok\">Live</span> <span class=\"ds-st ds-bad\">Failed</span> <span class=\"ds-st ds-idle\">Superseded</span>",
+      "css": ".ds-st{font-family:'Instrument Sans',system-ui,sans-serif;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.ds-st::before{content:\"\";width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor;background:currentColor;box-sizing:border-box}.ds-ok{color:#5fd693}.ds-bad{color:#ff9c94}.ds-idle{color:#93a5b2}.ds-idle::before{background:transparent}"
+    },
+    {
+      "name": "Status Badge, header",
+      "kind": "chip",
+      "refersTo": "status-badge-large",
+      "description": "The large badge beside a page's title, on the status's soft tint.",
+      "html": "<span class=\"ds-stl\">Running</span>",
+      "css": ".ds-stl{font-family:'Instrument Sans',system-ui,sans-serif;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:9999px;background:#12301f;color:#5fd693}.ds-stl::before{content:\"\";width:8px;height:8px;border-radius:50%;background:currentColor}"
+    },
+    {
+      "name": "Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A titled region for a log, a table or a form; flat on its border.",
+      "html": "<section class=\"ds-panel\"><header class=\"ds-ph\"><h2>Recent Deployments</h2><a href=\"#\">All Deployments</a></header><p class=\"ds-pb\">3 older</p></section>",
+      "css": ".ds-panel{font-family:'Instrument Sans',system-ui,sans-serif;background:#111f2a;border:1px solid #24384a;border-radius:10px;color:#e3ebf0;overflow:hidden}.ds-ph{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #24384a}.ds-ph h2{margin:0;font-size:14px;font-weight:600}.ds-ph a{color:#6aa9f2;font-size:13px;font-weight:500;text-decoration:none}.ds-ph a:hover{text-decoration:underline}.ds-ph a:focus-visible{outline:2px solid rgb(106 169 242/.5)}.ds-pb{margin:0;padding:10px 16px;font-size:13px;color:#93a5b2}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "A text field inside a labelled Field.",
+      "html": "<input class=\"ds-input\" placeholder=\"shop.example.com\">",
+      "css": ".ds-input{font-family:'JetBrains Mono',monospace;font-size:13px;width:280px;background:#111f2a;color:#e3ebf0;border:1px solid #24384a;border-radius:7px;padding:9px 11px;outline:none}.ds-input:hover{border-color:#2f4a60}.ds-input:focus-visible,.ds-input:focus{border-color:#6aa9f2;box-shadow:0 0 0 3px #1c2e3c}.ds-input:active{border-color:#6aa9f2}"
+    },
+    {
+      "name": "Sidebar Entry",
+      "kind": "nav",
+      "refersTo": "sidebar",
+      "description": "A navy sidebar row; Notifications carries its unseen count.",
+      "html": "<nav class=\"ds-side\"><a class=\"ds-item ds-on\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"9\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\" rx=\"1\"/><rect x=\"3\" y=\"16\" width=\"7\" height=\"5\" rx=\"1\"/></svg>Overview</a><a class=\"ds-item\" href=\"#\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\"><path d=\"M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9\"/><path d=\"M10.3 21a1.94 1.94 0 0 0 3.4 0\"/></svg>Notifications<span class=\"ds-count\">3</span></a></nav>",
+      "css": ".ds-side{font-family:'Instrument Sans',system-ui,sans-serif;background:#071018;padding:8px;width:204px;display:grid;gap:2px}.ds-item{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:7px;color:#a9bac6;text-decoration:none;font-size:14px}.ds-item:hover,.ds-item:focus-visible{background:rgb(255 255 255/.08);color:#fff;outline:none}.ds-item:active{background:rgb(255 255 255/.12)}.ds-on{background:rgb(255 255 255/.08);color:#fff}.ds-count{margin-left:auto;min-width:18px;padding:0 6px;border-radius:9999px;background:#0e5fb8;color:#fff;font-size:12px;font-weight:600;text-align:center;line-height:18px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Harbor Master's Board",
+    "overview": "The Dashboard is the board a harbor master reads at a glance: which boats are in, which are loading, which ran aground. Every App, Deployment and Database has one state, and the board says it first, in the glossary's word, before any detail. The Admin is running other people's sites, often late and alone, so the board is calm when things are fine and plain about failure when they're not. Nothing on it is decoration. Night water, a lit deck, signal colours that mean exactly one thing each.\n\nIt is a working tool for one person who also scripts the same work through the API. It favours familiar product patterns (a sidebar, breadcrumbs, tabs, tables) over invention, and spends its character on precision: the state badge, the one header band every page starts with, the line between what a person named and what a machine named, and danger that looks dangerous.\n\nDark is the default and the base palette. Light applies only when the Admin picks it. The sidebar and the logs stay navy in both themes, so the frame and the terminal feel the same whichever theme the content takes.",
+    "keyCharacteristics": [
+      "State first: the glossary word and a shape-coded dot, larger in a page's header.",
+      "One header band on every page: breadcrumbs, title with state, one meta line, actions, tabs.",
+      "Flat cards resting on their borders; only dialogs are lifted.",
+      "Two typefaces with fixed jobs: Instrument Sans for what people named, JetBrains Mono for what machines named.",
+      "Restrained colour: one blue for action and selection, four signal colours for state, nothing decorative."
+    ],
+    "rules": [
+      {
+        "name": "The One Meaning Rule",
+        "body": "A signal colour means its state and only that state. Green is never decoration, and red is never a brand accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The Navy Frame Rule",
+        "body": "The sidebar and the logs are navy in both themes. Theme tokens that change with the theme (`--destructive`, `--muted-foreground`) never colour text on the navy; the log has its own `--log-*` tokens.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mono Means Machine Rule",
+        "body": "JetBrains Mono for anything a machine named: hostnames, refs, digests, ports, images, IDs, container and internal names. Instrument Sans for anything a person named: Apps, Projects, Databases, headings. A Revision always reads `ref @ digest`.",
+        "section": "typography"
+      },
+      {
+        "name": "The Fixed Scale Rule",
+        "body": "Sizes come from the rem scale above. No fluid type and no sizes between steps.",
+        "section": "typography"
+      },
+      {
+        "name": "The Resting Card Rule",
+        "body": "A card never casts a shadow. If something must look lifted, it is a dialog.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** say a state with the status badge and the glossary's word, large in the page header and plain in rows.",
+      "**Do** start every page with the `Page` header band, and put its two or three live facts in the meta line.",
+      "**Do** use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule.",
+      "**Do** set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.",
+      "**Do** keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).",
+      "**Do** keep the sidebar and the logs Pier Navy in both themes, and colour log text only with the `--log-*` tokens.",
+      "**Do** truncate long machine names with an ellipsis and keep the full value in a tooltip."
+    ],
+    "donts": [
+      "**Don't** use a signal colour for anything but its state: no green highlights, no red accents, no violet decoration.",
+      "**Don't** add a bar above the page, or a second header style for one page.",
+      "**Don't** put two or three numbers in a titled panel of their own.",
+      "**Don't** make Stop or Delete look like Restart or Rename.",
+      "**Don't** set a person-chosen name in monospace, or a machine name in the sans.",
+      "**Don't** give a resting card a shadow, or a status badge a tint outside a page header.",
+      "**Don't** use type sizes between the scale's steps, or fluid type."
+    ]
+  }
+}

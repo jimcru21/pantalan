@@ -4,13 +4,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatLoad, formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** The slim bar naming the Node, with its status dot. */
-export function TopBar({ node }: { node: Node | undefined }) {
+/** The Overview header's line naming the Node, with its status dot. */
+export function NodeSummary({ node }: { node: Node | undefined }) {
   const host = node?.host;
   return (
-    <header
+    <section
       aria-label="Node"
-      className="flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-card px-6 py-2 max-sm:px-4"
+      className="flex min-h-5 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground"
     >
       {node && (
         <>
@@ -18,24 +18,30 @@ export function TopBar({ node }: { node: Node | undefined }) {
             <StatusDot status={node.status} />
             {host ? (
               <>
-                <b className="whitespace-nowrap">{host.hostname}</b>
-                <span className="truncate font-mono text-code text-muted-foreground">
+                <span className="font-mono text-code font-semibold whitespace-nowrap text-foreground">
+                  {host.hostname}
+                </span>
+                <span className="truncate font-mono text-code">
                   {node.public_ip ?? node.ip} · {host.os} · {node.arch}
                 </span>
               </>
             ) : (
-              <b>Node information unavailable</b>
+              <b className="text-foreground">Node information unavailable</b>
             )}
           </div>
           {host && (
-            <div className="flex gap-3 text-xs whitespace-nowrap text-muted-foreground">
-              <span>up {formatUptime(host.uptime_seconds)}</span>
-              <span>load {host.load.map(formatLoad).join(" ")}</span>
+            <div className="flex gap-5 whitespace-nowrap">
+              <span>
+                up <span className="text-foreground">{formatUptime(host.uptime_seconds)}</span>
+              </span>
+              <span>
+                load <span className="text-foreground">{host.load.map(formatLoad).join(" ")}</span>
+              </span>
             </div>
           )}
         </>
       )}
-    </header>
+    </section>
   );
 }
 

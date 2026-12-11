@@ -120,7 +120,7 @@ describe("the Overview's App list", () => {
     const [failed, stopped] = await rows();
     expect(within(failed!).getAllByRole("link")[0]).toHaveTextContent("failed");
     expect(within(stopped!).getAllByRole("link")[0]).toHaveTextContent("stopped");
-    expect(within(stopped!).getByText("Stopped")).toHaveClass("bg-secondary");
+    expect(within(stopped!).getByText("Stopped")).toHaveClass("text-muted-foreground");
     expect(stopped).not.toHaveTextContent("Live");
   });
 
@@ -205,7 +205,7 @@ describe("the Overview's App list", () => {
 });
 
 describe("the Overview's Node health panel", () => {
-  it("sits beside the App list, after it in reading order so it stacks under it, above the Docker tabs", async () => {
+  it("sits above the App list, as a strip across the page, before the Docker tabs", async () => {
     renderApp("/", {
       api: { ...overviewApi(), ...projectsApi, ...appsListApi([anAppListItem()]) },
     });
@@ -215,7 +215,7 @@ describe("the Overview's Node health panel", () => {
     expect(within(health).getByText("last 10 minutes")).toBeInTheDocument();
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(follows(await list(), health)).toBe(true);
-    expect(follows(health, screen.getByRole("tablist"))).toBe(true);
+    expect(follows(health, await list())).toBe(true);
+    expect(follows(await list(), screen.getByRole("tablist"))).toBe(true);
   });
 });
