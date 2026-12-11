@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,9 +39,12 @@ type usageBody struct {
 		Requests    *float64 `json:"requests"`
 		Errors      *float64 `json:"errors"`
 		P95Ms       *float64 `json:"p95_ms"`
+		Connections *float64 `json:"connections"`
+		DataBytes   *float64 `json:"data_bytes"`
 	} `json:"buckets"`
-	NoLimit     bool `json:"no_limit"`
-	Deployments []struct {
+	MaxConnections int  `json:"max_connections"`
+	NoLimit        bool `json:"no_limit"`
+	Deployments    []struct {
 		ID       string `json:"id"`
 		Revision string `json:"revision"`
 		LiveAt   string `json:"live_at"`
@@ -345,6 +349,52 @@ func TestAnAppsTrafficIsSummedWithItsP95HighestPerGroupEvenWhileItIsDown(t *test
 	g := s.usage("/api/v1/apps/"+app+"/usage", "24h").Buckets[287]
 	if g.At != "2026-01-02T03:05:00Z" || val(g.Requests) != 15 || val(g.Errors) != 6 || val(g.P95Ms) != 250 {
 		t.Errorf("24h's last group = %+v at %s, want 15 requests, 6 5xx and p95 250 ms", g, g.At)
+	}
+}
+
+func TestADatabasesMinuteHoldsItsOpenConnectionsAndDataSizeAgainstItsSizesMaximum(t *testing.T) {
+	s := newSeam(t)
+	db := s.runningDatabaseFrom(databaseBody(s.project(), "main", "size", `"medium"`))
+	s.clock.advance(55 * time.Second) // to 03:05:00, a whole 5 minutes
+	running := func(state string) {
+		s.docker.change(func(d *fakeDocker) {
+			d.summary.Containers = []nodeinfo.Container{{ID: "c-db", State: state, Labels: map[string]string{domain.DatabaseLabel: db}}}
+			d.stats = map[string]nodeinfo.ContainerStats{"c-db": {MemUsed: 50 << 20, MemLimit: 512 << 20}}
+		})
+	}
+	running("running")
+	s.runtime.execAnswers(0, "12 3000000\n") // connections, data bytes
+	s.usageMinute()                          // 03:06
+	s.runtime.execAnswers(0, "7\t5000000\n")
+	s.usageMinute() // 03:07
+	s.runtime.execAnswers(2, "psql: error: connection refused")
+	s.usageMinute() // 03:08: the query failed, a gap
+	s.runtime.execAnswers(0, "9 6000000\n")
+	running("exited")
+	s.usageMinute() // 03:09: stopped, a gap
+
+	u := s.usage("/api/v1/databases/"+db+"/usage", "1h")
+	if u.MaxConnections != 50 {
+		t.Errorf("max_connections = %d, want 50, the Medium Size's", u.MaxConnections)
+	}
+	for i, want := range []struct{ connections, data float64 }{{12, 3000000}, {7, 5000000}, {-1, -1}, {-1, -1}} {
+		b := u.Buckets[56+i]
+		if val(b.Connections) != want.connections || val(b.DataBytes) != want.data {
+			t.Errorf("%s: %v connections, %v bytes, want %v and %v (-1 a gap)", b.At, val(b.Connections), val(b.DataBytes), want.connections, want.data)
+		}
+	}
+	if b := u.Buckets[58]; val(b.MemoryUsed) != 50<<20 {
+		t.Errorf("03:08 memory = %v, want 50 MiB: only the query failed", val(b.MemoryUsed))
+	}
+	g := s.usage("/api/v1/databases/"+db+"/usage", "24h").Buckets[287]
+	if g.At != "2026-01-02T03:05:00Z" || val(g.Connections) != 12 || val(g.DataBytes) != 5000000 {
+		t.Errorf("24h's last group = %v connections, %v bytes at %s, want the highest, 12, and the last, 5000000, at 03:05", val(g.Connections), val(g.DataBytes), g.At)
+	}
+	if log := s.notifyLog.String(); !strings.Contains(log, "connection refused") {
+		t.Errorf("log = %q, want the failed query logged", log)
+	}
+	if got := s.get("/api/v1/notifications", withToken(adminToken)); strings.Contains(got.body, db) {
+		t.Errorf("notifications = %q, want none for a failed query", got.body)
 	}
 }
 

@@ -20,8 +20,8 @@ func (s *Store) AddUsagePoints(ctx context.Context, points []service.UsagePoint)
 					p95 = t.P95.Milliseconds()
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO usage_points (subject, at, cpu, memory_used, memory_limit, requests, errors, p95_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				p.Subject, p.At.Unix(), p.CPU, nullable(p.MemoryUsed), nullable(p.MemoryLimit), requests, errors, p95); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO usage_points (subject, at, cpu, memory_used, memory_limit, requests, errors, p95_ms, connections, data_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				p.Subject, p.At.Unix(), p.CPU, nullable(p.MemoryUsed), nullable(p.MemoryLimit), requests, errors, p95, nullable(p.Connections), nullable(p.DataBytes)); err != nil {
 				return err
 			}
 		}
@@ -40,7 +40,7 @@ func nullable(v *uint64) any {
 // ListUsagePoints returns subject's points from from up to, not
 // including, to, oldest first.
 func (s *Store) ListUsagePoints(ctx context.Context, subject string, from, to time.Time) ([]service.UsagePoint, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT at, cpu, memory_used, memory_limit, requests, errors, p95_ms FROM usage_points WHERE subject = ? AND at >= ? AND at < ? ORDER BY at`,
+	rows, err := s.db.QueryContext(ctx, `SELECT at, cpu, memory_used, memory_limit, requests, errors, p95_ms, connections, data_bytes FROM usage_points WHERE subject = ? AND at >= ? AND at < ? ORDER BY at`,
 		subject, from.Unix(), to.Unix())
 	if err != nil {
 		return nil, err
@@ -50,8 +50,8 @@ func (s *Store) ListUsagePoints(ctx context.Context, subject string, from, to ti
 	for rows.Next() {
 		var at int64
 		var cpu sql.NullFloat64
-		var used, limit, requests, errors, p95 sql.NullInt64
-		if err := rows.Scan(&at, &cpu, &used, &limit, &requests, &errors, &p95); err != nil {
+		var used, limit, requests, errors, p95, connections, data sql.NullInt64
+		if err := rows.Scan(&at, &cpu, &used, &limit, &requests, &errors, &p95, &connections, &data); err != nil {
 			return nil, err
 		}
 		p := service.UsagePoint{Subject: subject, At: time.Unix(at, 0).UTC()}
@@ -64,6 +64,10 @@ func (s *Store) ListUsagePoints(ctx context.Context, subject string, from, to ti
 		}
 		if requests.Valid {
 			p.Traffic = &service.Traffic{Requests: uint64(requests.Int64), Errors: uint64(errors.Int64), P95: time.Duration(p95.Int64) * time.Millisecond}
+		}
+		if connections.Valid {
+			c, d := uint64(connections.Int64), uint64(data.Int64)
+			p.Connections, p.DataBytes = &c, &d
 		}
 		points = append(points, p)
 	}

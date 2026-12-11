@@ -184,7 +184,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Log: log, Now: e.Now})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 
 	r := &Running{
 		Deployer:      deployer,

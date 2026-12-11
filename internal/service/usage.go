@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -37,6 +38,9 @@ type UsagePoint struct {
 	// Traffic is the App's, nil for a Database or an App the proxy has
 	// no route for.
 	Traffic *Traffic
+	// Connections are a Database's open connections and DataBytes the
+	// size of its data, nil for an App or when its query failed.
+	Connections, DataBytes *uint64
 }
 
 // Traffic (see GLOSSARY.md) is the requests the proxy passed to one App
@@ -98,8 +102,10 @@ type UsageDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Databases   DatabaseRepository
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Runtime runs each Database's usage query in its container (ADR 0008).
+	Runtime Runtime
+	Log     *slog.Logger
+	Now     func() time.Time
 }
 
 // UsageService records the Usage of Apps and Databases (Run) and answers
@@ -179,6 +185,11 @@ func (u *UsageService) read(ctx context.Context, at time.Time) []UsagePoint {
 	for _, d := range live {
 		liveOf[d.AppID] = d.ID
 	}
+	dbs, err := u.deps.Databases.ListDatabases(ctx)
+	if err != nil {
+		u.deps.Log.Error("read usage: list databases", "err", err)
+		return nil
+	}
 	before := u.before
 	u.before = make(map[string]ContainerUsage, len(read))
 	var points []UsagePoint
@@ -199,10 +210,38 @@ func (u *UsageService) read(ctx context.Context, at time.Time) []UsagePoint {
 			cpu := float64(c.CPUTotal-b.CPUTotal) / float64(c.SystemCPUTotal-b.SystemCPUTotal) * float64(max(c.CPUs, 1))
 			p.CPU = &cpu
 		}
+		if i := slices.IndexFunc(dbs, func(db domain.Database) bool { return db.ID == c.Database }); i >= 0 {
+			p.Connections, p.DataBytes = u.queryDatabase(ctx, dbs[i])
+		}
 		points = append(points, p)
 	}
 	return points
 }
+
+// queryDatabase runs db's usage query, answering its open connections and
+// data size, or nil for both, logged, when it fails: a gap, not a
+// Notification.
+func (u *UsageService) queryDatabase(ctx context.Context, db domain.Database) (connections, dataBytes *uint64) {
+	ctx, cancel := context.WithTimeout(ctx, databaseQueryTimeout)
+	defer cancel()
+	code, out, err := u.deps.Runtime.Exec(ctx, databaseContainerName(db.ID), DatabaseUsageCommand(db))
+	if err == nil && code != 0 {
+		err = fmt.Errorf("exit %d: %s", code, strings.TrimSpace(out))
+	}
+	var c, d uint64
+	if err == nil {
+		c, d, err = ParseDatabaseUsage(out)
+	}
+	if err != nil {
+		u.deps.Log.Warn("read database usage", "database", db.ID, "err", err)
+		return nil, nil
+	}
+	return &c, &d
+}
+
+// databaseQueryTimeout bounds one Database's usage query, so a stuck one
+// can't hold up the minute's points.
+const databaseQueryTimeout = 10 * time.Second
 
 // UsageRange is a range the Usage is answered over, in groups of Step.
 type UsageRange struct {
@@ -228,6 +267,8 @@ type UsageBucket struct {
 	// with a request.
 	Requests, Errors *uint64
 	P95              *time.Duration
+	// Connections is the highest; DataBytes the last.
+	Connections, DataBytes *uint64
 }
 
 // Usage is a subject's Usage over a range: every group, oldest first,
@@ -274,12 +315,24 @@ func (u *UsageService) App(ctx context.Context, id, rangeName string) (AppUsage,
 	return out, nil
 }
 
+// DatabaseUsage is a Database's Usage and the most connections its Size
+// accepts.
+type DatabaseUsage struct {
+	Usage
+	MaxConnections int
+}
+
 // Database answers the Usage of the Database with ID id, as App does.
-func (u *UsageService) Database(ctx context.Context, id, rangeName string) (Usage, error) {
-	if _, err := u.deps.Databases.GetDatabase(ctx, id); err != nil {
-		return Usage{}, err
+func (u *UsageService) Database(ctx context.Context, id, rangeName string) (DatabaseUsage, error) {
+	db, err := u.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return DatabaseUsage{}, err
 	}
-	return u.usage(ctx, id, rangeName)
+	usage, err := u.usage(ctx, id, rangeName)
+	if err != nil {
+		return DatabaseUsage{}, err
+	}
+	return DatabaseUsage{Usage: usage, MaxConnections: domain.DatabaseSizes[db.Size].Connections}, nil
 }
 
 func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Usage, error) {
@@ -319,6 +372,9 @@ func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Us
 			if t.Requests > 0 {
 				b.P95 = highest(b.P95, t.P95)
 			}
+		}
+		if p.Connections != nil {
+			b.Connections, b.DataBytes = highest(b.Connections, *p.Connections), p.DataBytes // points come oldest first
 		}
 	}
 	for i := range buckets {

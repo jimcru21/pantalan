@@ -728,6 +728,26 @@ export interface UsageBucket {
   memory_limit: number | null;
 }
 /**
+ * DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
+ * Database's Usage as Usage has it with its connections and data size in
+ * each group, and the most connections its Size accepts.
+ */
+export interface DatabaseUsage {
+  range: string;
+  step_seconds: number /* int */;
+  buckets: DatabaseUsageBucket[];
+  max_connections: number /* int */;
+}
+/**
+ * DatabaseUsageBucket is one group of a Database's: its Usage, the
+ * highest of its open connections and the last size of its data, in
+ * bytes. Both are null where its query failed.
+ */
+export interface DatabaseUsageBucket extends UsageBucket {
+  connections: number | null;
+  data_bytes: number | null;
+}
+/**
  * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage as
  * Usage has it with its Traffic in each group, whether it has no memory
  * Limit (its memory limit is then the Node's memory), and its
