@@ -9,9 +9,11 @@ import {
   useNodeDocker,
   useNodeEvents,
   useNodeImages,
+  useNodeUsage,
 } from "@/api/node";
 import { Alert, ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { NodeCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import {
   formatBytes,
   formatCount,
@@ -22,13 +24,14 @@ import {
 } from "@/lib/format";
 
 /** The Overview's tabs, by name. */
-export type NodeTab = "containers" | "images" | "docker" | "events";
+export type NodeTab = "containers" | "images" | "docker" | "events" | "usage";
 
 const tabs: { value: NodeTab; label: string; panel: () => ReactNode }[] = [
   { value: "containers", label: "Containers", panel: ContainersTab },
   { value: "images", label: "Images", panel: ImagesTab },
   { value: "docker", label: "Docker", panel: DockerTab },
   { value: "events", label: "Events", panel: EventsTab },
+  { value: "usage", label: "Usage", panel: UsageTab },
 ];
 
 /** The tabs, open on `open`; the page keeps it, so a fix elsewhere can open the Docker tab. */
@@ -318,6 +321,21 @@ function EventsTab() {
         })}
       </Table>
     </div>
+  );
+}
+
+/** The Node's Usage over a range: CPU, memory, load and each disk. */
+function UsageTab() {
+  const [range, setRange] = useUsageRange();
+  return (
+    <UsageHistory
+      query={useNodeUsage(range)}
+      range={range}
+      onRange={setRange}
+      memoryLine="the Node's memory"
+      noCrashes
+      more={(u) => <NodeCharts buckets={u.buckets} step={u.step_seconds} />}
+    />
   );
 }
 

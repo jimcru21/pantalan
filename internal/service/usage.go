@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 )
 
 // Usage (see GLOSSARY.md): once a minute, a point for each App and
-// Database from one stats read of its running container, and for each
-// App the proxy counted Traffic for, kept for
+// Database from one stats read of its running container, for each App
+// the proxy counted Traffic for, and for the Node and each of its disks
+// from the host's samples of the minute, kept for
 // usageKept in the SQLite file (ADR 0011). Points are an App's or a
 // Database's, never a container's, so the history goes on across
 // Deployments, renames and Project moves.
@@ -23,11 +25,14 @@ import (
 const (
 	usageKept       = 7 * 24 * time.Hour
 	usagePruneEvery = time.Hour
+	// NodeSubject is the Node's points' subject; each of its disks' is
+	// NodeSubject:path, a part of it.
+	NodeSubject = "node"
 )
 
 // UsagePoint is one subject's Usage in one minute.
 type UsagePoint struct {
-	Subject string    // the App's or the Database's ID
+	Subject string    // the App's or the Database's ID, or the Node's (NodeSubject) or a disk's
 	At      time.Time // the minute
 	// CPU is the CPUs used on average over the minute (1 is one whole
 	// CPU); nil on the first read of a container.
@@ -36,6 +41,10 @@ type UsagePoint struct {
 	// container's limit, or the Node's memory without one. Both nil
 	// without a read: a point of Traffic only.
 	MemoryUsed, MemoryLimit *uint64
+	// Load is the Node's 1-minute load at the minute's end.
+	Load *float64
+	// DiskUsed and DiskTotal are a Node disk's, in bytes.
+	DiskUsed, DiskTotal *uint64
 	// Traffic is the App's, nil for a Database or an App the proxy has
 	// no route for.
 	Traffic *Traffic
@@ -57,8 +66,8 @@ type UsageRepository interface {
 	// AddUsagePoints stores points, each replacing any of its subject
 	// and minute.
 	AddUsagePoints(ctx context.Context, points []UsagePoint) error
-	// ListUsagePoints returns subject's points from from up to, not
-	// including, to, oldest first.
+	// ListUsagePoints returns the points of subject and of its parts
+	// (subject:part) from from up to, not including, to, oldest first.
 	ListUsagePoints(ctx context.Context, subject string, from, to time.Time) ([]UsagePoint, error)
 	// DeleteUsagePointsBefore deletes every point older than t.
 	DeleteUsagePointsBefore(ctx context.Context, t time.Time) error
@@ -92,6 +101,21 @@ type UsageReader interface {
 	// Database once, leaving out one whose read failed. Its error is
 	// Docker being unreachable.
 	ReadContainers(ctx context.Context) ([]ContainerUsage, error)
+	// ReadNode reads the Node's Usage from its host's samples from from
+	// up to, not including, to; false when there is none.
+	ReadNode(ctx context.Context, from, to time.Time) (NodeUsage, bool)
+}
+
+// NodeUsage is the Node's Usage over a minute.
+type NodeUsage struct {
+	// CPU is the busy share of all its CPUs (1 is all of them), on
+	// average; nil when no sample has it.
+	CPU *float64
+	// MemoryUsed is the highest of the minute's samples.
+	MemoryUsed, MemoryTotal uint64
+	Load                    float64 // the 1-minute load at the last sample
+	// Disks are those the Node health panel shows, at the last sample.
+	Disks []NodeDisk
 }
 
 // TrafficCounter is the proxy, counting each App's Traffic.
@@ -163,6 +187,13 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 	}
 	traffic := u.deps.Traffic.TakeTraffic()
 	points := u.read(ctx, at)
+	if n, ok := u.deps.Reader.ReadNode(ctx, at.Add(-time.Minute), at); ok {
+		points = append(points, UsagePoint{Subject: NodeSubject, At: at, CPU: n.CPU, MemoryUsed: &n.MemoryUsed, MemoryLimit: &n.MemoryTotal, Load: &n.Load})
+		for _, d := range n.Disks {
+			used := d.Total - min(d.Free, d.Total)
+			points = append(points, UsagePoint{Subject: NodeSubject + ":" + d.Path, At: at, DiskUsed: &used, DiskTotal: &d.Total})
+		}
+	}
 	for i := range points {
 		if t, ok := traffic[points[i].Subject]; ok {
 			points[i].Traffic = &t
@@ -237,13 +268,22 @@ var UsageRanges = []UsageRange{
 // has no point with it: a gap.
 type UsageBucket struct {
 	At time.Time // when the group starts
-	// CPU is averaged over the group's points; memory is the highest.
-	CPU                     *float64
+	// CPU and Load are averaged over the group's points; memory and
+	// disks are the highest.
+	CPU, Load               *float64
 	MemoryUsed, MemoryLimit *uint64
+	// Disks are the Node's, by path; none for a gap.
+	Disks []UsageDisk
 	// Requests and Errors are summed; P95 is the highest of the minutes
 	// with a request.
 	Requests, Errors *uint64
 	P95              *time.Duration
+}
+
+// UsageDisk is a Node disk's used and total bytes.
+type UsageDisk struct {
+	Path        string
+	Used, Total uint64
 }
 
 // Usage is a subject's Usage over a range: every group, oldest first,
@@ -299,6 +339,13 @@ func (u *UsageService) Database(ctx context.Context, id, rangeName string) (Usag
 	return u.usage(ctx, id, rangeName)
 }
 
+// Node answers the Node's Usage over the range named rangeName, its
+// memory limit being its memory. It is domain.ErrInvalid for an unknown
+// range.
+func (u *UsageService) Node(ctx context.Context, rangeName string) (Usage, error) {
+	return u.usage(ctx, NodeSubject, rangeName)
+}
+
 func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Usage, error) {
 	var r UsageRange
 	for _, known := range UsageRanges {
@@ -316,17 +363,24 @@ func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Us
 		return Usage{}, err
 	}
 	buckets := make([]UsageBucket, n)
-	cpuSum, cpuCount := make([]float64, n), make([]int, n)
+	cpu, load := make([]mean, n), make([]mean, n)
 	for i := range buckets {
 		buckets[i].At = from.Add(time.Duration(i) * r.Step)
 	}
 	for _, p := range points {
 		i := int(p.At.Sub(from) / r.Step)
 		b := &buckets[i]
-		if p.CPU != nil {
-			cpuSum[i] += *p.CPU
-			cpuCount[i]++
+		if p.Subject != subject { // a disk of the Node
+			path := strings.TrimPrefix(p.Subject, subject+":")
+			j := slices.IndexFunc(b.Disks, func(d UsageDisk) bool { return d.Path == path })
+			if j < 0 {
+				b.Disks, j = append(b.Disks, UsageDisk{Path: path}), len(b.Disks)
+			}
+			b.Disks[j].Used, b.Disks[j].Total = max(b.Disks[j].Used, *p.DiskUsed), max(b.Disks[j].Total, *p.DiskTotal)
+			continue
 		}
+		cpu[i].add(p.CPU)
+		load[i].add(p.Load)
 		if p.MemoryUsed != nil {
 			b.MemoryUsed = highest(b.MemoryUsed, *p.MemoryUsed)
 			b.MemoryLimit = highest(b.MemoryLimit, *p.MemoryLimit)
@@ -339,16 +393,34 @@ func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Us
 		}
 	}
 	for i := range buckets {
-		if cpuCount[i] > 0 {
-			avg := cpuSum[i] / float64(cpuCount[i])
-			buckets[i].CPU = &avg
-		}
+		buckets[i].CPU, buckets[i].Load = cpu[i].value(), load[i].value()
 	}
 	crashes, err := u.deps.Points.ListCrashes(ctx, subject, from, from.Add(time.Duration(n)*r.Step))
 	if err != nil {
 		return Usage{}, err
 	}
 	return Usage{Range: r, Buckets: buckets, Crashes: crashes}, nil
+}
+
+// mean is an average of values, some of them missing.
+type mean struct {
+	sum float64
+	n   int
+}
+
+func (m *mean) add(v *float64) {
+	if v != nil {
+		m.sum += *v
+		m.n++
+	}
+}
+
+// value is the average, nil with no value.
+func (m mean) value() *float64 {
+	if m.n == 0 {
+		return nil
+	}
+	return new(m.sum / float64(m.n))
 }
 
 // highest is the higher of *cur and v, v when cur is nil.

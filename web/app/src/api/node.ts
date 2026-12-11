@@ -11,6 +11,7 @@ import type {
   NodeDockerInfo,
   NodeEventLog,
   NodeImage,
+  NodeUsage,
 } from "@/api/generated/httpapi";
 
 /** True for the 503 the Docker reads answer while Docker is unreachable. */
@@ -75,5 +76,24 @@ export function useNodeDocker() {
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+  });
+}
+
+/**
+ * The Usage tab: the Node's Usage history over range, every minute while
+ * it is open. Its memory_limit is its memory, as the Usage charts draw
+ * memory against memory_limit.
+ */
+export function useNodeUsage(range: string) {
+  return useQuery({
+    ...polled,
+    queryKey: ["node", "usage", range],
+    queryFn: () => request<NodeUsage>(`/api/v1/node/usage?range=${encodeURIComponent(range)}`),
+    select: (u) => ({
+      ...u,
+      buckets: u.buckets.map((b) => ({ ...b, memory_limit: b.memory_total })),
+      crashes: [],
+    }),
+    refetchInterval: 60_000,
   });
 }

@@ -17,6 +17,7 @@ const (
 // Sample is one reading of the host as the sampler stored it.
 type Sample struct {
 	Reading
+	At time.Time // when it was read
 	// CPU is the busy share of all CPUs since the previous sample, 0–100.
 	// HasCPU is false for the first sample, which has nothing to compare
 	// with, and when the counters didn't move.
@@ -47,6 +48,7 @@ func (s Snapshot) Latest() (Sample, bool) {
 type Sampler struct {
 	host Host
 	log  *slog.Logger
+	now  func() time.Time
 
 	mu      sync.Mutex
 	ring    []Sample // oldest first, at most HistoryLen
@@ -54,11 +56,11 @@ type Sampler struct {
 	err     error
 }
 
-func NewSampler(host Host, log *slog.Logger) *Sampler {
+func NewSampler(host Host, log *slog.Logger, now func() time.Time) *Sampler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Sampler{host: host, log: log}
+	return &Sampler{host: host, log: log, now: now}
 }
 
 // Run samples once at once and then on every tick until ctx is done.
@@ -97,7 +99,7 @@ func (s *Sampler) sample() {
 		s.log.Info("read host recovered")
 		s.err = nil
 	}
-	smp := Sample{Reading: r}
+	smp := Sample{Reading: r, At: s.now()}
 	if len(s.ring) > 0 && r.CPU.Total > s.prevCPU.Total && r.CPU.Busy >= s.prevCPU.Busy {
 		smp.CPUPercent = 100 * float64(r.CPU.Busy-s.prevCPU.Busy) / float64(r.CPU.Total-s.prevCPU.Total)
 		smp.HasCPU = true

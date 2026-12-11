@@ -15,6 +15,7 @@ import {
 } from "recharts";
 import type {
   AppUsageBucket,
+  NodeUsageBucket,
   Usage,
   UsageBucket,
   UsageCrash,
@@ -26,6 +27,7 @@ import { Loading } from "@/components/spinner";
 import {
   formatBytes,
   formatCount,
+  formatLoad,
   formatLocalDateTime,
   formatPercentTenths,
   formatRevision,
@@ -38,11 +40,21 @@ const ranges = [
   ["7d", "7 d"],
 ] as const;
 
-/** The range a Usage tab shows: ?range= in its address, so a reload keeps it; 1 h by default. */
+/** The range a Usage tab shows: ?range= in its address (beside the rest of it), so a reload keeps it; 1 h by default. */
 export function useUsageRange(): [string, (range: string) => void] {
   const [params, setParams] = useSearchParams();
   const range = ranges.find(([name]) => name === params.get("range"))?.[0] ?? "1h";
-  return [range, (next) => setParams({ range: next }, { replace: true })];
+  return [
+    range,
+    (next) =>
+      setParams(
+        (p) => {
+          p.set("range", next);
+          return p;
+        },
+        { replace: true },
+      ),
+  ];
 }
 
 /**
@@ -50,14 +62,17 @@ export function useUsageRange(): [string, (range: string) => void] {
  * every group, a gap where there is no point, with the Deployments that
  * went live marked by their revision and the Crashes marked, then the
  * Crashes counted and listed. `noLimit` says the memory limit is the
- * Node's memory, not a Limit. `more` adds
- * charts after them.
+ * Node's memory, not a Limit; `memoryLine` names the dashed line
+ * instead. `noCrashes` leaves the Crashes out, for the Node, which has
+ * none. `more` adds charts after them.
  */
 export function UsageHistory<U extends Usage>({
   query,
   range,
   onRange,
   noLimit,
+  memoryLine,
+  noCrashes,
   deployments = [],
   more,
 }: {
@@ -65,6 +80,8 @@ export function UsageHistory<U extends Usage>({
   range: string;
   onRange: (range: string) => void;
   noLimit?: boolean;
+  memoryLine?: string;
+  noCrashes?: boolean;
   deployments?: UsageDeployment[];
   more?: (usage: U) => ReactNode;
 }) {
@@ -91,7 +108,9 @@ export function UsageHistory<U extends Usage>({
       ) : (
         <>
           {usage.buckets.every((b) =>
-            Object.entries(b).every(([k, v]) => k === "at" || v === null),
+            Object.entries(b).every(
+              ([k, v]) => k === "at" || v === null || (Array.isArray(v) && v.length === 0),
+            ),
           ) ? (
             <p className="m-0 rounded-md border bg-card px-4 py-3 text-meta text-muted-foreground">
               Nothing recorded in this range yet: a point is recorded each minute while it runs.
@@ -117,15 +136,17 @@ export function UsageHistory<U extends Usage>({
                 format={formatBytes}
                 deployments={deployments}
                 crashes={usage.crashes}
-                summary={memorySummary(usage.buckets, noLimit)}
+                summary={memorySummary(usage.buckets, noLimit, memoryLine)}
               />
               {more?.(usage)}
             </div>
           )}
-          <CrashList
-            crashes={usage.crashes}
-            range={ranges.find(([name]) => name === range)?.[1] ?? range}
-          />
+          {!noCrashes && (
+            <CrashList
+              crashes={usage.crashes}
+              range={ranges.find(([name]) => name === range)?.[1] ?? range}
+            />
+          )}
         </>
       )}
     </>
@@ -168,7 +189,7 @@ function cpuSummary(buckets: UsageBucket[]) {
 }
 
 // The highest memory against the limit then, and what the dashed line is.
-function memorySummary(buckets: UsageBucket[], noLimit?: boolean) {
+function memorySummary(buckets: UsageBucket[], noLimit?: boolean, memoryLine?: string) {
   const top = buckets.reduce<UsageBucket | undefined>(
     (best, b) => (b.memory_used !== null && b.memory_used > (best?.memory_used ?? -1) ? b : best),
     undefined,
@@ -177,7 +198,8 @@ function memorySummary(buckets: UsageBucket[], noLimit?: boolean) {
     top?.memory_limit && !noLimit
       ? `${formatBytes(top.memory_used!)} of ${formatBytes(top.memory_limit)}`
       : formatBytes(top?.memory_used ?? 0);
-  const dashed = noLimit ? "the Node's memory, as it has no Limit" : "its memory Limit";
+  const dashed =
+    memoryLine ?? (noLimit ? "the Node's memory, as it has no Limit" : "its memory Limit");
   return `Highest ${highest}. Dashed: ${dashed}.`;
 }
 
@@ -241,6 +263,51 @@ export function TrafficCharts({
   );
 }
 
+/** The Node's load and each of its disks, as more charts of its Usage tab. */
+export function NodeCharts({ buckets, step }: { buckets: NodeUsageBucket[]; step: number }) {
+  const load = buckets.flatMap((b) => (b.load1 === null ? [] : [b.load1]));
+  const paths = [...new Set(buckets.flatMap((b) => b.disks.map((d) => d.path)))];
+  return (
+    <>
+      <UsageChart
+        title="Load"
+        buckets={buckets}
+        step={step}
+        value={(b) => b.load1}
+        format={formatLoad}
+        deployments={[]}
+        crashes={[]}
+        summary={
+          load.length === 0
+            ? "No load reading yet."
+            : `Average ${formatLoad(load.reduce((a, b) => a + b, 0) / load.length)}, highest ${formatLoad(Math.max(...load))}, over 1 minute.`
+        }
+      />
+      {paths.map((path) => {
+        const disk = (b: NodeUsageBucket) => b.disks.find((d) => d.path === path);
+        const top = buckets.reduce<{ used: number; total: number } | undefined>((best, b) => {
+          const d = disk(b);
+          return d && d.used > (best?.used ?? -1) ? d : best;
+        }, undefined);
+        return (
+          <UsageChart
+            key={path}
+            title={`Disk ${path}`}
+            buckets={buckets}
+            step={step}
+            value={(b) => disk(b)?.used ?? null}
+            limit={(b) => disk(b)?.total ?? null}
+            format={formatBytes}
+            deployments={[]}
+            crashes={[]}
+            summary={`Highest ${formatBytes(top!.used)} of ${formatBytes(top!.total)}. Dashed: its size.`}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 const tickTime = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
   minute: "2-digit",
@@ -256,7 +323,7 @@ const tickDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numer
  * that group. The summary under it says the figures without
  * hovering.
  */
-function UsageChart<B extends UsageBucket>({
+function UsageChart<B extends { at: string }>({
   title,
   buckets,
   step,

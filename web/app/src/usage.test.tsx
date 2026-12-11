@@ -8,12 +8,15 @@ import type {
   ContainerStats,
   Database,
   DatabaseStorage,
+  NodeUsage,
+  NodeUsageBucket,
   Usage,
   UsageBucket,
 } from "@/api/generated/httpapi";
 import { appPageApi } from "@/test/app-fixtures";
 import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
+import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 const app = anApp({ id: "app1", name: "web" });
@@ -278,5 +281,91 @@ describe("the Database's Usage tab", () => {
     expect(await screen.findByRole("region", { name: "Crashes" })).toHaveTextContent(
       /1 Crash in 1 h.*out of memory/,
     );
+  });
+});
+
+describe("the Node's Usage tab", () => {
+  const GiB = 2 ** 30;
+  // n groups of step seconds from 10:00 UTC, each a gap but those in
+  // points: index to [cpu, memory used, load, /var/lib/docker used]; 8 GiB
+  // of memory, a 100 GiB disk.
+  function nodeBuckets(
+    n: number,
+    step: number,
+    points: Record<number, [number, number, number, number]>,
+  ): NodeUsageBucket[] {
+    return Array.from({ length: n }, (_, i) => {
+      const p = points[i];
+      return {
+        at: new Date(start + i * step * 1000).toISOString().replace(".000", ""),
+        cpu: p ? p[0] : null,
+        memory_used: p ? p[1] : null,
+        memory_total: p ? 8 * GiB : null,
+        load1: p ? p[2] : null,
+        disks: p ? [{ path: "/var/lib/docker", used: p[3], total: 100 * GiB }] : [],
+      };
+    });
+  }
+  const hour: NodeUsage = {
+    range: "1h",
+    step_seconds: 60,
+    buckets: nodeBuckets(60, 60, {
+      0: [0.25, 2 * GiB, 0.5, 40 * GiB],
+      57: [0.75, 6 * GiB, 1.5, 60 * GiB],
+    }),
+  };
+  const day: NodeUsage = {
+    range: "24h",
+    step_seconds: 300,
+    buckets: nodeBuckets(288, 300, { 3: [0.1, GiB, 0.2, 10 * GiB] }),
+  };
+  function nodeApi(byRange: Record<string, NodeUsage>): Api {
+    return {
+      ...overviewApi(),
+      "GET /api/v1/node/usage": (req) =>
+        json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
+    };
+  }
+
+  it("is a tab of the Overview charting CPU, memory, load and each disk", async () => {
+    const { user, calls } = renderApp("/", { api: nodeApi({ "1h": hour }) });
+
+    await user.click(await screen.findByRole("tab", { name: "Usage" }));
+
+    expect(window.location.search).toBe("?tab=usage");
+    const panel = await screen.findByRole("tabpanel", { name: "Usage" });
+    expect(within(panel).getByRole("group", { name: "Range" })).toBeInTheDocument();
+    expect((await chart("CPU")).region).toHaveTextContent("Average 50.0%, highest 75.0%");
+    const memory = await chart("Memory");
+    expect(memory.region).toHaveTextContent("Highest 6.0 GiB of 8.0 GiB");
+    expect(memory.region).toHaveTextContent("Dashed: the Node's memory");
+    expect((await chart("Load")).region).toHaveTextContent("Average 1.00, highest 1.50");
+    expect((await chart("Disk /var/lib/docker")).region).toHaveTextContent(
+      "Highest 60.0 GiB of 100.0 GiB",
+    );
+    expect(calls.map((c) => c.path)).toContain("/api/v1/node/usage?range=1h");
+    // The Node has no Crashes.
+    expect(screen.queryByRole("region", { name: "Crashes" })).not.toBeInTheDocument();
+  });
+
+  it("switches range and stays on the tab", async () => {
+    const { user, calls } = renderApp("/?tab=usage", { api: nodeApi({ "1h": hour, "24h": day }) });
+    const range = await screen.findByRole("group", { name: "Range" });
+
+    await user.click(within(range).getByRole("button", { name: "24 h" }));
+
+    expect((await chart("Load")).region).toHaveTextContent("Average 0.20, highest 0.20");
+    expect(calls.map((c) => c.path)).toContain("/api/v1/node/usage?range=24h");
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("usage");
+    expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("says nothing is recorded yet before the first point", async () => {
+    renderApp("/?tab=usage", {
+      api: nodeApi({ "1h": { ...hour, buckets: nodeBuckets(60, 60, {}) } }),
+    });
+
+    expect(await screen.findByText(/Nothing recorded in this range yet/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Load" })).not.toBeInTheDocument();
   });
 });

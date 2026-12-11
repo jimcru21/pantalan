@@ -206,7 +206,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Docker:         s.docker,
 		PublicIP:       s.publicIP,
 		NodeStatus:     &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
-		Usage:          nodeinfo.UsageReader{Docker: s.docker},
+		Usage:          nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
 		Queue:          s.scheduler,
 		Sampler:        s.host,
 		Events:         s.events,
