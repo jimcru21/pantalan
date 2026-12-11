@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 )
 
 // notification is what a test reads from one Notification in a response.
@@ -198,19 +197,12 @@ func TestTheSameAppFailingAgainWithinTheHourNotifiesOnce(t *testing.T) {
 	}
 }
 
-// restartNotifications simulates a restart of what keeps the
-// Notifications: a new NotificationService on the same store, which the
-// Deployer and the handlers use.
-func (s *seam) restartNotifications() {
-	*s.notifications = *service.NewNotificationService(s.notificationDeps())
-}
-
 func TestTheHourlyLimitHoldsAcrossARestart(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")
 	s.failDeployment(app, "before")
 
-	s.restartNotifications()
+	s.restart()
 	s.clock.advance(30 * time.Minute)
 	s.failDeployment(app, "after")
 

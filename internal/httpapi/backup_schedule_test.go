@@ -1,11 +1,9 @@
 package httpapi_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -44,40 +42,6 @@ func TestADatabaseIsBackedUpDailyKeepingSevenUntilTheAdminChangesIt(t *testing.T
 	if got := s.setBackupSchedule("nope", `{"daily_backups":true,"keep_backups":7}`); got.status != http.StatusNotFound {
 		t.Errorf("PUT backup-schedule of no Database = %d, want 404", got.status)
 	}
-}
-
-// schedule is the daily Backup schedule running as Pantalan runs it,
-// with its once-a-minute ticks in the test's hands.
-type schedule struct {
-	t     *testing.T
-	ticks chan time.Time
-	stop  func()
-}
-
-// runSchedule starts the schedule, as Pantalan does at its start, and
-// returns once its first check has ended; stop ends it, as Pantalan
-// stopping. The schedule is the DatabaseService's at its start, so stop
-// it before restartDatabases.
-func (s *seam) runSchedule() *schedule {
-	s.t.Helper()
-	ctx, cancel := context.WithCancel(s.t.Context())
-	ticks, done := make(chan time.Time), make(chan struct{})
-	databases := s.databases
-	go func() {
-		defer close(done)
-		databases.RunSchedule(ctx, ticks)
-	}()
-	sc := &schedule{t: s.t, ticks: ticks, stop: sync.OnceFunc(func() { cancel(); <-done })}
-	s.t.Cleanup(sc.stop)
-	sc.tick()
-	return sc
-}
-
-// tick runs a check, and returns once it has ended: ticks are taken only
-// between checks, so a second one waits for the first to end.
-func (sc *schedule) tick() {
-	sc.ticks <- time.Time{}
-	sc.ticks <- time.Time{}
 }
 
 // advanceTo moves the clock to hh:mm UTC of 2026-01-day.
@@ -122,43 +86,44 @@ func (s *seam) wantScheduled(id, when string, want ...string) {
 func TestTheDailyBackupIsTakenAt0200OnceADay(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main") // at 03:04 on the 2nd
-	sc := s.runSchedule()
+	tick(s.backupTicks)
 
 	first := "2026-01-02T03:04:05Z done"
 	s.wantScheduled(id, "created after today's 02:00, so with no attempt since", first)
 	s.advanceTo(3, 1, 59)
-	sc.tick()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "at 01:59", first)
 
 	s.advanceTo(3, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "at 02:00", "2026-01-03T02:00:00Z done", first)
 	for _, at := range [][2]int{{2, 1}, {14, 0}, {23, 59}} {
 		s.advanceTo(3, at[0], at[1])
-		sc.tick()
+		tick(s.backupTicks)
 	}
 	s.wantScheduled(id, "through the day", "2026-01-03T02:00:00Z done", first)
 
 	s.advanceTo(4, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "the next day", "2026-01-04T02:00:00Z done", "2026-01-03T02:00:00Z done", first)
 }
 
 func TestADailyBackupMissedWhilePantalanWasDownIsTakenAtItsStart(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.runSchedule().stop() // Pantalan stops, over the next 02:00
+	tick(s.backupTicks)
+	s.stop() // Pantalan stops, over the next 02:00
 	first := "2026-01-02T03:04:05Z done"
 
 	s.advanceTo(3, 5, 0)
-	s.restartDatabases()
-	sc := s.runSchedule()
+	s.restart()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "at the start after 02:00", "2026-01-03T05:00:00Z done", first)
 
-	sc.stop()
+	s.stop()
 	s.advanceTo(3, 6, 0)
-	s.restartDatabases()
-	s.runSchedule()
+	s.restart()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "at another start that day", "2026-01-03T05:00:00Z done", first)
 }
 
@@ -167,10 +132,10 @@ func TestAStoppedDatabaseOrOneWithTheDailyBackupOffIsSkippedWithNoWarning(t *tes
 	stopped, off, on := s.runningDatabaseID("stopped"), s.runningDatabaseID("off"), s.runningDatabaseID("on")
 	s.databaseAction(stopped, "stop")
 	s.setBackupSchedule(off, `{"daily_backups":false,"keep_backups":7}`)
-	sc := s.runSchedule()
+	tick(s.backupTicks)
 
 	s.advanceTo(3, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	s.wantScheduled(on, "a running one with it on, at once and at 02:00", "2026-01-03T02:00:00Z done", "2026-01-02T03:04:05Z done")
 	for _, id := range []string{stopped, off} {
 		s.wantScheduled(id, "at 02:00")
@@ -186,20 +151,20 @@ func TestRetentionRemovesOnlyScheduledBackupsBeyondTheKeepLastNumber(t *testing.
 	s.setBackupSchedule(id, `{"daily_backups":true,"keep_backups":2}`)
 	manual := s.backUp(id)
 	s.waitForBackup(id, manual)
-	sc := s.runSchedule()
+	tick(s.backupTicks)
 
 	for day := 3; day <= 5; day++ {
 		if day == 5 {
 			s.runtime.streamAnswers(1, "", "pg_dump: error: connection lost\n")
 		}
 		s.advanceTo(day, 2, 0)
-		sc.tick()
+		tick(s.backupTicks)
 	}
 	s.wantScheduled(id, "with a failed one past two done", "2026-01-05T02:00:00Z failed", "2026-01-04T02:00:00Z done", "2026-01-03T02:00:00Z done")
 
 	s.runtime.streamAnswers(0, fakePGDump, "")
 	s.advanceTo(6, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "a third done", "2026-01-06T02:00:00Z done", "2026-01-05T02:00:00Z failed", "2026-01-04T02:00:00Z done")
 	if got := s.get("/api/v1/databases/"+id+"/backups", withToken(adminToken)); !strings.Contains(got.body, manual) {
 		t.Errorf("GET backups = %q, want the manual Backup kept", got.body)
@@ -210,14 +175,14 @@ func TestRetentionRemovesOnlyScheduledBackupsBeyondTheKeepLastNumber(t *testing.
 
 	s.setBackupSchedule(id, `{"daily_backups":true,"keep_backups":1}`)
 	s.advanceTo(7, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	s.wantScheduled(id, "keep lowered to 1", "2026-01-07T02:00:00Z done")
 }
 
 func TestAFailedScheduledBackupWarnsOnTheDatabaseUntilTheNextScheduledOneSucceeds(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	sc := s.runSchedule()
+	tick(s.backupTicks)
 	warns := func() bool {
 		t.Helper()
 		got := s.get("/api/v1/databases?project_id="+s.project(), withToken(adminToken))
@@ -226,7 +191,7 @@ func TestAFailedScheduledBackupWarnsOnTheDatabaseUntilTheNextScheduledOneSucceed
 
 	s.runtime.streamAnswers(1, "", "pg_dump: error: out of memory\n")
 	s.advanceTo(3, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	if !warns() {
 		t.Errorf("after a failed scheduled Backup, the Database has no warning")
 	}
@@ -240,7 +205,7 @@ func TestAFailedScheduledBackupWarnsOnTheDatabaseUntilTheNextScheduledOneSucceed
 		t.Errorf("a manual Backup cleared the warning, want it kept until a scheduled one succeeds")
 	}
 	s.advanceTo(4, 2, 0)
-	sc.tick()
+	tick(s.backupTicks)
 	if warns() {
 		t.Errorf("after a scheduled Backup succeeded, the Database still warns")
 	}

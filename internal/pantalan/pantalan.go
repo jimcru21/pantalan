@@ -1,0 +1,254 @@
+// Package pantalan wires Pantalan's services and HTTP handlers from the
+// adapters it is handed, runs startup recovery in order and starts the
+// background workers (ADR 0010). cmd/pantalan hands it the real adapters,
+// the httpapi test seam fakes; it imports no adapter itself.
+package pantalan
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/dashboard"
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+// Store is every repository the services read and write.
+type Store interface {
+	service.AppRepository
+	service.DeploymentRepository
+	service.ProjectRepository
+	service.DatabaseRepository
+	service.GitHubConnections
+	service.Credentials
+	service.NotificationRepository
+}
+
+// Runtime runs the containers, and knows the Node's CPUs and memory.
+type Runtime interface {
+	service.Runtime
+	NodeTotals(ctx context.Context) (cpus int, memory int64, err error)
+}
+
+// Queue runs queued Deployments on workers until ctx ends.
+type Queue interface {
+	service.Scheduler
+	Run(ctx context.Context, workers int, run func(context.Context, string) error, log *slog.Logger)
+}
+
+// Sampler samples the Node's host on each tick until ctx ends.
+type Sampler interface {
+	httpapi.NodeHost
+	Run(ctx context.Context, ticks <-chan time.Time)
+}
+
+// EventStream follows Docker's events until ctx ends, waiting out backoff
+// before each reconnect.
+type EventStream interface {
+	httpapi.NodeEvents
+	Run(ctx context.Context, backoff func(time.Duration) <-chan time.Time)
+}
+
+// Edges are what Pantalan runs on: the adapters behind every port, the
+// Node's facts, and the ticks that drive the background workers.
+type Edges struct {
+	Store        Store
+	Source       service.SourceFetcher
+	Builders     map[domain.BuildType]service.Builder
+	Runtime      Runtime
+	Health       service.HealthChecker
+	Router       service.Router
+	Certificates service.Certificates // the certificate authorities
+	GitHub       service.GitHub
+	Webhook      service.WebhookSender
+	Hasher       service.PasswordHasher
+	// Containers reads App and Database Logs.
+	Containers service.ContainerLogs
+	Docker     httpapi.NodeDocker
+	PublicIP   httpapi.NodePublicIP
+	// NodeStatus reads the Node for its status's background check.
+	NodeStatus service.NodeReader
+	Queue      Queue
+	Workers    int // how many Deployments run at once
+	Sampler    Sampler
+	Events     EventStream
+	// CertificatesMade is handed the CertificateService before anything
+	// runs: Router and Certificates ask it, and it needs them.
+	CertificatesMade func(*service.CertificateService)
+
+	Log     *slog.Logger
+	Now     func() time.Time
+	DataDir string // Deployment Logs and build checkouts
+	// BackupDir is where Databases' Backups are kept.
+	BackupDir string
+	Files     fs.FS // the built SPA
+
+	Hostname       string
+	AdminToken     string
+	WebhookSecret  string
+	AdminToolsPort string // "" when the admin tools aren't served
+	NoHTTPS        error  // why the HTTPS listener isn't up; nil when it is
+
+	// Each tick runs its worker: the daily maintenance (Domains'
+	// Certificate expiry check and session pruning), the daily Backups'
+	// check, the admin tools' idle check and the Node status check.
+	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
+	// SampleTicks and EventsBackoff are the Sampler's and EventStream's.
+	SampleTicks   <-chan time.Time
+	EventsBackoff func(time.Duration) <-chan time.Time
+
+	// The timers the services wait on; nil means real time. After is
+	// every service's but these two: SettleAfter, the Deployer's settle
+	// period, and HashAfter, the AdminService's wait for a hash slot.
+	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
+}
+
+// Running is Pantalan, started. The services are for what runs beside
+// the handlers: serve's Dashboard certificate renewal, and tests setting
+// a scene up.
+type Running struct {
+	Deployer      *service.Deployer
+	Certificates  *service.CertificateService
+	Notifications *service.NotificationService
+	Admins        *service.AdminService
+	Apps          *service.AppService
+
+	handler, adminTools http.Handler
+	workers             sync.WaitGroup
+}
+
+// Handler serves the Dashboard and its API.
+func (r *Running) Handler() http.Handler { return r.handler }
+
+// AdminToolsHandler serves the admin tools.
+func (r *Running) AdminToolsHandler() http.Handler { return r.adminTools }
+
+// Wait returns once every worker has stopped, after ctx ends.
+func (r *Running) Wait() { r.workers.Wait() }
+
+// Start builds the services and handlers from e, recovers what a stop
+// cut off and starts the workers, which run until ctx ends.
+func Start(ctx context.Context, e Edges) (*Running, error) {
+	store, log := e.Store, e.Log
+	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
+	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
+	if e.CertificatesMade != nil {
+		e.CertificatesMade(certificates)
+	}
+	deployer := service.NewDeployer(service.DeployerDeps{
+		Apps:          store,
+		Deployments:   store,
+		Source:        e.Source,
+		GitHub:        github,
+		Builders:      e.Builders,
+		Runtime:       e.Runtime,
+		Health:        e.Health,
+		Router:        e.Router,
+		Certificates:  certificates,
+		Scheduler:     e.Queue,
+		Projects:      store,
+		Notifications: notifications,
+		DataDir:       e.DataDir,
+		Log:           log,
+		After:         e.SettleAfter,
+	})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: e.Runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Log: log, Now: e.Now, After: e.After})
+	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
+
+	// Startup order (spec #35): re-queue, refresh upstreams and restore
+	// routes first, before the queue runs, so re-queued deployments keep
+	// their order and nothing new starts while interrupted ones are
+	// cleaned up. Then the Domains' Certificates (requesting those
+	// missing), the Databases and session pruning; last the workers.
+	if err := deployer.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery: %w", err)
+	}
+	if err := certificates.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of certificates: %w", err)
+	}
+	if err := databases.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of databases: %w", err)
+	}
+	pruneSessions(ctx, log, admins)
+
+	r := &Running{
+		Deployer:      deployer,
+		Certificates:  certificates,
+		Notifications: notifications,
+		Admins:        admins,
+		Apps:          service.NewAppService(store, store, deployer, certificates, e.Runtime.NodeTotals),
+	}
+	deps := httpapi.Deps{
+		Apps:           r.Apps,
+		Projects:       service.NewProjectService(store, store, store, e.Runtime),
+		Databases:      databases,
+		Deployer:       deployer,
+		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),
+		GitHub:         github,
+		Notifications:  notifications,
+		Sessions:       admins,
+		Hostname:       e.Hostname,
+		Host:           e.Sampler,
+		PublicIP:       e.PublicIP,
+		Docker:         e.Docker,
+		Events:         e.Events,
+		Now:            e.Now,
+		After:          e.After,
+		Stopping:       ctx.Done(),
+		AdminToken:     e.AdminToken,
+		WebhookSecret:  e.WebhookSecret,
+		Dashboard:      dashboard.New(dashboard.Deps{Sessions: admins, Files: e.Files, Log: log}),
+		AdminTools:     adminTools,
+		AdminToolsPort: e.AdminToolsPort,
+		Log:            log,
+	}
+	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
+
+	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Notifications: notifications, Hostname: e.Hostname, Log: log}
+	for _, run := range []func(){
+		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
+		func() { databases.RunSchedule(ctx, e.BackupTicks) },
+		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
+		func() { databases.WatchOutOfMemory(ctx) },
+		func() { deployer.WatchOutOfMemory(ctx) },
+		func() { service.WatchNodeStatus(ctx, nodeWatch, e.NodeTicks) },
+		func() { e.Sampler.Run(ctx, e.SampleTicks) },
+		func() { e.Events.Run(ctx, e.EventsBackoff) },
+		func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) },
+	} {
+		r.workers.Go(run)
+	}
+	return r, nil
+}
+
+// daily runs the daily maintenance on each tick until ctx ends.
+func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService) {
+	for {
+		select {
+		case <-ticks:
+			certificates.CheckExpiry(ctx)
+			pruneSessions(ctx, log, admins)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// pruneSessions deletes expired Dashboard sessions. A failure is logged
+// and left for the next run: an expired session is refused either way.
+func pruneSessions(ctx context.Context, log *slog.Logger, admins *service.AdminService) {
+	n, err := admins.PruneSessions(ctx)
+	if err != nil {
+		log.Error("pruning expired sessions failed", "err", err)
+		return
+	}
+	log.Info("pruned expired sessions", "deleted", n)
+}

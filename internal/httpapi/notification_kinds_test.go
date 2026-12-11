@@ -3,13 +3,12 @@ package httpapi_test
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
+	"github.com/pantalan/pantalan/internal/pantalan"
 )
 
 // The failures other than a Deployment's that record a Notification, each
@@ -51,7 +50,7 @@ func TestAFailedScheduledBackupNotifiesButAFailedBackupTheAdminAskedForDoesNot(t
 	s.wantNoNotification("after a failed Backup the Admin asked for")
 
 	s.advanceTo(3, 2, 0)
-	s.runSchedule()
+	tick(s.backupTicks)
 	n := s.onlyNotification("after a failed scheduled Backup")
 	if n.Kind != "backup_failed" || n.Subject.ID != id || n.Subject.Name != "main" || n.Subject.ProjectName != "default" {
 		t.Errorf("Notification = %+v, want a backup_failed of main in default", n)
@@ -62,7 +61,7 @@ func TestAFailedScheduledBackupNotifiesButAFailedBackupTheAdminAskedForDoesNot(t
 }
 
 // noNewBackups is the store, refusing to record any new Backup.
-type noNewBackups struct{ service.DatabaseRepository }
+type noNewBackups struct{ pantalan.Store }
 
 func (noNewBackups) CreateBackup(context.Context, domain.Backup) error {
 	return errors.New("disk I/O error")
@@ -71,9 +70,10 @@ func (noNewBackups) CreateBackup(context.Context, domain.Backup) error {
 func TestAScheduledBackupThatCantStartNotifies(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.databases = service.NewDatabaseService(service.DatabaseDeps{Databases: noNewBackups{s.store}, Apps: s.store, Runtime: s.runtime, Containers: s.runtime, AdminTools: s.adminTools, BackupDir: s.backupDir, Projects: s.store, Notifications: s.notifications, Log: slog.New(slog.DiscardHandler), Now: s.clock.Now, After: s.clock.After})
+	s.edges.Store = noNewBackups{s.edges.Store}
+	s.restart()
 
-	s.runSchedule()
+	tick(s.backupTicks)
 
 	n := s.onlyNotification("after a scheduled Backup couldn't start")
 	if n.Kind != "backup_failed" || n.Subject.ID != id || !strings.HasPrefix(n.Message, "main in default couldn't start its scheduled Backup: ") || !strings.Contains(n.Message, "disk I/O error") {
@@ -86,7 +86,7 @@ func TestAScheduledBackupOfADatabaseThatIsntRunningNotifies(t *testing.T) {
 	id := s.runningDatabaseID("main")
 	s.databaseAction(id, "stop")
 
-	s.runSchedule()
+	tick(s.backupTicks)
 
 	n := s.onlyNotification("after the schedule found the Database stopped")
 	if n.Kind != "backup_failed" || n.Subject.ID != id || n.Message != "main in default couldn't start its scheduled Backup: it isn't running" {
@@ -101,7 +101,7 @@ func TestAScheduledBackupPutOffWhileTheDatabaseIsBusyDoesNotNotify(t *testing.T)
 	backup := s.backUp(id)
 	<-held.logs
 
-	s.runSchedule() // busy: tried again at the next check
+	tick(s.backupTicks) // busy: tried again at the next check
 
 	s.wantNoNotification("after a scheduled Backup put off by one running")
 	held.finish()
@@ -115,29 +115,21 @@ func TestAScheduledBackupCutOffByARestartNotifiesButOneTheAdminAskedForDoesNot(t
 	held := s.runtime.holdStreams()
 	s.backUp(manual)
 	<-held.logs
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.databases.RunSchedule(ctx, nil)
-	}()
+	s.backupTicks <- time.Time{}
 	<-held.logs // the scheduled Backup of the other runs
 
-	s.restartDatabases()
+	s.killAndRestart()
 
 	n := s.onlyNotification("after a restart cut off a scheduled and a manual Backup")
 	if n.Kind != "backup_failed" || n.Subject.ID != scheduled || !strings.Contains(n.Message, "Pantalan stopped") {
 		t.Errorf("Notification = %+v, want a backup_failed of the scheduled one, saying Pantalan stopped", n)
 	}
-	cancel()
 	held.finish()
-	<-done
 }
 
 func TestADatabaseKilledForMemoryNotifies(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.watchOutOfMemory()
 
 	s.runtime.killOutOfMemory(id, s.clock.Now())
 

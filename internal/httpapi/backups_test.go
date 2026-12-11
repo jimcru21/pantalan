@@ -195,11 +195,12 @@ func TestWhileABackupRunsAnotherAndTheOtherActionsAreRefused(t *testing.T) {
 func TestABackupCutOffByAPantalanRestartIsFailed(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
+	s.setBackupSchedule(id, `{"daily_backups":false,"keep_backups":7}`) // none taken at the start after
 	held := s.runtime.holdStreams()
 	backup := s.backUp(id)
 	<-held.logs // and never released: Pantalan stopped mid-dump
 
-	s.restartDatabases()
+	s.restart()
 	listed := s.get("/api/v1/databases/"+id+"/backups", withToken(adminToken))
 	if !strings.Contains(listed.body, `"state":"failed"`) || !strings.Contains(listed.body, "Pantalan stopped") {
 		t.Errorf("GET backups after a restart = %q, want Backup %s failed", listed.body, backup)

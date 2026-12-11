@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -136,6 +137,39 @@ func TestAppsAndDeploymentsSurviveARestart(t *testing.T) {
 	}
 }
 
+// The queue's workers run what is queued: a Deployment of a repo that
+// doesn't exist fails at checkout instead of staying queued.
+func TestServeRunsAQueuedDeployment(t *testing.T) {
+	s := startServe(t, serveEnv(t))
+	code, body := apiCall(t, s, http.MethodPost, "/api/v1/apps", appJSON(createProject(t, s, "shop")))
+	if code != http.StatusCreated {
+		t.Fatalf("create app = %d %s", code, body)
+	}
+	var app struct{ ID string }
+	if err := json.Unmarshal(body, &app); err != nil {
+		t.Fatal(err)
+	}
+	code, body = apiCall(t, s, http.MethodPost, "/api/v1/apps/"+app.ID+"/deployments", "")
+	if code != http.StatusAccepted {
+		t.Fatalf("deploy = %d %s", code, body)
+	}
+	var dep struct{ ID string }
+	if err := json.Unmarshal(body, &dep); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, body = apiCall(t, s, http.MethodGet, "/api/v1/apps/"+app.ID+"/deployments/"+dep.ID, "")
+		if strings.Contains(string(body), `"status":"failed"`) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deployment after 10s = %s, want it failed at checkout", body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func TestStartupRecoversDeploymentsBeforeTheCertificateAndSessionPruning(t *testing.T) {
 	env := serveEnv(t)
 	first := startServe(t, env)
@@ -160,7 +194,7 @@ func TestStartupRecoversDeploymentsBeforeTheCertificateAndSessionPruning(t *test
 	second.addr(t, "dashboard")
 
 	out := second.stdout.String()
-	steps := []string{`msg="deployment interrupted by restart"`, `msg="tls certificate"`, `msg="pruned expired sessions"`, `msg=listening`}
+	steps := []string{`msg="deployment interrupted by restart"`, `msg="pruned expired sessions"`, `msg="tls certificate"`, `msg=listening`}
 	at := -1
 	for _, step := range steps {
 		i := strings.Index(out, step)

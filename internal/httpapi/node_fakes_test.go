@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 )
@@ -23,6 +24,9 @@ func (h *fakeHost) set(snap nodeinfo.Snapshot) {
 	defer h.mu.Unlock()
 	h.snap = snap
 }
+
+// Run samples nothing: a test sets the snapshot.
+func (h *fakeHost) Run(ctx context.Context, _ <-chan time.Time) { <-ctx.Done() }
 
 func (h *fakeHost) Snapshot() nodeinfo.Snapshot {
 	h.mu.Lock()
@@ -152,6 +156,9 @@ func (e *fakeEvents) set(log nodeinfo.EventLog) {
 	defer e.mu.Unlock()
 	e.log = log
 }
+
+// Run follows nothing: a test sets the events.
+func (e *fakeEvents) Run(ctx context.Context, _ func(time.Duration) <-chan time.Time) { <-ctx.Done() }
 
 func (e *fakeEvents) Recent() nodeinfo.EventLog {
 	e.mu.Lock()

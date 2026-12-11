@@ -37,7 +37,7 @@ func TestAStoppedDatabaseStaysStoppedAndStartsAgainWithItsData(t *testing.T) {
 	if running, _ := s.runtime.Running(t.Context(), "pantalan-db-"+id); running {
 		t.Error("the container still runs after Stop")
 	}
-	s.restartDatabases()
+	s.restart()
 	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "state") != "stopped" {
 		t.Errorf("GET after Pantalan restarts = %q, want still stopped", got.body)
 	}

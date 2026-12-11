@@ -307,7 +307,7 @@ func TestAStreamEndsWhenTheServiceShutsDown(t *testing.T) {
 	dep := s.deploy(app, "") // queued: the stream stays open, waiting
 	es := s.stream(logPath(app, dep)+"/stream", withToken(adminToken))
 
-	close(s.stopping)
+	s.stop()
 
 	es.ended() // so shutting down doesn't wait for it
 }

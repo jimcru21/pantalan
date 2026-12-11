@@ -48,7 +48,7 @@ func TestTheNotificationStreamSendsNothingForARepeatDroppedByTheHourlyLimit(t *t
 
 	s.failDeployment(app, "again") // within the hour: dropped
 
-	close(s.stopping)
+	s.stop()
 	es.ended()
 }
 
@@ -73,7 +73,7 @@ func TestTheNotificationStreamEndsWhenTheServiceShutsDown(t *testing.T) {
 	s := newSeam(t)
 	es := s.stream(notificationStream, withToken(adminToken))
 
-	close(s.stopping)
+	s.stop()
 
 	es.ended()
 }

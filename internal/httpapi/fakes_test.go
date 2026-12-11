@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -1194,6 +1195,11 @@ func (s *fakeScheduler) Enqueue(id string) error {
 	defer s.mu.Unlock()
 	s.queued = append(s.queued, id)
 	return nil
+}
+
+// Run runs nothing: a test runs queued Deployments with seam.runQueued.
+func (s *fakeScheduler) Run(ctx context.Context, _ int, _ func(context.Context, string) error, _ *slog.Logger) {
+	<-ctx.Done()
 }
 
 func (s *fakeScheduler) take() []string {
