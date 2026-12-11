@@ -3,6 +3,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
 import {
+  type AppState,
+  AppStateRunning,
   AppStateStopped,
   CertificatePending,
   type Deployment,
@@ -138,6 +140,11 @@ export function isEarlier(d: Deployment): boolean {
 /** The App's live Deployment, the one serving it, among its Deployments. */
 export function liveOf(deployments: Deployment[] | undefined): Deployment | undefined {
   return deployments?.find((d) => d.status === DeploymentLive);
+}
+
+/** Whether an App in state has a live Deployment: it runs, or the Admin stopped it. */
+export function hasLiveDeployment(state: AppState): boolean {
+  return state === AppStateRunning || state === AppStateStopped;
 }
 
 /**

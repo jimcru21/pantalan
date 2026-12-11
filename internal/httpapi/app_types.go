@@ -1,10 +1,6 @@
 package httpapi
 
-import (
-	"net/http"
-
-	"github.com/pantalan/pantalan/internal/domain"
-)
+import "github.com/pantalan/pantalan/internal/domain"
 
 // App is how every App response shows an App: its settings, its state,
 // its Internal name (read-only: it follows the name), and the names of
@@ -22,17 +18,6 @@ type App struct {
 
 func appOf(a domain.App, state domain.AppState) App {
 	return App{App: a, State: state, InternalName: domain.InternalName(a.Name), EnvNames: domain.EnvNames(a.Env)}
-}
-
-// writeApp answers app as every App response shows it, with its state
-// worked out now.
-func (h *handler) writeApp(w http.ResponseWriter, r *http.Request, status int, app domain.App) {
-	state, err := h.deps.Deployer.State(r.Context(), app)
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeJSON(w, status, appOf(app, state))
 }
 
 // AppListItem is one row of GET /api/v1/apps: the App, and its newest

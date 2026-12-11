@@ -31,7 +31,7 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	live, err := h.deps.Deployer.HasLive(r.Context())
+	live, err := h.deps.Deployer.LiveApps(r.Context())
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -54,6 +54,17 @@ func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeApp(w, r, http.StatusOK, app)
+}
+
+// writeApp answers app as every App response shows it, with its state
+// worked out now.
+func (h *handler) writeApp(w http.ResponseWriter, r *http.Request, status int, app domain.App) {
+	state, err := h.deps.Deployer.State(r.Context(), app)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, status, appOf(app, state))
 }
 
 // appAction answers the App, as GET does, once action on the App with

@@ -9,7 +9,14 @@ import {
 import type { App } from "@/api/generated/httpapi";
 import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
-import { isNotFound, liveOf, useApp, useAppStats, useDeployments } from "@/api/apps";
+import {
+  hasLiveDeployment,
+  isNotFound,
+  liveOf,
+  useApp,
+  useAppStats,
+  useDeployments,
+} from "@/api/apps";
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
@@ -86,7 +93,7 @@ export function AppPage() {
         deployments.data && <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
       }
       actions={
-        state === AppStateRunning || state === AppStateStopped ? (
+        hasLiveDeployment(state) ? (
           <AppStateButtons app={app.data}>
             <DeployButton appId={appId} />
           </AppStateButtons>

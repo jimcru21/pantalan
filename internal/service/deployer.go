@@ -511,8 +511,8 @@ func (d *Deployer) State(ctx context.Context, app domain.App) (domain.AppState, 
 	return app.State(&deps[0], live), nil
 }
 
-// HasLive tells, by App ID, every App that has a live Deployment.
-func (d *Deployer) HasLive(ctx context.Context) (map[string]bool, error) {
+// LiveApps is the set of Apps, by ID, that have a live Deployment.
+func (d *Deployer) LiveApps(ctx context.Context) (map[string]bool, error) {
 	deps, err := d.deps.Deployments.LiveDeployments(ctx)
 	if err != nil {
 		return nil, err

@@ -1,13 +1,15 @@
 import {
   type AppState,
   AppStateDeploying,
+  AppStateFailed,
+  AppStateNotDeployed,
   AppStateRunning,
   AppStateStopped,
   type Deployment,
   DeploymentFailed,
   type DeploymentStatus as Status,
 } from "@/api/generated/domain";
-import { isInProgress } from "@/api/apps";
+import { hasLiveDeployment, isInProgress } from "@/api/apps";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
@@ -29,12 +31,12 @@ export function statusClass(status: Status | undefined): string {
   return (status !== undefined && looks[status]?.className) || "bg-secondary text-muted-foreground";
 }
 
-const appLooks: Record<string, { label: string; className: string }> = {
-  not_deployed: { label: "Not deployed", className: "bg-secondary text-muted-foreground" },
-  deploying: { label: "Deploying", className: "bg-progress-soft text-progress" },
-  running: { label: "Running", className: "bg-ok-soft text-ok" },
-  stopped: { label: "Stopped", className: "bg-secondary text-muted-foreground" },
-  failed: { label: "Failed", className: "bg-destructive-soft text-destructive" },
+const appLooks: Record<AppState, { label: string; className: string }> = {
+  [AppStateNotDeployed]: { label: "Not deployed", className: "bg-secondary text-muted-foreground" },
+  [AppStateDeploying]: { label: "Deploying", className: "bg-progress-soft text-progress" },
+  [AppStateRunning]: { label: "Running", className: "bg-ok-soft text-ok" },
+  [AppStateStopped]: { label: "Stopped", className: "bg-secondary text-muted-foreground" },
+  [AppStateFailed]: { label: "Failed", className: "bg-destructive-soft text-destructive" },
 };
 
 /**
@@ -45,7 +47,7 @@ const appLooks: Record<string, { label: string; className: string }> = {
 export function AppStatus({ state, newest }: { state: AppState; newest?: Deployment }) {
   const look = appLooks[state];
   const newer =
-    (state === AppStateRunning || state === AppStateStopped) &&
+    hasLiveDeployment(state) &&
     newest &&
     (newest.status === DeploymentFailed || isInProgress(newest.status));
   return (
