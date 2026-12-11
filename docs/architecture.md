@@ -398,7 +398,13 @@ container, so the history goes on across Deployments, renames and
 Project moves. A row holds the CPU (CPUs used, on average over the
 minute; empty on a container's first read) and the memory used and its
 limit (the container's, or the Node's memory without one) at the read.
-An App's row also holds its **Traffic** (see GLOSSARY.md): requests,
+The Node has a row a minute too (subject `node`: CPU as the busy share
+of all its CPUs, averaged over the host sampler's samples of the minute,
+the highest memory used, and the 1-minute load at the last sample), and
+so does each disk the Node health panel shows (subject `node:` and its
+path: used and total bytes, at the last sample). The sampler stamps each
+sample with its time, so the collector picks the minute's out of the
+10-minute ring, which stays as it is. An App's row also holds its **Traffic** (see GLOSSARY.md): requests,
 those answered 5xx and their p95 in ms, empty while the App has no
 Domain routed.
 
@@ -430,10 +436,10 @@ readers of the stats (the Node's containers tab, the page headers) don't
 change it. Once an hour it deletes the rows older than 7 days; deleting
 an App or a Database deletes its rows in the same transaction.
 
-`GET /api/v1/apps/{id}/usage` and `/databases/{id}/usage` take
+`GET /api/v1/apps/{id}/usage`, `/databases/{id}/usage` and `/node/usage` take
 `range=1h|24h|7d` and answer 60 one-minute, 288 five-minute or 336
-thirty-minute groups, the last one holding now: CPU averaged, memory the
-highest, requests and 5xx summed, p95 the highest, `null` for a group
+thirty-minute groups, the last one holding now: CPU and load averaged,
+memory and disks the highest, requests and 5xx summed, p95 the highest, `null` for a group
 with no row. The App's answer also lists
 the Deployments that went live in the range, for the charts' markers.
 The Usage tabs of the App and Database pages chart them with Recharts

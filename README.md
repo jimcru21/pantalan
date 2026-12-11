@@ -282,6 +282,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` `POST` | `/github-connections` | List or make GitHub Connections; `/{id}/repositories` and `/{id}/repositories/{owner}/{repo}/branches` list what one reaches |
 | `GET` | `/notifications` | Notifications, newest first; `/unseen` counts them, `POST /seen` marks them seen, `/stream` follows them live, `/webhook` reads or sets the Notification Webhook |
 | `GET` | `/node` | The Node's health; `/node/containers`, `/images`, `/docker` and `/events` go deeper |
+| `GET` | `/node/usage?range=1h\|24h\|7d` | The Node's Usage history, grouped as an App's: CPU (share of all CPUs) and load (averaged), memory and each disk the Node health panel shows (highest) |
 
 Errors answer `{"error": "..."}`. When the error is about one field of the
 body (a `400`, or a `409` for a hostname another app has), it also names it:

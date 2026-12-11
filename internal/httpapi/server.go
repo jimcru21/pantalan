@@ -22,7 +22,7 @@ type Deps struct {
 	GitHub    *service.GitHubService
 	// Notifications are the Admin's Notifications.
 	Notifications *service.NotificationService
-	// Usage answers the Usage history of Apps and Databases.
+	// Usage answers the Usage history of Apps, Databases and the Node.
 	Usage    *service.UsageService
 	Sessions Sessions // signs in and out, and checks the session cookie on /api/v1
 	Hostname string   // the Node's, for the sign-in screen
@@ -145,6 +145,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)
 	api.HandleFunc("GET /api/v1/node/docker", h.nodeDocker)
 	api.HandleFunc("GET /api/v1/node/events", h.nodeEvents)
+	api.HandleFunc("GET /api/v1/node/usage", h.nodeUsage)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

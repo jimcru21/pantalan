@@ -767,6 +767,49 @@ export interface UsageDeployment {
   revision: string;
   live_at: string; // RFC 3339
 }
+/**
+ * NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage, in
+ * groups as Usage has them.
+ */
+export interface NodeUsage {
+  range: string;
+  step_seconds: number /* int */;
+  buckets: NodeUsageBucket[];
+}
+/**
+ * NodeUsageBucket is one group of the Node's. A measure is null, and
+ * Disks empty, when the group has no point: a gap.
+ */
+export interface NodeUsageBucket {
+  at: string; // RFC 3339: when the group starts
+  /**
+   * CPU is the busy share of all the Node's CPUs (1 is all of them),
+   * averaged over the group.
+   */
+  cpu: number | null;
+  /**
+   * MemoryUsed and MemoryTotal are bytes, the highest in the group.
+   */
+  memory_used: number | null;
+  memory_total: number | null;
+  /**
+   * Load1 is the 1-minute load, averaged over the group.
+   */
+  load1: number | null;
+  /**
+   * Disks are those the Node health panel shows, by path, each the
+   * highest in the group.
+   */
+  disks: UsageDisk[];
+}
+/**
+ * UsageDisk is one Node disk's used and total bytes.
+ */
+export interface UsageDisk {
+  path: string;
+  used: number /* uint64 */;
+  total: number /* uint64 */;
+}
 
 //////////
 // source: volumes.go

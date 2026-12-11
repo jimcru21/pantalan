@@ -65,6 +65,38 @@ type UsageDeployment struct {
 	LiveAt   string `json:"live_at"` // RFC 3339
 }
 
+// NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage, in
+// groups as Usage has them.
+type NodeUsage struct {
+	Range       string            `json:"range"`
+	StepSeconds int               `json:"step_seconds"`
+	Buckets     []NodeUsageBucket `json:"buckets"`
+}
+
+// NodeUsageBucket is one group of the Node's. A measure is null, and
+// Disks empty, when the group has no point: a gap.
+type NodeUsageBucket struct {
+	At string `json:"at"` // RFC 3339: when the group starts
+	// CPU is the busy share of all the Node's CPUs (1 is all of them),
+	// averaged over the group.
+	CPU *float64 `json:"cpu" tstype:"number | null,required"`
+	// MemoryUsed and MemoryTotal are bytes, the highest in the group.
+	MemoryUsed  *uint64 `json:"memory_used" tstype:"number | null,required"`
+	MemoryTotal *uint64 `json:"memory_total" tstype:"number | null,required"`
+	// Load1 is the 1-minute load, averaged over the group.
+	Load1 *float64 `json:"load1" tstype:"number | null,required"`
+	// Disks are those the Node health panel shows, by path, each the
+	// highest in the group.
+	Disks []UsageDisk `json:"disks"`
+}
+
+// UsageDisk is one Node disk's used and total bytes.
+type UsageDisk struct {
+	Path  string `json:"path"`
+	Used  uint64 `json:"used"`
+	Total uint64 `json:"total"`
+}
+
 func usageOf(u service.Usage) Usage {
 	out := Usage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]UsageBucket, len(u.Buckets))}
 	for i, b := range u.Buckets {
@@ -89,6 +121,22 @@ func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, d := range u.Deployments {
 		out.Deployments[i] = UsageDeployment{ID: d.ID, Revision: d.Commit, LiveAt: d.FinishedAt.UTC().Format(time.RFC3339)}
+	}
+	h.writeJSON(w, http.StatusOK, out)
+}
+
+func (h *handler) nodeUsage(w http.ResponseWriter, r *http.Request) {
+	u, err := h.deps.Usage.Node(r.Context(), r.URL.Query().Get("range"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	out := NodeUsage{Range: u.Range.Name, StepSeconds: int(u.Range.Step / time.Second), Buckets: make([]NodeUsageBucket, len(u.Buckets))}
+	for i, b := range u.Buckets {
+		out.Buckets[i] = NodeUsageBucket{At: b.At.UTC().Format(time.RFC3339), CPU: b.CPU, MemoryUsed: b.MemoryUsed, MemoryTotal: b.MemoryLimit, Load1: b.Load, Disks: make([]UsageDisk, len(b.Disks))}
+		for j, d := range b.Disks {
+			out.Buckets[i].Disks[j] = UsageDisk(d)
+		}
 	}
 	h.writeJSON(w, http.StatusOK, out)
 }
