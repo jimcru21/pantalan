@@ -293,15 +293,15 @@ const databaseQueryTimeout = 10 * time.Second
 
 // UsageRange is a range the Usage is answered over, in groups of Step.
 type UsageRange struct {
-	Name       string
+	Name       domain.UsageRangeName
 	Span, Step time.Duration
 }
 
 // UsageRanges are the ranges, each at most a few hundred groups.
 var UsageRanges = []UsageRange{
-	{"1h", time.Hour, time.Minute},
-	{"24h", 24 * time.Hour, 5 * time.Minute},
-	{"7d", 7 * 24 * time.Hour, 30 * time.Minute},
+	{domain.UsageHour, time.Hour, time.Minute},
+	{domain.UsageDay, 24 * time.Hour, 5 * time.Minute},
+	{domain.UsageWeek, 7 * 24 * time.Hour, 30 * time.Minute},
 }
 
 // UsageBucket is one group of points. A measure is nil when the group
@@ -403,12 +403,12 @@ func (u *UsageService) Node(ctx context.Context, rangeName string) (Usage, error
 func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Usage, error) {
 	var r UsageRange
 	for _, known := range UsageRanges {
-		if known.Name == rangeName {
+		if string(known.Name) == rangeName {
 			r = known
 		}
 	}
 	if r.Name == "" {
-		return Usage{}, domain.InvalidField("range", fmt.Sprintf("range must be 1h, 24h or 7d, not %q", rangeName))
+		return Usage{}, domain.InvalidField("range", fmt.Sprintf("range must be %s, %s or %s, not %q", domain.UsageHour, domain.UsageDay, domain.UsageWeek, rangeName))
 	}
 	n := int(r.Span / r.Step)
 	from := u.deps.Now().Truncate(r.Step).Add(-time.Duration(n-1) * r.Step)

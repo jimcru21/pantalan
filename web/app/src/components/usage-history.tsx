@@ -13,15 +13,17 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { UsageDay, UsageHour, UsageWeek } from "@/api/generated/domain";
 import type {
   AppUsageBucket,
   NodeUsageBucket,
   DatabaseUsageBucket,
-  Usage,
   UsageBucket,
   UsageCrash,
   UsageDeployment,
+  UsageOf,
 } from "@/api/generated/httpapi";
+import { ChartTip, chartClass } from "@/components/chart";
 import { buttonClass } from "@/components/form";
 import { ErrorCard, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
@@ -36,15 +38,15 @@ import {
 import { cn } from "@/lib/utils";
 
 const ranges = [
-  ["1h", "1 h"],
-  ["24h", "24 h"],
-  ["7d", "7 d"],
+  [UsageHour, "1 h"],
+  [UsageDay, "24 h"],
+  [UsageWeek, "7 d"],
 ] as const;
 
 /** The range a Usage tab shows: ?range= in its address (beside the rest of it), so a reload keeps it; 1 h by default. */
 export function useUsageRange(): [string, (range: string) => void] {
   const [params, setParams] = useSearchParams();
-  const range = ranges.find(([name]) => name === params.get("range"))?.[0] ?? "1h";
+  const range = ranges.find(([name]) => name === params.get("range"))?.[0] ?? UsageHour;
   return [
     range,
     (next) =>
@@ -62,19 +64,18 @@ export function useUsageRange(): [string, (range: string) => void] {
  * A Usage tab: the range switch, then CPU and memory, each a chart of
  * every group, a gap where there is no point, with the Deployments that
  * went live marked by their revision and the Crashes marked, then the
- * Crashes counted and listed. `noLimit` says the memory limit is the
- * Node's memory, not a Limit; `memoryLine` names the dashed line
- * instead. `noCrashes` leaves the Crashes out, for the Node, which has
- * none. `more` adds charts after them.
+ * Crashes counted and listed, unless the Usage has none (the Node's).
+ * `noLimit` says the memory limit is the Node's memory, not a Limit;
+ * `memoryLine` names the dashed line instead. `more` adds charts after
+ * them.
  */
-export function UsageHistory<U extends Usage>({
+export function UsageHistory<U extends UsageOf<UsageBucket> & { crashes?: UsageCrash[] }>({
   query,
   range,
   onRange,
   noLimit,
   memoryLine,
-  noCrashes,
-  deployments = [],
+  deployments,
   more,
 }: {
   query: UseQueryResult<U>;
@@ -82,7 +83,6 @@ export function UsageHistory<U extends Usage>({
   onRange: (range: string) => void;
   noLimit?: boolean;
   memoryLine?: string;
-  noCrashes?: boolean;
   deployments?: UsageDeployment[];
   more?: (usage: U) => ReactNode;
 }) {
@@ -142,7 +142,7 @@ export function UsageHistory<U extends Usage>({
               {more?.(usage)}
             </div>
           )}
-          {!noCrashes && (
+          {usage.crashes && (
             <CrashList
               crashes={usage.crashes}
               range={ranges.find(([name]) => name === range)?.[1] ?? range}
@@ -181,12 +181,21 @@ function CrashList({ crashes, range }: { crashes: UsageCrash[]; range: string })
   );
 }
 
+// The average and the highest of a measure over the groups that have it; null when none does.
+function spread<B>(buckets: B[], value: (b: B) => number | null) {
+  const values = buckets.flatMap((b) => value(b) ?? []);
+  if (values.length === 0) return null;
+  return {
+    average: values.reduce((a, b) => a + b, 0) / values.length,
+    highest: Math.max(...values),
+  };
+}
+
 // CPU as a share of one CPU, as the header shows it: the average and the highest group.
 function cpuSummary(buckets: UsageBucket[]) {
-  const cpu = buckets.flatMap((b) => (b.cpu === null ? [] : [b.cpu]));
-  if (cpu.length === 0) return "No CPU reading yet.";
-  const average = cpu.reduce((a, b) => a + b, 0) / cpu.length;
-  return `Average ${formatPercentTenths(average)}, highest ${formatPercentTenths(Math.max(...cpu))}.`;
+  const cpu = spread(buckets, (b) => b.cpu);
+  if (!cpu) return "No CPU reading yet.";
+  return `Average ${formatPercentTenths(cpu.average)}, highest ${formatPercentTenths(cpu.highest)}.`;
 }
 
 // The highest memory against the limit then, and what the dashed line is.
@@ -223,7 +232,7 @@ export function TrafficCharts({
 }) {
   const total = (value: (b: AppUsageBucket) => number | null) =>
     buckets.reduce((n, b) => n + (value(b) ?? 0), 0);
-  const p95 = buckets.flatMap((b) => (b.p95_ms === null ? [] : [b.p95_ms]));
+  const p95 = spread(buckets, (b) => b.p95_ms);
   return (
     <>
       <UsageChart
@@ -255,9 +264,9 @@ export function TrafficCharts({
         deployments={deployments}
         crashes={crashes}
         summary={
-          p95.length === 0
-            ? "No request yet."
-            : `Highest ${formatMs(Math.max(...p95))}, until the App started answering.`
+          p95
+            ? `Highest ${formatMs(p95.highest)}, until the App started answering.`
+            : "No request yet."
         }
       />
     </>
@@ -266,7 +275,7 @@ export function TrafficCharts({
 
 /** The Node's load and each of its disks, as more charts of its Usage tab. */
 export function NodeCharts({ buckets, step }: { buckets: NodeUsageBucket[]; step: number }) {
-  const load = buckets.flatMap((b) => (b.load1 === null ? [] : [b.load1]));
+  const load = spread(buckets, (b) => b.load1);
   const paths = [...new Set(buckets.flatMap((b) => b.disks.map((d) => d.path)))];
   return (
     <>
@@ -276,12 +285,10 @@ export function NodeCharts({ buckets, step }: { buckets: NodeUsageBucket[]; step
         step={step}
         value={(b) => b.load1}
         format={formatLoad}
-        deployments={[]}
-        crashes={[]}
         summary={
-          load.length === 0
-            ? "No load reading yet."
-            : `Average ${formatLoad(load.reduce((a, b) => a + b, 0) / load.length)}, highest ${formatLoad(Math.max(...load))}, over 1 minute.`
+          load
+            ? `Average ${formatLoad(load.average)}, highest ${formatLoad(load.highest)}, over 1 minute.`
+            : "No load reading yet."
         }
       />
       {paths.map((path) => {
@@ -299,8 +306,6 @@ export function NodeCharts({ buckets, step }: { buckets: NodeUsageBucket[]; step
             value={(b) => disk(b)?.used ?? null}
             limit={(b) => disk(b)?.total ?? null}
             format={formatBytes}
-            deployments={[]}
-            crashes={[]}
             summary={`Highest ${formatBytes(top!.used)} of ${formatBytes(top!.total)}. Dashed: its size.`}
           />
         );
@@ -324,7 +329,7 @@ export function DatabaseCharts({
   maxConnections: number;
   crashes: UsageCrash[];
 }) {
-  const connections = buckets.flatMap((b) => (b.connections === null ? [] : [b.connections]));
+  const connections = spread(buckets, (b) => b.connections);
   const latest = buckets.findLast((b) => b.data_bytes !== null)?.data_bytes;
   return (
     <>
@@ -335,12 +340,11 @@ export function DatabaseCharts({
         value={(b) => b.connections}
         limit={() => maxConnections}
         format={formatCount}
-        deployments={[]}
         crashes={crashes}
         summary={`${
-          connections.length === 0
-            ? "No reading yet."
-            : `Highest ${formatCount(Math.max(...connections))} of ${formatCount(maxConnections)}.`
+          connections
+            ? `Highest ${formatCount(connections.highest)} of ${formatCount(maxConnections)}.`
+            : "No reading yet."
         } Dashed: the most its Size accepts.`}
       />
       <UsageChart
@@ -349,7 +353,6 @@ export function DatabaseCharts({
         step={step}
         value={(b) => b.data_bytes}
         format={formatBytes}
-        deployments={[]}
         crashes={crashes}
         summary={latest == null ? "No reading yet." : `Latest ${formatBytes(latest)}.`}
       />
@@ -379,8 +382,8 @@ function UsageChart<B extends { at: string }>({
   value,
   limit,
   format,
-  deployments,
-  crashes,
+  deployments = [],
+  crashes = [],
   summary,
 }: {
   title: string;
@@ -389,8 +392,8 @@ function UsageChart<B extends { at: string }>({
   value: (b: B) => number | null;
   limit?: (b: B) => number | null;
   format: (v: number) => string;
-  deployments: UsageDeployment[];
-  crashes: UsageCrash[];
+  deployments?: UsageDeployment[];
+  crashes?: UsageCrash[];
   summary: string;
 }) {
   const data = buckets.map((b) => ({
@@ -408,12 +411,13 @@ function UsageChart<B extends { at: string }>({
     <Panel title={title}>
       <div
         className={cn(
+          chartClass,
           "h-48 px-2 pt-3",
           "[&_.recharts-cartesian-axis-line]:stroke-border [&_.recharts-cartesian-axis-tick-line]:stroke-border [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground [&_.recharts-cartesian-axis-tick-value]:text-2xs",
-          "[&_.usage-value_.recharts-line-curve]:stroke-primary [&_.recharts-dot]:fill-primary [&_.recharts-dot]:stroke-card",
+          "[&_.usage-value_.recharts-line-curve]:stroke-primary",
           "[&_.usage-limit_.recharts-line-curve]:stroke-muted-foreground",
           "[&_.usage-crash_.recharts-reference-line-line]:stroke-destructive",
-          "[&_.recharts-reference-line-line]:stroke-border [&_.recharts-reference-line_text]:fill-muted-foreground [&_.recharts-reference-line_text]:text-2xs [&_.recharts-tooltip-cursor]:stroke-border",
+          "[&_.recharts-reference-line-line]:stroke-border [&_.recharts-reference-line_text]:fill-muted-foreground [&_.recharts-reference-line_text]:text-2xs",
         )}
       >
         <ResponsiveContainer
@@ -481,11 +485,11 @@ function UsageChart<B extends { at: string }>({
                 const v = payload?.find((p) => p.dataKey === "value")?.value;
                 const crashed = crashes.filter((c) => groupOf(c.at) === label).map(crashText);
                 return (
-                  <span className="rounded-sm bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
+                  <ChartTip>
                     {formatLocalDateTime(new Date(label).toISOString())}:{" "}
                     {typeof v === "number" ? format(v) : "No reading"}
                     {crashed.length > 0 && ` · Crashed: ${crashed.join(", ")}`}
-                  </span>
+                  </ChartTip>
                 );
               }}
             />

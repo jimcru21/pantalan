@@ -3,7 +3,9 @@
 // CSS classes; Recharts' own positioning goes through the `style` prop,
 // which writes through the CSSOM and so is allowed.
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ChartTip, chartClass } from "@/components/chart";
 import { formatPercent } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 // The sampler keeps 10 minutes, one sample every 5 s. A ring that isn't
 // full yet is drawn against the right edge, newest last, as before.
@@ -25,7 +27,7 @@ export function Sparkline({ label, values }: { label: string; values: number[] }
       {/* Decoration beside the tile's figure, which says the value: no tab stop, nothing read out. */}
       <div
         aria-hidden
-        className="mt-1 h-7 w-full [&_.recharts-dot]:fill-primary [&_.recharts-dot]:stroke-card [&_.recharts-line-curve]:stroke-primary [&_.recharts-tooltip-cursor]:stroke-border"
+        className={cn(chartClass, "mt-1 h-7 w-full [&_.recharts-line-curve]:stroke-primary")}
       >
         <ResponsiveContainer
           width="100%"
@@ -53,11 +55,7 @@ export function Sparkline({ label, values }: { label: string; values: number[] }
               content={({ active, payload }) => {
                 const value = payload?.[0]?.value;
                 if (!active || typeof value !== "number") return null;
-                return (
-                  <span className="rounded-sm bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
-                    {formatPercent(value)}
-                  </span>
-                );
+                return <ChartTip>{formatPercent(value)}</ChartTip>;
               }}
             />
           </LineChart>

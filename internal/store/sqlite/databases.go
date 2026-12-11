@@ -87,10 +87,7 @@ func (s *Store) SetDatabaseBackupSchedule(ctx context.Context, id string, daily 
 // DeleteDatabase deletes the Database's row.
 func (s *Store) DeleteDatabase(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM usage_points WHERE subject = ?`, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM crashes WHERE subject = ?`, id); err != nil {
+		if err := deleteUsage(ctx, tx, id); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM databases WHERE id = ?`, id)

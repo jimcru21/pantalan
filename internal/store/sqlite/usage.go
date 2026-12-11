@@ -128,3 +128,13 @@ func (s *Store) DeleteUsagePointsBefore(ctx context.Context, t time.Time) error 
 	_, err := s.db.ExecContext(ctx, `DELETE FROM usage_points WHERE at < ?`, t.Unix())
 	return err
 }
+
+// deleteUsage deletes, in tx, the Usage points and Crashes of the App or
+// Database with ID id, as it is deleted.
+func deleteUsage(ctx context.Context, tx *sql.Tx, id string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_points WHERE subject = ?`, id); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM crashes WHERE subject = ?`, id)
+	return err
+}

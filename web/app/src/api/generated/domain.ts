@@ -588,6 +588,19 @@ export interface Project {
 }
 
 //////////
+// source: usage.go
+
+/**
+ * UsageRangeName names a range the Usage (see GLOSSARY.md) is answered
+ * over, as GET …/usage takes it in ?range=. tygo generates these for the
+ * SPA, so it never copies them by hand.
+ */
+export type UsageRangeName = string;
+export const UsageHour: UsageRangeName = "1h";
+export const UsageDay: UsageRangeName = "24h";
+export const UsageWeek: UsageRangeName = "7d";
+
+//////////
 // source: volume.go
 
 /**

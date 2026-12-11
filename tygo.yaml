@@ -16,6 +16,7 @@ packages:
       - github.go
       - notification.go
       - project.go
+      - usage.go
       - volume.go
     preserve_comments: types
     type_mappings:

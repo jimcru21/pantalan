@@ -374,9 +374,7 @@ type Router interface {
 	// RemoveRoutesTo removes every route to upstream, whatever its host.
 	// Redirects stay.
 	RemoveRoutesTo(upstream string)
-	// TakeTraffic returns the Traffic of each App with a route, or with
-	// a request since the last take, and starts counting again.
-	TakeTraffic() map[string]Traffic
+	TrafficCounter
 }
 
 // Scheduler hands a queued deployment to whatever runs it.
