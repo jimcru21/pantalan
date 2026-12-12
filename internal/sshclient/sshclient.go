@@ -87,7 +87,7 @@ type session struct {
 }
 
 func (s *session) HostKey() string { return s.hostKey }
-func (s *session) Close() error   { return s.client.Close() }
+func (s *session) Close() error    { return s.client.Close() }
 
 func (s *session) Run(ctx context.Context, cmd string, stdin io.Reader, out io.Writer) error {
 	sess, err := s.client.NewSession()

@@ -81,6 +81,32 @@ The app proxy is unaffected: it stays on port 80, and a request there for an
 unknown host (including the Node's bare IP) gets a 404, never a redirect to
 the Dashboard.
 
+## Nodes
+
+The Nodes page lists every server Pantalan manages: the one it is installed
+on (the App Node) and the Build Node you add (one, in this version).
+[Add a Build Node](installation.md#add-a-build-node) says what setup does to
+that server step by step. In short:
+
+- **SSH, once.** Pantalan signs in with its own SSH key, made once per
+  install and kept in `pantalan.db`, as root or as a user who can `sudo`
+  without a password. It uses SSH for setup only, so you can delete its key
+  from the server's `authorized_keys` once the Node is ready.
+- **What it changes.** It installs Docker CE when the server has no Docker
+  (and refuses any Docker other than Docker CE 28 or newer, removing
+  nothing), copies `/usr/local/bin/pantalan`, writes
+  `/etc/pantalan/agent.conf` (root only: it holds the Node's secret) and
+  installs `pantalan-agent.service`, run as root. It changes no firewall
+  rule and adds no user.
+- **Which address and port.** The Node agent connects out to this Node's
+  Dashboard port (`PANTALAN_DASHBOARD_ADDR`, `8443` by default) at the
+  address given when adding it, the Public IP unless you change it. The
+  added server must reach that address and port; it needs no open port of
+  its own.
+- **A failed setup** shows the step and the reason in its log, leaves no
+  Node, removes the Node agent's files it added where it can and never
+  removes Docker.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

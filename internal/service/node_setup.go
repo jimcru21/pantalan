@@ -339,7 +339,7 @@ func (r *setupRun) checkUser(ctx context.Context) error {
 		return fmt.Errorf("id -u: %w", err)
 	}
 	if strings.TrimSpace(uid.String()) == "0" {
-		fmt.Fprintf(r.log, "%s is root.\n", r.req.SSHUser)
+		fmt.Fprintln(r.log, "The user is root.")
 		return nil
 	}
 	if err := r.conn.Run(ctx, "sudo -n true", nil, io.Discard); err != nil {
