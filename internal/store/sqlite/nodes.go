@@ -64,11 +64,21 @@ func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeSt
 	return err
 }
 
-// DeleteNode deletes an added Node, and with it its secret. The Node
+// DeleteNode deletes an added Node, and with it its secret and its
+// Usage points (subject id, and id:<path> for its disks). The Node
 // Pantalan is installed on is never deleted.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND role != 'app'`, id)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND role != 'app'`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM usage_points WHERE subject = ?1 OR substr(subject, 1, length(?1) + 1) = ?1 || ':'`, id)
+		return err
+	})
 }
 
 func (s *Store) node(ctx context.Context, where string, arg string) (domain.Node, error) {
