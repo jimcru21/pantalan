@@ -16,6 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
@@ -257,6 +258,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		SSH:                s.ssh,
 		Version:            pantalanVersion,
 		Binary:             s.ownBinary.open,
+		PrepareNode:        deploy.PrepareNode,
 		DashboardKey:       func() string { return dashtls.KeyPin(s.srv.Certificate()) },
 		DashboardPort:      "8443",
 		DailyTicks:         s.dailyTicks,

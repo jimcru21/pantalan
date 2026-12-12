@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
@@ -56,6 +55,10 @@ type NodeSetupDeps struct {
 	SSH   SSH
 	// Binary opens Pantalan's own binary, which setup copies to the Node.
 	Binary func() (io.ReadCloser, error)
+	// PrepareNode is the installer's script that checks a server and
+	// applies its Docker rules, for a Node of the architecture arch
+	// (deploy.PrepareNode).
+	PrepareNode func(arch string) string
 	// DashboardKey is the Dashboard certificate's key pin
 	// (dashtls.KeyPin), which the Node agent trusts Pantalan by.
 	DashboardKey func() string
@@ -378,7 +381,7 @@ func (r *setupRun) run(ctx context.Context) error {
 		{"Signing in", r.signIn},
 		{"Checking the user is root or can sudo without a password", r.checkUser},
 		{"Checking the server and applying the installer's Docker rules", func(ctx context.Context) error {
-			return r.remote(ctx, "sh -s", strings.NewReader(deploy.PrepareNode(runtime.GOARCH)))
+			return r.remote(ctx, "sh -s", strings.NewReader(r.s.deps.PrepareNode(runtime.GOARCH)))
 		}},
 		{"Copying Pantalan's binary", r.copyBinary},
 		{"Writing the Node's secret and address", func(ctx context.Context) error {

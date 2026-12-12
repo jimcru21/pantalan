@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/build"
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/dashtls"
@@ -168,6 +169,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		SSH:                sshclient.Client{},
 		Version:            bin.Version,
 		Binary:             openOwnBinary,
+		PrepareNode:        deploy.PrepareNode,
 		DashboardKey:       func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
 		DashboardPort:      dashboardPort,
 		CertificatesMade:   func(c *service.CertificateService) { certificates.CertificateService = c },

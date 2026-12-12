@@ -101,6 +101,9 @@ type Edges struct {
 	// another version is sent.
 	Version string
 	Binary  func() (io.ReadCloser, error)
+	// PrepareNode is the installer's script that Node setup runs on a
+	// server to check it and apply the installer's Docker rules.
+	PrepareNode func(arch string) string
 	// DashboardKey is the Dashboard certificate's key pin, which an added
 	// Node's Node agent trusts; DashboardPort the Dashboard listener's
 	// port, which it connects to unless the Admin says otherwise.
@@ -218,7 +221,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
+	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
 	if err := nodeSetup.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
 	}
