@@ -3,12 +3,15 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // listNodes lists the stored Nodes, each with its status and current
@@ -37,7 +40,6 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 	}
 	item, dockerVersion := h.nodeItem(r.Context(), n)
 	out := NodeDetail{NodeListItem: item, DockerVersion: dockerVersion}
-	// shortcut: setup doesn't store the address the Admin typed yet; #286 stores it and fills out.Address here.
 	if n.Role != domain.NodeRoleApp && h.deps.Nodes.Connected(n.ID) {
 		ctx, cancel := context.WithTimeout(r.Context(), nodeReadTimeout)
 		defer cancel()
@@ -58,8 +60,13 @@ const nodeReadTimeout = 5 * time.Second
 // Node's Docker version, read as the Node overview reads them.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
 	item := NodeListItem{ID: n.ID, Role: n.Role, Hostname: n.Hostname}
+	if n.Role != domain.NodeRoleApp {
+		item.Address = n.Address
+	}
 	// shortcut: an added Node shows only whether it is connected; its readings come over its Node agent's link (#289).
 	switch {
+	case n.State == domain.NodeSettingUp:
+		item.Status = NodeStatus{Level: StatusOff, Reasons: []string{"Setting up"}}
 	case n.Role != domain.NodeRoleApp && h.deps.Nodes.Connected(n.ID):
 		item.Status = NodeStatus{Level: StatusOK, Reasons: []string{"Ready"}}
 	case n.Role != domain.NodeRoleApp:
@@ -75,6 +82,97 @@ func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, 
 		dockerVersion = read.docker.Info.ServerVersion
 	}
 	return item, dockerVersion
+}
+
+// newNode is what the Add Build Node form starts from.
+func (h *handler) newNode(w http.ResponseWriter, r *http.Request) {
+	key, err := h.deps.NodeSetup.PublicKey(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	out := NewBuildNode{PublicKey: key}
+	if h.deps.PublicIP != nil {
+		if ip := h.deps.PublicIP.IP(); ip != "" {
+			out.AgentAddress = net.JoinHostPort(ip, h.deps.DashboardPort)
+		}
+	}
+	h.writeJSON(w, http.StatusOK, out)
+}
+
+// addNode starts setting a Build Node up, and answers before it ends.
+func (h *handler) addNode(w http.ResponseWriter, r *http.Request) {
+	var req AddBuildNode
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	n, err := h.deps.NodeSetup.Add(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusAccepted, n)
+}
+
+// streamNodeSetup streams a Node's setup log as a Deployment Log streams,
+// then "done" with NodeSetupReady or NodeSetupFailed.
+func (h *handler) streamNodeSetup(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	open := func(context.Context) (*os.File, error) { return h.deps.NodeSetup.OpenLog(id) }
+	f, err := open(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.closeLog(f)
+	resume, err := lastEventOffset(r)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	ctx, cancel := h.streamContext(r)
+	defer cancel()
+	es, err := openEventStream(w)
+	if err != nil {
+		return
+	}
+	tail := &logTail{}
+	defer func() {
+		if tail.f != nil {
+			h.closeLog(tail.f)
+		}
+	}()
+	poll := time.NewTicker(logPoll)
+	defer poll.Stop()
+	for {
+		// The setup closes its log before it stops running.
+		finished := !h.deps.NodeSetup.Running(id)
+		if err := h.sendNewOutput(ctx, es, tail, open, resume, finished); err != nil {
+			if ctx.Err() == nil {
+				h.deps.Log.Warn("stream a setup log", "node", id, "err", err)
+			}
+			return
+		}
+		if finished {
+			ready, err := h.deps.NodeSetup.Ready(ctx, id)
+			if err != nil {
+				h.deps.Log.Warn("stream a setup log", "node", id, "err", err)
+				return
+			}
+			end := NodeSetupFailed
+			if ready {
+				end = NodeSetupReady
+			}
+			_ = es.send(StreamDone, "", string(end))
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-poll.C:
+		}
+	}
 }
 
 // removeNode is refused with a 409 for the Node Pantalan is installed on.

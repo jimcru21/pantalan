@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/pantalan"
@@ -89,8 +90,10 @@ type seam struct {
 	events      *fakeEvents
 	github      *fakeGitHub
 	source      *fakeSource
-	dataDir     string // the Deployer's: Deployment Logs and build checkouts
-	backupDir   string // where the DatabaseService keeps Backups
+	// ssh reaches the servers Pantalan adds as Nodes.
+	ssh       *fakeSSH
+	dataDir   string // the Deployer's: Deployment Logs and build checkouts
+	backupDir string // where the DatabaseService keeps Backups
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
@@ -194,6 +197,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		cancel:      func() {},
 	}
 	s.deploymentReads = &countedDeployments{Store: store}
+	s.ssh = newFakeSSH(s)
 	s.builder = &fakeBuilder{docker: s.runtime}
 	s.docker = &fakeDocker{clock: s.clock}
 	// Docker reports each container Pantalan stops or removes as it dies.
@@ -233,6 +237,10 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		WebhookSecret:  cfg.webhookSecret,
 		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		NoHTTPS:        cfg.noHTTPS,
+		SSH:            s.ssh,
+		Binary:         func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(fakeBinary)), nil },
+		DashboardKey:   func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort:  "8443",
 		BackupTicks:    s.backupTicks,
 		IdleTicks:      s.idleTicks,
 		NodeTicks:      s.nodeTicks,

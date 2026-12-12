@@ -94,6 +94,36 @@ type NodeRepository interface {
 	// the SHA-256 secretSHA256.
 	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
 	SetNodeHostname(ctx context.Context, id, hostname string) error
+	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
+	// DeleteNode deletes an added Node and its secret; it does nothing to
+	// the Node Pantalan is installed on, or to no Node.
+	DeleteNode(ctx context.Context, id string) error
+	// SSHKey returns domain.ErrNotFound until AddSSHKey has kept one.
+	SSHKey(ctx context.Context) ([]byte, error)
+	// AddSSHKey keeps key as Pantalan's SSH private key unless it has one.
+	AddSSHKey(ctx context.Context, key []byte) error
+}
+
+// SSH signs in to a server Pantalan adds as a Node, for its setup only.
+type SSH interface {
+	// NewKey makes a private key, in OpenSSH PEM form.
+	NewKey() ([]byte, error)
+	// PublicKey is key's public half, as a line of authorized_keys.
+	PublicKey(key []byte) (string, error)
+	// Dial signs in to addr (host:port) as user with key, accepting the
+	// server's host key.
+	Dial(ctx context.Context, addr, user string, key []byte) (SSHSession, error)
+}
+
+// SSHSession is a server Pantalan has signed in to.
+type SSHSession interface {
+	// HostKey is the server's SSH host key fingerprint, as ssh-keygen -l
+	// shows it ("SHA256:...").
+	HostKey() string
+	// Run runs cmd with stdin (nil for none), its output and errors to
+	// out, until it exits or ctx ends; an exit other than 0 is an error.
+	Run(ctx context.Context, cmd string, stdin io.Reader, out io.Writer) error
+	Close() error
 }
 
 // NodeLink is an added Node's Node agent, connected (nodelink.Link).

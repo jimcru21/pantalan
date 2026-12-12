@@ -1,0 +1,414 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pantalan/pantalan/deploy"
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// agentConnectWait is how long setup waits for a Node agent it started
+// to connect.
+const agentConnectWait = 2 * time.Minute
+
+// The Node agent's files on a server Pantalan adds.
+const (
+	agentBinary = "/usr/local/bin/pantalan"
+	agentConfig = "/etc/pantalan/agent.conf"
+	agentUnit   = "/etc/systemd/system/pantalan-agent.service"
+)
+
+// agentUnitFile runs the Node agent as root: it holds the Node's Docker.
+const agentUnitFile = `# Written by Pantalan when it added this server as a Node.
+[Unit]
+Description=Pantalan Node agent
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+ExecStart=` + agentBinary + ` agent
+Restart=always
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
+`
+
+type NodeSetupDeps struct {
+	Nodes *NodeService
+	Repo  NodeRepository
+	SSH   SSH
+	// Binary opens Pantalan's own binary, which setup copies to the Node.
+	Binary func() (io.ReadCloser, error)
+	// DashboardKey is the Dashboard certificate's key pin
+	// (dashtls.KeyPin), which the Node agent trusts Pantalan by.
+	DashboardKey func() string
+	DataDir      string // setup logs go in DataDir/node-setups
+	Log          *slog.Logger
+	// After times the wait for the Node agent; nil means time.After.
+	After func(time.Duration) <-chan time.Time
+}
+
+// NodeSetupService adds a Build Node: it signs in to the server over SSH
+// with Pantalan's key, prepares it with the installer's rules, installs
+// the Node agent and waits for it to connect. A setup leaves a ready
+// Node or none.
+type NodeSetupService struct {
+	deps NodeSetupDeps
+	ctx  context.Context // setups run until it ends
+
+	keyMu   sync.Mutex
+	mu      sync.Mutex
+	running map[string]bool // Node IDs whose setup runs
+	setups  sync.WaitGroup
+}
+
+// NewNodeSetupService runs setups until ctx ends; Wait waits for them.
+func NewNodeSetupService(ctx context.Context, deps NodeSetupDeps) *NodeSetupService {
+	if deps.After == nil {
+		deps.After = time.After
+	}
+	return &NodeSetupService{deps: deps, ctx: ctx, running: map[string]bool{}}
+}
+
+// Wait returns once every setup has ended.
+func (s *NodeSetupService) Wait() { s.setups.Wait() }
+
+// PublicKey is Pantalan's SSH public key, made once for the whole
+// install when first asked for.
+func (s *NodeSetupService) PublicKey(ctx context.Context) (string, error) {
+	key, err := s.key(ctx)
+	if err != nil {
+		return "", err
+	}
+	return s.deps.SSH.PublicKey(key)
+}
+
+func (s *NodeSetupService) key(ctx context.Context) ([]byte, error) {
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	key, err := s.deps.Repo.SSHKey(ctx)
+	if !errors.Is(err, domain.ErrNotFound) {
+		return key, err
+	}
+	if key, err = s.deps.SSH.NewKey(); err != nil {
+		return nil, fmt.Errorf("make Pantalan's SSH key: %w", err)
+	}
+	if err := s.deps.Repo.AddSSHKey(ctx, key); err != nil {
+		return nil, err
+	}
+	return s.deps.Repo.SSHKey(ctx)
+}
+
+// BuildNodeRequest is the server to add as a Build Node: where to reach
+// it over SSH, and the host:port its Node agent connects to.
+type BuildNodeRequest struct {
+	Host         string
+	SSHPort      int
+	SSHUser      string
+	AgentAddress string
+}
+
+func (r *BuildNodeRequest) check() error {
+	if r.SSHPort == 0 {
+		r.SSHPort = 22
+	}
+	switch {
+	case r.Host == "" || strings.ContainsAny(r.Host, " \t\n/@"):
+		return domain.InvalidField("host", "give the server's hostname or IP address")
+	case r.SSHPort < 1 || r.SSHPort > 65535:
+		return domain.InvalidField("ssh_port", "give a port from 1 to 65535")
+	case r.SSHUser == "" || strings.ContainsAny(r.SSHUser, " \t\n@:"):
+		return domain.InvalidField("ssh_user", "give the user to sign in as")
+	}
+	host, port, err := net.SplitHostPort(r.AgentAddress)
+	if p, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || p < 1 || p > 65535 {
+		return domain.InvalidField("agent_address", "give the host and port the Node agent connects to, such as 203.0.113.7:8443")
+	}
+	return nil
+}
+
+// Add stores a Build Node that is setting up, and sets it up in the
+// background; its log follows it (OpenLog). This version supports one
+// Build Node.
+func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domain.Node, error) {
+	if err := req.check(); err != nil {
+		return domain.Node{}, err
+	}
+	key, err := s.key(ctx)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	nodes, err := s.deps.Repo.ListNodes(ctx)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	for _, n := range nodes {
+		if n.Role == domain.NodeRoleBuild {
+			return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
+		}
+	}
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp, Address: req.Host, AgentAddress: req.AgentAddress}
+	log, err := createFile(s.logPath(n.ID))
+	if err != nil {
+		return domain.Node{}, err
+	}
+	secret, err := s.deps.Nodes.add(ctx, n)
+	if err != nil {
+		log.Close()
+		return domain.Node{}, err
+	}
+	s.running[n.ID] = true
+	s.setups.Go(func() { s.setup(n, req, key, secret, log) })
+	return n, nil
+}
+
+// Running reports whether Node id's setup runs.
+func (s *NodeSetupService) Running(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running[id]
+}
+
+// Ready reports whether Node id is set up; once its setup has ended, it
+// is ready or gone.
+func (s *NodeSetupService) Ready(ctx context.Context, id string) (bool, error) {
+	n, err := s.deps.Repo.GetNode(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return n.State == domain.NodeReady, err
+}
+
+// OpenLog opens Node id's setup log, which is written while it runs and
+// kept after; domain.ErrNotFound when it has none.
+func (s *NodeSetupService) OpenLog(id string) (*os.File, error) {
+	f, err := os.Open(s.logPath(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("setup log of %s: %w", id, domain.ErrNotFound)
+	}
+	return f, err
+}
+
+// Recover deletes the Nodes whose setup a stop cut off, as a failed setup
+// does, saying so in their setup logs.
+func (s *NodeSetupService) Recover(ctx context.Context) error {
+	nodes, err := s.deps.Repo.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		if n.State != domain.NodeSettingUp {
+			continue
+		}
+		if f, err := os.OpenFile(s.logPath(n.ID), os.O_APPEND|os.O_WRONLY, 0); err == nil {
+			fmt.Fprintln(f, "==> Setup failed: Pantalan stopped while it ran")
+			f.Close()
+		}
+		if err := s.deps.Repo.DeleteNode(ctx, n.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *NodeSetupService) logPath(id string) string {
+	return filepath.Join(s.deps.DataDir, "node-setups", id+".log")
+}
+
+func createFile(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, err
+	}
+	return os.Create(path)
+}
+
+// setupRun is one setup: its steps and what it added to the server.
+type setupRun struct {
+	s      *NodeSetupService
+	node   domain.Node
+	req    BuildNodeRequest
+	key    []byte
+	secret string
+	log    io.Writer
+
+	conn  SSHSession
+	sudo  string   // "sudo -n " when the user isn't root
+	added []string // the Node agent's files setup has (maybe) written
+}
+
+// stepError is a step that failed, and why.
+type stepError struct{ step, reason string }
+
+func (e *stepError) Error() string { return e.step + ": " + e.reason }
+
+func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte, secret string, log *os.File) {
+	ctx := s.ctx
+	r := &setupRun{s: s, node: n, req: req, key: key, secret: secret, log: log}
+	err := r.run(ctx)
+	if err != nil {
+		var se *stepError
+		if !errors.As(err, &se) {
+			se = &stepError{reason: err.Error()}
+		}
+		fmt.Fprintf(log, "==> Setup failed while %s: %s\n", strings.ToLower(se.step[:1])+se.step[1:], se.reason)
+		r.removeAdded(context.WithoutCancel(ctx))
+		if err := s.deps.Repo.DeleteNode(context.WithoutCancel(ctx), n.ID); err != nil {
+			s.deps.Log.Error("delete a Node whose setup failed", "node", n.ID, "err", err)
+		}
+	}
+	if r.conn != nil {
+		r.conn.Close()
+	}
+	if err := log.Close(); err != nil {
+		s.deps.Log.Warn("close a setup log", "node", n.ID, "err", err)
+	}
+	s.mu.Lock()
+	delete(s.running, n.ID)
+	s.mu.Unlock()
+}
+
+func (r *setupRun) run(ctx context.Context) error {
+	for _, step := range []struct {
+		name string
+		do   func(context.Context) error
+	}{
+		{"Signing in", r.signIn},
+		{"Checking the user is root or can sudo without a password", r.checkUser},
+		{"Checking the server and applying the installer's Docker rules", func(ctx context.Context) error {
+			return r.remote(ctx, "sh -s", strings.NewReader(deploy.PrepareNode(runtime.GOARCH)))
+		}},
+		{"Copying Pantalan's binary", r.copyBinary},
+		{"Writing the Node's secret and address", func(ctx context.Context) error {
+			r.added = append(r.added, agentConfig)
+			conf := fmt.Sprintf("server=%s\nsecret=%s\ndashboard-key=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey())
+			return r.remote(ctx, "sh -c 'umask 077 && mkdir -p /etc/pantalan && cat > "+agentConfig+".new && mv -f "+agentConfig+".new "+agentConfig+"'", strings.NewReader(conf))
+		}},
+		{"Installing and starting the Node agent", func(ctx context.Context) error {
+			r.added = append(r.added, agentUnit)
+			return r.remote(ctx, "sh -c 'cat > "+agentUnit+" && systemctl daemon-reload && systemctl enable --now pantalan-agent.service'", strings.NewReader(agentUnitFile))
+		}},
+		{"Waiting for the Node agent to connect", r.waitForAgent},
+		{"Marking the Node ready", func(ctx context.Context) error {
+			return r.s.deps.Repo.SetNodeState(ctx, r.node.ID, domain.NodeReady)
+		}},
+	} {
+		fmt.Fprintf(r.log, "==> %s\n", step.name)
+		if err := step.do(ctx); err != nil {
+			return &stepError{step: step.name, reason: err.Error()}
+		}
+	}
+	if n, err := r.s.deps.Repo.GetNode(ctx, r.node.ID); err == nil && n.Hostname != "" {
+		fmt.Fprintf(r.log, "%s is ready.\n", n.Hostname)
+	}
+	return nil
+}
+
+func (r *setupRun) signIn(ctx context.Context) error {
+	addr := net.JoinHostPort(r.req.Host, strconv.Itoa(r.req.SSHPort))
+	conn, err := r.s.deps.SSH.Dial(ctx, addr, r.req.SSHUser, r.key)
+	if err != nil {
+		return err
+	}
+	r.conn = conn
+	fmt.Fprintf(r.log, "Signed in to %s as %s. The server's SSH host key fingerprint is %s.\n", addr, r.req.SSHUser, conn.HostKey())
+	return nil
+}
+
+func (r *setupRun) checkUser(ctx context.Context) error {
+	var uid bytes.Buffer
+	if err := r.conn.Run(ctx, "id -u", nil, &uid); err != nil {
+		return fmt.Errorf("id -u: %w", err)
+	}
+	if strings.TrimSpace(uid.String()) == "0" {
+		fmt.Fprintln(r.log, "The user is root.")
+		return nil
+	}
+	if err := r.conn.Run(ctx, "sudo -n true", nil, io.Discard); err != nil {
+		return fmt.Errorf("%s is neither root nor can sudo without a password", r.req.SSHUser)
+	}
+	r.sudo = "sudo -n "
+	fmt.Fprintf(r.log, "%s can sudo without a password; setup runs its commands with sudo.\n", r.req.SSHUser)
+	return nil
+}
+
+func (r *setupRun) copyBinary(ctx context.Context) error {
+	bin, err := r.s.deps.Binary()
+	if err != nil {
+		return fmt.Errorf("open Pantalan's binary: %w", err)
+	}
+	defer bin.Close()
+	r.added = append(r.added, agentBinary)
+	return r.remote(ctx, "sh -c 'cat > "+agentBinary+".new && chmod 0755 "+agentBinary+".new && mv -f "+agentBinary+".new "+agentBinary+"'", bin)
+}
+
+func (r *setupRun) waitForAgent(ctx context.Context) error {
+	deadline := r.s.deps.After(agentConnectWait)
+	for !r.s.deps.Nodes.Connected(r.node.ID) {
+		select {
+		case <-deadline:
+			return fmt.Errorf("the Node agent didn't connect to %s within %v: check that the server can reach that address", r.req.AgentAddress, agentConnectWait)
+		case <-ctx.Done():
+			return errors.New("Pantalan stopped while it waited")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+// remote runs cmd on the server as root, its output to the log. A
+// failure's reason is the last line it wrote.
+func (r *setupRun) remote(ctx context.Context, cmd string, stdin io.Reader) error {
+	var out bytes.Buffer
+	err := r.conn.Run(ctx, r.sudo+cmd, stdin, io.MultiWriter(r.log, &out))
+	if err == nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		return errors.New(strings.TrimPrefix(last, "pantalan-install: "))
+	}
+	return err
+}
+
+// removeAdded removes, as far as it can, the Node agent's files setup
+// added. It never removes Docker.
+func (r *setupRun) removeAdded(ctx context.Context) {
+	if r.conn == nil || len(r.added) == 0 {
+		return
+	}
+	fmt.Fprintln(r.log, "==> Removing what setup added to the server")
+	var script []string
+	for _, path := range slices.Backward(r.added) { // the Node agent stopped first
+		switch path {
+		case agentUnit:
+			script = append(script, "systemctl disable --now pantalan-agent.service", "rm -f "+agentUnit, "systemctl daemon-reload")
+		case agentConfig:
+			script = append(script, "rm -f "+agentConfig, "rmdir /etc/pantalan")
+		default:
+			script = append(script, "rm -f "+path+" "+path+".new")
+		}
+	}
+	cmd := "sh -c '" + strings.Join(script, " 2>/dev/null; ") + " 2>/dev/null; true'"
+	if err := r.remote(ctx, cmd, nil); err != nil {
+		fmt.Fprintf(r.log, "Couldn't remove them: %v\n", err)
+	}
+}

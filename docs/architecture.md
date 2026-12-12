@@ -483,6 +483,26 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   `status`, `host` and `host_error` read as `GET /api/v1/node` reads
   them (wire type `NodeListItem`), so they agree with the Overview.
 - `DELETE /api/v1/nodes/{id}`: 409 for the App Node.
+- `GET /api/v1/nodes/new`: Pantalan's SSH public key and the address the
+  Node agent connects to unless the Admin changes it (the Public IP and the
+  Dashboard port).
+- `POST /api/v1/nodes`: adds a Build Node (202); 409 when there is one
+  already. `GET /api/v1/nodes/{id}/setup/stream` follows its setup log as
+  a Deployment Log stream does, ending with `done` `ready` or `failed`.
+
+**Setup** (`service.NodeSetupService`) is the only use of SSH, a port
+(`service.SSH`) with one adapter, `internal/sshclient` (x/crypto/ssh).
+Pantalan's ed25519 key is made on first use and kept in the `ssh_key`
+table; the server's host key is accepted and its fingerprint logged. The
+Node is stored `setting-up` (so its Node agent's secret works) and run in
+the background: sign in, check root or passwordless sudo, the installer's
+rules (`deploy.PrepareNode`, piped to `sh -s`), copy the running binary,
+write `/etc/pantalan/agent.conf`, install and start
+`pantalan-agent.service`, wait for the link, mark it `ready`. A failed
+step is logged as `==> Setup failed while <step>: <reason>`, the Node
+agent's files it wrote are removed over the same session, and the Node is
+deleted. The log is `$PANTALAN_DATA_DIR/node-setups/<id>.log`. A Node left
+`setting-up` by a stop is deleted at startup.
 
 The Dashboard's Nodes page, in the sidebar, lists them with their role,
 status and current CPU, memory and disks, polled every 5 s. The Overview
@@ -792,6 +812,7 @@ uploads and publishes last.
 | `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
+| `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
 | `internal/nodelink` | Both ends of a Node agent's link: `Upgrade` (Pantalan's end, a `Link`) and `Agent` (`pantalan agent`'s end) |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |

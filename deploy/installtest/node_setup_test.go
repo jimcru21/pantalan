@@ -1,0 +1,243 @@
+//go:build installtest
+
+package installtest
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Adding a Build Node: a Node with Pantalan installed (the App Node) sets a
+// second, fresh server up over SSH, as the Admin's POST /api/v1/nodes
+// does, with Pantalan's own key in that server's authorized_keys.
+
+// appNode is a Node with Pantalan installed, and its Admin Token.
+type appNode struct {
+	Node
+	token string
+}
+
+func installAppNode(t *testing.T, d Distro) appNode {
+	t.Helper()
+	n := substrate.Boot(t, d, Bare)
+	if r := (installer{}).run(t, n, "--admin-user", "alice"); r.Code != 0 {
+		t.Fatalf("install exited %d", r.Code)
+	}
+	m := adminTokenLine.FindStringSubmatch(sh(t, n, "cat /etc/pantalan/pantalan.env"))
+	if m == nil {
+		t.Fatal("the App Node has no Admin Token")
+	}
+	return appNode{Node: n, token: m[1]}
+}
+
+// api calls the App Node's API with the Admin Token, from the App Node,
+// and returns the response body.
+func (a appNode) api(t *testing.T, method, path, body string) string {
+	t.Helper()
+	r := a.Run(t, Cmd{
+		Script: `curl -ksS -X "$METHOD" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- "https://127.0.0.1:8443$URL_PATH"`,
+		Env:    []string{"METHOD=" + method, "TOKEN=" + a.token, "URL_PATH=" + path},
+		Stdin:  body + " ",
+	})
+	if r.Code != 0 {
+		t.Fatalf("%s %s: curl exited %d:\n%s", method, path, r.Code, r.Output())
+	}
+	return r.Stdout
+}
+
+// trustPantalan lets user sign in to b with Pantalan's key, creating the
+// user (who may sudo without a password when sudo is set) unless it is
+// root, and makes sure sshd listens.
+func trustPantalan(t *testing.T, b Node, user, key string, sudo bool) {
+	t.Helper()
+	script := `set -e
+		if [ "$U" != root ]; then useradd -m -s /bin/sh "$U"; fi
+		home=$(getent passwd "$U" | cut -d: -f6)
+		install -d -m 0700 -o "$U" -g "$U" "$home/.ssh"
+		printf '%s\n' "$KEY" >"$home/.ssh/authorized_keys"
+		chown "$U:$U" "$home/.ssh/authorized_keys"; chmod 0600 "$home/.ssh/authorized_keys"
+		if [ -n "$SUDO" ]; then echo "$U ALL=(ALL) NOPASSWD:ALL" >"/etc/sudoers.d/$U"; chmod 0440 "/etc/sudoers.d/$U"; fi
+		ss -ltn | grep -q ':22 ' || systemctl start ssh
+	`
+	sudoEnv := ""
+	if sudo {
+		sudoEnv = "1"
+	}
+	if r := b.Run(t, Cmd{Script: script, Env: []string{"U=" + user, "KEY=" + key, "SUDO=" + sudoEnv}}); r.Code != 0 {
+		t.Fatalf("let %s sign in with Pantalan's key: exited %d:\n%s", user, r.Code, r.Output())
+	}
+}
+
+// publicKey is Pantalan's public key, as the Add Build Node form shows it.
+func (a appNode) publicKey(t *testing.T) string {
+	t.Helper()
+	var key struct {
+		PublicKey string `json:"public_key"`
+	}
+	if err := json.Unmarshal([]byte(a.api(t, "GET", "/api/v1/nodes/new", "")), &key); err != nil || !strings.HasPrefix(key.PublicKey, "ssh-ed25519 ") {
+		t.Fatalf("GET /api/v1/nodes/new: %v, %q", err, key.PublicKey)
+	}
+	return key.PublicKey
+}
+
+// addBuildNode has a add b as a Build Node, signing in as user, and
+// follows the setup's log to its end: the log's text and how it ended.
+func (a appNode) addBuildNode(t *testing.T, b Node, user string) (log, done string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"})
+	var node struct {
+		ID string `json:"id"`
+	}
+	if out := a.api(t, "POST", "/api/v1/nodes", string(body)); json.Unmarshal([]byte(out), &node) != nil || node.ID == "" {
+		t.Fatalf("POST /api/v1/nodes = %s", out)
+	}
+	r := a.Run(t, Cmd{
+		Script:  `curl -ksSN --max-time 900 -H "Authorization: Bearer $TOKEN" "https://127.0.0.1:8443/api/v1/nodes/$ID/setup/stream"`,
+		Env:     []string{"TOKEN=" + a.token, "ID=" + node.ID},
+		Timeout: 16 * time.Minute,
+	})
+	var text strings.Builder
+	doneNext := false
+	for line := range strings.Lines(r.Stdout) {
+		line = strings.TrimSuffix(line, "\n")
+		switch {
+		case line == "event: done":
+			doneNext = true
+		case strings.HasPrefix(line, "data: ") && doneNext:
+			done = strings.TrimPrefix(line, "data: ")
+		case strings.HasPrefix(line, "data: "):
+			text.WriteString(strings.TrimPrefix(line, "data: ") + "\n")
+		}
+	}
+	t.Logf("the setup of %s as %s ended %q:\n%s", b.Addr(), user, done, text.String())
+	return text.String(), done
+}
+
+// addedNodes is how many Nodes besides the App Node a lists.
+func (a appNode) addedNodes(t *testing.T) []map[string]any {
+	t.Helper()
+	var nodes []map[string]any
+	out := a.api(t, "GET", "/api/v1/nodes", "")
+	if err := json.Unmarshal([]byte(out), &nodes); err != nil || len(nodes) == 0 {
+		t.Fatalf("GET /api/v1/nodes = %s: %v", out, err)
+	}
+	return nodes[1:]
+}
+
+// assertBuildNodeReady fails unless b runs the Node agent as Setup left
+// it, and a lists it as ready.
+func assertBuildNodeReady(t *testing.T, a appNode, b Node, log string) {
+	t.Helper()
+	fingerprints := sh(t, b, "for f in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"$f\" | cut -d' ' -f2; done")
+	found := false
+	for fp := range strings.Lines(fingerprints) {
+		found = found || strings.Contains(log, "fingerprint is "+strings.TrimSpace(fp)+".")
+	}
+	if !found {
+		t.Errorf("the setup log doesn't name one of the server's host key fingerprints:\n%s", fingerprints)
+	}
+	sh(t, b, `systemctl is-active pantalan-agent.service
+		test "$(stat -c '%a %U' /etc/pantalan/agent.conf)" = "600 root"
+		test "$(ps -o user= -p "$(systemctl show -p MainPID --value pantalan-agent.service)")" = root
+		docker buildx version`)
+	nodes := a.addedNodes(t)
+	if len(nodes) != 1 || nodes[0]["address"] != b.Addr() || !strings.Contains(asJSONString(nodes[0]["status"]), `"Ready"`) {
+		t.Errorf("the App Node lists %v, want the Build Node at %s, ready", nodes, b.Addr())
+	}
+}
+
+func asJSONString(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// assertNoNodeAndNothingAdded fails unless setup failed naming want, left
+// no Node, and left b as it was.
+func assertNoNodeAndNothingAdded(t *testing.T, a appNode, b Node, before, log, done string, want ...string) {
+	t.Helper()
+	if done != "failed" {
+		t.Errorf("setup ended %q, want failed", done)
+	}
+	for _, w := range want {
+		if !strings.Contains(log, w) {
+			t.Errorf("the setup log doesn't say %q", w)
+		}
+	}
+	if nodes := a.addedNodes(t); len(nodes) != 0 {
+		t.Errorf("after the failed setup the App Node lists %v, want no added Node", nodes)
+	}
+	assertUntouched(t, b, before)
+}
+
+// serverState is what setup may not change on a server: its users and
+// its firewall.
+const serverState = `getent passwd; ufw status verbose 2>&1; ls -A /etc/sudoers.d`
+
+func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		a := installAppNode(t, d)
+		b := substrate.Boot(t, d, UFW)
+		sh(t, b, "ufw allow 22/tcp >/dev/null && ufw --force enable >/dev/null")
+		trustPantalan(t, b, "root", a.publicKey(t), false)
+		before := sh(t, b, serverState)
+
+		log, done := a.addBuildNode(t, b, "root")
+
+		if done != "ready" {
+			t.Fatalf("setup ended %q, want ready", done)
+		}
+		assertBuildNodeReady(t, a, b, log)
+		if after := sh(t, b, serverState); after != before {
+			t.Errorf("setup changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
+}
+
+func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		a := installAppNode(t, d)
+		key := a.publicKey(t)
+		// Refused servers first: they leave no Node, so a second can follow.
+		t.Run("docker.io", func(t *testing.T) {
+			b := substrate.Boot(t, d, DockerConflictDockerIO)
+			trustPantalan(t, b, "root", key, false)
+			before := hostState(t, b)
+			log, done := a.addBuildNode(t, b, "root")
+			assertNoNodeAndNothingAdded(t, a, b, before, log, done,
+				"==> Setup failed while checking the server and applying the installer's Docker rules: docker.io is installed.")
+		})
+		t.Run("docker-ce older than 28", func(t *testing.T) {
+			onlyOn(t, d, "debian-12", "ubuntu-24.04")
+			b := substrate.Boot(t, d, DockerConflictOldDockerCE)
+			trustPantalan(t, b, "root", key, false)
+			before := hostState(t, b)
+			log, done := a.addBuildNode(t, b, "root")
+			assertNoNodeAndNothingAdded(t, a, b, before, log, done, "is installed, and Pantalan needs 28 or newer")
+		})
+		t.Run("a user without sudo", func(t *testing.T) {
+			b := substrate.Boot(t, d, Bare)
+			trustPantalan(t, b, "bob", key, false)
+			before := hostState(t, b)
+			log, done := a.addBuildNode(t, b, "bob")
+			assertNoNodeAndNothingAdded(t, a, b, before, log, done, "bob is neither root nor can sudo without a password")
+		})
+		t.Run("Docker CE 28 or newer, through sudo", func(t *testing.T) {
+			b := substrate.Boot(t, d, DockerOK)
+			const docker = "dpkg-query -W docker-ce docker-ce-cli containerd.io; docker version --format '{{.Server.Version}}'"
+			trustPantalan(t, b, "carol", key, true)
+			before := sh(t, b, docker)
+			log, done := a.addBuildNode(t, b, "carol")
+			if done != "ready" {
+				t.Fatalf("setup ended %q, want ready", done)
+			}
+			assertBuildNodeReady(t, a, b, log)
+			if after := sh(t, b, docker); after != before {
+				t.Errorf("setup changed the server's Docker:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+		})
+	})
+}
