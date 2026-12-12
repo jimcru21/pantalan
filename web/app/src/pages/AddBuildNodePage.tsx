@@ -17,12 +17,13 @@ import { Loading } from "@/components/spinner";
 import { LogView } from "@/logs/LogView";
 import { Page } from "@/shell/Page";
 
-const fields = ["host", "ssh_port", "ssh_user", "agent_address"] as const;
+const fields = ["host", "ssh_port", "ssh_user", "agent_address", "private_key"] as const;
 const crumbs = [{ to: "/nodes", label: "Nodes" }];
 
 /**
- * Add Build Node: Pantalan's public key to put in the server's
- * authorized_keys, and where to reach the server. Adding it opens its
+ * Add Build Node: the key to sign in with (Pantalan's, whose public key to
+ * put in the server's authorized_keys, or one the Admin pastes), and where
+ * to reach the server. Adding it opens its
  * setup log.
  */
 export function AddBuildNodePage() {
@@ -50,6 +51,8 @@ function AddBuildNodeForm({
   const [port, setPort] = useState("22");
   const [user, setUser] = useState("root");
   const [address, setAddress] = useState(agentAddress);
+  const [ownKey, setOwnKey] = useState(false);
+  const [privateKey, setPrivateKey] = useState("");
   const { byField, other } = errorsFor(add.error, fields);
 
   const submit = (e: FormEvent) => {
@@ -60,6 +63,7 @@ function AddBuildNodeForm({
         ssh_port: Number(port),
         ssh_user: user.trim(),
         agent_address: address.trim(),
+        ...(ownKey && { private_key: privateKey }),
       },
       {
         onSuccess: (node) => navigate(`/nodes/${encodeURIComponent(node.id)}/setup`),
@@ -70,18 +74,56 @@ function AddBuildNodeForm({
 
   return (
     <form ref={form} onSubmit={submit} className="grid max-w-160 gap-5">
-      <section className="grid gap-2">
-        <h2 className="text-base font-semibold">Pantalan's public key</h2>
+      <fieldset className="m-0 grid gap-2 border-0 p-0">
+        <legend className="mb-2 p-0 text-base font-semibold">Key to sign in with</legend>
         <p className="m-0 text-meta text-muted-foreground">
-          Add it to <code className="font-mono text-code">~/.ssh/authorized_keys</code> of the user
-          Pantalan signs in as. That user must be root or able to run sudo without a password.
-          Pantalan signs in once, to set the server up; you can delete the key afterwards.
+          Pantalan signs in to the server once, over SSH, to set it up, as a user who must be root
+          or able to run sudo without a password.
         </p>
-        <div className="flex items-start gap-2 rounded-sm border bg-card px-3 py-2">
-          <code className="min-w-0 flex-1 font-mono text-code break-all">{publicKey}</code>
-          <CopyButton text={publicKey} />
+        <div className="flex flex-wrap gap-x-5 gap-y-1">
+          <label className="flex items-center gap-2">
+            <input type="radio" name="key" checked={!ownKey} onChange={() => setOwnKey(false)} />
+            Pantalan's key
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="key" checked={ownKey} onChange={() => setOwnKey(true)} />A
+            private key of my own
+          </label>
         </div>
-      </section>
+      </fieldset>
+      {ownKey ? (
+        <Field
+          label="Private key"
+          error={byField.private_key}
+          hint="A key the server already trusts, with no passphrase. It is used for this setup only and never kept."
+        >
+          {(c) => (
+            <textarea
+              {...c}
+              name="private_key"
+              required
+              rows={6}
+              spellCheck={false}
+              autoComplete="off"
+              value={privateKey}
+              onChange={(e) => setPrivateKey(e.target.value)}
+              className={`${inputClass} font-mono text-code`}
+            />
+          )}
+        </Field>
+      ) : (
+        <section className="grid gap-2">
+          <h2 className="text-base font-semibold">Pantalan's public key</h2>
+          <p className="m-0 text-meta text-muted-foreground">
+            Add it to <code className="font-mono text-code">~/.ssh/authorized_keys</code> of the
+            user Pantalan signs in as. You can delete it once the Node is ready.
+          </p>
+          <div className="flex items-start gap-2 rounded-sm border bg-card px-3 py-2">
+            <code className="min-w-0 flex-1 font-mono text-code break-all">{publicKey}</code>
+            <CopyButton text={publicKey} />
+          </div>
+        </section>
+      )}
       {other && <FormAlert>{other}</FormAlert>}
       <Field label="Host" error={byField.host} hint="The server's hostname or IP address.">
         {(c) => (

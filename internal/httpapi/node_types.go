@@ -66,6 +66,11 @@ type AddBuildNode struct {
 	SSHPort      int    `json:"ssh_port"`
 	SSHUser      string `json:"ssh_user"`
 	AgentAddress string `json:"agent_address"`
+	// PrivateKey, when given, is the Admin's own SSH private key, which
+	// setup signs in with instead of Pantalan's, for this setup only: it
+	// is never stored, logged or answered with. A key protected by a
+	// passphrase is refused.
+	PrivateKey string `json:"private_key,omitempty"`
 }
 
 // NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has

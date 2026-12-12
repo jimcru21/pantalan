@@ -7,7 +7,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -40,6 +39,9 @@ func (Client) NewKey() ([]byte, error) {
 
 func (Client) PublicKey(key []byte) (string, error) {
 	signer, err := ssh.ParsePrivateKey(key)
+	if _, ok := err.(*ssh.PassphraseMissingError); ok {
+		return "", service.ErrSSHKeyPassphrase
+	}
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +75,7 @@ func (Client) Dial(ctx context.Context, addr, user string, key []byte) (service.
 	if err != nil {
 		conn.Close()
 		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, fmt.Errorf("%s refused Pantalan's key for %s: add Pantalan's public key to %s's ~/.ssh/authorized_keys", addr, user, user)
+			return nil, service.ErrSSHKeyRefused
 		}
 		return nil, err
 	}

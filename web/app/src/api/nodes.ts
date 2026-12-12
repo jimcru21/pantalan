@@ -79,6 +79,7 @@ export function useAddBuildNode() {
   return useMutation({
     mutationFn: (node: AddBuildNode) =>
       request<Node>(nodePaths.nodes, { method: "POST", json: node }),
+    gcTime: 0, // its variables may hold a pasted private key: keep none once the form is gone
     onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"], exact: true }),
   });
 }

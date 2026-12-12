@@ -3,10 +3,15 @@
 package installtest
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // Adding a Build Node: a Node with Pantalan installed (the App Node) sets a
@@ -86,11 +91,17 @@ func (a appNode) publicKey(t *testing.T) string {
 // follows the setup's log to its end: the log's text and how it ended.
 func (a appNode) addBuildNode(t *testing.T, b Node, user string) (log, done string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"})
+	return a.addBuildNodeWithKey(t, b, user, "")
+}
+
+// addBuildNodeWithKey is addBuildNode signing in with privateKey, pasted
+// in the form; "" is Pantalan's key.
+func (a appNode) addBuildNodeWithKey(t *testing.T, b Node, user, privateKey string) (log, done string) {
+	t.Helper()
 	var node struct {
 		ID string `json:"id"`
 	}
-	if out := a.api(t, "POST", "/api/v1/nodes", string(body)); json.Unmarshal([]byte(out), &node) != nil || node.ID == "" {
+	if out := a.api(t, "POST", "/api/v1/nodes", a.addBody(b, user, privateKey)); json.Unmarshal([]byte(out), &node) != nil || node.ID == "" {
 		t.Fatalf("POST /api/v1/nodes = %s", out)
 	}
 	r := a.Run(t, Cmd{
@@ -113,6 +124,41 @@ func (a appNode) addBuildNode(t *testing.T, b Node, user string) (log, done stri
 	}
 	t.Logf("the setup of %s as %s ended %q:\n%s", b.Addr(), user, done, text.String())
 	return text.String(), done
+}
+
+// addBody is POST /api/v1/nodes's body adding b, signing in as user
+// with privateKey ("" for Pantalan's key).
+func (a appNode) addBody(b Node, user, privateKey string) string {
+	req := map[string]any{"host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"}
+	if privateKey != "" {
+		req["private_key"] = privateKey
+	}
+	body, _ := json.Marshal(req)
+	return string(body)
+}
+
+// adminKey is a private key of the Admin's own, in OpenSSH form,
+// protected by passphrase unless it is "", and its authorized_keys line.
+func adminKey(t *testing.T, passphrase string) (private, public string) {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block *pem.Block
+	if passphrase == "" {
+		block, err = ssh.MarshalPrivateKey(key, "admin@laptop")
+	} else {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(key, "admin@laptop", []byte(passphrase))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(block)), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub)))
 }
 
 // addedNodes is how many Nodes besides the App Node a lists.
@@ -261,5 +307,56 @@ func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
 				t.Errorf("setup changed the server's Docker:\nbefore:\n%s\nafter:\n%s", before, after)
 			}
 		})
+	})
+}
+
+func TestAddingABuildNodeWithAPastedPrivateKeyKeepsNoCopyOfIt(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		onlyOn(t, d, "debian-13")
+		a := installAppNode(t, d)
+		b := substrate.Boot(t, d, Bare)
+		key, public := adminKey(t, "")
+		trustPantalan(t, b, "root", public, false) // the server trusts the Admin's key, not Pantalan's
+
+		withPassphrase, _ := adminKey(t, "correct horse")
+		for name, refused := range map[string]struct{ key, want string }{
+			"a key with a passphrase": {withPassphrase, "protected by a passphrase"},
+			"a public key":            {public, "isn't an SSH private key"},
+		} {
+			out := a.api(t, "POST", "/api/v1/nodes", a.addBody(b, "root", refused.key))
+			if !strings.Contains(out, `"field":"private_key"`) || !strings.Contains(out, refused.want) {
+				t.Errorf("POST /api/v1/nodes with %s = %s, want it refused saying %q", name, out, refused.want)
+			}
+		}
+		if nodes := a.addedNodes(t); len(nodes) != 0 {
+			t.Fatalf("after the refused keys the App Node lists %v, want no added Node", nodes)
+		}
+
+		log, done := a.addBuildNodeWithKey(t, b, "root", key)
+
+		if done != "ready" {
+			t.Fatalf("setup with a pasted key ended %q, want ready", done)
+		}
+		assertBuildNodeReady(t, a, b, log)
+		// Every line of the key but its armour: none may be on the App Node.
+		var secret []string
+		for line := range strings.Lines(key) {
+			if !strings.HasPrefix(line, "-----") {
+				secret = append(secret, strings.TrimSpace(line))
+			}
+		}
+		r := a.Run(t, Cmd{
+			Script: `cat >/root/pasted-key-lines
+				found=$(grep -rlF -f /root/pasted-key-lines /var/lib/pantalan /etc/pantalan)
+				journal=$(journalctl --no-pager | grep -cF -f /root/pasted-key-lines)
+				rm -f /root/pasted-key-lines
+				echo "files: $found"; echo "journal lines: $journal"
+				[ -z "$found" ] && [ "$journal" = 0 ]`,
+			Stdin: strings.Join(secret, "\n") + "\n",
+		})
+		if r.Code != 0 {
+			t.Errorf("the App Node kept the pasted key:\n%s", r.Output())
+		}
 	})
 }

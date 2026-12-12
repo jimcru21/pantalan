@@ -284,6 +284,15 @@ stops before it changes anything when it isn't. Pantalan signs in only to set
 the server up, so you can delete the key from `authorized_keys` once the Node
 is ready.
 
+**Or a key of your own.** Instead of Pantalan's key, you can paste a
+private key the server already trusts (choose "A private key of my own", or
+send it as `"private_key"` in the API's body). Pantalan signs in with it
+for that one setup, and otherwise sets up the same way. **A pasted key
+passes through the Dashboard once and is never kept**: it is not stored, not
+logged and not in any API response. A key protected by a passphrase is
+refused before Pantalan connects, as is text that isn't a private key;
+Pantalan can't use a passphrase, so paste a key without one.
+
 **The address the Node agent connects to.** The Node agent on the added
 server connects out to this Node's Dashboard port over HTTPS. The form fills
 in the Public IP and the Dashboard port (`8443` by default); change it to an
