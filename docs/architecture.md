@@ -86,6 +86,8 @@ calls.
    the App's value wins even for a name Pantalan's own environment has),
    their values in the two processes' environment, and a sha256 of the values as the `secrets-hash`
    build argument, so a changed value rebuilds the layers that use it.
+   With a ready Build Node the same commands build there instead (see
+   Builds on the Build Node).
    A `https://github.com/owner/repo` whose owner has an installed GitHub
    Connection is fetched with a fresh installation token, which reaches
    git only through its environment (`GIT_CONFIG_*`, as an
@@ -498,7 +500,8 @@ Node is stored `setting-up` (so its Node agent's secret works) and run in
 the background: sign in, check root or passwordless sudo, the installer's
 rules (`deploy.PrepareNode`, piped to `sh -s`), copy the running binary,
 write `/etc/pantalan/agent.conf`, install and start
-`pantalan-agent.service`, wait for the link, mark it `ready`. A failed
+`pantalan-agent.service`, wait for the link, run a test build (see Builds
+on the Build Node), mark it `ready`. A failed
 step is logged as `==> Setup failed while <step>: <reason>`, the Node
 agent's files it wrote are removed over the same session, and the Node is
 deleted. The log is `$PANTALAN_DATA_DIR/node-setups/<id>.log`. A Node left
@@ -550,6 +553,46 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
   a Node is ready while it has one. The link drops when the network does,
   and when Pantalan stops. The agent then reconnects by itself, after 1 s
   and up to 30 s between tries.
+
+### Builds on the Build Node
+
+The build step has a second path. `NodeService.Builders` wraps each
+build type's builder: with no Build Node, or one still `setting-up`, it
+builds on the App Node as before; with a `ready` one it logs `==> building
+on the Build Node <hostname>` and builds through the Build Node's
+builder, and when that Node's agent isn't connected it fails the build
+(`the Build Node <name> can't be reached: ...`) and never falls back. The
+Deployer and its steps around the build are unchanged, so rollbacks,
+redeploys and `PANTALAN_WORKERS` behave as before; an Image is pulled on
+the App Node as before.
+
+- **The socket.** Pantalan serves the Build Node's Docker on
+  `$PANTALAN_DATA_DIR/build-node/docker.sock` (directory `0700`, socket
+  `0600`, Pantalan's user: whoever opens it is root on the Build Node).
+  Each connection is piped to one `Link.DialDocker` stream; when either
+  end closes, or Pantalan stops, both do.
+- **The builder** (`build.BuildNode`). The first build of a run points a
+  Docker context, `pantalan-build-node-docker`, at the socket and makes
+  (or updates) a `docker-container` buildx builder, `pantalan-build-node`,
+  named apart from the context: buildx lists every context as a `docker`
+  builder of the same name, which would build and keep the image on the
+  Build Node. The builds are the App Node's own commands with
+  `BUILDX_BUILDER=pantalan-build-node`, plus `--load` for Dockerfile
+  builds (Railpack's has it). BuildKit runs in a container buildx makes on
+  the Build Node (`buildx_buildkit_pantalan-build-node0`) and keeps its
+  cache, pruned by its own default limits.
+- **What crosses the link** is what buildx sends: the checkout as the
+  build context, a Railpack plan and its frontend's name, build secrets,
+  the progress output (streamed into the Deployment Log as it comes) and
+  the finished image, in full each time (no registry; buildx #626). The
+  git fetch, its GitHub token and `railpack prepare` stay on the App
+  Node; the Build Node needs neither git nor Railpack.
+- **Stopping.** Killing `docker` (the build's context ends) closes its
+  socket connections, which ends their streams and BuildKit's work on the
+  Build Node (#282); Pantalan stopping closes them all.
+- **Setup's test build.** Setup's last step before `ready` builds a
+  one-file `FROM scratch` image (`pantalan/build-node-test`) through the
+  Build Node's builder; a failed test build fails the setup.
 
 ### Node overview
 
@@ -819,7 +862,7 @@ uploads and publishes last.
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
-| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic |
