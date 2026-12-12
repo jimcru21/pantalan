@@ -67,6 +67,7 @@ func TestAnAddedNodeGettingWorseNotifiesNamingItAndGettingBetterDoesNot(t *testi
 	agent.cut()
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 	tick(s.nodeTicks)
+	s.pastReconnectGrace()
 	ns := s.listNotifications()
 	if len(ns) != 2 || ns[0].Subject.ID != id || !strings.HasPrefix(ns[0].Message, "build-1 can't be reached: Its Node agent") {
 		t.Fatalf("Notifications after it got better, then went unreachable = %+v, want a second, that it can't be reached", ns)
@@ -80,6 +81,41 @@ func TestAnAddedNodeGettingWorseNotifiesNamingItAndGettingBetterDoesNot(t *testi
 	}
 }
 
+func TestAReadyAddedNodeDoesntNotifyThatItCantBeReachedWhilePantalanRestarts(t *testing.T) {
+	s := newSeam(t)
+	id, secret := s.addBuildNode()
+	agent := s.startNodeAgent(secret, "build-1")
+	s.nodeInList(id, readyNode(id, "build-1"))
+
+	s.restart() // checks every Node at once, before its Node agent is back
+	s.clock.advance(time.Minute)
+	tick(s.nodeTicks)
+	agent.reconnect()
+	s.nodeInList(id, readyNode(id, "build-1"))
+	s.clock.advance(time.Minute)
+	tick(s.nodeTicks)
+
+	s.wantNoNotification("after Pantalan restarted and the Node agent connected again")
+}
+
+func TestAnAddedNodeAtAWarningNotifiesOnceNotEveryHour(t *testing.T) {
+	s := newSeam(t)
+	id, secret := s.addBuildNode()
+	agent := s.startNodeAgent(secret, "build-1")
+	s.nodeInList(id, readyNode(id, "build-1"))
+	tick(s.nodeTicks)
+
+	agent.fillDisk(5)
+	for range 125 {
+		tick(s.nodeTicks)
+		s.clock.advance(time.Minute)
+	}
+
+	if ns := s.listNotifications(); len(ns) != 1 {
+		t.Errorf("Notifications in two hours at a warning = %+v, want 1", ns)
+	}
+}
+
 func TestTheSameFailureOfAnAddedNodeNotifiesAtMostOnceAnHourWhileAnotherFailureStillDoes(t *testing.T) {
 	s := newSeam(t)
 	id, secret := s.addBuildNode()
@@ -90,6 +126,7 @@ func TestTheSameFailureOfAnAddedNodeNotifiesAtMostOnceAnHourWhileAnotherFailureS
 	agent.cut()
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 	tick(s.nodeTicks)
+	s.pastReconnectGrace()
 	agent.reconnect()
 	s.nodeInList(id, readyNode(id, "build-1"))
 	tick(s.nodeTicks)
@@ -97,6 +134,7 @@ func TestTheSameFailureOfAnAddedNodeNotifiesAtMostOnceAnHourWhileAnotherFailureS
 	agent.cut()
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 	tick(s.nodeTicks)
+	s.pastReconnectGrace()
 	if ns := s.listNotifications(); len(ns) != 1 {
 		t.Fatalf("Notifications after it went unreachable twice in half an hour = %+v, want 1", ns)
 	}
@@ -120,12 +158,13 @@ func TestAnAddedNodeSwitchedOffNotifiesOnceAnHourUntilItIsBack(t *testing.T) {
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 
 	tick(s.nodeTicks)
+	s.pastReconnectGrace()
 	for range 59 {
 		s.clock.advance(time.Minute)
 		tick(s.nodeTicks)
 	}
 	if ns := s.listNotifications(); len(ns) != 1 {
-		t.Fatalf("Notifications in its first hour switched off = %+v, want 1", ns)
+		t.Fatalf("Notifications in its first hour unreachable = %+v, want 1", ns)
 	}
 	s.clock.advance(time.Minute)
 	tick(s.nodeTicks)
@@ -157,6 +196,7 @@ func TestANotificationAboutAnAddedNodeGoesToTheNotificationWebhook(t *testing.T)
 	agent.cut()
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 	tick(s.nodeTicks)
+	s.pastReconnectGrace()
 
 	call := hook.nextCall(t)
 	body, _ := call.body.(map[string]any)
@@ -164,4 +204,12 @@ func TestANotificationAboutAnAddedNodeGoesToTheNotificationWebhook(t *testing.T)
 	if !strings.HasPrefix(fmt.Sprint(body["message"]), "build-1 can't be reached: Its Node agent") || subject["id"] != id || subject["name"] != "build-1" {
 		t.Errorf("the webhook got %v, want the added Node's Notification", call.body)
 	}
+}
+
+// pastReconnectGrace moves the clock past the time an added Node's Node
+// agent has to connect again before its Node counts as can't be reached,
+// and checks every Node's status.
+func (s *seam) pastReconnectGrace() {
+	s.clock.advance(2 * time.Minute)
+	tick(s.nodeTicks)
 }

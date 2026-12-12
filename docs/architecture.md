@@ -59,7 +59,10 @@ calls. It checks each added Node too, by the same rule on what the Node
 agent reads of it (`NodeService.Status`), with "can't be reached" as
 one more, worst, level while its Node agent isn't connected; its
 Notifications are limited to one an hour for each level
-(`NotificationService.NotifyFailure`).
+(`NotificationService.NotifyFailure`). An added Node counts as can't be
+reached only after 2 minutes, the time its Node agent has to connect again
+after either end restarts, and only can't be reached notifies again, each
+hour, while it lasts.
 
 ## Deploy pipeline
 

@@ -116,10 +116,13 @@ that server step by step. In short:
   worst, status: can't be reached, while its Node agent isn't connected,
   whether or not anything is building. When any Node's status gets worse,
   Pantalan makes a Notification naming the Node and sends it to the one
-  Notification Webhook; getting better makes none. For an added Node, the
-  same failure notifies at most once an hour, and again each hour while it
-  lasts, so **a Build Node that is switched off notifies once an hour until
-  it is removed.** This Node notifies each time its status gets worse.
+  Notification Webhook; getting better makes none. An added Node's Node
+  agent has 2 minutes to connect again before its Node counts as can't be
+  reached, so a restart of Pantalan or of the Node agent notifies no one.
+  For an added Node, the same failure notifies at most once an hour, and
+  can't be reached notifies again each hour while it lasts, so **a Build
+  Node that is switched off notifies once an hour until it is removed.**
+  This Node notifies each time its status gets worse.
 
 ### Builds on the Build Node
 

@@ -267,7 +267,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
 
-	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log}
+	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log, Now: e.Now}
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins, nodes, e.Now) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
