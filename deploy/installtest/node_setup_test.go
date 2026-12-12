@@ -173,7 +173,7 @@ func assertNoNodeAndNothingAdded(t *testing.T, a appNode, b Node, before, log, d
 
 // serverState is what setup may not change on a server: its users and
 // its firewall.
-const serverState = `getent passwd; ufw status verbose 2>&1; ls -la /etc/sudoers.d`
+const serverState = `getent passwd; ufw status verbose 2>&1; ls -A /etc/sudoers.d`
 
 func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) {
 	t.Parallel()
