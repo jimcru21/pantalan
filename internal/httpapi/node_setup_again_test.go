@@ -205,4 +205,7 @@ func TestOnlyAnAddedNodeWhoseSetupIsntRunningIsSetUpAgain(t *testing.T) {
 	if got := s.setUpAgainWith(id, body); got.status != http.StatusConflict || !strings.Contains(got.body, "setup is running") {
 		t.Errorf("POST /api/v1/nodes/%s/setup while its setup runs = %d %q, want 409", id, got.status, got.body)
 	}
+	if got := s.do(http.MethodDelete, "/api/v1/nodes/"+id, "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Errorf("DELETE /api/v1/nodes/%s while it is set up again = %d %q, want 409", id, got.status, got.body)
+	}
 }

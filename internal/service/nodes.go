@@ -233,7 +233,10 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if n.Role == domain.NodeRoleApp {
 		return fmt.Errorf("%w: the Node Pantalan is installed on can't be removed", domain.ErrConflict)
 	}
-	if n.State == domain.NodeSettingUp {
+	s.mu.Lock()
+	_, again := s.pending[id]
+	s.mu.Unlock()
+	if n.State == domain.NodeSettingUp || again {
 		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, nodeName(n))
 	}
 	if err := s.nodes.DeleteNode(ctx, id); err != nil {

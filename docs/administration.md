@@ -149,7 +149,27 @@ Node <its hostname>`.
   A build Pantalan stops, by stopping or restarting, stops on the Build
   Node too, and its Deployment is marked failed at startup as before.
 
-### Removing a Node
+### Setting a Node up again
+
+Use **Set up again**, on an added Node's page, when its Node agent is
+broken (the Node can't be reached and restarting the server didn't help)
+or when the address it connects to has stopped working, say because this
+Node's IP changed. It repairs the Node without removing and adding it, so
+the Node keeps its place in the list and its Usage. With the Admin Token:
+`POST /api/v1/nodes/<id>/setup`, with the same body as adding one.
+
+The form starts from how the Node was last set up: its host, SSH port and
+user, and the address its Node agent connects to; change any of them.
+Sign in with Pantalan's key, which you may have to put back in the user's
+`authorized_keys`, or paste a key of your own, never kept, as when adding
+a Node. Pantalan then runs the same steps with the same live log, and
+gives the Node a **new secret**: once the Node is ready, the old secret is
+refused.
+
+**A failed setup again leaves the Node as it was**: its old secret and
+addresses, and on the server the Node agent's old settings, which setup
+puts back. It removes nothing, and never Docker.
+
 
 Remove an added Node from its page (Remove), or with the Admin Token:
 `DELETE /api/v1/nodes/<id>`. The Node Pantalan is installed on can't be
