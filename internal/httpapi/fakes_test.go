@@ -330,7 +330,11 @@ type fakeRuntime struct {
 	streamCode                 int
 	streamStdout, streamStderr string
 	// onStop, when set, runs after each Stop, outside the lock.
-	onStop      func()
+	onStop func()
+	// onDie, when set, hears of each running container Stop, Remove or
+	// RemoveLabelled ends, with its attributes and exit code, as Docker's
+	// event stream reports its die; outside the lock.
+	onDie       func(id string, attrs map[string]string)
 	heldStreams *heldBuilds
 	// restoreCode and restoreStderr are what every ExecStream given a
 	// stdin answers (restoreAnswers); restored is each one's stdin.
@@ -468,14 +472,34 @@ func (r *fakeRuntime) containersOf(appID string) []string {
 
 func (r *fakeRuntime) RemoveLabelled(_ context.Context, key, value string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var died []fakeContainer
 	for id, c := range r.containers {
 		if v, ok := c.labels[key]; ok && v == value {
+			if !c.exited {
+				died = append(died, c)
+			}
 			delete(r.containers, id)
 		}
 	}
 	r.output.changed()
+	r.mu.Unlock()
+	r.died(died, "137")
 	return nil
+}
+
+// died reports the die of each of containers, with exitCode, to onDie.
+func (r *fakeRuntime) died(containers []fakeContainer, exitCode string) {
+	r.mu.Lock()
+	onDie := r.onDie
+	r.mu.Unlock()
+	if onDie == nil {
+		return
+	}
+	for _, c := range containers {
+		attrs := c.attributes()
+		attrs["exitCode"] = exitCode
+		onDie(c.id, attrs)
+	}
 }
 
 func (r *fakeRuntime) RemoveImages(_ context.Context, repository string) error {
@@ -801,6 +825,27 @@ func (r *fakeRuntime) listenAt(addr string) {
 	r.listen = addr
 }
 
+// attributesOf is what Docker's events say of the container with ID
+// id: its labels and its name.
+func (r *fakeRuntime) attributesOf(id string) (map[string]string, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.containers[id]
+	if !ok {
+		return nil, false
+	}
+	return c.attributes(), true
+}
+
+func (c fakeContainer) attributes() map[string]string {
+	attrs := maps.Clone(c.labels)
+	if attrs == nil {
+		attrs = map[string]string{}
+	}
+	attrs["name"] = c.name
+	return attrs
+}
+
 // labelled is a container labelled key=value.
 func (r *fakeRuntime) labelled(key, value string) (fakeContainer, bool) {
 	r.mu.Lock()
@@ -829,15 +874,20 @@ func (r *fakeRuntime) databaseContainer(id string) (fakeContainer, bool) {
 // does: it stays, stopped. No such container is no error.
 func (r *fakeRuntime) Stop(_ context.Context, idOrName string) error {
 	r.mu.Lock()
+	var died []fakeContainer
 	defer func() {
 		hook := r.onStop
 		r.mu.Unlock()
+		r.died(died, "0")
 		if hook != nil {
 			hook()
 		}
 	}()
 	if id, ok := r.find(idOrName); ok {
 		c := r.containers[id]
+		if !c.exited {
+			died = append(died, c)
+		}
 		c.exited = true
 		r.containers[id] = c
 		if r.stops == nil {
@@ -984,13 +1034,19 @@ func (r *fakeRuntime) NodeTotals(context.Context) (int, int64, error) {
 // Remove accepts an ID or a name, as docker rm does.
 func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if id, ok := r.find(idOrName); ok {
-		delete(r.containers, id)
-		r.output.changed()
-		return nil
+	id, ok := r.find(idOrName)
+	if !ok {
+		r.mu.Unlock()
+		return fmt.Errorf("no such container: %s", idOrName)
 	}
-	return fmt.Errorf("no such container: %s", idOrName)
+	c := r.containers[id]
+	delete(r.containers, id)
+	r.output.changed()
+	r.mu.Unlock()
+	if !c.exited {
+		r.died([]fakeContainer{c}, "137")
+	}
+	return nil
 }
 
 func (r *fakeRuntime) Upstream(_ context.Context, idOrName string, _ int) (string, error) {
@@ -1023,15 +1079,34 @@ func (h *fakeHealth) calls() []string {
 	return slices.Clone(h.checked)
 }
 
-// fakeRouter is the proxy's route table.
+// fakeRouter is the proxy's route table, and the Traffic it counted.
 type fakeRouter struct {
-	mu     sync.Mutex
-	routes map[string]string
+	mu      sync.Mutex
+	routes  map[string]string
+	traffic map[string]service.Traffic // by App, since the last take
 }
 
 func newFakeRouter() *fakeRouter { return &fakeRouter{routes: map[string]string{}} }
 
-func (r *fakeRouter) SetRoute(host, upstream string) {
+// served has the proxy count t as the App's Traffic of this minute.
+func (r *fakeRouter) served(app string, t service.Traffic) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.traffic == nil {
+		r.traffic = map[string]service.Traffic{}
+	}
+	r.traffic[app] = t
+}
+
+func (r *fakeRouter) TakeTraffic() map[string]service.Traffic {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.traffic
+	r.traffic = nil
+	return t
+}
+
+func (r *fakeRouter) SetRoute(host, _, upstream string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.routes[host] = upstream

@@ -20,6 +20,7 @@ import {
   liveOf,
   useApp,
   useAppStats,
+  useAppUsage,
   useDeployments,
 } from "@/api/apps";
 import { useProject } from "@/api/projects";
@@ -48,6 +49,7 @@ import { docs } from "@/lib/docs";
 import { CopyButton } from "@/components/copy-button";
 import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
+import { TrafficCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
@@ -65,7 +67,7 @@ const useTab = () => useOutletContext<AppTab>();
  * An App's page, addressed by its ID (names aren't unique): a header band
  * with its status, its Domain, what's live and Deploy, then its tabs, each
  * at its own address under the App's, ordered by use: Overview,
- * Deployments, Logs, Env vars, Domains, Volumes and Settings.
+ * Deployments, Logs, Usage, Env vars, Domains, Volumes and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
@@ -253,6 +255,7 @@ function AppTabs({ app, deployments }: AppTab) {
         [base, "Overview"],
         [`${base}/deployments`, "Deployments", deployments?.length],
         [`${base}/logs`, "Logs"],
+        [`${base}/usage`, "Usage"],
         [`${base}/env`, "Env vars", app.env_names.length],
         [`${base}/domains`, "Domains", app.domains.length],
         [`${base}/volumes`, "Volumes", app.volumes.length],
@@ -513,6 +516,37 @@ export function AppLogsTab() {
       app={app}
       liveID={liveOf(deployments)?.id}
       logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
+    />
+  );
+}
+
+/**
+ * The Usage tab: the App's CPU and memory over a range, then its Traffic
+ * unless it has no Domain (no Traffic, not zeros), its Deployments marked.
+ */
+export function AppUsageTab() {
+  const { app } = useTab();
+  const [range, setRange] = useUsageRange();
+  const usage = useAppUsage(app.id, range);
+  return (
+    <UsageHistory
+      query={usage}
+      range={range}
+      onRange={setRange}
+      noLimit={usage.data?.no_limit}
+      deployments={usage.data?.deployments}
+      more={
+        app.domains.length > 0
+          ? (u) => (
+              <TrafficCharts
+                buckets={u.buckets}
+                step={u.step_seconds}
+                deployments={u.deployments}
+                crashes={u.crashes}
+              />
+            )
+          : undefined
+      }
     />
   );
 }

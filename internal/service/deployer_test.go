@@ -360,10 +360,11 @@ func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
 
 type fakeRouter struct{ routes map[string]string }
 
-func (r *fakeRouter) SetRoute(host, upstream string)  { r.routes[host] = upstream }
-func (r *fakeRouter) SetRedirect(host, target string) { r.routes[host] = "redirect:" + target }
-func (r *fakeRouter) RemoveRoute(host string)         { delete(r.routes, host) }
-func (*fakeRouter) RemoveRoutesTo(string)             {}
+func (r *fakeRouter) SetRoute(host, _, upstream string)     { r.routes[host] = upstream }
+func (r *fakeRouter) SetRedirect(host, target string)       { r.routes[host] = "redirect:" + target }
+func (r *fakeRouter) RemoveRoute(host string)               { delete(r.routes, host) }
+func (*fakeRouter) RemoveRoutesTo(string)                   {}
+func (*fakeRouter) TakeTraffic() map[string]service.Traffic { return nil }
 
 // fakeScheduler records jobs; tests call Deployer.Run themselves.
 type fakeScheduler struct{ enqueued []string }

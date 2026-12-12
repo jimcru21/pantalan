@@ -18,6 +18,7 @@ import type {
   DatabaseSettings,
   DatabaseSize,
   DatabaseStorage,
+  DatabaseUsage,
 } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 import type { StateAction } from "@/components/state-buttons";
@@ -140,6 +141,16 @@ export function useDatabaseStats(id: string, enabled: boolean) {
     retry: retryUnlessAnswered,
     refetchInterval: 5_000,
     enabled,
+  });
+}
+
+/** The Database's Usage history over range, every minute, as an App's (useAppUsage). */
+export function useDatabaseUsage(id: string, range: string) {
+  return useQuery({
+    queryKey: [...databaseKeys.one(id), "usage", range],
+    queryFn: () => request<DatabaseUsage>(databasePaths.usage(id, range)),
+    retry: retryUnlessAnswered,
+    refetchInterval: 60_000,
   });
 }
 

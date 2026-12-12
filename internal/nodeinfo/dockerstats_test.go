@@ -29,4 +29,7 @@ func TestStatsKeepsTheCPUOfContainersAnotherCallerAsksFor(t *testing.T) {
 	if !got.HasCPU || got.CPUPercent != 25 {
 		t.Errorf("a's second sample = %+v, want 25 %% CPU", got)
 	}
+	if got.CPUTotal != 500 || got.SystemCPUTotal != 2000 || got.OnlineCPUs != 1 {
+		t.Errorf("a's second sample = %+v, want its counters 500 of 2000 ns on 1 CPU", got)
+	}
 }

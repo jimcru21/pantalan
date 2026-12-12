@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 const (
@@ -42,6 +44,11 @@ type Event struct {
 
 // Time is when it happened.
 func (e Event) Time() time.Time { return time.Unix(0, e.TimeNano) }
+
+// Container is e as the services take it.
+func (e Event) Container() service.ContainerEvent {
+	return service.ContainerEvent{Action: e.Action, ContainerID: e.Actor.ID, Attributes: e.Actor.Attributes, At: e.Time()}
+}
 
 // EventLog is the ring as the Events tab shows it.
 type EventLog struct {
@@ -78,6 +85,17 @@ type EventStream struct {
 	// next event: with no last event to find in the replay, nothing
 	// proves the gap was backfilled, so that event gets GapBefore.
 	unanchored bool
+	// subscriber hears each event the ring gains (Subscribe).
+	subscriber func(service.ContainerEvent)
+}
+
+// Subscribe has f hear each event as the ring gains it, a backfilled
+// one included, one at a time on Run's goroutine. An event missed while
+// the stream was down and not backfilled is never heard.
+func (s *EventStream) Subscribe(f func(service.ContainerEvent)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.subscriber = f
 }
 
 func NewEventStream(docker *Docker, log *slog.Logger) *EventStream {
@@ -174,7 +192,14 @@ func (s *EventStream) stream(ctx context.Context) (connected bool, err error) {
 			}
 			return true, fmt.Errorf("docker: event stream ended: %w", err)
 		}
-		s.add(ev)
+		if s.add(ev) {
+			s.mu.Lock()
+			f := s.subscriber
+			s.mu.Unlock()
+			if f != nil {
+				f(ev.Container())
+			}
+		}
 	}
 }
 
@@ -186,7 +211,9 @@ func actionSet() map[string]bool {
 	return set
 }
 
-func (s *EventStream) add(ev Event) {
+// add adds ev to the ring unless it has it already, and reports whether
+// it did.
+func (s *EventStream) add(ev Event) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.replaying {
@@ -197,8 +224,9 @@ func (s *EventStream) add(ev Event) {
 				s.backfilled = true
 			case !slices.ContainsFunc(s.ring, func(e Event) bool { return same(e, ev) }):
 				s.insert(ev)
+				return true
 			}
-			return
+			return false
 		}
 		s.replaying = false
 		ev.GapBefore = !s.backfilled
@@ -208,6 +236,7 @@ func (s *EventStream) add(ev Event) {
 		ev.GapBefore = true
 	}
 	s.insert(ev)
+	return true
 }
 
 // same reports whether a and b are the same event.

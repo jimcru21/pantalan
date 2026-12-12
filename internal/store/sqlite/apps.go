@@ -152,6 +152,9 @@ func (s *Store) DeleteApp(ctx context.Context, id string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM deployments WHERE app_id = ?`, id); err != nil {
 			return err
 		}
+		if err := deleteUsage(ctx, tx, id); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM apps WHERE id = ?`, id)
 		if err != nil {
 			return err

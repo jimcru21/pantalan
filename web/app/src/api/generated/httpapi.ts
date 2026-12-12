@@ -693,6 +693,149 @@ export const AppLogStopped: StreamEnd = "stopped";
 export const DatabaseLogStopped: StreamEnd = "stopped";
 
 //////////
+// source: usage.go
+
+/**
+ * UsageOf is what every GET …/usage?range=… answers: the Usage (see
+ * GLOSSARY.md) of an App, a Database or the Node over the range, in
+ * groups of StepSeconds: 60 of a minute for UsageHour, 288 of 5 minutes
+ * for UsageDay, 336 of 30 minutes for UsageWeek.
+ */
+export interface UsageOf<B extends any> {
+  range: domain.UsageRangeName;
+  step_seconds: number /* int */;
+  /**
+   * Buckets are every group, oldest first, the last one holding now.
+   */
+  buckets: B[];
+}
+/**
+ * UsageCrash is a Crash: when, and its exit code, or that it ran out of
+ * memory.
+ */
+export interface UsageCrash {
+  at: string; // RFC 3339
+  /**
+   * ExitCode is null when Docker reported none.
+   */
+  exit_code: number | null;
+  out_of_memory: boolean;
+}
+/**
+ * UsageBucket is one group. A measure is null when the group has no
+ * point with it: a gap, while it wasn't running, its read failed or
+ * Pantalan wasn't running.
+ */
+export interface UsageBucket {
+  at: string; // RFC 3339: when the group starts
+  /**
+   * CPU is the CPUs used (1 is one whole CPU), averaged over the group.
+   */
+  cpu: number | null;
+  /**
+   * MemoryUsed and MemoryLimit are bytes, the highest in the group.
+   * The limit is the container's, or the Node's memory without one.
+   */
+  memory_used: number | null;
+  memory_limit: number | null;
+}
+/**
+ * DatabaseUsage is GET /api/v1/databases/{id}/usage?range=…: a
+ * Database's Usage with its connections and data size in each group, the
+ * most connections its Size accepts, and its Crashes (see GLOSSARY.md)
+ * in the range, oldest first.
+ */
+export interface DatabaseUsage extends UsageOf<DatabaseUsageBucket> {
+  max_connections: number /* int */;
+  crashes: UsageCrash[];
+}
+/**
+ * DatabaseUsageBucket is one group of a Database's: its Usage, the
+ * highest of its open connections and the last size of its data, in
+ * bytes. Both are null where its query failed.
+ */
+export interface DatabaseUsageBucket extends UsageBucket {
+  connections: number | null;
+  data_bytes: number | null;
+}
+/**
+ * AppUsage is GET /api/v1/apps/{id}/usage?range=…: an App's Usage with
+ * its Traffic in each group, whether it has no memory Limit (its memory
+ * limit is then the Node's memory), its Deployments that went live in
+ * the range, newest first, and its Crashes as DatabaseUsage has them.
+ */
+export interface AppUsage extends UsageOf<AppUsageBucket> {
+  no_limit: boolean;
+  deployments: UsageDeployment[];
+  crashes: UsageCrash[];
+}
+/**
+ * AppUsageBucket is one group of an App's: its Usage, and its Traffic
+ * (see GLOSSARY.md) as the proxy counted it, across all its Domains.
+ * Traffic is null for a group in which the App had no Domain routed.
+ */
+export interface AppUsageBucket extends UsageBucket {
+  /**
+   * Requests and Errors (answered 5xx, the proxy's own 502 when the
+   * App can't be reached too) are summed over the group.
+   */
+  requests: number | null;
+  errors: number | null;
+  /**
+   * P95Ms is the p95 time until the App started answering, in ms,
+   * the highest of the group's minutes; null with no request.
+   */
+  p95_ms: number | null;
+}
+/**
+ * UsageDeployment is a Deployment that went live: its commit, or for an
+ * Image App the digest it pulled, and when.
+ */
+export interface UsageDeployment {
+  id: string;
+  revision: string;
+  live_at: string; // RFC 3339
+}
+/**
+ * NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage.
+ */
+export type NodeUsage = UsageOf<NodeUsageBucket>;
+/**
+ * NodeUsageBucket is one group of the Node's. A measure is null, and
+ * Disks empty, when the group has no point: a gap.
+ */
+export interface NodeUsageBucket {
+  at: string; // RFC 3339: when the group starts
+  /**
+   * CPU is the busy share of all the Node's CPUs (1 is all of them),
+   * averaged over the group.
+   */
+  cpu: number | null;
+  /**
+   * MemoryUsed and MemoryTotal are bytes, the highest in the group.
+   */
+  memory_used: number | null;
+  memory_total: number | null;
+  /**
+   * Load1 is the 1-minute load, averaged over the group.
+   */
+  load1: number | null;
+  /**
+   * Disks are those the Node health panel shows, by path, each the
+   * highest in the group.
+   */
+  disks: UsageDisk[];
+}
+/**
+ * UsageDisk is one Node disk's used and total bytes.
+ */
+export interface UsageDisk {
+  path: string;
+  used: number /* uint64 */;
+  total: number /* uint64 */;
+}
+
+//////////
 // source: volumes.go
 
 /**

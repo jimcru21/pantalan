@@ -4,6 +4,7 @@
 package proxy
 
 import (
+	"bufio"
 	"log/slog"
 	"net"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 type Proxy struct {
@@ -18,11 +22,15 @@ type Proxy struct {
 	https  func(host string) bool
 	mu     sync.RWMutex
 	routes map[string]route // by lowercased host
+	// traffic is each App's counts since the last TakeTraffic.
+	trafficMu sync.Mutex
+	traffic   map[string]*counter
 }
 
-// route either proxies to upstream or, when redirect is set, answers a
-// 308 to that host.
+// route either proxies to upstream, counting the Traffic of app, or,
+// when redirect is set, answers a 308 to that host.
 type route struct {
+	app      string
 	upstream string
 	proxy    *httputil.ReverseProxy
 	redirect string
@@ -31,13 +39,14 @@ type route struct {
 // New asks https, at each request, whether a lowercased host has a
 // Certificate: plain HTTP on such a host is redirected to HTTPS.
 func New(log *slog.Logger, https func(host string) bool) *Proxy {
-	return &Proxy{log: log, https: https, routes: map[string]route{}}
+	return &Proxy{log: log, https: https, routes: map[string]route{}, traffic: map[string]*counter{}}
 }
 
-// SetRoute sends requests for host to upstream (host:port). Replacing a route
-// is atomic, so in-flight requests finish on the old upstream and new ones go
-// to the new one.
-func (p *Proxy) SetRoute(host, upstream string) {
+// SetRoute sends requests for host to upstream (host:port), counting
+// them as the Traffic of the App with ID app. Replacing a route is
+// atomic, so in-flight requests finish on the old upstream and new ones
+// go to the new one.
+func (p *Proxy) SetRoute(host, app, upstream string) {
 	target := &url.URL{Scheme: "http", Host: upstream}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -52,7 +61,7 @@ func (p *Proxy) SetRoute(host, upstream string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.routes[strings.ToLower(host)] = route{upstream: upstream, proxy: rp}
+	p.routes[strings.ToLower(host)] = route{app: app, upstream: upstream, proxy: rp}
 }
 
 // SetRedirect answers requests for host with a 308 to the same path and
@@ -112,5 +121,77 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
-	rt.proxy.ServeHTTP(w, r)
+	start := time.Now()
+	rec := &recorder{ResponseWriter: w, answered: func(status int) { p.count(rt.app, time.Since(start), status) }}
+	rt.proxy.ServeHTTP(rec, r)
+	rec.answer(http.StatusOK) // nothing written: an empty 200
 }
+
+// TakeTraffic returns the Traffic of each App with a route or a request
+// since the last take, and starts counting again from zero.
+func (p *Proxy) TakeTraffic() map[string]service.Traffic {
+	out := map[string]service.Traffic{}
+	p.mu.RLock()
+	for _, rt := range p.routes {
+		if rt.redirect == "" {
+			out[rt.app] = service.Traffic{}
+		}
+	}
+	p.mu.RUnlock()
+	p.trafficMu.Lock()
+	counted := p.traffic
+	p.traffic = map[string]*counter{}
+	p.trafficMu.Unlock()
+	for app, c := range counted {
+		out[app] = service.Traffic{Requests: c.requests, Errors: c.errors, P95: c.p95()}
+	}
+	return out
+}
+
+func (p *Proxy) count(app string, d time.Duration, status int) {
+	p.trafficMu.Lock()
+	defer p.trafficMu.Unlock()
+	c := p.traffic[app]
+	if c == nil {
+		c = &counter{}
+		p.traffic[app] = c
+	}
+	c.add(d, status)
+}
+
+// recorder calls answered once, when the App starts answering: at its
+// final status, its first byte of body, or a protocol switch's hijack.
+// So a long download, stream or websocket counts only its wait.
+type recorder struct {
+	http.ResponseWriter
+	answered func(status int)
+	done     bool
+}
+
+func (r *recorder) answer(status int) {
+	if !r.done {
+		r.done = true
+		r.answered(status)
+	}
+}
+
+func (r *recorder) WriteHeader(status int) {
+	if status >= 200 || status == http.StatusSwitchingProtocols { // 103 Early Hints come before the answer
+		r.answer(status)
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	r.answer(http.StatusOK)
+	return r.ResponseWriter.Write(b)
+}
+
+// Hijack is how httputil.ReverseProxy switches protocols.
+func (r *recorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	r.answer(http.StatusSwitchingProtocols)
+	return http.NewResponseController(r.ResponseWriter).Hijack()
+}
+
+// Unwrap lets http.ResponseController flush through to w.
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }

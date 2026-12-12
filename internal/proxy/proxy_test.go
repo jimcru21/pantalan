@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/proxy"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // noCertificates is the hosts that have a Certificate: none.
@@ -44,7 +45,7 @@ func TestPlainHTTPOnAHostWithACertificateGets308ToHTTPSKeepingThePathAndQuery(t 
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"shop.example.test": true}.has)
-	p.SetRoute("shop.example.test", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -67,7 +68,7 @@ func TestAHostServesPlainHTTPUntilItsCertificateAppearsThenRedirectsToHTTPS(t *t
 	defer backend.Close()
 	certs := certificates{}
 	p := proxy.New(slog.New(slog.DiscardHandler), certs.has)
-	p.SetRoute("shop.example.test", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -85,7 +86,7 @@ func TestHTTPSOnAHostWithACertificateIsServed(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"shop.example.test": true}.has)
-	p.SetRoute("shop.example.test", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
 	front := httptest.NewTLSServer(p)
 	defer front.Close()
 
@@ -125,7 +126,7 @@ func TestProxyRoutesByHostAndPreservesHostHeader(t *testing.T) {
 	defer backend.Close()
 
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("App.Example.test", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("App.Example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
 
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://app.example.test:8080/", nil))
@@ -149,7 +150,7 @@ func TestAnAppSeesHTTPSAsTheForwardedSchemeOfARequestOverHTTPS(t *testing.T) {
 	}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
 	front := httptest.NewTLSServer(p)
 	defer front.Close()
 
@@ -173,9 +174,9 @@ func TestRemoveRoutesToRemovesEveryHostOfThatUpstreamOnly(t *testing.T) {
 	defer other.Close()
 
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("old.example.test", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRoute("new.example.test", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRoute("other.example.test", strings.TrimPrefix(other.URL, "http://"))
+	p.SetRoute("old.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("new.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("other.example.test", "app1", strings.TrimPrefix(other.URL, "http://"))
 
 	p.RemoveRoutesTo(strings.TrimPrefix(backend.URL, "http://"))
 
@@ -210,5 +211,64 @@ func TestARedirectAnswers308ToTheTargetKeepingThePathAndQuery(t *testing.T) {
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("status after RemoveRoute = %d, want 404", rec.Code)
+	}
+}
+
+func TestTrafficIsCountedPerAppAcrossItsDomainsAndRedirectsAddNothing(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer backend.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer other.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"secure.example.test": true}.has)
+	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("www.shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRoute("secure.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetRedirect("old.example.test", "shop.example.test")
+	p.SetRoute("blog.example.test", "app2", strings.TrimPrefix(other.URL, "http://"))
+	front := httptest.NewServer(p)
+	defer front.Close()
+
+	get(t, front.Client(), front.URL+"/", "shop.example.test")
+	get(t, front.Client(), front.URL+"/fail", "www.shop.example.test")
+	// A new Deployment mid-minute: the same App, a new upstream.
+	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(other.URL, "http://"))
+	get(t, front.Client(), front.URL+"/", "shop.example.test")
+	get(t, front.Client(), front.URL+"/", "old.example.test")    // a redirecting Domain
+	get(t, front.Client(), front.URL+"/", "secure.example.test") // plain HTTP sent to HTTPS
+	get(t, front.Client(), front.URL+"/", "unknown.example.test")
+
+	got := p.TakeTraffic()
+	if a := got["app1"]; a.Requests != 3 || a.Errors != 1 || a.P95 <= 0 {
+		t.Errorf("app1's Traffic = %+v, want 3 requests, 1 of them a 5xx, and a p95", a)
+	}
+	// An App with a Domain but no request: zeros, not missing.
+	if b, ok := got["app2"]; !ok || b != (service.Traffic{}) {
+		t.Errorf("app2's Traffic = %+v (there: %v), want zeros", b, ok)
+	}
+	if len(got) != 2 {
+		t.Errorf("Traffic for %d Apps, want 2: %+v", len(got), got)
+	}
+	if again := p.TakeTraffic(); again["app1"] != (service.Traffic{}) {
+		t.Errorf("app1's Traffic after a take = %+v, want counting again from zero", again["app1"])
+	}
+}
+
+func TestAnUnreachableAppCountsAsA5xx(t *testing.T) {
+	gone := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	gone.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(gone.URL, "http://"))
+	front := httptest.NewServer(p)
+	defer front.Close()
+
+	if resp := get(t, front.Client(), front.URL+"/", "app.example.test"); resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	if got := p.TakeTraffic()["app1"]; got.Requests != 1 || got.Errors != 1 {
+		t.Errorf("Traffic = %+v, want 1 request, a 5xx", got)
 	}
 }

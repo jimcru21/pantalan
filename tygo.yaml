@@ -16,6 +16,7 @@ packages:
       - github.go
       - notification.go
       - project.go
+      - usage.go
       - volume.go
     preserve_comments: types
     type_mappings:
@@ -35,6 +36,7 @@ packages:
       - respond.go
       - sessions.go
       - stream_events.go
+      - usage.go
       - volumes.go
     preserve_comments: types
     frontmatter: |

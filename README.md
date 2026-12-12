@@ -269,11 +269,12 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps/{id}/deployments/{deployment-id}/log/stream` | The Deployment Log as Server-Sent Events: the last 1 MiB, then live until the Deployment is live or failed (`done`, data: the status; `deleted` if its App is deleted meanwhile). Each event's `id` is a byte offset; send it back as `Last-Event-ID` to resume |
 | `GET` | `/apps/{id}/log/stream` | The App Log (the live container's stdout and stderr) as Server-Sent Events: the last 200 lines, then live. Ends with `done`: `replaced` once a new Deployment replaces the container, `stopped` once the Admin stopped the App, or at once `no-live-deployment`. Send the last event's `id` back as `Last-Event-ID` to go on after it |
 | `GET` | `/apps/{id}/stats` | The live container's memory and CPU |
+| `GET` | `/apps/{id}/usage?range=1h\|24h\|7d` | The App's Usage history: CPU (averaged), memory (highest), and Traffic: requests and 5xx (summed) and p95 ms (highest), in 60, 288 or 336 groups, oldest first, `null` where there is no point; `no_limit`, the Deployments that went live and the Crashes (exit code, or out of memory) in the range |
 | `POST` | `/apps/{id}/stop`, `/start`, `/restart` | Stop the live container (it stays stopped across restarts of Pantalan), start it again, or restart it with no new Deployment |
 | `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
 | `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
 | `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL or MariaDB one at a Size; `/databases/capacity` says which Sizes the Node fits |
-| `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats` and `/log/stream` under it read its Connection URL, disk use, usage and Database Log |
+| `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats`, `/usage?range=` and `/log/stream` under it read its Connection URL, disk use, usage now, Usage history (as an App's, with open connections (highest) and data size (last) per group, and its Size's `max_connections`) and Database Log |
 | `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password |
 | `PUT` | `/databases/{id}/size`, `/backup-schedule` | Change its Size, or its daily Backup and how many to keep |
 | `GET` `POST` | `/databases/{id}/backups` | List Backups, or back up now; under `/backups/{backup-id}`: `GET /download`, `DELETE`, `POST /restore` |
@@ -281,6 +282,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` `POST` | `/github-connections` | List or make GitHub Connections; `/{id}/repositories` and `/{id}/repositories/{owner}/{repo}/branches` list what one reaches |
 | `GET` | `/notifications` | Notifications, newest first; `/unseen` counts them, `POST /seen` marks them seen, `/stream` follows them live, `/webhook` reads or sets the Notification Webhook |
 | `GET` | `/node` | The Node's health; `/node/containers`, `/images`, `/docker` and `/events` go deeper |
+| `GET` | `/node/usage?range=1h\|24h\|7d` | The Node's Usage history, grouped as an App's: CPU (share of all CPUs) and load (averaged), memory and each disk the Node health panel shows (highest) |
 
 Errors answer `{"error": "..."}`. When the error is about one field of the
 body (a `400`, or a `409` for a hostname another app has), it also names it:

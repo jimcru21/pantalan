@@ -52,8 +52,8 @@ type AppRepository interface {
 	// DeleteVolume deletes the Volume with ID id of the App with ID appID.
 	// It returns domain.ErrNotFound when the App has no such Volume.
 	DeleteVolume(ctx context.Context, appID, id string) error
-	// DeleteApp deletes the App with ID id, its Deployments, its Domains
-	// and its Volumes, all at once. It returns domain.ErrNotFound when there is no such App.
+	// DeleteApp deletes the App with ID id, its Deployments, its Domains,
+	// its Volumes, its Usage points and its Crashes, all at once. It returns domain.ErrNotFound when there is no such App.
 	DeleteApp(ctx context.Context, id string) error
 	// SetAppOutOfMemory records when the App was last killed for running
 	// out of memory, or clears it with nil. It returns domain.ErrNotFound
@@ -110,8 +110,9 @@ type DatabaseRepository interface {
 	// daily and how many scheduled Backups it keeps. It returns
 	// domain.ErrNotFound when there is no such Database.
 	SetDatabaseBackupSchedule(ctx context.Context, id string, daily bool, keep int) error
-	// DeleteDatabase returns domain.ErrNotFound when there is no such
-	// Database.
+	// DeleteDatabase deletes the Database, its Usage points and its
+	// Crashes at once.
+	// It returns domain.ErrNotFound when there is no such Database.
 	DeleteDatabase(ctx context.Context, id string) error
 	GetDatabase(ctx context.Context, id string) (domain.Database, error)
 	ListDatabases(ctx context.Context) ([]domain.Database, error)
@@ -362,7 +363,9 @@ type HealthChecker interface {
 }
 
 type Router interface {
-	SetRoute(host, upstream string)
+	// SetRoute sends host's requests to upstream, counting them as the
+	// Traffic of the App with ID app.
+	SetRoute(host, app, upstream string)
 	// SetRedirect answers host with a 308 to the same path and query on
 	// target, replacing any route host had.
 	SetRedirect(host, target string)
@@ -371,6 +374,7 @@ type Router interface {
 	// RemoveRoutesTo removes every route to upstream, whatever its host.
 	// Redirects stay.
 	RemoveRoutesTo(upstream string)
+	TrafficCounter
 }
 
 // Scheduler hands a queued deployment to whatever runs it.
