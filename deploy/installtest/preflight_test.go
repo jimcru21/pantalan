@@ -16,6 +16,9 @@ const (
 	DockerConflictDockerIO Variant = "docker-conflict-docker-io"
 	// DockerConflictOldDockerCE runs docker-ce 27 from Docker's repo.
 	DockerConflictOldDockerCE Variant = "docker-conflict-old-docker-ce"
+	// DockerConflictPodman has podman with its docker command,
+	// podman-docker.
+	DockerConflictPodman Variant = "docker-conflict-podman"
 )
 
 func TestDockerIOAbortsAndLeavesTheHostAlone(t *testing.T) {
