@@ -10,9 +10,9 @@ import (
 // StatusReading is the Node as service judges its status: the host's
 // snapshot, and Docker's summary or why it couldn't be read.
 func StatusReading(host Snapshot, docker DockerSummary, dockerErr error) service.NodeReading {
-	r := service.NodeReading{DockerErr: dockerErr}
+	r := service.NodeReading{DockerErr: errString(dockerErr)}
 	if latest, ok := host.Latest(); ok {
-		r.Sampled, r.HostErr = true, host.Err
+		r.Sampled, r.HostErr = true, errString(host.Err)
 		r.MemoryAvailable, r.MemoryTotal = latest.Memory.Available, latest.Memory.Total
 		for _, d := range Disks(latest.Disk, docker, dockerErr) {
 			r.Disks = append(r.Disks, service.NodeDisk{Path: d.Path, Total: d.Total, Free: d.Free})
@@ -25,6 +25,13 @@ func StatusReading(host Snapshot, docker DockerSummary, dockerErr error) service
 		r.DockerWarnings = docker.Info.Warnings
 	}
 	return r
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // Disks are the filesystems the Node health panel shows: Docker's root

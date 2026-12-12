@@ -110,10 +110,15 @@ type NodeLink interface {
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over
 // the last minute by the Node's clock, nil when its host has no sample
-// of it, and its Docker's version, "" while Docker can't be read.
+// of it, its Docker's version, "" while Docker can't be read, the Node
+// as its status is judged, and its latest sample's CPU.
 type NodeAgentReading struct {
 	Usage         *NodeUsage
 	DockerVersion string
+	Node          NodeReading
+	// CPU is the busy share of all its CPUs (1 is all of them); nil
+	// until the host has two samples.
+	CPU *float64
 }
 
 type DatabaseRepository interface {
@@ -168,11 +173,11 @@ type DatabaseRepository interface {
 }
 
 type NotificationRepository interface {
-	// AddNotification stores n unless one of its kind about its subject
-	// was created after since, whether or not that one is still kept,
-	// then deletes all but the newest keep. It reports whether it stored
-	// n.
-	AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error)
+	// AddNotification stores n unless one of its kind counted under limit
+	// (its subject's ID, or one failure of it) was created after since,
+	// whether or not that one is still kept, then deletes all but the
+	// newest keep. It reports whether it stored n.
+	AddNotification(ctx context.Context, n domain.Notification, limit string, since time.Time, keep int) (bool, error)
 	// ListNotifications returns them newest first.
 	ListNotifications(ctx context.Context) ([]domain.Notification, error)
 	CountUnseenNotifications(ctx context.Context) (int, error)

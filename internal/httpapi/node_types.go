@@ -34,7 +34,9 @@ type NodeListItem struct {
 	// Hostname is the one the Node reports.
 	Hostname string     `json:"hostname"`
 	Status   NodeStatus `json:"status"`
-	// Host is missing until the Node has a host reading.
+	// Host is missing until the Node has a host reading. An added
+	// Node's, read through its Node agent, has its CPU, memory and disks
+	// only: no OS, uptime, load or history.
 	Host *NodeHostInfo `json:"host,omitempty"`
 	// HostError is why the latest host read failed, if it did.
 	HostError string `json:"host_error,omitempty"`

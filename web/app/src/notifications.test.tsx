@@ -220,6 +220,11 @@ describe("the Notifications panel", () => {
         kind: "node_status_worse",
         subject: { id: "node", name: "node-1", project_id: "", project_name: "" },
       }),
+      aNotification({
+        id: "n6",
+        kind: "node_status_worse",
+        subject: { id: "b1", name: "build-1", project_id: "", project_name: "" },
+      }),
     ]);
 
     const cards = within(
@@ -242,6 +247,7 @@ describe("the Notifications panel", () => {
       ["Certificate failed", "Open shop.test", "/apps/app-1"],
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],
+      ["Node status worse", "Open build-1", "/nodes/b1"],
     ]);
   });
 

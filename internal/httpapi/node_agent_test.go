@@ -35,7 +35,12 @@ func (s *seam) nodeInList(id, want string) {
 		for _, n := range nodes {
 			if n["id"] == id {
 				last = asJSON(s.t, n)
-				if last == asJSON(s.t, wantV) {
+				for k := range n {
+					if _, ok := wantV.(map[string]any)[k]; !ok {
+						delete(n, k) // only what want has is compared
+					}
+				}
+				if asJSON(s.t, n) == asJSON(s.t, wantV) {
 					return
 				}
 			}
@@ -45,7 +50,7 @@ func (s *seam) nodeInList(id, want string) {
 }
 
 func readyNode(id, hostname string) string {
-	return `{"id":"` + id + `","role":"build","hostname":"` + hostname + `","status":{"level":"ok","reasons":["Ready"]}}`
+	return `{"id":"` + id + `","role":"build","hostname":"` + hostname + `","status":{"level":"ok","reasons":["Healthy"]}}`
 }
 
 func unreachableNode(id, hostname string) string {

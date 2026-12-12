@@ -112,6 +112,23 @@ when you're done (`docker stop pantalan-pgadmin-<project-id>`) or don't
 use them. This is a known limit; closing it needs a channel only the
 Pantalan service can open, such as a Unix socket.
 
+## A Node's status and Notifications
+
+Each Node's status, on the Nodes page and in the API, follows one rule:
+amber when a disk or memory has under 10% free, a container is
+unhealthy or restarting, or Docker reports a warning; red when Docker
+can't be reached. An added Node is read through its Node agent, and has
+one more, worst, status: can't be reached, while its Node agent isn't
+connected, whether or not anything is building.
+
+When a Node's status gets worse, Pantalan makes a Notification naming
+the Node and sends it to the Notification Webhook, the one for every
+Node. Getting better makes none. For an added Node, the same failure
+(the same status it got worse to) notifies at most once an hour, and
+again each hour while it stays there: a Build Node that is switched off
+notifies once an hour until it is removed. The Node Pantalan is
+installed on notifies each time its status gets worse, as before.
+
 ## Configuration
 
 The service reads `PANTALAN_*` environment variables. An installed Node

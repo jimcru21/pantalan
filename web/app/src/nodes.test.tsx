@@ -2,7 +2,9 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { NodeListItem } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
-import { anAppNode, overviewApi } from "@/test/node-fixtures";
+import { anAddedNode, anAppNode, overviewApi } from "@/test/node-fixtures";
+
+const GiB = 1024 ** 3;
 import { renderApp } from "@/test/render";
 
 const nodesApi = (nodes: NodeListItem[] = [anAppNode()]) => ({
@@ -52,16 +54,29 @@ describe("the Nodes page", () => {
     expect(table).toHaveTextContent("Unavailable: open /proc/meminfo: permission denied");
   });
 
-  it("shows an added Node as ready while its Node agent is connected, and as can't be reached while it isn't", async () => {
+  it("shows an added Node's status and current CPU, memory and disk, and can't be reached while its Node agent isn't connected", async () => {
     renderApp("/nodes", {
       api: nodesApi([
         anAppNode(),
-        {
-          id: "b1",
-          role: "build",
-          hostname: "build-1",
-          status: { level: "ok", reasons: ["Ready"] },
-        },
+        anAddedNode({
+          status: { level: "warn", reasons: ["Disk / has under 10% free"] },
+          host: {
+            hostname: "build-1",
+            os: "",
+            uptime_seconds: 0,
+            load: [0, 0, 0],
+            cpu: { ratio: 0.5, history: [] },
+            memory: {
+              total: 4 * GiB,
+              available: 3 * GiB,
+              used: 1 * GiB,
+              swap_total: 0,
+              swap_used: 0,
+              history: [],
+            },
+            disks: [{ path: "/", total: 100 * GiB, free: 5 * GiB }],
+          },
+        }),
         {
           id: "b2",
           role: "build",
@@ -73,10 +88,20 @@ describe("the Nodes page", () => {
 
     const table = await screen.findByRole("table", { name: "Nodes" });
     const [, ready, unreachable] = within(table).getAllByRole("row").slice(1);
-    expect(ready).toHaveTextContent("build-1");
-    expect(ready).toHaveTextContent("Build Node");
     expect(
-      within(ready!).getByRole("button", { name: "Status: Healthy. Ready" }),
+      within(ready!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual([
+      "build-1",
+      "Build Node",
+      expect.stringContaining("Disk / has under 10% free"),
+      "50%",
+      "25%1.0 of 4.0 GiB",
+      "/5.0 GiB free of 100.0 GiB",
+    ]);
+    expect(
+      within(ready!).getByRole("button", { name: "Status: Warning. Disk / has under 10% free" }),
     ).toBeInTheDocument();
     expect(
       within(unreachable!).getByRole("button", {

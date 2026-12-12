@@ -5,10 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // listNodes lists the stored Nodes, each with its status and current
@@ -36,34 +36,21 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, dockerVersion := h.nodeItem(r.Context(), n)
-	out := NodeDetail{NodeListItem: item, DockerVersion: dockerVersion}
-	// shortcut: setup doesn't store the address the Admin typed yet; #286 stores it and fills out.Address here.
-	if n.Role != domain.NodeRoleApp && h.deps.Nodes.Connected(n.ID) {
-		ctx, cancel := context.WithTimeout(r.Context(), nodeReadTimeout)
-		defer cancel()
-		if read, err := h.deps.Nodes.Read(ctx, n.ID); err == nil {
-			out.DockerVersion = read.DockerVersion
-		} else {
-			h.deps.Log.Warn("read a Node", "node", n.ID, "err", err)
-		}
-	}
-	h.writeJSON(w, http.StatusOK, out)
+	// shortcut: setup doesn't store the address the Admin typed yet; #286 stores it and fills Address here.
+	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: dockerVersion})
 }
 
-// nodeReadTimeout bounds a read of an added Node through its Node agent,
-// so a slow link can't hang a Dashboard request.
-const nodeReadTimeout = 5 * time.Second
-
-// nodeItem is n with its status and current host reading, and the first
-// Node's Docker version, read as the Node overview reads them.
+// nodeItem is n with its status, current host reading and Docker
+// version: the first Node's read as the Node overview reads them, an
+// added Node's through its Node agent.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
 	item := NodeListItem{ID: n.ID, Role: n.Role, Hostname: n.Hostname}
-	// shortcut: an added Node shows only whether it is connected; its readings come over its Node agent's link (#289).
 	switch {
-	case n.Role != domain.NodeRoleApp && h.deps.Nodes.Connected(n.ID):
-		item.Status = NodeStatus{Level: StatusOK, Reasons: []string{"Ready"}}
 	case n.Role != domain.NodeRoleApp:
-		item.Status = NodeStatus{Level: StatusUnreachable, Reasons: []string{"Its Node agent isn't connected"}}
+		st, read := h.deps.Nodes.Status(ctx, n.ID)
+		item.Status = NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons}
+		item.Host, item.HostError = addedHostInfo(n, read)
+		dockerVersion = read.DockerVersion
 	default:
 		item.Hostname = h.deps.Hostname
 		read := h.readNode(ctx)
@@ -75,6 +62,25 @@ func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, 
 		dockerVersion = read.docker.Info.ServerVersion
 	}
 	return item, dockerVersion
+}
+
+// addedHostInfo is an added Node's latest host reading as its Node agent
+// read it: its CPU, memory and disks only.
+func addedHostInfo(n domain.Node, read service.NodeAgentReading) (_ *NodeHostInfo, hostErr string) {
+	if !read.Node.Sampled {
+		return nil, read.Node.HostErr
+	}
+	r := read.Node
+	host := &NodeHostInfo{
+		Hostname: n.Hostname,
+		CPU:      CPUTile{Ratio: read.CPU, History: []float64{}},
+		Memory:   MemoryTile{Total: r.MemoryTotal, Available: r.MemoryAvailable, Used: r.MemoryTotal - min(r.MemoryAvailable, r.MemoryTotal), History: []float64{}},
+		Disks:    []DiskTile{},
+	}
+	for _, d := range r.Disks {
+		host.Disks = append(host.Disks, DiskTile{Path: d.Path, Total: d.Total, Free: d.Free})
+	}
+	return host, r.HostErr
 }
 
 // removeNode is refused with a 409 for the Node Pantalan is installed on.

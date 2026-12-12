@@ -66,7 +66,7 @@ describe("an added Node's page", () => {
     expect(about).toHaveTextContent("203.0.113.7");
     expect(about).toHaveTextContent("RoleBuild Node");
     expect(about).toHaveTextContent("Docker29.1.2");
-    expect(within(about).getByRole("button", { name: "Status: Healthy. Ready" })).toBeVisible();
+    expect(within(about).getByRole("button", { name: "Status: Healthy" })).toBeVisible();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByRole("link", { name: "Nodes" })).toHaveAttribute("href", "/nodes");
   });
