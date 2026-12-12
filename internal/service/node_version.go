@@ -45,6 +45,11 @@ func (s *NodeService) versionLocked(id, version string, link NodeLink) {
 		s.replacing[id] = r
 		go s.replace(id, link, r)
 	}
+	s.changedLocked()
+}
+
+// changedLocked wakes whoever waits on a replacement. s.mu is held.
+func (s *NodeService) changedLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 }
@@ -72,8 +77,7 @@ func (s *NodeService) replace(id string, link NodeLink, r *replacement) {
 	defer s.mu.Unlock()
 	if s.replacing[id] == r {
 		r.err = fmt.Errorf("its Node agent runs %s, not Pantalan's %s, and %w. Set it up again", r.from, s.agents.Version, err)
-		close(s.changed)
-		s.changed = make(chan struct{})
+		s.changedLocked()
 	}
 }
 

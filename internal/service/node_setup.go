@@ -172,10 +172,8 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	if err != nil {
 		return domain.Node{}, err
 	}
-	for _, n := range nodes {
-		if n.Role == domain.NodeRoleBuild {
-			return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
-		}
+	if _, ok := buildNodeIn(nodes); ok {
+		return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
 	}
 	n := req.at(domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp})
 	log, err := createFile(s.logPath(n.ID))
@@ -219,7 +217,7 @@ func (s *NodeSetupService) Again(ctx context.Context, id string, req BuildNodeRe
 	switch {
 	case err != nil:
 		return domain.Node{}, err
-	case n.Role == domain.NodeRoleApp:
+	case !n.Added():
 		return domain.Node{}, fmt.Errorf("%w: the Node Pantalan is installed on isn't set up over SSH", domain.ErrConflict)
 	case s.running[id] || n.State == domain.NodeSettingUp:
 		return domain.Node{}, fmt.Errorf("%w: this Node's setup is running: wait for it to end", domain.ErrConflict)

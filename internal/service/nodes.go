@@ -43,7 +43,7 @@ type pendingSecret struct {
 }
 
 func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
-	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{})}
+	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -239,7 +239,7 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if n.Role == domain.NodeRoleApp {
+	if !n.Added() {
 		return fmt.Errorf("%w: the Node Pantalan is installed on can't be removed", domain.ErrConflict)
 	}
 	s.mu.Lock()

@@ -46,11 +46,9 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 // added Node's through its Node agent.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
 	item := NodeListItem{ID: n.ID, Role: n.Role, Hostname: n.Hostname}
-	if n.Role != domain.NodeRoleApp {
-		item.Address = n.Address
-	}
 	switch {
-	case n.Role != domain.NodeRoleApp:
+	case n.Added():
+		item.Address = n.Address
 		st, read := h.deps.Nodes.Status(ctx, n)
 		item.Status = NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons}
 		item.Host, item.HostError = addedHostInfo(n, read)

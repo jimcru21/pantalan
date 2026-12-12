@@ -34,7 +34,7 @@ func (s *NodeService) UpgradeDocker(ctx context.Context, now func() time.Time, l
 		return
 	}
 	for _, n := range nodes {
-		if n.Role == domain.NodeRoleApp || n.State != domain.NodeReady || !s.Connected(n.ID) {
+		if !n.Added() || n.State != domain.NodeReady || !s.Connected(n.ID) {
 			continue
 		}
 		version, err := s.upgradeDocker(ctx, n.ID)
@@ -87,9 +87,6 @@ func (s *NodeService) startBuild(ctx context.Context, id string, logs io.Writer)
 func (s *NodeService) builds(id string) *semaphore.Weighted {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.gates == nil {
-		s.gates = map[string]*semaphore.Weighted{}
-	}
 	g, ok := s.gates[id]
 	if !ok {
 		g = semaphore.NewWeighted(allBuilds)

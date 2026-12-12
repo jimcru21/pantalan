@@ -55,3 +55,7 @@ type Node struct {
 	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
 	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
 }
+
+// Added reports whether n is a Node the Admin added, not the one
+// Pantalan is installed on.
+func (n Node) Added() bool { return n.Role != NodeRoleApp }

@@ -191,7 +191,7 @@ func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]
 	now := deps.Now()
 	seen := map[string]addedNodeCheck{}
 	for _, n := range nodes {
-		if n.Role == domain.NodeRoleApp {
+		if !n.Added() {
 			continue
 		}
 		st, _ := deps.Nodes.Status(ctx, n)
