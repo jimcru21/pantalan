@@ -66,6 +66,14 @@ type AddBuildNode struct {
 	AgentAddress string `json:"agent_address"`
 }
 
+// NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has
+// it, with the address it was added by and its Docker version.
+type NodeDetail struct {
+	NodeListItem `tstype:",extends"`
+	// DockerVersion is missing while its Docker can't be read.
+	DockerVersion string `json:"docker_version,omitempty"`
+}
+
 // NodeStatus is the status dot: its level and the reasons for it.
 type NodeStatus struct {
 	Level StatusLevel `json:"level"`

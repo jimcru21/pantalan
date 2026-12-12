@@ -14,9 +14,17 @@ const deploymentLog = (appId: string, deploymentId: string) =>
 
 const projects = "/api/v1/projects";
 
+const nodes = "/api/v1/nodes";
+const node = (nodeId: string) => `${nodes}/${encodeURIComponent(nodeId)}`;
+
 export const nodePaths = {
   /** GET the Nodes list. */
-  nodes: "/api/v1/nodes",
+  nodes,
+  /** GET one Node, DELETE (remove) it. */
+  node,
+  /** GET a Node's Usage over range. */
+  usage: (nodeId: string, range: string) =>
+    `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,
 };
 
 export const projectPaths = {

@@ -29,6 +29,11 @@ func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
 	return s.nodes.ListNodes(ctx)
 }
 
+// Get returns domain.ErrNotFound when there is no Node with ID id.
+func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
+	return s.nodes.GetNode(ctx, id)
+}
+
 // AddBuildNode stores a new Build Node and returns it with the secret its
 // Node agent proves itself with: random, made for this Node, and kept
 // only as its SHA-256. Setup writes it to the Node.
@@ -88,13 +93,30 @@ func (s *NodeService) Connected(id string) bool {
 // DialDocker opens a connection to Node id's Docker through its Node
 // agent; see NodeLink.
 func (s *NodeService) DialDocker(ctx context.Context, id string) (io.ReadWriteCloser, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	return link.DialDocker(ctx)
+}
+
+// Read is what Node id's Node agent reads of its Node now; see NodeLink.
+func (s *NodeService) Read(ctx context.Context, id string) (NodeAgentReading, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return NodeAgentReading{}, err
+	}
+	return link.Read(ctx)
+}
+
+func (s *NodeService) link(id string) (NodeLink, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	link, ok := s.links[id]
-	s.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("Node %s can't be reached: its Node agent isn't connected", id)
 	}
-	return link.DialDocker(ctx)
+	return link, nil
 }
 
 // Remove refuses the App Node, the Node Pantalan is installed on.

@@ -134,6 +134,16 @@ type NodeLink interface {
 	// DialDocker opens a connection to the Node's Docker Engine API,
 	// which implements CloseWrite; ending ctx ends it.
 	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
+	// Read is what the Node agent reads of its Node now.
+	Read(ctx context.Context) (NodeAgentReading, error)
+}
+
+// NodeAgentReading is what a Node agent reads of its Node: its Usage over
+// the last minute by the Node's clock, nil when its host has no sample
+// of it, and its Docker's version, "" while Docker can't be read.
+type NodeAgentReading struct {
+	Usage         *NodeUsage
+	DockerVersion string
 }
 
 type DatabaseRepository interface {

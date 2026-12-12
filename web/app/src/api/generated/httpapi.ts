@@ -342,6 +342,16 @@ export interface AddBuildNode {
   agent_address: string;
 }
 /**
+ * NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has
+ * it, with the address it was added by and its Docker version.
+ */
+export interface NodeDetail extends NodeListItem {
+  /**
+   * DockerVersion is missing while its Docker can't be read.
+   */
+  docker_version?: string;
+}
+/**
  * NodeStatus is the status dot: its level and the reasons for it.
  */
 export interface NodeStatus {
@@ -868,7 +878,8 @@ export interface UsageDeployment {
   live_at: string; // RFC 3339
 }
 /**
- * NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage.
+ * NodeUsage is GET /api/v1/nodes/{id}/usage?range=…: a Node's Usage. GET
+ * /api/v1/node/usage?range=… is the first Node's.
  */
 export type NodeUsage = UsageOf<NodeUsageBucket>;
 /**

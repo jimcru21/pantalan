@@ -81,6 +81,8 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/new", h.newNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/setup/stream", h.streamNodeSetup)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
+	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
+	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("GET /api/v1/projects", h.listProjects)
 	api.HandleFunc("POST /api/v1/projects", h.createProject)
 	api.HandleFunc("GET /api/v1/projects/{id}", h.getProject)

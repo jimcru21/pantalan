@@ -156,7 +156,8 @@ func (r *Running) Wait() { r.workers.Wait() }
 // cut off and starts the workers, which run until ctx ends.
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	nodes := service.NewNodeService(store)
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: store, Agents: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
@@ -202,7 +203,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	nodes := service.NewNodeService(store)
 	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, DashboardKey: e.DashboardKey, DataDir: e.DataDir, Log: log, After: e.After})
 	if err := nodeSetup.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)

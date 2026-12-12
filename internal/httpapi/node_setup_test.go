@@ -120,6 +120,9 @@ func TestABuildNodeIsSetUpOverSSHAndShowsReady(t *testing.T) {
 		"==> Marking the Node ready",
 		"build-1 is ready")
 	s.nodeInList(id, `{"id":"`+id+`","role":"build","hostname":"build-1","address":"10.0.0.5","status":{"level":"ok","reasons":["Ready"]}}`)
+	if got := s.get("/api/v1/nodes/"+id, withToken(adminToken)); field(t, got, "address") != "10.0.0.5" {
+		t.Errorf("GET /api/v1/nodes/%s = %d %q, want the address it was added by", id, got.status, got.body)
+	}
 
 	if bin, _ := srv.file(agentBinary); bin != fakeBinary {
 		t.Errorf("the server's %s = %q, want Pantalan's own binary", agentBinary, bin)

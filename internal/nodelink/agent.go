@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // Agent is the Node agent's end of the link: it connects out to Pantalan
@@ -33,6 +36,16 @@ type Agent struct {
 	ProcRoot string
 	// DockerSocket is the Node's Docker Engine API unix socket.
 	DockerSocket string
+	// Host and Docker read the Node for its Usage and Docker version, as
+	// the first Node is read; nil means a nodeinfo.Sampler of ProcRoot,
+	// which Run runs, and a nodeinfo.Docker on DockerSocket.
+	Host   interface{ Snapshot() nodeinfo.Snapshot }
+	Docker interface {
+		Summary(ctx context.Context) (nodeinfo.DockerSummary, error)
+		Stats(ctx context.Context, apiVersion string, ids []string) map[string]nodeinfo.ContainerStats
+	}
+	// Now is the Node's clock; nil means time.Now.
+	Now func() time.Time
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Backoff waits out the delay before a reconnect; nil means
@@ -53,6 +66,17 @@ var errNotPantalan = errors.New("the server's certificate isn't Pantalan's: its 
 // or can't be made, it waits and connects again, longer each time up to
 // 30 s, and from the start once it was connected.
 func (a *Agent) Run(ctx context.Context) {
+	if a.Now == nil {
+		a.Now = time.Now
+	}
+	if a.Host == nil {
+		sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: a.ProcRoot}, a.Log, a.Now)
+		go sampler.Run(ctx, nil)
+		a.Host = sampler
+	}
+	if a.Docker == nil {
+		a.Docker = nodeinfo.NewDocker(a.DockerSocket, nil, a.Now)
+	}
 	backoff := a.Backoff
 	if backoff == nil {
 		backoff = time.After
@@ -158,7 +182,23 @@ func (a *Agent) hostname() string {
 func (a *Agent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /docker", a.docker)
+	mux.HandleFunc("GET "+readingPath, a.reading)
 	return mux
+}
+
+// reading answers the Node's Usage over the last minute and its Docker's
+// version.
+func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
+	var out service.NodeAgentReading
+	now := a.Now()
+	if u, ok := (nodeinfo.UsageReader{Host: a.Host, Docker: a.Docker}).ReadNode(r.Context(), now.Add(-time.Minute), now); ok {
+		out.Usage = &u
+	}
+	if d, err := a.Docker.Summary(r.Context()); err == nil {
+		out.DockerVersion = d.Info.ServerVersion
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
 }
 
 // docker connects the stream to the Node's Docker, both ways, until
