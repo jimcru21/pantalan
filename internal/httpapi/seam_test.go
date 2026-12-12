@@ -95,7 +95,9 @@ type seam struct {
 	github      *fakeGitHub
 	source      *fakeSource
 	// ssh reaches the servers Pantalan adds as Nodes.
-	ssh       *fakeSSH
+	ssh *fakeSSH
+	// ownBinary is Pantalan's own binary.
+	ownBinary *fakeOwnBinary
 	dataDir   string // the Deployer's: Deployment Logs and build checkouts
 	storeDir  string // the SQLite file's
 	backupDir string // where the DatabaseService keeps Backups
@@ -205,6 +207,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	}
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.ssh = newFakeSSH(s)
+	s.ownBinary = &fakeOwnBinary{content: fakeBinary}
 	s.builder = &fakeBuilder{docker: s.runtime}
 	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
 	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
@@ -249,7 +252,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		NoHTTPS:           cfg.noHTTPS,
 		SSH:               s.ssh,
-		Binary:            func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(fakeBinary)), nil },
+		Version:           pantalanVersion,
+		Binary:            s.ownBinary.open,
 		DashboardKey:      func() string { return dashtls.KeyPin(s.srv.Certificate()) },
 		DashboardPort:     "8443",
 		BackupTicks:       s.backupTicks,

@@ -35,6 +35,8 @@ type fakeNodeAgent struct {
 	stop func()
 	// removed is closed once the agent has taken itself off its machine.
 	removed chan struct{}
+	// executable is the agent's own binary on its machine.
+	executable string
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
@@ -58,59 +60,109 @@ func withKeyPin(pin string) agentOption {
 	return func(a *nodelink.Agent) { a.KeyPin = pin }
 }
 
+// running has the agent run version, from that version's binary,
+// instead of Pantalan's.
+func running(version string) agentOption {
+	return func(a *nodelink.Agent) { a.Version = version }
+}
+
+// restartHeld holds the agent's restart into a binary it replaced
+// itself with until gate closes.
+func restartHeld(gate <-chan struct{}) agentOption {
+	return func(a *nodelink.Agent) {
+		restart := a.Restart
+		a.Restart = func() {
+			<-gate
+			restart()
+		}
+	}
+}
+
+// binaryOf is the pantalan binary of version: what it holds is all a
+// fake machine needs to tell which version it runs.
+func binaryOf(version string) string { return "the pantalan binary " + version }
+
 // withDocker gives the agent's machine the Docker listening at socket.
 func withDocker(socket string) agentOption {
 	return func(a *nodelink.Agent) { a.DockerSocket = socket }
 }
 
 // startNodeAgent runs the Node agent of the Node whose secret is secret,
-// on a machine named hostname, until the test ends.
+// on a machine named hostname, until the test ends. It runs Pantalan's
+// version unless an option says otherwise; once it has replaced its
+// binary it restarts into it, as exec'ing it would.
 func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fakeNodeAgent {
 	s.t.Helper()
-	proc := filepath.Join(s.t.TempDir(), "proc")
+	machine := s.t.TempDir()
+	proc := filepath.Join(machine, "proc")
 	if err := os.MkdirAll(filepath.Join(proc, "sys", "kernel"), 0o755); err != nil {
 		s.t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{})}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan")}
 	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
-	a := &nodelink.Agent{
-		Server:       s.srv.Listener.Addr().String(),
-		Secret:       secret,
-		KeyPin:       dashtls.KeyPin(s.srv.Certificate()),
-		ProcRoot:     proc,
-		DockerSocket: filepath.Join(proc, "no-docker.sock"),
-		Host:         fa.host,
-		Docker:       fa.docker,
-		Now:          s.clock.Now,
-		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-			if err == nil {
-				fa.mu.Lock()
-				fa.conns = append(fa.conns, c)
-				fa.mu.Unlock()
-			}
-			return c, err
-		},
-		Backoff: func(time.Duration) <-chan time.Time { return fa.retry },
-		Log:     slog.New(slog.NewTextHandler(fa.log, nil)),
-		// As systemd does, removing the agent stops it.
-		Remove: func() error {
-			close(fa.removed)
-			go fa.stop()
-			return nil
-		},
+	restarted := make(chan struct{}, 1)
+	// agent is the Node agent as it starts from its binary, of version
+	// ("" for its first start).
+	agent := func(version string) *nodelink.Agent {
+		a := &nodelink.Agent{
+			Version:      pantalanVersion,
+			Executable:   fa.executable,
+			Restart:      func() { restarted <- struct{}{} },
+			Server:       s.srv.Listener.Addr().String(),
+			Secret:       secret,
+			KeyPin:       dashtls.KeyPin(s.srv.Certificate()),
+			ProcRoot:     proc,
+			DockerSocket: filepath.Join(proc, "no-docker.sock"),
+			Host:         fa.host,
+			Docker:       fa.docker,
+			Now:          s.clock.Now,
+			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err == nil {
+					fa.mu.Lock()
+					fa.conns = append(fa.conns, c)
+					fa.mu.Unlock()
+				}
+				return c, err
+			},
+			Backoff: func(time.Duration) <-chan time.Time { return fa.retry },
+			Log:     slog.New(slog.NewTextHandler(fa.log, nil)),
+			// As systemd does, removing the agent stops it.
+			Remove: func() error {
+				close(fa.removed)
+				go fa.stop()
+				return nil
+			},
+		}
+		for _, opt := range opts {
+			opt(a)
+		}
+		if version != "" {
+			a.Version = version
+		}
+		return a
 	}
-	for _, opt := range opts {
-		opt(a)
+	a := agent("")
+	if err := os.WriteFile(fa.executable, []byte(binaryOf(a.Version)), 0o755); err != nil {
+		s.t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(s.t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.Run(ctx)
+		for {
+			a.Run(ctx)
+			select {
+			case <-restarted:
+				bin, _ := os.ReadFile(fa.executable)
+				a = agent(strings.TrimPrefix(string(bin), binaryOf("")))
+			default:
+				return
+			}
+		}
 	}()
 	fa.stop = func() {
 		cancel()
@@ -118,6 +170,35 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	}
 	s.t.Cleanup(fa.stop)
 	return fa
+}
+
+// binary is the agent's own binary on its machine.
+func (fa *fakeNodeAgent) binary() string {
+	b, err := os.ReadFile(fa.executable)
+	if err != nil {
+		fa.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// waitBinary waits until the agent's binary on its machine is want.
+func (fa *fakeNodeAgent) waitBinary(want string) {
+	fa.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); fa.binary() != want; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			fa.t.Fatalf("the Node agent's binary is %q, want %q", fa.binary(), want)
+		}
+	}
+}
+
+// waitConnectedAs waits until the agent has connected running version.
+func (fa *fakeNodeAgent) waitConnectedAs(version string) {
+	fa.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(fa.log.String(), `msg="connected to Pantalan"`) || !strings.Contains(fa.log.String(), "version="+version); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			fa.t.Fatalf("the Node agent never connected running %s:\n%s", version, fa.log.String())
+		}
+	}
 }
 
 // cut drops every connection the agent has open, as a network failure

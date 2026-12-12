@@ -218,7 +218,7 @@ func (h *handler) nodeAgent(w http.ResponseWriter, r *http.Request) {
 		h.deps.Log.Warn("a Node agent's link failed", "node", node.ID, "err", err)
 		return
 	}
-	if err := h.deps.Nodes.Connect(r.Context(), node.ID, r.Header.Get(nodelink.HostnameHeader), link); err != nil {
+	if err := h.deps.Nodes.Connect(r.Context(), node.ID, r.Header.Get(nodelink.HostnameHeader), r.Header.Get(nodelink.VersionHeader), link); err != nil {
 		h.deps.Log.Error("connect a Node agent", "node", node.ID, "err", err)
 		link.Close()
 		return

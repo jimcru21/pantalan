@@ -170,6 +170,26 @@ refused.
 addresses, and on the server the Node agent's old settings, which setup
 puts back. It removes nothing, and never Docker.
 
+### The Node agent's version
+
+A Node agent always runs Pantalan's version, so after you upgrade
+Pantalan you never upgrade a Node by hand. When a Node agent connects it
+reports its version; if that isn't Pantalan's, Pantalan sends it its own
+binary over the link. The Node agent checks the binary arrived whole (its
+SHA-256), swaps it in for `/usr/local/bin/pantalan` and restarts into
+it. A binary that fails the check is deleted and the old Node agent
+keeps running. A Node agent of Pantalan's version is left alone.
+
+Until the versions match, no build goes to the Build Node. A Deployment
+waits while the Node agent replaces itself (its Deployment Log says
+`==> waiting for the Build Node <name>'s Node agent to replace itself`),
+for up to 2 minutes. If the replacement fails, or the Node agent doesn't
+come back running Pantalan's version in time, the Deployment fails as
+for a Build Node that can't be reached, naming the reason. **A Node agent
+that fails to replace itself is repaired with Set up again**, which
+copies Pantalan's binary over SSH.
+
+### Removing a Node
 
 Remove an added Node from its page (Remove), or with the Admin Token:
 `DELETE /api/v1/nodes/<id>`. The Node Pantalan is installed on can't be

@@ -24,7 +24,7 @@ func addBuildNode(t *testing.T, s *running) (id, secret string) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	n, secret, err := service.NewNodeService(store).AddBuildNode(t.Context())
+	n, secret, err := service.NewNodeService(store, service.NodeAgentVersion{}).AddBuildNode(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

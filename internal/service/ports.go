@@ -149,6 +149,10 @@ type NodeLink interface {
 	// Remove tells the Node agent its Node is removed: it takes itself
 	// off the Node once the builds it carries have ended.
 	Remove(ctx context.Context) error
+	// Replace sends the Node agent binary, Pantalan's, of size bytes and
+	// SHA-256 sum (hex), to replace itself with; once it has, it drops the
+	// link and the Node agent restarts into it.
+	Replace(ctx context.Context, binary io.Reader, size int64, sum string) error
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over

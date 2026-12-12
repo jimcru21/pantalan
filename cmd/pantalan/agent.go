@@ -31,6 +31,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	}
 	a.ProcRoot, a.DockerSocket = inv.world.ProcRoot, inv.world.DockerSocket
 	a.Log = slog.New(slog.NewTextHandler(inv.stdio.Out, nil))
+	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	a.Run(ctx)
 	return 0

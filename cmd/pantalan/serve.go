@@ -162,6 +162,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Sampler:          sampler,
 		Events:           nodeinfo.NewEventStream(dockerAPI, log),
 		SSH:              sshclient.Client{},
+		Version:          bin.Version,
 		Binary:           openOwnBinary,
 		DashboardKey:     func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
 		DashboardPort:    dashboardPort,
@@ -296,13 +297,12 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 }
 
 // openOwnBinary opens the running pantalan binary, which Node setup
-// copies to the Node as its Node agent.
+// copies to the Node as its Node agent and a Node agent of another
+// version is sent. /proc/self/exe is the running one even once an
+// upgrade has replaced the file: a Node agent sent it runs Pantalan's
+// version.
 func openOwnBinary() (io.ReadCloser, error) {
-	path, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	return os.Open(path)
+	return os.Open("/proc/self/exe")
 }
 
 // minuteTicks sends each whole minute as it comes, until ctx ends: the
