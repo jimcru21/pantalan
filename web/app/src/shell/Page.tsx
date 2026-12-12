@@ -10,12 +10,14 @@ export type Crumb = { to: string; label: string };
  * are the pages above this one, outermost first, shown as breadcrumbs ending
  * in this page's title; `up` links to the page above this one instead;
  * `actions` sit at the heading's end (e.g. a "New App" link), `badge`
- * beside the title and `meta` under it. The heading is always a band
+ * beside the title and `meta` under it. `mono` sets a title a machine
+ * named, such as a hostname, in monospace. The heading is always a band
  * across the page, so every page starts the same way; `tabs` run along
  * its bottom edge.
  */
 export function Page({
   title,
+  mono,
   up,
   crumbs,
   actions,
@@ -25,6 +27,7 @@ export function Page({
   children,
 }: {
   title: string;
+  mono?: boolean;
   up?: Crumb;
   crumbs?: Crumb[];
   actions?: ReactNode;
@@ -44,7 +47,7 @@ export function Page({
       {crumbs && <Breadcrumb crumbs={crumbs} current={title} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">{title}</h1>
+          <h1 className={cn("text-xl font-semibold", mono && "font-mono")}>{title}</h1>
           {badge}
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

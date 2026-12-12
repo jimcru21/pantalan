@@ -49,6 +49,7 @@ export function NodePage() {
   return (
     <Page
       title={title}
+      mono={Boolean(node.data.hostname || node.data.address)}
       crumbs={[toList]}
       meta={<About node={node.data} title={title} />}
       actions={
