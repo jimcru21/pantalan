@@ -27,6 +27,7 @@ import {
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
+import { NodesPage } from "@/pages/NodesPage";
 import { NotificationsPage } from "@/pages/NotificationsPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { ProjectPage } from "@/pages/ProjectPage";
@@ -44,6 +45,7 @@ const routes = [
     element: <Shell />,
     children: [
       { index: true, element: <OverviewPage /> },
+      { path: "nodes", element: <NodesPage /> },
       { path: "projects", element: <ProjectsPage /> },
       { path: "projects/:projectId", element: <ProjectPage /> },
       {

@@ -284,6 +284,28 @@ export interface Node {
   docker: DockerTile;
 }
 /**
+ * NodeListItem is one entry of GET /api/v1/nodes, which lists every Node,
+ * the one Pantalan is installed on first. Its status and host are read as
+ * GET /api/v1/node reads them.
+ */
+export interface NodeListItem {
+  id: string;
+  role: domain.NodeRole;
+  /**
+   * Hostname is the one the Node reports.
+   */
+  hostname: string;
+  status: NodeStatus;
+  /**
+   * Host is missing until the Node has a host reading.
+   */
+  host?: NodeHostInfo;
+  /**
+   * HostError is why the latest host read failed, if it did.
+   */
+  host_error?: string;
+}
+/**
  * NodeStatus is the status dot: its level and the reasons for it.
  */
 export interface NodeStatus {

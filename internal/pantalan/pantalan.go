@@ -24,6 +24,7 @@ type Store interface {
 	service.AppRepository
 	service.DeploymentRepository
 	service.ProjectRepository
+	service.NodeRepository
 	service.DatabaseRepository
 	service.GitHubConnections
 	service.Credentials
@@ -201,6 +202,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
 		Projects:       service.NewProjectService(store, store, store, runtime),
+		Nodes:          service.NewNodeService(store),
 		Databases:      databases,
 		Deployer:       deployer,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),

@@ -89,14 +89,20 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 	if h.deps.PublicIP != nil {
 		out.PublicIP = h.deps.PublicIP.IP()
 	}
+	out.Host, out.HostError = n.hostInfo()
+	h.writeJSON(w, http.StatusOK, out)
+}
+
+// hostInfo is the host's latest reading and its recent history, missing until
+// the sampler has one, and why the latest read failed, if it did.
+func (n nodeRead) hostInfo() (_ *NodeHostInfo, hostErr string) {
 	snap := n.host
 	if snap.Err != nil {
-		out.HostError = snap.Err.Error()
+		hostErr = snap.Err.Error()
 	}
 	latest, ok := snap.Latest()
 	if !ok {
-		h.writeJSON(w, http.StatusOK, out)
-		return
+		return nil, hostErr
 	}
 	disks := nodeinfo.Disks(latest.Disk, n.docker, n.dockerErr)
 	host := &NodeHostInfo{
@@ -129,8 +135,7 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 	for _, d := range disks {
 		host.Disks = append(host.Disks, DiskTile{Path: d.Path, Total: d.Total, Free: d.Free})
 	}
-	out.Host = host
-	h.writeJSON(w, http.StatusOK, out)
+	return host, hostErr
 }
 
 func dockerTile(n nodeRead) DockerTile {

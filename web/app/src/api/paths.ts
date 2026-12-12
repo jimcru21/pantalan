@@ -14,6 +14,11 @@ const deploymentLog = (appId: string, deploymentId: string) =>
 
 const projects = "/api/v1/projects";
 
+export const nodePaths = {
+  /** GET the Nodes list. */
+  nodes: "/api/v1/nodes",
+};
+
 export const projectPaths = {
   /** GET the Projects list, POST a new Project. */
   projects,
