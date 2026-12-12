@@ -393,6 +393,16 @@ func TestOnlyAnAnsweringDockerCE28OrNewerIsUsedAsItIs(t *testing.T) {
 	}
 }
 
+// A Node Pantalan adds must have its Node's architecture, which is checked
+// before its Docker is looked at, let alone installed.
+func TestANodeOfAnotherArchitectureIsRefusedBeforeItsDocker(t *testing.T) {
+	r := runSourced(t, map[string]string{"etc/os-release": "ID=debian\nVERSION_ID=\"12\"\n"}, `
+		dpkg_arch() { echo amd64; }
+		pkg_installed() { echo "not stubbed: pkg_installed $*" >&2; exit 97; }
+		prepare_node arm64`)
+	assertDecision(t, r, 1, "pantalan-install: this server is amd64, and Pantalan's Node is arm64: a Node Pantalan adds must have the same architecture.")
+}
+
 func TestTheStoredFirewallModeWinsAndNoFirewallSetsItOnce(t *testing.T) {
 	for _, c := range []struct {
 		name, stored, flag string
