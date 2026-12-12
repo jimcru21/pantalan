@@ -13,12 +13,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -66,6 +68,48 @@ type Link struct {
 	cc   *http.ClientConn
 	done chan struct{}
 	once sync.Once
+}
+
+// Endpoint is the Node agents' endpoint on the Dashboard listener, at
+// Path: it takes a Node agent's connection over as its Node's link. It
+// takes only a Node's secret, never the Admin Token or a session.
+type Endpoint struct {
+	Nodes *service.NodeService
+	// Stopping closes when Pantalan stops; each link is closed then, and
+	// its Node agent connects to the next run.
+	Stopping <-chan struct{}
+	Log      *slog.Logger
+}
+
+func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	secret, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	node, err := e.Nodes.Authenticate(r.Context(), secret)
+	if errors.Is(err, domain.ErrNotFound) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		e.Log.Error("authenticate a Node agent", "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	link, err := Upgrade(w, r)
+	if err != nil {
+		e.Log.Warn("a Node agent's link failed", "node", node.ID, "err", err)
+		return
+	}
+	if err := e.Nodes.Connect(r.Context(), node.ID, r.Header.Get(HostnameHeader), r.Header.Get(VersionHeader), link); err != nil {
+		e.Log.Error("connect a Node agent", "node", node.ID, "err", err)
+		link.Close()
+		return
+	}
+	go func() {
+		select {
+		case <-link.Done():
+		case <-e.Stopping:
+			link.Close() // the Node agent connects to the next run
+		}
+	}()
 }
 
 // Upgrade takes over the connection of r, a Node agent's request the

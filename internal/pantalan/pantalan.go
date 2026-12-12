@@ -101,6 +101,9 @@ type Edges struct {
 	// another version is sent.
 	Version string
 	Binary  func() (io.ReadCloser, error)
+	// NodeAgents makes the Node agents' endpoint (nodelink.Endpoint) on
+	// nodes, which closes their links once stopping closes.
+	NodeAgents func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler
 	// PrepareNode is the installer's script that Node setup runs on a
 	// server to check it and apply the installer's Docker rules.
 	PrepareNode func(arch string) string
@@ -247,6 +250,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Projects:       service.NewProjectService(store, store, store, runtime),
 		Nodes:          r.Nodes,
 		NodeSetup:      nodeSetup,
+		NodeAgents:     e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,

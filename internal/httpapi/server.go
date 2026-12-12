@@ -9,9 +9,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/service"
 )
+
+// NodeAgentPath is where the Node agents connect: nodelink.Path, which
+// the seam's tests, whose Node agents dial it, keep the same.
+const NodeAgentPath = "/node-agent"
 
 type Deps struct {
 	Apps     *service.AppService
@@ -20,6 +23,9 @@ type Deps struct {
 	Nodes *service.NodeService
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
+	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
+	// at NodeAgentPath.
+	NodeAgents http.Handler
 	// DashboardPort is the Dashboard listener's port: an added Node's
 	// Node agent connects to it unless the Admin says otherwise.
 	DashboardPort string
@@ -179,7 +185,7 @@ func NewHandler(deps Deps) http.Handler {
 	mux.Handle("/api/", requireCredential(deps.AdminToken, deps.Sessions, deps.Log, api))
 	// Authenticated by a Node's secret, and by nothing else; a Node's
 	// secret opens nothing else.
-	mux.HandleFunc("GET "+nodelink.Path, h.nodeAgent)
+	mux.Handle("GET "+NodeAgentPath, deps.NodeAgents)
 	// Authenticated by HMAC signature, not the admin token.
 	mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
 	// No other path under /webhooks/ is a Dashboard page.
