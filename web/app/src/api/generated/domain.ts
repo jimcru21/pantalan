@@ -540,7 +540,7 @@ export const NodeReady: NodeState = "ready";
 /**
  * Node is a server Pantalan manages.
  */
-export interface Node {
+export interface Node extends NodeAccess {
   id: string;
   role: NodeRole;
   /**
@@ -549,19 +549,6 @@ export interface Node {
    */
   hostname: string;
   state: NodeState;
-  /**
-   * Address is the host the Admin gave to reach an added Node over SSH,
-   * and AgentAddress the host:port its Node agent connects to; both ""
-   * for the Node Pantalan is installed on.
-   */
-  address: string;
-  agent_address: string;
-  /**
-   * SSHPort and SSHUser are how the Admin last signed Pantalan in to an
-   * added Node: 0 and "" for the Node Pantalan is installed on.
-   */
-  ssh_port: number /* int */;
-  ssh_user: string;
   /**
    * DockerVersion is the version an added Node's Docker reported after
    * its last upgrade that worked; DockerUpgradedAt is when the last
@@ -572,6 +559,18 @@ export interface Node {
   docker_version: string;
   docker_upgraded_at?: string /* RFC 3339 */;
   docker_upgrade_error?: string;
+}
+/**
+ * NodeAccess is how Pantalan last reached an added Node: Address is the
+ * host the Admin gave to reach it over SSH, SSHPort and SSHUser how the
+ * Admin signed Pantalan in to it, and AgentAddress the host:port its Node
+ * agent connects to. It is empty for the Node Pantalan is installed on.
+ */
+export interface NodeAccess {
+  address: string;
+  agent_address: string;
+  ssh_port: number /* int */;
+  ssh_user: string;
 }
 
 //////////

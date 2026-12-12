@@ -129,11 +129,8 @@ func (s *NodeSetupService) key(ctx context.Context) ([]byte, error) {
 // Pantalan's: it lives only as long as the setup, and is never stored or
 // logged.
 type BuildNodeRequest struct {
-	Host         string
-	SSHPort      int
-	SSHUser      string
-	AgentAddress string
-	PrivateKey   []byte
+	domain.NodeAccess
+	PrivateKey []byte
 }
 
 func (r *BuildNodeRequest) check() error {
@@ -141,7 +138,7 @@ func (r *BuildNodeRequest) check() error {
 		r.SSHPort = 22
 	}
 	switch {
-	case r.Host == "" || strings.ContainsAny(r.Host, " \t\n/@"):
+	case r.Address == "" || strings.ContainsAny(r.Address, " \t\n/@"):
 		return domain.InvalidField("host", "give the server's hostname or IP address")
 	case r.SSHPort < 1 || r.SSHPort > 65535:
 		return domain.InvalidField("ssh_port", "give a port from 1 to 65535")
@@ -175,7 +172,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	if _, ok := buildNodeIn(nodes); ok {
 		return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
 	}
-	n := req.at(domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp})
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp, NodeAccess: req.NodeAccess}
 	log, err := createFile(s.logPath(n.ID))
 	if err != nil {
 		return domain.Node{}, err
@@ -188,12 +185,6 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	s.running[n.ID] = true
 	s.setups.Go(func() { s.setup(n, req, key, secret, log, false) })
 	return n, nil
-}
-
-// at is n reached at req's addresses.
-func (r *BuildNodeRequest) at(n domain.Node) domain.Node {
-	n.Address, n.SSHPort, n.SSHUser, n.AgentAddress = r.Host, r.SSHPort, r.SSHUser, r.AgentAddress
-	return n
 }
 
 // Again sets added Node id up again, as Add sets a Node up, at the
@@ -402,7 +393,9 @@ func (r *setupRun) run(ctx context.Context) error {
 		{"Running a test build", r.testBuild},
 		{"Marking the Node ready", func(ctx context.Context) error {
 			if r.again {
-				return r.s.deps.Nodes.setUp(ctx, r.req.at(r.node))
+				n := r.node
+				n.NodeAccess = r.req.NodeAccess
+				return r.s.deps.Nodes.setUp(ctx, n)
 			}
 			return r.s.deps.Repo.SetNodeState(ctx, r.node.ID, domain.NodeReady)
 		}},
@@ -419,7 +412,7 @@ func (r *setupRun) run(ctx context.Context) error {
 }
 
 func (r *setupRun) signIn(ctx context.Context) error {
-	addr := net.JoinHostPort(r.req.Host, strconv.Itoa(r.req.SSHPort))
+	addr := net.JoinHostPort(r.req.Address, strconv.Itoa(r.req.SSHPort))
 	conn, err := r.s.deps.SSH.Dial(ctx, addr, r.req.SSHUser, r.key)
 	switch {
 	case errors.Is(err, ErrSSHKeyRefused) && len(r.req.PrivateKey) > 0:

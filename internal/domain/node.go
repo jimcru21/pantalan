@@ -35,17 +35,9 @@ type Node struct {
 	Role NodeRole `json:"role"`
 	// Hostname is the one an added Node's Node agent last reported; ""
 	// for the Node Pantalan is installed on, and until it connects.
-	Hostname string    `json:"hostname"`
-	State    NodeState `json:"state"`
-	// Address is the host the Admin gave to reach an added Node over SSH,
-	// and AgentAddress the host:port its Node agent connects to; both ""
-	// for the Node Pantalan is installed on.
-	Address      string `json:"address"`
-	AgentAddress string `json:"agent_address"`
-	// SSHPort and SSHUser are how the Admin last signed Pantalan in to an
-	// added Node: 0 and "" for the Node Pantalan is installed on.
-	SSHPort int    `json:"ssh_port"`
-	SSHUser string `json:"ssh_user"`
+	Hostname   string    `json:"hostname"`
+	State      NodeState `json:"state"`
+	NodeAccess `tstype:",extends"`
 	// DockerVersion is the version an added Node's Docker reported after
 	// its last upgrade that worked; DockerUpgradedAt is when the last
 	// upgrade ran, nil before the first, and DockerUpgradeError why it
@@ -54,6 +46,17 @@ type Node struct {
 	DockerVersion      string     `json:"docker_version"`
 	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
 	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
+}
+
+// NodeAccess is how Pantalan last reached an added Node: Address is the
+// host the Admin gave to reach it over SSH, SSHPort and SSHUser how the
+// Admin signed Pantalan in to it, and AgentAddress the host:port its Node
+// agent connects to. It is empty for the Node Pantalan is installed on.
+type NodeAccess struct {
+	Address      string `json:"address"`
+	AgentAddress string `json:"agent_address"`
+	SSHPort      int    `json:"ssh_port"`
+	SSHUser      string `json:"ssh_user"`
 }
 
 // Added reports whether n is a Node the Admin added, not the one

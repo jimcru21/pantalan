@@ -120,7 +120,7 @@ func (h *handler) setUpNode(w http.ResponseWriter, r *http.Request, setUp func(c
 		h.writeError(w, err)
 		return
 	}
-	n, err := setUp(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress, PrivateKey: []byte(req.PrivateKey)})
+	n, err := setUp(r.Context(), service.BuildNodeRequest{NodeAccess: domain.NodeAccess{Address: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress}, PrivateKey: []byte(req.PrivateKey)})
 	if err != nil {
 		h.writeError(w, err)
 		return
