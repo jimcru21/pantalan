@@ -38,12 +38,15 @@ func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
 // Node agent proves itself with: random, made for this Node, and kept
 // only as its SHA-256. Setup writes it to the Node.
 func (s *NodeService) AddBuildNode(ctx context.Context) (domain.Node, string, error) {
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild}
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	secret, err := s.add(ctx, n)
+	return n, secret, err
+}
+
+// add stores n with a new secret, and returns the secret.
+func (s *NodeService) add(ctx context.Context, n domain.Node) (string, error) {
 	secret := rand.Text()
-	if err := s.nodes.AddNode(ctx, n, secretSHA256(secret)); err != nil {
-		return domain.Node{}, "", err
-	}
-	return n, secret, nil
+	return secret, s.nodes.AddNode(ctx, n, secretSHA256(secret))
 }
 
 // Authenticate returns the Node whose secret secret is, or
@@ -106,16 +109,20 @@ func (s *NodeService) Read(ctx context.Context, id string) (NodeAgentReading, er
 	return link.Read(ctx)
 }
 
-// Status is added Node id's status, by the first Node's rule on what its
-// Node agent reads of it now, with that reading; can't be reached while
-// its Node agent isn't connected or doesn't answer.
-func (s *NodeService) Status(ctx context.Context, id string) (NodeStatus, NodeAgentReading) {
-	if !s.Connected(id) {
+// Status is added Node n's status, by the first Node's rule on what its
+// Node agent reads of it now, with that reading; grey while it is being
+// set up, and can't be reached while its Node agent isn't connected or
+// doesn't answer.
+func (s *NodeService) Status(ctx context.Context, n domain.Node) (NodeStatus, NodeAgentReading) {
+	if n.State == domain.NodeSettingUp {
+		return NodeStatus{Level: NodeOff, Reasons: []string{"Setting up"}}, NodeAgentReading{}
+	}
+	if !s.Connected(n.ID) {
 		return NodeStatus{Level: NodeUnreachable, Reasons: []string{"Its Node agent isn't connected"}}, NodeAgentReading{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
 	defer cancel()
-	r, err := s.Read(ctx, id)
+	r, err := s.Read(ctx, n.ID)
 	if err != nil {
 		return NodeStatus{Level: NodeUnreachable, Reasons: []string{"Its Node agent doesn't answer: " + err.Error()}}, NodeAgentReading{}
 	}

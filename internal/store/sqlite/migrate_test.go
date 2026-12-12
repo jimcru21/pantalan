@@ -408,7 +408,7 @@ func TestAFreshInstallAndAnUpgradeBothHaveTheNodePantalanIsInstalledOnAsTheOneAp
 			t.Fatalf("%s: %v", name, err)
 		}
 		nodes, err := s.ListNodes(t.Context())
-		if want := []domain.Node{{ID: "node", Role: domain.NodeRoleApp}}; err != nil || !slices.Equal(nodes, want) {
+		if want := []domain.Node{{ID: "node", Role: domain.NodeRoleApp, State: domain.NodeReady}}; err != nil || !slices.Equal(nodes, want) {
 			t.Errorf("%s: Nodes = %+v, %v; want %+v", name, nodes, err, want)
 		}
 		s.Close()

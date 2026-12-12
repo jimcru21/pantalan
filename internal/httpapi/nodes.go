@@ -3,8 +3,11 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodelink"
@@ -36,7 +39,6 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, dockerVersion := h.nodeItem(r.Context(), n)
-	// shortcut: setup doesn't store the address the Admin typed yet; #286 stores it and fills Address here.
 	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: dockerVersion})
 }
 
@@ -45,9 +47,12 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 // added Node's through its Node agent.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
 	item := NodeListItem{ID: n.ID, Role: n.Role, Hostname: n.Hostname}
+	if n.Role != domain.NodeRoleApp {
+		item.Address = n.Address
+	}
 	switch {
 	case n.Role != domain.NodeRoleApp:
-		st, read := h.deps.Nodes.Status(ctx, n.ID)
+		st, read := h.deps.Nodes.Status(ctx, n)
 		item.Status = NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons}
 		item.Host, item.HostError = addedHostInfo(n, read)
 		dockerVersion = read.DockerVersion
@@ -81,6 +86,97 @@ func addedHostInfo(n domain.Node, read service.NodeAgentReading) (_ *NodeHostInf
 		host.Disks = append(host.Disks, DiskTile{Path: d.Path, Total: d.Total, Free: d.Free})
 	}
 	return host, r.HostErr
+}
+
+// newNode is what the Add Build Node form starts from.
+func (h *handler) newNode(w http.ResponseWriter, r *http.Request) {
+	key, err := h.deps.NodeSetup.PublicKey(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	out := NewBuildNode{PublicKey: key}
+	if h.deps.PublicIP != nil {
+		if ip := h.deps.PublicIP.IP(); ip != "" {
+			out.AgentAddress = net.JoinHostPort(ip, h.deps.DashboardPort)
+		}
+	}
+	h.writeJSON(w, http.StatusOK, out)
+}
+
+// addNode starts setting a Build Node up, and answers before it ends.
+func (h *handler) addNode(w http.ResponseWriter, r *http.Request) {
+	var req AddBuildNode
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	n, err := h.deps.NodeSetup.Add(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress})
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusAccepted, n)
+}
+
+// streamNodeSetup streams a Node's setup log as a Deployment Log streams,
+// then "done" with NodeSetupReady or NodeSetupFailed.
+func (h *handler) streamNodeSetup(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	open := func(context.Context) (*os.File, error) { return h.deps.NodeSetup.OpenLog(id) }
+	f, err := open(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.closeLog(f)
+	resume, err := lastEventOffset(r)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	ctx, cancel := h.streamContext(r)
+	defer cancel()
+	es, err := openEventStream(w)
+	if err != nil {
+		return
+	}
+	tail := &logTail{}
+	defer func() {
+		if tail.f != nil {
+			h.closeLog(tail.f)
+		}
+	}()
+	poll := time.NewTicker(logPoll)
+	defer poll.Stop()
+	for {
+		// The setup closes its log before it stops running.
+		finished := !h.deps.NodeSetup.Running(id)
+		if err := h.sendNewOutput(ctx, es, tail, open, resume, finished); err != nil {
+			if ctx.Err() == nil {
+				h.deps.Log.Warn("stream a setup log", "node", id, "err", err)
+			}
+			return
+		}
+		if finished {
+			ready, err := h.deps.NodeSetup.Ready(ctx, id)
+			if err != nil {
+				h.deps.Log.Warn("stream a setup log", "node", id, "err", err)
+				return
+			}
+			end := NodeSetupFailed
+			if ready {
+				end = NodeSetupReady
+			}
+			_ = es.send(StreamDone, "", string(end))
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-poll.C:
+		}
+	}
 }
 
 // removeNode is refused with a 409 for the Node Pantalan is installed on.

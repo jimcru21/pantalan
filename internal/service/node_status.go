@@ -183,15 +183,14 @@ func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]
 	}
 	seen := map[string]addedNodeCheck{}
 	for _, n := range nodes {
-		// One whose Node agent never connected is still being set up.
-		if n.Role == domain.NodeRoleApp || n.Hostname == "" {
+		if n.Role == domain.NodeRoleApp {
 			continue
 		}
-		st, _ := deps.Nodes.Status(ctx, n.ID)
+		st, _ := deps.Nodes.Status(ctx, n)
 		was := before[n.ID] // ok before its first check
 		rank, ok := worseLevels[st.Level]
 		if !ok {
-			seen[n.ID] = was // grey: no information
+			seen[n.ID] = was // grey: no information, or still being set up
 			continue
 		}
 		wasRank := worseLevels[was.level]

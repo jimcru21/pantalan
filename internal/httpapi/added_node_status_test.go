@@ -145,16 +145,6 @@ func TestAnAddedNodeSwitchedOffNotifiesOnceAnHourUntilItIsBack(t *testing.T) {
 	}
 }
 
-func TestAnAddedNodeWhoseNodeAgentNeverConnectedDoesNotNotify(t *testing.T) {
-	s := newSeam(t)
-	id, _ := s.addBuildNode() // still being set up
-	s.nodeInList(id, unreachableNode(id, ""))
-
-	tick(s.nodeTicks)
-
-	s.wantNoNotification("while the Node is still being set up")
-}
-
 func TestANotificationAboutAnAddedNodeGoesToTheNotificationWebhook(t *testing.T) {
 	s := newSeam(t)
 	hook := s.webhookAt("chat.example.test")

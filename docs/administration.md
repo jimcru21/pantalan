@@ -81,6 +81,41 @@ The app proxy is unaffected: it stays on port 80, and a request there for an
 unknown host (including the Node's bare IP) gets a 404, never a redirect to
 the Dashboard.
 
+## Nodes
+
+The Nodes page lists every server Pantalan manages: the one it is installed
+on (the App Node) and the Build Node you add (one, in this version).
+[Add a Build Node](installation.md#add-a-build-node) says what setup does to
+that server step by step. In short:
+
+- **SSH, once.** Pantalan signs in with its own SSH key, made once per
+  install and kept in `pantalan.db`, as root or as a user who can `sudo`
+  without a password. It uses SSH for setup only, so you can delete its key
+  from the server's `authorized_keys` once the Node is ready.
+- **What it changes.** It installs Docker CE when the server has no Docker
+  (and refuses any Docker other than Docker CE 28 or newer, removing
+  nothing), copies `/usr/local/bin/pantalan`, writes
+  `/etc/pantalan/agent.conf` (root only: it holds the Node's secret) and
+  installs `pantalan-agent.service`, run as root. It changes no firewall
+  rule and adds no user.
+- **Which address and port.** The Node agent connects out to this Node's
+  Dashboard port (`PANTALAN_DASHBOARD_ADDR`, `8443` by default) at the
+  address given when adding it, the Public IP unless you change it. The
+  added server must reach that address and port; it needs no open port of
+  its own.
+- **A failed setup** shows the step and the reason in its log, leaves no
+  Node, removes the Node agent's files it added where it can and never
+  removes Docker.
+- **Status and Notifications.** An added Node's status follows the same
+  rule as this Node's, on what its Node agent reads of it, with one more,
+  worst, status: can't be reached, while its Node agent isn't connected,
+  whether or not anything is building. When any Node's status gets worse,
+  Pantalan makes a Notification naming the Node and sends it to the one
+  Notification Webhook; getting better makes none. For an added Node, the
+  same failure notifies at most once an hour, and again each hour while it
+  lasts, so **a Build Node that is switched off notifies once an hour until
+  it is removed.** This Node notifies each time its status gets worse.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env
@@ -111,23 +146,6 @@ with people who shouldn't see the Databases, stop the tools you opened
 when you're done (`docker stop pantalan-pgadmin-<project-id>`) or don't
 use them. This is a known limit; closing it needs a channel only the
 Pantalan service can open, such as a Unix socket.
-
-## A Node's status and Notifications
-
-Each Node's status, on the Nodes page and in the API, follows one rule:
-amber when a disk or memory has under 10% free, a container is
-unhealthy or restarting, or Docker reports a warning; red when Docker
-can't be reached. An added Node is read through its Node agent, and has
-one more, worst, status: can't be reached, while its Node agent isn't
-connected, whether or not anything is building.
-
-When a Node's status gets worse, Pantalan makes a Notification naming
-the Node and sends it to the Notification Webhook, the one for every
-Node. Getting better makes none. For an added Node, the same failure
-(the same status it got worse to) notifies at most once an hour, and
-again each hour while it stays there: a Build Node that is switched off
-notifies once an hour until it is removed. The Node Pantalan is
-installed on notifies each time its status gets worse, as before.
 
 ## Configuration
 

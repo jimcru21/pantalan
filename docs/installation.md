@@ -257,3 +257,63 @@ Each release has four assets: `pantalan_vX.Y.Z_linux_amd64`,
 `SHA256SUMS` over the other three. `gh release verify-asset` works for all
 of them; the build provenance that `gh attestation verify` checks covers the
 two binaries.
+
+## Add a Build Node
+
+A Build Node is a second server that runs your builds, so they don't take
+CPU, memory and disk from the Apps on this one. This version supports one.
+Add it from the Dashboard's Nodes page (Add Build Node), or with the Admin
+Token:
+
+```sh
+curl -k -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN" https://<node-ip>:8443/api/v1/nodes/new
+# {"public_key":"ssh-ed25519 AAAA... pantalan","agent_address":"203.0.113.7:8443"}
+curl -k -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN" -d '{"host":"198.51.100.4","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}' \
+  https://<node-ip>:8443/api/v1/nodes
+# then follow its setup log: GET /api/v1/nodes/<id>/setup/stream
+```
+
+**The server.** The same as for Pantalan itself: Debian 12 or 13, or Ubuntu
+24.04 or 26.04, with systemd, and the same CPU architecture as this Node.
+
+**Pantalan's key.** The form shows Pantalan's SSH public key. Pantalan makes
+it once for the whole install and shows the same one every time. Add it to
+`~/.ssh/authorized_keys` of the user Pantalan signs in as. That user must be
+root, or able to run `sudo` without a password: setup checks this first and
+stops before it changes anything when it isn't. Pantalan signs in only to set
+the server up, so you can delete the key from `authorized_keys` once the Node
+is ready.
+
+**The address the Node agent connects to.** The Node agent on the added
+server connects out to this Node's Dashboard port over HTTPS. The form fills
+in the Public IP and the Dashboard port (`8443` by default); change it to an
+address on a private network the two servers share if they have one. That
+address and port must be reachable from the added server (the installer's
+ufw rule already allows the Dashboard port; open it in a cloud firewall
+too). The added server needs no open port of its own.
+
+**What setup does to the server**, in order, stopping at the first step
+that fails:
+
+1. Signs in over SSH. The setup log shows the server's SSH host key
+   fingerprint: check it is the server you meant (`ssh-keygen -lf
+   /etc/ssh/ssh_host_ed25519_key.pub` on it). Nothing is remembered: SSH is
+   not used again.
+2. Checks the user is root or can `sudo` without a password.
+3. Checks the distro, systemd and the architecture, and applies the
+   installer's Docker rules: with no Docker it installs Docker CE from
+   Docker's apt repository; Docker CE 28 or newer with buildx is used as it
+   is; any other Docker (`docker.io`, snap, podman, an older Docker CE)
+   stops the setup with nothing removed.
+4. Copies Pantalan's own binary to `/usr/local/bin/pantalan`.
+5. Writes the Node's secret and the address to connect to in
+   `/etc/pantalan/agent.conf`, readable by root only.
+6. Installs and starts the Node agent, `pantalan agent`, as the root
+   systemd service `pantalan-agent.service`.
+7. Waits up to two minutes for the Node agent to connect, then marks the
+   Node ready.
+
+Setup changes no firewall rule and adds no user. A setup that fails leaves
+no Node in Pantalan, and removes the Node agent's files it added (the
+service, `agent.conf` and the binary) where it can. It never removes
+Docker.
