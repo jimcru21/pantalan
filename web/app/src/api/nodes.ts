@@ -83,3 +83,14 @@ export function useAddBuildNode() {
     onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"], exact: true }),
   });
 }
+
+/** POST /api/v1/nodes/{id}/setup: sets an added Node up again, as useAddBuildNode adds one. */
+export function useSetUpNodeAgain(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (node: AddBuildNode) =>
+      request<Node>(nodePaths.setup(nodeId), { method: "POST", json: node }),
+    gcTime: 0, // its variables may hold a pasted private key
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"] }),
+  });
+}

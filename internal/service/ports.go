@@ -95,6 +95,9 @@ type NodeRepository interface {
 	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
 	SetNodeHostname(ctx context.Context, id, hostname string) error
 	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
+	// SetUpNode records that added Node n, set up again, is ready at its
+	// addresses with a new secret, kept as its SHA-256 in hex.
+	SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error
 	// DeleteNode deletes an added Node, its secret and its Usage; it does nothing to
 	// the Node Pantalan is installed on, or to no Node.
 	DeleteNode(ctx context.Context, id string) error

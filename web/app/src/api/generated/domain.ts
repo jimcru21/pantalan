@@ -556,6 +556,12 @@ export interface Node {
    */
   address: string;
   agent_address: string;
+  /**
+   * SSHPort and SSHUser are how the Admin last signed Pantalan in to an
+   * added Node: 0 and "" for the Node Pantalan is installed on.
+   */
+  ssh_port: number /* int */;
+  ssh_user: string;
 }
 
 //////////

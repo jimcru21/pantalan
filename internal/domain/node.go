@@ -40,4 +40,8 @@ type Node struct {
 	// for the Node Pantalan is installed on.
 	Address      string `json:"address"`
 	AgentAddress string `json:"agent_address"`
+	// SSHPort and SSHUser are how the Admin last signed Pantalan in to an
+	// added Node: 0 and "" for the Node Pantalan is installed on.
+	SSHPort int    `json:"ssh_port"`
+	SSHUser string `json:"ssh_user"`
 }

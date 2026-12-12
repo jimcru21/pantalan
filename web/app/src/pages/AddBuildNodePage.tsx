@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router";
-import { useAddBuildNode, useNewBuildNode } from "@/api/nodes";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import type { AddBuildNode } from "@/api/generated/httpapi";
+import { useAddBuildNode, useNewBuildNode, useNodeDetail, useSetUpNodeAgain } from "@/api/nodes";
 import { nodePaths } from "@/api/paths";
 import { useLogStream } from "@/api/streams";
 import { CopyButton } from "@/components/copy-button";
@@ -28,29 +29,87 @@ const crumbs = [{ to: "/nodes", label: "Nodes" }];
  */
 export function AddBuildNodePage() {
   const { data, error } = useNewBuildNode();
+  const add = useAddBuildNode();
   return (
     <Page title="Add Build Node" crumbs={crumbs}>
       {!data && !error && <Loading />}
       {error && !data && <ErrorCard error={error} />}
-      {data && <AddBuildNodeForm publicKey={data.public_key} agentAddress={data.agent_address} />}
+      {data && (
+        <BuildNodeForm
+          publicKey={data.public_key}
+          start={{ host: "", ssh_port: 22, ssh_user: "root", agent_address: data.agent_address }}
+          add={add}
+          submitLabel="Add Build Node"
+        />
+      )}
     </Page>
   );
 }
 
-function AddBuildNodeForm({
+/**
+ * Set up again: the Add Build Node form, filled in with how the Node was
+ * last set up. Setting it up opens its setup log.
+ */
+export function SetUpAgainPage() {
+  const nodeId = useParams().nodeId ?? "";
+  const node = useNodeDetail(nodeId);
+  const keys = useNewBuildNode();
+  const setUp = useSetUpNodeAgain(nodeId);
+  const error = node.error ?? keys.error;
+  const n = node.data;
+  const here = [
+    ...crumbs,
+    { to: `/nodes/${encodeURIComponent(nodeId)}`, label: n?.hostname || n?.address || "Node" },
+  ];
+  return (
+    <Page title="Set up again" crumbs={here}>
+      {n && keys.data ? (
+        <>
+          <p className="m-0 max-w-160 text-muted-foreground">
+            Pantalan signs in over SSH again and sets the Node up as when it was added, with a new
+            secret. The Node keeps its Usage. If setup fails, the Node is left as it was.
+          </p>
+          <BuildNodeForm
+            publicKey={keys.data.public_key}
+            start={{
+              host: n.address ?? "",
+              ssh_port: n.ssh_port ?? 22,
+              ssh_user: n.ssh_user ?? "root",
+              agent_address: n.agent_address ?? keys.data.agent_address,
+            }}
+            add={setUp}
+            submitLabel="Set up again"
+            again
+          />
+        </>
+      ) : error ? (
+        <ErrorCard error={error} />
+      ) : (
+        <Loading />
+      )}
+    </Page>
+  );
+}
+
+function BuildNodeForm({
   publicKey,
-  agentAddress,
+  start,
+  add,
+  submitLabel,
+  again = false,
 }: {
   publicKey: string;
-  agentAddress: string;
+  start: AddBuildNode;
+  add: ReturnType<typeof useAddBuildNode>;
+  submitLabel: string;
+  again?: boolean;
 }) {
-  const add = useAddBuildNode();
   const navigate = useNavigate();
   const form = useRef<HTMLFormElement>(null);
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState("22");
-  const [user, setUser] = useState("root");
-  const [address, setAddress] = useState(agentAddress);
+  const [host, setHost] = useState(start.host);
+  const [port, setPort] = useState(String(start.ssh_port));
+  const [user, setUser] = useState(start.ssh_user);
+  const [address, setAddress] = useState(start.agent_address);
   const [ownKey, setOwnKey] = useState(false);
   const [privateKey, setPrivateKey] = useState("");
   const { byField, other } = errorsFor(add.error, fields);
@@ -66,7 +125,8 @@ function AddBuildNodeForm({
         ...(ownKey && { private_key: privateKey }),
       },
       {
-        onSuccess: (node) => navigate(`/nodes/${encodeURIComponent(node.id)}/setup`),
+        onSuccess: (node) =>
+          navigate(`/nodes/${encodeURIComponent(node.id)}/setup${again ? "?again" : ""}`),
         onError: (err) => focusFieldOf(form.current, err),
       },
     );
@@ -180,7 +240,7 @@ function AddBuildNodeForm({
       </Field>
       <div>
         <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
-          Add Build Node
+          {submitLabel}
         </button>
       </div>
     </form>
@@ -188,11 +248,13 @@ function AddBuildNodeForm({
 }
 
 /**
- * A Build Node's setup log, live. A failed setup leaves no Node: the
- * failure line names the step and the reason.
+ * A Build Node's setup log, live. A failed setup leaves no Node, and a
+ * failed setup again (?again) leaves the Node as it was: the failure line
+ * names the step and the reason.
  */
 export function NodeSetupPage() {
   const nodeId = useParams().nodeId ?? "";
+  const again = useSearchParams()[0].has("again");
   const stream = useLogStream(nodePaths.setupStream(nodeId), { keepRunning: true });
   const failure = stream.text
     .split("\n")
@@ -203,8 +265,9 @@ export function NodeSetupPage() {
       {stream.done === "failed" && (
         <FormAlert>
           <b className="block font-semibold">{failure ?? "Setup failed."}</b>
-          So no Node was added. Setup removed what it had added to the server where it could; it
-          never removes Docker.
+          {again
+            ? "The Node is as it was: setup put the Node agent's old settings back and removed nothing."
+            : "So no Node was added. Setup removed what it had added to the server where it could; it never removes Docker."}
         </FormAlert>
       )}
       <LogView

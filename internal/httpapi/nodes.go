@@ -39,7 +39,7 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, dockerVersion := h.nodeItem(r.Context(), n)
-	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: dockerVersion})
+	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: dockerVersion, SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress})
 }
 
 // nodeItem is n with its status, current host reading and Docker
@@ -106,12 +106,24 @@ func (h *handler) newNode(w http.ResponseWriter, r *http.Request) {
 
 // addNode starts setting a Build Node up, and answers before it ends.
 func (h *handler) addNode(w http.ResponseWriter, r *http.Request) {
+	h.setUpNode(w, r, h.deps.NodeSetup.Add)
+}
+
+// setUpNodeAgain starts setting an added Node up again, and answers
+// before it ends.
+func (h *handler) setUpNodeAgain(w http.ResponseWriter, r *http.Request) {
+	h.setUpNode(w, r, func(ctx context.Context, req service.BuildNodeRequest) (domain.Node, error) {
+		return h.deps.NodeSetup.Again(ctx, r.PathValue("id"), req)
+	})
+}
+
+func (h *handler) setUpNode(w http.ResponseWriter, r *http.Request, setUp func(context.Context, service.BuildNodeRequest) (domain.Node, error)) {
 	var req AddBuildNode
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	n, err := h.deps.NodeSetup.Add(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress, PrivateKey: []byte(req.PrivateKey)})
+	n, err := setUp(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress, PrivateKey: []byte(req.PrivateKey)})
 	if err != nil {
 		h.writeError(w, err)
 		return

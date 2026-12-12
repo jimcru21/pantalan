@@ -332,7 +332,8 @@ export interface NewBuildNode {
 /**
  * AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
  * It answers 202 with the Node, whose setup's log streams at
- * /api/v1/nodes/{id}/setup/stream.
+ * /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
+ * it too, to set an added Node up again.
  */
 export interface AddBuildNode {
   host: string;
@@ -359,6 +360,13 @@ export interface NodeDetail extends NodeListItem {
    * DockerVersion is missing while its Docker can't be read.
    */
   docker_version?: string;
+  /**
+   * SSHPort, SSHUser and AgentAddress are how an added Node was last
+   * set up, which Set up again starts from; missing for the App Node.
+   */
+  ssh_port?: number /* int */;
+  ssh_user?: string;
+  agent_address?: string;
 }
 /**
  * NodeStatus is the status dot: its level and the reasons for it.

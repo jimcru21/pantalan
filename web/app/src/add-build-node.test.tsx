@@ -21,6 +21,8 @@ const settingUp: Node = {
   state: "setting-up",
   address: "10.0.0.5",
   agent_address: "203.0.113.7:8443",
+  ssh_port: 22,
+  ssh_user: "root",
 };
 
 const addApi = (post = () => json<Node>(settingUp, { status: 202 })) => ({

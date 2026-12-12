@@ -59,7 +59,8 @@ type NewBuildNode struct {
 
 // AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
 // It answers 202 with the Node, whose setup's log streams at
-// /api/v1/nodes/{id}/setup/stream.
+// /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
+// it too, to set an added Node up again.
 type AddBuildNode struct {
 	Host string `json:"host"`
 	// SSHPort is 22 when it is 0.
@@ -79,6 +80,11 @@ type NodeDetail struct {
 	NodeListItem `tstype:",extends"`
 	// DockerVersion is missing while its Docker can't be read.
 	DockerVersion string `json:"docker_version,omitempty"`
+	// SSHPort, SSHUser and AgentAddress are how an added Node was last
+	// set up, which Set up again starts from; missing for the App Node.
+	SSHPort      int    `json:"ssh_port,omitempty"`
+	SSHUser      string `json:"ssh_user,omitempty"`
+	AgentAddress string `json:"agent_address,omitempty"`
 }
 
 // NodeStatus is the status dot: its level and the reasons for it.

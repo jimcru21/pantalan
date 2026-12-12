@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import { NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
 import type { NodeDetail } from "@/api/generated/httpapi";
@@ -46,7 +46,18 @@ export function NodePage() {
   }
   const title = node.data.hostname || node.data.address || "Node";
   return (
-    <Page title={title} crumbs={[toList]} meta={<About node={node.data} title={title} />}>
+    <Page
+      title={title}
+      crumbs={[toList]}
+      meta={<About node={node.data} title={title} />}
+      actions={
+        node.data.role !== NodeRoleApp && (
+          <Link to="setup-again" relative="path" className={buttonClass.secondary}>
+            Set up again
+          </Link>
+        )
+      }
+    >
       <NodeUsageHistory nodeId={node.data.id} />
       <section
         aria-label="Remove this Node"
