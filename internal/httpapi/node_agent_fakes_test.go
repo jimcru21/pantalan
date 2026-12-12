@@ -33,6 +33,8 @@ type fakeNodeAgent struct {
 	log   *lockedBuffer
 	// stop stops the agent, as stopping its service does.
 	stop func()
+	// removed is closed once the agent has taken itself off its machine.
+	removed chan struct{}
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
@@ -72,7 +74,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{})}
 	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
 	a := &nodelink.Agent{
 		Server:       s.srv.Listener.Addr().String(),
@@ -94,6 +96,12 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 		},
 		Backoff: func(time.Duration) <-chan time.Time { return fa.retry },
 		Log:     slog.New(slog.NewTextHandler(fa.log, nil)),
+		// As systemd does, removing the agent stops it.
+		Remove: func() error {
+			close(fa.removed)
+			go fa.stop()
+			return nil
+		},
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -129,6 +137,16 @@ func (fa *fakeNodeAgent) reconnect() {
 	case fa.retry <- time.Time{}:
 	case <-time.After(5 * time.Second):
 		fa.t.Fatal("the Node agent never waited to reconnect")
+	}
+}
+
+// wantRemoved waits until the agent has taken itself off its machine.
+func (fa *fakeNodeAgent) wantRemoved() {
+	fa.t.Helper()
+	select {
+	case <-fa.removed:
+	case <-time.After(5 * time.Second):
+		fa.t.Fatal("the Node agent never took itself off its machine")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -48,10 +49,23 @@ type Agent struct {
 	// Backoff waits out the delay before a reconnect; nil means
 	// time.After.
 	Backoff func(time.Duration) <-chan time.Time
-	Log     *slog.Logger
+	// Remove takes the Node agent off its Node once Pantalan has removed
+	// the Node; nil means RemoveScript run in a unit of its own, as it
+	// stops the Node agent's service.
+	Remove func() error
+	Log    *slog.Logger
 
 	summary *minuteSummary
+
+	mu       sync.Mutex
+	removing bool           // once Pantalan has removed the Node
+	streams  sync.WaitGroup // connections to the Node's Docker
 }
+
+// RemoveScript stops the Node agent and removes its service, its binary
+// and its file, as root; it leaves Docker. The docs give it for removing
+// a Node agent Pantalan couldn't reach.
+const RemoveScript = "systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload"
 
 type nodeDocker interface {
 	Summary(ctx context.Context) (nodeinfo.DockerSummary, error)
@@ -188,7 +202,43 @@ func (a *Agent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /docker", a.docker)
 	mux.HandleFunc("GET "+readingPath, a.reading)
+	mux.HandleFunc("POST "+removePath, a.remove)
 	return mux
+}
+
+// remove answers that Pantalan has removed the Node, then takes the Node
+// agent off it once the builds it carries have ended on their own. It
+// takes no new ones.
+func (a *Agent) remove(w http.ResponseWriter, _ *http.Request) {
+	a.mu.Lock()
+	first := !a.removing
+	a.removing = true
+	a.mu.Unlock()
+	w.WriteHeader(http.StatusAccepted)
+	if !first {
+		return
+	}
+	go func() {
+		a.streams.Wait()
+		a.Log.Info("Pantalan removed this Node: removing the Node agent")
+		remove := a.Remove
+		if remove == nil {
+			remove = removeService
+		}
+		if err := remove(); err != nil {
+			a.Log.Error("remove the Node agent", "err", err)
+		}
+	}()
+}
+
+// removeService runs RemoveScript in a transient unit: stopping the
+// Node agent's service stops every process in it.
+func removeService() error {
+	out, err := exec.Command("systemd-run", "--collect", "--unit=pantalan-agent-removal", "sh", "-c", RemoveScript).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // reading answers the Node's Usage over the last minute, its Docker's
@@ -239,6 +289,15 @@ func (m *minuteSummary) Summary(ctx context.Context) (nodeinfo.DockerSummary, er
 // docker connects the stream to the Node's Docker, both ways, until
 // Docker ends it or Pantalan does.
 func (a *Agent) docker(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	if a.removing {
+		a.mu.Unlock()
+		http.Error(w, "the Node has been removed", http.StatusGone)
+		return
+	}
+	a.streams.Add(1)
+	a.mu.Unlock()
+	defer a.streams.Done()
 	d, err := (&net.Dialer{}).DialContext(r.Context(), "unix", a.DockerSocket)
 	if err != nil {
 		http.Error(w, "the Node's Docker can't be reached: "+err.Error(), http.StatusBadGateway)

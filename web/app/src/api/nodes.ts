@@ -46,6 +46,21 @@ export function useNodeUsageOf(nodeId: string, range: string) {
   });
 }
 
+/**
+ * DELETE /api/v1/nodes/:id: removes an added Node. Its queries are
+ * dropped and the Nodes list refreshed once it is gone.
+ */
+export function useRemoveNode(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<void>(nodePaths.node(nodeId), { method: "DELETE" }),
+    onSuccess: () => {
+      client.removeQueries({ queryKey: ["nodes", nodeId] });
+      void client.invalidateQueries({ queryKey: ["nodes"], exact: true });
+    },
+  });
+}
+
 /** What the Add Build Node form starts from: Pantalan's key and the Node agent's address. */
 export function useNewBuildNode() {
   return useQuery({

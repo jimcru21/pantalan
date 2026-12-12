@@ -219,7 +219,12 @@ func (s *NodeService) link(id string) (NodeLink, error) {
 	return link, nil
 }
 
-// Remove refuses the App Node, the Node Pantalan is installed on.
+// Remove removes added Node id with its secret and its Usage, and tells
+// its Node agent, if connected, to take itself off the Node. Builds take
+// it into account from the next Deployment; those running end on their
+// own. A Node that can't be reached is removed all the same. Remove
+// refuses the App Node, the Node Pantalan is installed on, and a Node
+// being set up.
 func (s *NodeService) Remove(ctx context.Context, id string) error {
 	n, err := s.nodes.GetNode(ctx, id)
 	if err != nil {
@@ -228,8 +233,22 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if n.Role == domain.NodeRoleApp {
 		return fmt.Errorf("%w: the Node Pantalan is installed on can't be removed", domain.ErrConflict)
 	}
-	// shortcut: no Node can be added yet, so there is none to remove; #293 removes an added Node.
-	return fmt.Errorf("%w: removing an added Node isn't supported yet", domain.ErrInvalid)
+	if n.State == domain.NodeSettingUp {
+		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, nodeName(n))
+	}
+	if err := s.nodes.DeleteNode(ctx, id); err != nil {
+		return err
+	}
+	link, err := s.link(id)
+	if err != nil {
+		return nil // not connected: its Node agent is removed by hand
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	if err := link.Remove(ctx); err != nil {
+		link.Close() // its secret is refused from now on
+	}
+	return nil
 }
 
 // secretSHA256 is what is kept of a Node's secret. A secret is random
