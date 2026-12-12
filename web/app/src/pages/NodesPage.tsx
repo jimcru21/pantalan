@@ -1,13 +1,13 @@
-import { NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
+import { Link } from "react-router";
+import { NodeRoleApp } from "@/api/generated/domain";
 import type { NodeListItem } from "@/api/generated/httpapi";
 import { useNodes } from "@/api/nodes";
 import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
 import { StatusDot } from "@/overview/NodeSummary";
+import { nodeRoles } from "@/pages/NodePage";
 import { Page } from "@/shell/Page";
-
-const roles: Record<string, string> = { [NodeRoleApp]: "App Node", [NodeRoleBuild]: "Build Node" };
 
 /**
  * Every Node Pantalan manages, each with its role, status and current CPU,
@@ -34,8 +34,16 @@ function NodeRow({ node }: { node: NodeListItem }) {
   const host = node.host;
   return (
     <tr>
-      <Td mono>{node.hostname}</Td>
-      <Td>{roles[node.role] ?? node.role}</Td>
+      <Td mono>
+        {node.role === NodeRoleApp ? (
+          node.hostname
+        ) : (
+          <Link to={`/nodes/${encodeURIComponent(node.id)}`} className="hover:underline">
+            {node.hostname || node.id}
+          </Link>
+        )}
+      </Td>
+      <Td>{nodeRoles[node.role] ?? node.role}</Td>
       <Td>
         <StatusDot status={node.status} />
       </Td>
