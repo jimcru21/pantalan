@@ -141,8 +141,16 @@ func TestABuildNodeWhoseNodeAgentIsntConnectedFailsTheDeploymentAndNothingIsBuil
 	if n := len(s.builder.requests()) + len(s.nodeBuilder.requests()); n != 0 {
 		t.Errorf("%d builds ran, want none", n)
 	}
-	if ns := s.listNotifications(); len(ns) != 1 || ns[0].Kind != "deployment_failed" || ns[0].Subject.ID != app {
-		t.Errorf("Notifications = %+v, want the failed Deployment's", ns)
+	// The watcher's first check can see the Build Node before its Node
+	// agent connects, so only the Deployment's Notifications are counted.
+	var failed []notification
+	for _, n := range s.listNotifications() {
+		if n.Kind == "deployment_failed" {
+			failed = append(failed, n)
+		}
+	}
+	if len(failed) != 1 || failed[0].Subject.ID != app {
+		t.Errorf("deployment_failed Notifications = %+v, want the failed Deployment's", failed)
 	}
 }
 
