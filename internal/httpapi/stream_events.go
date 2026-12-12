@@ -42,6 +42,10 @@ const (
 	// DatabaseLogStopped: the Database is stopped or failed (or deleted),
 	// so its container writes no more.
 	DatabaseLogStopped StreamEnd = "stopped"
+	// NodeSetupReady: the Node's setup finished and the Node is ready.
+	NodeSetupReady StreamEnd = "ready"
+	// NodeSetupFailed: the Node's setup failed, and the Node is gone.
+	NodeSetupFailed StreamEnd = "failed"
 )
 
 // message is the unnamed event that carries a log's output.

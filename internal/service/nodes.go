@@ -33,12 +33,15 @@ func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
 // Node agent proves itself with: random, made for this Node, and kept
 // only as its SHA-256. Setup writes it to the Node.
 func (s *NodeService) AddBuildNode(ctx context.Context) (domain.Node, string, error) {
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild}
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	secret, err := s.add(ctx, n)
+	return n, secret, err
+}
+
+// add stores n with a new secret, and returns the secret.
+func (s *NodeService) add(ctx context.Context, n domain.Node) (string, error) {
 	secret := rand.Text()
-	if err := s.nodes.AddNode(ctx, n, secretSHA256(secret)); err != nil {
-		return domain.Node{}, "", err
-	}
-	return n, secret, nil
+	return secret, s.nodes.AddNode(ctx, n, secretSHA256(secret))
 }
 
 // Authenticate returns the Node whose secret secret is, or

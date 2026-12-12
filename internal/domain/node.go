@@ -15,11 +15,29 @@ const (
 // its Usage and Notifications already have.
 const FirstNodeID = "node"
 
+// NodeState is how far an added Node's setup has got.
+type NodeState string
+
+const (
+	// NodeSettingUp is an added Node whose setup is running. A setup that
+	// fails deletes its Node.
+	NodeSettingUp NodeState = "setting-up"
+	// NodeReady is a Node whose setup has finished; the Node Pantalan is
+	// installed on is ready from the start.
+	NodeReady NodeState = "ready"
+)
+
 // Node is a server Pantalan manages.
 type Node struct {
 	ID   string   `json:"id"`
 	Role NodeRole `json:"role"`
 	// Hostname is the one an added Node's Node agent last reported; ""
 	// for the Node Pantalan is installed on, and until it connects.
-	Hostname string `json:"hostname"`
+	Hostname string    `json:"hostname"`
+	State    NodeState `json:"state"`
+	// Address is the host the Admin gave to reach an added Node over SSH,
+	// and AgentAddress the host:port its Node agent connects to; both ""
+	// for the Node Pantalan is installed on.
+	Address      string `json:"address"`
+	AgentAddress string `json:"agent_address"`
 }

@@ -9,18 +9,26 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+const nodeColumns = `id, role, hostname, state, address, agent_address`
+
+func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
+	var n domain.Node
+	err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress)
+	return n, err
+}
+
 // ListNodes lists the Nodes in the order they were added, so the Node
 // Pantalan is installed on comes first.
 func (s *Store) ListNodes(ctx context.Context) ([]domain.Node, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, role, hostname FROM nodes ORDER BY rowid`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	nodes := []domain.Node{}
 	for rows.Next() {
-		var n domain.Node
-		if err := rows.Scan(&n.ID, &n.Role, &n.Hostname); err != nil {
+		n, err := scanNode(rows)
+		if err != nil {
 			return nil, err
 		}
 		nodes = append(nodes, n)
@@ -34,7 +42,8 @@ func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
 
 // AddNode stores n with the SHA-256 of its Node agent's secret.
 func (s *Store) AddNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, hostname, secret_sha256) VALUES (?, ?, ?, ?)`, n.ID, n.Role, n.Hostname, secretSHA256)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, hostname, state, address, agent_address, secret_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Role, n.Hostname, n.State, n.Address, n.AgentAddress, secretSHA256)
 	return err
 }
 
@@ -49,11 +58,41 @@ func (s *Store) SetNodeHostname(ctx context.Context, id, hostname string) error 
 	return err
 }
 
+// SetNodeState records how far Node id's setup has got.
+func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeState) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = ? WHERE id = ?`, state, id)
+	return err
+}
+
+// DeleteNode deletes an added Node, and with it its secret. The Node
+// Pantalan is installed on is never deleted.
+func (s *Store) DeleteNode(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND role != 'app'`, id)
+	return err
+}
+
 func (s *Store) node(ctx context.Context, where string, arg string) (domain.Node, error) {
-	var n domain.Node
-	err := s.db.QueryRowContext(ctx, `SELECT id, role, hostname FROM nodes WHERE `+where, arg).Scan(&n.ID, &n.Role, &n.Hostname)
+	n, err := scanNode(s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE `+where, arg))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Node{}, fmt.Errorf("node: %w", domain.ErrNotFound)
 	}
 	return n, err
+}
+
+// SSHKey is Pantalan's SSH private key, or domain.ErrNotFound before it
+// is made.
+func (s *Store) SSHKey(ctx context.Context) ([]byte, error) {
+	var key []byte
+	err := s.db.QueryRowContext(ctx, `SELECT private_key FROM ssh_key WHERE id = 1`).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("ssh key: %w", domain.ErrNotFound)
+	}
+	return key, err
+}
+
+// AddSSHKey keeps key as Pantalan's SSH private key, unless it has one
+// already: the first is kept.
+func (s *Store) AddSSHKey(ctx context.Context, key []byte) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ssh_key (id, private_key) VALUES (1, ?) ON CONFLICT (id) DO NOTHING`, key)
+	return err
 }

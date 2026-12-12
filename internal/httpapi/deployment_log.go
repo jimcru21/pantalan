@@ -115,12 +115,10 @@ func (h *handler) streamDeploymentLog(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	resume := int64(-1) // a first connect
-	if id := r.Header.Get("Last-Event-ID"); id != "" {
-		if resume, err = strconv.ParseInt(id, 10, 64); err != nil || resume < 0 {
-			h.writeError(w, fmt.Errorf("%w: Last-Event-ID %q is not a byte offset of the log", domain.ErrInvalid, id))
-			return
-		}
+	resume, err := lastEventOffset(r)
+	if err != nil {
+		h.writeError(w, err)
+		return
 	}
 
 	ctx, cancel := h.streamContext(r)
@@ -141,7 +139,7 @@ func (h *handler) streamDeploymentLog(w http.ResponseWriter, r *http.Request) {
 		// The Deployer closes the log before it records the end, so
 		// once the end is seen, reading to EOF reads all of it.
 		finished := dep.FinishedAt != nil
-		if err := h.sendNewOutput(ctx, es, tail, dep.ID, resume, finished); err != nil {
+		if err := h.sendNewOutput(ctx, es, tail, func(ctx context.Context) (*os.File, error) { return h.deps.Deployer.OpenLog(ctx, depID) }, resume, finished); err != nil {
 			if ctx.Err() == nil {
 				h.deps.Log.Warn("stream log", "deployment", dep.ID, "err", err)
 			}
@@ -169,12 +167,26 @@ func (h *handler) streamDeploymentLog(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// lastEventOffset is the byte offset a log stream resumes from, the
+// request's Last-Event-ID; -1 for a first connect.
+func lastEventOffset(r *http.Request) (int64, error) {
+	id := r.Header.Get("Last-Event-ID")
+	if id == "" {
+		return -1, nil
+	}
+	resume, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || resume < 0 {
+		return 0, fmt.Errorf("%w: Last-Event-ID %q is not a byte offset of the log", domain.ErrInvalid, id)
+	}
+	return resume, nil
+}
+
 // sendNewOutput sends what has been written to the log since the last
-// call, opening it first if it exists by now. At the end of the
-// Deployment it sends a last line that has no line end yet too.
-func (h *handler) sendNewOutput(ctx context.Context, es *eventStream, tail *logTail, depID string, resume int64, finished bool) error {
+// call, opening it first, with open, if it exists by now. Once the log is
+// finished it sends a last line that has no line end yet too.
+func (h *handler) sendNewOutput(ctx context.Context, es *eventStream, tail *logTail, open func(context.Context) (*os.File, error), resume int64, finished bool) error {
 	if tail.f == nil {
-		f, err := h.deps.Deployer.OpenLog(ctx, depID)
+		f, err := open(ctx)
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil // not started yet
 		}

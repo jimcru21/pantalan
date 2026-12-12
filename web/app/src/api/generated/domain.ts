@@ -524,6 +524,20 @@ export const NodeRoleBuild: NodeRole = "build";
  */
 export const FirstNodeID = "node";
 /**
+ * NodeState is how far an added Node's setup has got.
+ */
+export type NodeState = string;
+/**
+ * NodeSettingUp is an added Node whose setup is running. A setup that
+ * fails deletes its Node.
+ */
+export const NodeSettingUp: NodeState = "setting-up";
+/**
+ * NodeReady is a Node whose setup has finished; the Node Pantalan is
+ * installed on is ready from the start.
+ */
+export const NodeReady: NodeState = "ready";
+/**
  * Node is a server Pantalan manages.
  */
 export interface Node {
@@ -534,6 +548,14 @@ export interface Node {
    * for the Node Pantalan is installed on, and until it connects.
    */
   hostname: string;
+  state: NodeState;
+  /**
+   * Address is the host the Admin gave to reach an added Node over SSH,
+   * and AgentAddress the host:port its Node agent connects to; both ""
+   * for the Node Pantalan is installed on.
+   */
+  address: string;
+  agent_address: string;
 }
 
 //////////

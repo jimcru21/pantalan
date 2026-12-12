@@ -18,6 +18,11 @@ type Deps struct {
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
 	Nodes *service.NodeService
+	// NodeSetup adds Build Nodes over SSH.
+	NodeSetup *service.NodeSetupService
+	// DashboardPort is the Dashboard listener's port: an added Node's
+	// Node agent connects to it unless the Admin says otherwise.
+	DashboardPort string
 	// Databases runs the Projects' Databases.
 	Databases *service.DatabaseService
 	Deployer  *service.Deployer
@@ -72,6 +77,9 @@ func NewHandler(deps Deps) http.Handler {
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/nodes", h.listNodes)
+	api.HandleFunc("POST /api/v1/nodes", h.addNode)
+	api.HandleFunc("GET /api/v1/nodes/new", h.newNode)
+	api.HandleFunc("GET /api/v1/nodes/{id}/setup/stream", h.streamNodeSetup)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
 	api.HandleFunc("GET /api/v1/projects", h.listProjects)
 	api.HandleFunc("POST /api/v1/projects", h.createProject)

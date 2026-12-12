@@ -7,6 +7,7 @@ package pantalan
 import (
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -84,6 +85,15 @@ type Edges struct {
 	Workers int // how many Deployments run at once
 	Sampler Sampler
 	Events  EventStream
+	// SSH signs in to a server Pantalan adds as a Node, for its setup.
+	SSH service.SSH
+	// Binary opens Pantalan's own binary, which Node setup copies.
+	Binary func() (io.ReadCloser, error)
+	// DashboardKey is the Dashboard certificate's key pin, which an added
+	// Node's Node agent trusts; DashboardPort the Dashboard listener's
+	// port, which it connects to unless the Admin says otherwise.
+	DashboardKey  func() string
+	DashboardPort string
 	// CertificatesMade is handed the CertificateService before anything
 	// runs: Router and Certificates ask it, and it needs them.
 	CertificatesMade func(*service.CertificateService)
@@ -192,6 +202,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
+	nodes := service.NewNodeService(store)
+	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, DashboardKey: e.DashboardKey, DataDir: e.DataDir, Log: log, After: e.After})
+	if err := nodeSetup.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
+	}
 
 	r := &Running{
 		Deployer:      deployer,
@@ -199,12 +214,14 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Notifications: notifications,
 		Admins:        admins,
 		Apps:          service.NewAppService(store, store, deployer, certificates, runtime.NodeTotals),
-		Nodes:         service.NewNodeService(store),
+		Nodes:         nodes,
 	}
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
 		Projects:       service.NewProjectService(store, store, store, runtime),
 		Nodes:          r.Nodes,
+		NodeSetup:      nodeSetup,
+		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),
@@ -241,6 +258,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },
 		func() { e.Events.Run(ctx, e.EventsBackoff) },
 		func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) },
+		func() { <-ctx.Done(); nodeSetup.Wait() },
 	} {
 		r.workers.Go(run)
 	}

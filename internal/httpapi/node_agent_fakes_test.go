@@ -25,6 +25,8 @@ type fakeNodeAgent struct {
 	// retry lets the agent's next reconnect attempt go ahead.
 	retry chan time.Time
 	log   *lockedBuffer
+	// stop stops the agent, as stopping its service does.
+	stop func()
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
@@ -41,6 +43,11 @@ func toServer(addr string) agentOption {
 // pinning has the agent trust the key of cert instead of the seam's.
 func pinning(cert *x509.Certificate) agentOption {
 	return func(a *nodelink.Agent) { a.KeyPin = dashtls.KeyPin(cert) }
+}
+
+// withKeyPin has the agent trust the key pin, as dashtls.KeyPin gives it.
+func withKeyPin(pin string) agentOption {
+	return func(a *nodelink.Agent) { a.KeyPin = pin }
 }
 
 // withDocker gives the agent's machine the Docker listening at socket.
@@ -87,10 +94,11 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 		defer close(done)
 		a.Run(ctx)
 	}()
-	s.t.Cleanup(func() {
+	fa.stop = func() {
 		cancel()
 		<-done
-	})
+	}
+	s.t.Cleanup(fa.stop)
 	return fa
 }
 

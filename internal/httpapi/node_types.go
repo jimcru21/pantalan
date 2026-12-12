@@ -38,6 +38,32 @@ type NodeListItem struct {
 	Host *NodeHostInfo `json:"host,omitempty"`
 	// HostError is why the latest host read failed, if it did.
 	HostError string `json:"host_error,omitempty"`
+	// Address is the host the Admin gave for an added Node; missing for
+	// the Node Pantalan is installed on.
+	Address string `json:"address,omitempty"`
+}
+
+// NewBuildNode is GET /api/v1/nodes/new: what the Add Build Node form
+// starts from.
+type NewBuildNode struct {
+	// PublicKey is Pantalan's SSH public key, one line of
+	// authorized_keys, the same every time.
+	PublicKey string `json:"public_key"`
+	// AgentAddress is the Public IP and the Dashboard port, the host:port
+	// the Node agent connects to unless the Admin changes it; "" while the
+	// Public IP is unknown.
+	AgentAddress string `json:"agent_address"`
+}
+
+// AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
+// It answers 202 with the Node, whose setup's log streams at
+// /api/v1/nodes/{id}/setup/stream.
+type AddBuildNode struct {
+	Host string `json:"host"`
+	// SSHPort is 22 when it is 0.
+	SSHPort      int    `json:"ssh_port"`
+	SSHUser      string `json:"ssh_user"`
+	AgentAddress string `json:"agent_address"`
 }
 
 // NodeStatus is the status dot: its level and the reasons for it.
