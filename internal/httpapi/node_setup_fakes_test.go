@@ -26,8 +26,39 @@ type fakeSSH struct {
 	servers map[string]*fakeServer // by host:port
 }
 
-// fakeBinary is the pantalan binary setup copies to a server.
-const fakeBinary = "the pantalan binary"
+// pantalanVersion is the seam's Pantalan's version, which a Node agent
+// runs unless a test says otherwise.
+const pantalanVersion = "v1.2.0"
+
+// fakeBinary is Pantalan's binary (binaryOf(pantalanVersion)), which
+// setup copies to a server and a Node agent of another version is sent.
+const fakeBinary = "the pantalan binary " + pantalanVersion
+
+// fakeOwnBinary is Pantalan's own binary on the App Node's disk.
+type fakeOwnBinary struct {
+	mu      sync.Mutex
+	content string
+	// then is what it holds once opened, as if replaced on disk while
+	// Pantalan sends it; "" leaves it as it is.
+	then string
+}
+
+func (b *fakeOwnBinary) open() (io.ReadCloser, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := strings.NewReader(b.content)
+	if b.then != "" {
+		b.content, b.then = b.then, ""
+	}
+	return io.NopCloser(r), nil
+}
+
+// changesOnceOpened has the binary hold then once it has been opened.
+func (b *fakeOwnBinary) changesOnceOpened(then string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.then = then
+}
 
 func newFakeSSH(s *seam) *fakeSSH { return &fakeSSH{s: s, servers: map[string]*fakeServer{}} }
 

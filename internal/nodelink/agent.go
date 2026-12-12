@@ -3,7 +3,9 @@ package nodelink
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
@@ -53,6 +56,15 @@ type Agent struct {
 	// the Node; nil means RemoveScript run in a unit of its own, as it
 	// stops the Node agent's service.
 	Remove func() error
+	// Version is the Node agent's, which it reports when it connects.
+	Version string
+	// Executable is the Node agent's own binary, which it overwrites with
+	// Pantalan's when their versions differ; "" means os.Executable's.
+	Executable string
+	// Restart starts the Node agent again from the binary it replaced
+	// itself with, once its link has dropped; nil means exec'ing it in
+	// this process's place. Run returns once Restart has.
+	Restart func()
 	// UpgradeDocker upgrades Docker's packages on the Node; nil means
 	// UpgradeDockerScript run as root.
 	UpgradeDocker func(ctx context.Context) error
@@ -62,6 +74,7 @@ type Agent struct {
 
 	mu       sync.Mutex
 	removing bool           // once Pantalan has removed the Node
+	replaced string         // the binary it swapped in, once it has
 	streams  sync.WaitGroup // connections to the Node's Docker
 }
 
@@ -108,6 +121,17 @@ func (a *Agent) Run(ctx context.Context) {
 		connected, err := a.connect(ctx)
 		if ctx.Err() != nil {
 			return
+		}
+		a.mu.Lock()
+		replaced := a.replaced
+		a.mu.Unlock()
+		if replaced != "" {
+			a.Log.Info("restarting into Pantalan's binary", "binary", replaced)
+			if a.Restart != nil {
+				a.Restart()
+				return
+			}
+			restartInPlace(replaced, a.Log)
 		}
 		if connected {
 			wait = firstRetry
@@ -165,6 +189,7 @@ func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", protocol)
 	req.Header.Set(HostnameHeader, a.hostname())
+	req.Header.Set(VersionHeader, a.Version)
 	if err := req.Write(conn); err != nil {
 		return false, err
 	}
@@ -177,7 +202,7 @@ func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
 		resp.Body.Close()
 		return false, fmt.Errorf("Pantalan refused the Node agent: %s", resp.Status)
 	}
-	a.Log.Info("connected to Pantalan", "server", a.Server)
+	a.Log.Info("connected to Pantalan", "server", a.Server, "version", a.Version)
 
 	// One connection, served until it closes.
 	ln := &oneConn{conn: bufConn{Conn: conn, r: br}, closed: make(chan struct{})}
@@ -206,6 +231,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST /docker", a.docker)
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)
+	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
 	return mux
 }
@@ -280,6 +306,67 @@ func removeService() error {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// replace swaps the binary in the request in for the Node agent's own,
+// once it has checked it arrived whole: its SHA-256 is the one Pantalan
+// sent. Pantalan then drops the link, and Run restarts into it. A binary
+// that fails the check is deleted, and the Node agent runs on as it was.
+func (a *Agent) replace(w http.ResponseWriter, r *http.Request) {
+	exe, err := a.swapIn(r.Body, r.Header.Get(binarySHA256Header))
+	if err != nil {
+		a.Log.Error("replace the Node agent with Pantalan's binary", "err", err)
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	a.mu.Lock()
+	a.replaced = exe
+	a.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// swapIn writes body beside the Node agent's binary and, if its SHA-256
+// is want, renames it over the binary, whose path it returns.
+func (a *Agent) swapIn(body io.Reader, want string) (string, error) {
+	exe := a.Executable
+	if exe == "" {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return "", err
+		}
+	}
+	next := exe + ".new"
+	f, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(f, h), body)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); err == nil && got != want {
+		err = fmt.Errorf("the binary didn't arrive whole: its SHA-256 is %s, not %s", got, want)
+	}
+	if err == nil {
+		err = os.Rename(next, exe)
+	}
+	if err != nil {
+		os.Remove(next)
+		return "", err
+	}
+	return exe, nil
+}
+
+// restartInPlace execs exe in this process's place. If it can't, it
+// exits, and systemd starts the Node agent again, from exe.
+func restartInPlace(exe string, log *slog.Logger) {
+	err := syscall.Exec(exe, os.Args, os.Environ())
+	log.Error("restart into Pantalan's binary; exiting for systemd to", "err", err)
+	os.Exit(1)
 }
 
 // reading answers the Node's Usage over the last minute, its Docker's

@@ -96,8 +96,11 @@ type Edges struct {
 	Events  EventStream
 	// SSH signs in to a server Pantalan adds as a Node, for its setup.
 	SSH service.SSH
-	// Binary opens Pantalan's own binary, which Node setup copies.
-	Binary func() (io.ReadCloser, error)
+	// Version is Pantalan's, which every Node agent runs, and Binary opens
+	// Pantalan's own binary, which Node setup copies and a Node agent of
+	// another version is sent.
+	Version string
+	Binary  func() (io.ReadCloser, error)
 	// DashboardKey is the Dashboard certificate's key pin, which an added
 	// Node's Node agent trusts; DashboardPort the Dashboard listener's
 	// port, which it connects to unless the Admin says otherwise.
@@ -166,7 +169,7 @@ func (r *Running) Wait() { r.workers.Wait() }
 // cut off and starts the workers, which run until ctx ends.
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
-	nodes := service.NewNodeService(store)
+	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: store, Agents: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.

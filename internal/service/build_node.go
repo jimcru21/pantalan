@@ -38,6 +38,11 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return b.local.Build(ctx, req)
 	}
 	name := nodeName(n)
+	if err := b.nodes.onPantalansVersion(ctx, n.ID, func() {
+		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to replace itself with Pantalan's version\n", name)
+	}); err != nil {
+		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
+	}
 	if !b.nodes.Connected(n.ID) {
 		return fmt.Errorf("the Build Node %s can't be reached: its Node agent isn't connected. Nothing was built on the App Node", name)
 	}

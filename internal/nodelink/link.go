@@ -29,12 +29,18 @@ const (
 	protocol = "pantalan-node-agent"
 	// HostnameHeader carries the hostname the Node reports.
 	HostnameHeader = "Pantalan-Hostname"
+	// VersionHeader carries the Node agent's version.
+	VersionHeader = "Pantalan-Version"
 	// readingPath is where the Node agent answers what it reads of its
 	// Node, as a service.NodeAgentReading.
 	readingPath = "/reading"
 	// removePath is where Pantalan tells the Node agent its Node is
 	// removed.
 	removePath = "/remove"
+	// replacePath is where Pantalan sends the Node agent its binary, to
+	// replace itself with; binarySHA256Header carries its SHA-256, hex.
+	replacePath        = "/replace"
+	binarySHA256Header = "Pantalan-Binary-Sha256"
 	// upgradeDockerPath is where Pantalan has the Node agent upgrade its
 	// Node's Docker packages.
 	upgradeDockerPath = "/upgrade-docker"
@@ -181,6 +187,29 @@ func (l *Link) Remove(ctx context.Context) error {
 	if resp.StatusCode != http.StatusAccepted {
 		return fmt.Errorf("tell the Node agent: %s", resp.Status)
 	}
+	return nil
+}
+
+// Replace sends the Node agent binary, Pantalan's, of size bytes and
+// SHA-256 sum (hex), to replace itself with. Once it answers it has,
+// Replace drops the link, so that it restarts into it.
+func (l *Link) Replace(ctx context.Context, binary io.Reader, size int64, sum string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+replacePath, binary)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = size
+	req.Header.Set(binarySHA256Header, sum)
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		return fmt.Errorf("send it Pantalan's binary: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	l.Close()
 	return nil
 }
 

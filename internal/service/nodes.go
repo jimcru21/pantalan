@@ -19,13 +19,18 @@ import (
 // NodeService keeps the Nodes and the links of their Node agents. The
 // Node Pantalan is installed on can't be removed.
 type NodeService struct {
-	nodes NodeRepository
+	nodes  NodeRepository
+	agents NodeAgentVersion
 
 	mu    sync.Mutex
 	links map[string]NodeLink // by Node ID, while its Node agent is connected
 	// pending are the new secrets of the Nodes being set up again, by
 	// Node ID, until their setup ends.
 	pending map[string]*pendingSecret
+	// replacing are the Node agents not on Pantalan's version, by Node
+	// ID; changed closes when one of them changes.
+	replacing map[string]*replacement
+	changed   chan struct{}
 	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
 	gates map[string]*semaphore.Weighted
 }
@@ -37,8 +42,8 @@ type pendingSecret struct {
 	proved bool
 }
 
-func NewNodeService(nodes NodeRepository) *NodeService {
-	return &NodeService{nodes: nodes, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}}
+func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
+	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{})}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -143,14 +148,17 @@ func (s *NodeService) dropNewSecret(id string) {
 }
 
 // Connect records that the Node agent of Node id is connected over link,
-// reporting hostname, until link is done. A link it had before is closed.
-func (s *NodeService) Connect(ctx context.Context, id, hostname string, link NodeLink) error {
+// reporting hostname and version, until link is done. A link it had
+// before is closed. One of another version than Pantalan's is sent
+// Pantalan's binary to replace itself with.
+func (s *NodeService) Connect(ctx context.Context, id, hostname, version string, link NodeLink) error {
 	if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	old := s.links[id]
 	s.links[id] = link
+	s.versionLocked(id, version, link)
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()
