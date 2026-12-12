@@ -18,13 +18,14 @@ Inside, the code follows ports & adapters (hexagonal):
              │  │         │                                              │
              │  │         ▼ calls ports, never adapters                  │
              │  │  store/sqlite  source(git)  build  runtime/docker      │
-             │  │  health  proxy (adapters: each implements one          │
-             │  │  service/ports.go interface)                           │
+             │  │  health  proxy  sshclient  nodelink (adapters: each    │
+             │  │  implements service/ports.go interfaces)               │
              │  └──► nodeinfo, publicip (read-only Node information,     │
              │       through httpapi's own Host, Docker, Events and      │
              │       PublicIP interfaces)                                │
              └──► dashboard (mounted at /: the embedded SPA from web,    │
-                  behind the session gate for pages)                     │
+                  behind the session gate for pages) and nodelink's      │
+                  Endpoint (the Node agents'), handed in as handlers     │
                  └───────────────────────────────────────────────────────┘
 ```
 
@@ -36,7 +37,14 @@ imports `domain`, `service`, `httpapi` and `dashboard`, never an adapter.
 Only `cmd/pantalan` imports the adapters: it builds them and hands them
 to `pantalan.Start`, as the httpapi test seam hands it fakes. This keeps
 the deploy pipeline testable with fakes (`service/deployer_test.go`) and
-lets each adapter be replaced on its own. Small stdlib-only helpers that several adapters share and that
+lets each adapter be replaced on its own. Build Nodes keep the rule the
+same way: `cmd/pantalan` hands `service` the installer's Node script
+(`deploy.PrepareNode`) and `httpapi` the Node agents' endpoint
+(`nodelink.Endpoint`, made through `Edges.NodeAgents` once `Start` has
+the `NodeService`), and `pantalan agent` gives `nodelink.Agent` how it
+trusts the Dashboard certificate (`dashtls.KeyPin`) and reads its Node
+(`nodeinfo.AgentReader`). Small stdlib-only helpers that several
+adapters share and that
 import nothing internal (`execx`, `sessioncookie`) aren't adapters, and
 any adapter may import them.
 
@@ -539,15 +547,16 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
   `server` may be an address it doesn't name. Renewal keeps the key, so
   the pin outlives every renewal; `pantalan tls regenerate` makes a new
   one, after which every Node must be set up again.
-- **Its secret.** Random (`crypto/rand.Text`, 130 bits), made per Node by
-  `NodeService.AddBuildNode`; only its SHA-256 is stored
+- **Its secret.** Random (`crypto/rand.Text`, 130 bits), made per Node when
+  it is added; only its SHA-256 is stored
   (`nodes.secret_sha256`). It is never logged or returned by the API.
 - **The endpoint.** `GET /node-agent` on the Dashboard listener, outside
   `/api/`: it takes `Authorization: Bearer <the Node's secret>` and
   nothing else (the Admin Token and a session get 401), and a Node's
   secret opens no other endpoint. The agent sends `Upgrade:
   pantalan-node-agent` and `Pantalan-Hostname`; Pantalan answers 101 and
-  takes the connection over (`nodelink.Upgrade`).
+  takes the connection over (`nodelink.Endpoint`, through
+  `nodelink.Upgrade`).
 - **The link.** Over the upgraded connection Pantalan is an HTTP/2 client
   (prior knowledge, inside the connection's TLS) and the agent an HTTP/2
   server, all from `net/http`. Each `Link.DialDocker` is one stream: a
@@ -863,7 +872,7 @@ uploads and publishes last.
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
-| `internal/nodelink` | Both ends of a Node agent's link: `Upgrade` (Pantalan's end, a `Link`) and `Agent` (`pantalan agent`'s end) |
+| `internal/nodelink` | Both ends of a Node agent's link: `Endpoint` and `Upgrade` (Pantalan's end, a `Link`) and `Agent` (`pantalan agent`'s end) |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
@@ -878,7 +887,7 @@ uploads and publishes last.
 | `internal/execx` | Shared helpers for running external commands |
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |
 | `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets, the "frontend not built" page, and the security and cache headers |
-| `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port) |
+| `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port), and reads an added Node for its Node agent (`AgentReader`) |
 | `internal/publicip` | The Node's Public IP: `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces, else `https://api.ipify.org`'s answer, looked up in the background and cached; it implements `httpapi.NodePublicIP` |
 | `web` | The Dashboard SPA: its source in `web/app` (React, Vite, TypeScript) and the build in `web/dist`, which package `web` embeds into the binary |
 
