@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -95,6 +96,21 @@ func (s *NodeService) sendBinary(link NodeLink) error {
 	defer bin.Close()
 	// The link's end ends the send.
 	return link.Replace(context.Background(), bin, size, hex.EncodeToString(h.Sum(nil)))
+}
+
+// replacementStatus is Node id's status while its Node agent replaces
+// itself, or once that failed; ok is false when it does neither.
+func (s *NodeService) replacementStatus(id string) (_ NodeStatus, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch r := s.replacing[id]; {
+	case r == nil:
+		return NodeStatus{}, false
+	case r.err != nil:
+		why := r.err.Error()
+		return NodeStatus{Level: NodeUnreachable, Reasons: []string{strings.ToUpper(why[:1]) + why[1:]}}, true
+	}
+	return NodeStatus{Level: NodeOff, Reasons: []string{"Its Node agent is replacing itself with Pantalan's version"}}, true
 }
 
 // onPantalansVersion waits while Node id's Node agent replaces itself,

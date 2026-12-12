@@ -203,11 +203,15 @@ func (s *NodeService) Read(ctx context.Context, id string) (NodeAgentReading, er
 
 // Status is added Node n's status, by the first Node's rule on what its
 // Node agent reads of it now, with that reading; grey while it is being
-// set up, and can't be reached while its Node agent isn't connected or
-// doesn't answer.
+// set up or its Node agent replaces itself, and can't be reached while
+// its Node agent isn't connected or doesn't answer, or failed to replace
+// itself.
 func (s *NodeService) Status(ctx context.Context, n domain.Node) (NodeStatus, NodeAgentReading) {
 	if n.State == domain.NodeSettingUp {
 		return NodeStatus{Level: NodeOff, Reasons: []string{"Setting up"}}, NodeAgentReading{}
+	}
+	if st, ok := s.replacementStatus(n.ID); ok {
+		return st, NodeAgentReading{}
 	}
 	if !s.Connected(n.ID) {
 		return NodeStatus{Level: NodeUnreachable, Reasons: []string{"Its Node agent isn't connected"}}, NodeAgentReading{}

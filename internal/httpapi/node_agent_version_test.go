@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -77,13 +78,35 @@ func TestADeploymentFailsAsForAnUnreachableBuildNodeWhenTheReplacementDoesntFini
 	}
 }
 
+func TestABuildNodeWhoseNodeAgentIsReplacingItselfSaysSoThenWhyItFailedInItsStatus(t *testing.T) {
+	s := newSeam(t)
+	id, secret := s.addBuildNode()
+	gate := make(chan struct{})
+	agent := s.startNodeAgent(secret, "build-1", running("v1.1.0"), restartHeld(gate))
+	t.Cleanup(func() { close(gate) }) // before the agent stops
+	agent.waitBinary(fakeBinary)
+
+	s.nodeInList(id, `{"id": "`+id+`", "status": {"level": "off", "reasons": ["Its Node agent is replacing itself with Pantalan's version"]}}`)
+	tick(s.nodeTicks)
+	s.wantNoNotification("while the Node agent replaces itself")
+
+	s.clock.advance(2 * time.Minute)
+	const why = "Its Node agent runs v1.1.0, not Pantalan's v1.2.0, and didn't connect again running it within 2m0s. Set it up again"
+	s.nodeInList(id, `{"id": "`+id+`", "status": {"level": "unreachable", "reasons": ["`+why+`"]}}`)
+	tick(s.nodeTicks)
+	s.pastReconnectGrace()
+	if n := s.onlyNotification("once the replacement failed"); n.Message != "build-1 can't be reached: "+why {
+		t.Errorf("Notification = %q, want that build-1 can't be reached, and why", n.Message)
+	}
+}
+
 func TestABinaryThatFailsVerificationIsNotSwappedInAndTheOldNodeAgentKeepsRunning(t *testing.T) {
 	s := newSeam(t)
 	s.ownBinary.changesOnceOpened(binaryOf("v1.2.1")) // replaced on disk as it is sent
 	id, secret := s.addBuildNode()
 	docker := newFakeNodeDocker(t)
 	agent := s.startNodeAgent(secret, "build-1", withDocker(docker.socket), running("v1.1.0"))
-	s.nodeInList(id, readyNode(id, "build-1"))
+	agent.waitConnectedAs("v1.1.0")
 	app := s.createApp("shop")
 
 	dep, status, _ := s.deployed(app)
@@ -98,7 +121,9 @@ func TestABinaryThatFailsVerificationIsNotSwappedInAndTheOldNodeAgentKeepsRunnin
 	if n := agent.dialled(); n != 1 {
 		t.Errorf("the Node agent connected %d times, want once: it keeps running", n)
 	}
-	s.nodeInList(id, readyNode(id, "build-1"))
+	if st := fmt.Sprint(field(t, s.get("/api/v1/nodes/"+id, withToken(adminToken)), "status")); !strings.Contains(st, "unreachable") || !strings.Contains(st, "Its Node agent runs v1.1.0, not Pantalan's v1.2.0, and couldn't replace itself") || !strings.HasSuffix(st, "Set it up again]]") {
+		t.Errorf("the Node's status = %s, want can't be reached, saying why and to set it up again", st)
+	}
 	if n := len(s.builder.requests()) + len(s.nodeBuilder.requests()); n != 0 {
 		t.Errorf("%d builds ran, want none", n)
 	}
