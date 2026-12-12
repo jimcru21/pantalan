@@ -62,6 +62,34 @@ func TestACertificateWithUnder30DaysLeftIsReplacedInService(t *testing.T) {
 	}
 }
 
+func TestARenewedCertificateKeepsItsKeySoNodeAgentsKeepTrustingIt(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	old, err := dashtls.Generate(dir, now.Add(-796*day))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := dashtls.Open(dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if renewed, err := m.RenewIfExpiring(now); err != nil || !renewed {
+		t.Fatalf("RenewIfExpiring = %v, %v; want a renewal", renewed, err)
+	}
+
+	if got, want := dashtls.KeyPin(m.Current().Leaf()), dashtls.KeyPin(old.Leaf()); got != want {
+		t.Errorf("key pin after renewal = %s, want the one before, %s", got, want)
+	}
+	regenerated, err := dashtls.Generate(dir, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dashtls.KeyPin(regenerated.Leaf()) == dashtls.KeyPin(old.Leaf()) {
+		t.Error("a regenerated certificate has the old key; want a new one")
+	}
+}
+
 func TestACertificateWith30DaysLeftIsKept(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)

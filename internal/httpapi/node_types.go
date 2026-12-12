@@ -55,6 +55,9 @@ const (
 	StatusWarn StatusLevel = "warn" // amber: a disk or memory under 10 % free, a container in trouble, a Docker warning, or a failed host read
 	StatusDown StatusLevel = "down" // red: Docker is unreachable
 	StatusOff  StatusLevel = "off"  // grey: no host reading yet
+	// StatusUnreachable is the worst: an added Node whose Node agent
+	// isn't connected.
+	StatusUnreachable StatusLevel = "unreachable"
 )
 
 // NodeHostInfo is the host's latest reading and its recent history.

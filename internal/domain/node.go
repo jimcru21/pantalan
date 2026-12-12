@@ -19,4 +19,7 @@ const FirstNodeID = "node"
 type Node struct {
 	ID   string   `json:"id"`
 	Role NodeRole `json:"role"`
+	// Hostname is the one an added Node's Node agent last reported; ""
+	// for the Node Pantalan is installed on, and until it connects.
+	Hostname string `json:"hostname"`
 }

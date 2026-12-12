@@ -53,6 +53,7 @@ type seam struct {
 	notifications *service.NotificationService
 	deployer      *service.Deployer
 	certificates  *service.CertificateService
+	nodes         *service.NodeService
 	// internet is where the NotificationService's client sends to the
 	// Notification Webhook, and notifyLog what the services log, from
 	// warnings up.
@@ -269,7 +270,7 @@ func (s *seam) start() {
 		s.t.Fatalf("start: %v", err)
 	}
 	s.stop, s.cancel = func() { cancel(); running.Wait() }, cancel
-	s.admins, s.apps, s.notifications, s.deployer, s.certificates = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates
+	s.admins, s.apps, s.notifications, s.deployer, s.certificates, s.nodes = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates, running.Nodes
 	handler, tools := running.Handler(), running.AdminToolsHandler()
 	s.handler.Store(&handler)
 	s.toolsHandler.Store(&tools)

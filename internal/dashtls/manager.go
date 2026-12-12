@@ -1,6 +1,7 @@
 package dashtls
 
 import (
+	"crypto"
 	"crypto/tls"
 	"errors"
 	"sync/atomic"
@@ -40,13 +41,14 @@ func (m *Manager) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
 }
 
 // RenewIfExpiring replaces the certificate, on disk and in service, when
-// fewer than RenewWithin remain at now. renewed reports whether it did. On
+// fewer than RenewWithin remain at now. The new one is for the same key,
+// so the Node agents, which trust the key (KeyPin), keep trusting it. renewed reports whether it did. On
 // error the current certificate stays in service.
 func (m *Manager) RenewIfExpiring(now time.Time) (renewed bool, err error) {
 	if m.Current().Leaf().NotAfter.Sub(now) >= RenewWithin {
 		return false, nil
 	}
-	c, err := Generate(m.dir, now)
+	c, err := generate(m.dir, now, m.Current().tls.PrivateKey.(crypto.Signer))
 	if err != nil {
 		return false, err
 	}

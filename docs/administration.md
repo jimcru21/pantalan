@@ -66,6 +66,10 @@ openssl s_client -connect <node-ip>:8443 </dev/null 2>/dev/null \
 If the two differ, something between you and the Node is presenting its own
 certificate: don't sign in.
 
+Renewal keeps the certificate's key, which is what an added Node's Node
+agent trusts. Regenerating makes a new key: set every added Node up again
+afterwards.
+
 To rotate the certificate (after a key leak, or to cover a new IP):
 
 ```sh

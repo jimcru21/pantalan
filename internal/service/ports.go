@@ -88,6 +88,22 @@ type NodeRepository interface {
 	ListNodes(ctx context.Context) ([]domain.Node, error)
 	// GetNode returns domain.ErrNotFound when there is no such Node.
 	GetNode(ctx context.Context, id string) (domain.Node, error)
+	// AddNode stores n with the SHA-256 of its Node agent's secret, in hex.
+	AddNode(ctx context.Context, n domain.Node, secretSHA256 string) error
+	// NodeBySecret returns domain.ErrNotFound when no Node's secret has
+	// the SHA-256 secretSHA256.
+	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
+	SetNodeHostname(ctx context.Context, id, hostname string) error
+}
+
+// NodeLink is an added Node's Node agent, connected (nodelink.Link).
+type NodeLink interface {
+	// Done is closed once the link has dropped or been closed.
+	Done() <-chan struct{}
+	Close() error
+	// DialDocker opens a connection to the Node's Docker Engine API,
+	// which implements CloseWrite; ending ctx ends it.
+	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
 }
 
 type DatabaseRepository interface {

@@ -324,6 +324,11 @@ export const StatusWarn: StatusLevel = "warn";
 export const StatusDown: StatusLevel = "down";
 export const StatusOff: StatusLevel = "off";
 /**
+ * StatusUnreachable is the worst: an added Node whose Node agent
+ * isn't connected.
+ */
+export const StatusUnreachable: StatusLevel = "unreachable";
+/**
  * NodeHostInfo is the host's latest reading and its recent history.
  */
 export interface NodeHostInfo {

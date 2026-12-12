@@ -1,0 +1,236 @@
+package nodelink
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/dashtls"
+)
+
+// Agent is the Node agent's end of the link: it connects out to Pantalan
+// and serves what Pantalan asks of its Node.
+type Agent struct {
+	// Server is the Dashboard listener's host:port.
+	Server string
+	// Secret is the Node's, which the Node agent proves itself with.
+	Secret string
+	// KeyPin is the Dashboard certificate's key, as dashtls.KeyPin gives
+	// it: the Node agent talks to no server without it.
+	KeyPin string
+	// ProcRoot is where the Node's hostname is read; usually /proc.
+	ProcRoot string
+	// DockerSocket is the Node's Docker Engine API unix socket.
+	DockerSocket string
+	// Dial opens the TCP connection to Server; nil means net.Dialer's.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Backoff waits out the delay before a reconnect; nil means
+	// time.After.
+	Backoff func(time.Duration) <-chan time.Time
+	Log     *slog.Logger
+}
+
+const (
+	firstRetry = time.Second
+	maxRetry   = 30 * time.Second
+)
+
+// errNotPantalan is a server whose certificate isn't for Pantalan's key.
+var errNotPantalan = errors.New("the server's certificate isn't Pantalan's: its key doesn't match the pinned one")
+
+// Run keeps the Node agent connected until ctx ends: when the link drops
+// or can't be made, it waits and connects again, longer each time up to
+// 30 s, and from the start once it was connected.
+func (a *Agent) Run(ctx context.Context) {
+	backoff := a.Backoff
+	if backoff == nil {
+		backoff = time.After
+	}
+	wait := firstRetry
+	for {
+		connected, err := a.connect(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if connected {
+			wait = firstRetry
+		}
+		a.Log.Warn("not connected to Pantalan; retrying", "server", a.Server, "err", err, "in", wait)
+		select {
+		case <-backoff(wait):
+		case <-ctx.Done():
+			return
+		}
+		wait = min(wait*2, maxRetry)
+	}
+}
+
+// connect makes one link and serves it until it drops. connected reports
+// whether Pantalan took the link.
+func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
+	dial := a.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
+	}
+	raw, err := dial(ctx, "tcp", a.Server)
+	if err != nil {
+		return false, err
+	}
+	host, _, _ := net.SplitHostPort(a.Server)
+	conn := tls.Client(raw, &tls.Config{
+		ServerName: host,
+		// Not skipped: VerifyConnection checks the certificate is for
+		// Pantalan's key, which the handshake proves the server holds.
+		// The chain and names can't be checked: the certificate is
+		// self-signed, and the address may be one it doesn't name.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || dashtls.KeyPin(cs.PeerCertificates[0]) != a.KeyPin {
+				return errNotPantalan
+			}
+			return nil
+		},
+		NextProtos: []string{"http/1.1"}, // an upgrade needs HTTP/1.1
+		MinVersion: tls.VersionTLS12,
+	})
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	defer conn.Close()
+	if err := conn.HandshakeContext(ctx); err != nil {
+		return false, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, "https://"+a.Server+Path, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.Secret)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", protocol)
+	req.Header.Set(HostnameHeader, a.hostname())
+	if err := req.Write(conn); err != nil {
+		return false, err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, req)
+	if err != nil {
+		return false, err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		resp.Body.Close()
+		return false, fmt.Errorf("Pantalan refused the Node agent: %s", resp.Status)
+	}
+	a.Log.Info("connected to Pantalan", "server", a.Server)
+
+	// One connection, served until it closes.
+	ln := &oneConn{conn: bufConn{Conn: conn, r: br}, closed: make(chan struct{})}
+	srv := &http.Server{
+		Handler:   a.handler(),
+		Protocols: h2(),
+		HTTP2:     health(),
+		ConnState: func(_ net.Conn, st http.ConnState) {
+			if st == http.StateClosed {
+				ln.Close()
+			}
+		},
+		ErrorLog: slog.NewLogLogger(a.Log.Handler(), slog.LevelWarn),
+	}
+	return true, srv.Serve(ln)
+}
+
+// hostname is the one the Node reports, read as the host sampler reads it.
+func (a *Agent) hostname() string {
+	b, _ := os.ReadFile(filepath.Join(a.ProcRoot, "sys", "kernel", "hostname"))
+	return strings.TrimSpace(string(b))
+}
+
+func (a *Agent) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /docker", a.docker)
+	return mux
+}
+
+// docker connects the stream to the Node's Docker, both ways, until
+// Docker ends it or Pantalan does.
+func (a *Agent) docker(w http.ResponseWriter, r *http.Request) {
+	d, err := (&net.Dialer{}).DialContext(r.Context(), "unix", a.DockerSocket)
+	if err != nil {
+		http.Error(w, "the Node's Docker can't be reached: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer d.Close()
+	stop := context.AfterFunc(r.Context(), func() { d.Close() })
+	defer stop()
+	rc := http.NewResponseController(w)
+	w.WriteHeader(http.StatusOK)
+	if err := rc.Flush(); err != nil {
+		return
+	}
+	go func() {
+		io.Copy(d, r.Body)
+		d.(*net.UnixConn).CloseWrite()
+	}()
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := d.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			if rc.Flush() != nil {
+				return
+			}
+		}
+		if err != nil {
+			return // Docker is done; ending the response passes that on
+		}
+	}
+}
+
+// bufConn reads what the upgrade's reader already buffered first.
+type bufConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c bufConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+// oneConn is a listener that accepts one connection, then waits until
+// it is closed.
+type oneConn struct {
+	conn   net.Conn
+	once   sync.Once
+	taken  bool
+	closed chan struct{}
+	mu     sync.Mutex
+}
+
+func (l *oneConn) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	if !l.taken {
+		l.taken = true
+		l.mu.Unlock()
+		return l.conn, nil
+	}
+	l.mu.Unlock()
+	<-l.closed
+	return nil, net.ErrClosed
+}
+
+func (l *oneConn) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *oneConn) Addr() net.Addr { return l.conn.LocalAddr() }

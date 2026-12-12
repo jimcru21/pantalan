@@ -52,6 +52,39 @@ describe("the Nodes page", () => {
     expect(table).toHaveTextContent("Unavailable: open /proc/meminfo: permission denied");
   });
 
+  it("shows an added Node as ready while its Node agent is connected, and as can't be reached while it isn't", async () => {
+    renderApp("/nodes", {
+      api: nodesApi([
+        anAppNode(),
+        {
+          id: "b1",
+          role: "build",
+          hostname: "build-1",
+          status: { level: "ok", reasons: ["Ready"] },
+        },
+        {
+          id: "b2",
+          role: "build",
+          hostname: "build-2",
+          status: { level: "unreachable", reasons: ["Its Node agent isn't connected"] },
+        },
+      ]),
+    });
+
+    const table = await screen.findByRole("table", { name: "Nodes" });
+    const [, ready, unreachable] = within(table).getAllByRole("row").slice(1);
+    expect(ready).toHaveTextContent("build-1");
+    expect(ready).toHaveTextContent("Build Node");
+    expect(
+      within(ready!).getByRole("button", { name: "Status: Healthy. Ready" }),
+    ).toBeInTheDocument();
+    expect(
+      within(unreachable!).getByRole("button", {
+        name: "Status: Can't be reached. Its Node agent isn't connected",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("is reachable from the Dashboard's navigation", async () => {
     const { user } = renderApp("/", { api: { ...overviewApi(), ...nodesApi() } });
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();

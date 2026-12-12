@@ -1,0 +1,171 @@
+// Package nodelink is the link between Pantalan and an added Node's Node
+// agent (ADR 0012), both ends of it. The Node agent dials the Dashboard's
+// HTTPS listener, trusts it by its key (dashtls.KeyPin), proves itself
+// with its Node's secret and upgrades the connection. Over it Pantalan
+// then speaks HTTP/2 to the Node agent, which serves each stream: one
+// stream is one connection to the Node's Docker, both ways at once, with
+// half-closes passed on, as buildx needs (#282).
+package nodelink
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// Path is the Node agent's endpoint on the Dashboard listener.
+	Path = "/node-agent"
+	// protocol is what the Node agent upgrades its connection to.
+	protocol = "pantalan-node-agent"
+	// HostnameHeader carries the hostname the Node reports.
+	HostnameHeader = "Pantalan-Hostname"
+)
+
+// h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
+func h2() *http.Protocols {
+	var p http.Protocols
+	p.SetUnencryptedHTTP2(true)
+	return &p
+}
+
+// health has each end ping a link that has gone quiet, and drop it when
+// the ping goes unanswered, so a link the network lost silently is
+// noticed within a minute.
+func health() *http.HTTP2Config {
+	return &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second}
+}
+
+// Link is Pantalan's end of a Node agent's connection.
+type Link struct {
+	conn net.Conn
+	cc   *http.ClientConn
+	done chan struct{}
+	once sync.Once
+}
+
+// Upgrade takes over the connection of r, a Node agent's request the
+// caller has authenticated, as a Link. On error Upgrade has answered r,
+// or closed its connection.
+func Upgrade(w http.ResponseWriter, r *http.Request) (*Link, error) {
+	if !strings.EqualFold(r.Header.Get("Upgrade"), protocol) {
+		w.Header().Set("Upgrade", protocol)
+		http.Error(w, "upgrade to "+protocol+" required", http.StatusUpgradeRequired)
+		return nil, errors.New("not an upgrade to " + protocol)
+	}
+	conn, brw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return nil, err
+	}
+	conn.SetDeadline(time.Time{})
+	// The Node agent sends nothing more until it has read this, so brw
+	// holds none of its bytes.
+	brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + protocol + "\r\n\r\n")
+	if err := brw.Flush(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	l := &Link{conn: conn, done: make(chan struct{})}
+	tr := &http.Transport{
+		Protocols: h2(),
+		HTTP2:     health(),
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return watchedConn{Conn: conn, ended: l.end}, nil
+		},
+	}
+	l.cc, err = tr.NewClientConn(context.Background(), "http", "node-agent:80")
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("start HTTP/2 on the Node agent's link: %w", err)
+	}
+	return l, nil
+}
+
+// Done is closed once the link has dropped or been closed.
+func (l *Link) Done() <-chan struct{} { return l.done }
+
+// Close drops the link.
+func (l *Link) Close() error {
+	l.end()
+	return l.cc.Close()
+}
+
+func (l *Link) end() {
+	l.once.Do(func() {
+		l.conn.Close()
+		close(l.done)
+	})
+}
+
+// DialDocker opens a connection to the Node's Docker Engine API. It
+// implements CloseWrite, which passes a half-close on to Docker. Ending
+// ctx ends the connection, on the Node too.
+func (l *Link) DialDocker(ctx context.Context) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	pr, pw := io.Pipe()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent/docker", pr)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		cancel()
+		pw.Close()
+		return nil, fmt.Errorf("reach the Node's Docker: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		resp.Body.Close()
+		cancel()
+		pw.Close()
+		return nil, fmt.Errorf("reach the Node's Docker: %s", strings.TrimSpace(string(msg)))
+	}
+	s := &stream{w: pw, r: resp.Body, cancel: cancel}
+	context.AfterFunc(ctx, func() { s.Close() })
+	return s, nil
+}
+
+// stream is one connection to the Node's Docker, carried by one HTTP/2
+// stream: the request body is what goes to Docker, the response body
+// what comes back.
+type stream struct {
+	w      *io.PipeWriter
+	r      io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (s *stream) Read(p []byte) (int, error)  { return s.r.Read(p) }
+func (s *stream) Write(p []byte) (int, error) { return s.w.Write(p) }
+
+// CloseWrite tells Docker nothing more is coming, as closing a socket's
+// write side does; what Docker still sends can be read.
+func (s *stream) CloseWrite() error { return s.w.Close() }
+
+// Close ends the connection both ways.
+func (s *stream) Close() error {
+	s.w.Close()
+	s.cancel()
+	return s.r.Close()
+}
+
+// watchedConn calls ended once reading from the connection fails, which
+// is how a link that dropped shows itself.
+type watchedConn struct {
+	net.Conn
+	ended func()
+}
+
+func (c watchedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.ended()
+	}
+	return n, err
+}

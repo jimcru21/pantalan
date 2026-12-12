@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -165,6 +166,9 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/sessions/current", h.checkSession)
 	// Everything else under /api: the Admin Token or a live session cookie.
 	mux.Handle("/api/", requireCredential(deps.AdminToken, deps.Sessions, deps.Log, api))
+	// Authenticated by a Node's secret, and by nothing else; a Node's
+	// secret opens nothing else.
+	mux.HandleFunc("GET "+nodelink.Path, h.nodeAgent)
 	// Authenticated by HMAC signature, not the admin token.
 	mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
 	// No other path under /webhooks/ is a Dashboard page.
