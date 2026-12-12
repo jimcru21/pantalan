@@ -178,7 +178,7 @@ func (r *Running) Wait() { r.workers.Wait() }
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: store, Agents: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)

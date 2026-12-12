@@ -128,8 +128,11 @@ type TrafficCounter interface {
 	TakeTraffic() map[string]Traffic
 }
 
-// NodeAgents are the added Nodes' Node agents (NodeService).
-type NodeAgents interface {
+// UsageNodes are the Nodes and their Node agents (NodeService).
+type UsageNodes interface {
+	List(ctx context.Context) ([]domain.Node, error)
+	// Get returns domain.ErrNotFound when there is no Node with ID id.
+	Get(ctx context.Context, id string) (domain.Node, error)
 	Connected(id string) bool
 	// Read is what Node id's Node agent reads of its Node now.
 	Read(ctx context.Context, id string) (NodeAgentReading, error)
@@ -138,8 +141,7 @@ type NodeAgents interface {
 type UsageDeps struct {
 	Points      UsageRepository
 	Reader      UsageReader
-	Nodes       NodeRepository
-	Agents      NodeAgents
+	Nodes       UsageNodes
 	Traffic     TrafficCounter
 	Apps        AppRepository
 	Deployments DeploymentRepository
@@ -238,18 +240,18 @@ func nodePoints(id string, at time.Time, n NodeUsage) []UsagePoint {
 // An added Node's points have its ID as their subject, as the first
 // Node's have NodeSubject, its ID.
 func (u *UsageService) readAddedNodes(ctx context.Context, at time.Time) []UsagePoint {
-	nodes, err := u.deps.Nodes.ListNodes(ctx)
+	nodes, err := u.deps.Nodes.List(ctx)
 	if err != nil {
 		u.deps.Log.Error("read usage: list nodes", "err", err)
 		return nil
 	}
 	var points []UsagePoint
 	for _, n := range nodes {
-		if n.ID == NodeSubject || !u.deps.Agents.Connected(n.ID) {
+		if !n.Added() || !u.deps.Nodes.Connected(n.ID) {
 			continue
 		}
 		rctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-		r, err := u.deps.Agents.Read(rctx, n.ID)
+		r, err := u.deps.Nodes.Read(rctx, n.ID)
 		cancel()
 		if err != nil {
 			u.deps.Log.Warn("read a Node's usage", "node", n.ID, "err", err)
@@ -446,7 +448,7 @@ func (u *UsageService) Database(ctx context.Context, id, rangeName string) (Data
 // Node answers the Usage of the Node with ID id over the range named
 // rangeName, its memory limit being its memory, as App does.
 func (u *UsageService) Node(ctx context.Context, id, rangeName string) (Usage, error) {
-	if _, err := u.deps.Nodes.GetNode(ctx, id); err != nil {
+	if _, err := u.deps.Nodes.Get(ctx, id); err != nil {
 		return Usage{}, err
 	}
 	return u.usage(ctx, id, rangeName)
