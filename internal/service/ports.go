@@ -95,7 +95,7 @@ type NodeRepository interface {
 	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
 	SetNodeHostname(ctx context.Context, id, hostname string) error
 	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
-	// DeleteNode deletes an added Node and its secret; it does nothing to
+	// DeleteNode deletes an added Node, its secret and its Usage; it does nothing to
 	// the Node Pantalan is installed on, or to no Node.
 	DeleteNode(ctx context.Context, id string) error
 	// SSHKey returns domain.ErrNotFound until AddSSHKey has kept one.
@@ -143,6 +143,9 @@ type NodeLink interface {
 	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
 	// Read is what the Node agent reads of its Node now.
 	Read(ctx context.Context) (NodeAgentReading, error)
+	// Remove tells the Node agent its Node is removed: it takes itself
+	// off the Node once the builds it carries have ended.
+	Remove(ctx context.Context) error
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over

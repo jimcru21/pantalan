@@ -142,3 +142,62 @@ describe("an added Node's page", () => {
     expect(screen.getByRole("link", { name: "Back to Nodes" })).toHaveAttribute("href", "/nodes");
   });
 });
+
+describe("removing an added Node", () => {
+  async function openDialog(node = anAddedNode(), removed: Api[string] = () => status(204)) {
+    const view = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(node),
+        "DELETE /api/v1/nodes/b1": removed,
+        "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
+      },
+    });
+    await view.user.click(await screen.findByRole("button", { name: "Remove" }));
+    return { ...view, dialog: screen.getByRole("dialog", { name: "Remove build-1?" }) };
+  }
+
+  it("says what removal does and that Docker stays, before anything is removed", async () => {
+    const { dialog, calls } = await openDialog();
+
+    expect(dialog).toHaveAccessibleDescription(/builds go back to the App Node/);
+    expect(dialog).toHaveAccessibleDescription(/takes its Node agent off the server/);
+    expect(dialog).toHaveAccessibleDescription(/Docker stays/);
+    expect(dialog).toHaveAccessibleDescription(/Usage is deleted/);
+    expect(dialog).not.toHaveAccessibleDescription(/by hand/);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("removes it and returns to the Nodes page", async () => {
+    const { user, dialog, calls } = await openDialog();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Node" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Nodes" })).toBeVisible();
+    expect(window.location.pathname).toBe("/nodes");
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/nodes/b1",
+    ]);
+  });
+
+  it("warns that a Node that can't be reached keeps its Node agent until it is removed by hand", async () => {
+    const { dialog } = await openDialog(
+      anAddedNode({
+        status: { level: "unreachable", reasons: ["Its Node agent isn't connected"] },
+      }),
+    );
+
+    expect(dialog).toHaveAccessibleDescription(/can't be reached/);
+    expect(dialog).toHaveAccessibleDescription(/remove its Node agent by hand/);
+  });
+
+  it("shows a refusal in the dialog, which stays open", async () => {
+    const { user, dialog } = await openDialog(anAddedNode(), () =>
+      json({ error: "build-1 is being set up" }, { status: 409 }),
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Node" }));
+
+    expect(await within(dialog).findByText(/build-1 is being set up/)).toBeVisible();
+    expect(window.location.pathname).toBe("/nodes/b1");
+  });
+});

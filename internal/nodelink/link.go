@@ -32,6 +32,9 @@ const (
 	// readingPath is where the Node agent answers what it reads of its
 	// Node, as a service.NodeAgentReading.
 	readingPath = "/reading"
+	// removePath is where Pantalan tells the Node agent its Node is
+	// removed.
+	removePath = "/remove"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -158,6 +161,24 @@ func (l *Link) Read(ctx context.Context) (service.NodeAgentReading, error) {
 		return service.NodeAgentReading{}, fmt.Errorf("read the Node: %w", err)
 	}
 	return r, nil
+}
+
+// Remove tells the Node agent Pantalan has removed its Node: it takes
+// itself off the Node once the builds it carries have ended.
+func (l *Link) Remove(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+removePath, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		return fmt.Errorf("tell the Node agent: %w", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		return fmt.Errorf("tell the Node agent: %s", resp.Status)
+	}
+	return nil
 }
 
 // stream is one connection to the Node's Docker, carried by one HTTP/2
