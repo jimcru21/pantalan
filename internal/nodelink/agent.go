@@ -65,7 +65,10 @@ type Agent struct {
 	// itself with, once its link has dropped; nil means exec'ing it in
 	// this process's place. Run returns once Restart has.
 	Restart func()
-	Log     *slog.Logger
+	// UpgradeDocker upgrades Docker's packages on the Node; nil means
+	// UpgradeDockerScript run as root.
+	UpgradeDocker func(ctx context.Context) error
+	Log           *slog.Logger
 
 	summary *minuteSummary
 
@@ -229,7 +232,45 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
+	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
 	return mux
+}
+
+// UpgradeDockerScript upgrades the packages the installer installs Docker
+// CE with, and only those that are installed, held ones too: Docker the
+// Admin installed or pinned themselves is upgraded all the same.
+const UpgradeDockerScript = "apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -q -y --only-upgrade --allow-change-held-packages -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+
+// upgradeDocker upgrades the Node's Docker packages and answers the
+// version Docker then reports, or why it couldn't.
+func (a *Agent) upgradeDocker(w http.ResponseWriter, r *http.Request) {
+	upgrade := a.UpgradeDocker
+	if upgrade == nil {
+		upgrade = upgradeDockerPackages
+	}
+	// Not cut off when the link drops: a killed apt leaves dpkg half done.
+	if err := upgrade(context.WithoutCancel(r.Context())); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	a.summary.forget()
+	summary, err := a.summary.Summary(r.Context())
+	if err != nil {
+		http.Error(w, "Docker doesn't answer after its upgrade: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	io.WriteString(w, summary.Info.ServerVersion)
+}
+
+// upgradeDockerPackages runs UpgradeDockerScript; its error ends with
+// the last lines apt wrote.
+func upgradeDockerPackages(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "sh", "-c", UpgradeDockerScript).CombinedOutput()
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return fmt.Errorf("upgrading Docker's packages failed (%w): %s", err, strings.Join(lines[max(0, len(lines)-3):], " "))
+	}
+	return nil
 }
 
 // remove answers that Pantalan has removed the Node, then takes the Node
@@ -361,6 +402,13 @@ type minuteSummary struct {
 	readAt  time.Time // zero before the first read
 	summary nodeinfo.DockerSummary
 	err     error
+}
+
+// forget has the next Summary read Docker again.
+func (m *minuteSummary) forget() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.readAt = time.Time{}
 }
 
 func (m *minuteSummary) Summary(ctx context.Context) (nodeinfo.DockerSummary, error) {

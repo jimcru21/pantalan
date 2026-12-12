@@ -11,6 +11,8 @@ import (
 	"io"
 	"sync"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
@@ -29,6 +31,8 @@ type NodeService struct {
 	// ID; changed closes when one of them changes.
 	replacing map[string]*replacement
 	changed   chan struct{}
+	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
+	gates map[string]*semaphore.Weighted
 }
 
 // pendingSecret is the SHA-256 of a secret setup again wrote to a Node,

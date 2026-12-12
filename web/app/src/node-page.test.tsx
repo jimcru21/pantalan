@@ -71,6 +71,32 @@ describe("an added Node's page", () => {
     expect(within(crumbs).getByRole("link", { name: "Nodes" })).toHaveAttribute("href", "/nodes");
   });
 
+  it("shows when Docker was last upgraded and, after a failure, why", async () => {
+    renderApp("/nodes/b1", {
+      api: nodeApi(
+        anAddedNode({
+          docker_version: "29.1.2",
+          docker_upgraded_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          docker_upgrade_error: "E: Could not get lock /var/lib/dpkg/lock-frontend",
+        }),
+      ),
+    });
+
+    const about = await screen.findByRole("region", { name: "About build-1" });
+    expect(about).toHaveTextContent("Docker upgraded2h ago");
+    expect(about).toHaveTextContent(
+      "Docker's last upgrade failed: E: Could not get lock /var/lib/dpkg/lock-frontend",
+    );
+  });
+
+  it("says Docker hasn't been upgraded yet before its first daily upgrade", async () => {
+    renderApp("/nodes/b1", { api: nodeApi(anAddedNode({ docker_version: "29.1.2" })) });
+
+    const about = await screen.findByRole("region", { name: "About build-1" });
+    expect(about).toHaveTextContent("Docker upgradedNot yet");
+    expect(about).not.toHaveTextContent("failed");
+  });
+
   it("charts its Usage: CPU, memory, load and each disk", async () => {
     const { calls } = renderApp("/nodes/b1", { api: nodeApi(anAddedNode()) });
 

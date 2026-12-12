@@ -116,13 +116,3 @@ func TestANodeAgentOfPantalansVersionIsLeftAlone(t *testing.T) {
 		t.Errorf("the Node agent connected %d times, its binary is %q; want it connected once, left alone:\n%s", n, agent.binary(), agent.log.String())
 	}
 }
-
-// waitForDeploymentLog waits until Deployment dep's Log says want.
-func (s *seam) waitForDeploymentLog(app, dep, want string) {
-	s.t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(s.plainLog(app, dep), want); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			s.t.Fatalf("the Deployment Log never said %q:\n%s", want, s.plainLog(app, dep))
-		}
-	}
-}

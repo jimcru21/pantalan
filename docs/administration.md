@@ -189,7 +189,33 @@ for a Build Node that can't be reached, naming the reason. **A Node agent
 that fails to replace itself is repaired with Set up again**, which
 copies Pantalan's binary over SSH.
 
+### Docker upgrades on added Nodes
+
+Once a day, with the rest of the daily maintenance, Pantalan has each added
+Node whose Node agent is connected upgrade Docker's packages, so you never
+sign in to patch it. The Node agent runs, as root:
+
+```sh
+apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+- **Builds come first.** The upgrade waits until the builds running on the
+  Node have ended, and a build that arrives meanwhile waits for the
+  upgrade (its Deployment Log says `==> waiting for the Build Node's Docker
+  upgrade to end`), then runs.
+- **It upgrades a Docker you installed yourself too**, Docker CE you had
+  before adding the Node included, and one you pinned with `apt-mark
+  hold`. Only those packages are upgraded, and only the ones installed;
+  the server's other packages are left alone. There is no setting to turn
+  it off.
+- **The Node's page** shows the Docker version, when Docker was last
+  upgraded and, when that failed, why. A failed upgrade makes no
+  Notification of its own; the next day's tries again.
+- **This Node's Docker is never upgraded by Pantalan**: upgrade it as you
+  always have.
+
 ### Removing a Node
+
 
 Remove an added Node from its page (Remove), or with the Admin Token:
 `DELETE /api/v1/nodes/<id>`. The Node Pantalan is installed on can't be

@@ -367,6 +367,13 @@ export interface NodeDetail extends NodeListItem {
   ssh_port?: number /* int */;
   ssh_user?: string;
   agent_address?: string;
+  /**
+   * DockerUpgradedAt is when an added Node's Docker was last upgraded,
+   * and DockerUpgradeError why that failed; both missing for the App
+   * Node, whose Docker Pantalan never upgrades.
+   */
+  docker_upgraded_at?: any /* time.Time */;
+  docker_upgrade_error?: string;
 }
 /**
  * NodeStatus is the status dot: its level and the reasons for it.
