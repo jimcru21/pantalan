@@ -7,11 +7,23 @@ A self-hosted platform that deploys apps from git or from Docker images as conta
 ### Infrastructure
 
 **Node**:
-A server running Docker that Pantalan manages. Today there is exactly one: the host Pantalan is installed on.
+A server running Docker that Pantalan manages: the one Pantalan is installed on, and each one the **Admin** adds. Each has one role, picked when it is added and never changed: **App Node** or **Build Node**.
 _Avoid_: Host, server, machine, Swarm node
 
+**App Node**:
+A **Node** that runs **Apps** and **Databases**. Today there is exactly one, the Node Pantalan is installed on, which also builds Apps while there is no **Build Node**.
+_Avoid_: Application node, worker
+
+**Build Node**:
+A **Node** that only builds **Apps** and runs none, so that a build never takes CPU, memory or disk from the Apps and Databases running on an **App Node**. It is optional and there is at most one: with it, every build runs on it, and a **Deployment** whose build can't reach it fails and is never built on an App Node.
+_Avoid_: Builder, build agent, build server
+
+**Node agent**:
+The part of Pantalan that runs on an added **Node** and does Pantalan's work there. An added Node whose Node agent isn't connected can't be reached.
+_Avoid_: Daemon, worker, build agent
+
 **Public IP**:
-The IPv4 address the internet reaches the **Node** at. A Domain's DNS A record points at it.
+The IPv4 address the internet reaches an **App Node** at. A Domain's DNS A record points at it.
 _Avoid_: Node IP, server IP, external IP
 
 ### Apps
@@ -41,7 +53,7 @@ The CPU and memory an **App** may use while it runs, each set by the **Admin** o
 _Avoid_: Size (for an App), resources, quota
 
 **Usage**:
-The CPU and memory an **App**, a **Database** or the **Node** uses, now and over the last 7 days; a **Database**'s also counts its open connections against its **Size**'s and the size of its data. An App's and a Database's Usage stays with them across **Deployments**, renames and moves, and goes when they are deleted; there is none for the time Pantalan isn't running.
+The CPU and memory an **App**, a **Database** or a **Node** uses, now and over the last 7 days; a **Database**'s also counts its open connections against its **Size**'s and the size of its data. An App's and a Database's Usage stays with them across **Deployments**, renames and moves, and goes when they are deleted, as an added Node's does when it is removed; there is none for the time Pantalan isn't running.
 _Avoid_: Metrics, stats, monitoring, telemetry, resources
 
 **Traffic**:
@@ -129,9 +141,9 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 ### Notifications
 
 **Notification**:
-A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** or an **App** is killed for running out of memory, or the **Node**'s status gets worse. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
+A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** or an **App** is killed for running out of memory, or a **Node**'s status gets worse, an added Node that can't be reached included. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
 **Notification Webhook**:
-The one URL a **Node**'s **Notifications** are sent to, set by the **Admin**. Pantalan shapes each message for Discord or Slack when the URL is theirs, and sends plain JSON otherwise.
+The one URL every **Notification** is sent to, whichever **Node** it is about, set by the **Admin**. Pantalan shapes each message for Discord or Slack when the URL is theirs, and sends plain JSON otherwise.
 _Avoid_: Target, channel, notifier, hook
