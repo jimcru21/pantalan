@@ -35,6 +35,9 @@ const (
 	// removePath is where Pantalan tells the Node agent its Node is
 	// removed.
 	removePath = "/remove"
+	// upgradeDockerPath is where Pantalan has the Node agent upgrade its
+	// Node's Docker packages.
+	upgradeDockerPath = "/upgrade-docker"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -179,6 +182,28 @@ func (l *Link) Remove(ctx context.Context) error {
 		return fmt.Errorf("tell the Node agent: %s", resp.Status)
 	}
 	return nil
+}
+
+// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
+// and returns the version Docker reports after.
+func (l *Link) UpgradeDocker(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+upgradeDockerPath, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		return "", fmt.Errorf("reach the Node agent: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return "", fmt.Errorf("read the Node agent's answer: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New(strings.TrimSpace(string(body)))
+	}
+	return strings.TrimSpace(string(body)), nil
 }
 
 // stream is one connection to the Node's Docker, carried by one HTTP/2

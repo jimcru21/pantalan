@@ -11,6 +11,8 @@ import (
 	"io"
 	"sync"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
@@ -24,6 +26,8 @@ type NodeService struct {
 	// pending are the new secrets of the Nodes being set up again, by
 	// Node ID, until their setup ends.
 	pending map[string]*pendingSecret
+	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
+	gates map[string]*semaphore.Weighted
 }
 
 // pendingSecret is the SHA-256 of a secret setup again wrote to a Node,

@@ -23,6 +23,7 @@ const settingUp: Node = {
   agent_address: "203.0.113.7:8443",
   ssh_port: 22,
   ssh_user: "root",
+  docker_version: "",
 };
 
 const addApi = (post = () => json<Node>(settingUp, { status: 202 })) => ({

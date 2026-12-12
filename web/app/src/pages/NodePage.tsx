@@ -10,6 +10,7 @@ import { ErrorCard } from "@/components/panel";
 import { Loading, Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { NodeCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
+import { Time } from "@/components/time";
 import { StatusDot } from "@/overview/NodeSummary";
 import { NotFoundPage, Page } from "@/shell/Page";
 
@@ -162,8 +163,9 @@ function RemoveNodeButton({ node, title }: { node: NodeDetail; title: string }) 
   );
 }
 
-// Under the title: the address the Admin typed, then its role, status
-// and Docker version.
+// Under the title: the address the Admin typed, then its role, status,
+// Docker version and when Pantalan last upgraded Docker, with why that
+// failed if it did.
 function About({ node, title }: { node: NodeDetail; title: string }) {
   return (
     <section aria-label={`About ${title}`} className="grid gap-1 text-meta text-muted-foreground">
@@ -174,6 +176,10 @@ function About({ node, title }: { node: NodeDetail; title: string }) {
             ["Role", nodeRoles[node.role] ?? node.role],
             ["Status", <StatusDot status={node.status} />],
             ["Docker", node.docker_version ?? "Unknown"],
+            [
+              "Docker upgraded",
+              node.docker_upgraded_at ? <Time at={node.docker_upgraded_at} /> : "Not yet",
+            ],
           ] as [string, ReactNode][]
         ).map(([term, value]) => (
           <div key={term} className="flex items-center gap-1.5">
@@ -182,6 +188,11 @@ function About({ node, title }: { node: NodeDetail; title: string }) {
           </div>
         ))}
       </dl>
+      {node.docker_upgrade_error && (
+        <p className="m-0 text-destructive">
+          Docker's last upgrade failed: {node.docker_upgrade_error}
+        </p>
+      )}
     </section>
   );
 }

@@ -35,6 +35,8 @@ type fakeNodeAgent struct {
 	stop func()
 	// removed is closed once the agent has taken itself off its machine.
 	removed chan struct{}
+	// packages are the machine's, which Docker's upgrade upgrades.
+	packages *fakePackages
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
@@ -74,7 +76,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{})}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), packages: &fakePackages{}}
 	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
 	a := &nodelink.Agent{
 		Server:       s.srv.Listener.Addr().String(),
@@ -94,8 +96,9 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			}
 			return c, err
 		},
-		Backoff: func(time.Duration) <-chan time.Time { return fa.retry },
-		Log:     slog.New(slog.NewTextHandler(fa.log, nil)),
+		Backoff:       func(time.Duration) <-chan time.Time { return fa.retry },
+		Log:           slog.New(slog.NewTextHandler(fa.log, nil)),
+		UpgradeDocker: func(ctx context.Context) error { return fa.packages.upgradeDocker(ctx, fa.docker) },
 		// As systemd does, removing the agent stops it.
 		Remove: func() error {
 			close(fa.removed)
@@ -118,6 +121,72 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	}
 	s.t.Cleanup(fa.stop)
 	return fa
+}
+
+// fakePackages are an added Node's apt packages: upgrading Docker's
+// takes its Docker to the version upgradeTo set, or fails as failWith
+// set; while held, an upgrade waits to be let go.
+type fakePackages struct {
+	mu       sync.Mutex
+	next     string
+	fail     error
+	held     *heldUpgrade
+	upgrades int
+}
+
+// heldUpgrade is an upgrade of Docker's packages a test holds.
+type heldUpgrade struct {
+	began   chan struct{}
+	release chan struct{}
+}
+
+func (p *fakePackages) upgradeDocker(ctx context.Context, docker *fakeDocker) error {
+	p.mu.Lock()
+	p.upgrades++
+	next, fail, held := p.next, p.fail, p.held
+	p.mu.Unlock()
+	if held != nil {
+		held.began <- struct{}{}
+		select {
+		case <-held.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if fail != nil {
+		return fail
+	}
+	docker.change(func(d *fakeDocker) { d.summary.Info.ServerVersion = next })
+	return nil
+}
+
+// upgradeTo makes an upgrade of Docker's packages take Docker to version.
+func (p *fakePackages) upgradeTo(version string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.next = version
+}
+
+// failWith makes an upgrade of Docker's packages fail with err.
+func (p *fakePackages) failWith(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fail = err
+}
+
+// hold holds every upgrade from now on until the test lets it go.
+func (p *fakePackages) hold() *heldUpgrade {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held = &heldUpgrade{began: make(chan struct{}, 4), release: make(chan struct{})}
+	return p.held
+}
+
+// upgraded is how many times Docker's packages were upgraded.
+func (p *fakePackages) upgraded() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.upgrades
 }
 
 // cut drops every connection the agent has open, as a network failure

@@ -68,10 +68,11 @@ type seam struct {
 	handler, toolsHandler atomic.Pointer[http.Handler]
 	stop                  func() // stops Pantalan, and returns once it has stopped
 	cancel                func() // stops Pantalan without waiting
-	// Each tick runs its worker: the daily Backups', the admin tools'
-	// idle and the Node status checks (see tick). usageTicks record the
-	// Usage of the minute each names (see usageMinute).
-	backupTicks, idleTicks, nodeTicks, usageTicks chan time.Time
+	// Each tick runs its worker: the daily maintenance, the daily
+	// Backups', the admin tools' idle and the Node status checks (see
+	// tick). usageTicks record the Usage of the minute each names (see
+	// usageMinute).
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks chan time.Time
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
@@ -196,6 +197,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		github:      newFakeGitHub(),
 		source:      newFakeSource(),
 		store:       store,
+		dailyTicks:  make(chan time.Time),
 		backupTicks: make(chan time.Time),
 		idleTicks:   make(chan time.Time),
 		nodeTicks:   make(chan time.Time),
@@ -252,6 +254,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Binary:            func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(fakeBinary)), nil },
 		DashboardKey:      func() string { return dashtls.KeyPin(s.srv.Certificate()) },
 		DashboardPort:     "8443",
+		DailyTicks:        s.dailyTicks,
 		BackupTicks:       s.backupTicks,
 		IdleTicks:         s.idleTicks,
 		NodeTicks:         s.nodeTicks,

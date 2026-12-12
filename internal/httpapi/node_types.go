@@ -1,6 +1,10 @@
 package httpapi
 
-import "github.com/pantalan/pantalan/internal/domain"
+import (
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
 
 // The Node overview's response bodies. Values are raw: bytes, ratios
 // (0.25 is 25 %), counts and RFC 3339 times; the browser formats them.
@@ -85,6 +89,11 @@ type NodeDetail struct {
 	SSHPort      int    `json:"ssh_port,omitempty"`
 	SSHUser      string `json:"ssh_user,omitempty"`
 	AgentAddress string `json:"agent_address,omitempty"`
+	// DockerUpgradedAt is when an added Node's Docker was last upgraded,
+	// and DockerUpgradeError why that failed; both missing for the App
+	// Node, whose Docker Pantalan never upgrades.
+	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
+	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
 }
 
 // NodeStatus is the status dot: its level and the reasons for it.

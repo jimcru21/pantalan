@@ -98,6 +98,10 @@ type NodeRepository interface {
 	// SetUpNode records that added Node n, set up again, is ready at its
 	// addresses with a new secret, kept as its SHA-256 in hex.
 	SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error
+	// SetNodeDockerUpgrade records the upgrade of added Node id's Docker
+	// that ran at at: the version Docker then reported, and why it failed
+	// ("" when it didn't; a failed one keeps the version from before).
+	SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error
 	// DeleteNode deletes an added Node, its secret and its Usage; it does nothing to
 	// the Node Pantalan is installed on, or to no Node.
 	DeleteNode(ctx context.Context, id string) error
@@ -149,6 +153,9 @@ type NodeLink interface {
 	// Remove tells the Node agent its Node is removed: it takes itself
 	// off the Node once the builds it carries have ended.
 	Remove(ctx context.Context) error
+	// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
+	// and returns the version Docker reports after.
+	UpgradeDocker(ctx context.Context) (version string, err error)
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over
