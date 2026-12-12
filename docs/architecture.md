@@ -467,6 +467,25 @@ stops Pantalan makes itself aren't: the services get the runtime through
 `RemoveLabelled` while it runs (and 5 s either side), and a `die` of
 that container in it is expected. A Crash makes no Notification.
 
+### Nodes
+
+Nodes are stored, in the `nodes` table, each with its role, `app` (App
+Node) or `build` (Build Node), fixed when it is added. The Node Pantalan
+is installed on is the first row, an App Node with the ID `node` (the
+subject its Usage and Notifications already have); the migration that
+made the table put it there, so a fresh install and an upgrade both have
+it. It can't be removed: `NodeService.Remove` refuses it with a 409.
+
+- `GET /api/v1/nodes`: every Node, the one Pantalan is installed on
+  first, with its `id`, `role`, the `hostname` it reports, and its
+  `status`, `host` and `host_error` read as `GET /api/v1/node` reads
+  them (wire type `NodeListItem`), so they agree with the Overview.
+- `DELETE /api/v1/nodes/{id}`: 409 for the App Node.
+
+The Dashboard's Nodes page, in the sidebar, lists them with their role,
+status and current CPU, memory and disks, polled every 5 s. The Overview
+stays about the Node Pantalan is installed on.
+
 ### Node overview
 
 The Dashboard's home page shows the Node's health, read by
@@ -725,11 +744,11 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start` |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
-| `internal/store/sqlite` | App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
+| `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |

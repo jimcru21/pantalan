@@ -8,6 +8,7 @@ import type {
   NodeEvent,
   NodeEventLog,
   NodeImage,
+  NodeListItem,
 } from "@/api/generated/httpapi";
 import type { Project } from "@/api/generated/domain";
 import { aProject } from "./fixtures";
@@ -47,6 +48,12 @@ export function aNode(fields: Partial<Node> = {}): Node {
     },
     ...fields,
   };
+}
+
+/** The Nodes list's entry for the Node Pantalan is installed on, read as aNode reads it. */
+export function anAppNode(fields: Partial<NodeListItem> = {}): NodeListItem {
+  const { status, host } = aNode();
+  return { id: "node", role: "app", hostname: "node-1", status, host, ...fields };
 }
 
 /** The same Node while Docker can't be read. */

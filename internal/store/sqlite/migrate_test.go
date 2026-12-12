@@ -391,3 +391,26 @@ func TestUpgradingToLimitsLeavesEveryAppWithNone(t *testing.T) {
 		t.Errorf("the App after the upgrade = %+v, %v; want it with no Limits", app, err)
 	}
 }
+
+func TestAFreshInstallAndAnUpgradeBothHaveTheNodePantalanIsInstalledOnAsTheOneAppNode(t *testing.T) {
+	upgraded := t.TempDir()
+	old, err := open(t.Context(), upgraded, releasedMigrations(t, 30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, dir := range map[string]string{"fresh install": t.TempDir(), "upgrade": upgraded} {
+		s, err := Open(t.Context(), dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		nodes, err := s.ListNodes(t.Context())
+		if want := []domain.Node{{ID: "node", Role: domain.NodeRoleApp}}; err != nil || !slices.Equal(nodes, want) {
+			t.Errorf("%s: Nodes = %+v, %v; want %+v", name, nodes, err, want)
+		}
+		s.Close()
+	}
+}

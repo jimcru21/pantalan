@@ -83,6 +83,13 @@ type ProjectRepository interface {
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
+type NodeRepository interface {
+	// ListNodes lists the Nodes, the Node Pantalan is installed on first.
+	ListNodes(ctx context.Context) ([]domain.Node, error)
+	// GetNode returns domain.ErrNotFound when there is no such Node.
+	GetNode(ctx context.Context, id string) (domain.Node, error)
+}
+
 type DatabaseRepository interface {
 	// CreateDatabase returns a domain.ErrInvalid about project_id when no
 	// Project has db.ProjectID, and a domain.ErrConflict about name when

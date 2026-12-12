@@ -15,6 +15,8 @@ import (
 type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
+	// Nodes are the servers Pantalan manages.
+	Nodes *service.NodeService
 	// Databases runs the Projects' Databases.
 	Databases *service.DatabaseService
 	Deployer  *service.Deployer
@@ -68,6 +70,8 @@ func NewHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
 
 	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/nodes", h.listNodes)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
 	api.HandleFunc("GET /api/v1/projects", h.listProjects)
 	api.HandleFunc("POST /api/v1/projects", h.createProject)
 	api.HandleFunc("GET /api/v1/projects/{id}", h.getProject)

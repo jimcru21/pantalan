@@ -503,6 +503,35 @@ export interface GitHubHook {
 }
 
 //////////
+// source: node.go
+
+/**
+ * NodeRole is what a Node is for. It is fixed when the Node is added.
+ */
+export type NodeRole = string;
+/**
+ * NodeRoleApp runs Apps and Databases. The Node Pantalan is installed
+ * on is the one App Node.
+ */
+export const NodeRoleApp: NodeRole = "app";
+/**
+ * NodeRoleBuild runs builds.
+ */
+export const NodeRoleBuild: NodeRole = "build";
+/**
+ * FirstNodeID is the ID of the Node Pantalan is installed on: the subject
+ * its Usage and Notifications already have.
+ */
+export const FirstNodeID = "node";
+/**
+ * Node is a server Pantalan manages.
+ */
+export interface Node {
+  id: string;
+  role: NodeRole;
+}
+
+//////////
 // source: notification.go
 
 /**

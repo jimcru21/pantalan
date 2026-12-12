@@ -1,5 +1,7 @@
 package httpapi
 
+import "github.com/pantalan/pantalan/internal/domain"
+
 // The Node overview's response bodies. Values are raw: bytes, ratios
 // (0.25 is 25 %), counts and RFC 3339 times; the browser formats them.
 // This file holds only the wire types, so the TypeScript generator can
@@ -21,6 +23,21 @@ type Node struct {
 	// then holds the last good reading.
 	HostError string     `json:"host_error,omitempty"`
 	Docker    DockerTile `json:"docker"`
+}
+
+// NodeListItem is one entry of GET /api/v1/nodes, which lists every Node,
+// the one Pantalan is installed on first. Its status and host are read as
+// GET /api/v1/node reads them.
+type NodeListItem struct {
+	ID   string          `json:"id"`
+	Role domain.NodeRole `json:"role" tstype:"domain.NodeRole"`
+	// Hostname is the one the Node reports.
+	Hostname string     `json:"hostname"`
+	Status   NodeStatus `json:"status"`
+	// Host is missing until the Node has a host reading.
+	Host *NodeHostInfo `json:"host,omitempty"`
+	// HostError is why the latest host read failed, if it did.
+	HostError string `json:"host_error,omitempty"`
 }
 
 // NodeStatus is the status dot: its level and the reasons for it.
