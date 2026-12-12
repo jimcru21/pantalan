@@ -9,6 +9,7 @@ package nodelink
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 const (
@@ -26,6 +29,9 @@ const (
 	protocol = "pantalan-node-agent"
 	// HostnameHeader carries the hostname the Node reports.
 	HostnameHeader = "Pantalan-Hostname"
+	// readingPath is where the Node agent answers what it reads of its
+	// Node, as a service.NodeAgentReading.
+	readingPath = "/reading"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -130,6 +136,28 @@ func (l *Link) DialDocker(ctx context.Context) (io.ReadWriteCloser, error) {
 	s := &stream{w: pw, r: resp.Body, cancel: cancel}
 	context.AfterFunc(ctx, func() { s.Close() })
 	return s, nil
+}
+
+// Read asks the Node agent what it reads of its Node now.
+func (l *Link) Read(ctx context.Context) (service.NodeAgentReading, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://node-agent"+readingPath, nil)
+	if err != nil {
+		return service.NodeAgentReading{}, err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		return service.NodeAgentReading{}, fmt.Errorf("read the Node: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return service.NodeAgentReading{}, fmt.Errorf("read the Node: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	var r service.NodeAgentReading
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
+		return service.NodeAgentReading{}, fmt.Errorf("read the Node: %w", err)
+	}
+	return r, nil
 }
 
 // stream is one connection to the Node's Docker, carried by one HTTP/2

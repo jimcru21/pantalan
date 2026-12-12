@@ -18,10 +18,14 @@ import (
 )
 
 // fakeNodeAgent is an added Node's real Node agent, run in-process on a
-// fake machine: its host is a proc dir in a temp dir, and the network
-// between it and Pantalan is the test's to cut.
+// fake machine: its hostname is in a proc dir in a temp dir, its host
+// readings and Docker are fakes, and the network between it and Pantalan
+// is the test's to cut.
 type fakeNodeAgent struct {
 	t *testing.T
+	// host and docker are the machine's, read for its Usage.
+	host   *fakeHost
+	docker *fakeDocker
 	// retry lets the agent's next reconnect attempt go ahead.
 	retry chan time.Time
 	log   *lockedBuffer
@@ -59,13 +63,16 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, retry: make(chan time.Time), log: &lockedBuffer{}}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}}
 	a := &nodelink.Agent{
 		Server:       s.srv.Listener.Addr().String(),
 		Secret:       secret,
 		KeyPin:       dashtls.KeyPin(s.srv.Certificate()),
 		ProcRoot:     proc,
 		DockerSocket: filepath.Join(proc, "no-docker.sock"),
+		Host:         fa.host,
+		Docker:       fa.docker,
+		Now:          s.clock.Now,
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 			if err == nil {

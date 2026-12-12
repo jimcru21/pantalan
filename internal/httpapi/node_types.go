@@ -40,6 +40,17 @@ type NodeListItem struct {
 	HostError string `json:"host_error,omitempty"`
 }
 
+// NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has
+// it, with the address it was added by and its Docker version.
+type NodeDetail struct {
+	NodeListItem `tstype:",extends"`
+	// Address is the host the Admin typed to add the Node; missing for
+	// the Node Pantalan is installed on.
+	Address string `json:"address,omitempty"`
+	// DockerVersion is missing while its Docker can't be read.
+	DockerVersion string `json:"docker_version,omitempty"`
+}
+
 // NodeStatus is the status dot: its level and the reasons for it.
 type NodeStatus struct {
 	Level StatusLevel `json:"level"`

@@ -25,9 +25,9 @@ import (
 const (
 	usageKept       = 7 * 24 * time.Hour
 	usagePruneEvery = time.Hour
-	// NodeSubject is the Node's points' subject; each of its disks' is
-	// NodeSubject:path, a part of it.
-	NodeSubject = "node"
+	// NodeSubject is the first Node's points' subject, its ID; each of its
+	// disks' is NodeSubject:path, a part of it. An added Node's is its ID.
+	NodeSubject = domain.FirstNodeID
 )
 
 // UsagePoint is one subject's Usage in one minute.
@@ -128,9 +128,18 @@ type TrafficCounter interface {
 	TakeTraffic() map[string]Traffic
 }
 
+// NodeAgents are the added Nodes' Node agents (NodeService).
+type NodeAgents interface {
+	Connected(id string) bool
+	// Read is what Node id's Node agent reads of its Node now.
+	Read(ctx context.Context, id string) (NodeAgentReading, error)
+}
+
 type UsageDeps struct {
 	Points      UsageRepository
 	Reader      UsageReader
+	Nodes       NodeRepository
+	Agents      NodeAgents
 	Traffic     TrafficCounter
 	Apps        AppRepository
 	Deployments DeploymentRepository
@@ -195,12 +204,9 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 	traffic := u.deps.Traffic.TakeTraffic()
 	points := u.read(ctx, at)
 	if n, ok := u.deps.Reader.ReadNode(ctx, at.Add(-time.Minute), at); ok {
-		points = append(points, UsagePoint{Subject: NodeSubject, At: at, CPU: n.CPU, MemoryUsed: &n.MemoryUsed, MemoryLimit: &n.MemoryTotal, Load: &n.Load})
-		for _, d := range n.Disks {
-			used := d.Total - min(d.Free, d.Total)
-			points = append(points, UsagePoint{Subject: NodeSubject + ":" + d.Path, At: at, DiskUsed: &used, DiskTotal: &d.Total})
-		}
+		points = append(points, nodePoints(NodeSubject, at, n)...)
 	}
+	points = append(points, u.readAddedNodes(ctx, at)...)
 	for i := range points {
 		if t, ok := traffic[points[i].Subject]; ok {
 			points[i].Traffic = &t
@@ -215,6 +221,50 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 		u.deps.Log.Error("record usage", "err", err)
 	}
 }
+
+// nodePoints are the points of the Node with ID id, and of its disks, in
+// the minute at.
+func nodePoints(id string, at time.Time, n NodeUsage) []UsagePoint {
+	points := []UsagePoint{{Subject: id, At: at, CPU: n.CPU, MemoryUsed: &n.MemoryUsed, MemoryLimit: &n.MemoryTotal, Load: &n.Load}}
+	for _, d := range n.Disks {
+		used := d.Total - min(d.Free, d.Total)
+		points = append(points, UsagePoint{Subject: id + ":" + d.Path, At: at, DiskUsed: &used, DiskTotal: &d.Total})
+	}
+	return points
+}
+
+// readAddedNodes are the points of the minute at of each added Node whose
+// Node agent is connected and read its Usage; the others get none: a gap.
+// An added Node's points have its ID as their subject, as the first
+// Node's have NodeSubject, its ID.
+func (u *UsageService) readAddedNodes(ctx context.Context, at time.Time) []UsagePoint {
+	nodes, err := u.deps.Nodes.ListNodes(ctx)
+	if err != nil {
+		u.deps.Log.Error("read usage: list nodes", "err", err)
+		return nil
+	}
+	var points []UsagePoint
+	for _, n := range nodes {
+		if n.ID == NodeSubject || !u.deps.Agents.Connected(n.ID) {
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+		r, err := u.deps.Agents.Read(rctx, n.ID)
+		cancel()
+		if err != nil {
+			u.deps.Log.Warn("read a Node's usage", "node", n.ID, "err", err)
+			continue
+		}
+		if r.Usage != nil {
+			points = append(points, nodePoints(n.ID, at, *r.Usage)...)
+		}
+	}
+	return points
+}
+
+// nodeReadTimeout bounds one added Node's read, so a slow link can't hold
+// up the minute's points.
+const nodeReadTimeout = 10 * time.Second
 
 // read is a point of the minute at for each App's and Database's
 // running container that could be read.
@@ -393,11 +443,13 @@ func (u *UsageService) Database(ctx context.Context, id, rangeName string) (Data
 	return DatabaseUsage{Usage: usage, MaxConnections: domain.DatabaseSizes[db.Size].Connections}, nil
 }
 
-// Node answers the Node's Usage over the range named rangeName, its
-// memory limit being its memory. It is domain.ErrInvalid for an unknown
-// range.
-func (u *UsageService) Node(ctx context.Context, rangeName string) (Usage, error) {
-	return u.usage(ctx, NodeSubject, rangeName)
+// Node answers the Usage of the Node with ID id over the range named
+// rangeName, its memory limit being its memory, as App does.
+func (u *UsageService) Node(ctx context.Context, id, rangeName string) (Usage, error) {
+	if _, err := u.deps.Nodes.GetNode(ctx, id); err != nil {
+		return Usage{}, err
+	}
+	return u.usage(ctx, id, rangeName)
 }
 
 func (u *UsageService) usage(ctx context.Context, subject, rangeName string) (Usage, error) {
