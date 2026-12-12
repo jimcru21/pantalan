@@ -143,14 +143,9 @@ func assertBuildNodeReady(t *testing.T, a appNode, b Node, log string) {
 		test "$(ps -o user= -p "$(systemctl show -p MainPID --value pantalan-agent.service)")" = root
 		docker buildx version`)
 	nodes := a.addedNodes(t)
-	if len(nodes) != 1 || nodes[0]["address"] != b.Addr() || !strings.Contains(asJSONString(nodes[0]["status"]), `"Ready"`) {
-		t.Errorf("the App Node lists %v, want the Build Node at %s, ready", nodes, b.Addr())
+	if len(nodes) != 1 || nodes[0]["address"] != b.Addr() || nodes[0]["host"] == nil {
+		t.Errorf("the App Node lists %v, want the Build Node at %s, ready, with its host read through its Node agent", nodes, b.Addr())
 	}
-}
-
-func asJSONString(v any) string {
-	b, _ := json.Marshal(v)
-	return string(b)
 }
 
 // assertNoNodeAndNothingAdded fails unless setup failed naming want, left

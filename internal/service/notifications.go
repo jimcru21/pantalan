@@ -51,13 +51,25 @@ func NewNotificationService(deps NotificationDeps) *NotificationService {
 // status getting worse has no hourly limit: each time is news. A recorded
 // one is sent to the Notification Webhook in the background.
 func (s *NotificationService) Notify(ctx context.Context, kind domain.NotificationKind, subject domain.NotificationSubject, message string) error {
+	hourly := kind != domain.NotificationNodeStatusWorse
+	return s.notify(ctx, kind, subject, message, subject.ID, hourly)
+}
+
+// NotifyFailure is Notify with the hourly limit counted per failure of
+// subject, whatever its kind: the same failure notifies at most once an
+// hour, another one still does.
+func (s *NotificationService) NotifyFailure(ctx context.Context, kind domain.NotificationKind, subject domain.NotificationSubject, failure, message string) error {
+	return s.notify(ctx, kind, subject, message, subject.ID+"/"+failure, true)
+}
+
+func (s *NotificationService) notify(ctx context.Context, kind domain.NotificationKind, subject domain.NotificationSubject, message, limit string, hourly bool) error {
 	now := s.now().UTC()
 	n := domain.Notification{ID: domain.NewID(), Kind: kind, Subject: subject, Message: message, CreatedAt: now}
-	since := now.Add(-notifyEvery)
-	if kind == domain.NotificationNodeStatusWorse {
-		since = now // none is recorded after now
+	since := now // none is recorded after now
+	if hourly {
+		since = now.Add(-notifyEvery)
 	}
-	stored, err := s.repo.AddNotification(ctx, n, since, keptNotifications)
+	stored, err := s.repo.AddNotification(ctx, n, limit, since, keptNotifications)
 	if err != nil {
 		return fmt.Errorf("record notification: %w", err)
 	}

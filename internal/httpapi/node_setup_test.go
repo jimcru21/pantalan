@@ -123,7 +123,7 @@ func TestABuildNodeIsSetUpOverSSHAndShowsReady(t *testing.T) {
 	if reqs := s.nodeBuilder.requests(); len(reqs) != 1 || !strings.Contains(srv.docker.received(), "build "+reqs[0].Image) {
 		t.Errorf("setup built %+v, and the server's Docker got %q; want one test build on it", reqs, srv.docker.received())
 	}
-	s.nodeInList(id, `{"id":"`+id+`","role":"build","hostname":"build-1","address":"10.0.0.5","status":{"level":"ok","reasons":["Ready"]}}`)
+	s.nodeInList(id, `{"id":"`+id+`","role":"build","hostname":"build-1","address":"10.0.0.5","status":{"level":"ok","reasons":["Healthy"]}}`)
 	if got := s.get("/api/v1/nodes/"+id, withToken(adminToken)); field(t, got, "address") != "10.0.0.5" {
 		t.Errorf("GET /api/v1/nodes/%s = %d %q, want the address it was added by", id, got.status, got.body)
 	}

@@ -63,7 +63,7 @@ export function anAddedNode(fields: Partial<NodeDetail> = {}): NodeDetail {
     id: "b1",
     role: "build",
     hostname: "build-1",
-    status: { level: "ok", reasons: ["Ready"] },
+    status: { level: "ok", reasons: ["Healthy"] },
     ...fields,
   };
 }

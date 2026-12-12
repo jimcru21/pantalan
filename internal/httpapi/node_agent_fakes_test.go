@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 )
 
@@ -72,6 +73,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 		s.t.Fatal(err)
 	}
 	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}}
+	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
 	a := &nodelink.Agent{
 		Server:       s.srv.Listener.Addr().String(),
 		Secret:       secret,

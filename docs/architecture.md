@@ -55,7 +55,11 @@ moves into `service` behind a port. The Node's status is one:
 gets worse, which reads the Node through the `NodeReader` port that
 `nodeinfo.StatusReader` implements: the host from the sampler, and
 Docker at most once a minute, since each read is several Engine API
-calls.
+calls. It checks each added Node too, by the same rule on what the Node
+agent reads of it (`NodeService.Status`), with "can't be reached" as
+one more, worst, level while its Node agent isn't connected; its
+Notifications are limited to one an hour for each level
+(`NotificationService.NotifyFailure`).
 
 ## Deploy pipeline
 
