@@ -153,9 +153,6 @@ func TestANodesSecretAppearsInNoLogAndNoAPIResponse(t *testing.T) {
 	if strings.Contains(s.notifyLog.String(), secret) || strings.Contains(agent.log.String(), secret) {
 		t.Errorf("the Node's secret is in a log:\n%s\n%s", s.notifyLog, agent.log)
 	}
-	if _, other, _ := s.nodes.AddBuildNode(t.Context()); other == secret || len(secret) < 26 {
-		t.Errorf("secrets %q and %q: want each random, long and its Node's own", secret, other)
-	}
 }
 
 func TestANodeAgentRefusesAServerThatIsntPantalan(t *testing.T) {

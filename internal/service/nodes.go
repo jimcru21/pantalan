@@ -55,16 +55,9 @@ func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
 	return s.nodes.GetNode(ctx, id)
 }
 
-// AddBuildNode stores a new Build Node and returns it with the secret its
-// Node agent proves itself with: random, made for this Node, and kept
-// only as its SHA-256. Setup writes it to the Node.
-func (s *NodeService) AddBuildNode(ctx context.Context) (domain.Node, string, error) {
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
-	secret, err := s.add(ctx, n)
-	return n, secret, err
-}
-
-// add stores n with a new secret, and returns the secret.
+// add stores n with the secret its Node agent proves itself with, and
+// returns the secret: random, made for this Node, and kept only as its
+// SHA-256. Setup writes it to the Node.
 func (s *NodeService) add(ctx context.Context, n domain.Node) (string, error) {
 	secret := rand.Text()
 	return secret, s.nodes.AddNode(ctx, n, secretSHA256(secret))

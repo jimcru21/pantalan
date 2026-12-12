@@ -2,7 +2,10 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"io"
 	"log/slog"
 	"net"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 )
@@ -311,12 +315,15 @@ func (fa *fakeNodeAgent) dialled() int {
 	return len(fa.conns)
 }
 
-// addBuildNode adds a Build Node as setup would, and returns its ID and
-// the secret its Node agent proves itself with.
+// addBuildNode stores a ready Build Node, as setup leaves one, and
+// returns its ID and the secret its Node agent proves itself with, kept
+// as its SHA-256 as Pantalan keeps it.
 func (s *seam) addBuildNode() (id, secret string) {
 	s.t.Helper()
-	n, secret, err := s.nodes.AddBuildNode(s.t.Context())
-	if err != nil {
+	secret = rand.Text()
+	sum := sha256.Sum256([]byte(secret))
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	if err := s.store.AddNode(s.t.Context(), n, hex.EncodeToString(sum[:])); err != nil {
 		s.t.Fatalf("add a Build Node: %v", err)
 	}
 	return n.ID, secret
