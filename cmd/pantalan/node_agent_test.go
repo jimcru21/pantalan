@@ -79,11 +79,12 @@ func TestTheAgentModeConnectsToPantalanAndItsNodeShowsReady(t *testing.T) {
 			t.Fatalf("GET /api/v1/nodes = %s: %v", body, err)
 		}
 		if len(nodes) == 2 && nodes[1]["id"] == id && nodes[1]["hostname"] == "build-1" &&
-			nodes[1]["status"].(map[string]any)["level"] == "ok" {
+			nodes[1]["host"] != nil { // read from the fixtures, over the link
+
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the Build Node never showed ready: %s\nagent:\n%s", body, a.stdout)
+			t.Fatalf("the Build Node never showed connected with its host: %s\nagent:\n%s", body, a.stdout)
 		}
 	}
 	a.stop()

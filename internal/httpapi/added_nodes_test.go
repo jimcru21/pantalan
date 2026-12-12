@@ -69,7 +69,10 @@ func TestAnAddedNodeIsReadWithItsHostnameRoleStatusAndDockerVersion(t *testing.T
 	s := newSeam(t)
 	id, secret := s.addBuildNode()
 	agent := s.startNodeAgent(secret, "build-1")
-	agent.docker.change(func(d *fakeDocker) { d.summary.Info.ServerVersion = "29.1.2" })
+	agent.docker.change(func(d *fakeDocker) {
+		dockerOnItsOwnDisk(d)
+		d.summary.Info.ServerVersion = "29.1.2"
+	})
 	s.nodeInList(id, readyNode(id, "build-1"))
 
 	for name, cred := range map[string]option{
@@ -78,7 +81,13 @@ func TestAnAddedNodeIsReadWithItsHostnameRoleStatusAndDockerVersion(t *testing.T
 	} {
 		assertJSON(t, "GET an added Node with "+name, s.get("/api/v1/nodes/"+id, cred), http.StatusOK, `{
 			"id": "`+id+`", "role": "build", "hostname": "build-1",
-			"status": {"level": "ok", "reasons": ["Ready"]},
+			"status": {"level": "ok", "reasons": ["Healthy"]},
+			"host": {
+				"hostname": "build-1", "os": "", "uptime_seconds": 0, "load": [0, 0, 0],
+				"cpu": {"ratio": 0.3, "history": []},
+				"memory": {"total": 8589934592, "available": 6442450944, "used": 2147483648, "swap_total": 0, "swap_used": 0, "history": []},
+				"disks": [{"path": "/var/lib/docker", "total": 214748364800, "free": 161061273600}, {"path": "/", "total": 107374182400, "free": 53687091200}]
+			},
 			"docker_version": "29.1.2"
 		}`)
 	}

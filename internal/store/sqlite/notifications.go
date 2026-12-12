@@ -13,7 +13,7 @@ import (
 
 const notificationColumns = `id, kind, subject_id, subject_name, project_id, project_name, app_id, message, seen, created_at`
 
-func (s *Store) AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error) {
+func (s *Store) AddNotification(ctx context.Context, n domain.Notification, limit string, since time.Time, keep int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil) // BEGIN IMMEDIATE (see dsn)
 	if err != nil {
 		return false, err
@@ -21,7 +21,7 @@ func (s *Store) AddNotification(ctx context.Context, n domain.Notification, sinc
 	defer tx.Rollback()
 	var recent bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notification_limits WHERE kind = ? AND subject_id = ? AND notified_at > ?)`,
-		string(n.Kind), n.Subject.ID, formatTime(since)).Scan(&recent); err != nil || recent {
+		string(n.Kind), limit, formatTime(since)).Scan(&recent); err != nil || recent {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notifications (`+notificationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -30,7 +30,7 @@ func (s *Store) AddNotification(ctx context.Context, n domain.Notification, sinc
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_limits (kind, subject_id, notified_at) VALUES (?, ?, ?)
 		ON CONFLICT (kind, subject_id) DO UPDATE SET notified_at = excluded.notified_at`,
-		string(n.Kind), n.Subject.ID, formatTime(n.CreatedAt)); err != nil {
+		string(n.Kind), limit, formatTime(n.CreatedAt)); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?)`, keep); err != nil {

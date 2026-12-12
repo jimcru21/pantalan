@@ -42,7 +42,12 @@ const kinds: Record<NotificationKind, Kind> = {
     title: "Dashboard certificate failed",
     page: overview,
   },
-  [NotificationNodeStatusWorse]: { title: "Node status worse", page: overview },
+  // The first Node, "node", is the Overview's; an added Node has a page.
+  [NotificationNodeStatusWorse]: {
+    title: "Node status worse",
+    page: (s) =>
+      s.id === "node" ? overview() : { to: `/nodes/${encodeURIComponent(s.id)}`, name: s.name },
+  },
 };
 
 /** A kind's entry in the table. A kind missing from it is a bug: it throws, rather than guess. */
@@ -58,7 +63,7 @@ export function notificationTitle(n: Notification): string {
   return typeof title === "string" ? title : title(n.subject);
 }
 
-/** The link to the page of what failed: its Database, its App, or the Overview. */
+/** The link to the page of what failed: its Database, its App, its Node, or the Overview. */
 export function NotificationLink({ notification: n }: { notification: Notification }) {
   const { to, name } = notificationKind(n.kind).page(n.subject);
   return (

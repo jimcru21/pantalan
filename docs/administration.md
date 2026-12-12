@@ -106,6 +106,15 @@ that server step by step. In short:
 - **A failed setup** shows the step and the reason in its log, leaves no
   Node, removes the Node agent's files it added where it can and never
   removes Docker.
+- **Status and Notifications.** An added Node's status follows the same
+  rule as this Node's, on what its Node agent reads of it, with one more,
+  worst, status: can't be reached, while its Node agent isn't connected,
+  whether or not anything is building. When any Node's status gets worse,
+  Pantalan makes a Notification naming the Node and sends it to the one
+  Notification Webhook; getting better makes none. For an added Node, the
+  same failure notifies at most once an hour, and again each hour while it
+  lasts, so **a Build Node that is switched off notifies once an hour until
+  it is removed.** This Node notifies each time its status gets worse.
 
 ## Secrets on the Node
 

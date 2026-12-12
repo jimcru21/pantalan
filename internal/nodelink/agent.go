@@ -40,10 +40,7 @@ type Agent struct {
 	// the first Node is read; nil means a nodeinfo.Sampler of ProcRoot,
 	// which Run runs, and a nodeinfo.Docker on DockerSocket.
 	Host   interface{ Snapshot() nodeinfo.Snapshot }
-	Docker interface {
-		Summary(ctx context.Context) (nodeinfo.DockerSummary, error)
-		Stats(ctx context.Context, apiVersion string, ids []string) map[string]nodeinfo.ContainerStats
-	}
+	Docker nodeDocker
 	// Now is the Node's clock; nil means time.Now.
 	Now func() time.Time
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.
@@ -52,6 +49,13 @@ type Agent struct {
 	// time.After.
 	Backoff func(time.Duration) <-chan time.Time
 	Log     *slog.Logger
+
+	summary *minuteSummary
+}
+
+type nodeDocker interface {
+	Summary(ctx context.Context) (nodeinfo.DockerSummary, error)
+	Stats(ctx context.Context, apiVersion string, ids []string) map[string]nodeinfo.ContainerStats
 }
 
 const (
@@ -77,6 +81,7 @@ func (a *Agent) Run(ctx context.Context) {
 	if a.Docker == nil {
 		a.Docker = nodeinfo.NewDocker(a.DockerSocket, nil, a.Now)
 	}
+	a.summary = &minuteSummary{nodeDocker: a.Docker, now: a.Now}
 	backoff := a.Backoff
 	if backoff == nil {
 		backoff = time.After
@@ -186,19 +191,49 @@ func (a *Agent) handler() http.Handler {
 	return mux
 }
 
-// reading answers the Node's Usage over the last minute and its Docker's
-// version.
+// reading answers the Node's Usage over the last minute, its Docker's
+// version, and the Node as its status is judged.
 func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
 	var out service.NodeAgentReading
 	now := a.Now()
-	if u, ok := (nodeinfo.UsageReader{Host: a.Host, Docker: a.Docker}).ReadNode(r.Context(), now.Add(-time.Minute), now); ok {
+	if u, ok := (nodeinfo.UsageReader{Host: a.Host, Docker: a.summary}).ReadNode(r.Context(), now.Add(-time.Minute), now); ok {
 		out.Usage = &u
 	}
-	if d, err := a.Docker.Summary(r.Context()); err == nil {
-		out.DockerVersion = d.Info.ServerVersion
+	summary, err := a.summary.Summary(r.Context())
+	if err == nil {
+		out.DockerVersion = summary.Info.ServerVersion
+	}
+	host := a.Host.Snapshot()
+	out.Node = nodeinfo.StatusReading(host, summary, err)
+	if latest, ok := host.Latest(); ok && latest.HasCPU {
+		out.CPU = new(latest.CPUPercent / 100)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out)
+}
+
+// minuteSummary reads Docker's summary at most once every
+// nodeinfo.StatusDockerEvery, as the first Node's status check does:
+// each read is several Engine API calls, and Pantalan reads the Node
+// every few seconds.
+type minuteSummary struct {
+	nodeDocker
+	now func() time.Time
+
+	mu      sync.Mutex
+	readAt  time.Time // zero before the first read
+	summary nodeinfo.DockerSummary
+	err     error
+}
+
+func (m *minuteSummary) Summary(ctx context.Context) (nodeinfo.DockerSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if now := m.now(); m.readAt.IsZero() || now.Sub(m.readAt) >= nodeinfo.StatusDockerEvery {
+		m.summary, m.err = m.nodeDocker.Summary(ctx)
+		m.readAt = now
+	}
+	return m.summary, m.err
 }
 
 // docker connects the stream to the Node's Docker, both ways, until

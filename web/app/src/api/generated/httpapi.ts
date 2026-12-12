@@ -297,7 +297,9 @@ export interface NodeListItem {
   hostname: string;
   status: NodeStatus;
   /**
-   * Host is missing until the Node has a host reading.
+   * Host is missing until the Node has a host reading. An added
+   * Node's, read through its Node agent, has its CPU, memory and disks
+   * only: no OS, uptime, load or history.
    */
   host?: NodeHostInfo;
   /**

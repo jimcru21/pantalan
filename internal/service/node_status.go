@@ -20,6 +20,9 @@ const (
 	NodeWarn NodeLevel = "warn" // amber: a disk or memory under 10 % free, a container in trouble, a Docker warning, or a failed host read
 	NodeDown NodeLevel = "down" // red: Docker is unreachable
 	NodeOff  NodeLevel = "off"  // grey: no host reading yet
+	// NodeUnreachable is an added Node whose Node agent isn't
+	// connected: the worst.
+	NodeUnreachable NodeLevel = "unreachable"
 )
 
 // NodeStatus is the Node's level and its reasons, one line each: what is
@@ -36,13 +39,13 @@ type NodeReading struct {
 	// are then empty.
 	Sampled bool
 	// HostErr is why the latest host read failed: the sample is older.
-	HostErr error
+	HostErr string
 	// Disks are the filesystems the Node health panel shows.
 	Disks                        []NodeDisk
 	MemoryAvailable, MemoryTotal uint64
 	// DockerErr is why Docker couldn't be read; the Docker fields are
 	// then empty.
-	DockerErr      error
+	DockerErr      string
 	Containers     []NodeContainer
 	DockerWarnings []string
 }
@@ -71,8 +74,8 @@ func (r NodeReading) Status() NodeStatus {
 		return NodeStatus{Level: NodeOff, Reasons: []string{"No Node information yet"}}
 	}
 	st := NodeStatus{Level: NodeOK}
-	if r.HostErr != nil {
-		st.warn("Can't read the Node, so this is older data: " + r.HostErr.Error())
+	if r.HostErr != "" {
+		st.warn("Can't read the Node, so this is older data: " + r.HostErr)
 	}
 	for _, disk := range r.Disks {
 		if underTenth(disk.Free, disk.Total) {
@@ -82,9 +85,9 @@ func (r NodeReading) Status() NodeStatus {
 	if underTenth(r.MemoryAvailable, r.MemoryTotal) {
 		st.warn("Memory has under 10% available")
 	}
-	if r.DockerErr != nil {
+	if r.DockerErr != "" {
 		st.Level = NodeDown
-		st.Reasons = append([]string{"Docker unreachable: " + r.DockerErr.Error()}, st.Reasons...)
+		st.Reasons = append([]string{"Docker unreachable: " + r.DockerErr}, st.Reasons...)
 	}
 	for _, c := range r.Containers {
 		if trouble := ContainerTrouble(c.State, c.Health); trouble != "" {
@@ -126,29 +129,35 @@ func underTenth(part, whole uint64) bool { return part*10 < whole }
 
 // worseLevels rank the levels a Node's status gets worse through; grey,
 // no information yet, isn't one.
-var worseLevels = map[NodeLevel]int{NodeOK: 0, NodeWarn: 1, NodeDown: 2}
+var worseLevels = map[NodeLevel]int{NodeOK: 0, NodeWarn: 1, NodeDown: 2, NodeUnreachable: 3}
 
 type NodeWatchDeps struct {
-	Node          NodeReader
+	Node NodeReader
+	// Nodes has the added Nodes, read through their Node agents.
+	Nodes         *NodeService
 	Notifications *NotificationService
 	// Hostname names the Node in its Notifications.
 	Hostname string
 	Log      *slog.Logger
 }
 
-// WatchNodeStatus checks the Node's status at once, then on each tick,
-// until ctx ends, and records a Notification each time its level gets
-// worse than at the check before, starting from ok.
+// WatchNodeStatus checks every Node's status at once, then on each
+// tick, until ctx ends. It records a Notification each time the first
+// Node's level gets worse than at the check before, starting from ok.
+// An added Node's notifies the same, and again while it stays at the
+// level it got worse to, both at most once an hour for each level.
 func WatchNodeStatus(ctx context.Context, deps NodeWatchDeps, ticks <-chan time.Time) {
 	last := NodeOK
+	added := map[string]addedNodeCheck{}
 	for {
 		st := deps.Node.ReadNode(ctx).Status()
 		if rank, ok := worseLevels[st.Level]; ok {
 			if rank > worseLevels[last] {
-				notifyNodeWorse(ctx, deps, st)
+				notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: domain.FirstNodeID, Name: deps.Hostname}, st)
 			}
 			last = st.Level
 		}
+		added = checkAddedNodes(ctx, deps, added)
 		select {
 		case <-ticks:
 		case <-ctx.Done():
@@ -157,16 +166,64 @@ func WatchNodeStatus(ctx context.Context, deps NodeWatchDeps, ticks <-chan time.
 	}
 }
 
-// notifyNodeWorse records the Notification of the Node's status st,
-// worse than before.
-func notifyNodeWorse(ctx context.Context, deps NodeWatchDeps, st NodeStatus) {
-	what := "a warning"
-	if st.Level == NodeDown {
-		what = "a problem"
+// addedNodeCheck is what the check before saw of an added Node: its
+// level, and whether it got there by getting worse.
+type addedNodeCheck struct {
+	level NodeLevel
+	worse bool
+}
+
+// checkAddedNodes checks each added Node against what the check before
+// saw of it, before, and returns what this one saw.
+func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]addedNodeCheck) map[string]addedNodeCheck {
+	nodes, err := deps.Nodes.List(ctx)
+	if err != nil {
+		deps.Log.Error("list the nodes to check their status", "err", err)
+		return before
 	}
-	subject := domain.NotificationSubject{ID: "node", Name: deps.Hostname}
-	message := deps.Hostname + " has " + what + ": " + strings.Join(st.Reasons, "; ")
-	if err := deps.Notifications.Notify(ctx, domain.NotificationNodeStatusWorse, subject, message); err != nil {
-		deps.Log.Error("notify of a worse node status", "err", err)
+	seen := map[string]addedNodeCheck{}
+	for _, n := range nodes {
+		if n.Role == domain.NodeRoleApp {
+			continue
+		}
+		st, _ := deps.Nodes.Status(ctx, n)
+		was := before[n.ID] // ok before its first check
+		rank, ok := worseLevels[st.Level]
+		if !ok {
+			seen[n.ID] = was // grey: no information, or still being set up
+			continue
+		}
+		wasRank := worseLevels[was.level]
+		worse := rank > 0 && (rank > wasRank || rank == wasRank && was.worse)
+		if worse {
+			notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: n.ID, Name: n.Hostname}, st)
+		}
+		seen[n.ID] = addedNodeCheck{level: st.Level, worse: worse}
+	}
+	return seen
+}
+
+// notifyNodeWorse records the Notification of the Node subject's status
+// st, worse than before: the first Node's each time, an added Node's at
+// most once an hour for each level.
+func notifyNodeWorse(ctx context.Context, deps NodeWatchDeps, subject domain.NotificationSubject, st NodeStatus) {
+	var message string
+	switch st.Level {
+	case NodeUnreachable:
+		message = subject.Name + " can't be reached: "
+	case NodeDown:
+		message = subject.Name + " has a problem: "
+	default:
+		message = subject.Name + " has a warning: "
+	}
+	message += strings.Join(st.Reasons, "; ")
+	var err error
+	if subject.ID == domain.FirstNodeID {
+		err = deps.Notifications.Notify(ctx, domain.NotificationNodeStatusWorse, subject, message)
+	} else {
+		err = deps.Notifications.NotifyFailure(ctx, domain.NotificationNodeStatusWorse, subject, string(st.Level), message)
+	}
+	if err != nil {
+		deps.Log.Error("notify of a worse node status", "node", subject.ID, "err", err)
 	}
 }
