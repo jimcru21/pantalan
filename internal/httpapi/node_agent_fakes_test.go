@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -163,6 +164,7 @@ func shortDir(t *testing.T) string {
 type fakeNodeDocker struct {
 	socket string
 	ended  atomic.Int32 // connections that have ended
+	got    lockedBuffer // what every connection sent it
 }
 
 func newFakeNodeDocker(t *testing.T) *fakeNodeDocker {
@@ -182,13 +184,26 @@ func newFakeNodeDocker(t *testing.T) *fakeNodeDocker {
 			go func() {
 				defer d.ended.Add(1)
 				defer c.Close()
-				if _, err := io.Copy(c, c); err == nil {
+				if _, err := io.Copy(c, io.TeeReader(c, &d.got)); err == nil {
 					io.WriteString(c, "bye\n")
 				}
 			}()
 		}
 	}()
 	return d
+}
+
+// received is what the Node's Docker has been sent so far.
+func (d *fakeNodeDocker) received() string { return d.got.String() }
+
+// waitBuilds waits until the Node's Docker has been sent n builds.
+func (d *fakeNodeDocker) waitBuilds(t *testing.T, n int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); strings.Count(d.received(), "build ") < n; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the Node's Docker got %q, want %d builds", d.received(), n)
+		}
+	}
 }
 
 // waitEnded waits until n connections have ended.

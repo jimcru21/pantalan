@@ -47,6 +47,9 @@ type fakeServer struct {
 	// commands are what ran, as the user ran them.
 	commands []string
 	agent    *fakeNodeAgent
+	// docker is the server's Docker, which its Node agent serves; nil
+	// is a Docker it can't reach.
+	docker *fakeNodeDocker
 }
 
 type fakeUser struct{ root, sudo bool }
@@ -61,6 +64,7 @@ func (f *fakeSSH) server(addr, hostname, publicKey string) *fakeServer {
 		users:      map[string]fakeUser{"root": {root: true}, "alice": {sudo: true}, "bob": {}},
 		authorized: []string{publicKey},
 		files:      map[string]string{},
+		docker:     newFakeNodeDocker(f.s.t),
 	}
 	f.servers[addr] = srv
 	return srv
@@ -176,7 +180,11 @@ func (c *fakeSession) Run(_ context.Context, cmd string, stdin io.Reader, out io
 				k, v, _ := strings.Cut(sc.Text(), "=")
 				conf[k] = v
 			}
-			srv.agent = c.f.s.startNodeAgent(conf["secret"], srv.hostname, toServer(conf["server"]), withKeyPin(conf["dashboard-key"]))
+			opts := []agentOption{toServer(conf["server"]), withKeyPin(conf["dashboard-key"])}
+			if srv.docker != nil {
+				opts = append(opts, withDocker(srv.docker.socket))
+			}
+			srv.agent = c.f.s.startNodeAgent(conf["secret"], srv.hostname, opts...)
 		}
 	}
 	return nil

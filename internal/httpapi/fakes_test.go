@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -212,7 +213,11 @@ func (f *fakeSource) Fetch(_ context.Context, repoURL, ref, _, token string) (st
 // fakeBuilder builds every image at once, into docker's images:
 // successfully, until a test calls fail. Each build writes its output (see writes) to the
 // Deployment Log, and while a test holds builds, waits for it mid-build.
+// A fakeBuilder via a socket builds as buildx does on the Build Node: it
+// talks to the Node's Docker at that socket for the whole build, and
+// fails as buildx does when that Docker can't be reached.
 type fakeBuilder struct {
+	via    string
 	mu     sync.Mutex
 	reason string // non-empty: every build fails with it
 	output string // what every build writes to its log
@@ -226,6 +231,19 @@ func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error
 	reason, output, held := b.reason, b.output, b.held
 	b.builds = append(b.builds, req)
 	b.mu.Unlock()
+	var node *net.UnixConn
+	if b.via != "" {
+		c, err := (&net.Dialer{}).DialContext(ctx, "unix", b.via)
+		if err != nil {
+			return fmt.Errorf("ERROR: failed to build: error during connect: %w", err)
+		}
+		node = c.(*net.UnixConn)
+		defer node.Close()
+		// As killing buildx does: the Node's Docker hears the build end.
+		stop := context.AfterFunc(ctx, func() { node.Close() })
+		defer stop()
+		io.WriteString(node, "build "+req.Image+"\n")
+	}
 	if _, err := io.WriteString(req.Logs, output); err != nil {
 		return err
 	}
@@ -235,6 +253,12 @@ func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error
 		case <-held.release:
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+	if node != nil {
+		node.CloseWrite()
+		if got, _ := io.ReadAll(node); string(got) != "build "+req.Image+"\nbye\n" {
+			return errors.New("ERROR: failed to build: error during connect: EOF")
 		}
 	}
 	if reason != "" {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -74,7 +75,10 @@ type seam struct {
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
-	router  *fakeRouter
+	// nodeBuilder builds on the Build Node, through the socket Pantalan
+	// serves its Docker on.
+	nodeBuilder *fakeBuilder
+	router      *fakeRouter
 	// proxy is the real proxy, in memory, when the seam runs on it
 	// (withProxy) instead of router.
 	proxy  *proxy.Proxy
@@ -199,6 +203,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.ssh = newFakeSSH(s)
 	s.builder = &fakeBuilder{docker: s.runtime}
+	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
+	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
 	s.docker = &fakeDocker{clock: s.clock}
 	// Docker reports each container Pantalan stops or removes as it dies.
 	s.runtime.onDie = func(id string, attrs map[string]string) {
@@ -209,45 +215,47 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	// answers, so it is known before either serves.
 	s.tools = httptest.NewUnstartedServer(nil)
 	s.edges = pantalan.Edges{
-		Store:          s.deploymentReads,
-		Source:         s.source,
-		Builders:       map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		Runtime:        s.runtime,
-		Health:         s.health,
-		Router:         s.router,
-		Certificates:   s.certs,
-		GitHub:         s.github,
-		Webhook:        webhook.Sender{Client: s.internet.client(webhookTimeout)},
-		Hasher:         s.hasher,
-		Containers:     s.runtime,
-		Docker:         s.docker,
-		PublicIP:       s.publicIP,
-		NodeStatus:     &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
-		Usage:          nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
-		Queue:          s.scheduler,
-		Sampler:        s.host,
-		Events:         s.events,
-		Log:            slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Now:            s.clock.Now,
-		DataDir:        s.dataDir,
-		BackupDir:      s.backupDir,
-		Files:          cfg.frontend,
-		Hostname:       "node",
-		AdminToken:     adminToken,
-		WebhookSecret:  cfg.webhookSecret,
-		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
-		NoHTTPS:        cfg.noHTTPS,
-		SSH:            s.ssh,
-		Binary:         func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(fakeBinary)), nil },
-		DashboardKey:   func() string { return dashtls.KeyPin(s.srv.Certificate()) },
-		DashboardPort:  "8443",
-		BackupTicks:    s.backupTicks,
-		IdleTicks:      s.idleTicks,
-		NodeTicks:      s.nodeTicks,
-		UsageTicks:     s.usageTicks,
-		After:          s.clock.After,
-		SettleAfter:    s.settleAfter,
-		HashAfter:      s.hashWait.After,
+		Store:             s.deploymentReads,
+		Source:            s.source,
+		Builders:          map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		BuildNodeBuilders: map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
+		BuildNodeSocket:   buildNodeSocket,
+		Runtime:           s.runtime,
+		Health:            s.health,
+		Router:            s.router,
+		Certificates:      s.certs,
+		GitHub:            s.github,
+		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
+		Hasher:            s.hasher,
+		Containers:        s.runtime,
+		Docker:            s.docker,
+		PublicIP:          s.publicIP,
+		NodeStatus:        &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
+		Usage:             nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
+		Queue:             s.scheduler,
+		Sampler:           s.host,
+		Events:            s.events,
+		Log:               slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Now:               s.clock.Now,
+		DataDir:           s.dataDir,
+		BackupDir:         s.backupDir,
+		Files:             cfg.frontend,
+		Hostname:          "node",
+		AdminToken:        adminToken,
+		WebhookSecret:     cfg.webhookSecret,
+		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
+		NoHTTPS:           cfg.noHTTPS,
+		SSH:               s.ssh,
+		Binary:            func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(fakeBinary)), nil },
+		DashboardKey:      func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort:     "8443",
+		BackupTicks:       s.backupTicks,
+		IdleTicks:         s.idleTicks,
+		NodeTicks:         s.nodeTicks,
+		UsageTicks:        s.usageTicks,
+		After:             s.clock.After,
+		SettleAfter:       s.settleAfter,
+		HashAfter:         s.hashWait.After,
 	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
