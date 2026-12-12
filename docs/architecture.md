@@ -823,7 +823,7 @@ them for design:
 ## Where it grows
 
 ```
-cmd/pantalan-agent/        node agent for multi-server (gRPC over WireGuard)
+internal/agent/           the Node agent on added Nodes (ADR 0012)
 internal/compose/         docker-compose stacks
 internal/backup/          Backups copied to S3-compatible storage
 internal/auth/            more users, roles, scoped API keys
