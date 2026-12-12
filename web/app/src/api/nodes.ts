@@ -1,8 +1,15 @@
 // The Nodes list (GET /api/v1/nodes), polled at the Node overview's
 // cadence so its readings agree with the Overview's, and one Node's page.
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { NodeDetail, NodeListItem, NodeUsage } from "@/api/generated/httpapi";
+import type { Node } from "@/api/generated/domain";
+import type {
+  AddBuildNode,
+  NewBuildNode,
+  NodeDetail,
+  NodeListItem,
+  NodeUsage,
+} from "@/api/generated/httpapi";
 import { nodePaths } from "@/api/paths";
 
 /** Every Node with its role, status and current readings, every 5 s. */
@@ -36,5 +43,27 @@ export function useNodeUsageOf(nodeId: string, range: string) {
       buckets: u.buckets.map((b) => ({ ...b, memory_limit: b.memory_total })),
     }),
     refetchInterval: 60_000,
+  });
+}
+
+/** What the Add Build Node form starts from: Pantalan's key and the Node agent's address. */
+export function useNewBuildNode() {
+  return useQuery({
+    queryKey: ["nodes", "new"],
+    queryFn: () => request<NewBuildNode>(nodePaths.new),
+  });
+}
+
+/**
+ * POST /api/v1/nodes: starts setting a Build Node up and resolves to the
+ * Node, whose setup log then streams. A refused add fails with an
+ * ApiError, whose `field` names the field it is about, if one.
+ */
+export function useAddBuildNode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (node: AddBuildNode) =>
+      request<Node>(nodePaths.nodes, { method: "POST", json: node }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"], exact: true }),
   });
 }

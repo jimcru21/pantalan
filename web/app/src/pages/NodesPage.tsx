@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import { NodeRoleApp } from "@/api/generated/domain";
 import type { NodeListItem } from "@/api/generated/httpapi";
 import { useNodes } from "@/api/nodes";
+import { buttonClass } from "@/components/form";
 import { ErrorCard, Table, Td } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
@@ -16,7 +17,14 @@ import { Page } from "@/shell/Page";
 export function NodesPage() {
   const { data, error } = useNodes();
   return (
-    <Page title="Nodes">
+    <Page
+      title="Nodes"
+      actions={
+        <Link to="/nodes/new" className={buttonClass.primary}>
+          Add Build Node
+        </Link>
+      }
+    >
       {!data && !error && <Loading />}
       {error && !data && <ErrorCard error={error} />}
       {data && (
@@ -39,7 +47,7 @@ function NodeRow({ node }: { node: NodeListItem }) {
           node.hostname
         ) : (
           <Link to={`/nodes/${encodeURIComponent(node.id)}`} className="hover:underline">
-            {node.hostname || node.id}
+            {node.hostname || node.address || node.id}
           </Link>
         )}
       </Td>
