@@ -129,6 +129,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// is served: no Node setup asks for its key before.
 	var certs *dashtls.Manager
 
+	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
+
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	running, err := pantalan.Start(ctx, pantalan.Edges{
@@ -138,6 +140,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
 		},
+		BuildNodeBuilders: map[domain.BuildType]service.Builder{
+			domain.BuildDockerfile: build.Dockerfile{On: buildNode},
+			domain.BuildRailpack:   build.Railpack{On: buildNode},
+		},
+		BuildNodeSocket:  buildNode.Socket,
 		Runtime:          runtime,
 		Health:           health.NewHTTP(),
 		Router:           router,
