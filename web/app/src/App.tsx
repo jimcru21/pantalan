@@ -24,7 +24,7 @@ import {
   DatabaseSettingsTab,
   DatabaseUsageTab,
 } from "@/pages/DatabasePage";
-import { AddBuildNodePage, NodeSetupPage } from "@/pages/AddBuildNodePage";
+import { AddBuildNodePage, NodeSetupPage, SetUpAgainPage } from "@/pages/AddBuildNodePage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
@@ -51,6 +51,7 @@ const routes = [
       { path: "nodes/new", element: <AddBuildNodePage /> },
       { path: "nodes/:nodeId", element: <NodePage /> },
       { path: "nodes/:nodeId/setup", element: <NodeSetupPage /> },
+      { path: "nodes/:nodeId/setup-again", element: <SetUpAgainPage /> },
       { path: "projects", element: <ProjectsPage /> },
       { path: "projects/:projectId", element: <ProjectPage /> },
       {

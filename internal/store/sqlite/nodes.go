@@ -9,11 +9,11 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const nodeColumns = `id, role, hostname, state, address, agent_address`
+const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
-	err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress)
+	err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser)
 	return n, err
 }
 
@@ -42,8 +42,8 @@ func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
 
 // AddNode stores n with the SHA-256 of its Node agent's secret.
 func (s *Store) AddNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, hostname, state, address, agent_address, secret_sha256) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Role, n.Hostname, n.State, n.Address, n.AgentAddress, secretSHA256)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, hostname, state, address, agent_address, ssh_port, ssh_user, secret_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Role, n.Hostname, n.State, n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256)
 	return err
 }
 
@@ -61,6 +61,15 @@ func (s *Store) SetNodeHostname(ctx context.Context, id, hostname string) error 
 // SetNodeState records how far Node id's setup has got.
 func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeState) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = ? WHERE id = ?`, state, id)
+	return err
+}
+
+// SetUpNode records that added Node n was set up again, ready, at its
+// addresses, with the secret whose SHA-256 is secretSHA256: the old
+// secret no longer opens anything.
+func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = 'ready', address = ?, agent_address = ?, ssh_port = ?, ssh_user = ?, secret_sha256 = ? WHERE id = ? AND role != 'app'`,
+		n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256, n.ID)
 	return err
 }
 

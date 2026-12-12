@@ -24,6 +24,8 @@ export const nodePaths = {
   node,
   /** GET what the Add Build Node form starts from: Pantalan's public key and the Node agent's address. */
   new: `${nodes}/new`,
+  /** POST to set an added Node up again. */
+  setup: (nodeId: string) => `${node(nodeId)}/setup`,
   /** A Node's setup log as Server-Sent Events. */
   setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
   /** GET a Node's Usage over range. */

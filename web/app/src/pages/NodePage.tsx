@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import { NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
 import type { NodeDetail } from "@/api/generated/httpapi";
 import { useNodeDetail, useNodeUsageOf } from "@/api/nodes";
+import { buttonClass } from "@/components/form";
 import { ErrorCard } from "@/components/panel";
 import { Loading } from "@/components/spinner";
 import { NodeCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
@@ -43,7 +44,18 @@ export function NodePage() {
   }
   const title = node.data.hostname || node.data.address || "Node";
   return (
-    <Page title={title} crumbs={[toList]} meta={<About node={node.data} title={title} />}>
+    <Page
+      title={title}
+      crumbs={[toList]}
+      meta={<About node={node.data} title={title} />}
+      actions={
+        node.data.role !== NodeRoleApp && (
+          <Link to="setup-again" relative="path" className={buttonClass.secondary}>
+            Set up again
+          </Link>
+        )
+      }
+    >
       <NodeUsageHistory nodeId={node.data.id} />
     </Page>
   );

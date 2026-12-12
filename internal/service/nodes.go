@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -19,10 +21,20 @@ type NodeService struct {
 
 	mu    sync.Mutex
 	links map[string]NodeLink // by Node ID, while its Node agent is connected
+	// pending are the new secrets of the Nodes being set up again, by
+	// Node ID, until their setup ends.
+	pending map[string]*pendingSecret
+}
+
+// pendingSecret is the SHA-256 of a secret setup again wrote to a Node,
+// and whether its Node agent has proved itself with it.
+type pendingSecret struct {
+	sha256 string
+	proved bool
 }
 
 func NewNodeService(nodes NodeRepository) *NodeService {
-	return &NodeService{nodes: nodes, links: map[string]NodeLink{}}
+	return &NodeService{nodes: nodes, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -55,7 +67,75 @@ func (s *NodeService) Authenticate(ctx context.Context, secret string) (domain.N
 	if secret == "" {
 		return domain.Node{}, fmt.Errorf("no secret: %w", domain.ErrNotFound)
 	}
-	return s.nodes.NodeBySecret(ctx, secretSHA256(secret))
+	sum := secretSHA256(secret)
+	n, err := s.nodes.NodeBySecret(ctx, sum)
+	if !errors.Is(err, domain.ErrNotFound) {
+		return n, err
+	}
+	s.mu.Lock()
+	id := ""
+	for nodeID, p := range s.pending {
+		if subtle.ConstantTimeCompare([]byte(p.sha256), []byte(sum)) == 1 {
+			p.proved, id = true, nodeID
+		}
+	}
+	s.mu.Unlock()
+	if id == "" {
+		return domain.Node{}, err
+	}
+	return s.nodes.GetNode(ctx, id)
+}
+
+// newSecret makes Node id a new secret for its setup again to write.
+// Its Node agent may prove itself with it, as with the old one, until
+// the setup ends: setUp keeps it, dropNewSecret forgets it.
+func (s *NodeService) newSecret(id string) string {
+	secret := rand.Text()
+	s.mu.Lock()
+	s.pending[id] = &pendingSecret{sha256: secretSHA256(secret)}
+	s.mu.Unlock()
+	return secret
+}
+
+// connectedWithNewSecret reports whether Node id's Node agent is
+// connected, having proved itself with its new secret.
+func (s *NodeService) connectedWithNewSecret(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pending[id]
+	_, ok := s.links[id]
+	return ok && p != nil && p.proved
+}
+
+// setUp records that Node n, set up again, is ready at its addresses
+// with its new secret: from then on the old one is refused.
+func (s *NodeService) setUp(ctx context.Context, n domain.Node) error {
+	s.mu.Lock()
+	p := s.pending[n.ID]
+	s.mu.Unlock()
+	if p == nil {
+		return fmt.Errorf("Node %s has no new secret", n.ID)
+	}
+	if err := s.nodes.SetUpNode(ctx, n, p.sha256); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.pending, n.ID)
+	s.mu.Unlock()
+	return nil
+}
+
+// dropNewSecret forgets Node id's new secret, which a failed setup again
+// wrote, and drops a link its Node agent made with it.
+func (s *NodeService) dropNewSecret(id string) {
+	s.mu.Lock()
+	p := s.pending[id]
+	delete(s.pending, id)
+	link := s.links[id]
+	s.mu.Unlock()
+	if p != nil && p.proved && link != nil {
+		link.Close()
+	}
 }
 
 // Connect records that the Node agent of Node id is connected over link,

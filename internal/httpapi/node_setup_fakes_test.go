@@ -44,6 +44,8 @@ type fakeServer struct {
 
 	mu    sync.Mutex
 	files map[string]string
+	// confs is every Node agent's settings setup wrote, in order.
+	confs []string
 	// commands are what ran, as the user ran them.
 	commands []string
 	agent    *fakeNodeAgent
@@ -68,6 +70,13 @@ func (f *fakeSSH) server(addr, hostname, publicKey string) *fakeServer {
 	}
 	f.servers[addr] = srv
 	return srv
+}
+
+// alsoAt makes srv reachable at addr too.
+func (f *fakeSSH) alsoAt(addr string, srv *fakeServer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.servers[addr] = srv
 }
 
 func (f *fakeSSH) NewKey() ([]byte, error) {
@@ -156,6 +165,13 @@ func (c *fakeSession) Run(_ context.Context, cmd string, stdin io.Reader, out io
 			fmt.Fprintln(out, "1000")
 		}
 	case cmd == "true":
+	case cmd == "cat "+agentConfig:
+		conf, ok := srv.file(agentConfig)
+		if !ok {
+			fmt.Fprintf(out, "cat: %s: No such file or directory\n", agentConfig)
+			return errors.New("Process exited with status 1")
+		}
+		fmt.Fprint(out, conf)
 	case cmd == "sh -s" && strings.Contains(in, "prepare_node"):
 		if srv.dockerRefusal != "" {
 			fmt.Fprintln(out, "pantalan-install: "+srv.dockerRefusal)
@@ -180,9 +196,15 @@ func (c *fakeSession) Run(_ context.Context, cmd string, stdin io.Reader, out io
 		for _, path := range []string{agentBinary, agentConfig, agentUnit} {
 			if strings.Contains(cmd, "cat > "+path) {
 				srv.files[path] = in
+				if path == agentConfig {
+					srv.confs = append(srv.confs, in)
+				}
 			}
 		}
-		if strings.Contains(cmd, "enable --now pantalan-agent.service") {
+		if strings.Contains(cmd, "restart pantalan-agent.service") {
+			if srv.agent != nil {
+				srv.agent.stop()
+			}
 			conf := map[string]string{}
 			sc := bufio.NewScanner(strings.NewReader(srv.files[agentConfig]))
 			for sc.Scan() {

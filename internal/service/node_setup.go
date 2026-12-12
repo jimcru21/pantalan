@@ -79,6 +79,7 @@ type NodeSetupService struct {
 	keyMu   sync.Mutex
 	mu      sync.Mutex
 	running map[string]bool // Node IDs whose setup runs
+	ended   map[string]bool // Node IDs whose setup has ended: whether it left them ready
 	setups  sync.WaitGroup
 }
 
@@ -87,7 +88,7 @@ func NewNodeSetupService(ctx context.Context, deps NodeSetupDeps) *NodeSetupServ
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &NodeSetupService{deps: deps, ctx: ctx, running: map[string]bool{}}
+	return &NodeSetupService{deps: deps, ctx: ctx, running: map[string]bool{}, ended: map[string]bool{}}
 }
 
 // Wait returns once every setup has ended.
@@ -173,7 +174,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 			return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
 		}
 	}
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp, Address: req.Host, AgentAddress: req.AgentAddress}
+	n := req.at(domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp})
 	log, err := createFile(s.logPath(n.ID))
 	if err != nil {
 		return domain.Node{}, err
@@ -184,7 +185,50 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 		return domain.Node{}, err
 	}
 	s.running[n.ID] = true
-	s.setups.Go(func() { s.setup(n, req, key, secret, log) })
+	s.setups.Go(func() { s.setup(n, req, key, secret, log, false) })
+	return n, nil
+}
+
+// at is n reached at req's addresses.
+func (r *BuildNodeRequest) at(n domain.Node) domain.Node {
+	n.Address, n.SSHPort, n.SSHUser, n.AgentAddress = r.Host, r.SSHPort, r.SSHUser, r.AgentAddress
+	return n
+}
+
+// Again sets added Node id up again, as Add sets a Node up, at the
+// addresses in req and with a new secret, keeping the Node and its Usage.
+// A failure leaves the Node as it was, with its old secret and addresses,
+// and removes nothing from the server: the Node agent's old settings are
+// put back.
+// shortcut: a setup again cut off by a stop keeps the old secret, so the
+// Node agent may be left with the new one; set it up again once more.
+func (s *NodeSetupService) Again(ctx context.Context, id string, req BuildNodeRequest) (domain.Node, error) {
+	if err := req.check(); err != nil {
+		return domain.Node{}, err
+	}
+	key, err := s.signInKey(ctx, req.PrivateKey)
+	if err != nil {
+		return domain.Node{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := s.deps.Repo.GetNode(ctx, id)
+	switch {
+	case err != nil:
+		return domain.Node{}, err
+	case n.Role == domain.NodeRoleApp:
+		return domain.Node{}, fmt.Errorf("%w: the Node Pantalan is installed on isn't set up over SSH", domain.ErrConflict)
+	case s.running[id] || n.State == domain.NodeSettingUp:
+		return domain.Node{}, fmt.Errorf("%w: this Node's setup is running: wait for it to end", domain.ErrConflict)
+	}
+	log, err := createFile(s.logPath(id))
+	if err != nil {
+		return domain.Node{}, err
+	}
+	secret := s.deps.Nodes.newSecret(id)
+	s.running[id] = true
+	delete(s.ended, id)
+	s.setups.Go(func() { s.setup(n, req, key, secret, log, true) })
 	return n, nil
 }
 
@@ -214,6 +258,12 @@ func (s *NodeSetupService) Running(id string) bool {
 // Ready reports whether Node id is set up; once its setup has ended, it
 // is ready or gone.
 func (s *NodeSetupService) Ready(ctx context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	ready, ended := s.ended[id]
+	s.mu.Unlock()
+	if ended {
+		return ready, nil
+	}
 	n, err := s.deps.Repo.GetNode(ctx, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return false, nil
@@ -273,6 +323,11 @@ type setupRun struct {
 	secret string
 	log    io.Writer
 
+	// again is a setup of a Node that was set up before; oldConf is
+	// its Node agent's settings before this setup wrote new ones.
+	again   bool
+	oldConf []byte
+
 	conn  SSHSession
 	sudo  string   // "sudo -n " when the user isn't root
 	added []string // the Node agent's files setup has (maybe) written
@@ -283,9 +338,9 @@ type stepError struct{ step, reason string }
 
 func (e *stepError) Error() string { return e.step + ": " + e.reason }
 
-func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte, secret string, log *os.File) {
+func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte, secret string, log *os.File, again bool) {
 	ctx := s.ctx
-	r := &setupRun{s: s, node: n, req: req, key: key, secret: secret, log: log}
+	r := &setupRun{s: s, node: n, req: req, key: key, secret: secret, log: log, again: again}
 	err := r.run(ctx)
 	if err != nil {
 		var se *stepError
@@ -293,9 +348,14 @@ func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte
 			se = &stepError{reason: err.Error()}
 		}
 		fmt.Fprintf(log, "==> Setup failed while %s: %s\n", strings.ToLower(se.step[:1])+se.step[1:], se.reason)
-		r.removeAdded(context.WithoutCancel(ctx))
-		if err := s.deps.Repo.DeleteNode(context.WithoutCancel(ctx), n.ID); err != nil {
-			s.deps.Log.Error("delete a Node whose setup failed", "node", n.ID, "err", err)
+		if again {
+			r.putBack(context.WithoutCancel(ctx))
+			s.deps.Nodes.dropNewSecret(n.ID)
+		} else {
+			r.removeAdded(context.WithoutCancel(ctx))
+			if err := s.deps.Repo.DeleteNode(context.WithoutCancel(ctx), n.ID); err != nil {
+				s.deps.Log.Error("delete a Node whose setup failed", "node", n.ID, "err", err)
+			}
 		}
 	}
 	if r.conn != nil {
@@ -306,6 +366,7 @@ func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte
 	}
 	s.mu.Lock()
 	delete(s.running, n.ID)
+	s.ended[n.ID] = err == nil
 	s.mu.Unlock()
 }
 
@@ -321,17 +382,27 @@ func (r *setupRun) run(ctx context.Context) error {
 		}},
 		{"Copying Pantalan's binary", r.copyBinary},
 		{"Writing the Node's secret and address", func(ctx context.Context) error {
+			if r.again {
+				// Kept in memory only, never logged: it holds the old secret.
+				var old bytes.Buffer
+				if err := r.conn.Run(ctx, r.sudo+"cat "+agentConfig, nil, &old); err == nil {
+					r.oldConf = old.Bytes()
+				}
+			}
 			r.added = append(r.added, agentConfig)
-			conf := fmt.Sprintf("server=%s\nsecret=%s\ndashboard-key=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey())
-			return r.remote(ctx, "sh -c 'umask 077 && mkdir -p /etc/pantalan && cat > "+agentConfig+".new && mv -f "+agentConfig+".new "+agentConfig+"'", strings.NewReader(conf))
+			return r.writeConf(ctx, fmt.Appendf(nil, "server=%s\nsecret=%s\ndashboard-key=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey()))
 		}},
 		{"Installing and starting the Node agent", func(ctx context.Context) error {
 			r.added = append(r.added, agentUnit)
-			return r.remote(ctx, "sh -c 'cat > "+agentUnit+" && systemctl daemon-reload && systemctl enable --now pantalan-agent.service'", strings.NewReader(agentUnitFile))
+			// restart, not enable --now: a Node agent already running must read its new settings.
+			return r.remote(ctx, "sh -c 'cat > "+agentUnit+" && systemctl daemon-reload && systemctl enable pantalan-agent.service && systemctl restart pantalan-agent.service'", strings.NewReader(agentUnitFile))
 		}},
 		{"Waiting for the Node agent to connect", r.waitForAgent},
 		{"Running a test build", r.testBuild},
 		{"Marking the Node ready", func(ctx context.Context) error {
+			if r.again {
+				return r.s.deps.Nodes.setUp(ctx, r.req.at(r.node))
+			}
 			return r.s.deps.Repo.SetNodeState(ctx, r.node.ID, domain.NodeReady)
 		}},
 	} {
@@ -391,7 +462,11 @@ func (r *setupRun) copyBinary(ctx context.Context) error {
 
 func (r *setupRun) waitForAgent(ctx context.Context) error {
 	deadline := r.s.deps.After(agentConnectWait)
-	for !r.s.deps.Nodes.Connected(r.node.ID) {
+	connected := r.s.deps.Nodes.Connected
+	if r.again {
+		connected = r.s.deps.Nodes.connectedWithNewSecret
+	}
+	for !connected(r.node.ID) {
 		select {
 		case <-deadline:
 			return fmt.Errorf("the Node agent didn't connect to %s within %v: check that the server can reach that address", r.req.AgentAddress, agentConnectWait)
@@ -436,6 +511,28 @@ func (r *setupRun) remote(ctx context.Context, cmd string, stdin io.Reader) erro
 		return errors.New(strings.TrimPrefix(last, "pantalan-install: "))
 	}
 	return err
+}
+
+// writeConf writes the Node agent's settings, readable by root only.
+func (r *setupRun) writeConf(ctx context.Context, conf []byte) error {
+	return r.remote(ctx, "sh -c 'umask 077 && mkdir -p /etc/pantalan && cat > "+agentConfig+".new && mv -f "+agentConfig+".new "+agentConfig+"'", bytes.NewReader(conf))
+}
+
+// putBack puts back, as far as it can, the Node agent's settings a setup
+// again replaced, and restarts it, so the Node is left as it was. It
+// removes nothing.
+func (r *setupRun) putBack(ctx context.Context) {
+	if r.conn == nil || r.oldConf == nil || !slices.Contains(r.added, agentConfig) {
+		return
+	}
+	fmt.Fprintln(r.log, "==> Putting the Node agent's settings back as they were")
+	err := r.writeConf(ctx, r.oldConf)
+	if err == nil {
+		err = r.remote(ctx, "systemctl restart pantalan-agent.service", nil)
+	}
+	if err != nil {
+		fmt.Fprintf(r.log, "Couldn't put them back: %v\n", err)
+	}
 }
 
 // removeAdded removes, as far as it can, the Node agent's files setup

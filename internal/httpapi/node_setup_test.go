@@ -216,14 +216,14 @@ func TestAServerWhoseDockerTheInstallerRefusesStopsSetupWithTheInstallersReason(
 func TestASetupThatFailsAfterInstallingTheNodeAgentRemovesItsFilesButNotDocker(t *testing.T) {
 	s := newSeam(t)
 	srv := s.ssh.server("10.0.0.5:22", "build-1", s.publicKey())
-	srv.failing = "enable --now"
+	srv.failing = "restart pantalan-agent"
 
 	_, log, done := s.setUp("10.0.0.5", "alice")
 
 	if done != "failed" {
 		t.Fatalf("setup ended %q, want failed; its log:\n%s", done, log)
 	}
-	inOrder(t, log, "==> Setup failed while installing and starting the Node agent: enable --now: failed", "==> Removing what setup added")
+	inOrder(t, log, "==> Setup failed while installing and starting the Node agent: restart pantalan-agent: failed", "==> Removing what setup added")
 	s.wantNoAddedNode()
 	if paths := srv.paths(); len(paths) != 0 {
 		t.Errorf("the server was left with %v, want setup's files removed", paths)
