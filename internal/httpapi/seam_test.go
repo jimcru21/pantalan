@@ -93,6 +93,7 @@ type seam struct {
 	// ssh reaches the servers Pantalan adds as Nodes.
 	ssh       *fakeSSH
 	dataDir   string // the Deployer's: Deployment Logs and build checkouts
+	storeDir  string // the SQLite file's
 	backupDir string // where the DatabaseService keeps Backups
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
@@ -165,7 +166,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	store, err := sqlite.Open(t.Context(), t.TempDir())
+	storeDir := t.TempDir()
+	store, err := sqlite.Open(t.Context(), storeDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -178,6 +180,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		hashWait:    newFakeTimer(),
 		runtime:     newFakeRuntime(),
 		dataDir:     t.TempDir(),
+		storeDir:    storeDir,
 		backupDir:   t.TempDir(),
 		router:      newFakeRouter(),
 		certs:       newFakeCertificates(t),

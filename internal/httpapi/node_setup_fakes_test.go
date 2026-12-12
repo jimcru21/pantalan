@@ -73,8 +73,17 @@ func (f *fakeSSH) NewKey() ([]byte, error) {
 	return fmt.Appendf(nil, "private-key-%d", f.keys), nil
 }
 
+// PublicKey reads Pantalan's keys (NewKey) and pasted ones (pastedKey);
+// a pasted key with "encrypted" in it has a passphrase.
 func (f *fakeSSH) PublicKey(key []byte) (string, error) {
-	return "ssh-ed25519 PUBLIC-" + string(key) + " pantalan", nil
+	k := string(key)
+	switch {
+	case strings.Contains(k, "encrypted"):
+		return "", fmt.Errorf("parse the key: %w", service.ErrSSHKeyPassphrase)
+	case !strings.HasPrefix(k, "private-key-") && !strings.Contains(k, "PRIVATE KEY"):
+		return "", errors.New("ssh: no key found")
+	}
+	return "ssh-ed25519 PUBLIC-" + k + " pantalan", nil
 }
 
 func (f *fakeSSH) Dial(_ context.Context, addr, user string, key []byte) (service.SSHSession, error) {
@@ -87,7 +96,7 @@ func (f *fakeSSH) Dial(_ context.Context, addr, user string, key []byte) (servic
 	public, _ := f.PublicKey(key)
 	u, ok := srv.users[user]
 	if !ok || !slices.Contains(srv.authorized, public) {
-		return nil, fmt.Errorf("%s refused Pantalan's key for %s", addr, user)
+		return nil, service.ErrSSHKeyRefused
 	}
 	return &fakeSession{f: f, srv: srv, user: u}, nil
 }

@@ -342,6 +342,13 @@ export interface AddBuildNode {
   ssh_port: number /* int */;
   ssh_user: string;
   agent_address: string;
+  /**
+   * PrivateKey, when given, is the Admin's own SSH private key, which
+   * setup signs in with instead of Pantalan's, for this setup only: it
+   * is never stored, logged or answered with. A key protected by a
+   * passphrase is refused.
+   */
+  private_key?: string;
 }
 /**
  * NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has

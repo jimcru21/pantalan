@@ -115,6 +115,13 @@ type SSH interface {
 	Dial(ctx context.Context, addr, user string, key []byte) (SSHSession, error)
 }
 
+// The SSH port's errors: PublicKey's for a key with a passphrase, and
+// Dial's when the server refuses the key.
+var (
+	ErrSSHKeyPassphrase = errors.New("the key is protected by a passphrase")
+	ErrSSHKeyRefused    = errors.New("the server refused the key")
+)
+
 // SSHSession is a server Pantalan has signed in to.
 type SSHSession interface {
 	// HostKey is the server's SSH host key fingerprint, as ssh-keygen -l

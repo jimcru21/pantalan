@@ -27,7 +27,18 @@ func (s *seam) agentAddress() string { return s.srv.Listener.Addr().String() }
 // in as user, and returns the response.
 func (s *seam) addNode(host, user string, opts ...option) response {
 	s.t.Helper()
-	body, _ := json.Marshal(map[string]any{"host": host, "ssh_port": 22, "ssh_user": user, "agent_address": s.agentAddress()})
+	return s.addNodeWithKey(host, user, "", opts...)
+}
+
+// addNodeWithKey is addNode signing in with privateKey, pasted in the
+// form; "" is Pantalan's key.
+func (s *seam) addNodeWithKey(host, user, privateKey string, opts ...option) response {
+	s.t.Helper()
+	req := map[string]any{"host": host, "ssh_port": 22, "ssh_user": user, "agent_address": s.agentAddress()}
+	if privateKey != "" {
+		req["private_key"] = privateKey
+	}
+	body, _ := json.Marshal(req)
 	if len(opts) == 0 {
 		opts = []option{withToken(adminToken)}
 	}
@@ -38,7 +49,13 @@ func (s *seam) addNode(host, user string, opts ...option) response {
 // its end: the Node's ID, the log's text and how setup ended.
 func (s *seam) setUp(host, user string) (id, log, done string) {
 	s.t.Helper()
-	got := s.addNode(host, user)
+	return s.setUpWithKey(host, user, "")
+}
+
+// setUpWithKey is setUp signing in with privateKey; "" is Pantalan's key.
+func (s *seam) setUpWithKey(host, user, privateKey string) (id, log, done string) {
+	s.t.Helper()
+	got := s.addNodeWithKey(host, user, privateKey)
 	id, _ = field(s.t, got, "id").(string)
 	if got.status != http.StatusAccepted || id == "" {
 		s.t.Fatalf("POST /api/v1/nodes = %d %q, want 202 with the Node's ID", got.status, got.body)
