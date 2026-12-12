@@ -24,10 +24,11 @@ const railpackFrontend = "ghcr.io/railwayapp/railpack-frontend"
 // buildx with the Railpack frontend. The App's env vars are build
 // secrets: only their names are on the command lines, their values are in
 // the environment, and a hash of the values is a build argument so a
-// changed value rebuilds the layers that use it.
-type Railpack struct{}
+// changed value rebuilds the layers that use it. On the Build Node, when
+// On is set: railpack prepare still runs here.
+type Railpack struct{ On *BuildNode }
 
-func (Railpack) Build(ctx context.Context, req service.BuildRequest) error {
+func (r Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 	// The plan stays outside the checkout, which is the build context.
 	plans, err := os.MkdirTemp("", "pantalan-railpack-")
 	if err != nil {
@@ -65,6 +66,11 @@ func (Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 	// Each secret reads a variable named by Pantalan, so the build gets the
 	// App's value even for a name Pantalan's own environment has too.
 	buildEnv := os.Environ()
+	if r.On != nil {
+		if buildEnv, err = r.On.env(ctx); err != nil {
+			return err
+		}
+	}
 	for i, name := range names {
 		src := "PANTALAN_BUILD_SECRET_" + strconv.Itoa(i)
 		args = append(args, "--secret", "id="+name+",env="+src)

@@ -117,8 +117,12 @@ func TestABuildNodeIsSetUpOverSSHAndShowsReady(t *testing.T) {
 		"==> Writing the Node's secret and address",
 		"==> Installing and starting the Node agent",
 		"==> Waiting for the Node agent to connect",
+		"==> Running a test build",
 		"==> Marking the Node ready",
 		"build-1 is ready")
+	if reqs := s.nodeBuilder.requests(); len(reqs) != 1 || !strings.Contains(srv.docker.received(), "build "+reqs[0].Image) {
+		t.Errorf("setup built %+v, and the server's Docker got %q; want one test build on it", reqs, srv.docker.received())
+	}
 	s.nodeInList(id, `{"id":"`+id+`","role":"build","hostname":"build-1","address":"10.0.0.5","status":{"level":"ok","reasons":["Healthy"]}}`)
 	if got := s.get("/api/v1/nodes/"+id, withToken(adminToken)); field(t, got, "address") != "10.0.0.5" {
 		t.Errorf("GET /api/v1/nodes/%s = %d %q, want the address it was added by", id, got.status, got.body)
@@ -211,6 +215,23 @@ func TestASetupThatFailsAfterInstallingTheNodeAgentRemovesItsFilesButNotDocker(t
 		if strings.Contains(cmd, "docker") || strings.Contains(cmd, "apt") || strings.Contains(cmd, "ufw") || strings.Contains(cmd, "useradd") {
 			t.Errorf("setup ran %q, want Docker, the firewall and the users left alone", cmd)
 		}
+	}
+}
+
+func TestASetupWhoseTestBuildFailsLeavesNoNode(t *testing.T) {
+	s := newSeam(t)
+	srv := s.ssh.server("10.0.0.5:22", "build-1", s.publicKey())
+	srv.docker = nil // its Node agent can't reach it
+
+	_, log, done := s.setUp("10.0.0.5", "root")
+
+	if done != "failed" {
+		t.Fatalf("setup ended %q, want failed; its log:\n%s", done, log)
+	}
+	inOrder(t, log, "==> Running a test build", "==> Setup failed while running a test build: ERROR: failed to build", "==> Removing what setup added")
+	s.wantNoAddedNode()
+	if paths := srv.paths(); len(paths) != 0 {
+		t.Errorf("the server was left with %v, want setup's files removed", paths)
 	}
 }
 

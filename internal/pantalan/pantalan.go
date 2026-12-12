@@ -6,11 +6,15 @@ package pantalan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -63,16 +67,21 @@ type EventStream interface {
 // Edges are what Pantalan runs on: the adapters behind every port, the
 // Node's facts, and the ticks that drive the background workers.
 type Edges struct {
-	Store        Store
-	Source       service.SourceFetcher
-	Builders     map[domain.BuildType]service.Builder
-	Runtime      Runtime
-	Health       service.HealthChecker
-	Router       service.Router
-	Certificates service.Certificates // the certificate authorities
-	GitHub       service.GitHub
-	Webhook      service.WebhookSender
-	Hasher       service.PasswordHasher
+	Store    Store
+	Source   service.SourceFetcher
+	Builders map[domain.BuildType]service.Builder
+	// BuildNodeBuilders build on the Build Node once it is ready, through
+	// the Build Node's Docker, which Pantalan serves on the unix socket
+	// BuildNodeSocket; "" serves none.
+	BuildNodeBuilders map[domain.BuildType]service.Builder
+	BuildNodeSocket   string
+	Runtime           Runtime
+	Health            service.HealthChecker
+	Router            service.Router
+	Certificates      service.Certificates // the certificate authorities
+	GitHub            service.GitHub
+	Webhook           service.WebhookSender
+	Hasher            service.PasswordHasher
 	// Containers reads App and Database Logs.
 	Containers service.ContainerLogs
 	Docker     httpapi.NodeDocker
@@ -172,7 +181,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      e.Builders,
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
 		Runtime:       runtime,
 		Health:        e.Health,
 		Router:        e.Router,
@@ -203,9 +212,17 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, DashboardKey: e.DashboardKey, DataDir: e.DataDir, Log: log, After: e.After})
+	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
 	if err := nodeSetup.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
+	}
+
+	var buildNodeDocker net.Listener
+	if e.BuildNodeSocket != "" {
+		var err error
+		if buildNodeDocker, err = listenOwnerOnly(e.BuildNodeSocket); err != nil {
+			return nil, fmt.Errorf("serve the Build Node's Docker: %w", err)
+		}
 	}
 
 	r := &Running{
@@ -262,7 +279,34 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	} {
 		r.workers.Go(run)
 	}
+	if buildNodeDocker != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
+	}
 	return r, nil
+}
+
+// listenOwnerOnly listens on the unix socket at path, in a directory only
+// Pantalan's user can open: whoever opens the socket has the Build Node's
+// Docker, which is root on it.
+func listenOwnerOnly(path string) (net.Listener, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Left behind on close: the next start removes it, and so never loses
+	// its own socket to the one before it stopping late.
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	return ln, os.Chmod(path, 0o600)
 }
 
 // daily runs the daily maintenance on each tick until ctx ends.

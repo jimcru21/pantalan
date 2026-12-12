@@ -6,16 +6,18 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/execx"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
 // Dockerfile builds with the App's Dockerfile: by default the one at the
-// root of the repository, with its folder as the build context.
-type Dockerfile struct{}
+// root of the repository, with its folder as the build context. On the
+// Build Node, when On is set.
+type Dockerfile struct{ On *BuildNode }
 
-func (Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
+func (d Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
 	file, buildContext := dockerPaths(req)
 	if err := inCheckout(req.Dir, file, "Dockerfile"); err != nil {
 		return err
@@ -23,7 +25,20 @@ func (Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
 	if err := inCheckout(req.Dir, buildContext, "build context"); err != nil {
 		return err
 	}
-	return execx.Stream(exec.CommandContext(ctx, "docker", dockerBuildArgs(req)...), req.Logs)
+	args := dockerBuildArgs(req)
+	var env []string // nil: Pantalan's own
+	if d.On != nil {
+		var err error
+		if env, err = d.On.env(ctx); err != nil {
+			return err
+		}
+		// buildx's docker-container builder keeps the image to itself
+		// unless told to load it (#282).
+		args = slices.Insert(args, len(args)-1, "--load")
+	}
+	build := exec.CommandContext(ctx, "docker", args...)
+	build.Env = env
+	return execx.Stream(build, req.Logs)
 }
 
 // dockerPaths are the Dockerfile and the build context, relative to the checkout.
