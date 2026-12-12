@@ -7,6 +7,7 @@ import type {
   NodeDockerInfo,
   NodeEvent,
   NodeEventLog,
+  NodeDetail,
   NodeImage,
   NodeListItem,
 } from "@/api/generated/httpapi";
@@ -54,6 +55,17 @@ export function aNode(fields: Partial<Node> = {}): Node {
 export function anAppNode(fields: Partial<NodeListItem> = {}): NodeListItem {
   const { status, host } = aNode();
   return { id: "node", role: "app", hostname: "node-1", status, host, ...fields };
+}
+
+/** A Build Node Pantalan added, ready, as GET /api/v1/nodes/{id} has it. */
+export function anAddedNode(fields: Partial<NodeDetail> = {}): NodeDetail {
+  return {
+    id: "b1",
+    role: "build",
+    hostname: "build-1",
+    status: { level: "ok", reasons: ["Ready"] },
+    ...fields,
+  };
 }
 
 /** The same Node while Docker can't be read. */

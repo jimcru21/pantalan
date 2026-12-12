@@ -59,6 +59,13 @@ func nodeSample(cpu float64, availGiB, load float64, freeGiB uint64) nodeinfo.Sa
 // minute.
 func (s *seam) sampledMinute(samples ...nodeinfo.Sample) {
 	s.t.Helper()
+	s.sampledMinuteOn(s.host, samples...)
+}
+
+// sampledMinuteOn is sampledMinute on host, the first Node's or an added
+// Node's.
+func (s *seam) sampledMinuteOn(host *fakeHost, samples ...nodeinfo.Sample) {
+	s.t.Helper()
 	start := s.clock.Now().Truncate(time.Minute)
 	old := nodeSample(100, 0, 9, 0) // the minute before's: counts for nothing
 	old.At = start.Add(-5 * time.Second)
@@ -67,7 +74,7 @@ func (s *seam) sampledMinute(samples ...nodeinfo.Sample) {
 		smp.At = start.Add(time.Duration(i) * 5 * time.Second)
 		history = append(history, smp)
 	}
-	s.host.set(nodeinfo.Snapshot{History: history})
+	host.set(nodeinfo.Snapshot{History: history})
 	s.usageMinute()
 }
 
