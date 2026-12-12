@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -39,7 +40,8 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, dockerVersion := h.nodeItem(r.Context(), n)
-	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: dockerVersion, SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress})
+	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: cmp.Or(dockerVersion, n.DockerVersion), SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress,
+		DockerUpgradedAt: n.DockerUpgradedAt, DockerUpgradeError: n.DockerUpgradeError})
 }
 
 // nodeItem is n with its status, current host reading and Docker

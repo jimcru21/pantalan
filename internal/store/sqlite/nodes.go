@@ -5,16 +5,27 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user`
+const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
-	err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser)
-	return n, err
+	var upgradedAt string
+	if err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError); err != nil {
+		return n, err
+	}
+	if upgradedAt != "" {
+		at, err := parseTime(upgradedAt)
+		if err != nil {
+			return n, fmt.Errorf("node %s docker_upgraded_at: %w", n.ID, err)
+		}
+		n.DockerUpgradedAt = &at
+	}
+	return n, nil
 }
 
 // ListNodes lists the Nodes in the order they were added, so the Node
@@ -70,6 +81,15 @@ func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeSt
 func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = 'ready', address = ?, agent_address = ?, ssh_port = ?, ssh_user = ?, secret_sha256 = ? WHERE id = ? AND role != 'app'`,
 		n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256, n.ID)
+	return err
+}
+
+// SetNodeDockerUpgrade records the upgrade of Node id's Docker that ran
+// at at: the version Docker then reported, kept only when it worked, and
+// why it failed, "" when it didn't.
+func (s *Store) SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET docker_upgraded_at = ?, docker_upgrade_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND role != 'app'`,
+		formatTime(at), upgradeErr, upgradeErr, version, id)
 	return err
 }
 

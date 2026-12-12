@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // NodeRole is what a Node is for. It is fixed when the Node is added.
 type NodeRole string
 
@@ -44,4 +46,12 @@ type Node struct {
 	// added Node: 0 and "" for the Node Pantalan is installed on.
 	SSHPort int    `json:"ssh_port"`
 	SSHUser string `json:"ssh_user"`
+	// DockerVersion is the version an added Node's Docker reported after
+	// its last upgrade that worked; DockerUpgradedAt is when the last
+	// upgrade ran, nil before the first, and DockerUpgradeError why it
+	// failed, "" when it didn't. The first Node's Docker is never
+	// upgraded.
+	DockerVersion      string     `json:"docker_version"`
+	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
+	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
 }

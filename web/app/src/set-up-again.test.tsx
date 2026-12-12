@@ -23,6 +23,7 @@ const b1: Node = {
   agent_address: "203.0.113.7:8443",
   ssh_port: 2222,
   ssh_user: "alice",
+  docker_version: "",
 };
 
 const againApi = {

@@ -41,6 +41,11 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if !b.nodes.Connected(n.ID) {
 		return fmt.Errorf("the Build Node %s can't be reached: its Node agent isn't connected. Nothing was built on the App Node", name)
 	}
+	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
+	if err != nil {
+		return err
+	}
+	defer done()
 	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
 	return b.onBuildNode.Build(ctx, req)
 }
