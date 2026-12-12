@@ -3,11 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 )
 
@@ -31,6 +35,10 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	}
 	a.ProcRoot, a.DockerSocket = inv.world.ProcRoot, inv.world.DockerSocket
 	a.Log = slog.New(slog.NewTextHandler(inv.stdio.Out, nil))
+	// The Node is read as the first Node is, by its own sampler.
+	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: a.ProcRoot}, a.Log, time.Now)
+	go sampler.Run(ctx, nil)
+	a.Node = &nodeinfo.AgentReader{Host: sampler, Docker: nodeinfo.NewDocker(a.DockerSocket, nil, time.Now), Now: time.Now}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	a.Run(ctx)
@@ -55,7 +63,8 @@ func readAgentConfig(path string) (*nodelink.Agent, error) {
 		return nil, fmt.Errorf("%s is readable by others (mode %v); it holds the Node's secret: chmod 600 it", path, fi.Mode().Perm())
 	}
 	a := &nodelink.Agent{}
-	fields := map[string]*string{"server": &a.Server, "secret": &a.Secret, "dashboard-key": &a.KeyPin}
+	var pin string
+	fields := map[string]*string{"server": &a.Server, "secret": &a.Secret, "dashboard-key": &pin}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -75,5 +84,6 @@ func readAgentConfig(path string) (*nodelink.Agent, error) {
 			return nil, fmt.Errorf("%s has no %s", path, k)
 		}
 	}
+	a.Trusts = func(cert *x509.Certificate) bool { return dashtls.KeyPin(cert) == pin }
 	return a, nil
 }

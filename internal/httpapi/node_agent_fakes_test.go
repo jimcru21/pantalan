@@ -54,12 +54,18 @@ func toServer(addr string) agentOption {
 
 // pinning has the agent trust the key of cert instead of the seam's.
 func pinning(cert *x509.Certificate) agentOption {
-	return func(a *nodelink.Agent) { a.KeyPin = dashtls.KeyPin(cert) }
+	return withKeyPin(dashtls.KeyPin(cert))
 }
 
 // withKeyPin has the agent trust the key pin, as dashtls.KeyPin gives it.
 func withKeyPin(pin string) agentOption {
-	return func(a *nodelink.Agent) { a.KeyPin = pin }
+	return func(a *nodelink.Agent) { a.Trusts = trusting(pin) }
+}
+
+// trusting trusts the certificates of the key pin, as dashtls.KeyPin
+// gives it, as `pantalan agent` does.
+func trusting(pin string) func(*x509.Certificate) bool {
+	return func(cert *x509.Certificate) bool { return dashtls.KeyPin(cert) == pin }
 }
 
 // running has the agent run version, from that version's binary,
@@ -115,12 +121,10 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			Restart:      func() { restarted <- struct{}{} },
 			Server:       s.srv.Listener.Addr().String(),
 			Secret:       secret,
-			KeyPin:       dashtls.KeyPin(s.srv.Certificate()),
+			Trusts:       trusting(dashtls.KeyPin(s.srv.Certificate())),
 			ProcRoot:     proc,
 			DockerSocket: filepath.Join(proc, "no-docker.sock"),
-			Host:         fa.host,
-			Docker:       fa.docker,
-			Now:          s.clock.Now,
+			Node:         &nodeinfo.AgentReader{Host: fa.host, Docker: fa.docker, Now: s.clock.Now},
 			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 				if err == nil {

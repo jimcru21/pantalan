@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,8 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pantalan/pantalan/internal/dashtls"
-	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -33,20 +32,15 @@ type Agent struct {
 	Server string
 	// Secret is the Node's, which the Node agent proves itself with.
 	Secret string
-	// KeyPin is the Dashboard certificate's key, as dashtls.KeyPin gives
-	// it: the Node agent talks to no server without it.
-	KeyPin string
+	// Trusts reports whether a certificate is the Dashboard's, by its key
+	// (dashtls.KeyPin): the Node agent talks to no server it doesn't trust.
+	Trusts func(*x509.Certificate) bool
 	// ProcRoot is where the Node's hostname is read; usually /proc.
 	ProcRoot string
 	// DockerSocket is the Node's Docker Engine API unix socket.
 	DockerSocket string
-	// Host and Docker read the Node for its Usage and Docker version, as
-	// the first Node is read; nil means a nodeinfo.Sampler of ProcRoot,
-	// which Run runs, and a nodeinfo.Docker on DockerSocket.
-	Host   interface{ Snapshot() nodeinfo.Snapshot }
-	Docker nodeDocker
-	// Now is the Node's clock; nil means time.Now.
-	Now func() time.Time
+	// Node reads the Node for Pantalan (nodeinfo.AgentReader).
+	Node NodeReader
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Backoff waits out the delay before a reconnect; nil means
@@ -70,8 +64,6 @@ type Agent struct {
 	UpgradeDocker func(ctx context.Context) error
 	Log           *slog.Logger
 
-	summary *minuteSummary
-
 	mu       sync.Mutex
 	removing bool           // once Pantalan has removed the Node
 	replaced string         // the binary it swapped in, once it has
@@ -83,9 +75,12 @@ type Agent struct {
 // a Node agent Pantalan couldn't reach.
 const RemoveScript = "systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload"
 
-type nodeDocker interface {
-	Summary(ctx context.Context) (nodeinfo.DockerSummary, error)
-	Stats(ctx context.Context, apiVersion string, ids []string) map[string]nodeinfo.ContainerStats
+// NodeReader reads the Node agent's Node.
+type NodeReader interface {
+	// Read is what it answers Pantalan's reading with.
+	Read(ctx context.Context) service.NodeAgentReading
+	// DockerVersion reads Docker's version now, as it is after an upgrade.
+	DockerVersion(ctx context.Context) (string, error)
 }
 
 const (
@@ -100,18 +95,6 @@ var errNotPantalan = errors.New("the server's certificate isn't Pantalan's: its 
 // or can't be made, it waits and connects again, longer each time up to
 // 30 s, and from the start once it was connected.
 func (a *Agent) Run(ctx context.Context) {
-	if a.Now == nil {
-		a.Now = time.Now
-	}
-	if a.Host == nil {
-		sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: a.ProcRoot}, a.Log, a.Now)
-		go sampler.Run(ctx, nil)
-		a.Host = sampler
-	}
-	if a.Docker == nil {
-		a.Docker = nodeinfo.NewDocker(a.DockerSocket, nil, a.Now)
-	}
-	a.summary = &minuteSummary{nodeDocker: a.Docker, now: a.Now}
 	backoff := a.Backoff
 	if backoff == nil {
 		backoff = time.After
@@ -166,7 +149,7 @@ func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
 		// self-signed, and the address may be one it doesn't name.
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 || dashtls.KeyPin(cs.PeerCertificates[0]) != a.KeyPin {
+			if len(cs.PeerCertificates) == 0 || !a.Trusts(cs.PeerCertificates[0]) {
 				return errNotPantalan
 			}
 			return nil
@@ -253,13 +236,12 @@ func (a *Agent) upgradeDocker(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	a.summary.forget()
-	summary, err := a.summary.Summary(r.Context())
+	version, err := a.Node.DockerVersion(r.Context())
 	if err != nil {
 		http.Error(w, "Docker doesn't answer after its upgrade: "+err.Error(), http.StatusBadGateway)
 		return
 	}
-	io.WriteString(w, summary.Info.ServerVersion)
+	io.WriteString(w, version)
 }
 
 // upgradeDockerPackages runs UpgradeDockerScript; its error ends with
@@ -372,53 +354,8 @@ func restartInPlace(exe string, log *slog.Logger) {
 // reading answers the Node's Usage over the last minute, its Docker's
 // version, and the Node as its status is judged.
 func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
-	var out service.NodeAgentReading
-	now := a.Now()
-	if u, ok := (nodeinfo.UsageReader{Host: a.Host, Docker: a.summary}).ReadNode(r.Context(), now.Add(-time.Minute), now); ok {
-		out.Usage = &u
-	}
-	summary, err := a.summary.Summary(r.Context())
-	if err == nil {
-		out.DockerVersion = summary.Info.ServerVersion
-	}
-	host := a.Host.Snapshot()
-	out.Node = nodeinfo.StatusReading(host, summary, err)
-	if latest, ok := host.Latest(); ok && latest.HasCPU {
-		out.CPU = new(latest.CPUPercent / 100)
-	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out)
-}
-
-// minuteSummary reads Docker's summary at most once every
-// nodeinfo.StatusDockerEvery, as the first Node's status check does:
-// each read is several Engine API calls, and Pantalan reads the Node
-// every few seconds.
-type minuteSummary struct {
-	nodeDocker
-	now func() time.Time
-
-	mu      sync.Mutex
-	readAt  time.Time // zero before the first read
-	summary nodeinfo.DockerSummary
-	err     error
-}
-
-// forget has the next Summary read Docker again.
-func (m *minuteSummary) forget() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.readAt = time.Time{}
-}
-
-func (m *minuteSummary) Summary(ctx context.Context) (nodeinfo.DockerSummary, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if now := m.now(); m.readAt.IsZero() || now.Sub(m.readAt) >= nodeinfo.StatusDockerEvery {
-		m.summary, m.err = m.nodeDocker.Summary(ctx)
-		m.readAt = now
-	}
-	return m.summary, m.err
+	json.NewEncoder(w).Encode(a.Node.Read(r.Context()))
 }
 
 // docker connects the stream to the Node's Docker, both ways, until
