@@ -121,6 +121,34 @@ that server step by step. In short:
   lasts, so **a Build Node that is switched off notifies once an hour until
   it is removed.** This Node notifies each time its status gets worse.
 
+### Builds on the Build Node
+
+Once the Build Node is ready, every build of every App runs on it, the
+Deployments it rebuilds and rolls back to included; until then, and with
+none, builds run on this Node as before. An App whose Source is an Image
+is pulled on this Node as before. Pantalan still fetches the repository
+and runs `railpack prepare` here, so a GitHub Connection's token never
+leaves this Node; the checkout, a Railpack build's secrets (the App's env
+vars) and the build's output cross the Node agent's link, and the
+Deployment Log reads as before, starting with `==> building on the Build
+Node <its hostname>`.
+
+- **The whole image comes back every build.** There is no registry: the
+  finished image travels from the Build Node to this Node in full on every
+  build, not only its changed layers, so a 500 MB image moves 500 MB each
+  time (about 4 s at 1 Gbit/s, 40 s at 100 Mbit/s).
+- **When the Build Node can't be reached**, a Deployment fails with
+  `the Build Node <name> can't be reached: its Node agent isn't connected`
+  in its Deployment Log and the usual Notification, and nothing is built
+  here. Remove the Build Node to build here again.
+- **Its build cache** is kept by BuildKit in a container on the Build Node
+  (`buildx_buildkit_pantalan-build-node0`) and pruned by BuildKit's own
+  limits, which scale with the server's disk; Pantalan prunes nothing
+  there.
+- **Concurrency** is unchanged: up to `PANTALAN_WORKERS` builds at once.
+  A build Pantalan stops, by stopping or restarting, stops on the Build
+  Node too, and its Deployment is marked failed at startup as before.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

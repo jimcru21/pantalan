@@ -319,8 +319,12 @@ that fails:
    `/etc/pantalan/agent.conf`, readable by root only.
 6. Installs and starts the Node agent, `pantalan agent`, as the root
    systemd service `pantalan-agent.service`.
-7. Waits up to two minutes for the Node agent to connect, then marks the
-   Node ready.
+7. Waits up to two minutes for the Node agent to connect.
+8. Runs a small test build on it, as every build will run there. The
+   first one pulls BuildKit's image (`moby/buildkit`, about 370 MB) from
+   Docker Hub, so the server needs to reach Docker Hub, and the
+   registries your Apps' base images come from. A failed test build fails
+   the setup. Then it marks the Node ready.
 
 Setup changes no firewall rule and adds no user. A setup that fails leaves
 no Node in Pantalan, and removes the Node agent's files it added (the

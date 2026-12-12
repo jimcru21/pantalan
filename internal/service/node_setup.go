@@ -59,8 +59,11 @@ type NodeSetupDeps struct {
 	// DashboardKey is the Dashboard certificate's key pin
 	// (dashtls.KeyPin), which the Node agent trusts Pantalan by.
 	DashboardKey func() string
-	DataDir      string // setup logs go in DataDir/node-setups
-	Log          *slog.Logger
+	// TestBuild builds on the Build Node, as builds there do; setup ends
+	// with a small test build through it.
+	TestBuild Builder
+	DataDir   string // setup logs go in DataDir/node-setups
+	Log       *slog.Logger
 	// After times the wait for the Node agent; nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
@@ -327,6 +330,7 @@ func (r *setupRun) run(ctx context.Context) error {
 			return r.remote(ctx, "sh -c 'cat > "+agentUnit+" && systemctl daemon-reload && systemctl enable --now pantalan-agent.service'", strings.NewReader(agentUnitFile))
 		}},
 		{"Waiting for the Node agent to connect", r.waitForAgent},
+		{"Running a test build", r.testBuild},
 		{"Marking the Node ready", func(ctx context.Context) error {
 			return r.s.deps.Repo.SetNodeState(ctx, r.node.ID, domain.NodeReady)
 		}},
@@ -397,6 +401,26 @@ func (r *setupRun) waitForAgent(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// testBuildImage is what the test build makes, on the App Node.
+const testBuildImage = "pantalan/build-node-test:latest"
+
+// testBuild builds a one-file image on the Node, as every build will
+// run there, and loads it into the App Node's Docker.
+func (r *setupRun) testBuild(ctx context.Context) error {
+	dir, err := os.MkdirTemp("", "pantalan-test-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\nCOPY test-build /\n"), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "test-build"), []byte("Built on the Build Node by Pantalan's setup.\n"), 0o644); err != nil {
+		return err
+	}
+	return r.s.deps.TestBuild.Build(ctx, BuildRequest{Dir: dir, Image: testBuildImage, Logs: r.log})
 }
 
 // remote runs cmd on the server as root, its output to the log. A
