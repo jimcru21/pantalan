@@ -88,10 +88,15 @@ on (the App Node) and the Build Node you add (one, in this version).
 [Add a Build Node](installation.md#add-a-build-node) says what setup does to
 that server step by step. In short:
 
-- **SSH, once.** Pantalan signs in with its own SSH key, made once per
-  install and kept in `pantalan.db`, as root or as a user who can `sudo`
-  without a password. It uses SSH for setup only, so you can delete its key
-  from the server's `authorized_keys` once the Node is ready.
+- **SSH, once.** Pantalan signs in as root or as a user who can `sudo`
+  without a password, with one of two kinds of key:
+  - **Pantalan's key**, made once per install and kept in `pantalan.db`.
+    It uses SSH for setup only, so you can delete its key from the server's
+    `authorized_keys` once the Node is ready.
+  - **A private key you paste**, one the server already trusts and with no
+    passphrase. It passes through the Dashboard once, for that setup, and is
+    never kept: not stored, not logged, not returned by the API. A stolen
+    `pantalan.db` holds no copy of it.
 - **What it changes.** It installs Docker CE when the server has no Docker
   (and refuses any Docker other than Docker CE 28 or newer, removing
   nothing), copies `/usr/local/bin/pantalan`, writes

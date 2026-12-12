@@ -46,6 +46,7 @@ describe("adding a Build Node", () => {
     await user.click(await screen.findByRole("link", { name: "Add Build Node" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "Add Build Node" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Pantalan's key" })).toBeChecked();
     expect(await screen.findByText(publicKey)).toBeVisible();
     expect(screen.getByLabelText("SSH port")).toHaveValue("22");
     expect(screen.getByLabelText("SSH user")).toHaveValue("root");
@@ -68,6 +69,56 @@ describe("adding a Build Node", () => {
       ssh_user: "root",
       agent_address: "10.0.0.1:8443",
     } satisfies AddBuildNode);
+  });
+
+  it("signs in with a private key the Admin pastes instead of Pantalan's", async () => {
+    const { user, calls } = renderApp("/nodes/new", { api: addApi() });
+    const pasted =
+      "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE\n-----END OPENSSH PRIVATE KEY-----";
+
+    await user.click(await screen.findByRole("radio", { name: "A private key of my own" }));
+    expect(screen.queryByText(publicKey)).not.toBeInTheDocument();
+    expect(screen.getByText(/used for this setup only and never kept/i)).toBeVisible();
+    await user.type(screen.getByLabelText("Host"), "10.0.0.5");
+    // a paste, not typing: user.type would read the key's braces as keys
+    await user.click(screen.getByLabelText("Private key"));
+    await user.paste(pasted);
+    await user.click(screen.getByRole("button", { name: "Add Build Node" }));
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Build Node setup" }),
+    ).toBeVisible();
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toEqual({
+      host: "10.0.0.5",
+      ssh_port: 22,
+      ssh_user: "root",
+      agent_address: "203.0.113.7:8443",
+      private_key: pasted,
+    } satisfies AddBuildNode);
+  });
+
+  it.each([
+    "this key is protected by a passphrase, which Pantalan can't use: paste a key with no passphrase, or use Pantalan's key",
+    "this isn't an SSH private key: paste the whole private key, from its BEGIN line to its END line",
+  ])("shows a pasted key refused (%s) beside the key", async (refusal) => {
+    const { user } = renderApp("/nodes/new", {
+      api: addApi(() =>
+        json<ErrorResponse>({ error: refusal, field: "private_key" }, { status: 400 }),
+      ),
+    });
+
+    await user.click(await screen.findByRole("radio", { name: "A private key of my own" }));
+    await user.type(screen.getByLabelText("Host"), "10.0.0.5");
+    await user.click(screen.getByLabelText("Private key"));
+    await user.paste("not a key");
+    await user.click(screen.getByRole("button", { name: "Add Build Node" }));
+
+    expect(await screen.findByText(refusal)).toBeVisible();
+    const key = screen.getByLabelText("Private key");
+    expect(key).toHaveAttribute("aria-invalid", "true");
+    expect(key).toHaveFocus();
+    expect(window.location.pathname).toBe("/nodes/new");
   });
 
   it("says why a second Build Node is refused, keeping what was typed", async () => {

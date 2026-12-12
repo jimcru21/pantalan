@@ -121,11 +121,15 @@ func (s *NodeSetupService) key(ctx context.Context) ([]byte, error) {
 
 // BuildNodeRequest is the server to add as a Build Node: where to reach
 // it over SSH, and the host:port its Node agent connects to.
+// PrivateKey, when set, is the Admin's own key to sign in with instead of
+// Pantalan's: it lives only as long as the setup, and is never stored or
+// logged.
 type BuildNodeRequest struct {
 	Host         string
 	SSHPort      int
 	SSHUser      string
 	AgentAddress string
+	PrivateKey   []byte
 }
 
 func (r *BuildNodeRequest) check() error {
@@ -154,7 +158,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	if err := req.check(); err != nil {
 		return domain.Node{}, err
 	}
-	key, err := s.key(ctx)
+	key, err := s.signInKey(ctx, req.PrivateKey)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -182,6 +186,22 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	s.running[n.ID] = true
 	s.setups.Go(func() { s.setup(n, req, key, secret, log) })
 	return n, nil
+}
+
+// signInKey is the key setup signs in with: pasted, once checked, or
+// else Pantalan's.
+func (s *NodeSetupService) signInKey(ctx context.Context, pasted []byte) ([]byte, error) {
+	if len(pasted) == 0 {
+		return s.key(ctx)
+	}
+	_, err := s.deps.SSH.PublicKey(pasted)
+	switch {
+	case errors.Is(err, ErrSSHKeyPassphrase):
+		return nil, domain.InvalidField("private_key", "this key is protected by a passphrase, which Pantalan can't use: paste a key with no passphrase, or use Pantalan's key")
+	case err != nil:
+		return nil, domain.InvalidField("private_key", "this isn't an SSH private key: paste the whole private key, from its BEGIN line to its END line")
+	}
+	return pasted, nil
 }
 
 // Running reports whether Node id's setup runs.
@@ -329,7 +349,12 @@ func (r *setupRun) run(ctx context.Context) error {
 func (r *setupRun) signIn(ctx context.Context) error {
 	addr := net.JoinHostPort(r.req.Host, strconv.Itoa(r.req.SSHPort))
 	conn, err := r.s.deps.SSH.Dial(ctx, addr, r.req.SSHUser, r.key)
-	if err != nil {
+	switch {
+	case errors.Is(err, ErrSSHKeyRefused) && len(r.req.PrivateKey) > 0:
+		return fmt.Errorf("%s refused the pasted key for %s: check its public key is in %s's ~/.ssh/authorized_keys", addr, r.req.SSHUser, r.req.SSHUser)
+	case errors.Is(err, ErrSSHKeyRefused):
+		return fmt.Errorf("%s refused Pantalan's key for %s: add Pantalan's public key to %s's ~/.ssh/authorized_keys", addr, r.req.SSHUser, r.req.SSHUser)
+	case err != nil:
 		return err
 	}
 	r.conn = conn

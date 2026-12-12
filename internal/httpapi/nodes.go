@@ -111,7 +111,7 @@ func (h *handler) addNode(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	n, err := h.deps.NodeSetup.Add(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress})
+	n, err := h.deps.NodeSetup.Add(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress, PrivateKey: []byte(req.PrivateKey)})
 	if err != nil {
 		h.writeError(w, err)
 		return
