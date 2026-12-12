@@ -188,7 +188,34 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 		if after := sh(t, b, serverState); after != before {
 			t.Errorf("setup changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
+
+		t.Run("removing it", func(t *testing.T) {
+			id := a.addedNodes(t)[0]["id"].(string)
+			a.api(t, "DELETE", "/api/v1/nodes/"+id, "")
+
+			if nodes := a.addedNodes(t); len(nodes) != 0 {
+				t.Errorf("after the removal the App Node lists %v, want no added Node", nodes)
+			}
+			assertNodeAgentGone(t, b)
+			assertDockerStillRuns(t, b)
+		})
 	})
+}
+
+// assertNodeAgentGone waits until the Node agent has taken itself off b:
+// its service stopped and gone, its binary and file removed.
+func assertNodeAgentGone(t *testing.T, b Node) {
+	t.Helper()
+	const gone = `! systemctl is-active -q pantalan-agent.service
+		test -z "$(systemctl list-unit-files --no-legend pantalan-agent.service)"
+		test ! -e /usr/local/bin/pantalan
+		test ! -e /etc/pantalan/agent.conf`
+	for deadline := time.Now().Add(time.Minute); b.Run(t, Cmd{Script: gone}).Code != 0; time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			t.Fatalf("a minute after the removal the Node agent is still on the server:\n%s",
+				b.Run(t, Cmd{Script: "systemctl status pantalan-agent.service; ls -l /usr/local/bin/pantalan /etc/pantalan"}).Output())
+		}
+	}
 }
 
 func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {

@@ -144,6 +144,32 @@ Node <its hostname>`.
   A build Pantalan stops, by stopping or restarting, stops on the Build
   Node too, and its Deployment is marked failed at startup as before.
 
+### Removing a Node
+
+Remove an added Node from its page (Remove), or with the Admin Token:
+`DELETE /api/v1/nodes/<id>`. The Node Pantalan is installed on can't be
+removed, nor a Node while it is being set up.
+
+- **Builds** go back to this Node from the next Deployment. A build
+  already running on the removed Build Node isn't moved: it ends on its
+  own, and the Node agent waits for it before it goes.
+- **The Node agent** stops and removes its service, its binary and its
+  file (`pantalan-agent.service`, `/usr/local/bin/pantalan`,
+  `/etc/pantalan/agent.conf`). **Docker stays**, with its images and the
+  build cache, as do Pantalan's key in `authorized_keys` if you left it.
+- **The Node's secret** is refused from then on, so a leftover Node agent
+  can't connect again, and **its Usage is deleted** with it.
+- **A Node that can't be reached** is removed all the same, but its Node
+  agent stays on the server, retrying and refused. Remove it by hand, as
+  root on that server:
+
+  ```sh
+  sudo sh -c 'systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload'
+  ```
+
+Once it is removed you can add a Build Node again, the same server or
+another.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env
