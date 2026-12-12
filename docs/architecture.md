@@ -205,8 +205,10 @@ none is sent to HTTPS. `serve` binds it before the Certificates start.
   (`cert.pem`, `key.pem` at `0600`), written atomically. `serve` generates it
   when missing and serves it through `GetCertificate` from an atomic
   pointer, so renewal (checked at startup and daily, with fewer than 30 days
-  left) swaps it without a restart. `pantalan tls regenerate` only rewrites
-  the files; the service picks them up on restart.
+  left) swaps it without a restart. Renewal keeps the private key, so the
+  Node agents, which trust the key (see Node agent), keep trusting the
+  renewed certificate. `pantalan tls regenerate` makes a new key, and
+  only rewrites the files; the service picks them up on restart.
 - The fingerprint (`SHA256:AB:CD:…` over the DER) is how the Admin tells the
   real certificate from a man in the middle: `pantalan tls fingerprint`, and
   the service log at startup and renewal.
@@ -484,7 +486,50 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
 
 The Dashboard's Nodes page, in the sidebar, lists them with their role,
 status and current CPU, memory and disks, polled every 5 s. The Overview
-stays about the Node Pantalan is installed on.
+stays about the Node Pantalan is installed on. An added Node is `ok`
+("Ready") while its Node agent is connected and `unreachable` ("Can't be
+reached", the worst level) while it isn't, and shows the `hostname` its
+Node agent last reported.
+
+### Node agent
+
+An added Node runs a Node agent: the `pantalan` binary as `pantalan
+agent`, a root systemd service (ADR 0012). Both ends of its link are in
+`internal/nodelink`.
+
+- **Its file.** `/etc/pantalan/agent.conf` (`PANTALAN_AGENT_CONFIG` names
+  another), which setup writes `0600` root: `server=` the Dashboard
+  listener's host:port, `secret=` the Node's secret, `dashboard-key=` the
+  Dashboard certificate's key pin. The agent refuses a file others can
+  read.
+- **Trust.** The agent connects out over TLS to `server` and talks only to
+  a server whose certificate is for the pinned key: the hex SHA-256 of
+  its public key (`dashtls.KeyPin`). Verification is never skipped; the
+  chain and names aren't checked, since the certificate is self-signed and
+  `server` may be an address it doesn't name. Renewal keeps the key, so
+  the pin outlives every renewal; `pantalan tls regenerate` makes a new
+  one, after which every Node must be set up again.
+- **Its secret.** Random (`crypto/rand.Text`, 130 bits), made per Node by
+  `NodeService.AddBuildNode`; only its SHA-256 is stored
+  (`nodes.secret_sha256`). It is never logged or returned by the API.
+- **The endpoint.** `GET /node-agent` on the Dashboard listener, outside
+  `/api/`: it takes `Authorization: Bearer <the Node's secret>` and
+  nothing else (the Admin Token and a session get 401), and a Node's
+  secret opens no other endpoint. The agent sends `Upgrade:
+  pantalan-node-agent` and `Pantalan-Hostname`; Pantalan answers 101 and
+  takes the connection over (`nodelink.Upgrade`).
+- **The link.** Over the upgraded connection Pantalan is an HTTP/2 client
+  (prior knowledge, inside the connection's TLS) and the agent an HTTP/2
+  server, all from `net/http`. Each `Link.DialDocker` is one stream: a
+  connection to the Node's Docker socket, both ways at once, half-closes
+  passed on, ended on the Node when it ends on the App Node. That is what
+  a buildx build through the Node's Docker needs (#282); many run at once
+  over the one link. Each end pings a quiet link every 30 s and drops it
+  after 15 s without an answer.
+- **Connected.** `NodeService` keeps each connected Node's link in memory:
+  a Node is ready while it has one. The link drops when the network does,
+  and when Pantalan stops. The agent then reconnects by itself, after 1 s
+  and up to 30 s between tries.
 
 ### Node overview
 
@@ -746,7 +791,8 @@ uploads and publishes last.
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
 | `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
-| `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
+| `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
+| `internal/nodelink` | Both ends of a Node agent's link: `Upgrade` (Pantalan's end, a `Link`) and `Agent` (`pantalan agent`'s end) |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |

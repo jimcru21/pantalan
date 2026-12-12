@@ -127,6 +127,7 @@ type Running struct {
 	Notifications *service.NotificationService
 	Admins        *service.AdminService
 	Apps          *service.AppService
+	Nodes         *service.NodeService
 
 	handler, adminTools http.Handler
 	workers             sync.WaitGroup
@@ -198,11 +199,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Notifications: notifications,
 		Admins:        admins,
 		Apps:          service.NewAppService(store, store, deployer, certificates, runtime.NodeTotals),
+		Nodes:         service.NewNodeService(store),
 	}
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
 		Projects:       service.NewProjectService(store, store, store, runtime),
-		Nodes:          service.NewNodeService(store),
+		Nodes:          r.Nodes,
 		Databases:      databases,
 		Deployer:       deployer,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),

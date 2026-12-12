@@ -2,23 +2,96 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"io"
+	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// NodeService lists the Nodes. The Node Pantalan is installed on can't be
-// removed.
+// NodeService keeps the Nodes and the links of their Node agents. The
+// Node Pantalan is installed on can't be removed.
 type NodeService struct {
 	nodes NodeRepository
+
+	mu    sync.Mutex
+	links map[string]NodeLink // by Node ID, while its Node agent is connected
 }
 
 func NewNodeService(nodes NodeRepository) *NodeService {
-	return &NodeService{nodes: nodes}
+	return &NodeService{nodes: nodes, links: map[string]NodeLink{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
 	return s.nodes.ListNodes(ctx)
+}
+
+// AddBuildNode stores a new Build Node and returns it with the secret its
+// Node agent proves itself with: random, made for this Node, and kept
+// only as its SHA-256. Setup writes it to the Node.
+func (s *NodeService) AddBuildNode(ctx context.Context) (domain.Node, string, error) {
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild}
+	secret := rand.Text()
+	if err := s.nodes.AddNode(ctx, n, secretSHA256(secret)); err != nil {
+		return domain.Node{}, "", err
+	}
+	return n, secret, nil
+}
+
+// Authenticate returns the Node whose secret secret is, or
+// domain.ErrNotFound.
+func (s *NodeService) Authenticate(ctx context.Context, secret string) (domain.Node, error) {
+	if secret == "" {
+		return domain.Node{}, fmt.Errorf("no secret: %w", domain.ErrNotFound)
+	}
+	return s.nodes.NodeBySecret(ctx, secretSHA256(secret))
+}
+
+// Connect records that the Node agent of Node id is connected over link,
+// reporting hostname, until link is done. A link it had before is closed.
+func (s *NodeService) Connect(ctx context.Context, id, hostname string, link NodeLink) error {
+	if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	old := s.links[id]
+	s.links[id] = link
+	s.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	go func() {
+		<-link.Done()
+		s.mu.Lock()
+		if s.links[id] == link {
+			delete(s.links, id)
+		}
+		s.mu.Unlock()
+	}()
+	return nil
+}
+
+// Connected reports whether Node id's Node agent is connected.
+func (s *NodeService) Connected(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.links[id]
+	return ok
+}
+
+// DialDocker opens a connection to Node id's Docker through its Node
+// agent; see NodeLink.
+func (s *NodeService) DialDocker(ctx context.Context, id string) (io.ReadWriteCloser, error) {
+	s.mu.Lock()
+	link, ok := s.links[id]
+	s.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("Node %s can't be reached: its Node agent isn't connected", id)
+	}
+	return link.DialDocker(ctx)
 }
 
 // Remove refuses the App Node, the Node Pantalan is installed on.
@@ -32,4 +105,11 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	}
 	// shortcut: no Node can be added yet, so there is none to remove; #293 removes an added Node.
 	return fmt.Errorf("%w: removing an added Node isn't supported yet", domain.ErrInvalid)
+}
+
+// secretSHA256 is what is kept of a Node's secret. A secret is random
+// and long, so a plain hash is as good as a slow one.
+func secretSHA256(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
 }

@@ -1,0 +1,187 @@
+package httpapi_test
+
+import (
+	"context"
+	"crypto/x509"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/nodelink"
+)
+
+// fakeNodeAgent is an added Node's real Node agent, run in-process on a
+// fake machine: its host is a proc dir in a temp dir, and the network
+// between it and Pantalan is the test's to cut.
+type fakeNodeAgent struct {
+	t *testing.T
+	// retry lets the agent's next reconnect attempt go ahead.
+	retry chan time.Time
+	log   *lockedBuffer
+
+	mu    sync.Mutex
+	conns []net.Conn // every connection it dialled
+}
+
+// agentOption changes the agent before it starts.
+type agentOption func(*nodelink.Agent)
+
+// toServer points the agent at addr instead of the seam's server.
+func toServer(addr string) agentOption {
+	return func(a *nodelink.Agent) { a.Server = addr }
+}
+
+// pinning has the agent trust the key of cert instead of the seam's.
+func pinning(cert *x509.Certificate) agentOption {
+	return func(a *nodelink.Agent) { a.KeyPin = dashtls.KeyPin(cert) }
+}
+
+// withDocker gives the agent's machine the Docker listening at socket.
+func withDocker(socket string) agentOption {
+	return func(a *nodelink.Agent) { a.DockerSocket = socket }
+}
+
+// startNodeAgent runs the Node agent of the Node whose secret is secret,
+// on a machine named hostname, until the test ends.
+func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fakeNodeAgent {
+	s.t.Helper()
+	proc := filepath.Join(s.t.TempDir(), "proc")
+	if err := os.MkdirAll(filepath.Join(proc, "sys", "kernel"), 0o755); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+	fa := &fakeNodeAgent{t: s.t, retry: make(chan time.Time), log: &lockedBuffer{}}
+	a := &nodelink.Agent{
+		Server:       s.srv.Listener.Addr().String(),
+		Secret:       secret,
+		KeyPin:       dashtls.KeyPin(s.srv.Certificate()),
+		ProcRoot:     proc,
+		DockerSocket: filepath.Join(proc, "no-docker.sock"),
+		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			if err == nil {
+				fa.mu.Lock()
+				fa.conns = append(fa.conns, c)
+				fa.mu.Unlock()
+			}
+			return c, err
+		},
+		Backoff: func(time.Duration) <-chan time.Time { return fa.retry },
+		Log:     slog.New(slog.NewTextHandler(fa.log, nil)),
+	}
+	for _, opt := range opts {
+		opt(a)
+	}
+	ctx, cancel := context.WithCancel(s.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.Run(ctx)
+	}()
+	s.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return fa
+}
+
+// cut drops every connection the agent has open, as a network failure
+// would.
+func (fa *fakeNodeAgent) cut() {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	for _, c := range fa.conns {
+		c.Close()
+	}
+}
+
+// reconnect lets the agent try to connect again, once it is waiting to.
+func (fa *fakeNodeAgent) reconnect() {
+	fa.t.Helper()
+	select {
+	case fa.retry <- time.Time{}:
+	case <-time.After(5 * time.Second):
+		fa.t.Fatal("the Node agent never waited to reconnect")
+	}
+}
+
+// dialled is how many connections the agent has opened.
+func (fa *fakeNodeAgent) dialled() int {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	return len(fa.conns)
+}
+
+// addBuildNode adds a Build Node as setup would, and returns its ID and
+// the secret its Node agent proves itself with.
+func (s *seam) addBuildNode() (id, secret string) {
+	s.t.Helper()
+	n, secret, err := s.nodes.AddBuildNode(s.t.Context())
+	if err != nil {
+		s.t.Fatalf("add a Build Node: %v", err)
+	}
+	return n.ID, secret
+}
+
+// shortDir is a new temp dir with a path short enough for a unix socket.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "pn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// fakeNodeDocker is an added Node's Docker: each connection echoes what
+// it gets, as it gets it, and says bye when its writer half-closes.
+type fakeNodeDocker struct {
+	socket string
+	ended  atomic.Int32 // connections that have ended
+}
+
+func newFakeNodeDocker(t *testing.T) *fakeNodeDocker {
+	t.Helper()
+	d := &fakeNodeDocker{socket: filepath.Join(shortDir(t), "docker.sock")}
+	ln, err := net.Listen("unix", d.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer d.ended.Add(1)
+				defer c.Close()
+				if _, err := io.Copy(c, c); err == nil {
+					io.WriteString(c, "bye\n")
+				}
+			}()
+		}
+	}()
+	return d
+}
+
+// waitEnded waits until n connections have ended.
+func (d *fakeNodeDocker) waitEnded(t *testing.T, n int32) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); d.ended.Load() < n; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections to the Node's Docker ended, want %d", d.ended.Load(), n)
+		}
+	}
+}

@@ -529,6 +529,11 @@ export const FirstNodeID = "node";
 export interface Node {
   id: string;
   role: NodeRole;
+  /**
+   * Hostname is the one an added Node's Node agent last reported; ""
+   * for the Node Pantalan is installed on, and until it connects.
+   */
+  hostname: string;
 }
 
 //////////
