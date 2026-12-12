@@ -97,7 +97,7 @@ func (c *containers) Boot(t *testing.T, d Distro, v Variant) Node {
 	if state := strings.TrimSpace(r.Stdout); state != "running" && state != "degraded" {
 		t.Fatalf("boot %s: systemd is %q:\n%s", d.Name, state, r.Output())
 	}
-	addr, err := docker(ctx, nil, "inspect", "--format", "{{.NetworkSettings.IPAddress}}", name)
+	addr, err := docker(ctx, nil, "inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
 	if err != nil || strings.TrimSpace(addr) == "" {
 		t.Fatalf("boot %s: no container IP: %v", d.Name, err)
 	}
