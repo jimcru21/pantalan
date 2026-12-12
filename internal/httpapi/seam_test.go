@@ -16,9 +16,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/pantalan"
 	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/service"
@@ -72,7 +74,7 @@ type seam struct {
 	// Backups', the admin tools' idle and the Node status checks (see
 	// tick). usageTicks record the Usage of the minute each names (see
 	// usageMinute).
-	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks chan time.Time
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks chan time.Time
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
@@ -181,31 +183,32 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	t.Cleanup(func() { store.Close() })
 
 	s := &seam{
-		t:           t,
-		clock:       newFakeClock(),
-		hasher:      &fakeHasher{},
-		hashWait:    newFakeTimer(),
-		runtime:     newFakeRuntime(),
-		dataDir:     t.TempDir(),
-		storeDir:    storeDir,
-		backupDir:   t.TempDir(),
-		router:      newFakeRouter(),
-		certs:       newFakeCertificates(t),
-		health:      &fakeHealth{},
-		scheduler:   &fakeScheduler{},
-		host:        &fakeHost{},
-		publicIP:    &fakePublicIP{},
-		events:      &fakeEvents{},
-		github:      newFakeGitHub(),
-		source:      newFakeSource(),
-		store:       store,
-		dailyTicks:  make(chan time.Time),
-		backupTicks: make(chan time.Time),
-		idleTicks:   make(chan time.Time),
-		nodeTicks:   make(chan time.Time),
-		usageTicks:  make(chan time.Time),
-		stop:        func() {},
-		cancel:      func() {},
+		t:            t,
+		clock:        newFakeClock(),
+		hasher:       &fakeHasher{},
+		hashWait:     newFakeTimer(),
+		runtime:      newFakeRuntime(),
+		dataDir:      t.TempDir(),
+		storeDir:     storeDir,
+		backupDir:    t.TempDir(),
+		router:       newFakeRouter(),
+		certs:        newFakeCertificates(t),
+		health:       &fakeHealth{},
+		scheduler:    &fakeScheduler{},
+		host:         &fakeHost{},
+		publicIP:     &fakePublicIP{},
+		events:       &fakeEvents{},
+		github:       newFakeGitHub(),
+		source:       newFakeSource(),
+		store:        store,
+		dailyTicks:   make(chan time.Time),
+		backupTicks:  make(chan time.Time),
+		idleTicks:    make(chan time.Time),
+		nodeTicks:    make(chan time.Time),
+		usageTicks:   make(chan time.Time),
+		upgradeTicks: make(chan time.Time),
+		stop:         func() {},
+		cancel:       func() {},
 	}
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.ssh = newFakeSSH(s)
@@ -256,16 +259,21 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		SSH:               s.ssh,
 		Version:           pantalanVersion,
 		Binary:            s.ownBinary.open,
-		DashboardKey:      func() string { return dashtls.KeyPin(s.srv.Certificate()) },
-		DashboardPort:     "8443",
-		DailyTicks:        s.dailyTicks,
-		BackupTicks:       s.backupTicks,
-		IdleTicks:         s.idleTicks,
-		NodeTicks:         s.nodeTicks,
-		UsageTicks:        s.usageTicks,
-		After:             s.clock.After,
-		SettleAfter:       s.settleAfter,
-		HashAfter:         s.hashWait.After,
+		PrepareNode:       deploy.PrepareNode,
+		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
+			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+		},
+		DashboardKey:       func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort:      "8443",
+		DailyTicks:         s.dailyTicks,
+		BackupTicks:        s.backupTicks,
+		IdleTicks:          s.idleTicks,
+		NodeTicks:          s.nodeTicks,
+		UsageTicks:         s.usageTicks,
+		DockerUpgradeTicks: s.upgradeTicks,
+		After:              s.clock.After,
+		SettleAfter:        s.settleAfter,
+		HashAfter:          s.hashWait.After,
 	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })

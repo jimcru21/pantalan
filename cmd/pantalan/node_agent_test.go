@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,7 +14,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
-	"github.com/pantalan/pantalan/internal/service"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
@@ -24,8 +27,10 @@ func addBuildNode(t *testing.T, s *running) (id, secret string) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	n, secret, err := service.NewNodeService(store, service.NodeAgentVersion{}).AddBuildNode(t.Context())
-	if err != nil {
+	secret = rand.Text()
+	sum := sha256.Sum256([]byte(secret))
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	if err := store.AddNode(t.Context(), n, hex.EncodeToString(sum[:])); err != nil {
 		t.Fatal(err)
 	}
 	return n.ID, secret

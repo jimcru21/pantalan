@@ -158,6 +158,9 @@ func TestABuildNodeIsSetUpOverSSHAndShowsReady(t *testing.T) {
 	if !strings.Contains(unit, "ExecStart=/usr/local/bin/pantalan agent\n") || strings.Contains(unit, "User=") {
 		t.Errorf("the server's %s = %q, want it to run pantalan agent as root", agentUnit, unit)
 	}
+	if secret := secretOn(srv); len(secret) < 26 {
+		t.Errorf("the Node's secret = %q, want a long random one", secret)
+	}
 	if _, after, _ := strings.Cut(conf, "secret="); strings.Contains(log, strings.SplitN(after, "\n", 2)[0]) {
 		t.Errorf("the setup log shows the Node's secret:\n%s", log)
 	}

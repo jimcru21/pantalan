@@ -116,10 +116,13 @@ that server step by step. In short:
   worst, status: can't be reached, while its Node agent isn't connected,
   whether or not anything is building. When any Node's status gets worse,
   Pantalan makes a Notification naming the Node and sends it to the one
-  Notification Webhook; getting better makes none. For an added Node, the
-  same failure notifies at most once an hour, and again each hour while it
-  lasts, so **a Build Node that is switched off notifies once an hour until
-  it is removed.** This Node notifies each time its status gets worse.
+  Notification Webhook; getting better makes none. An added Node's Node
+  agent has 2 minutes to connect again before its Node counts as can't be
+  reached, so a restart of Pantalan or of the Node agent notifies no one.
+  For an added Node, the same failure notifies at most once an hour, and
+  can't be reached notifies again each hour while it lasts, so **a Build
+  Node that is switched off notifies once an hour until it is removed.**
+  This Node notifies each time its status gets worse.
 
 ### Builds on the Build Node
 
@@ -185,13 +188,16 @@ waits while the Node agent replaces itself (its Deployment Log says
 `==> waiting for the Build Node <name>'s Node agent to replace itself`),
 for up to 2 minutes. If the replacement fails, or the Node agent doesn't
 come back running Pantalan's version in time, the Deployment fails as
-for a Build Node that can't be reached, naming the reason. **A Node agent
+for a Build Node that can't be reached, naming the reason. The Node's
+status says so too: unknown while its Node agent replaces itself, and
+can't be reached, with the reason, once that failed. **A Node agent
 that fails to replace itself is repaired with Set up again**, which
 copies Pantalan's binary over SSH.
 
 ### Docker upgrades on added Nodes
 
-Once a day, with the rest of the daily maintenance, Pantalan has each added
+Once a day, on a timer of its own so that waiting for builds never holds up
+the rest of the daily maintenance, Pantalan has each added
 Node whose Node agent is connected upgrade Docker's packages, so you never
 sign in to patch it. The Node agent runs, as root:
 

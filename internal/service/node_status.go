@@ -139,13 +139,20 @@ type NodeWatchDeps struct {
 	// Hostname names the Node in its Notifications.
 	Hostname string
 	Log      *slog.Logger
+	Now      func() time.Time
 }
 
+// nodeReconnectGrace is how long an added Node's Node agent has to
+// connect again, after Pantalan or the Node agent restarted, before the
+// Node counts as can't be reached.
+const nodeReconnectGrace = 2 * time.Minute
+
 // WatchNodeStatus checks every Node's status at once, then on each
-// tick, until ctx ends. It records a Notification each time the first
-// Node's level gets worse than at the check before, starting from ok.
-// An added Node's notifies the same, and again while it stays at the
-// level it got worse to, both at most once an hour for each level.
+// tick, until ctx ends. It records a Notification each time a Node's
+// level gets worse than at the check before, starting from ok. An added
+// Node counts as can't be reached only once it has been for
+// nodeReconnectGrace, and notifies again while it stays so, at most
+// once an hour for each level.
 func WatchNodeStatus(ctx context.Context, deps NodeWatchDeps, ticks <-chan time.Time) {
 	last := NodeOK
 	added := map[string]addedNodeCheck{}
@@ -166,11 +173,11 @@ func WatchNodeStatus(ctx context.Context, deps NodeWatchDeps, ticks <-chan time.
 	}
 }
 
-// addedNodeCheck is what the check before saw of an added Node: its
-// level, and whether it got there by getting worse.
+// addedNodeCheck is what the checks before saw of an added Node: its
+// level, and since when it can't be reached (zero while it can).
 type addedNodeCheck struct {
-	level NodeLevel
-	worse bool
+	level            NodeLevel
+	unreachableSince time.Time
 }
 
 // checkAddedNodes checks each added Node against what the check before
@@ -181,9 +188,10 @@ func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]
 		deps.Log.Error("list the nodes to check their status", "err", err)
 		return before
 	}
+	now := deps.Now()
 	seen := map[string]addedNodeCheck{}
 	for _, n := range nodes {
-		if n.Role == domain.NodeRoleApp {
+		if !n.Added() {
 			continue
 		}
 		st, _ := deps.Nodes.Status(ctx, n)
@@ -193,12 +201,23 @@ func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]
 			seen[n.ID] = was // grey: no information, or still being set up
 			continue
 		}
-		wasRank := worseLevels[was.level]
-		worse := rank > 0 && (rank > wasRank || rank == wasRank && was.worse)
-		if worse {
-			notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: n.ID, Name: n.Hostname}, st)
+		if st.Level == NodeUnreachable {
+			if was.unreachableSince.IsZero() {
+				was.unreachableSince = now
+			}
+			if now.Sub(was.unreachableSince) < nodeReconnectGrace {
+				seen[n.ID] = was // its Node agent may be connecting again
+				continue
+			}
 		}
-		seen[n.ID] = addedNodeCheck{level: st.Level, worse: worse}
+		// Only can't be reached, a Node switched off, is worth repeating.
+		if rank > worseLevels[was.level] || st.Level == NodeUnreachable {
+			notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: n.ID, Name: nodeName(n)}, st)
+		}
+		seen[n.ID] = addedNodeCheck{level: st.Level}
+		if st.Level == NodeUnreachable {
+			seen[n.ID] = addedNodeCheck{level: st.Level, unreachableSince: was.unreachableSince}
+		}
 	}
 	return seen
 }

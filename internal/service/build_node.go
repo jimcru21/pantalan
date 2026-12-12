@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -62,12 +63,18 @@ func (s *NodeService) buildNode(ctx context.Context) (n domain.Node, ok bool, er
 	if err != nil {
 		return domain.Node{}, false, err
 	}
-	for _, n := range nodes {
-		if n.Role == domain.NodeRoleBuild {
-			return n, true, nil
-		}
+	n, ok = buildNodeIn(nodes)
+	return n, ok, nil
+}
+
+// buildNodeIn is the Build Node among nodes; ok is false when there is
+// none.
+func buildNodeIn(nodes []domain.Node) (n domain.Node, ok bool) {
+	i := slices.IndexFunc(nodes, func(n domain.Node) bool { return n.Role == domain.NodeRoleBuild })
+	if i < 0 {
+		return domain.Node{}, false
 	}
-	return domain.Node{}, false, nil
+	return nodes[i], true
 }
 
 // DialBuildNode opens a connection to the Build Node's Docker through

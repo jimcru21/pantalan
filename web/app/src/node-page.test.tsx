@@ -61,7 +61,9 @@ describe("an added Node's page", () => {
       api: nodeApi(anAddedNode({ address: "203.0.113.7", docker_version: "29.1.2" })),
     });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "build-1" })).toBeVisible();
+    const title = await screen.findByRole("heading", { level: 1, name: "build-1" });
+    expect(title).toBeVisible();
+    expect(title).toHaveClass("font-mono"); // a machine's name
     const about = screen.getByRole("region", { name: "About build-1" });
     expect(about).toHaveTextContent("203.0.113.7");
     expect(about).toHaveTextContent("RoleBuild Node");

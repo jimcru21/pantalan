@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -44,6 +45,11 @@ func (s *NodeService) versionLocked(id, version string, link NodeLink) {
 		s.replacing[id] = r
 		go s.replace(id, link, r)
 	}
+	s.changedLocked()
+}
+
+// changedLocked wakes whoever waits on a replacement. s.mu is held.
+func (s *NodeService) changedLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
 }
@@ -71,8 +77,7 @@ func (s *NodeService) replace(id string, link NodeLink, r *replacement) {
 	defer s.mu.Unlock()
 	if s.replacing[id] == r {
 		r.err = fmt.Errorf("its Node agent runs %s, not Pantalan's %s, and %w. Set it up again", r.from, s.agents.Version, err)
-		close(s.changed)
-		s.changed = make(chan struct{})
+		s.changedLocked()
 	}
 }
 
@@ -95,6 +100,21 @@ func (s *NodeService) sendBinary(link NodeLink) error {
 	defer bin.Close()
 	// The link's end ends the send.
 	return link.Replace(context.Background(), bin, size, hex.EncodeToString(h.Sum(nil)))
+}
+
+// replacementStatus is Node id's status while its Node agent replaces
+// itself, or once that failed; ok is false when it does neither.
+func (s *NodeService) replacementStatus(id string) (_ NodeStatus, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch r := s.replacing[id]; {
+	case r == nil:
+		return NodeStatus{}, false
+	case r.err != nil:
+		why := r.err.Error()
+		return NodeStatus{Level: NodeUnreachable, Reasons: []string{strings.ToUpper(why[:1]) + why[1:]}}, true
+	}
+	return NodeStatus{Level: NodeOff, Reasons: []string{"Its Node agent is replacing itself with Pantalan's version"}}, true
 }
 
 // onPantalansVersion waits while Node id's Node agent replaces itself,

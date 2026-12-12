@@ -43,7 +43,7 @@ type pendingSecret struct {
 }
 
 func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
-	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{})}
+	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -55,16 +55,9 @@ func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
 	return s.nodes.GetNode(ctx, id)
 }
 
-// AddBuildNode stores a new Build Node and returns it with the secret its
-// Node agent proves itself with: random, made for this Node, and kept
-// only as its SHA-256. Setup writes it to the Node.
-func (s *NodeService) AddBuildNode(ctx context.Context) (domain.Node, string, error) {
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
-	secret, err := s.add(ctx, n)
-	return n, secret, err
-}
-
-// add stores n with a new secret, and returns the secret.
+// add stores n with the secret its Node agent proves itself with, and
+// returns the secret: random, made for this Node, and kept only as its
+// SHA-256. Setup writes it to the Node.
 func (s *NodeService) add(ctx context.Context, n domain.Node) (string, error) {
 	secret := rand.Text()
 	return secret, s.nodes.AddNode(ctx, n, secretSHA256(secret))
@@ -203,11 +196,15 @@ func (s *NodeService) Read(ctx context.Context, id string) (NodeAgentReading, er
 
 // Status is added Node n's status, by the first Node's rule on what its
 // Node agent reads of it now, with that reading; grey while it is being
-// set up, and can't be reached while its Node agent isn't connected or
-// doesn't answer.
+// set up or its Node agent replaces itself, and can't be reached while
+// its Node agent isn't connected or doesn't answer, or failed to replace
+// itself.
 func (s *NodeService) Status(ctx context.Context, n domain.Node) (NodeStatus, NodeAgentReading) {
 	if n.State == domain.NodeSettingUp {
 		return NodeStatus{Level: NodeOff, Reasons: []string{"Setting up"}}, NodeAgentReading{}
+	}
+	if st, ok := s.replacementStatus(n.ID); ok {
+		return st, NodeAgentReading{}
 	}
 	if !s.Connected(n.ID) {
 		return NodeStatus{Level: NodeUnreachable, Reasons: []string{"Its Node agent isn't connected"}}, NodeAgentReading{}
@@ -242,7 +239,7 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if n.Role == domain.NodeRoleApp {
+	if !n.Added() {
 		return fmt.Errorf("%w: the Node Pantalan is installed on can't be removed", domain.ErrConflict)
 	}
 	s.mu.Lock()

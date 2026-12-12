@@ -2,7 +2,10 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"io"
 	"log/slog"
 	"net"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 )
@@ -54,12 +58,18 @@ func toServer(addr string) agentOption {
 
 // pinning has the agent trust the key of cert instead of the seam's.
 func pinning(cert *x509.Certificate) agentOption {
-	return func(a *nodelink.Agent) { a.KeyPin = dashtls.KeyPin(cert) }
+	return withKeyPin(dashtls.KeyPin(cert))
 }
 
 // withKeyPin has the agent trust the key pin, as dashtls.KeyPin gives it.
 func withKeyPin(pin string) agentOption {
-	return func(a *nodelink.Agent) { a.KeyPin = pin }
+	return func(a *nodelink.Agent) { a.Trusts = trusting(pin) }
+}
+
+// trusting trusts the certificates of the key pin, as dashtls.KeyPin
+// gives it, as `pantalan agent` does.
+func trusting(pin string) func(*x509.Certificate) bool {
+	return func(cert *x509.Certificate) bool { return dashtls.KeyPin(cert) == pin }
 }
 
 // running has the agent run version, from that version's binary,
@@ -115,12 +125,10 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			Restart:      func() { restarted <- struct{}{} },
 			Server:       s.srv.Listener.Addr().String(),
 			Secret:       secret,
-			KeyPin:       dashtls.KeyPin(s.srv.Certificate()),
+			Trusts:       trusting(dashtls.KeyPin(s.srv.Certificate())),
 			ProcRoot:     proc,
 			DockerSocket: filepath.Join(proc, "no-docker.sock"),
-			Host:         fa.host,
-			Docker:       fa.docker,
-			Now:          s.clock.Now,
+			Node:         &nodeinfo.AgentReader{Host: fa.host, Docker: fa.docker, Now: s.clock.Now},
 			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 				if err == nil {
@@ -307,12 +315,15 @@ func (fa *fakeNodeAgent) dialled() int {
 	return len(fa.conns)
 }
 
-// addBuildNode adds a Build Node as setup would, and returns its ID and
-// the secret its Node agent proves itself with.
+// addBuildNode stores a ready Build Node, as setup leaves one, and
+// returns its ID and the secret its Node agent proves itself with, kept
+// as its SHA-256 as Pantalan keeps it.
 func (s *seam) addBuildNode() (id, secret string) {
 	s.t.Helper()
-	n, secret, err := s.nodes.AddBuildNode(s.t.Context())
-	if err != nil {
+	secret = rand.Text()
+	sum := sha256.Sum256([]byte(secret))
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	if err := s.store.AddNode(s.t.Context(), n, hex.EncodeToString(sum[:])); err != nil {
 		s.t.Fatalf("add a Build Node: %v", err)
 	}
 	return n.ID, secret

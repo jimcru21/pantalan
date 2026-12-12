@@ -101,6 +101,12 @@ type Edges struct {
 	// another version is sent.
 	Version string
 	Binary  func() (io.ReadCloser, error)
+	// NodeAgents makes the Node agents' endpoint (nodelink.Endpoint) on
+	// nodes, which closes their links once stopping closes.
+	NodeAgents func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler
+	// PrepareNode is the installer's script that Node setup runs on a
+	// server to check it and apply the installer's Docker rules.
+	PrepareNode func(arch string) string
 	// DashboardKey is the Dashboard certificate's key pin, which an added
 	// Node's Node agent trusts; DashboardPort the Dashboard listener's
 	// port, which it connects to unless the Admin says otherwise.
@@ -124,10 +130,12 @@ type Edges struct {
 	NoHTTPS        error  // why the HTTPS listener isn't up; nil when it is
 
 	// Each tick runs its worker: the daily maintenance (Domains'
-	// Certificate expiry check, session pruning and added Nodes' Docker
-	// upgrade), the daily Backups'
+	// Certificate expiry check and session pruning), the daily Backups'
 	// check, the admin tools' idle check and the Node status check.
 	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
+	// DockerUpgradeTicks upgrade the added Nodes' Docker, daily: on ticks
+	// of their own, as an upgrade waits for the builds running.
+	DockerUpgradeTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
 	// at each whole minute.
 	UsageTicks <-chan time.Time
@@ -170,7 +178,7 @@ func (r *Running) Wait() { r.workers.Wait() }
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: store, Agents: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
@@ -216,7 +224,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
+	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
 	if err := nodeSetup.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
 	}
@@ -242,6 +250,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Projects:       service.NewProjectService(store, store, store, runtime),
 		Nodes:          r.Nodes,
 		NodeSetup:      nodeSetup,
+		NodeAgents:     e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
@@ -267,9 +276,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
 
-	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log}
+	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log, Now: e.Now}
 	for _, run := range []func(){
-		func() { daily(ctx, e.DailyTicks, log, certificates, admins, nodes, e.Now) },
+		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
+		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
@@ -314,12 +324,24 @@ func listenOwnerOnly(path string) (net.Listener, error) {
 }
 
 // daily runs the daily maintenance on each tick until ctx ends.
-func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService, nodes *service.NodeService, now func() time.Time) {
+func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService) {
 	for {
 		select {
 		case <-ticks:
 			certificates.CheckExpiry(ctx)
 			pruneSessions(ctx, log, admins)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// upgradeDocker upgrades the added Nodes' Docker on each tick until ctx
+// ends.
+func upgradeDocker(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, nodes *service.NodeService, now func() time.Time) {
+	for {
+		select {
+		case <-ticks:
 			nodes.UpgradeDocker(ctx, now, log)
 		case <-ctx.Done():
 			return

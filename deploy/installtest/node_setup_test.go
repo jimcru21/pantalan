@@ -278,6 +278,19 @@ func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
 			assertNoNodeAndNothingAdded(t, a, b, before, log, done,
 				"==> Setup failed while checking the server and applying the installer's Docker rules: docker.io is installed.")
 		})
+		t.Run("podman", func(t *testing.T) {
+			b := substrate.Boot(t, d, DockerConflictPodman)
+			trustPantalan(t, b, "root", key, false)
+			before := hostState(t, b)
+			log, done := a.addBuildNode(t, b, "root")
+			assertNoNodeAndNothingAdded(t, a, b, before, log, done,
+				"==> Setup failed while checking the server and applying the installer's Docker rules: podman-docker is installed.")
+		})
+		// No snap Docker here: snapd can't run in these containers. The
+		// installer's VM path TestVMSnapDockerAbortsAndIsLeftAlone refuses a
+		// real one, and setup runs the installer's own prepare_node, whose
+		// snap rule the unit table TestOnlyAnAnsweringDockerCE28OrNewerIsUsedAsItIs
+		// covers.
 		t.Run("docker-ce older than 28", func(t *testing.T) {
 			onlyOn(t, d, "debian-12", "ubuntu-24.04")
 			b := substrate.Boot(t, d, DockerConflictOldDockerCE)

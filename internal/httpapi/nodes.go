@@ -3,15 +3,12 @@ package httpapi
 import (
 	"cmp"
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -49,11 +46,9 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 // added Node's through its Node agent.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
 	item := NodeListItem{ID: n.ID, Role: n.Role, Hostname: n.Hostname}
-	if n.Role != domain.NodeRoleApp {
-		item.Address = n.Address
-	}
 	switch {
-	case n.Role != domain.NodeRoleApp:
+	case n.Added():
+		item.Address = n.Address
 		st, read := h.deps.Nodes.Status(ctx, n)
 		item.Status = NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons}
 		item.Host, item.HostError = addedHostInfo(n, read)
@@ -125,7 +120,7 @@ func (h *handler) setUpNode(w http.ResponseWriter, r *http.Request, setUp func(c
 		h.writeError(w, err)
 		return
 	}
-	n, err := setUp(r.Context(), service.BuildNodeRequest{Host: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress, PrivateKey: []byte(req.PrivateKey)})
+	n, err := setUp(r.Context(), service.BuildNodeRequest{NodeAccess: domain.NodeAccess{Address: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress}, PrivateKey: []byte(req.PrivateKey)})
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -200,36 +195,4 @@ func (h *handler) removeNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// nodeAgent takes a Node agent's connection over as its Node's link. It
-// takes only a Node's secret, never the Admin Token or a session.
-func (h *handler) nodeAgent(w http.ResponseWriter, r *http.Request) {
-	secret, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	node, err := h.deps.Nodes.Authenticate(r.Context(), secret)
-	if errors.Is(err, domain.ErrNotFound) {
-		unauthorized(w)
-		return
-	}
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	link, err := nodelink.Upgrade(w, r)
-	if err != nil {
-		h.deps.Log.Warn("a Node agent's link failed", "node", node.ID, "err", err)
-		return
-	}
-	if err := h.deps.Nodes.Connect(r.Context(), node.ID, r.Header.Get(nodelink.HostnameHeader), r.Header.Get(nodelink.VersionHeader), link); err != nil {
-		h.deps.Log.Error("connect a Node agent", "node", node.ID, "err", err)
-		link.Close()
-		return
-	}
-	go func() {
-		select {
-		case <-link.Done():
-		case <-h.deps.Stopping:
-			link.Close() // the Node agent connects to the next run
-		}
-	}()
 }
