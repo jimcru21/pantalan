@@ -804,6 +804,12 @@ install_packages() {
 		# shellcheck disable=SC2086 # one word per package
 		quietly apt_install $ip_missing
 	fi
+	ensure_docker
+}
+
+# ensure_docker installs Docker CE when classify_docker found none, and has
+# it running.
+ensure_docker() {
 	[ "$DOCKER_STATE" = ok ] || install_docker
 	quietly systemctl enable --now docker.service
 	wait_for_docker
@@ -1520,6 +1526,35 @@ print_purged() {
 	say "Docker, ufw and git are left as they are: the installer never removes them."
 	print_kept_ssh_rules
 	say "  Install log      $LOG_FILE"
+}
+
+# ---------------------------------------------------------------------------
+# A Node Pantalan adds. Node setup runs this file, from the copy embedded in
+# the pantalan binary (deploy.PrepareNode), on that server instead of main:
+# the same rules and messages as preflight's, and the same Docker install.
+
+# prepare_node [ARCH]: refuses the server as preflight would (and unless
+# it is ARCH, when given), then installs Docker CE if it has none, and
+# starts it. Its output goes to the caller only: nothing is logged on the
+# server.
+prepare_node() {
+	exec </dev/null
+	check_os
+	check_arch
+	if [ -n "${1:-}" ] && [ "$ARCH" != "$1" ]; then
+		die "this server is $ARCH, and Pantalan's Node is $1: a Node Pantalan adds must have the same architecture."
+	fi
+	check_systemd
+	classify_docker
+	TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
+	trap 'rm -rf "$TMP_DIR"' EXIT
+	LOG_FILE=/dev/null
+	exec 4>&2
+	if [ "$DOCKER_STATE" = missing ] && ! { pkg_installed curl && pkg_installed ca-certificates; }; then
+		quietly apt-get update
+		quietly apt_install curl ca-certificates
+	fi
+	ensure_docker
 }
 
 main() {
