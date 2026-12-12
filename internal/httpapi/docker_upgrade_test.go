@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// On the daily maintenance tick each connected added Node upgrades
-// Docker's packages through its Node agent, once its builds have ended,
+// On its daily tick each connected added Node upgrades Docker's packages
+// through its Node agent, once its builds have ended,
 // holding new ones meanwhile. The first Node's Docker is never touched.
 
 func TestTheDailyTickUpgradesDockerOnTheBuildNodeAndItsPageShowsIt(t *testing.T) {
@@ -16,7 +16,7 @@ func TestTheDailyTickUpgradesDockerOnTheBuildNodeAndItsPageShowsIt(t *testing.T)
 	id, _, agent := s.readyBuildNode("build-1")
 	agent.packages.upgradeTo("29.2.0")
 
-	tick(s.dailyTicks)
+	tick(s.upgradeTicks)
 
 	if n := agent.packages.upgraded(); n != 1 {
 		t.Errorf("Docker's packages were upgraded %d times, want once", n)
@@ -44,7 +44,7 @@ func TestAFailedDockerUpgradeShowsWhyOnTheNodesPageAndNotifiesNoOne(t *testing.T
 	const reason = "E: Could not get lock /var/lib/dpkg/lock-frontend"
 	agent.packages.failWith(errors.New(reason))
 
-	tick(s.dailyTicks)
+	tick(s.upgradeTicks)
 
 	got := s.get("/api/v1/nodes/"+id, withToken(adminToken))
 	if e, _ := field(t, got, "docker_upgrade_error").(string); !strings.Contains(e, reason) {
@@ -60,7 +60,7 @@ func TestAFailedDockerUpgradeShowsWhyOnTheNodesPageAndNotifiesNoOne(t *testing.T
 
 	agent.packages.failWith(nil)
 	agent.packages.upgradeTo("29.2.0")
-	tick(s.dailyTicks)
+	tick(s.upgradeTicks)
 	if e := field(t, s.get("/api/v1/nodes/"+id, withToken(adminToken)), "docker_upgrade_error"); e != nil {
 		t.Errorf("after the next upgrade worked, docker_upgrade_error = %v, want none", e)
 	}
@@ -76,7 +76,7 @@ func TestTheDockerUpgradeWaitsForTheBuildRunningOnTheBuildNode(t *testing.T) {
 	deployed := s.runQueuedInBackground()
 	build.started(t)
 
-	s.dailyTicks <- time.Time{}
+	s.upgradeTicks <- time.Time{}
 
 	select {
 	case <-upgrade.began:
@@ -94,17 +94,49 @@ func TestTheDockerUpgradeWaitsForTheBuildRunningOnTheBuildNode(t *testing.T) {
 		t.Fatal("Docker's upgrade never began once the build had ended")
 	}
 	close(upgrade.release)
-	s.dailyTicks <- time.Time{} // taken once the upgrade has ended
+	s.upgradeTicks <- time.Time{} // taken once the upgrade has ended
 	if n := agent.packages.upgraded(); n < 1 {
 		t.Errorf("Docker's packages were upgraded %d times, want at least once", n)
 	}
+}
+
+func TestADockerUpgradeWaitingForABuildDoesntHoldUpTheDailyMaintenance(t *testing.T) {
+	s := newSeam(t)
+	s.readyBuildNode("build-1")
+	build := s.nodeBuilder.hold()
+	app := s.createApp("shop")
+	s.deploy(app, "")
+	deployed := s.runQueuedInBackground()
+	build.started(t)
+	s.upgradeTicks <- time.Time{} // waits for the build
+	s.mustAddDomain(app, "shop.test")
+	s.certs.issue(t, "shop.test", "letsencrypt", s.clock.Now().Add(60*24*time.Hour))
+	s.waitForCertificate(app, "shop.test", "issued")
+	s.clock.advance(54 * 24 * time.Hour)
+
+	checked := make(chan struct{})
+	go func() {
+		tick(s.dailyTicks)
+		close(checked)
+	}()
+	select {
+	case <-checked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the daily maintenance waited for Docker's upgrade")
+	}
+
+	if n := s.onlyNotification("after the daily check"); n.Kind != "certificate_failed" {
+		t.Errorf("Notification = %+v, want the daily check's, of a Certificate near expiry", n)
+	}
+	build.finish()
+	<-deployed
 }
 
 func TestABuildThatArrivesDuringTheDockerUpgradeWaitsForItThenRuns(t *testing.T) {
 	s := newSeam(t)
 	_, docker, agent := s.readyBuildNode("build-1")
 	upgrade := agent.packages.hold()
-	s.dailyTicks <- time.Time{}
+	s.upgradeTicks <- time.Time{}
 	select {
 	case <-upgrade.began:
 	case <-time.After(5 * time.Second):

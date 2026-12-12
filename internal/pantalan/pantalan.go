@@ -124,10 +124,12 @@ type Edges struct {
 	NoHTTPS        error  // why the HTTPS listener isn't up; nil when it is
 
 	// Each tick runs its worker: the daily maintenance (Domains'
-	// Certificate expiry check, session pruning and added Nodes' Docker
-	// upgrade), the daily Backups'
+	// Certificate expiry check and session pruning), the daily Backups'
 	// check, the admin tools' idle check and the Node status check.
 	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
+	// DockerUpgradeTicks upgrade the added Nodes' Docker, daily: on ticks
+	// of their own, as an upgrade waits for the builds running.
+	DockerUpgradeTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
 	// at each whole minute.
 	UsageTicks <-chan time.Time
@@ -269,7 +271,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 
 	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log, Now: e.Now}
 	for _, run := range []func(){
-		func() { daily(ctx, e.DailyTicks, log, certificates, admins, nodes, e.Now) },
+		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
+		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
@@ -314,12 +317,24 @@ func listenOwnerOnly(path string) (net.Listener, error) {
 }
 
 // daily runs the daily maintenance on each tick until ctx ends.
-func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService, nodes *service.NodeService, now func() time.Time) {
+func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService) {
 	for {
 		select {
 		case <-ticks:
 			certificates.CheckExpiry(ctx)
 			pruneSessions(ctx, log, admins)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// upgradeDocker upgrades the added Nodes' Docker on each tick until ctx
+// ends.
+func upgradeDocker(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, nodes *service.NodeService, now func() time.Time) {
+	for {
+		select {
+		case <-ticks:
 			nodes.UpgradeDocker(ctx, now, log)
 		case <-ctx.Done():
 			return

@@ -196,7 +196,8 @@ copies Pantalan's binary over SSH.
 
 ### Docker upgrades on added Nodes
 
-Once a day, with the rest of the daily maintenance, Pantalan has each added
+Once a day, on a timer of its own so that waiting for builds never holds up
+the rest of the daily maintenance, Pantalan has each added
 Node whose Node agent is connected upgrade Docker's packages, so you never
 sign in to patch it. The Node agent runs, as root:
 
