@@ -284,6 +284,98 @@ export interface Node {
   docker: DockerTile;
 }
 /**
+ * NodeListItem is one entry of GET /api/v1/nodes, which lists every Node,
+ * the one Pantalan is installed on first. Its status and host are read as
+ * GET /api/v1/node reads them.
+ */
+export interface NodeListItem {
+  id: string;
+  role: domain.NodeRole;
+  /**
+   * Hostname is the one the Node reports.
+   */
+  hostname: string;
+  status: NodeStatus;
+  /**
+   * Host is missing until the Node has a host reading. An added
+   * Node's, read through its Node agent, has its CPU, memory and disks
+   * only: no OS, uptime, load or history.
+   */
+  host?: NodeHostInfo;
+  /**
+   * HostError is why the latest host read failed, if it did.
+   */
+  host_error?: string;
+  /**
+   * Address is the host the Admin gave for an added Node; missing for
+   * the Node Pantalan is installed on.
+   */
+  address?: string;
+}
+/**
+ * NewBuildNode is GET /api/v1/nodes/new: what the Add Build Node form
+ * starts from.
+ */
+export interface NewBuildNode {
+  /**
+   * PublicKey is Pantalan's SSH public key, one line of
+   * authorized_keys, the same every time.
+   */
+  public_key: string;
+  /**
+   * AgentAddress is the Public IP and the Dashboard port, the host:port
+   * the Node agent connects to unless the Admin changes it; "" while the
+   * Public IP is unknown.
+   */
+  agent_address: string;
+}
+/**
+ * AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
+ * It answers 202 with the Node, whose setup's log streams at
+ * /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
+ * it too, to set an added Node up again.
+ */
+export interface AddBuildNode {
+  host: string;
+  /**
+   * SSHPort is 22 when it is 0.
+   */
+  ssh_port: number /* int */;
+  ssh_user: string;
+  agent_address: string;
+  /**
+   * PrivateKey, when given, is the Admin's own SSH private key, which
+   * setup signs in with instead of Pantalan's, for this setup only: it
+   * is never stored, logged or answered with. A key protected by a
+   * passphrase is refused.
+   */
+  private_key?: string;
+}
+/**
+ * NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has
+ * it, with the address it was added by and its Docker version.
+ */
+export interface NodeDetail extends NodeListItem {
+  /**
+   * DockerVersion is missing while its Docker can't be read.
+   */
+  docker_version?: string;
+  /**
+   * SSHPort, SSHUser and AgentAddress are how an added Node was last
+   * set up, which Set up again starts from; missing for the App Node.
+   */
+  ssh_port?: number /* int */;
+  ssh_user?: string;
+  agent_address?: string;
+  /**
+   * DockerUpgradedAt is when an added Node's Docker was last upgraded,
+   * and DockerUpgradeError why that failed; both missing for the App
+   * Node, whose Docker Pantalan never upgrades.
+   */
+  docker_upgraded_at?: any /* time.Time */;
+  docker_upgrade_error?: string;
+}
+/**
  * NodeStatus is the status dot: its level and the reasons for it.
  */
 export interface NodeStatus {
@@ -301,6 +393,11 @@ export const StatusOK: StatusLevel = "ok";
 export const StatusWarn: StatusLevel = "warn";
 export const StatusDown: StatusLevel = "down";
 export const StatusOff: StatusLevel = "off";
+/**
+ * StatusUnreachable is the worst: an added Node whose Node agent
+ * isn't connected.
+ */
+export const StatusUnreachable: StatusLevel = "unreachable";
 /**
  * NodeHostInfo is the host's latest reading and its recent history.
  */
@@ -691,6 +788,14 @@ export const AppLogStopped: StreamEnd = "stopped";
  * so its container writes no more.
  */
 export const DatabaseLogStopped: StreamEnd = "stopped";
+/**
+ * NodeSetupReady: the Node's setup finished and the Node is ready.
+ */
+export const NodeSetupReady: StreamEnd = "ready";
+/**
+ * NodeSetupFailed: the Node's setup failed, and the Node is gone.
+ */
+export const NodeSetupFailed: StreamEnd = "failed";
 
 //////////
 // source: usage.go
@@ -797,7 +902,8 @@ export interface UsageDeployment {
   live_at: string; // RFC 3339
 }
 /**
- * NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage.
+ * NodeUsage is GET /api/v1/nodes/{id}/usage?range=…: a Node's Usage. GET
+ * /api/v1/node/usage?range=… is the first Node's.
  */
 export type NodeUsage = UsageOf<NodeUsageBucket>;
 /**

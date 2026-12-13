@@ -6,10 +6,15 @@ package pantalan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -24,6 +29,7 @@ type Store interface {
 	service.AppRepository
 	service.DeploymentRepository
 	service.ProjectRepository
+	service.NodeRepository
 	service.DatabaseRepository
 	service.GitHubConnections
 	service.Credentials
@@ -61,16 +67,21 @@ type EventStream interface {
 // Edges are what Pantalan runs on: the adapters behind every port, the
 // Node's facts, and the ticks that drive the background workers.
 type Edges struct {
-	Store        Store
-	Source       service.SourceFetcher
-	Builders     map[domain.BuildType]service.Builder
-	Runtime      Runtime
-	Health       service.HealthChecker
-	Router       service.Router
-	Certificates service.Certificates // the certificate authorities
-	GitHub       service.GitHub
-	Webhook      service.WebhookSender
-	Hasher       service.PasswordHasher
+	Store    Store
+	Source   service.SourceFetcher
+	Builders map[domain.BuildType]service.Builder
+	// BuildNodeBuilders build on the Build Node once it is ready, through
+	// the Build Node's Docker, which Pantalan serves on the unix socket
+	// BuildNodeSocket; "" serves none.
+	BuildNodeBuilders map[domain.BuildType]service.Builder
+	BuildNodeSocket   string
+	Runtime           Runtime
+	Health            service.HealthChecker
+	Router            service.Router
+	Certificates      service.Certificates // the certificate authorities
+	GitHub            service.GitHub
+	Webhook           service.WebhookSender
+	Hasher            service.PasswordHasher
 	// Containers reads App and Database Logs.
 	Containers service.ContainerLogs
 	Docker     httpapi.NodeDocker
@@ -83,6 +94,24 @@ type Edges struct {
 	Workers int // how many Deployments run at once
 	Sampler Sampler
 	Events  EventStream
+	// SSH signs in to a server Pantalan adds as a Node, for its setup.
+	SSH service.SSH
+	// Version is Pantalan's, which every Node agent runs, and Binary opens
+	// Pantalan's own binary, which Node setup copies and a Node agent of
+	// another version is sent.
+	Version string
+	Binary  func() (io.ReadCloser, error)
+	// NodeAgents makes the Node agents' endpoint (nodelink.Endpoint) on
+	// nodes, which closes their links once stopping closes.
+	NodeAgents func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler
+	// PrepareNode is the installer's script that Node setup runs on a
+	// server to check it and apply the installer's Docker rules.
+	PrepareNode func(arch string) string
+	// DashboardKey is the Dashboard certificate's key pin, which an added
+	// Node's Node agent trusts; DashboardPort the Dashboard listener's
+	// port, which it connects to unless the Admin says otherwise.
+	DashboardKey  func() string
+	DashboardPort string
 	// CertificatesMade is handed the CertificateService before anything
 	// runs: Router and Certificates ask it, and it needs them.
 	CertificatesMade func(*service.CertificateService)
@@ -104,6 +133,9 @@ type Edges struct {
 	// Certificate expiry check and session pruning), the daily Backups'
 	// check, the admin tools' idle check and the Node status check.
 	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
+	// DockerUpgradeTicks upgrade the added Nodes' Docker, daily: on ticks
+	// of their own, as an upgrade waits for the builds running.
+	DockerUpgradeTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
 	// at each whole minute.
 	UsageTicks <-chan time.Time
@@ -126,6 +158,7 @@ type Running struct {
 	Notifications *service.NotificationService
 	Admins        *service.AdminService
 	Apps          *service.AppService
+	Nodes         *service.NodeService
 
 	handler, adminTools http.Handler
 	workers             sync.WaitGroup
@@ -144,7 +177,8 @@ func (r *Running) Wait() { r.workers.Wait() }
 // cut off and starts the workers, which run until ctx ends.
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
@@ -159,7 +193,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      e.Builders,
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
 		Runtime:       runtime,
 		Health:        e.Health,
 		Router:        e.Router,
@@ -190,6 +224,18 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
+	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
+	if err := nodeSetup.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
+	}
+
+	var buildNodeDocker net.Listener
+	if e.BuildNodeSocket != "" {
+		var err error
+		if buildNodeDocker, err = listenOwnerOnly(e.BuildNodeSocket); err != nil {
+			return nil, fmt.Errorf("serve the Build Node's Docker: %w", err)
+		}
+	}
 
 	r := &Running{
 		Deployer:      deployer,
@@ -197,10 +243,15 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Notifications: notifications,
 		Admins:        admins,
 		Apps:          service.NewAppService(store, store, deployer, certificates, runtime.NodeTotals),
+		Nodes:         nodes,
 	}
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
 		Projects:       service.NewProjectService(store, store, store, runtime),
+		Nodes:          r.Nodes,
+		NodeSetup:      nodeSetup,
+		NodeAgents:     e.NodeAgents(nodes, ctx.Done()),
+		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),
@@ -225,9 +276,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
 
-	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Notifications: notifications, Hostname: e.Hostname, Log: log}
+	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log, Now: e.Now}
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
+		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
@@ -237,10 +289,38 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },
 		func() { e.Events.Run(ctx, e.EventsBackoff) },
 		func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) },
+		func() { <-ctx.Done(); nodeSetup.Wait() },
 	} {
 		r.workers.Go(run)
 	}
+	if buildNodeDocker != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
+	}
 	return r, nil
+}
+
+// listenOwnerOnly listens on the unix socket at path, in a directory only
+// Pantalan's user can open: whoever opens the socket has the Build Node's
+// Docker, which is root on it.
+func listenOwnerOnly(path string) (net.Listener, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	// Left behind on close: the next start removes it, and so never loses
+	// its own socket to the one before it stopping late.
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	return ln, os.Chmod(path, 0o600)
 }
 
 // daily runs the daily maintenance on each tick until ctx ends.
@@ -250,6 +330,19 @@ func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certif
 		case <-ticks:
 			certificates.CheckExpiry(ctx)
 			pruneSessions(ctx, log, admins)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// upgradeDocker upgrades the added Nodes' Docker on each tick until ctx
+// ends.
+func upgradeDocker(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, nodes *service.NodeService, now func() time.Time) {
+	for {
+		select {
+		case <-ticks:
+			nodes.UpgradeDocker(ctx, now, log)
 		case <-ctx.Done():
 			return
 		}

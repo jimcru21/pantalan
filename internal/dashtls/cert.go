@@ -4,6 +4,7 @@
 package dashtls
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -63,6 +65,14 @@ func (c *Cert) Fingerprint() string {
 	return b.String()
 }
 
+// KeyPin is what a Node agent trusts the Dashboard by: the SHA-256 of
+// cert's public key, in hex. Renewal keeps the key, so the pin outlives
+// every renewal (see Manager.RenewIfExpiring).
+func KeyPin(cert *x509.Certificate) string {
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return hex.EncodeToString(sum[:])
+}
+
 // Load reads the certificate and key from dir. It returns an error
 // wrapping ErrNoCertificate when either file is missing.
 func Load(dir string) (*Cert, error) {
@@ -86,12 +96,18 @@ func Load(dir string) (*Cert, error) {
 
 // Generate creates a new self-signed certificate valid from now, writes it
 // to dir (replacing any there) and returns it. It covers loopback, every
-// global IP on the Node's interfaces and the Node's hostname.
+// global IP on the Node's interfaces and the Node's hostname. Its key is
+// new, so a Node agent no longer trusts it.
 func Generate(dir string, now time.Time) (*Cert, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
+	return generate(dir, now, key)
+}
+
+// generate is Generate with the key the certificate is for.
+func generate(dir string, now time.Time, key crypto.Signer) (*Cert, error) {
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, err

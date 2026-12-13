@@ -66,6 +66,10 @@ openssl s_client -connect <node-ip>:8443 </dev/null 2>/dev/null \
 If the two differ, something between you and the Node is presenting its own
 certificate: don't sign in.
 
+Renewal keeps the certificate's key, which is what an added Node's Node
+agent trusts. Regenerating makes a new key: set every added Node up again
+afterwards.
+
 To rotate the certificate (after a key leak, or to cover a new IP):
 
 ```sh
@@ -76,6 +80,172 @@ sudo systemctl restart pantalan
 The app proxy is unaffected: it stays on port 80, and a request there for an
 unknown host (including the Node's bare IP) gets a 404, never a redirect to
 the Dashboard.
+
+## Nodes
+
+The Nodes page lists every server Pantalan manages: the one it is installed
+on (the App Node) and the Build Node you add (one, in this version).
+[Add a Build Node](installation.md#add-a-build-node) says what setup does to
+that server step by step. In short:
+
+- **SSH, once.** Pantalan signs in as root or as a user who can `sudo`
+  without a password, with one of two kinds of key:
+  - **Pantalan's key**, made once per install and kept in `pantalan.db`.
+    It uses SSH for setup only, so you can delete its key from the server's
+    `authorized_keys` once the Node is ready.
+  - **A private key you paste**, one the server already trusts and with no
+    passphrase. It passes through the Dashboard once, for that setup, and is
+    never kept: not stored, not logged, not returned by the API. A stolen
+    `pantalan.db` holds no copy of it.
+- **What it changes.** It installs Docker CE when the server has no Docker
+  (and refuses any Docker other than Docker CE 28 or newer, removing
+  nothing), copies `/usr/local/bin/pantalan`, writes
+  `/etc/pantalan/agent.conf` (root only: it holds the Node's secret) and
+  installs `pantalan-agent.service`, run as root. It changes no firewall
+  rule and adds no user.
+- **Which address and port.** The Node agent connects out to this Node's
+  Dashboard port (`PANTALAN_DASHBOARD_ADDR`, `8443` by default) at the
+  address given when adding it, the Public IP unless you change it. The
+  added server must reach that address and port; it needs no open port of
+  its own.
+- **A failed setup** shows the step and the reason in its log, leaves no
+  Node, removes the Node agent's files it added where it can and never
+  removes Docker.
+- **Status and Notifications.** An added Node's status follows the same
+  rule as this Node's, on what its Node agent reads of it, with one more,
+  worst, status: can't be reached, while its Node agent isn't connected,
+  whether or not anything is building. When any Node's status gets worse,
+  Pantalan makes a Notification naming the Node and sends it to the one
+  Notification Webhook; getting better makes none. An added Node's Node
+  agent has 2 minutes to connect again before its Node counts as can't be
+  reached, so a restart of Pantalan or of the Node agent notifies no one.
+  For an added Node, the same failure notifies at most once an hour, and
+  can't be reached notifies again each hour while it lasts, so **a Build
+  Node that is switched off notifies once an hour until it is removed.**
+  This Node notifies each time its status gets worse.
+
+### Builds on the Build Node
+
+Once the Build Node is ready, every build of every App runs on it, the
+Deployments it rebuilds and rolls back to included; until then, and with
+none, builds run on this Node as before. An App whose Source is an Image
+is pulled on this Node as before. Pantalan still fetches the repository
+and runs `railpack prepare` here, so a GitHub Connection's token never
+leaves this Node; the checkout, a Railpack build's secrets (the App's env
+vars) and the build's output cross the Node agent's link, and the
+Deployment Log reads as before, starting with `==> building on the Build
+Node <its hostname>`.
+
+- **The whole image comes back every build.** There is no registry: the
+  finished image travels from the Build Node to this Node in full on every
+  build, not only its changed layers, so a 500 MB image moves 500 MB each
+  time (about 4 s at 1 Gbit/s, 40 s at 100 Mbit/s).
+- **When the Build Node can't be reached**, a Deployment fails with
+  `the Build Node <name> can't be reached: its Node agent isn't connected`
+  in its Deployment Log and the usual Notification, and nothing is built
+  here. Remove the Build Node to build here again.
+- **Its build cache** is kept by BuildKit in a container on the Build Node
+  (`buildx_buildkit_pantalan-build-node0`) and pruned by BuildKit's own
+  limits, which scale with the server's disk; Pantalan prunes nothing
+  there.
+- **Concurrency** is unchanged: up to `PANTALAN_WORKERS` builds at once.
+  A build Pantalan stops, by stopping or restarting, stops on the Build
+  Node too, and its Deployment is marked failed at startup as before.
+
+### Setting a Node up again
+
+Use **Set up again**, on an added Node's page, when its Node agent is
+broken (the Node can't be reached and restarting the server didn't help)
+or when the address it connects to has stopped working, say because this
+Node's IP changed. It repairs the Node without removing and adding it, so
+the Node keeps its place in the list and its Usage. With the Admin Token:
+`POST /api/v1/nodes/<id>/setup`, with the same body as adding one.
+
+The form starts from how the Node was last set up: its host, SSH port and
+user, and the address its Node agent connects to; change any of them.
+Sign in with Pantalan's key, which you may have to put back in the user's
+`authorized_keys`, or paste a key of your own, never kept, as when adding
+a Node. Pantalan then runs the same steps with the same live log, and
+gives the Node a **new secret**: once the Node is ready, the old secret is
+refused.
+
+**A failed setup again leaves the Node as it was**: its old secret and
+addresses, and on the server the Node agent's old settings, which setup
+puts back. It removes nothing, and never Docker.
+
+### The Node agent's version
+
+A Node agent always runs Pantalan's version, so after you upgrade
+Pantalan you never upgrade a Node by hand. When a Node agent connects it
+reports its version; if that isn't Pantalan's, Pantalan sends it its own
+binary over the link. The Node agent checks the binary arrived whole (its
+SHA-256), swaps it in for `/usr/local/bin/pantalan` and restarts into
+it. A binary that fails the check is deleted and the old Node agent
+keeps running. A Node agent of Pantalan's version is left alone.
+
+Until the versions match, no build goes to the Build Node. A Deployment
+waits while the Node agent replaces itself (its Deployment Log says
+`==> waiting for the Build Node <name>'s Node agent to replace itself`),
+for up to 2 minutes. If the replacement fails, or the Node agent doesn't
+come back running Pantalan's version in time, the Deployment fails as
+for a Build Node that can't be reached, naming the reason. The Node's
+status says so too: unknown while its Node agent replaces itself, and
+can't be reached, with the reason, once that failed. **A Node agent
+that fails to replace itself is repaired with Set up again**, which
+copies Pantalan's binary over SSH.
+
+### Docker upgrades on added Nodes
+
+Once a day, on a timer of its own so that waiting for builds never holds up
+the rest of the daily maintenance, Pantalan has each added
+Node whose Node agent is connected upgrade Docker's packages, so you never
+sign in to patch it. The Node agent runs, as root:
+
+```sh
+apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+- **Builds come first.** The upgrade waits until the builds running on the
+  Node have ended, and a build that arrives meanwhile waits for the
+  upgrade (its Deployment Log says `==> waiting for the Build Node's Docker
+  upgrade to end`), then runs.
+- **It upgrades a Docker you installed yourself too**, Docker CE you had
+  before adding the Node included, and one you pinned with `apt-mark
+  hold`. Only those packages are upgraded, and only the ones installed;
+  the server's other packages are left alone. There is no setting to turn
+  it off.
+- **The Node's page** shows the Docker version, when Docker was last
+  upgraded and, when that failed, why. A failed upgrade makes no
+  Notification of its own; the next day's tries again.
+- **This Node's Docker is never upgraded by Pantalan**: upgrade it as you
+  always have.
+
+### Removing a Node
+
+
+Remove an added Node from its page (Remove), or with the Admin Token:
+`DELETE /api/v1/nodes/<id>`. The Node Pantalan is installed on can't be
+removed, nor a Node while it is being set up.
+
+- **Builds** go back to this Node from the next Deployment. A build
+  already running on the removed Build Node isn't moved: it ends on its
+  own, and the Node agent waits for it before it goes.
+- **The Node agent** stops and removes its service, its binary and its
+  file (`pantalan-agent.service`, `/usr/local/bin/pantalan`,
+  `/etc/pantalan/agent.conf`). **Docker stays**, with its images and the
+  build cache, as do Pantalan's key in `authorized_keys` if you left it.
+- **The Node's secret** is refused from then on, so a leftover Node agent
+  can't connect again, and **its Usage is deleted** with it.
+- **A Node that can't be reached** is removed all the same, but its Node
+  agent stays on the server, retrying and refused. Remove it by hand, as
+  root on that server:
+
+  ```sh
+  sudo sh -c 'systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload'
+  ```
+
+Once it is removed you can add a Build Node again, the same server or
+another.
 
 ## Secrets on the Node
 

@@ -1,0 +1,271 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+
+	"golang.org/x/sync/semaphore"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// NodeService keeps the Nodes and the links of their Node agents. The
+// Node Pantalan is installed on can't be removed.
+type NodeService struct {
+	nodes  NodeRepository
+	agents NodeAgentVersion
+
+	mu    sync.Mutex
+	links map[string]NodeLink // by Node ID, while its Node agent is connected
+	// pending are the new secrets of the Nodes being set up again, by
+	// Node ID, until their setup ends.
+	pending map[string]*pendingSecret
+	// replacing are the Node agents not on Pantalan's version, by Node
+	// ID; changed closes when one of them changes.
+	replacing map[string]*replacement
+	changed   chan struct{}
+	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
+	gates map[string]*semaphore.Weighted
+}
+
+// pendingSecret is the SHA-256 of a secret setup again wrote to a Node,
+// and whether its Node agent has proved itself with it.
+type pendingSecret struct {
+	sha256 string
+	proved bool
+}
+
+func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
+	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
+}
+
+func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
+	return s.nodes.ListNodes(ctx)
+}
+
+// Get returns domain.ErrNotFound when there is no Node with ID id.
+func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
+	return s.nodes.GetNode(ctx, id)
+}
+
+// add stores n with the secret its Node agent proves itself with, and
+// returns the secret: random, made for this Node, and kept only as its
+// SHA-256. Setup writes it to the Node.
+func (s *NodeService) add(ctx context.Context, n domain.Node) (string, error) {
+	secret := rand.Text()
+	return secret, s.nodes.AddNode(ctx, n, secretSHA256(secret))
+}
+
+// Authenticate returns the Node whose secret secret is, or
+// domain.ErrNotFound.
+func (s *NodeService) Authenticate(ctx context.Context, secret string) (domain.Node, error) {
+	if secret == "" {
+		return domain.Node{}, fmt.Errorf("no secret: %w", domain.ErrNotFound)
+	}
+	sum := secretSHA256(secret)
+	n, err := s.nodes.NodeBySecret(ctx, sum)
+	if !errors.Is(err, domain.ErrNotFound) {
+		return n, err
+	}
+	s.mu.Lock()
+	id := ""
+	for nodeID, p := range s.pending {
+		if subtle.ConstantTimeCompare([]byte(p.sha256), []byte(sum)) == 1 {
+			p.proved, id = true, nodeID
+		}
+	}
+	s.mu.Unlock()
+	if id == "" {
+		return domain.Node{}, err
+	}
+	return s.nodes.GetNode(ctx, id)
+}
+
+// newSecret makes Node id a new secret for its setup again to write.
+// Its Node agent may prove itself with it, as with the old one, until
+// the setup ends: setUp keeps it, dropNewSecret forgets it.
+func (s *NodeService) newSecret(id string) string {
+	secret := rand.Text()
+	s.mu.Lock()
+	s.pending[id] = &pendingSecret{sha256: secretSHA256(secret)}
+	s.mu.Unlock()
+	return secret
+}
+
+// connectedWithNewSecret reports whether Node id's Node agent is
+// connected, having proved itself with its new secret.
+func (s *NodeService) connectedWithNewSecret(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pending[id]
+	_, ok := s.links[id]
+	return ok && p != nil && p.proved
+}
+
+// setUp records that Node n, set up again, is ready at its addresses
+// with its new secret: from then on the old one is refused.
+func (s *NodeService) setUp(ctx context.Context, n domain.Node) error {
+	s.mu.Lock()
+	p := s.pending[n.ID]
+	s.mu.Unlock()
+	if p == nil {
+		return fmt.Errorf("Node %s has no new secret", n.ID)
+	}
+	if err := s.nodes.SetUpNode(ctx, n, p.sha256); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	delete(s.pending, n.ID)
+	s.mu.Unlock()
+	return nil
+}
+
+// dropNewSecret forgets Node id's new secret, which a failed setup again
+// wrote, and drops a link its Node agent made with it.
+func (s *NodeService) dropNewSecret(id string) {
+	s.mu.Lock()
+	p := s.pending[id]
+	delete(s.pending, id)
+	link := s.links[id]
+	s.mu.Unlock()
+	if p != nil && p.proved && link != nil {
+		link.Close()
+	}
+}
+
+// Connect records that the Node agent of Node id is connected over link,
+// reporting hostname and version, until link is done. A link it had
+// before is closed. One of another version than Pantalan's is sent
+// Pantalan's binary to replace itself with.
+func (s *NodeService) Connect(ctx context.Context, id, hostname, version string, link NodeLink) error {
+	if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	old := s.links[id]
+	s.links[id] = link
+	s.versionLocked(id, version, link)
+	s.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	go func() {
+		<-link.Done()
+		s.mu.Lock()
+		if s.links[id] == link {
+			delete(s.links, id)
+		}
+		s.mu.Unlock()
+	}()
+	return nil
+}
+
+// Connected reports whether Node id's Node agent is connected.
+func (s *NodeService) Connected(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.links[id]
+	return ok
+}
+
+// DialDocker opens a connection to Node id's Docker through its Node
+// agent; see NodeLink.
+func (s *NodeService) DialDocker(ctx context.Context, id string) (io.ReadWriteCloser, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	return link.DialDocker(ctx)
+}
+
+// Read is what Node id's Node agent reads of its Node now; see NodeLink.
+func (s *NodeService) Read(ctx context.Context, id string) (NodeAgentReading, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return NodeAgentReading{}, err
+	}
+	return link.Read(ctx)
+}
+
+// Status is added Node n's status, by the first Node's rule on what its
+// Node agent reads of it now, with that reading; grey while it is being
+// set up or its Node agent replaces itself, and can't be reached while
+// its Node agent isn't connected or doesn't answer, or failed to replace
+// itself.
+func (s *NodeService) Status(ctx context.Context, n domain.Node) (NodeStatus, NodeAgentReading) {
+	if n.State == domain.NodeSettingUp {
+		return NodeStatus{Level: NodeOff, Reasons: []string{"Setting up"}}, NodeAgentReading{}
+	}
+	if st, ok := s.replacementStatus(n.ID); ok {
+		return st, NodeAgentReading{}
+	}
+	if !s.Connected(n.ID) {
+		return NodeStatus{Level: NodeUnreachable, Reasons: []string{"Its Node agent isn't connected"}}, NodeAgentReading{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	r, err := s.Read(ctx, n.ID)
+	if err != nil {
+		return NodeStatus{Level: NodeUnreachable, Reasons: []string{"Its Node agent doesn't answer: " + err.Error()}}, NodeAgentReading{}
+	}
+	return r.Node.Status(), r
+}
+
+func (s *NodeService) link(id string) (NodeLink, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link, ok := s.links[id]
+	if !ok {
+		return nil, fmt.Errorf("Node %s can't be reached: its Node agent isn't connected", id)
+	}
+	return link, nil
+}
+
+// Remove removes added Node id with its secret and its Usage, and tells
+// its Node agent, if connected, to take itself off the Node. Builds take
+// it into account from the next Deployment; those running end on their
+// own. A Node that can't be reached is removed all the same. Remove
+// refuses the App Node, the Node Pantalan is installed on, and a Node
+// being set up.
+func (s *NodeService) Remove(ctx context.Context, id string) error {
+	n, err := s.nodes.GetNode(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !n.Added() {
+		return fmt.Errorf("%w: the Node Pantalan is installed on can't be removed", domain.ErrConflict)
+	}
+	s.mu.Lock()
+	_, again := s.pending[id]
+	s.mu.Unlock()
+	if n.State == domain.NodeSettingUp || again {
+		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, nodeName(n))
+	}
+	if err := s.nodes.DeleteNode(ctx, id); err != nil {
+		return err
+	}
+	link, err := s.link(id)
+	if err != nil {
+		return nil // not connected: its Node agent is removed by hand
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	if err := link.Remove(ctx); err != nil {
+		link.Close() // its secret is refused from now on
+	}
+	return nil
+}
+
+// secretSHA256 is what is kept of a Node's secret. A secret is random
+// and long, so a plain hash is as good as a slow one.
+func secretSHA256(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(sum[:])
+}

@@ -95,6 +95,7 @@ func run(ctx context.Context, args, env []string, stdio Stdio, world World) int 
 // commands are the subcommands, by name.
 var commands = map[string]command{
 	"admin":   {run: adminCmd}, // opens the data dir itself, except for `create --check`
+	"agent":   {run: agentCmd}, // on an added Node, which has no data dir
 	"serve":   {opensDataDir: true, run: serveCmd},
 	"tls":     {opensDataDir: true, run: tlsCmd},
 	"version": {run: versionCmd},
@@ -133,6 +134,7 @@ const usageText = `Usage: pantalan <command>
 
 Commands:
   admin     create the Admin, show its username or reset its password
+  agent     run the Node agent (what an added Node's systemd unit runs)
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
   version   print the version

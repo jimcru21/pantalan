@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/build"
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/dashtls"
@@ -21,6 +23,7 @@ import (
 	"github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/letsencrypt"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/pantalan"
 	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/proxy"
@@ -29,6 +32,7 @@ import (
 	"github.com/pantalan/pantalan/internal/runtime/docker"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/source"
+	"github.com/pantalan/pantalan/internal/sshclient"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 	"github.com/pantalan/pantalan/internal/webhook"
 	"github.com/pantalan/pantalan/web"
@@ -118,6 +122,20 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	defer backupTicks.Stop()
 	defer idleTicks.Stop()
 	defer nodeTicks.Stop()
+	// Docker's upgrade on added Nodes may wait for builds, so it has a
+	// daily ticker of its own rather than hold the maintenance up.
+	dockerUpgrades := time.NewTicker(24 * time.Hour)
+	defer dockerUpgrades.Stop()
+
+	_, dashboardPort, err := net.SplitHostPort(cfg.DashboardAddr)
+	if err != nil {
+		return fmt.Errorf("PANTALAN_DASHBOARD_ADDR: %w", err)
+	}
+	// The Dashboard's certificate is opened after Start, before anything
+	// is served: no Node setup asks for its key before.
+	var certs *dashtls.Manager
+
+	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -128,40 +146,55 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
 		},
-		Runtime:          runtime,
-		Health:           health.NewHTTP(),
-		Router:           router,
-		Certificates:     authorities,
-		GitHub:           github.New(),
-		Webhook:          webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
-		Hasher:           password.Hasher{},
-		Containers:       dockerAPI,
-		Docker:           dockerAPI,
-		PublicIP:         publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: world.WhatsMyIPURL, Now: world.now}),
-		NodeStatus:       &nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI, Now: world.now},
-		Usage:            nodeinfo.UsageReader{Docker: dockerAPI, Host: sampler},
-		Queue:            queue.New(100),
-		Workers:          cfg.Workers,
-		Sampler:          sampler,
-		Events:           nodeinfo.NewEventStream(dockerAPI, log),
-		CertificatesMade: func(c *service.CertificateService) { certificates.CertificateService = c },
-		Log:              log,
-		Now:              world.now,
-		DataDir:          cfg.DataDir,
-		BackupDir:        filepath.Join(cfg.DataDir, "backups"),
-		Files:            web.Dist(),
-		Hostname:         hostname,
-		AdminToken:       cfg.AdminToken,
-		WebhookSecret:    cfg.WebhookSecret,
-		AdminToolsPort:   adminToolsPort,
-		NoHTTPS:          noHTTPS,
-		DailyTicks:       maintenance,
-		BackupTicks:      backupTicks.C,
-		IdleTicks:        idleTicks.C,
-		NodeTicks:        nodeTicks.C,
-		UsageTicks:       minuteTicks(ctx),
-		SampleTicks:      world.SampleTicks,
-		EventsBackoff:    world.EventsBackoff,
+		BuildNodeBuilders: map[domain.BuildType]service.Builder{
+			domain.BuildDockerfile: build.Dockerfile{On: buildNode},
+			domain.BuildRailpack:   build.Railpack{On: buildNode},
+		},
+		BuildNodeSocket: buildNode.Socket,
+		Runtime:         runtime,
+		Health:          health.NewHTTP(),
+		Router:          router,
+		Certificates:    authorities,
+		GitHub:          github.New(),
+		Webhook:         webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
+		Hasher:          password.Hasher{},
+		Containers:      dockerAPI,
+		Docker:          dockerAPI,
+		PublicIP:        publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: world.WhatsMyIPURL, Now: world.now}),
+		NodeStatus:      &nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI, Now: world.now},
+		Usage:           nodeinfo.UsageReader{Docker: dockerAPI, Host: sampler},
+		Queue:           queue.New(100),
+		Workers:         cfg.Workers,
+		Sampler:         sampler,
+		Events:          nodeinfo.NewEventStream(dockerAPI, log),
+		SSH:             sshclient.Client{},
+		Version:         bin.Version,
+		Binary:          openOwnBinary,
+		PrepareNode:     deploy.PrepareNode,
+		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
+			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: log}
+		},
+		DashboardKey:       func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
+		DashboardPort:      dashboardPort,
+		CertificatesMade:   func(c *service.CertificateService) { certificates.CertificateService = c },
+		Log:                log,
+		Now:                world.now,
+		DataDir:            cfg.DataDir,
+		BackupDir:          filepath.Join(cfg.DataDir, "backups"),
+		Files:              web.Dist(),
+		Hostname:           hostname,
+		AdminToken:         cfg.AdminToken,
+		WebhookSecret:      cfg.WebhookSecret,
+		AdminToolsPort:     adminToolsPort,
+		NoHTTPS:            noHTTPS,
+		DailyTicks:         maintenance,
+		BackupTicks:        backupTicks.C,
+		IdleTicks:          idleTicks.C,
+		NodeTicks:          nodeTicks.C,
+		DockerUpgradeTicks: dockerUpgrades.C,
+		UsageTicks:         minuteTicks(ctx),
+		SampleTicks:        world.SampleTicks,
+		EventsBackoff:      world.EventsBackoff,
 	})
 	if err != nil {
 		return err
@@ -174,7 +207,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		running.Wait()
 	}()
 
-	certs, generated, err := dashtls.Open(tlsDir(cfg.DataDir), time.Now())
+	var generated bool
+	certs, generated, err = dashtls.Open(tlsDir(cfg.DataDir), time.Now())
 	if err != nil {
 		return err
 	}
@@ -271,6 +305,15 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}
 	}
 	return err
+}
+
+// openOwnBinary opens the running pantalan binary, which Node setup
+// copies to the Node as its Node agent and a Node agent of another
+// version is sent. /proc/self/exe is the running one even once an
+// upgrade has replaced the file: a Node agent sent it runs Pantalan's
+// version.
+func openOwnBinary() (io.ReadCloser, error) {
+	return os.Open("/proc/self/exe")
 }
 
 // minuteTicks sends each whole minute as it comes, until ctx ends: the

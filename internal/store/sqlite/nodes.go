@@ -1,0 +1,137 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error`
+
+func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
+	var n domain.Node
+	var upgradedAt string
+	if err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError); err != nil {
+		return n, err
+	}
+	if upgradedAt != "" {
+		at, err := parseTime(upgradedAt)
+		if err != nil {
+			return n, fmt.Errorf("node %s docker_upgraded_at: %w", n.ID, err)
+		}
+		n.DockerUpgradedAt = &at
+	}
+	return n, nil
+}
+
+// ListNodes lists the Nodes in the order they were added, so the Node
+// Pantalan is installed on comes first.
+func (s *Store) ListNodes(ctx context.Context) ([]domain.Node, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeColumns+` FROM nodes ORDER BY rowid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	nodes := []domain.Node{}
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, rows.Err()
+}
+
+func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
+	return s.node(ctx, `id = ?`, id)
+}
+
+// AddNode stores n with the SHA-256 of its Node agent's secret.
+func (s *Store) AddNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, hostname, state, address, agent_address, ssh_port, ssh_user, secret_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Role, n.Hostname, n.State, n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256)
+	return err
+}
+
+// NodeBySecret is the Node whose secret has the SHA-256 secretSHA256.
+func (s *Store) NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error) {
+	return s.node(ctx, `secret_sha256 = ?`, secretSHA256)
+}
+
+// SetNodeHostname records the hostname the Node reports.
+func (s *Store) SetNodeHostname(ctx context.Context, id, hostname string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET hostname = ? WHERE id = ?`, hostname, id)
+	return err
+}
+
+// SetNodeState records how far Node id's setup has got.
+func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeState) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = ? WHERE id = ?`, state, id)
+	return err
+}
+
+// SetUpNode records that added Node n was set up again, ready, at its
+// addresses, with the secret whose SHA-256 is secretSHA256: the old
+// secret no longer opens anything.
+func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = 'ready', address = ?, agent_address = ?, ssh_port = ?, ssh_user = ?, secret_sha256 = ? WHERE id = ? AND role != 'app'`,
+		n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256, n.ID)
+	return err
+}
+
+// SetNodeDockerUpgrade records the upgrade of Node id's Docker that ran
+// at at: the version Docker then reported, kept only when it worked, and
+// why it failed, "" when it didn't.
+func (s *Store) SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET docker_upgraded_at = ?, docker_upgrade_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND role != 'app'`,
+		formatTime(at), upgradeErr, upgradeErr, version, id)
+	return err
+}
+
+// DeleteNode deletes an added Node, and with it its secret and its
+// Usage points (subject id, and id:<path> for its disks). The Node
+// Pantalan is installed on is never deleted.
+func (s *Store) DeleteNode(ctx context.Context, id string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND role != 'app'`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM usage_points WHERE subject = ?1 OR substr(subject, 1, length(?1) + 1) = ?1 || ':'`, id)
+		return err
+	})
+}
+
+func (s *Store) node(ctx context.Context, where string, arg string) (domain.Node, error) {
+	n, err := scanNode(s.db.QueryRowContext(ctx, `SELECT `+nodeColumns+` FROM nodes WHERE `+where, arg))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Node{}, fmt.Errorf("node: %w", domain.ErrNotFound)
+	}
+	return n, err
+}
+
+// SSHKey is Pantalan's SSH private key, or domain.ErrNotFound before it
+// is made.
+func (s *Store) SSHKey(ctx context.Context) ([]byte, error) {
+	var key []byte
+	err := s.db.QueryRowContext(ctx, `SELECT private_key FROM ssh_key WHERE id = 1`).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("ssh key: %w", domain.ErrNotFound)
+	}
+	return key, err
+}
+
+// AddSSHKey keeps key as Pantalan's SSH private key, unless it has one
+// already: the first is kept.
+func (s *Store) AddSSHKey(ctx context.Context, key []byte) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO ssh_key (id, private_key) VALUES (1, ?) ON CONFLICT (id) DO NOTHING`, key)
+	return err
+}

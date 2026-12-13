@@ -14,6 +14,25 @@ const deploymentLog = (appId: string, deploymentId: string) =>
 
 const projects = "/api/v1/projects";
 
+const nodes = "/api/v1/nodes";
+const node = (nodeId: string) => `${nodes}/${encodeURIComponent(nodeId)}`;
+
+export const nodePaths = {
+  /** GET the Nodes list, POST a Build Node to add. */
+  nodes,
+  /** GET one Node, DELETE (remove) it. */
+  node,
+  /** GET what the Add Build Node form starts from: Pantalan's public key and the Node agent's address. */
+  new: `${nodes}/new`,
+  /** POST to set an added Node up again. */
+  setup: (nodeId: string) => `${node(nodeId)}/setup`,
+  /** A Node's setup log as Server-Sent Events. */
+  setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
+  /** GET a Node's Usage over range. */
+  usage: (nodeId: string, range: string) =>
+    `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,
+};
+
 export const projectPaths = {
   /** GET the Projects list, POST a new Project. */
   projects,

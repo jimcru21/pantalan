@@ -93,7 +93,8 @@ type UsageDeployment struct {
 	LiveAt   string `json:"live_at"` // RFC 3339
 }
 
-// NodeUsage is GET /api/v1/node/usage?range=…: the Node's Usage.
+// NodeUsage is GET /api/v1/nodes/{id}/usage?range=…: a Node's Usage. GET
+// /api/v1/node/usage?range=… is the first Node's.
 type NodeUsage = UsageOf[NodeUsageBucket]
 
 // NodeUsageBucket is one group of the Node's. A measure is null, and
@@ -161,7 +162,11 @@ func (h *handler) appUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) nodeUsage(w http.ResponseWriter, r *http.Request) {
-	u, err := h.deps.Usage.Node(r.Context(), r.URL.Query().Get("range"))
+	id := r.PathValue("id")
+	if id == "" {
+		id = domain.FirstNodeID // GET /api/v1/node/usage
+	}
+	u, err := h.deps.Usage.Node(r.Context(), id, r.URL.Query().Get("range"))
 	if err != nil {
 		h.writeError(w, err)
 		return

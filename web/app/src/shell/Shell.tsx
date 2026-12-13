@@ -6,6 +6,7 @@ import {
   GitBranch,
   LayoutDashboard,
   LogOut,
+  Server,
   Settings,
   type LucideIcon,
 } from "lucide-react";
@@ -33,6 +34,7 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
   { to: "/", label: "Overview", icon: LayoutDashboard, under: [] },
   { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps"] },
   { to: "/github-connections", label: "GitHub", icon: GitBranch, under: ["/github-connections/"] },
+  { to: "/nodes", label: "Nodes", icon: Server, under: ["/nodes/"] },
 ];
 
 /**

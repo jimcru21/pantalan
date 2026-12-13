@@ -18,13 +18,14 @@ Inside, the code follows ports & adapters (hexagonal):
              │  │         │                                              │
              │  │         ▼ calls ports, never adapters                  │
              │  │  store/sqlite  source(git)  build  runtime/docker      │
-             │  │  health  proxy (adapters: each implements one          │
-             │  │  service/ports.go interface)                           │
+             │  │  health  proxy  sshclient  nodelink (adapters: each    │
+             │  │  implements service/ports.go interfaces)               │
              │  └──► nodeinfo, publicip (read-only Node information,     │
              │       through httpapi's own Host, Docker, Events and      │
              │       PublicIP interfaces)                                │
              └──► dashboard (mounted at /: the embedded SPA from web,    │
-                  behind the session gate for pages)                     │
+                  behind the session gate for pages) and nodelink's      │
+                  Endpoint (the Node agents'), handed in as handlers     │
                  └───────────────────────────────────────────────────────┘
 ```
 
@@ -36,7 +37,14 @@ imports `domain`, `service`, `httpapi` and `dashboard`, never an adapter.
 Only `cmd/pantalan` imports the adapters: it builds them and hands them
 to `pantalan.Start`, as the httpapi test seam hands it fakes. This keeps
 the deploy pipeline testable with fakes (`service/deployer_test.go`) and
-lets each adapter be replaced on its own. Small stdlib-only helpers that several adapters share and that
+lets each adapter be replaced on its own. Build Nodes keep the rule the
+same way: `cmd/pantalan` hands `service` the installer's Node script
+(`deploy.PrepareNode`) and `httpapi` the Node agents' endpoint
+(`nodelink.Endpoint`, made through `Edges.NodeAgents` once `Start` has
+the `NodeService`), and `pantalan agent` gives `nodelink.Agent` how it
+trusts the Dashboard certificate (`dashtls.KeyPin`) and reads its Node
+(`nodeinfo.AgentReader`). Small stdlib-only helpers that several
+adapters share and that
 import nothing internal (`execx`, `sessioncookie`) aren't adapters, and
 any adapter may import them.
 
@@ -55,7 +63,14 @@ moves into `service` behind a port. The Node's status is one:
 gets worse, which reads the Node through the `NodeReader` port that
 `nodeinfo.StatusReader` implements: the host from the sampler, and
 Docker at most once a minute, since each read is several Engine API
-calls.
+calls. It checks each added Node too, by the same rule on what the Node
+agent reads of it (`NodeService.Status`), with "can't be reached" as
+one more, worst, level while its Node agent isn't connected; its
+Notifications are limited to one an hour for each level
+(`NotificationService.NotifyFailure`). An added Node counts as can't be
+reached only after 2 minutes, the time its Node agent has to connect again
+after either end restarts, and only can't be reached notifies again, each
+hour, while it lasts.
 
 ## Deploy pipeline
 
@@ -86,6 +101,8 @@ calls.
    the App's value wins even for a name Pantalan's own environment has),
    their values in the two processes' environment, and a sha256 of the values as the `secrets-hash`
    build argument, so a changed value rebuilds the layers that use it.
+   With a ready Build Node the same commands build there instead (see
+   Builds on the Build Node).
    A `https://github.com/owner/repo` whose owner has an installed GitHub
    Connection is fetched with a fresh installation token, which reaches
    git only through its environment (`GIT_CONFIG_*`, as an
@@ -205,8 +222,10 @@ none is sent to HTTPS. `serve` binds it before the Certificates start.
   (`cert.pem`, `key.pem` at `0600`), written atomically. `serve` generates it
   when missing and serves it through `GetCertificate` from an atomic
   pointer, so renewal (checked at startup and daily, with fewer than 30 days
-  left) swaps it without a restart. `pantalan tls regenerate` only rewrites
-  the files; the service picks them up on restart.
+  left) swaps it without a restart. Renewal keeps the private key, so the
+  Node agents, which trust the key (see Node agent), keep trusting the
+  renewed certificate. `pantalan tls regenerate` makes a new key, and
+  only rewrites the files; the service picks them up on restart.
 - The fingerprint (`SHA256:AB:CD:…` over the DER) is how the Admin tells the
   real certificate from a man in the middle: `pantalan tls fingerprint`, and
   the service log at startup and renewal.
@@ -467,6 +486,130 @@ stops Pantalan makes itself aren't: the services get the runtime through
 `RemoveLabelled` while it runs (and 5 s either side), and a `die` of
 that container in it is expected. A Crash makes no Notification.
 
+### Nodes
+
+Nodes are stored, in the `nodes` table, each with its role, `app` (App
+Node) or `build` (Build Node), fixed when it is added. The Node Pantalan
+is installed on is the first row, an App Node with the ID `node` (the
+subject its Usage and Notifications already have); the migration that
+made the table put it there, so a fresh install and an upgrade both have
+it. It can't be removed: `NodeService.Remove` refuses it with a 409.
+
+- `GET /api/v1/nodes`: every Node, the one Pantalan is installed on
+  first, with its `id`, `role`, the `hostname` it reports, and its
+  `status`, `host` and `host_error` read as `GET /api/v1/node` reads
+  them (wire type `NodeListItem`), so they agree with the Overview.
+- `DELETE /api/v1/nodes/{id}`: 409 for the App Node.
+- `GET /api/v1/nodes/new`: Pantalan's SSH public key and the address the
+  Node agent connects to unless the Admin changes it (the Public IP and the
+  Dashboard port).
+- `POST /api/v1/nodes`: adds a Build Node (202); 409 when there is one
+  already. `GET /api/v1/nodes/{id}/setup/stream` follows its setup log as
+  a Deployment Log stream does, ending with `done` `ready` or `failed`.
+
+**Setup** (`service.NodeSetupService`) is the only use of SSH, a port
+(`service.SSH`) with one adapter, `internal/sshclient` (x/crypto/ssh).
+Pantalan's ed25519 key is made on first use and kept in the `ssh_key`
+table; the server's host key is accepted and its fingerprint logged. The
+Node is stored `setting-up` (so its Node agent's secret works) and run in
+the background: sign in, check root or passwordless sudo, the installer's
+rules (`deploy.PrepareNode`, piped to `sh -s`), copy the running binary,
+write `/etc/pantalan/agent.conf`, install and start
+`pantalan-agent.service`, wait for the link, run a test build (see Builds
+on the Build Node), mark it `ready`. A failed
+step is logged as `==> Setup failed while <step>: <reason>`, the Node
+agent's files it wrote are removed over the same session, and the Node is
+deleted. The log is `$PANTALAN_DATA_DIR/node-setups/<id>.log`. A Node left
+`setting-up` by a stop is deleted at startup.
+
+The Dashboard's Nodes page, in the sidebar, lists them with their role,
+status and current CPU, memory and disks, polled every 5 s. The Overview
+stays about the Node Pantalan is installed on. An added Node is `ok`
+("Ready") while its Node agent is connected and `unreachable` ("Can't be
+reached", the worst level) while it isn't, and shows the `hostname` its
+Node agent last reported.
+
+### Node agent
+
+An added Node runs a Node agent: the `pantalan` binary as `pantalan
+agent`, a root systemd service (ADR 0012). Both ends of its link are in
+`internal/nodelink`.
+
+- **Its file.** `/etc/pantalan/agent.conf` (`PANTALAN_AGENT_CONFIG` names
+  another), which setup writes `0600` root: `server=` the Dashboard
+  listener's host:port, `secret=` the Node's secret, `dashboard-key=` the
+  Dashboard certificate's key pin. The agent refuses a file others can
+  read.
+- **Trust.** The agent connects out over TLS to `server` and talks only to
+  a server whose certificate is for the pinned key: the hex SHA-256 of
+  its public key (`dashtls.KeyPin`). Verification is never skipped; the
+  chain and names aren't checked, since the certificate is self-signed and
+  `server` may be an address it doesn't name. Renewal keeps the key, so
+  the pin outlives every renewal; `pantalan tls regenerate` makes a new
+  one, after which every Node must be set up again.
+- **Its secret.** Random (`crypto/rand.Text`, 130 bits), made per Node when
+  it is added; only its SHA-256 is stored
+  (`nodes.secret_sha256`). It is never logged or returned by the API.
+- **The endpoint.** `GET /node-agent` on the Dashboard listener, outside
+  `/api/`: it takes `Authorization: Bearer <the Node's secret>` and
+  nothing else (the Admin Token and a session get 401), and a Node's
+  secret opens no other endpoint. The agent sends `Upgrade:
+  pantalan-node-agent` and `Pantalan-Hostname`; Pantalan answers 101 and
+  takes the connection over (`nodelink.Endpoint`, through
+  `nodelink.Upgrade`).
+- **The link.** Over the upgraded connection Pantalan is an HTTP/2 client
+  (prior knowledge, inside the connection's TLS) and the agent an HTTP/2
+  server, all from `net/http`. Each `Link.DialDocker` is one stream: a
+  connection to the Node's Docker socket, both ways at once, half-closes
+  passed on, ended on the Node when it ends on the App Node. That is what
+  a buildx build through the Node's Docker needs (#282); many run at once
+  over the one link. Each end pings a quiet link every 30 s and drops it
+  after 15 s without an answer.
+- **Connected.** `NodeService` keeps each connected Node's link in memory:
+  a Node is ready while it has one. The link drops when the network does,
+  and when Pantalan stops. The agent then reconnects by itself, after 1 s
+  and up to 30 s between tries.
+
+### Builds on the Build Node
+
+The build step has a second path. `NodeService.Builders` wraps each
+build type's builder: with no Build Node, or one still `setting-up`, it
+builds on the App Node as before; with a `ready` one it logs `==> building
+on the Build Node <hostname>` and builds through the Build Node's
+builder, and when that Node's agent isn't connected it fails the build
+(`the Build Node <name> can't be reached: ...`) and never falls back. The
+Deployer and its steps around the build are unchanged, so rollbacks,
+redeploys and `PANTALAN_WORKERS` behave as before; an Image is pulled on
+the App Node as before.
+
+- **The socket.** Pantalan serves the Build Node's Docker on
+  `$PANTALAN_DATA_DIR/build-node/docker.sock` (directory `0700`, socket
+  `0600`, Pantalan's user: whoever opens it is root on the Build Node).
+  Each connection is piped to one `Link.DialDocker` stream; when either
+  end closes, or Pantalan stops, both do.
+- **The builder** (`build.BuildNode`). The first build of a run points a
+  Docker context, `pantalan-build-node-docker`, at the socket and makes
+  (or updates) a `docker-container` buildx builder, `pantalan-build-node`,
+  named apart from the context: buildx lists every context as a `docker`
+  builder of the same name, which would build and keep the image on the
+  Build Node. The builds are the App Node's own commands with
+  `BUILDX_BUILDER=pantalan-build-node`, plus `--load` for Dockerfile
+  builds (Railpack's has it). BuildKit runs in a container buildx makes on
+  the Build Node (`buildx_buildkit_pantalan-build-node0`) and keeps its
+  cache, pruned by its own default limits.
+- **What crosses the link** is what buildx sends: the checkout as the
+  build context, a Railpack plan and its frontend's name, build secrets,
+  the progress output (streamed into the Deployment Log as it comes) and
+  the finished image, in full each time (no registry; buildx #626). The
+  git fetch, its GitHub token and `railpack prepare` stay on the App
+  Node; the Build Node needs neither git nor Railpack.
+- **Stopping.** Killing `docker` (the build's context ends) closes its
+  socket connections, which ends their streams and BuildKit's work on the
+  Build Node (#282); Pantalan stopping closes them all.
+- **Setup's test build.** Setup's last step before `ready` builds a
+  one-file `FROM scratch` image (`pantalan/build-node-test`) through the
+  Build Node's builder; a failed test build fails the setup.
+
 ### Node overview
 
 The Dashboard's home page shows the Node's health, read by
@@ -725,15 +868,17 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start` |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
-| `internal/dashtls` | Dashboard certificate (generate, load, renew) and the listener that redirects plain HTTP |
+| `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
+| `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
+| `internal/nodelink` | Both ends of a Node agent's link: `Endpoint` and `Upgrade` (Pantalan's end, a `Link`) and `Agent` (`pantalan agent`'s end) |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
-| `internal/store/sqlite` | App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
+| `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA). Its errors say only the method, path, status and GitHub's message |
-| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic |
@@ -742,7 +887,7 @@ uploads and publishes last.
 | `internal/execx` | Shared helpers for running external commands |
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |
 | `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets, the "frontend not built" page, and the security and cache headers |
-| `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port) |
+| `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port), and reads an added Node for its Node agent (`AgentReader`) |
 | `internal/publicip` | The Node's Public IP: `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces, else `https://api.ipify.org`'s answer, looked up in the background and cached; it implements `httpapi.NodePublicIP` |
 | `web` | The Dashboard SPA: its source in `web/app` (React, Vite, TypeScript) and the build in `web/dist`, which package `web` embeds into the binary |
 

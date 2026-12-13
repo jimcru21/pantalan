@@ -1,4 +1,10 @@
-import { StatusDown, StatusOff, StatusOK, StatusWarn } from "@/api/generated/httpapi";
+import {
+  StatusDown,
+  StatusOff,
+  StatusOK,
+  StatusUnreachable,
+  StatusWarn,
+} from "@/api/generated/httpapi";
 
 /**
  * How each level of the Node's status reads: its word, its dot's colours
@@ -13,6 +19,11 @@ export const nodeLevels: Record<string, { label: string; dot?: string; badge: st
   },
   [StatusDown]: {
     label: "Down",
+    dot: "bg-destructive ring-destructive-soft",
+    badge: "text-destructive bg-destructive-soft",
+  },
+  [StatusUnreachable]: {
+    label: "Can't be reached",
     dot: "bg-destructive ring-destructive-soft",
     badge: "text-destructive bg-destructive-soft",
   },

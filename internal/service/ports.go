@@ -83,6 +83,98 @@ type ProjectRepository interface {
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
+type NodeRepository interface {
+	// ListNodes lists the Nodes, the Node Pantalan is installed on first.
+	ListNodes(ctx context.Context) ([]domain.Node, error)
+	// GetNode returns domain.ErrNotFound when there is no such Node.
+	GetNode(ctx context.Context, id string) (domain.Node, error)
+	// AddNode stores n with the SHA-256 of its Node agent's secret, in hex.
+	AddNode(ctx context.Context, n domain.Node, secretSHA256 string) error
+	// NodeBySecret returns domain.ErrNotFound when no Node's secret has
+	// the SHA-256 secretSHA256.
+	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
+	SetNodeHostname(ctx context.Context, id, hostname string) error
+	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
+	// SetUpNode records that added Node n, set up again, is ready at its
+	// addresses with a new secret, kept as its SHA-256 in hex.
+	SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error
+	// SetNodeDockerUpgrade records the upgrade of added Node id's Docker
+	// that ran at at: the version Docker then reported, and why it failed
+	// ("" when it didn't; a failed one keeps the version from before).
+	SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error
+	// DeleteNode deletes an added Node, its secret and its Usage; it does nothing to
+	// the Node Pantalan is installed on, or to no Node.
+	DeleteNode(ctx context.Context, id string) error
+	// SSHKey returns domain.ErrNotFound until AddSSHKey has kept one.
+	SSHKey(ctx context.Context) ([]byte, error)
+	// AddSSHKey keeps key as Pantalan's SSH private key unless it has one.
+	AddSSHKey(ctx context.Context, key []byte) error
+}
+
+// SSH signs in to a server Pantalan adds as a Node, for its setup only.
+type SSH interface {
+	// NewKey makes a private key, in OpenSSH PEM form.
+	NewKey() ([]byte, error)
+	// PublicKey is key's public half, as a line of authorized_keys.
+	PublicKey(key []byte) (string, error)
+	// Dial signs in to addr (host:port) as user with key, accepting the
+	// server's host key.
+	Dial(ctx context.Context, addr, user string, key []byte) (SSHSession, error)
+}
+
+// The SSH port's errors: PublicKey's for a key with a passphrase, and
+// Dial's when the server refuses the key.
+var (
+	ErrSSHKeyPassphrase = errors.New("the key is protected by a passphrase")
+	ErrSSHKeyRefused    = errors.New("the server refused the key")
+)
+
+// SSHSession is a server Pantalan has signed in to.
+type SSHSession interface {
+	// HostKey is the server's SSH host key fingerprint, as ssh-keygen -l
+	// shows it ("SHA256:...").
+	HostKey() string
+	// Run runs cmd with stdin (nil for none), its output and errors to
+	// out, until it exits or ctx ends; an exit other than 0 is an error.
+	Run(ctx context.Context, cmd string, stdin io.Reader, out io.Writer) error
+	Close() error
+}
+
+// NodeLink is an added Node's Node agent, connected (nodelink.Link).
+type NodeLink interface {
+	// Done is closed once the link has dropped or been closed.
+	Done() <-chan struct{}
+	Close() error
+	// DialDocker opens a connection to the Node's Docker Engine API,
+	// which implements CloseWrite; ending ctx ends it.
+	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
+	// Read is what the Node agent reads of its Node now.
+	Read(ctx context.Context) (NodeAgentReading, error)
+	// Remove tells the Node agent its Node is removed: it takes itself
+	// off the Node once the builds it carries have ended.
+	Remove(ctx context.Context) error
+	// Replace sends the Node agent binary, Pantalan's, of size bytes and
+	// SHA-256 sum (hex), to replace itself with; once it has, it drops the
+	// link and the Node agent restarts into it.
+	Replace(ctx context.Context, binary io.Reader, size int64, sum string) error
+	// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
+	// and returns the version Docker reports after.
+	UpgradeDocker(ctx context.Context) (version string, err error)
+}
+
+// NodeAgentReading is what a Node agent reads of its Node: its Usage over
+// the last minute by the Node's clock, nil when its host has no sample
+// of it, its Docker's version, "" while Docker can't be read, the Node
+// as its status is judged, and its latest sample's CPU.
+type NodeAgentReading struct {
+	Usage         *NodeUsage
+	DockerVersion string
+	Node          NodeReading
+	// CPU is the busy share of all its CPUs (1 is all of them); nil
+	// until the host has two samples.
+	CPU *float64
+}
+
 type DatabaseRepository interface {
 	// CreateDatabase returns a domain.ErrInvalid about project_id when no
 	// Project has db.ProjectID, and a domain.ErrConflict about name when
@@ -135,11 +227,11 @@ type DatabaseRepository interface {
 }
 
 type NotificationRepository interface {
-	// AddNotification stores n unless one of its kind about its subject
-	// was created after since, whether or not that one is still kept,
-	// then deletes all but the newest keep. It reports whether it stored
-	// n.
-	AddNotification(ctx context.Context, n domain.Notification, since time.Time, keep int) (bool, error)
+	// AddNotification stores n unless one of its kind counted under limit
+	// (its subject's ID, or one failure of it) was created after since,
+	// whether or not that one is still kept, then deletes all but the
+	// newest keep. It reports whether it stored n.
+	AddNotification(ctx context.Context, n domain.Notification, limit string, since time.Time, keep int) (bool, error)
 	// ListNotifications returns them newest first.
 	ListNotifications(ctx context.Context) ([]domain.Notification, error)
 	CountUnseenNotifications(ctx context.Context) (int, error)

@@ -7,7 +7,9 @@ import type {
   NodeDockerInfo,
   NodeEvent,
   NodeEventLog,
+  NodeDetail,
   NodeImage,
+  NodeListItem,
 } from "@/api/generated/httpapi";
 import type { Project } from "@/api/generated/domain";
 import { aProject } from "./fixtures";
@@ -45,6 +47,23 @@ export function aNode(fields: Partial<Node> = {}): Node {
       version: "29.1.3",
       containers: { running: 3, total: 4, unhealthy: 0 },
     },
+    ...fields,
+  };
+}
+
+/** The Nodes list's entry for the Node Pantalan is installed on, read as aNode reads it. */
+export function anAppNode(fields: Partial<NodeListItem> = {}): NodeListItem {
+  const { status, host } = aNode();
+  return { id: "node", role: "app", hostname: "node-1", status, host, ...fields };
+}
+
+/** A Build Node Pantalan added, ready, as GET /api/v1/nodes/{id} has it. */
+export function anAddedNode(fields: Partial<NodeDetail> = {}): NodeDetail {
+  return {
+    id: "b1",
+    role: "build",
+    hostname: "build-1",
+    status: { level: "ok", reasons: ["Healthy"] },
     ...fields,
   };
 }

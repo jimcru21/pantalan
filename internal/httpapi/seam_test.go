@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,8 +16,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/pantalan/pantalan/deploy"
+	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/pantalan"
 	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/service"
@@ -53,6 +57,7 @@ type seam struct {
 	notifications *service.NotificationService
 	deployer      *service.Deployer
 	certificates  *service.CertificateService
+	nodes         *service.NodeService
 	// internet is where the NotificationService's client sends to the
 	// Notification Webhook, and notifyLog what the services log, from
 	// warnings up.
@@ -65,14 +70,18 @@ type seam struct {
 	handler, toolsHandler atomic.Pointer[http.Handler]
 	stop                  func() // stops Pantalan, and returns once it has stopped
 	cancel                func() // stops Pantalan without waiting
-	// Each tick runs its worker: the daily Backups', the admin tools'
-	// idle and the Node status checks (see tick). usageTicks record the
-	// Usage of the minute each names (see usageMinute).
-	backupTicks, idleTicks, nodeTicks, usageTicks chan time.Time
+	// Each tick runs its worker: the daily maintenance, the daily
+	// Backups', the admin tools' idle and the Node status checks (see
+	// tick). usageTicks record the Usage of the minute each names (see
+	// usageMinute).
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks chan time.Time
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
-	router  *fakeRouter
+	// nodeBuilder builds on the Build Node, through the socket Pantalan
+	// serves its Docker on.
+	nodeBuilder *fakeBuilder
+	router      *fakeRouter
 	// proxy is the real proxy, in memory, when the seam runs on it
 	// (withProxy) instead of router.
 	proxy  *proxy.Proxy
@@ -88,8 +97,13 @@ type seam struct {
 	events      *fakeEvents
 	github      *fakeGitHub
 	source      *fakeSource
-	dataDir     string // the Deployer's: Deployment Logs and build checkouts
-	backupDir   string // where the DatabaseService keeps Backups
+	// ssh reaches the servers Pantalan adds as Nodes.
+	ssh *fakeSSH
+	// ownBinary is Pantalan's own binary.
+	ownBinary *fakeOwnBinary
+	dataDir   string // the Deployer's: Deployment Logs and build checkouts
+	storeDir  string // the SQLite file's
+	backupDir string // where the DatabaseService keeps Backups
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
@@ -161,39 +175,47 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	store, err := sqlite.Open(t.Context(), t.TempDir())
+	storeDir := t.TempDir()
+	store, err := sqlite.Open(t.Context(), storeDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
 
 	s := &seam{
-		t:           t,
-		clock:       newFakeClock(),
-		hasher:      &fakeHasher{},
-		hashWait:    newFakeTimer(),
-		runtime:     newFakeRuntime(),
-		dataDir:     t.TempDir(),
-		backupDir:   t.TempDir(),
-		router:      newFakeRouter(),
-		certs:       newFakeCertificates(t),
-		health:      &fakeHealth{},
-		scheduler:   &fakeScheduler{},
-		host:        &fakeHost{},
-		publicIP:    &fakePublicIP{},
-		events:      &fakeEvents{},
-		github:      newFakeGitHub(),
-		source:      newFakeSource(),
-		store:       store,
-		backupTicks: make(chan time.Time),
-		idleTicks:   make(chan time.Time),
-		nodeTicks:   make(chan time.Time),
-		usageTicks:  make(chan time.Time),
-		stop:        func() {},
-		cancel:      func() {},
+		t:            t,
+		clock:        newFakeClock(),
+		hasher:       &fakeHasher{},
+		hashWait:     newFakeTimer(),
+		runtime:      newFakeRuntime(),
+		dataDir:      t.TempDir(),
+		storeDir:     storeDir,
+		backupDir:    t.TempDir(),
+		router:       newFakeRouter(),
+		certs:        newFakeCertificates(t),
+		health:       &fakeHealth{},
+		scheduler:    &fakeScheduler{},
+		host:         &fakeHost{},
+		publicIP:     &fakePublicIP{},
+		events:       &fakeEvents{},
+		github:       newFakeGitHub(),
+		source:       newFakeSource(),
+		store:        store,
+		dailyTicks:   make(chan time.Time),
+		backupTicks:  make(chan time.Time),
+		idleTicks:    make(chan time.Time),
+		nodeTicks:    make(chan time.Time),
+		usageTicks:   make(chan time.Time),
+		upgradeTicks: make(chan time.Time),
+		stop:         func() {},
+		cancel:       func() {},
 	}
 	s.deploymentReads = &countedDeployments{Store: store}
+	s.ssh = newFakeSSH(s)
+	s.ownBinary = &fakeOwnBinary{content: fakeBinary}
 	s.builder = &fakeBuilder{docker: s.runtime}
+	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
+	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
 	s.docker = &fakeDocker{clock: s.clock}
 	// Docker reports each container Pantalan stops or removes as it dies.
 	s.runtime.onDie = func(id string, attrs map[string]string) {
@@ -204,41 +226,54 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	// answers, so it is known before either serves.
 	s.tools = httptest.NewUnstartedServer(nil)
 	s.edges = pantalan.Edges{
-		Store:          s.deploymentReads,
-		Source:         s.source,
-		Builders:       map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		Runtime:        s.runtime,
-		Health:         s.health,
-		Router:         s.router,
-		Certificates:   s.certs,
-		GitHub:         s.github,
-		Webhook:        webhook.Sender{Client: s.internet.client(webhookTimeout)},
-		Hasher:         s.hasher,
-		Containers:     s.runtime,
-		Docker:         s.docker,
-		PublicIP:       s.publicIP,
-		NodeStatus:     &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
-		Usage:          nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
-		Queue:          s.scheduler,
-		Sampler:        s.host,
-		Events:         s.events,
-		Log:            slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Now:            s.clock.Now,
-		DataDir:        s.dataDir,
-		BackupDir:      s.backupDir,
-		Files:          cfg.frontend,
-		Hostname:       "node",
-		AdminToken:     adminToken,
-		WebhookSecret:  cfg.webhookSecret,
-		AdminToolsPort: strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
-		NoHTTPS:        cfg.noHTTPS,
-		BackupTicks:    s.backupTicks,
-		IdleTicks:      s.idleTicks,
-		NodeTicks:      s.nodeTicks,
-		UsageTicks:     s.usageTicks,
-		After:          s.clock.After,
-		SettleAfter:    s.settleAfter,
-		HashAfter:      s.hashWait.After,
+		Store:             s.deploymentReads,
+		Source:            s.source,
+		Builders:          map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		BuildNodeBuilders: map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
+		BuildNodeSocket:   buildNodeSocket,
+		Runtime:           s.runtime,
+		Health:            s.health,
+		Router:            s.router,
+		Certificates:      s.certs,
+		GitHub:            s.github,
+		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
+		Hasher:            s.hasher,
+		Containers:        s.runtime,
+		Docker:            s.docker,
+		PublicIP:          s.publicIP,
+		NodeStatus:        &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
+		Usage:             nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
+		Queue:             s.scheduler,
+		Sampler:           s.host,
+		Events:            s.events,
+		Log:               slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Now:               s.clock.Now,
+		DataDir:           s.dataDir,
+		BackupDir:         s.backupDir,
+		Files:             cfg.frontend,
+		Hostname:          "node",
+		AdminToken:        adminToken,
+		WebhookSecret:     cfg.webhookSecret,
+		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
+		NoHTTPS:           cfg.noHTTPS,
+		SSH:               s.ssh,
+		Version:           pantalanVersion,
+		Binary:            s.ownBinary.open,
+		PrepareNode:       deploy.PrepareNode,
+		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
+			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+		},
+		DashboardKey:       func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort:      "8443",
+		DailyTicks:         s.dailyTicks,
+		BackupTicks:        s.backupTicks,
+		IdleTicks:          s.idleTicks,
+		NodeTicks:          s.nodeTicks,
+		UsageTicks:         s.usageTicks,
+		DockerUpgradeTicks: s.upgradeTicks,
+		After:              s.clock.After,
+		SettleAfter:        s.settleAfter,
+		HashAfter:          s.hashWait.After,
 	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
@@ -269,7 +304,7 @@ func (s *seam) start() {
 		s.t.Fatalf("start: %v", err)
 	}
 	s.stop, s.cancel = func() { cancel(); running.Wait() }, cancel
-	s.admins, s.apps, s.notifications, s.deployer, s.certificates = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates
+	s.admins, s.apps, s.notifications, s.deployer, s.certificates, s.nodes = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates, running.Nodes
 	handler, tools := running.Handler(), running.AdminToolsHandler()
 	s.handler.Store(&handler)
 	s.toolsHandler.Store(&tools)

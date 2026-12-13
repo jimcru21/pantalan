@@ -1,0 +1,96 @@
+// The Nodes list (GET /api/v1/nodes), polled at the Node overview's
+// cadence so its readings agree with the Overview's, and one Node's page.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { request } from "@/api/client";
+import type { Node } from "@/api/generated/domain";
+import type {
+  AddBuildNode,
+  NewBuildNode,
+  NodeDetail,
+  NodeListItem,
+  NodeUsage,
+} from "@/api/generated/httpapi";
+import { nodePaths } from "@/api/paths";
+
+/** Every Node with its role, status and current readings, every 5 s. */
+export function useNodes() {
+  return useQuery({
+    queryKey: ["nodes"],
+    queryFn: () => request<NodeListItem[]>(nodePaths.nodes),
+    refetchInterval: 5_000,
+  });
+}
+
+/** One Node with its Docker version, every 5 s. */
+export function useNodeDetail(nodeId: string) {
+  return useQuery({
+    queryKey: ["nodes", nodeId],
+    queryFn: () => request<NodeDetail>(nodePaths.node(nodeId)),
+    refetchInterval: 5_000,
+  });
+}
+
+/**
+ * A Node's Usage over range, every minute, its memory_limit being its
+ * memory, as the Overview's Usage tab has the first Node's.
+ */
+export function useNodeUsageOf(nodeId: string, range: string) {
+  return useQuery({
+    queryKey: ["nodes", nodeId, "usage", range],
+    queryFn: () => request<NodeUsage>(nodePaths.usage(nodeId, range)),
+    select: (u) => ({
+      ...u,
+      buckets: u.buckets.map((b) => ({ ...b, memory_limit: b.memory_total })),
+    }),
+    refetchInterval: 60_000,
+  });
+}
+
+/**
+ * DELETE /api/v1/nodes/:id: removes an added Node. Its queries are
+ * dropped and the Nodes list refreshed once it is gone.
+ */
+export function useRemoveNode(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<void>(nodePaths.node(nodeId), { method: "DELETE" }),
+    onSuccess: () => {
+      client.removeQueries({ queryKey: ["nodes", nodeId] });
+      void client.invalidateQueries({ queryKey: ["nodes"], exact: true });
+    },
+  });
+}
+
+/** What the Add Build Node form starts from: Pantalan's key and the Node agent's address. */
+export function useNewBuildNode() {
+  return useQuery({
+    queryKey: ["nodes", "new"],
+    queryFn: () => request<NewBuildNode>(nodePaths.new),
+  });
+}
+
+/**
+ * POST /api/v1/nodes: starts setting a Build Node up and resolves to the
+ * Node, whose setup log then streams. A refused add fails with an
+ * ApiError, whose `field` names the field it is about, if one.
+ */
+export function useAddBuildNode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (node: AddBuildNode) =>
+      request<Node>(nodePaths.nodes, { method: "POST", json: node }),
+    gcTime: 0, // its variables may hold a pasted private key: keep none once the form is gone
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"], exact: true }),
+  });
+}
+
+/** POST /api/v1/nodes/{id}/setup: sets an added Node up again, as useAddBuildNode adds one. */
+export function useSetUpNodeAgain(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (node: AddBuildNode) =>
+      request<Node>(nodePaths.setup(nodeId), { method: "POST", json: node }),
+    gcTime: 0, // its variables may hold a pasted private key
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"] }),
+  });
+}

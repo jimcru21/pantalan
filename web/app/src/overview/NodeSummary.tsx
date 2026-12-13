@@ -50,7 +50,7 @@ export function NodeSummary({ node }: { node: Node | undefined }) {
 // A status badge: its level in words, in its colour; the reasons are in
 // its name and its tooltip, one per line. A button so a keyboard can
 // reach the tooltip.
-function StatusDot({ status }: { status: NodeStatus }) {
+export function StatusDot({ status }: { status: NodeStatus }) {
   const level = nodeLevels[status.level] ?? nodeLevels[StatusOff]!;
   const reasons = status.reasons.join("; ");
   return (

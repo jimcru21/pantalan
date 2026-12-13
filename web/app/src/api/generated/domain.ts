@@ -503,6 +503,77 @@ export interface GitHubHook {
 }
 
 //////////
+// source: node.go
+
+/**
+ * NodeRole is what a Node is for. It is fixed when the Node is added.
+ */
+export type NodeRole = string;
+/**
+ * NodeRoleApp runs Apps and Databases. The Node Pantalan is installed
+ * on is the one App Node.
+ */
+export const NodeRoleApp: NodeRole = "app";
+/**
+ * NodeRoleBuild runs builds.
+ */
+export const NodeRoleBuild: NodeRole = "build";
+/**
+ * FirstNodeID is the ID of the Node Pantalan is installed on: the subject
+ * its Usage and Notifications already have.
+ */
+export const FirstNodeID = "node";
+/**
+ * NodeState is how far an added Node's setup has got.
+ */
+export type NodeState = string;
+/**
+ * NodeSettingUp is an added Node whose setup is running. A setup that
+ * fails deletes its Node.
+ */
+export const NodeSettingUp: NodeState = "setting-up";
+/**
+ * NodeReady is a Node whose setup has finished; the Node Pantalan is
+ * installed on is ready from the start.
+ */
+export const NodeReady: NodeState = "ready";
+/**
+ * Node is a server Pantalan manages.
+ */
+export interface Node extends NodeAccess {
+  id: string;
+  role: NodeRole;
+  /**
+   * Hostname is the one an added Node's Node agent last reported; ""
+   * for the Node Pantalan is installed on, and until it connects.
+   */
+  hostname: string;
+  state: NodeState;
+  /**
+   * DockerVersion is the version an added Node's Docker reported after
+   * its last upgrade that worked; DockerUpgradedAt is when the last
+   * upgrade ran, nil before the first, and DockerUpgradeError why it
+   * failed, "" when it didn't. The first Node's Docker is never
+   * upgraded.
+   */
+  docker_version: string;
+  docker_upgraded_at?: string /* RFC 3339 */;
+  docker_upgrade_error?: string;
+}
+/**
+ * NodeAccess is how Pantalan last reached an added Node: Address is the
+ * host the Admin gave to reach it over SSH, SSHPort and SSHUser how the
+ * Admin signed Pantalan in to it, and AgentAddress the host:port its Node
+ * agent connects to. It is empty for the Node Pantalan is installed on.
+ */
+export interface NodeAccess {
+  address: string;
+  agent_address: string;
+  ssh_port: number /* int */;
+  ssh_user: string;
+}
+
+//////////
 // source: notification.go
 
 /**

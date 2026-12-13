@@ -12,9 +12,23 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 )
 
+// NodeAgentPath is where the Node agents connect: nodelink.Path, which
+// the seam's tests, whose Node agents dial it, keep the same.
+const NodeAgentPath = "/node-agent"
+
 type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
+	// Nodes are the servers Pantalan manages.
+	Nodes *service.NodeService
+	// NodeSetup adds Build Nodes over SSH.
+	NodeSetup *service.NodeSetupService
+	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
+	// at NodeAgentPath.
+	NodeAgents http.Handler
+	// DashboardPort is the Dashboard listener's port: an added Node's
+	// Node agent connects to it unless the Admin says otherwise.
+	DashboardPort string
 	// Databases runs the Projects' Databases.
 	Databases *service.DatabaseService
 	Deployer  *service.Deployer
@@ -68,6 +82,14 @@ func NewHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
 
 	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/nodes", h.listNodes)
+	api.HandleFunc("POST /api/v1/nodes", h.addNode)
+	api.HandleFunc("GET /api/v1/nodes/new", h.newNode)
+	api.HandleFunc("POST /api/v1/nodes/{id}/setup", h.setUpNodeAgain)
+	api.HandleFunc("GET /api/v1/nodes/{id}/setup/stream", h.streamNodeSetup)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
+	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
+	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("GET /api/v1/projects", h.listProjects)
 	api.HandleFunc("POST /api/v1/projects", h.createProject)
 	api.HandleFunc("GET /api/v1/projects/{id}", h.getProject)
@@ -161,6 +183,9 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/sessions/current", h.checkSession)
 	// Everything else under /api: the Admin Token or a live session cookie.
 	mux.Handle("/api/", requireCredential(deps.AdminToken, deps.Sessions, deps.Log, api))
+	// Authenticated by a Node's secret, and by nothing else; a Node's
+	// secret opens nothing else.
+	mux.Handle("GET "+NodeAgentPath, deps.NodeAgents)
 	// Authenticated by HMAC signature, not the admin token.
 	mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
 	// No other path under /webhooks/ is a Dashboard page.

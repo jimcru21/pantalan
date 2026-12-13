@@ -1,5 +1,11 @@
 package httpapi
 
+import (
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
 // The Node overview's response bodies. Values are raw: bytes, ratios
 // (0.25 is 25 %), counts and RFC 3339 times; the browser formats them.
 // This file holds only the wire types, so the TypeScript generator can
@@ -23,6 +29,73 @@ type Node struct {
 	Docker    DockerTile `json:"docker"`
 }
 
+// NodeListItem is one entry of GET /api/v1/nodes, which lists every Node,
+// the one Pantalan is installed on first. Its status and host are read as
+// GET /api/v1/node reads them.
+type NodeListItem struct {
+	ID   string          `json:"id"`
+	Role domain.NodeRole `json:"role" tstype:"domain.NodeRole"`
+	// Hostname is the one the Node reports.
+	Hostname string     `json:"hostname"`
+	Status   NodeStatus `json:"status"`
+	// Host is missing until the Node has a host reading. An added
+	// Node's, read through its Node agent, has its CPU, memory and disks
+	// only: no OS, uptime, load or history.
+	Host *NodeHostInfo `json:"host,omitempty"`
+	// HostError is why the latest host read failed, if it did.
+	HostError string `json:"host_error,omitempty"`
+	// Address is the host the Admin gave for an added Node; missing for
+	// the Node Pantalan is installed on.
+	Address string `json:"address,omitempty"`
+}
+
+// NewBuildNode is GET /api/v1/nodes/new: what the Add Build Node form
+// starts from.
+type NewBuildNode struct {
+	// PublicKey is Pantalan's SSH public key, one line of
+	// authorized_keys, the same every time.
+	PublicKey string `json:"public_key"`
+	// AgentAddress is the Public IP and the Dashboard port, the host:port
+	// the Node agent connects to unless the Admin changes it; "" while the
+	// Public IP is unknown.
+	AgentAddress string `json:"agent_address"`
+}
+
+// AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
+// It answers 202 with the Node, whose setup's log streams at
+// /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
+// it too, to set an added Node up again.
+type AddBuildNode struct {
+	Host string `json:"host"`
+	// SSHPort is 22 when it is 0.
+	SSHPort      int    `json:"ssh_port"`
+	SSHUser      string `json:"ssh_user"`
+	AgentAddress string `json:"agent_address"`
+	// PrivateKey, when given, is the Admin's own SSH private key, which
+	// setup signs in with instead of Pantalan's, for this setup only: it
+	// is never stored, logged or answered with. A key protected by a
+	// passphrase is refused.
+	PrivateKey string `json:"private_key,omitempty"`
+}
+
+// NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has
+// it, with the address it was added by and its Docker version.
+type NodeDetail struct {
+	NodeListItem `tstype:",extends"`
+	// DockerVersion is missing while its Docker can't be read.
+	DockerVersion string `json:"docker_version,omitempty"`
+	// SSHPort, SSHUser and AgentAddress are how an added Node was last
+	// set up, which Set up again starts from; missing for the App Node.
+	SSHPort      int    `json:"ssh_port,omitempty"`
+	SSHUser      string `json:"ssh_user,omitempty"`
+	AgentAddress string `json:"agent_address,omitempty"`
+	// DockerUpgradedAt is when an added Node's Docker was last upgraded,
+	// and DockerUpgradeError why that failed; both missing for the App
+	// Node, whose Docker Pantalan never upgrades.
+	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
+	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
+}
+
 // NodeStatus is the status dot: its level and the reasons for it.
 type NodeStatus struct {
 	Level StatusLevel `json:"level"`
@@ -38,6 +111,9 @@ const (
 	StatusWarn StatusLevel = "warn" // amber: a disk or memory under 10 % free, a container in trouble, a Docker warning, or a failed host read
 	StatusDown StatusLevel = "down" // red: Docker is unreachable
 	StatusOff  StatusLevel = "off"  // grey: no host reading yet
+	// StatusUnreachable is the worst: an added Node whose Node agent
+	// isn't connected.
+	StatusUnreachable StatusLevel = "unreachable"
 )
 
 // NodeHostInfo is the host's latest reading and its recent history.

@@ -1,0 +1,231 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { NodeDetail, NodeListItem, NodeUsage, NodeUsageBucket } from "@/api/generated/httpapi";
+import { json, status, type Api } from "@/test/network";
+import { anAddedNode, anAppNode } from "@/test/node-fixtures";
+import { renderApp } from "@/test/render";
+
+const GiB = 2 ** 30;
+const start = Date.parse("2026-12-01T10:00:00Z");
+
+// n groups of step seconds from 10:00 UTC, each a gap but those in
+// points: index to [cpu, memory used, load, / used]; 4 GiB of memory, a
+// 50 GiB disk.
+function nodeBuckets(
+  n: number,
+  step: number,
+  points: Record<number, [number, number, number, number]>,
+): NodeUsageBucket[] {
+  return Array.from({ length: n }, (_, i) => {
+    const p = points[i];
+    return {
+      at: new Date(start + i * step * 1000).toISOString().replace(".000", ""),
+      cpu: p ? p[0] : null,
+      memory_used: p ? p[1] : null,
+      memory_total: p ? 4 * GiB : null,
+      load1: p ? p[2] : null,
+      disks: p ? [{ path: "/", used: p[3], total: 50 * GiB }] : [],
+    };
+  });
+}
+
+const hour: NodeUsage = {
+  range: "1h",
+  step_seconds: 60,
+  buckets: nodeBuckets(60, 60, { 0: [0.2, GiB, 0.5, 10 * GiB], 58: [0.6, 3 * GiB, 1.5, 20 * GiB] }),
+};
+const week: NodeUsage = {
+  range: "7d",
+  step_seconds: 1800,
+  buckets: nodeBuckets(336, 1800, { 300: [0.1, GiB, 0.25, 5 * GiB] }),
+};
+
+function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": hour }): Api {
+  return {
+    [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
+    [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
+      json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
+  };
+}
+
+// A chart's region, once Recharts has drawn it.
+async function chart(name: string) {
+  const region = await screen.findByRole("region", { name });
+  await waitFor(() => expect(region.querySelector("svg.recharts-surface")).not.toBeNull());
+  return region;
+}
+
+describe("an added Node's page", () => {
+  it("shows its hostname with the typed address beneath, its role, status and Docker version", async () => {
+    renderApp("/nodes/b1", {
+      api: nodeApi(anAddedNode({ address: "203.0.113.7", docker_version: "29.1.2" })),
+    });
+
+    const title = await screen.findByRole("heading", { level: 1, name: "build-1" });
+    expect(title).toBeVisible();
+    expect(title).toHaveClass("font-mono"); // a machine's name
+    const about = screen.getByRole("region", { name: "About build-1" });
+    expect(about).toHaveTextContent("203.0.113.7");
+    expect(about).toHaveTextContent("RoleBuild Node");
+    expect(about).toHaveTextContent("Docker29.1.2");
+    expect(within(about).getByRole("button", { name: "Status: Healthy" })).toBeVisible();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "Nodes" })).toHaveAttribute("href", "/nodes");
+  });
+
+  it("shows when Docker was last upgraded and, after a failure, why", async () => {
+    renderApp("/nodes/b1", {
+      api: nodeApi(
+        anAddedNode({
+          docker_version: "29.1.2",
+          docker_upgraded_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          docker_upgrade_error: "E: Could not get lock /var/lib/dpkg/lock-frontend",
+        }),
+      ),
+    });
+
+    const about = await screen.findByRole("region", { name: "About build-1" });
+    expect(about).toHaveTextContent("Docker upgraded2h ago");
+    expect(about).toHaveTextContent(
+      "Docker's last upgrade failed: E: Could not get lock /var/lib/dpkg/lock-frontend",
+    );
+  });
+
+  it("says Docker hasn't been upgraded yet before its first daily upgrade", async () => {
+    renderApp("/nodes/b1", { api: nodeApi(anAddedNode({ docker_version: "29.1.2" })) });
+
+    const about = await screen.findByRole("region", { name: "About build-1" });
+    expect(about).toHaveTextContent("Docker upgradedNot yet");
+    expect(about).not.toHaveTextContent("failed");
+  });
+
+  it("charts its Usage: CPU, memory, load and each disk", async () => {
+    const { calls } = renderApp("/nodes/b1", { api: nodeApi(anAddedNode()) });
+
+    expect(await chart("CPU")).toHaveTextContent("Average 40.0%, highest 60.0%");
+    const memory = await chart("Memory");
+    expect(memory).toHaveTextContent("Highest 3.0 GiB of 4.0 GiB");
+    expect(memory).toHaveTextContent("Dashed: the Node's memory");
+    expect(await chart("Load")).toHaveTextContent("Average 1.00, highest 1.50");
+    expect(await chart("Disk /")).toHaveTextContent("Highest 20.0 GiB of 50.0 GiB");
+    expect(calls.map((c) => c.path)).toContain("/api/v1/nodes/b1/usage?range=1h");
+  });
+
+  it("offers the Overview's ranges and keeps the one chosen in its address", async () => {
+    const { user, calls } = renderApp("/nodes/b1", {
+      api: nodeApi(anAddedNode(), { "1h": hour, "7d": week }),
+    });
+    const range = await screen.findByRole("group", { name: "Range" });
+    expect(
+      within(range)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["1 h", "24 h", "7 d"]);
+
+    await user.click(within(range).getByRole("button", { name: "7 d" }));
+
+    expect(await chart("Load")).toHaveTextContent("Average 0.25, highest 0.25");
+    expect(calls.map((c) => c.path)).toContain("/api/v1/nodes/b1/usage?range=7d");
+    expect(new URLSearchParams(window.location.search).get("range")).toBe("7d");
+  });
+
+  it("shows a Node whose Node agent isn't connected as can't be reached, its Docker version unknown", async () => {
+    renderApp("/nodes/b1", {
+      api: nodeApi(
+        anAddedNode({
+          status: { level: "unreachable", reasons: ["Its Node agent isn't connected"] },
+        }),
+      ),
+    });
+
+    const about = await screen.findByRole("region", { name: "About build-1" });
+    expect(
+      within(about).getByRole("button", {
+        name: "Status: Can't be reached. Its Node agent isn't connected",
+      }),
+    ).toBeVisible();
+    expect(about).toHaveTextContent("DockerUnknown");
+  });
+
+  it("is opened from the Nodes page", async () => {
+    const { user } = renderApp("/nodes", {
+      api: {
+        "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode(), anAddedNode()]),
+        ...nodeApi(anAddedNode()),
+      },
+    });
+
+    await user.click(await screen.findByRole("link", { name: "build-1" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "build-1" })).toBeVisible();
+    expect(window.location.pathname).toBe("/nodes/b1");
+  });
+
+  it("says so for a Node that doesn't exist", async () => {
+    renderApp("/nodes/nope", {
+      api: { "GET /api/v1/nodes/nope": () => status(404) },
+    });
+
+    expect(await screen.findByRole("heading", { name: "Node not found" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Back to Nodes" })).toHaveAttribute("href", "/nodes");
+  });
+});
+
+describe("removing an added Node", () => {
+  async function openDialog(node = anAddedNode(), removed: Api[string] = () => status(204)) {
+    const view = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(node),
+        "DELETE /api/v1/nodes/b1": removed,
+        "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
+      },
+    });
+    await view.user.click(await screen.findByRole("button", { name: "Remove" }));
+    return { ...view, dialog: screen.getByRole("dialog", { name: "Remove build-1?" }) };
+  }
+
+  it("says what removal does and that Docker stays, before anything is removed", async () => {
+    const { dialog, calls } = await openDialog();
+
+    expect(dialog).toHaveAccessibleDescription(/builds go back to the App Node/);
+    expect(dialog).toHaveAccessibleDescription(/takes its Node agent off the server/);
+    expect(dialog).toHaveAccessibleDescription(/Docker stays/);
+    expect(dialog).toHaveAccessibleDescription(/Usage is deleted/);
+    expect(dialog).not.toHaveAccessibleDescription(/by hand/);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("removes it and returns to the Nodes page", async () => {
+    const { user, dialog, calls } = await openDialog();
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Node" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Nodes" })).toBeVisible();
+    expect(window.location.pathname).toBe("/nodes");
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
+      "/api/v1/nodes/b1",
+    ]);
+  });
+
+  it("warns that a Node that can't be reached keeps its Node agent until it is removed by hand", async () => {
+    const { dialog } = await openDialog(
+      anAddedNode({
+        status: { level: "unreachable", reasons: ["Its Node agent isn't connected"] },
+      }),
+    );
+
+    expect(dialog).toHaveAccessibleDescription(/can't be reached/);
+    expect(dialog).toHaveAccessibleDescription(/remove its Node agent by hand/);
+  });
+
+  it("shows a refusal in the dialog, which stays open", async () => {
+    const { user, dialog } = await openDialog(anAddedNode(), () =>
+      json({ error: "build-1 is being set up" }, { status: 409 }),
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove Node" }));
+
+    expect(await within(dialog).findByText(/build-1 is being set up/)).toBeVisible();
+    expect(window.location.pathname).toBe("/nodes/b1");
+  });
+});
