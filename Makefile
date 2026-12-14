@@ -10,7 +10,10 @@ build: web
 
 # Local dev: Dashboard on https://localhost:8443 (self-signed, under
 # ./data/tls), proxy on :8080 so it doesn't need root, state under ./data.
+# -tags dev adds Sentry, which reports when SENTRY_DSN is set (.env).
+-include .env
 run:
+	SENTRY_DSN=$(SENTRY_DSN) \
 	PANTALAN_ADMIN_TOKEN=dev \
 	PANTALAN_WEBHOOK_SECRET=dev \
 	PANTALAN_DASHBOARD_ADDR=:8443 \
@@ -18,13 +21,14 @@ run:
 	PANTALAN_PROXY_ADDR=:8080 \
 	PANTALAN_PROXY_TLS_ADDR=:8444 \
 	PANTALAN_DATA_DIR=./data \
-	go run ./cmd/pantalan serve
+	go run -tags dev ./cmd/pantalan serve
 
 test:
 	go test -race ./...
 
 vet:
 	go vet ./...
+	go vet -tags dev ./cmd/pantalan
 	go vet -tags installtest ./deploy/installtest/
 
 # Every Go file outside web/app's node_modules, which go.mod's ignore

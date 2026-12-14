@@ -80,6 +80,7 @@ services:
       PANTALAN_DEV_WEB_PORT: ${PANTALAN_DEV_WEB_PORT:-5173}
       PANTALAN_DEV_PROXY_PORT: ${PANTALAN_DEV_PROXY_PORT:-8080}
       PANTALAN_DEV_ADMIN: ${PANTALAN_DEV_ADMIN:-dev}
+      SENTRY_DSN: ${SENTRY_DSN:-}
     volumes:
       - .:/src
       - docker-socket:/var/run/dind
