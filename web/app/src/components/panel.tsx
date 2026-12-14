@@ -42,10 +42,15 @@ export function Panel({
   );
 }
 
-/** Term and value pairs, e.g. an App's settings. */
-export function Facts({ facts }: { facts: [string, ReactNode][] }) {
+/** Term and value pairs, e.g. an App's settings; `className` adds to or overrides its own. */
+export function Facts({ facts, className }: { facts: [string, ReactNode][]; className?: string }) {
   return (
-    <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 p-4">
+    <dl
+      className={cn(
+        "m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 p-4",
+        className,
+      )}
+    >
       {facts.map(([term, value]) => (
         <div key={term} className="contents">
           <dt className="text-muted-foreground">{term}</dt>

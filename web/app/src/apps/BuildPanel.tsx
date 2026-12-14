@@ -1,6 +1,6 @@
 import { BuildImage } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
-import { BuildTypeField, DockerfileFields } from "@/apps/AppForm";
+import { BuildTypeField, DockerfileFields } from "@/apps/AppFields";
 import { GroupPanel } from "@/apps/SettingsPanel";
 
 /**
@@ -11,15 +11,7 @@ import { GroupPanel } from "@/apps/SettingsPanel";
 export function BuildPanel({ app, offline }: { app: App; offline: boolean }) {
   if (app.build_type === BuildImage) return null;
   return (
-    <GroupPanel
-      app={app}
-      group="build"
-      id="build"
-      title="Build"
-      offline={offline}
-      note="Takes effect on the next Deployment. Saving doesn't deploy."
-      saved="Saved. It applies from the next Deployment."
-    >
+    <GroupPanel app={app} group="build" title="Build" offline={offline}>
       {(fields) => (
         <>
           <BuildTypeField {...fields} />

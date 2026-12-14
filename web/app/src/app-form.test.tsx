@@ -908,7 +908,9 @@ describe("an App's Port", () => {
     const { user, p } = await openPort({ ...portApi(detecting), ...saving(sent, detecting) });
 
     expect(p.getByRole("textbox", { name: "Port" })).toHaveValue("");
-    expect(p.getByText("Its live Deployment detected port 8080.")).toBeInTheDocument();
+    expect(p.getByText(/Its live Deployment detected port/)).toHaveTextContent(
+      "Its live Deployment detected port 8080.",
+    );
     await user.click(p.getByRole("button", { name: "Save Port" }));
 
     expect(await p.findByRole("status")).toHaveTextContent("Saved");
@@ -1356,5 +1358,65 @@ describe("the Settings tab's panels", () => {
 
     const limits = await screen.findByRole("region", { name: "Limits" });
     await vi.waitFor(() => expect(within(limits).getByLabelText(/CPU limit/)).toHaveFocus());
+  });
+
+  it("each save only their own settings, even when saved while another panel saves", async () => {
+    const sent: AppSettings[] = [];
+    let answerFirst = () => {};
+    const { user } = renderApp("/apps/app7/settings", {
+      api: {
+        ...api,
+        "PUT /api/v1/apps/app7": async (req) => {
+          const body = (await req.json()) as AppSettings;
+          sent.push(body);
+          if (sent.length === 1) await new Promise<void>((answer) => (answerFirst = answer));
+          return json<App>({ ...app, ...body } as App);
+        },
+      },
+    });
+    const general = within(await screen.findByRole("region", { name: "General" }));
+    const port = within(screen.getByRole("region", { name: "Port" }));
+
+    await user.clear(general.getByRole("textbox", { name: "Name" }));
+    await user.type(general.getByRole("textbox", { name: "Name" }), "store");
+    await user.click(general.getByRole("button", { name: "Save General" }));
+    await user.clear(port.getByRole("textbox", { name: "Port" }));
+    await user.type(port.getByRole("textbox", { name: "Port" }), "9000");
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await user.click(port.getByRole("button", { name: "Save Port" }));
+    answerFirst();
+    expect(await general.findByRole("status")).toHaveTextContent("Saved");
+    await user.click(port.getByRole("button", { name: "Save Port" }));
+
+    expect(await port.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ name: "store", port: 9000 });
+  });
+
+  it("follow the App's saved settings when it changes elsewhere", async () => {
+    let current = app;
+    let sent: unknown;
+    const { user } = renderApp("/apps/app7/settings", {
+      api: {
+        ...api,
+        "GET /api/v1/apps/app7": () => json<App>(current),
+        "PUT /api/v1/apps/app7": async (req) => {
+          sent = await req.json();
+          return json<App>({ ...current, ...(sent as AppSettings) } as App);
+        },
+      },
+    });
+    const general = within(await screen.findByRole("region", { name: "General" }));
+    const name = general.getByRole("textbox", { name: "Name" });
+    expect(name).toHaveValue("shop");
+
+    current = { ...app, name: "store" };
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    await vi.waitFor(() => expect(name).toHaveValue("store"));
+    await user.click(general.getByRole("button", { name: "Save General" }));
+    expect(await general.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent).toMatchObject({ name: "store" });
   });
 });

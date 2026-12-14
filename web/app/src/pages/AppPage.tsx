@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Link, Outlet, useLocation, useOutletContext, useParams } from "react-router";
+import { useState, type ReactNode } from "react";
+import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import {
   AppStateRunning,
   AppStateStopped,
@@ -56,6 +56,7 @@ import { Arrive, Loading } from "@/components/spinner";
 import { Time } from "@/components/time";
 import { explainDeployError } from "@/lib/explain";
 import { docs } from "@/lib/docs";
+import { useFocusAnchor } from "@/lib/focus-anchor";
 import { CopyButton } from "@/components/copy-button";
 import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
@@ -630,22 +631,7 @@ export function AppVolumesTab() {
  */
 export function AppSettingsTab() {
   const { app, deployments, offline } = useTab();
-  const { hash, key } = useLocation();
-  useEffect(() => {
-    const panel = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
-    if (!panel) return;
-    panel.scrollIntoView?.({ block: "start" });
-    const focusFirst = () => {
-      const field = panel.querySelector<HTMLElement>("input, select, textarea");
-      field?.focus({ preventScroll: true });
-      return !!field;
-    };
-    if (focusFirst()) return;
-    // A panel's fields can come after it (the Source waits for the GitHub Connections).
-    const watch = new MutationObserver(() => focusFirst() && watch.disconnect());
-    watch.observe(panel, { childList: true, subtree: true });
-    return () => watch.disconnect();
-  }, [hash, key]);
+  useFocusAnchor();
   const live = liveOf(deployments);
   return (
     <>
