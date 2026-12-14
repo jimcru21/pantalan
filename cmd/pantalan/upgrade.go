@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,9 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/pantalan/pantalan/internal/config"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -46,7 +44,7 @@ func upgradeCmd(ctx context.Context, inv invocation) int {
 	}
 	// The result first: the service reports an Upgrade running for as long
 	// as the request is there.
-	if err := writeUpgradeResult(dir, res); err != nil {
+	if err := service.WriteUpgradeResult(dir, res); err != nil {
 		fmt.Fprintln(inv.stdio.Err, "pantalan upgrade: write the result:", err)
 	}
 	if err := os.Remove(request); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -57,8 +55,6 @@ func upgradeCmd(ctx context.Context, inv invocation) int {
 	}
 	return 0
 }
-
-var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // requestedRelease reads the request, which the unprivileged service
 // writes, and accepts only a plain vX.Y.Z newer than installed: the trust
@@ -79,12 +75,12 @@ func requestedRelease(path, installed string) (string, error) {
 	}
 	to := strings.TrimSpace(string(b))
 	switch {
-	case !releaseTag.MatchString(to):
+	case !domain.IsRelease(to):
 		// Not echoed: it is anything the service wrote.
 		return "", errors.New("refused: the request names no Release like v1.2.3")
-	case !releaseTag.MatchString(installed):
+	case !domain.IsRelease(installed):
 		return "", fmt.Errorf("refused: the installed Pantalan is %s, not a Release", installed)
-	case semver.Compare(to, installed) <= 0:
+	case !domain.NewerRelease(to, installed):
 		return "", fmt.Errorf("refused: %s isn't newer than the installed %s", to, installed)
 	}
 	return to, nil
@@ -165,32 +161,4 @@ func download(ctx context.Context, url string) ([]byte, error) {
 		return nil, fmt.Errorf("couldn't download %s: %s", url, res.Status)
 	}
 	return io.ReadAll(io.LimitReader(res.Body, 1<<20))
-}
-
-// writeUpgradeResult replaces the result file whole, under a new name
-// first: the directory is the service's, so a name it planted (a symlink,
-// say) is never written through.
-func writeUpgradeResult(dir string, r service.UpgradeResult) error {
-	b, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, service.UpgradeResultFile+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	// Readable by the service, which runs as another user.
-	if err := f.Chmod(0o644); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(dir, service.UpgradeResultFile))
 }

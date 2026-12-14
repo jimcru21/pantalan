@@ -126,6 +126,22 @@ func TestAFailedCheckSaysWhyAndWhenAndNotifiesNoOne(t *testing.T) {
 	}
 }
 
+func TestAnInstallWithoutTheUnitsStillSeesANewerRelease(t *testing.T) {
+	s := newSeam(t, withoutUpgradeUnit())
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+
+	got := decode[upgradeState](t, s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken)))
+
+	if want := (upgradeState{Running: "v1.2.0", CantUpgradeReason: "no_unit", Latest: "v1.3.0", Newer: true, CheckedAt: got.CheckedAt, State: "idle"}); got != want {
+		t.Errorf("without the units, the Upgrade state = %+v, want %+v", got, want)
+	}
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("without the units, the daily check wrote the request %q, want none", req)
+	}
+}
+
 func TestADevelopmentBuildHasNoNewerRelease(t *testing.T) {
 	s := newSeam(t, withVersion("(devel)"))
 	s.github.publish("v1.3.0")
@@ -415,6 +431,59 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 	}
 	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
 		t.Errorf("the request file holds %q, want v1.3.0 asked for again", req)
+	}
+}
+
+// The installer restarts Pantalan while the root runner still runs, so
+// the request is there when Pantalan starts: how the Upgrade ended is read
+// once the runner clears it.
+func TestAFailedAutomaticUpgradeNotifiesOnceTheRunnerEndsAfterTheRestart(t *testing.T) {
+	s := newSeam(t)
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+	tick(s.releaseTicks)
+	s.clock.advance(time.Minute)
+
+	s.restart()
+	s.wantNoNotification("while the root runner still runs")
+	s.runnerEnds(false)
+
+	for deadline := time.Now().Add(5 * time.Second); len(s.listNotifications()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no Notification 5s after the root runner ended the failed automatic Upgrade")
+		}
+		s.clock.advance(time.Minute)
+	}
+	if n := s.onlyNotification("after the runner ended"); n.Kind != "upgrade_failed" {
+		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
+}
+
+// A request the root runner never ends (its path unit isn't running, or
+// systemd killed it at its 30-minute timeout) doesn't hold Pantalan up:
+// past that timeout it is dropped, and the Upgrade recorded as failed.
+func TestARequestTheRootRunnerNeverEndsGoesStale(t *testing.T) {
+	s := newSeam(t)
+	s.findRelease("v1.3.0")
+	id := s.runningDatabaseID("main")
+	if got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusAccepted {
+		t.Fatalf("POST /api/v1/upgrade = %d %s, want 202", got.status, got.body)
+	}
+	asked := s.clock.Now().Add(-31 * time.Minute)
+	if err := os.Chtimes(filepath.Join(s.dataDir, "upgrade-request"), asked, asked); err != nil {
+		t.Fatal(err)
+	}
+
+	got := decode[lastUpgrade](t, s.get("/api/v1/upgrade", withToken(adminToken)))
+
+	if got.State != "idle" || got.LastUpgrade == nil || got.LastUpgrade.OK || got.LastUpgrade.To != "v1.3.0" || !strings.Contains(got.LastUpgrade.Error, "30 minutes") {
+		t.Errorf("the Upgrade state = %+v, want idle, the last Upgrade to v1.3.0 failed after 30 minutes", got)
+	}
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the request file holds %q, want it removed", req)
+	}
+	if got := s.do(http.MethodPost, "/api/v1/databases/"+id+"/backups", "", withToken(adminToken)); got.status != http.StatusCreated {
+		t.Errorf("POST a Backup after the stale request = %d %s, want 201", got.status, got.body)
 	}
 }
 

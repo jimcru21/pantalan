@@ -51,7 +51,10 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		case errors.Is(err, errNotUp):
 			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: it isn't running")
 			continue
-		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, errUpgrading), errors.Is(err, domain.ErrNotFound):
+		case errors.Is(err, errUpgrading):
+			s.deps.Log.Info("scheduled Backup skipped while an Upgrade of Pantalan runs; the next check takes it", "database", listed.ID)
+			continue
+		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, domain.ErrNotFound):
 			continue
 		case err != nil:
 			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: "+err.Error())

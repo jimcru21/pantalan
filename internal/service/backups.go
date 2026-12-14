@@ -55,12 +55,12 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, domain.Backup{}, err
 	}
-	if err := s.deps.Upgrades.begin(workBackups); err != nil {
+	if err := s.deps.Upgrades.begin(workBackup); err != nil {
 		return domain.Database{}, domain.Backup{}, err
 	}
 	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
 	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
-		s.deps.Upgrades.endWork(workBackups)
+		s.deps.Upgrades.end(workBackup)
 		return domain.Database{}, domain.Backup{}, fmt.Errorf("create backup: %w", err)
 	}
 	s.setActivity(id, domain.DatabaseBackingUp)
@@ -191,7 +191,7 @@ func (s *DatabaseService) takeBackup(db domain.Database, b domain.Backup) {
 	// holds it.
 	s.setActivity(db.ID, "")
 	s.finishBackup(db, b, size, reason)
-	s.deps.Upgrades.endWork(workBackups)
+	s.deps.Upgrades.end(workBackup)
 }
 
 // finishBackup records how Backup b of db ended: done with its size, or

@@ -36,19 +36,19 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	if err := s.deps.Upgrades.begin(workRestores); err != nil {
+	if err := s.deps.Upgrades.begin(workRestore); err != nil {
 		return domain.Database{}, err
 	}
 	before := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: domain.BackupBeforeRestore, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
 	if err := s.deps.Databases.CreateBackup(ctx, before); err != nil {
-		s.deps.Upgrades.endWork(workRestores)
+		s.deps.Upgrades.end(workRestore)
 		return domain.Database{}, fmt.Errorf("create backup: %w", err)
 	}
 	// Recorded up front, so a restore cut off by a Pantalan restart shows
 	// as failed; how it ends replaces it, and until then Get hides it.
 	cutOff := fmt.Sprintf(`Pantalan stopped while the restore ran, so it may have left the data half restored; if the "Before restore" Backup taken %s is done, restore it to get back.`, before.CreatedAt.Format(restoreTimes))
 	if err := s.deps.Databases.SetDatabaseRestoreError(ctx, id, cutOff); err != nil {
-		s.deps.Upgrades.endWork(workRestores)
+		s.deps.Upgrades.end(workRestore)
 		return domain.Database{}, err
 	}
 	s.setActivity(id, domain.DatabaseRestoring)
@@ -86,7 +86,7 @@ func (s *DatabaseService) restore(db domain.Database, from, before domain.Backup
 	}
 	s.deps.Log.Info("restore ended", "database", db.ID, "backup", from.ID, "reason", reason)
 	s.setActivity(db.ID, "")
-	s.deps.Upgrades.endWork(workRestores)
+	s.deps.Upgrades.end(workRestore)
 }
 
 // load feeds Backup from's file to db's restore command, and returns why

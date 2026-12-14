@@ -838,15 +838,13 @@ export interface Upgrade {
   running: string;
   can_upgrade: boolean;
   /**
-   * CantUpgradeReason says why it can't: "devel" for a development
-   * build, "no_unit" for an install made before the installer set up
-   * the root runner's units (one manual run of the installer adds
-   * them); "" when it can.
+   * CantUpgradeReason says why it can't; "" when it can.
    */
-  cant_upgrade_reason: string;
+  cant_upgrade_reason: domain.CantUpgrade;
   /**
    * Latest is the newest Release a check found, "" before one has;
-   * Newer is whether it is newer than Running, a Release.
+   * Newer is whether it is newer than Running, a Release; an install
+   * that can't Upgrade from the Dashboard is told too.
    */
   latest: string;
   newer: boolean;
@@ -858,11 +856,10 @@ export interface Upgrade {
   checked_at?: any /* time.Time */;
   check_error: string;
   /**
-   * State is "waiting" while an Upgrade waits for the work in
-   * WaitingFor to end, "running" from then until the root runner is
-   * done with it, else "idle".
+   * State is where an Upgrade is; while it waits, WaitingFor is the
+   * work it waits for.
    */
-  state: string;
+  state: domain.UpgradeState;
   waiting_for?: UpgradeWork;
   /**
    * LastUpgrade is how the last Upgrade ended, missing before any.
