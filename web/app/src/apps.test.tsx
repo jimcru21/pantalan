@@ -450,7 +450,7 @@ describe("an App's page", () => {
         .getAllByRole("link", { name: "Change" })
         .map((l) => l.getAttribute("href")),
     ).toEqual([
-      "/apps/app7/settings",
+      "/apps/app7/settings#source",
       "/apps/app7/settings#port",
       "/apps/app7/env",
       "/apps/app7/domains",
@@ -468,6 +468,18 @@ describe("an App's page", () => {
 
     const port = await screen.findByRole("region", { name: "Port" });
     await waitFor(() => expect(within(port).getByRole("textbox", { name: "Port" })).toHaveFocus());
+  });
+
+  it("before its first Deployment, lands Change next to Source on the Source panel, its first field focused", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, state: "not_deployed", domains: [] }, []),
+    });
+
+    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
+    await user.click(within(first).getAllByRole("link", { name: "Change" })[0]!);
+
+    const source = await screen.findByRole("region", { name: "Source" });
+    await waitFor(() => expect(within(source).getByLabelText("Repository")).toHaveFocus());
   });
 
   it("lands Raise its memory Limit on the Limits panel, its first field focused", async () => {
