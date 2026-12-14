@@ -1134,6 +1134,145 @@ describe("an App's Port", () => {
   });
 });
 
+describe("an App's Build", () => {
+  const app = anApp({
+    id: "app7",
+    name: "shop",
+    port: 3000,
+    dockerfile_path: "Dockerfile",
+    cpu_limit: 1.5,
+  });
+  const buildApi = (a: App = app): Api => ({
+    ...appPageApi(a),
+    ...projectsListApi([aProject()]),
+    ...noConnections,
+  });
+  async function openBuild(api: Api) {
+    const view = renderApp("/apps/app7/settings", { api });
+    const panel = await screen.findByRole("region", { name: "Build" });
+    return { ...view, panel, p: within(panel) };
+  }
+  // Answers a PUT with the App as saved, keeping what was sent in sent.
+  const saving = (sent: { body?: unknown }): Api => ({
+    "PUT /api/v1/apps/app7": async (req) => {
+      sent.body = await req.json();
+      return json<App>({ ...app, ...(sent.body as AppSettings) } as App);
+    },
+  });
+
+  it("is edited in place on the Settings tab, saving every other setting as it is and deploying nothing", async () => {
+    const sent: { body?: unknown } = {};
+    const { user, p, calls } = await openBuild({ ...buildApi(), ...saving(sent) });
+
+    expect(
+      within(p.getByRole("form", { name: "Build" })).getByRole("combobox", { name: "Build type" }),
+    ).toHaveValue("dockerfile");
+    expect(p.getByText(/Takes effect on the next Deployment/)).toBeInTheDocument();
+    await user.clear(p.getByRole("textbox", { name: "Dockerfile path" }));
+    await user.type(p.getByRole("textbox", { name: "Dockerfile path" }), "web/Dockerfile");
+    await user.type(p.getByRole("textbox", { name: "Docker context" }), ".");
+    await user.type(p.getByRole("textbox", { name: "Build stage" }), "runtime");
+    await user.click(p.getByRole("button", { name: "Save Build" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent.body).toEqual({
+      project_id: "p1",
+      name: "shop",
+      repo_url: "https://github.com/example/hello.git",
+      branch: "main",
+      build_type: "dockerfile",
+      image: "",
+      registry_username: "",
+      registry_password: "",
+      port: 3000,
+      dockerfile_path: "web/Dockerfile",
+      docker_context: ".",
+      build_stage: "runtime",
+      cpu_limit: 1.5,
+    } satisfies AppSettings);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7",
+    ]);
+  });
+
+  it("shows no Dockerfile fields for a Railpack build, and saves the switch to it", async () => {
+    const sent: { body?: unknown } = {};
+    const { user, p } = await openBuild({ ...buildApi(), ...saving(sent) });
+
+    await user.selectOptions(p.getByRole("combobox", { name: "Build type" }), "Railpack");
+
+    expect(p.queryByRole("textbox", { name: "Dockerfile path" })).not.toBeInTheDocument();
+    expect(p.queryByRole("textbox", { name: "Docker context" })).not.toBeInTheDocument();
+    expect(p.queryByRole("textbox", { name: "Build stage" })).not.toBeInTheDocument();
+    await user.click(p.getByRole("button", { name: "Save Build" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent.body).toMatchObject({ build_type: "railpack", port: 3000, name: "shop" });
+  });
+
+  it("is not there for an App whose Source is an Image", async () => {
+    const image = anApp({ id: "app7", name: "shop", build_type: "image", image: "nginx:1.27" });
+    renderApp("/apps/app7/settings", { api: buildApi(image) });
+
+    await screen.findByRole("region", { name: "Port" });
+    expect(screen.queryByRole("region", { name: "Build" })).not.toBeInTheDocument();
+  });
+
+  it("shows a refused field beside it, keeping what was typed", async () => {
+    const { user, p } = await openBuild({
+      ...buildApi(),
+      "PUT /api/v1/apps/app7": fieldError(
+        400,
+        "build_stage",
+        "build stage is not in the Dockerfile",
+      ),
+    });
+
+    const stage = p.getByRole("textbox", { name: "Build stage" });
+    await user.type(stage, "nope");
+    await user.click(p.getByRole("button", { name: "Save Build" }));
+
+    expect(await p.findByText("build stage is not in the Dockerfile")).toBeVisible();
+    expect(stage).toHaveAttribute("aria-invalid", "true");
+    expect(stage).toHaveFocus();
+    expect(stage).toHaveValue("nope");
+    expect(p.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("turns Save off while saving", async () => {
+    const { user, p } = await openBuild({
+      ...buildApi(),
+      "PUT /api/v1/apps/app7": () => new Promise<Response>(() => {}),
+    });
+
+    await user.click(p.getByRole("button", { name: "Save Build" }));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: /Save Build/ })).toBeDisabled());
+  });
+
+  it("is off while Pantalan can't be reached", async () => {
+    const api = buildApi();
+    const route = "GET /api/v1/apps/app7";
+    let down = false;
+    const { p } = await openBuild({
+      ...api,
+      [route]: (request: Request) => {
+        if (down) throw new TypeError("Failed to fetch");
+        return api[route]!(request);
+      },
+    });
+    expect(p.getByRole("button", { name: "Save Build" })).toBeEnabled();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: "Save Build" })).toBeDisabled());
+    expect(p.getByRole("combobox", { name: "Build type" })).toBeDisabled();
+  });
+});
+
 describe("the Settings tab's panels", () => {
   const app = anApp({ id: "app7", name: "shop" });
   const api = { ...appPageApi(app), ...projectsListApi([aProject()]), ...noConnections };
@@ -1145,6 +1284,15 @@ describe("the Settings tab's panels", () => {
       name: "Port",
     });
     await vi.waitFor(() => expect(port).toHaveFocus());
+  });
+
+  it("each have an address: opening the tab at #build focuses the Build type", async () => {
+    renderApp("/apps/app7/settings#build", { api });
+
+    const build = await screen.findByRole("region", { name: "Build" });
+    await vi.waitFor(() =>
+      expect(within(build).getByRole("combobox", { name: "Build type" })).toHaveFocus(),
+    );
   });
 
   it("each have an address: opening the tab at #limits focuses the CPU limit field", async () => {
