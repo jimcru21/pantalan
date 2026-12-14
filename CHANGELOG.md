@@ -7,6 +7,21 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+Pantalan Upgrades itself: the Dashboard shows the running Release and a
+newer one, and the Admin Upgrades from Settings, or turns on Automatic
+Upgrades, with no SSH.
+
+### Upgrading from 0.3.1
+
+- Run the install command by hand once for this Release: it adds the
+  `pantalan-upgrade.path` and `pantalan-upgrade.service` units an Upgrade
+  from the Dashboard needs. Until then the Upgrades panel shows that
+  command instead of the Upgrade button. Later Upgrades need no SSH.
+- The upgrade only adds a table, and the database is snapshotted to
+  `pantalan.db.bak-<schema version>` first.
+
 ### Added
 
 - **The running Release in the Dashboard.** The sidebar's foot shows the
@@ -28,8 +43,6 @@ a minor release may break the API.
   An Upgrade first waits for the builds, Backups and restores running
   (`GET /api/v1/upgrade` says `waiting` and for what), and Deployments
   started meanwhile queue behind it, going on after the restart.
-  **Upgrading from:** an existing install has no such units, so run the
-  install command by hand once for this Release; later Upgrades need no SSH.
 - **Upgrade from the Dashboard.** The Upgrades panel offers "Upgrade to
   vX.Y.Z", confirmed in a dialog linking that Release's changelog, and
   shows the last Upgrade: when, from and to which Release, and, when it
@@ -226,7 +239,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jimcru21/pantalan/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/jimcru21/pantalan/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jimcru21/pantalan/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jimcru21/pantalan/compare/v0.1.0...v0.2.0
