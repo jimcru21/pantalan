@@ -8,14 +8,19 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/dustin/go-humanize"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Builders are the builders the Deployer builds with: once a Build Node
 // is ready every build runs on it, through onBuildNode, and until then on
-// the App Node, through local. A ready Build Node whose Node agent isn't
-// connected fails the build: it never falls back to the App Node.
+// the App Node, through local. A ready Build Node whose Node agent doesn't
+// connect within buildAgentWait fails the build: it never falls back to
+// the App Node.
 func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) map[domain.BuildType]Builder {
 	out := map[domain.BuildType]Builder{}
 	for t, b := range local {
@@ -39,13 +44,18 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return b.local.Build(ctx, req)
 	}
 	name := nodeName(n)
+	if err := b.nodes.awaitConnected(ctx, n.ID, func() {
+		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to connect\n", name)
+	}); err != nil {
+		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
+	}
 	if err := b.nodes.onPantalansVersion(ctx, n.ID, func() {
 		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to replace itself with Pantalan's version\n", name)
 	}); err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
 	if !b.nodes.Connected(n.ID) {
-		return fmt.Errorf("the Build Node %s can't be reached: its Node agent isn't connected. Nothing was built on the App Node", name)
+		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, errNotConnected)
 	}
 	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
 	if err != nil {
@@ -53,7 +63,35 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	}
 	defer done()
 	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
+	end := b.nodes.measure()
+	defer func() { fmt.Fprintf(req.Logs, "==> the build on the Build Node %s took %s\n", name, end()) }()
 	return b.onBuildNode.Build(ctx, req)
+}
+
+// measure starts measuring a build on the Build Node. end says how long
+// it took and the bytes it sent and received over the link. Connections
+// aren't tied to a build, so those of builds that overlapped it count
+// too, and end says so.
+func (s *NodeService) measure() (end func() string) {
+	start, sent, received := time.Now(), s.linkSent.Load(), s.linkReceived.Load()
+	s.mu.Lock()
+	overlapped := s.buildsOn > 0
+	s.buildsOn++
+	s.buildsStarted++
+	started := s.buildsStarted
+	s.mu.Unlock()
+	return func() string {
+		s.mu.Lock()
+		s.buildsOn--
+		overlapped = overlapped || s.buildsStarted > started
+		s.mu.Unlock()
+		line := fmt.Sprintf("%s: %s sent and %s received over the link", time.Since(start).Round(100*time.Millisecond),
+			humanize.Bytes(uint64(s.linkSent.Load()-sent)), humanize.Bytes(uint64(s.linkReceived.Load()-received)))
+		if overlapped {
+			line += " (shared with other builds on the Build Node at the time)"
+		}
+		return line
+	}
 }
 
 // buildNode is the Build Node, whatever its state; ok is false when
@@ -118,16 +156,29 @@ func (s *NodeService) ServeBuildNodeDocker(ctx context.Context, ln net.Listener,
 			defer node.Close()
 			context.AfterFunc(ctx, func() { c.Close() })
 			go func() {
-				io.Copy(node, c)
+				io.Copy(node, counted{c, &s.linkSent})
 				if cw, ok := node.(interface{ CloseWrite() error }); ok {
 					cw.CloseWrite()
 				} else {
 					node.Close()
 				}
 			}()
-			io.Copy(c, node)
+			io.Copy(c, counted{node, &s.linkReceived})
 		})
 	}
+}
+
+// counted adds what it reads to n before passing it on, so a build that
+// has read it finds it counted.
+type counted struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (c counted) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	c.n.Add(int64(k))
+	return k, err
 }
 
 // nodeName is the name an added Node is known by: the hostname it

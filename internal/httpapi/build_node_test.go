@@ -1,10 +1,14 @@
 package httpapi_test
 
 import (
+	"context"
+	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Once a Build Node is ready, every build runs on it: Pantalan runs the
@@ -48,6 +52,34 @@ func TestWithAReadyBuildNodeADockerfileBuildRunsOnItAndItsImageGoesLiveOnTheAppN
 		t.Errorf("the build's image = %q, want the tag used today, pantalan/%s:<deployment>", reqs[0].Image, app)
 	}
 	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", "#5 [2/3] RUN make", "==> using port")
+}
+
+// measured matches the line a build on the Build Node build-1 logs as it
+// ends, with what it sent and received over the link, and whether that
+// was shared with builds that overlapped it.
+func measured(sent, received int, shared bool) *regexp.Regexp {
+	also := ""
+	if shared {
+		also = regexp.QuoteMeta(" (shared with other builds on the Build Node at the time)")
+	}
+	return regexp.MustCompile(fmt.Sprintf(`(?m)^==> the build on the Build Node build-1 took [0-9.hms]+: %d B sent and %d B received over the link%s$`, sent, received, also))
+}
+
+func TestABuildOnTheBuildNodeLogsHowLongItTookAndWhatItMovedOverTheLink(t *testing.T) {
+	s := newSeam(t)
+	s.readyBuildNode("build-1")
+	app := s.createApp("shop")
+
+	dep, status, failure := s.deployed(app)
+
+	if status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+	sent := len("build " + s.nodeBuilder.requests()[0].Image + "\n") // what the fake build writes
+	want := measured(sent, sent+len("bye\n"), false)                 // the fake Docker echoes it, then says bye
+	if log := s.plainLog(app, dep); len(want.FindAllString(log, -1)) != 1 {
+		t.Errorf("the Deployment Log doesn't match %s once:\n%s", want, log)
+	}
 }
 
 func TestARailpackBuildOnTheBuildNodeGetsTheAppsEnvVarsAndTheGitHubTokenStaysOnTheAppNode(t *testing.T) {
@@ -122,15 +154,25 @@ func TestARedeployOfAnEarlierCommitBuildsOnTheBuildNode(t *testing.T) {
 	}
 }
 
+// waitingForTheAgent is the line a build logs while it waits for the
+// Build Node's Node agent to connect.
+const waitingForTheAgent = "==> waiting for the Build Node build-1's Node agent to connect"
+
 func TestABuildNodeWhoseNodeAgentIsntConnectedFailsTheDeploymentAndNothingIsBuiltOnTheAppNode(t *testing.T) {
 	s := newSeam(t)
 	id, _, agent := s.readyBuildNode("build-1")
 	agent.stop()
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 	app := s.createApp("shop")
+	dep := s.deploy(app, "")
+	done := s.runQueuedInBackground()
+	s.waitForDeploymentLog(app, dep, waitingForTheAgent)
 
-	dep, status, failure := s.deployed(app)
+	s.clock.advance(30 * time.Second)
+	<-done
 
+	got := s.get("/api/v1/apps/"+app+"/deployments/"+dep, withToken(adminToken))
+	status, failure := field(t, got, "status").(string), field(t, got, "error").(string)
 	const reason = "the Build Node build-1 can't be reached: its Node agent isn't connected"
 	if status != "failed" || !strings.Contains(failure, reason) {
 		t.Errorf("the Deployment = %s %q, want failed naming the Build Node", status, failure)
@@ -151,6 +193,58 @@ func TestABuildNodeWhoseNodeAgentIsntConnectedFailsTheDeploymentAndNothingIsBuil
 	}
 	if len(failed) != 1 || failed[0].Subject.ID != app {
 		t.Errorf("deployment_failed Notifications = %+v, want the failed Deployment's", failed)
+	}
+}
+
+func TestABuildWaitsForTheBuildNodesNodeAgentToConnectAgainAndRunsThere(t *testing.T) {
+	s := newSeam(t)
+	id, docker, agent := s.readyBuildNode("build-1")
+	agent.cut()
+	s.nodeInList(id, unreachableNode(id, "build-1"))
+	app := s.createApp("shop")
+	dep := s.deploy(app, "")
+	done := s.runQueuedInBackground()
+	s.waitForDeploymentLog(app, dep, waitingForTheAgent)
+
+	agent.reconnect()
+	<-done
+
+	if status := s.deploymentStatus(app, dep); status != "live" || len(s.nodeBuilder.requests()) != 1 || len(s.builder.requests()) != 0 {
+		t.Errorf("the Deployment = %s, built %d times on the Build Node and %d on the App Node; want live, built there", status, len(s.nodeBuilder.requests()), len(s.builder.requests()))
+	}
+	if docker.received() == "" {
+		t.Error("the Build Node's Docker got nothing")
+	}
+	inOrder(t, s.plainLog(app, dep), waitingForTheAgent, "==> building on the Build Node build-1")
+}
+
+func TestABuildWaitingForTheBuildNodesNodeAgentStopsAtOnceWhenItsContextEnds(t *testing.T) {
+	s := newSeam(t)
+	id, _, agent := s.readyBuildNode("build-1")
+	agent.stop()
+	s.nodeInList(id, unreachableNode(id, "build-1"))
+	app := s.createApp("shop")
+	dep := s.deploy(app, "")
+	ids := s.scheduler.take()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, id := range ids {
+			_ = s.deployer.Run(ctx, id)
+		}
+	}()
+	s.waitForDeploymentLog(app, dep, waitingForTheAgent)
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the build still waits for the Node agent after its context ended")
+	}
+	if n := len(s.builder.requests()) + len(s.nodeBuilder.requests()); n != 0 {
+		t.Errorf("%d builds ran, want none", n)
 	}
 }
 
@@ -196,6 +290,10 @@ func TestBuildsOnTheBuildNodeRunAtOnce(t *testing.T) {
 	for app, dep := range deps {
 		if got := s.deploymentStatus(app, dep); got != "live" {
 			t.Errorf("a Deployment is %s, want live", got)
+		}
+		// Each one's bytes are counted with the other's.
+		if log := s.plainLog(app, dep); !regexp.MustCompile(`(?m)^==> the build on the Build Node build-1 took .* over the link \(shared with other builds on the Build Node at the time\)$`).MatchString(log) {
+			t.Errorf("the Deployment Log doesn't say its link bytes were shared:\n%s", log)
 		}
 	}
 }

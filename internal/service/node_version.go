@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -17,7 +18,8 @@ type NodeAgentVersion struct {
 	Version string
 	// Binary opens Pantalan's own binary.
 	Binary func() (io.ReadCloser, error)
-	// After times a replacement out; nil means time.After.
+	// After times a replacement, and a build's wait for a Node agent to
+	// connect, out; nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
 
@@ -116,6 +118,47 @@ func (s *NodeService) replacementStatus(id string) (_ NodeStatus, ok bool) {
 	}
 	return NodeStatus{Level: NodeOff, Reasons: []string{"Its Node agent is replacing itself with Pantalan's version"}}, true
 }
+
+// buildAgentWait is how long a build waits for the Build Node's Node
+// agent to connect: one reconnects by itself within 30 s, as after
+// Pantalan restarts.
+const buildAgentWait = 30 * time.Second
+
+// awaitConnected waits up to buildAgentWait for Node id's Node agent to
+// connect, having called waiting once if it isn't, unless it is replacing
+// itself. err is
+// errNotConnected when it doesn't, or ctx's when ctx ends first.
+func (s *NodeService) awaitConnected(ctx context.Context, id string, waiting func()) error {
+	var deadline <-chan time.Time
+	for {
+		s.mu.Lock()
+		_, ok := s.links[id]
+		replacing := s.replacing[id] != nil // onPantalansVersion's to wait for
+		changed := s.changed
+		s.mu.Unlock()
+		if ok || replacing {
+			return nil
+		}
+		if deadline == nil {
+			after := s.agents.After
+			if after == nil {
+				after = time.After
+			}
+			deadline = after(buildAgentWait)
+			waiting()
+		}
+		select {
+		case <-changed: // Connect wakes it, through versionLocked
+		case <-deadline:
+			return errNotConnected
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// errNotConnected is a Node whose Node agent isn't connected.
+var errNotConnected = errors.New("its Node agent isn't connected")
 
 // onPantalansVersion waits while Node id's Node agent replaces itself,
 // having called waiting once, and returns why it doesn't run Pantalan's

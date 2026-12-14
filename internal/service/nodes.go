@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sync/semaphore"
 
@@ -33,6 +34,13 @@ type NodeService struct {
 	changed   chan struct{}
 	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
 	gates map[string]*semaphore.Weighted
+	// buildsOn and buildsStarted are the builds running on the Build Node
+	// now and those started there so far, which tell measure whether
+	// builds overlapped.
+	buildsOn, buildsStarted int
+	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
+	// moved to and from the Build Node's Docker over its link.
+	linkSent, linkReceived atomic.Int64
 }
 
 // pendingSecret is the SHA-256 of a secret setup again wrote to a Node,

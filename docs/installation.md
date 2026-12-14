@@ -361,7 +361,10 @@ Pantalan can't use a passphrase, so paste a key without one.
 **The address the Node agent connects to.** The Node agent on the added
 server connects out to this Node's Dashboard port over HTTPS. The form fills
 in the Public IP and the Dashboard port (`8443` by default); change it to an
-address on a private network the two servers share if they have one. That
+address on a private network the two servers share if they have one. Builds
+gain from it: the round trip is shorter, so a build's context and image cross
+the link faster; traffic inside a private network usually has no egress fee;
+and builds stay off the public internet. That
 address and port must be reachable from the added server (the installer's
 ufw rule already allows the Dashboard port; open it in a cloud firewall
 too). The added server needs no open port of its own.
