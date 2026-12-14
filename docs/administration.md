@@ -255,8 +255,27 @@ another.
 The Dashboard shows the **Release** Pantalan runs at the foot of the
 sidebar, linking to Settings, whose Upgrades panel shows it too; the API
 answers it at `GET /api/v1/upgrade`. A development build shows
-`(devel)` and can't be Upgraded. To Upgrade, run the installer again
-(see [installation](installation.md)).
+`(devel)` and can't be Upgraded.
+
+When a newer Release exists, the Upgrades panel offers **Upgrade to
+vX.Y.Z**. It asks you to confirm first and links that Release's changelog:
+read it, and any "Upgrading from" steps, before you go on. The Upgrade
+runs that Release's installer as root, exactly as a manual upgrade does
+(see [Upgrade without SSH](installation.md#upgrade-without-ssh)). While it
+runs, a banner on every page says "Upgrading to vX.Y.Z… the Dashboard
+restarts"; the Dashboard reloads on its own once Pantalan answers with the
+new Release. If it hasn't after 5 minutes, the banner says the Upgrade
+didn't finish and gives the command to read the installer's log over SSH.
+
+The panel then shows the last Upgrade: when it ended, from and to which
+Release, and whether it worked. A failed one shows the installer step it
+failed at and the end of the installer's log, and offers **Upgrade
+again**: the installer resumes where it stopped. Nothing is rolled back for
+you; to go back, see [Rolling back](installation.md#rolling-back).
+
+An install made before the Upgrade units existed shows the one-time
+install command instead of the button: run it once over SSH, and later
+Upgrades need none.
 
 Once a day Pantalan asks GitHub, without a credential, for its newest
 Release (`https://api.github.com/repos/jimcru21/pantalan/releases/latest`);
