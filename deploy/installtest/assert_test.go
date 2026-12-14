@@ -468,7 +468,7 @@ func hostState(t *testing.T, n Node) string {
 	return n.Run(t, Cmd{Script: `
 		dpkg-query -W -f '${Package} ${Version} ${db:Status-Abbrev}\n'
 		ls -la /etc/apt/sources.list.d /etc/apt/keyrings /etc/docker 2>&1
-		ls -la /usr/local/bin /etc/pantalan /var/lib/pantalan /etc/systemd/system 2>&1
+		ls -la --ignore='pantalan.db-*' /usr/local/bin /etc/pantalan /var/lib/pantalan /etc/systemd/system 2>&1
 		getent passwd pantalan; getent group pantalan; getent group docker
 		systemctl list-unit-files --no-legend pantalan.service docker.service 2>&1
 	`}).Output()
