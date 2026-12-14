@@ -1,4 +1,5 @@
-import { screen, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { NodeCapacity, Project } from "@/api/generated/domain";
 import type {
@@ -10,7 +11,7 @@ import type {
   GitHubConnection,
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, openEdit } from "@/test/app-fixtures";
-import { anApp, aProject } from "@/test/fixtures";
+import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import {
   openAddChoice,
@@ -824,5 +825,160 @@ describe("an App's Limits", () => {
       "All Databases and Apps together would get 2.3 GiB, more memory than this Node has (2.0 GiB).",
     );
     expect(p.getByRole("button", { name: "Save Limits" })).toBeEnabled();
+  });
+});
+
+describe("an App's Port", () => {
+  const app = anApp({ id: "app7", name: "shop", port: 3000, cpu_limit: 1.5 });
+  const live = aDeployment({ app_id: "app7", port: 8080 });
+  const portApi = (a: App = app): Api => ({
+    ...appPageApi(a, [live]),
+    ...projectsListApi([aProject()]),
+    ...noConnections,
+  });
+  async function openPort(api: Api, path = "/apps/app7/settings") {
+    const view = renderApp(path, { api });
+    const panel = await screen.findByRole("region", { name: "Port" });
+    return { ...view, panel, p: within(panel) };
+  }
+  // Answers a PUT with the App as saved, keeping what was sent in sent.
+  const saving = (sent: { body?: unknown }, a: App = app): Api => ({
+    "PUT /api/v1/apps/app7": async (req) => {
+      sent.body = await req.json();
+      return json<App>({ ...a, ...(sent.body as AppSettings) } as App);
+    },
+  });
+
+  it("is edited in place on the Settings tab, saving every other setting as it is and deploying nothing", async () => {
+    const sent: { body?: unknown } = {};
+    const { user, p, calls } = await openPort({ ...portApi(), ...saving(sent) });
+
+    expect(
+      within(p.getByRole("form", { name: "Port" })).getByRole("textbox", { name: "Port" }),
+    ).toHaveValue("3000");
+    expect(p.getByText(/Takes effect on the next Deployment/)).toBeInTheDocument();
+    await user.clear(p.getByRole("textbox", { name: "Port" }));
+    await user.type(p.getByRole("textbox", { name: "Port" }), "4000");
+    await user.click(p.getByRole("button", { name: "Save Port" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent.body).toEqual({
+      project_id: "p1",
+      name: "shop",
+      repo_url: "https://github.com/example/hello.git",
+      branch: "main",
+      build_type: "dockerfile",
+      image: "",
+      registry_username: "",
+      registry_password: "",
+      port: 4000,
+      dockerfile_path: "",
+      docker_context: "",
+      build_stage: "",
+      cpu_limit: 1.5,
+    } satisfies AppSettings);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7",
+    ]);
+  });
+
+  it("is empty when the App sets none, shows the port its live Deployment detected, and saves empty as detect", async () => {
+    const detecting = { ...app, port: 0 };
+    const sent: { body?: unknown } = {};
+    const { user, p } = await openPort({ ...portApi(detecting), ...saving(sent, detecting) });
+
+    expect(p.getByRole("textbox", { name: "Port" })).toHaveValue("");
+    expect(p.getByText("Its live Deployment detected port 8080.")).toBeInTheDocument();
+    await user.click(p.getByRole("button", { name: "Save Port" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent.body).toMatchObject({ port: 0 });
+  });
+
+  it("shows a refused port beside its field, keeping what was typed", async () => {
+    const { user, p } = await openPort({
+      ...portApi(),
+      "PUT /api/v1/apps/app7": fieldError(400, "port", "port must be from 1 to 65535"),
+    });
+
+    const port = p.getByRole("textbox", { name: "Port" });
+    await user.clear(port);
+    await user.type(port, "70000");
+    await user.click(p.getByRole("button", { name: "Save Port" }));
+
+    expect(await p.findByText("port must be from 1 to 65535")).toBeVisible();
+    expect(port).toHaveAttribute("aria-invalid", "true");
+    expect(port).toHaveFocus();
+    expect(port).toHaveValue("70000");
+    expect(p.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows an error naming no field at the top of the panel", async () => {
+    const { user, p } = await openPort({
+      ...portApi(),
+      "PUT /api/v1/apps/app7": () =>
+        json<ErrorResponse>({ error: "the Node is busy" }, { status: 409 }),
+    });
+
+    await user.click(p.getByRole("button", { name: "Save Port" }));
+
+    expect(await p.findByRole("alert")).toHaveTextContent("the Node is busy");
+    expect(screen.getByRole("region", { name: "Limits" })).not.toHaveTextContent(
+      "the Node is busy",
+    );
+  });
+
+  it("turns Save off while saving", async () => {
+    const { user, p } = await openPort({
+      ...portApi(),
+      "PUT /api/v1/apps/app7": () => new Promise<Response>(() => {}),
+    });
+
+    await user.click(p.getByRole("button", { name: "Save Port" }));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: /Save Port/ })).toBeDisabled());
+  });
+
+  it("is off while Pantalan can't be reached", async () => {
+    const api = portApi();
+    const route = "GET /api/v1/apps/app7";
+    let down = false;
+    const { p } = await openPort({
+      ...api,
+      [route]: (request: Request) => {
+        if (down) throw new TypeError("Failed to fetch");
+        return api[route]!(request);
+      },
+    });
+    expect(p.getByRole("button", { name: "Save Port" })).toBeEnabled();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: "Save Port" })).toBeDisabled());
+    expect(p.getByRole("textbox", { name: "Port" })).toBeDisabled();
+  });
+});
+
+describe("the Settings tab's panels", () => {
+  const app = anApp({ id: "app7", name: "shop" });
+  const api = { ...appPageApi(app), ...projectsListApi([aProject()]), ...noConnections };
+
+  it("each have an address: opening the tab at #port focuses the Port field", async () => {
+    renderApp("/apps/app7/settings#port", { api });
+
+    const port = within(await screen.findByRole("region", { name: "Port" })).getByRole("textbox", {
+      name: "Port",
+    });
+    await vi.waitFor(() => expect(port).toHaveFocus());
+  });
+
+  it("each have an address: opening the tab at #limits focuses the CPU limit field", async () => {
+    renderApp("/apps/app7/settings#limits", { api });
+
+    const limits = await screen.findByRole("region", { name: "Limits" });
+    await vi.waitFor(() => expect(within(limits).getByLabelText(/CPU limit/)).toHaveFocus());
   });
 });
