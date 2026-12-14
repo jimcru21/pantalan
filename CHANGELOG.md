@@ -13,6 +13,12 @@ a minor release may break the API.
   Release Pantalan runs (`(devel)` for a development build), linking to
   Settings, which gains an Upgrades panel showing it. The API answers it,
   and whether this install can Upgrade, at `GET /api/v1/upgrade`.
+- **A check for a newer Release.** Pantalan asks GitHub for its newest
+  Release once a day, and when the Admin presses Check now on the
+  Upgrades panel (`POST /api/v1/upgrade/check`). The sidebar shows
+  "vX.Y.Z available", a dot when collapsed; the panel shows the newest
+  Release, when Pantalan last checked and, when a check failed, why.
+  `GET /api/v1/upgrade` answers the same.
 
 ## [0.3.1] - 2026-12-14
 

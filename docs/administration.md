@@ -258,6 +258,17 @@ answers it at `GET /api/v1/upgrade`. A development build shows
 `(devel)` and can't be Upgraded. To Upgrade, run the installer again
 (see [installation](installation.md)).
 
+Once a day Pantalan asks GitHub, without a credential, for its newest
+Release (`https://api.github.com/repos/jimcru21/pantalan/releases/latest`);
+Check now on the Upgrades panel, or `POST /api/v1/upgrade/check`, asks at
+once. When a newer Release exists the sidebar shows "vX.Y.Z available",
+and a dot when collapsed. The panel shows the newest Release and when
+Pantalan last checked. A failed check (no internet, GitHub's rate limit
+of 60 unauthenticated requests an hour) shows "Couldn't check" with the
+reason and when it tried; it makes no Notification and no sidebar mark,
+and keeps the newest Release found before. The answer is kept in memory:
+after a restart Pantalan knows no newer Release until its next check.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

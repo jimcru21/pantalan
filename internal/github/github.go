@@ -91,6 +91,18 @@ func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey 
 	return out.Token, nil
 }
 
+// LatestRelease asks, without a credential, for the newest Release of
+// Pantalan itself.
+func (c *Client) LatestRelease(ctx context.Context) (string, error) {
+	var out struct {
+		TagName string `json:"tag_name"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/repos/jimcru21/pantalan/releases/latest", "", nil, &out); err != nil {
+		return "", err
+	}
+	return out.TagName, nil
+}
+
 // perPage is the most GitHub answers per page.
 const perPage = 100
 

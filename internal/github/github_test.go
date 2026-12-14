@@ -267,3 +267,19 @@ func checkJWT(pub *rsa.PublicKey, auth, iss string, now int64) error {
 	}
 	return nil
 }
+
+func TestLatestReleaseAsksForPantalansNewestReleaseWithoutACredential(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/jimcru21/pantalan/releases/latest" || r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path+" as "+r.Header.Get("Authorization"), http.StatusTeapot)
+			return
+		}
+		_, _ = w.Write([]byte(`{"tag_name":"v1.3.0","html_url":"https://github.com/jimcru21/pantalan/releases/tag/v1.3.0"}`))
+	})
+
+	tag, err := c.LatestRelease(t.Context())
+
+	if err != nil || tag != "v1.3.0" {
+		t.Errorf("LatestRelease = %q, %v; want v1.3.0", tag, err)
+	}
+}

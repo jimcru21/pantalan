@@ -13,7 +13,15 @@ export function aLoginInfo(fields: Partial<LoginInfo> = {}): LoginInfo {
 }
 
 export function anUpgrade(fields: Partial<Upgrade> = {}): Upgrade {
-  return { running: "v1.2.0", can_upgrade: true, cant_upgrade_reason: "", ...fields };
+  return {
+    running: "v1.2.0",
+    can_upgrade: true,
+    cant_upgrade_reason: "",
+    latest: "",
+    newer: false,
+    check_error: "",
+    ...fields,
+  };
 }
 
 export function anApp(fields: Partial<App> = {}): App {

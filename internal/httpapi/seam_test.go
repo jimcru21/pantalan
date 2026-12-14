@@ -74,7 +74,8 @@ type seam struct {
 	// Backups', the admin tools' idle and the Node status checks (see
 	// tick). usageTicks record the Usage of the minute each names (see
 	// usageMinute).
-	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks chan time.Time
+	// releaseTicks run the daily check for a newer Release.
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks, releaseTicks chan time.Time
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
@@ -214,6 +215,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		nodeTicks:    make(chan time.Time),
 		usageTicks:   make(chan time.Time),
 		upgradeTicks: make(chan time.Time),
+		releaseTicks: make(chan time.Time),
 		stop:         func() {},
 		cancel:       func() {},
 	}
@@ -243,6 +245,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Router:            s.router,
 		Certificates:      s.certs,
 		GitHub:            s.github,
+		Releases:          s.github,
 		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:            s.hasher,
 		Containers:        s.runtime,
@@ -278,6 +281,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		NodeTicks:          s.nodeTicks,
 		UsageTicks:         s.usageTicks,
 		DockerUpgradeTicks: s.upgradeTicks,
+		ReleaseTicks:       s.releaseTicks,
 		After:              s.clock.After,
 		SettleAfter:        s.settleAfter,
 		HashAfter:          s.hashWait.After,

@@ -563,6 +563,12 @@ type GitHub interface {
 	ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error)
 }
 
+// Releases tells Pantalan's own Releases.
+type Releases interface {
+	// LatestRelease is the newest Release's tag, like v1.2.3.
+	LatestRelease(ctx context.Context) (string, error)
+}
+
 // GitHubConnections stores the GitHub Connections.
 type GitHubConnections interface {
 	// SaveGitHubConnection stores c, replacing any Connection of the same

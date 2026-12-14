@@ -126,6 +126,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// daily ticker of its own rather than hold the maintenance up.
 	dockerUpgrades := time.NewTicker(24 * time.Hour)
 	defer dockerUpgrades.Stop()
+	releaseChecks := time.NewTicker(24 * time.Hour)
+	defer releaseChecks.Stop()
 
 	_, dashboardPort, err := net.SplitHostPort(cfg.DashboardAddr)
 	if err != nil {
@@ -156,6 +158,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Router:          router,
 		Certificates:    authorities,
 		GitHub:          github.New(),
+		Releases:        github.New(),
 		Webhook:         webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:          password.Hasher{},
 		Containers:      dockerAPI,
@@ -192,6 +195,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		IdleTicks:          idleTicks.C,
 		NodeTicks:          nodeTicks.C,
 		DockerUpgradeTicks: dockerUpgrades.C,
+		ReleaseTicks:       releaseChecks.C,
 		UsageTicks:         minuteTicks(ctx),
 		SampleTicks:        world.SampleTicks,
 		EventsBackoff:      world.EventsBackoff,

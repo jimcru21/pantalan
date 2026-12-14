@@ -80,6 +80,7 @@ type Edges struct {
 	Router            service.Router
 	Certificates      service.Certificates // the certificate authorities
 	GitHub            service.GitHub
+	Releases          service.Releases // Pantalan's own, on GitHub
 	Webhook           service.WebhookSender
 	Hasher            service.PasswordHasher
 	// Containers reads App and Database Logs.
@@ -136,6 +137,8 @@ type Edges struct {
 	// DockerUpgradeTicks upgrade the added Nodes' Docker, daily: on ticks
 	// of their own, as an upgrade waits for the builds running.
 	DockerUpgradeTicks <-chan time.Time
+	// ReleaseTicks check for a newer Release, daily.
+	ReleaseTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
 	// at each whole minute.
 	UsageTicks <-chan time.Time
@@ -207,6 +210,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Log: log, Now: e.Now, After: e.After})
+	upgrades := service.NewUpgradeService(e.Releases, e.Now)
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
@@ -273,6 +277,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		AdminTools:     adminTools,
 		AdminToolsPort: e.AdminToolsPort,
 		Version:        e.Version,
+		Upgrades:       upgrades,
 		Log:            log,
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
@@ -281,6 +286,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
 		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },
+		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
