@@ -30,6 +30,14 @@ a minor release may break the API.
   started meanwhile queue behind it, going on after the restart.
   **Upgrading from:** an existing install has no such units, so run the
   install command by hand once for this Release; later Upgrades need no SSH.
+- **Upgrade from the Dashboard.** The Upgrades panel offers "Upgrade to
+  vX.Y.Z", confirmed in a dialog linking that Release's changelog, and
+  shows the last Upgrade: when, from and to which Release, and, when it
+  failed, the step and the end of the installer's log, with Upgrade
+  again. A banner on every page follows the Upgrade through the restart
+  and reloads the Dashboard on the new Release, or says after 5 minutes
+  that it didn't finish and how to read the installer's log. An install
+  without the Upgrade units shows the one-time install command instead.
 
 ## [0.3.1] - 2026-12-14
 

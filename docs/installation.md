@@ -170,8 +170,9 @@ The unit file is rewritten on every run; your own changes in
 
 ### Upgrade without SSH
 
-Automation can Upgrade Pantalan to the newest Release over the API, with
-the Admin Token: `POST /api/v1/upgrade/check` finds the newest Release,
+The Admin can Upgrade Pantalan from the Dashboard's Settings, on the
+Upgrades panel (see [administration](administration.md#upgrades)).
+Automation can do it over the API, with the Admin Token: `POST /api/v1/upgrade/check` finds the newest Release,
 then `POST /api/v1/upgrade` Upgrades to it. `GET /api/v1/upgrade` says
 whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
 from and to which Release, ok or not, the installer step it failed at and

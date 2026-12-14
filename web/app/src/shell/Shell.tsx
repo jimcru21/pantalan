@@ -18,6 +18,7 @@ import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
 import { Connection } from "@/shell/Connection";
+import { UpgradeBanner } from "@/shell/UpgradeBanner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
@@ -192,6 +193,7 @@ export function Shell() {
         </div>
       </aside>
       <div className="min-w-0">
+        <UpgradeBanner />
         <Outlet />
       </div>
       {signOut.isError && (
