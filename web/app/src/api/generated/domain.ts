@@ -634,6 +634,12 @@ export const NotificationNodeStatusWorse: NotificationKind = "node_status_worse"
  */
 export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed";
 /**
+ * NotificationUpgradeFailed is an automatic Upgrade that failed, read
+ * from the root runner's result; an Upgrade the Admin started makes
+ * none.
+ */
+export const NotificationUpgradeFailed: NotificationKind = "upgrade_failed";
+/**
  * NotificationSubject is what a Notification is about, as it was named
  * when the Notification was recorded: the thing may since be renamed or
  * deleted.

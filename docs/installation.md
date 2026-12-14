@@ -178,6 +178,7 @@ whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
 from and to which Release, ok or not, the installer step it failed at and
 the end of the installer's output). It refuses with 409 while an Upgrade
 runs, for a development build and when there's no newer Release.
+`PUT /api/v1/upgrade/automatic` turns automatic Upgrades on or off.
 
 It is the upgrade above, run for you as root. The service runs as the
 unprivileged `pantalan` user, so it only writes the Release it wants to

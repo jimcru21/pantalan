@@ -569,6 +569,13 @@ type Releases interface {
 	LatestRelease(ctx context.Context) (string, error)
 }
 
+// UpgradeSettings stores whether Pantalan Upgrades itself.
+type UpgradeSettings interface {
+	// AutomaticUpgrades is false until SetAutomaticUpgrades turns them on.
+	AutomaticUpgrades(ctx context.Context) (bool, error)
+	SetAutomaticUpgrades(ctx context.Context, on bool) error
+}
+
 // GitHubConnections stores the GitHub Connections.
 type GitHubConnections interface {
 	// SaveGitHubConnection stores c, replacing any Connection of the same

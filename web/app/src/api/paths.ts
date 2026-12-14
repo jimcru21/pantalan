@@ -166,6 +166,8 @@ const notifications = "/api/v1/notifications";
 export const upgradePath = "/api/v1/upgrade";
 /** POST: check for a newer Release now. */
 export const upgradeCheckPath = "/api/v1/upgrade/check";
+/** PUT: turn automatic Upgrades on or off. */
+export const upgradeAutomaticPath = "/api/v1/upgrade/automatic";
 
 export const notificationPaths = {
   /** GET the Notifications, newest first. */

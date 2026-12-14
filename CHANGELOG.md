@@ -35,6 +35,12 @@ a minor release may break the API.
   and reloads the Dashboard on the new Release, or says after 5 minutes
   that it didn't finish and how to read the installer's log. An install
   without the Upgrade units shows the one-time install command instead.
+- **Automatic Upgrades.** An Automatic upgrades switch on the Upgrades
+  panel, off by default (`PUT /api/v1/upgrade/automatic`), has the daily
+  check Upgrade Pantalan to the newest Release it finds. A failed
+  automatic Upgrade makes an `upgrade_failed` Notification, sent to the
+  Notification Webhook too; one the Admin started makes none. See
+  [Automatic Upgrades](docs/administration.md#automatic-upgrades).
 
 ## [0.3.1] - 2026-12-14
 

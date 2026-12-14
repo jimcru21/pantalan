@@ -1,12 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
-	"regexp"
 	"time"
-
-	"golang.org/x/mod/semver"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -38,6 +36,14 @@ type Upgrade struct {
 	State string `json:"state"`
 	// LastUpgrade is how the last Upgrade ended, missing before any.
 	LastUpgrade *UpgradeResult `json:"last_upgrade,omitempty"`
+	// Automatic is whether the daily check Upgrades to the newest
+	// Release; off by default.
+	Automatic bool `json:"automatic"`
+}
+
+// AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
+type AutomaticUpgrades struct {
+	Automatic bool `json:"automatic"`
 }
 
 // UpgradeResult is how an Upgrade ended.
@@ -57,45 +63,64 @@ type UpgradeResult struct {
 	Log   string `json:"log"`
 }
 
-// release is a plain Release's version; anything else, (devel) or a
-// pseudo-version, is a development build.
-var release = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
-
-func (h *handler) upgrade(w http.ResponseWriter, _ *http.Request) {
-	h.writeUpgradeState(w, http.StatusOK, h.deps.Upgrades.LastCheck())
+func (h *handler) upgrade(w http.ResponseWriter, r *http.Request) {
+	h.writeUpgradeState(r.Context(), w, http.StatusOK, h.deps.Upgrades.LastCheck())
 }
 
 // checkReleases checks for a newer Release now. A failed check answers
 // 200 too, saying why in check_error.
 func (h *handler) checkReleases(w http.ResponseWriter, r *http.Request) {
-	h.writeUpgradeState(w, http.StatusOK, h.deps.Upgrades.CheckReleases(r.Context()))
+	h.writeUpgradeState(r.Context(), w, http.StatusOK, h.deps.Upgrades.CheckReleases(r.Context()))
 }
 
 // requestUpgrade asks for an Upgrade to the newest Release found.
-func (h *handler) requestUpgrade(w http.ResponseWriter, _ *http.Request) {
+func (h *handler) requestUpgrade(w http.ResponseWriter, r *http.Request) {
 	check := h.deps.Upgrades.LastCheck()
-	u := h.upgradeState(check)
 	var err error
-	switch {
-	case u.CantUpgradeReason == "devel":
+	switch h.deps.Upgrades.CantUpgrade() {
+	case "devel":
 		err = fmt.Errorf("%w: a development build can't be Upgraded", domain.ErrConflict)
-	case u.CantUpgradeReason == "no_unit":
+	case "no_unit":
 		err = fmt.Errorf("%w: this install can't Upgrade from the Dashboard until the installer runs once by hand", domain.ErrConflict)
-	case !u.Newer:
-		err = fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
 	default:
-		err = h.deps.Upgrades.RequestUpgrade(check.Latest)
+		if !h.deps.Upgrades.Newer(check.Latest) {
+			err = fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
+		} else {
+			err = h.deps.Upgrades.RequestUpgrade(check.Latest)
+		}
 	}
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	h.writeUpgradeState(w, http.StatusAccepted, check)
+	h.writeUpgradeState(r.Context(), w, http.StatusAccepted, check)
 }
 
-func (h *handler) writeUpgradeState(w http.ResponseWriter, status int, check service.ReleaseCheck) {
-	u := h.upgradeState(check)
-	last, err := h.deps.Upgrades.LastUpgrade()
+// setAutomaticUpgrades turns automatic Upgrades on or off.
+func (h *handler) setAutomaticUpgrades(w http.ResponseWriter, r *http.Request) {
+	var req AutomaticUpgrades
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Upgrades.SetAutomatic(r.Context(), req.Automatic); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeUpgradeState(r.Context(), w, http.StatusOK, h.deps.Upgrades.LastCheck())
+}
+
+func (h *handler) writeUpgradeState(ctx context.Context, w http.ResponseWriter, status int, check service.ReleaseCheck) {
+	up := h.deps.Upgrades
+	u := Upgrade{Running: h.deps.Version, CantUpgradeReason: up.CantUpgrade(), Latest: check.Latest, Newer: up.Newer(check.Latest), CheckError: check.Error, State: "idle"}
+	u.CanUpgrade = u.CantUpgradeReason == ""
+	if up.Running() {
+		u.State = "running"
+	}
+	if !check.CheckedAt.IsZero() {
+		u.CheckedAt = &check.CheckedAt
+	}
+	last, err := up.LastUpgrade()
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -104,23 +129,9 @@ func (h *handler) writeUpgradeState(w http.ResponseWriter, status int, check ser
 		r := UpgradeResult(*last)
 		u.LastUpgrade = &r
 	}
+	if u.Automatic, err = up.Automatic(ctx); err != nil {
+		h.writeError(w, err)
+		return
+	}
 	h.writeJSON(w, status, u)
-}
-
-func (h *handler) upgradeState(check service.ReleaseCheck) Upgrade {
-	u := Upgrade{Running: h.deps.Version, CanUpgrade: true, Latest: check.Latest, CheckError: check.Error, State: "idle"}
-	switch {
-	case !release.MatchString(u.Running):
-		u.CanUpgrade, u.CantUpgradeReason = false, "devel"
-	case !h.deps.Upgrades.HasRunner():
-		u.CanUpgrade, u.CantUpgradeReason = false, "no_unit"
-	}
-	if h.deps.Upgrades.Running() {
-		u.State = "running"
-	}
-	u.Newer = u.CanUpgrade && release.MatchString(u.Latest) && semver.Compare(u.Latest, u.Running) > 0
-	if !check.CheckedAt.IsZero() {
-		u.CheckedAt = &check.CheckedAt
-	}
-	return u
 }

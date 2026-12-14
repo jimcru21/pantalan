@@ -1,6 +1,11 @@
 import type { ReactNode } from "react";
 import type { Upgrade } from "@/api/generated/httpapi";
-import { useCheckReleases, useRequestUpgrade, useUpgrade } from "@/api/upgrade";
+import {
+  useCheckReleases,
+  useRequestUpgrade,
+  useSetAutomaticUpgrades,
+  useUpgrade,
+} from "@/api/upgrade";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
@@ -99,6 +104,7 @@ export function UpgradesPanel() {
               </div>
             </div>
           )}
+          {upgrade.can_upgrade && <AutomaticUpgrades automatic={upgrade.automatic} />}
           {upgrade.newer && upgrade.state === "idle" && (
             <div className="border-t px-4 py-3">
               <UpgradeButton
@@ -114,6 +120,30 @@ export function UpgradesPanel() {
         </>
       )}
     </Panel>
+  );
+}
+
+// The automatic Upgrades switch, saved as it flips.
+function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
+  const save = useSetAutomaticUpgrades();
+  return (
+    <div className="grid gap-2 border-t px-4 py-3 text-meta">
+      <label className="flex cursor-pointer items-center gap-2">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={automatic}
+          disabled={save.isPending}
+          onChange={(e) => save.mutate({ automatic: e.target.checked })}
+          className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
+        />
+        Automatic upgrades
+      </label>
+      <p className="m-0 text-muted-foreground">
+        Once a day, Upgrade to the newest Release found. A failed one makes a Notification.
+      </p>
+      {save.error && <FormAlert>Couldn't save: {save.error.message}</FormAlert>}
+    </div>
   );
 }
 
