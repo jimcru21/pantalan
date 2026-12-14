@@ -3,7 +3,12 @@
 // their own modules). A refused create or edit fails with an ApiError
 // whose `field` names the setting it's about (see components/form.tsx
 // for showing it beside that field).
-import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { appKeys } from "@/api/apps";
 import type { App, AppListItem, AppSettings, CreateAppRequest } from "@/api/generated/httpapi";
@@ -80,6 +85,7 @@ export function useDismissAppOutOfMemory(appId: string) {
 export function useUpdateApp(appId: string) {
   const client = useQueryClient();
   return useMutation({
+    mutationKey: updateKey(appId),
     mutationFn: (settings: AppSettings) =>
       request<App>(appPaths.app(appId), { method: "PUT", json: settings }),
     onSuccess: (app) => {
@@ -88,3 +94,9 @@ export function useUpdateApp(appId: string) {
     },
   });
 }
+
+const updateKey = (appId: string) => [...appKeys.app(appId), "update"];
+
+/** True while a PUT of the App's settings, from any form of it, is on its way. */
+export const useUpdatingApp = (appId: string) =>
+  useIsMutating({ mutationKey: updateKey(appId) }) > 0;

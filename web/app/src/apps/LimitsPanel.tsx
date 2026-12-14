@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useUpdateApp } from "@/api/app-mutations";
+import { useUpdateApp, useUpdatingApp } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import { useNodeCapacity } from "@/api/databases";
 import type { App } from "@/api/generated/httpapi";
@@ -21,11 +21,11 @@ const bytes = (mb: string) => (Number(mb) || 0) * 2 ** 20;
 export function LimitsPanel({ app, offline }: { app: App; offline: boolean }) {
   const update = useUpdateApp(app.id);
   const node = useNodeCapacity().data;
+  const busy = useUpdatingApp(app.id);
   const saved = valuesOf(app);
-  const [values, setValues] = useState<Limits>({
-    cpu_limit: saved.cpu_limit,
-    memory_limit_mb: saved.memory_limit_mb,
-  });
+  // Null until edited, and again once saved: the App's saved Limits.
+  const [edited, setEdited] = useState<Limits | null>(null);
+  const values = edited ?? saved;
   // A Limit that isn't a number, refused here: JSON can't carry it.
   const [notNumber, setNotNumber] = useState<ApiError | null>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -37,9 +37,10 @@ export function LimitsPanel({ app, offline }: { app: App; offline: boolean }) {
     const refused = field ? new ApiError(400, `${field} must be a number`, undefined, field) : null;
     setNotNumber(refused);
     if (refused) return focusFieldOf(form.current, refused);
-    update
-      .mutateAsync(settingsWith(app, "limits", { ...saved, ...values }))
-      .catch((err: unknown) => focusFieldOf(form.current, err));
+    update.mutateAsync(settingsWith(app, "limits", { ...saved, ...values })).then(
+      () => setEdited(null),
+      (err: unknown) => focusFieldOf(form.current, err),
+    );
   }
 
   const input = (name: keyof Limits, inputMode: "decimal" | "numeric") => (c: FieldControl) => (
@@ -53,7 +54,7 @@ export function LimitsPanel({ app, offline }: { app: App; offline: boolean }) {
       value={values[name]}
       onChange={(e) => {
         update.reset();
-        setValues((v) => ({ ...v, [name]: e.target.value }));
+        setEdited({ ...values, [name]: e.target.value });
       }}
     />
   );
@@ -66,6 +67,7 @@ export function LimitsPanel({ app, offline }: { app: App; offline: boolean }) {
       form={form}
       onSubmit={submit}
       pending={update.isPending}
+      busy={busy}
       error={other}
       saved={update.isSuccess && "Saved. They apply from the next Deployment."}
     >
