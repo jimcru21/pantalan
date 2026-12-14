@@ -1,5 +1,5 @@
 // Projects in the browser: a Project is created and an App made in it,
-// and an App is moved from its Project to another one from its edit form.
+// and an App is moved from its Project to another one on its Settings tab.
 // Moving needs the target Project's network, so that test needs docker
 // where the binary runs.
 import { execFile } from "node:child_process";
@@ -95,11 +95,10 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
     await page.getByLabel("Password").fill(admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();
 
-    await page.getByRole("button", { name: "Edit", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Edit mover" });
-    await dialog.getByLabel("Project").selectOption({ label: to.name });
-    await dialog.getByRole("button", { name: "Save" }).click();
-    await expect(dialog).toBeHidden();
+    const general = page.getByRole("region", { name: "General" });
+    await general.getByLabel("Project").selectOption({ label: to.name });
+    await general.getByRole("button", { name: "Save General" }).click();
+    await expect(general.getByRole("status")).toHaveText("Saved.");
 
     const moved = await api.get(`/api/v1/apps/${app.id}`);
     expect(((await moved.json()) as App).project_id).toBe(to.id);
