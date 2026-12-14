@@ -7,6 +7,29 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+An App's settings are edited in place on its Settings tab. Upgrade from
+0.4.1 with Upgrade on the Settings page's Upgrades panel.
+
+### Changed
+
+- **Edit an App's settings in place.** The App's Settings tab has one
+  panel per group of settings, General (Name, Project), Source, Build,
+  Port and Limits, in place of the read-only list and its Edit dialog.
+  Each panel saves only its own settings and never deploys. The "Change"
+  links before a first Deployment and "Raise its memory Limit" open the
+  matching panel with the cursor in its first field. Fixing a failed
+  Deployment from the Overview still opens a dialog whose Save deploys.
+
+### Fixed
+
+- A Deployment cut short by a restart of Pantalan now fails with
+  "interrupted by restart" instead of docker's raw `exit status 130`;
+  its Deployment Log keeps the raw error.
+- A failed App's error on a Project's canvas stays inside its card, and
+  says what went wrong in plain words when Pantalan knows the error.
+
 ## [0.4.1] - 2026-12-14
 
 Connecting GitHub works from a Node's own Dashboard. Upgrade from 0.4.0
@@ -251,7 +274,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jimcru21/pantalan/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jimcru21/pantalan/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jimcru21/pantalan/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/jimcru21/pantalan/compare/v0.3.0...v0.3.1
