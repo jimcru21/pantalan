@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "instrument sans",
+        "createdAt": "2026-12-14T00:18:18.847Z",
+        "reason": "DESIGN.md pins Instrument Sans as the Dashboard's sans for every text role; the project's chosen type system, not a default"
+      }
+    ]
+  }
+}
