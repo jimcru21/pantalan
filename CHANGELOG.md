@@ -7,37 +7,78 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+Builds can run on a second server, a Build Node, and every App, Database
+and Node keeps 7 days of Usage, Traffic and Crashes to chart.
+
+### Upgrading from 0.2.0
+
+- Nothing to do: the upgrade only adds tables and columns, and the
+  database is snapshotted to `pantalan.db.bak-<schema version>` first.
+- A Build Node needs no new port on this Node: its Node agent connects
+  out to the Dashboard port, `8443`, which the installer already opens
+  in ufw. Open it in your cloud firewall to the Build Node too.
+- Before [rolling back](docs/installation.md#rolling-back) to 0.2.0,
+  [remove the Build Node](docs/administration.md#removing-a-node): 0.2.0
+  doesn't know it, and its Node agent would stay on the server, retrying.
+
 ### Added
 
-- An SSH keys page, in the sidebar: save private keys under a name, and
-  pick one when adding or setting up a Build Node
-  (`GET`/`POST /api/v1/ssh-keys`, `DELETE /api/v1/ssh-keys/{id}`,
-  `ssh_key_id` on `POST /api/v1/nodes`).
+- **Build Nodes.** Add a second server as a Build Node from the new
+  Nodes page (Add Build Node), and every build runs there instead of on
+  this Node. Pantalan sets it up once over SSH, with its own key, a key
+  saved on the new SSH keys page or one pasted for that setup only; then
+  the Node agent, the `pantalan` binary run as `pantalan agent`,
+  connects out over HTTPS. Each Node has a status, a page with its Usage,
+  Notifications when it gets worse or its setup fails
+  (`node_setup_failed`), Set up again, Remove, and a daily Docker
+  upgrade. At most one Build Node, and no fallback: while it can't be
+  reached, Deployments fail rather than build here. See
+  [Add a Build Node](docs/installation.md#add-a-build-node)
+  (`/api/v1/nodes`, `/api/v1/ssh-keys`).
+- **Usage history.** A Usage tab on the App page, the Database page and
+  the Node's tabs charts 1 hour, 24 hours or 7 days of CPU and memory
+  against the Limit or Size, with Traffic (requests, 5xx, p95 response
+  time) for an App, connections and data size for a Database, load and
+  disks for a Node, and markers for each Deployment and Crash (a stop
+  Pantalan didn't cause, out of memory included). Points are kept one a
+  minute for 7 days in `pantalan.db` (ADR 0011)
+  (`GET /apps/{id}/usage`, `/databases/{id}/usage`, `/node/usage`,
+  `/nodes/{id}/usage`, each `?range=1h|24h|7d`).
+- The App page explains its newest failed Deployment on the Overview tab:
+  the error, whether the old one still serves, its log and Redeploy.
+- Failures on the Overview's Needs attention say what went wrong in plain
+  words, with the fix to make (Change the Image, Source or port), and a
+  failed Certificate offers Retry now.
+- Before an App's first Deployment, its page says what it will run with.
 
 ### Changed
 
-- Add Build Node opens in a dialog on the Nodes page; `/nodes/new` is
-  gone. The Nodes page shows CPU and memory meters, each Node's address,
-  and what a Build Node is for while there is none.
-- A Node being set up has its own status level, `setting_up` (it was
-  `off`), and the Nodes page links it to its setup log.
-- A Build Node setup that fails makes a Notification
-  (`node_setup_failed`).
-- The Nodes page keeps the last readings when the Nodes can't be read
-  again and says since when; it offers Set up again on a Node that can't
-  be reached, and stacks each Node on a phone.
+- Stop asks first, naming the Domains that stop answering; so does
+  Restart when the App has a Domain.
+- Changes on the Domains tab wait for Save, which says what the change
+  does; Cancel drops them.
+- Env var values stay masked until Show values to edit.
+- The Dashboard's look: each page has a header band with the state as a
+  large badge, the App's memory and CPU in its header, Stop and Delete as
+  danger buttons, Notifications in the sidebar instead of a top bar, and
+  Node health as one strip above the Overview's App list.
+- When Pantalan can't be reached, a page says so in one notice after
+  about 3 seconds, keeps its last readings and says from when, shows
+  states as Unknown and turns Deploy, Stop and Restart off. The sidebar
+  says Connecting…, Live or Can't reach Pantalan. Pages hold their layout
+  while they load.
 - Memory and disk meters turn amber at 90% or more, not red; CPU meters
   stay green.
-- The Nodes page prints why a Node is in Warning, gives each disk a
-  meter, offers Set up again on any Build Node that isn't Healthy, shows
-  how the last Build Node setup failed while there is none, and links to
-  SSH keys. Its whole row opens a Node. While its readings are stale it
-  says from when, at full contrast.
 
 ### Fixed
 
 - Keyboard focus shows again on buttons: Tailwind v4 had drawn no
   outline. Links get the same solid ring.
+- Text sizes combined with a colour (`text-meta` with
+  `text-muted-foreground`, say) no longer lose the colour.
+- A stopped App's header no longer says Live since.
 
 ## [0.2.0] - 2026-12-11
 
@@ -136,6 +177,7 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jimcru21/pantalan/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jimcru21/pantalan/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jimcru21/pantalan/releases/tag/v0.1.0
