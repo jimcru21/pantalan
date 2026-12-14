@@ -38,13 +38,20 @@ func installAppNode(t *testing.T, d Distro) appNode {
 }
 
 // api calls the App Node's API with the Admin Token, from the App Node,
-// and returns the response body.
+// and returns the response body. An empty body sends none: a handler that
+// reads no body answers a request still sending one with RST_STREAM
+// NO_ERROR after its response, which Debian 12's curl 7.88 fails as exit
+// 92 ("Stream error in the HTTP/2 framing layer").
 func (a appNode) api(t *testing.T, method, path, body string) string {
 	t.Helper()
+	data := ""
+	if body != "" {
+		data = "--data-binary @-"
+	}
 	r := a.Run(t, Cmd{
-		Script: `curl -ksS -X "$METHOD" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data-binary @- "https://127.0.0.1:8443$URL_PATH"`,
-		Env:    []string{"METHOD=" + method, "TOKEN=" + a.token, "URL_PATH=" + path},
-		Stdin:  body + " ",
+		Script: `curl -ksS -X "$METHOD" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' $DATA "https://127.0.0.1:8443$URL_PATH"`,
+		Env:    []string{"METHOD=" + method, "TOKEN=" + a.token, "URL_PATH=" + path, "DATA=" + data},
+		Stdin:  body,
 	})
 	if r.Code != 0 {
 		t.Fatalf("%s %s: curl exited %d:\n%s", method, path, r.Code, r.Output())
