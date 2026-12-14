@@ -33,11 +33,21 @@ type Upgrade struct {
 	// "" when it worked.
 	CheckedAt  *time.Time `json:"checked_at,omitempty"`
 	CheckError string     `json:"check_error"`
-	// State is "running" from the request of an Upgrade until the root
-	// runner is done with it, else "idle".
-	State string `json:"state"`
+	// State is "waiting" while an Upgrade waits for the work in
+	// WaitingFor to end, "running" from then until the root runner is
+	// done with it, else "idle".
+	State      string       `json:"state"`
+	WaitingFor *UpgradeWork `json:"waiting_for,omitempty"`
 	// LastUpgrade is how the last Upgrade ended, missing before any.
 	LastUpgrade *UpgradeResult `json:"last_upgrade,omitempty"`
+}
+
+// UpgradeWork is what a waiting Upgrade waits for: the Deployments
+// building or starting, and the Backups and restores running.
+type UpgradeWork struct {
+	Builds   int `json:"builds"`
+	Backups  int `json:"backups"`
+	Restores int `json:"restores"`
 }
 
 // UpgradeResult is how an Upgrade ended.
@@ -115,7 +125,10 @@ func (h *handler) upgradeState(check service.ReleaseCheck) Upgrade {
 	case !h.deps.Upgrades.HasRunner():
 		u.CanUpgrade, u.CantUpgradeReason = false, "no_unit"
 	}
-	if h.deps.Upgrades.Running() {
+	if work, ok := h.deps.Upgrades.Waiting(); ok {
+		w := UpgradeWork(work)
+		u.State, u.WaitingFor = "waiting", &w
+	} else if h.deps.Upgrades.Running() {
 		u.State = "running"
 	}
 	u.Newer = u.CanUpgrade && release.MatchString(u.Latest) && semver.Compare(u.Latest, u.Running) > 0

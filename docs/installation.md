@@ -177,7 +177,17 @@ then `POST /api/v1/upgrade` Upgrades to it. `GET /api/v1/upgrade` says
 whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
 from and to which Release, ok or not, the installer step it failed at and
 the end of the installer's output). It refuses with 409 while an Upgrade
-runs, for a development build and when there's no newer Release.
+waits or runs, for a development build and when there's no newer Release.
+
+An Upgrade restarts Pantalan, which would cut short a build, a Backup or
+a restore. So it first waits: until no Deployment is building or
+starting and no Backup or restore runs, `GET /api/v1/upgrade` says
+`waiting`, with what it waits for in `waiting_for` (counts of
+`builds`, `backups` and `restores`). A Deployment started while the
+Upgrade waits or runs stays queued, its log saying it waits for the
+Upgrade, and goes on once Pantalan is back. While the Upgrade runs, a new
+Backup or restore is refused with 409; a scheduled Backup is taken at
+the next check after. A waiting Upgrade can't be cancelled.
 
 It is the upgrade above, run for you as root. The service runs as the
 unprivileged `pantalan` user, so it only writes the Release it wants to

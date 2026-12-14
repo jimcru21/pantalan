@@ -282,6 +282,30 @@ describe("the Upgrade banner", () => {
     ).toBeInTheDocument();
   });
 
+  it("says what a waiting Upgrade waits for", async () => {
+    const waiting = (builds: number, backups: number, restores: number) =>
+      upgradeApi({ ...newer(), state: "waiting", waiting_for: { builds, backups, restores } });
+    renderApp("/", { api: waiting(2, 0, 0) });
+    expect(
+      await screen.findByText("Waiting for 2 builds to end before upgrading."),
+    ).toBeInTheDocument();
+  });
+
+  it("names each kind of work a waiting Upgrade waits for", async () => {
+    renderApp("/", {
+      api: upgradeApi({
+        ...newer(),
+        state: "waiting",
+        waiting_for: { builds: 1, backups: 2, restores: 1 },
+      }),
+    });
+    expect(
+      await screen.findByText(
+        "Waiting for 1 build, 2 Backups and 1 restore to end before upgrading.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("reloads once Pantalan answers with the new Release, through the restart", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let answer = () => json<Upgrade>(upgrading());

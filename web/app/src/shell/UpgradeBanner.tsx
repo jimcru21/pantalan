@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Upgrade } from "@/api/generated/httpapi";
+import type { Upgrade, UpgradeWork } from "@/api/generated/httpapi";
 import { useUpgrade } from "@/api/upgrade";
 import { reloadPage } from "@/lib/reload";
 
@@ -51,9 +51,27 @@ export function UpgradeBanner() {
           </p>
           <code className="font-mono text-code">{logCommand}</code>
         </>
+      ) : state === "waiting" && upgrade?.waiting_for ? (
+        <p className="m-0">
+          Waiting for {waitingFor(upgrade.waiting_for)} to end before upgrading.
+        </p>
       ) : (
         <p className="m-0">Upgrading to {began.latest}… the Dashboard restarts.</p>
       )}
     </div>
   );
+}
+
+/** What a waiting Upgrade waits for, like "1 build, 2 Backups and 1 restore". */
+function waitingFor(work: UpgradeWork) {
+  const parts = (
+    [
+      [work.builds, "build"],
+      [work.backups, "Backup"],
+      [work.restores, "restore"],
+    ] as const
+  )
+    .filter(([n]) => n > 0)
+    .map(([n, what]) => `${n} ${what}${n === 1 ? "" : "s"}`);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
 }
