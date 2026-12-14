@@ -64,10 +64,8 @@ type Deps struct {
 	// AdminToolsPort.
 	AdminTools     *service.AdminToolService
 	AdminToolsPort string
-	// Version is the running binary's: a Release, or (devel).
-	Version  string
-	Upgrades *service.UpgradeService
-	Log      *slog.Logger
+	Upgrades       *service.UpgradeService
+	Log            *slog.Logger
 }
 
 type handler struct {

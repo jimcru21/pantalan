@@ -177,7 +177,8 @@ then `POST /api/v1/upgrade` Upgrades to it. `GET /api/v1/upgrade` says
 whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
 from and to which Release, ok or not, the installer step it failed at and
 the end of the installer's output). It refuses with 409 while an Upgrade
-waits or runs, for a development build and when there's no newer Release.
+waits or runs, for a development build, for an install without the Upgrade
+units and when there's no newer Release.
 `PUT /api/v1/upgrade/automatic` turns automatic Upgrades on or off.
 
 An Upgrade restarts Pantalan, which would cut short a build, a Backup or
@@ -187,8 +188,9 @@ starting and no Backup or restore runs, `GET /api/v1/upgrade` says
 `builds`, `backups` and `restores`). A Deployment started while the
 Upgrade waits or runs stays queued, its log saying it waits for the
 Upgrade, and goes on once Pantalan is back. While the Upgrade runs, a new
-Backup or restore is refused with 409; a scheduled Backup is taken at
-the next check after. A waiting Upgrade can't be cancelled.
+Backup or restore is refused with 409; a scheduled Backup is skipped,
+said in Pantalan's log, and taken at the next check after. A waiting
+Upgrade can't be cancelled.
 
 It is the upgrade above, run for you as root. The service runs as the
 unprivileged `pantalan` user, so it only writes the Release it wants to
@@ -202,6 +204,10 @@ rewrites on every run) do the rest:
   release URL, checks the checksum and runs `sh install.sh --version vX.Y.Z`.
   It leaves the result in `/var/lib/pantalan/upgrade-result.json` (the
   last Upgrade's only) and removes the request.
+
+The installer stops when `pantalan-upgrade.path` doesn't start. A request
+the runner never ends (systemd stops it after 30 minutes) is dropped by
+Pantalan once it is 30 minutes old, and the Upgrade recorded as failed.
 
 An install made before these units existed has neither: `GET
 /api/v1/upgrade` says `cant_upgrade_reason: "no_unit"`. Run the install

@@ -946,9 +946,9 @@ start_service() {
 	write_upgrade_units
 	systemctl daemon-reload
 	systemctl enable --quiet pantalan.service
-	# Pantalan runs without it; only Upgrades from the Dashboard wait for it.
+	# Without it an Upgrade from the Dashboard would wait for nothing.
 	systemctl enable --quiet --now pantalan-upgrade.path ||
-		warn "pantalan-upgrade.path didn't start, so Upgrades from the Dashboard wait until it does: see systemctl status pantalan-upgrade.path, then run this again"
+		die "pantalan-upgrade.path didn't start: see systemctl status pantalan-upgrade.path"
 	systemctl restart pantalan.service
 	wait_for_dashboard
 	FINGERPRINT=$("$BIN" tls fingerprint)

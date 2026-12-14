@@ -17,6 +17,7 @@ packages:
       - node.go
       - notification.go
       - project.go
+      - upgrade.go
       - usage.go
       - volume.go
     preserve_comments: types

@@ -282,7 +282,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Dashboard:      dashboard.New(dashboard.Deps{Sessions: admins, Files: e.Files, Log: log}),
 		AdminTools:     adminTools,
 		AdminToolsPort: e.AdminToolsPort,
-		Version:        e.Version,
 		Upgrades:       upgrades,
 		Log:            log,
 	}

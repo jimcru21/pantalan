@@ -687,6 +687,40 @@ export interface Project {
 }
 
 //////////
+// source: upgrade.go
+
+/**
+ * UpgradeState is where an Upgrade of Pantalan is.
+ */
+export type UpgradeState = string;
+export const UpgradeIdle: UpgradeState = "idle";
+/**
+ * UpgradeWaiting is an Upgrade waiting for the builds, Backups and
+ * restores running to end.
+ */
+export const UpgradeWaiting: UpgradeState = "waiting";
+/**
+ * UpgradeRunning is an Upgrade asked of the root runner, until it is
+ * done with it.
+ */
+export const UpgradeRunning: UpgradeState = "running";
+/**
+ * CantUpgrade says why an install can't Upgrade from the Dashboard; ""
+ * when it can.
+ */
+export type CantUpgrade = string;
+/**
+ * CantUpgradeDevel is a development build: it has no Release to
+ * Upgrade from.
+ */
+export const CantUpgradeDevel: CantUpgrade = "devel";
+/**
+ * CantUpgradeNoUnit is an install made before the installer set up
+ * the root runner's units; one manual run of the installer adds them.
+ */
+export const CantUpgradeNoUnit: CantUpgrade = "no_unit";
+
+//////////
 // source: usage.go
 
 /**
