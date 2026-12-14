@@ -68,7 +68,7 @@ type NodeSetupDeps struct {
 	DataDir   string // setup logs go in DataDir/node-setups
 	// Notifications records a first setup that failed.
 	Notifications *NotificationService
-	Log       *slog.Logger
+	Log           *slog.Logger
 	// After times the wait for the Node agent; nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
