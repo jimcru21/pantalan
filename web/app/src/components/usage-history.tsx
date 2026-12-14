@@ -25,7 +25,8 @@ import type {
 } from "@/api/generated/httpapi";
 import { ChartTip, chartClass } from "@/components/chart";
 import { buttonClass } from "@/components/form";
-import { ErrorCard, Panel } from "@/components/panel";
+import { Panel } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import {
   formatBytes,
@@ -102,10 +103,23 @@ export function UsageHistory<U extends UsageOf<UsageBucket> & { crashes?: UsageC
           </button>
         ))}
       </div>
-      {query.error ? (
-        <ErrorCard error={query.error} />
-      ) : !usage ? (
-        <Loading />
+      <ReadError query={query} what="the Usage" every="minute" part />
+      {!usage ? (
+        !query.error && (
+          // The CPU and memory charts to come, at their height, so what's below stays put.
+          <div className="grid gap-4 lg:grid-cols-2">
+            {["CPU", "Memory"].map((title, i) => (
+              <div key={title} className="rounded-md border bg-card shadow-card">
+                <p aria-hidden className="m-0 border-b px-4 py-3 text-sm font-semibold">
+                  {title}
+                </p>
+                <div className="grid h-60 place-items-center">
+                  {i === 0 && <Loading what="Usage" />}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
       ) : (
         <>
           {usage.buckets.every((b) =>

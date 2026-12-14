@@ -1,5 +1,6 @@
 // The cards, tables and alerts the Dashboard's pages are built from.
 import type { ReactNode } from "react";
+import { arrive } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
 /** An error message inside a card. */
@@ -11,15 +12,6 @@ export function Alert({ children }: { children: ReactNode }) {
     >
       {children}
     </p>
-  );
-}
-
-/** An error message in a card of its own, e.g. where a page's data would be. */
-export function ErrorCard({ error }: { error: Error }) {
-  return (
-    <div className="rounded-md border bg-card shadow-card">
-      <Alert>{error.message}</Alert>
-    </div>
   );
 }
 
@@ -108,7 +100,11 @@ export function Table({
           })}
         </tr>
       </thead>
-      <tbody className="[&>tr:last-child>td]:border-b-0">
+      {/* Keyed, so rows taking the empty row's place (e.g. Loading) fade in. */}
+      <tbody
+        key={empty ? "empty" : "rows"}
+        className={cn("[&>tr:last-child>td]:border-b-0", !empty && arrive)}
+      >
         {empty ? (
           <tr>
             <Td colSpan={head.length} muted>

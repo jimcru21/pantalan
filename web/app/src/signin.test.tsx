@@ -9,6 +9,7 @@ import { overviewApi } from "@/test/node-fixtures";
 import { projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
+import { sessionCheckMs } from "@/api/sessions";
 
 // The sign-in API as a Node with one Admin answers it.
 function signInApi(signIn: Api[string] = () => status(204)): Api {
@@ -209,9 +210,9 @@ describe("the session check", () => {
     const { user, calls } = renderApp("/apps/app7/env", { api: envEditorApi(() => status(204)) });
     await openEnvEditor(user);
 
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await act(() => vi.advanceTimersByTimeAsync(6 * sessionCheckMs));
 
-    expect(checks(calls)).toBe(2);
+    expect(checks(calls)).toBe(6);
     expect(window.location.pathname).toBe("/apps/app7/env");
     expect(screen.getByRole("dialog")).toBeVisible();
   });

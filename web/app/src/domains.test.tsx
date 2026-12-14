@@ -41,7 +41,7 @@ describe("an App's Domains tab", () => {
     expect(names.indexOf("Domains")).toBeGreaterThan(names.indexOf("Logs"));
     expect(names.indexOf("Domains")).toBeLessThan(names.indexOf("Settings"));
 
-    await user.click(tabs.getByRole("link", { name: "Domains 2" }));
+    await user.click(await tabs.findByRole("link", { name: "Domains 2" }));
 
     expect(window.location.pathname).toBe("/apps/app7/domains");
     expect(await screen.findByRole("region", { name: "Domains" })).toBeInTheDocument();
@@ -950,9 +950,9 @@ describe("a Domain's Certificate status", () => {
     expect(issued).not.toHaveTextContent(/Getting Certificate|under a minute/);
     expect(within(issued).queryByRole("img", { name: "In progress" })).toBeNull();
 
-    // Nothing is pending any more: no more reads.
+    // Nothing is pending any more: back to a read every 5 s.
     const settled = reads();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(reads()).toBe(settled);
+    expect(reads()).toBe(settled + 2);
   });
 });

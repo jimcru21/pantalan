@@ -34,15 +34,23 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { EnvVars } from "@/apps/EnvVars";
-import { AppStatus, DeploymentStatus, largePill, pillClass } from "@/apps/DeploymentStatus";
+import {
+  appLooks,
+  AppStatus,
+  DeploymentStatus,
+  largePill,
+  pillClass,
+} from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
-import { ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
-import { Loading } from "@/components/spinner";
+import { Facts, Panel, Table, Td } from "@/components/panel";
+import { offline, ReadError, staleSince } from "@/components/read-error";
+import { UnknownSince } from "@/overview/NodeSummary";
+import { Arrive, Loading } from "@/components/spinner";
 import { Time } from "@/components/time";
 import { explainDeployError } from "@/lib/explain";
 import { docs } from "@/lib/docs";
@@ -52,14 +60,15 @@ import { UsageFacts } from "@/components/usage";
 import { TrafficCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Page } from "@/shell/Page";
-import { TabLink, Tabs } from "@/shell/Tabs";
+import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
+import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
 
 // What the App page hands its tabs: the App, and its Deployments (newest
 // first) once they've loaded.
-type AppTab = { app: App; deployments?: Deployment[] };
+// offline: Pantalan can't be reached, so nothing it would act on can be asked for.
+type AppTab = { app: App; deployments?: Deployment[]; offline: boolean };
 
 const useTab = () => useOutletContext<AppTab>();
 
@@ -80,13 +89,25 @@ export function AppPage() {
   }
   if (!app.data) {
     return (
-      <Page title="App" crumbs={[toList]}>
-        {app.error ? <ErrorCard error={app.error} /> : <Loading />}
+      <Page
+        loading="the App"
+        crumbs={[toList]}
+        actions={<ActionsReserve />}
+        meta={<MetaReserve phone="app" />}
+        tabs={<Tabs label="App" tabs={appTabs(appId)} />}
+      >
+        {app.error ? (
+          <ReadError query={app} what="the App" every="5 s" />
+        ) : (
+          <Loading what="the App" />
+        )}
       </Page>
     );
   }
 
   const state = app.data.state;
+  const since = staleSince(app);
+  const off = offline(app);
   return (
     <Page
       title={app.data.name}
@@ -94,45 +115,62 @@ export function AppPage() {
         toList,
         {
           to: `/projects/${encodeURIComponent(app.data.project_id)}`,
-          label: project.data?.name ?? "Project",
+          label: project.data?.name ?? "…",
         },
       ]}
       badge={
         // A status region, so a change of state is read out as it happens.
         <span role="status" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-          <AppStatus state={state} newest={deployments.data?.[0]} large />
-          {app.data.domains.some(
-            (d) => d.enabled && d.certificate.status === CertificateFailed,
-          ) && (
-            <Link
-              to={`/apps/${encodeURIComponent(appId)}/domains`}
-              className={cn(
-                pillClass,
-                largePill,
-                "bg-destructive-soft text-destructive no-underline",
-              )}
-            >
-              Certificate failed
-            </Link>
+          {since ? (
+            <UnknownSince what="the App" was={appLooks[state]?.label ?? state} since={since} />
+          ) : (
+            <AppStatus state={state} newest={deployments.data?.[0]} large />
           )}
+          {!since &&
+            app.data.domains.some(
+              (d) => d.enabled && d.certificate.status === CertificateFailed,
+            ) && (
+              <Link
+                to={`/apps/${encodeURIComponent(appId)}/domains`}
+                className={cn(
+                  pillClass,
+                  largePill,
+                  "bg-destructive-soft text-destructive no-underline",
+                )}
+              >
+                Certificate failed
+              </Link>
+            )}
         </span>
       }
       meta={
-        deployments.data && <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
+        deployments.data ? (
+          <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
+        ) : (
+          <MetaReserve phone="app" />
+        )
       }
       actions={
         hasLiveDeployment(state) ? (
-          <AppStateButtons app={app.data}>
-            <DeployButton appId={appId} what={deployWhat(app.data)} />
+          <AppStateButtons app={app.data} offline={off}>
+            <DeployButton appId={appId} what={deployWhat(app.data)} offline={off} />
           </AppStateButtons>
         ) : (
-          <DeployButton appId={appId} what={deployWhat(app.data)} />
+          <DeployButton appId={appId} what={deployWhat(app.data)} offline={off} />
         )
       }
-      tabs={<AppTabs app={app.data} deployments={deployments.data} />}
+      tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments.data)} />}
     >
-      {deployments.error && <ErrorCard error={deployments.error} />}
-      <Outlet context={{ app: app.data, deployments: deployments.data } satisfies AppTab} />
+      {app.error ? (
+        <ReadError query={app} what="the App" every="5 s" />
+      ) : (
+        <ReadError query={deployments} what="the Deployments" />
+      )}
+      <Arrive>
+        <Outlet
+          context={{ app: app.data, deployments: deployments.data, offline: off } satisfies AppTab}
+        />
+      </Arrive>
     </Page>
   );
 }
@@ -145,7 +183,15 @@ const deployWhat = (app: App) =>
 // refusal shows under them. Only for an App with a live Deployment. Stop
 // asks first, naming what stops answering: it takes the App offline.
 // Restart asks too when the App has a Domain: it stops, then starts.
-function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
+function AppStateButtons({
+  app,
+  offline,
+  children,
+}: {
+  app: App;
+  offline: boolean;
+  children: ReactNode;
+}) {
   const action = useAppAction(app.id);
   const [confirming, setConfirming] = useState<StateAction>();
   // As the header's Domain link counts them: a redirect serves no content of its own.
@@ -154,7 +200,7 @@ function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
     <>
       <StateButtons
         actions={app.state === AppStateStopped ? ["start"] : ["stop", "restart"]}
-        disabled={action.isPending}
+        disabled={action.isPending || offline}
         pending={action.isPending ? action.variables : undefined}
         error={action.error}
         onAction={(name) =>
@@ -246,23 +292,20 @@ function AppStateButtons({ app, children }: { app: App; children: ReactNode }) {
   );
 }
 
-function AppTabs({ app, deployments }: AppTab) {
-  const base = `/apps/${encodeURIComponent(app.id)}`;
-  return (
-    <Tabs
-      label="App"
-      tabs={[
-        [base, "Overview"],
-        [`${base}/deployments`, "Deployments", deployments?.length],
-        [`${base}/logs`, "Logs"],
-        [`${base}/usage`, "Usage"],
-        [`${base}/env`, "Env vars", app.env_names.length],
-        [`${base}/domains`, "Domains", app.domains.length],
-        [`${base}/volumes`, "Volumes", app.volumes.length],
-        [`${base}/settings`, "Settings"],
-      ]}
-    />
-  );
+// The App's tabs, with their counts once the App and its Deployments are read.
+function appTabs(appId: string, app?: App, deployments?: Deployment[]): Tab[] {
+  const base = `/apps/${encodeURIComponent(appId)}`;
+  return [
+    [base, "Overview"],
+    // null: the count is still loading, and its place is held.
+    [`${base}/deployments`, "Deployments", deployments ? deployments.length : null],
+    [`${base}/logs`, "Logs"],
+    [`${base}/usage`, "Usage"],
+    [`${base}/env`, "Env vars", app ? app.env_names.length : null],
+    [`${base}/domains`, "Domains", app ? app.domains.length : null],
+    [`${base}/volumes`, "Volumes", app ? app.volumes.length : null],
+    [`${base}/settings`, "Settings"],
+  ];
 }
 
 // Under the title: the App's Domain, and the Deployment serving it now.
@@ -336,7 +379,7 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
  */
 export function AppOverviewTab() {
   const { app, deployments } = useTab();
-  if (!deployments) return null;
+  if (!deployments) return <Loading what="Deployments" />;
   const base = `/apps/${encodeURIComponent(app.id)}`;
   const live = liveOf(deployments);
   const newest = deployments[0];
@@ -374,6 +417,7 @@ export function AppOverviewTab() {
  * instead, each with the tab that changes it, then Deploy.
  */
 function FirstDeploy({ app, base }: { app: App; base: string }) {
+  const { offline } = useTab();
   const items: [string, ReactNode, string][] = [
     [
       "Source",
@@ -415,7 +459,7 @@ function FirstDeploy({ app, base }: { app: App; base: string }) {
         <p className="m-0 text-meta text-muted-foreground">
           Its log and Deployments show here once it's deployed.
         </p>
-        <DeployButton appId={app.id} what={deployWhat(app)} />
+        <DeployButton appId={app.id} what={deployWhat(app)} offline={offline} />
       </div>
     </Panel>
   );
@@ -498,19 +542,19 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
 function Usage({ app }: { app: App }) {
   const stats = useAppStats(app.id, true);
   if (stats.error instanceof ApiError && stats.error.status === 409) return null;
-  return <UsageFacts stats={stats.data} noLimit={!app.memory_limit_mb} />;
+  return <UsageFacts stats={stats.data} pending={stats.isLoading} noLimit={!app.memory_limit_mb} />;
 }
 
 /** The Deployments tab: every Deployment, newest first. */
 export function AppDeploymentsTab() {
   const { deployments } = useTab();
-  return deployments ? <History deployments={deployments} /> : null;
+  return deployments ? <History deployments={deployments} /> : <Loading what="Deployments" />;
 }
 
 /** The Logs tab: the App Log, as tall as the window allows. */
 export function AppLogsTab() {
   const { app, deployments } = useTab();
-  if (!deployments) return null;
+  if (!deployments) return <Loading what="Deployments" />;
   return (
     <AppLog
       app={app}

@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -8,7 +9,7 @@ import type {
   NodeImage,
 } from "@/api/generated/httpapi";
 import type { LoginInfo } from "@/api/generated/httpapi";
-import { appsListApi } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import {
@@ -563,3 +564,110 @@ describe("the overview's tabs", () => {
 function hover(chart: Element, x: number) {
   fireEvent.mouseMove(chart, { clientX: x, clientY: 10 });
 }
+
+describe("the Overview when Pantalan can't be read", () => {
+  it("never says there are no Apps while it can't read them", async () => {
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/apps": () => json({ error: "internal error" }, { status: 500 }),
+      },
+    });
+
+    const apps = await screen.findByRole("region", { name: "Apps" });
+    expect(await within(apps).findByText("Couldn't read the Apps.")).toBeInTheDocument();
+    expect(apps).not.toHaveTextContent("No Apps yet.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Couldn't read the Apps\. Pantalan answered/,
+    );
+  });
+
+  it("turns the Node's status Unknown and says from when its readings are", async () => {
+    let fail = false;
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node": () =>
+          fail ? json({ error: "internal error" }, { status: 500 }) : json<Node>(aNode()),
+      },
+    });
+    const top = await screen.findByRole("region", { name: "Node" });
+    await within(top).findByRole("button", { name: "Status: Healthy" });
+
+    fail = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    expect(
+      await within(top).findByRole("button", {
+        name: /^Status: Unknown\. Couldn't read the Node since \d\d:\d\d:\d\d; it was Healthy then\.$/,
+      }),
+    ).toBeInTheDocument();
+    expect(top).toHaveTextContent(/Last read \d\d:\d\d:\d\d/);
+    expect(
+      await screen.findByText(/^Couldn't read the Node since \d\d:\d\d:\d\d, so/),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps saying it can't read the Node while it tries again, not that it is reading", async () => {
+    let answer = (): Promise<Response> => Promise.reject(new TypeError("Failed to fetch"));
+    const { user } = renderApp("/", {
+      api: { ...overviewApi(), "GET /api/v1/node": () => answer() },
+    });
+    const notice = /^Couldn't read the Node\. The Dashboard can't reach Pantalan: check/;
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+
+    answer = () => new Promise<Response>(() => {});
+    await user.click(screen.getByRole("button", { name: "Try again now" }));
+
+    expect(await screen.findByRole("button", { name: /Trying…/ })).toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Node health" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the containers while Pantalan can't be reached, the page's notice saying so once", async () => {
+    let down = false;
+    const api = overviewApi();
+    const unlessDown = (route: string) => (request: Request) => {
+      if (down) throw new TypeError("Failed to fetch");
+      return api[route]!(request);
+    };
+    renderApp("/", {
+      api: {
+        ...api,
+        "GET /api/v1/node": unlessDown("GET /api/v1/node"),
+        "GET /api/v1/node/containers": unlessDown("GET /api/v1/node/containers"),
+        "GET /api/v1/apps": unlessDown("GET /api/v1/apps"),
+      },
+    });
+    expect(await screen.findByText("postgres")).toBeInTheDocument();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    expect(
+      await screen.findByText(/^Couldn't read the Node since \d\d:\d\d:\d\d, so/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("postgres")).toBeInTheDocument();
+    expect(screen.getAllByText(/can't reach Pantalan/)).toHaveLength(1);
+  });
+});
+
+describe("opening an App from the Overview", () => {
+  it("names the App's page from the Apps list while the App itself loads", async () => {
+    const item = anAppListItem();
+    const { user } = renderApp("/", {
+      api: {
+        ...appPageApi(item),
+        ...overviewApi(),
+        ...appsListApi([item]),
+        [`GET /api/v1/apps/${item.id}`]: () => new Promise<Response>(() => {}),
+      },
+    });
+
+    await user.click(await screen.findByRole("link", { name: item.name }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: item.name })).toBeVisible();
+  });
+});

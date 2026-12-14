@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, Navigate } from "react-router";
 import { RouterProvider } from "react-router/dom";
-import { onSignedOut, SignedOutError } from "@/api/client";
+import { retryUnlessAnswered } from "@/api/apps";
+import { onSignedOut } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
 import { loginPath } from "@/lib/return-to";
 import {
@@ -137,8 +138,7 @@ function newQueryClient() {
   return new QueryClient({
     defaultOptions: {
       queries: {
-        // Retrying a signed-out request can't help.
-        retry: (failures, err) => !(err instanceof SignedOutError) && failures < 3,
+        retry: retryUnlessAnswered,
       },
     },
   });

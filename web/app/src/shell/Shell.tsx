@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   Boxes,
@@ -15,6 +15,7 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { NotificationBell } from "@/notifications/NotificationBell";
+import { Connection } from "@/shell/Connection";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
@@ -33,7 +34,7 @@ const currentItem =
 // entry. Projects stays current on its own pages and on every App's.
 const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = [
   { to: "/", label: "Overview", icon: LayoutDashboard, under: [] },
-  { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps"] },
+  { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps", "/databases"] },
   { to: "/github-connections", label: "GitHub", icon: GitBranch, under: ["/github-connections/"] },
   { to: "/nodes", label: "Nodes", icon: Server, under: ["/nodes/"] },
   { to: "/ssh-keys", label: "SSH keys", icon: KeyRound, under: [] },
@@ -52,6 +53,15 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
+  // On a new page (not a tab of the same one), focus it, so a screen reader
+  // starts there and keyboard users don't tab through the sidebar again.
+  const page = pathname.split("/").slice(0, 3).join("/");
+  const lastPage = useRef(page);
+  useEffect(() => {
+    if (page === lastPage.current) return;
+    lastPage.current = page;
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, [page]);
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -107,6 +117,7 @@ export function Shell() {
           />
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
+          <Connection collapsed={collapsed} />
           <RailTip collapsed={collapsed} tip="Settings">
             <Link
               to="/settings"

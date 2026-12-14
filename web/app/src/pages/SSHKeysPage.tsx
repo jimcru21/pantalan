@@ -11,7 +11,8 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { ErrorCard, Table, Td } from "@/components/panel";
+import { Table, Td } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading, Spinner } from "@/components/spinner";
 import { Time } from "@/components/time";
 import { cn } from "@/lib/utils";
@@ -23,7 +24,8 @@ import { Page } from "@/shell/Page";
  * picks one of them.
  */
 export function SSHKeysPage() {
-  const { data, error } = useSSHKeys();
+  const query = useSSHKeys();
+  const { data, error } = query;
   return (
     <Page title="SSH keys" actions={<SaveKeyButton />}>
       <p className="m-0 max-w-[70ch] text-muted-foreground">
@@ -31,8 +33,8 @@ export function SSHKeysPage() {
         The server must have the key's public key in the signing-in user's{" "}
         <code className="font-mono text-code">~/.ssh/authorized_keys</code>.
       </p>
-      {!data && !error && <Loading />}
-      {error && !data && <ErrorCard error={error} />}
+      {!data && !error && <Loading what="SSH keys" />}
+      <ReadError query={query} what="the SSH keys" />
       {data && (
         <Table label="SSH keys" head={["Name", "Public key", "Added", ""]}>
           {data.map((key) => (

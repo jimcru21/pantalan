@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { DiskTile, Node } from "@/api/generated/httpapi";
 import { formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
+import { arrive, Pending } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { Sparkline } from "./Sparkline";
 
@@ -10,6 +11,7 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
   return (
     <section
       aria-label="Node health"
+      aria-busy={!node}
       className="min-w-0 overflow-hidden rounded-md border bg-card shadow-card"
     >
       <div className="flex items-baseline justify-between gap-3 px-4 py-3">
@@ -17,6 +19,23 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
         <span className="text-xs text-muted-foreground">last 10 minutes</span>
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(10.5rem,1fr))] border-t">
+        {/* Before the first reading: the tiles to come, at their height, so nothing below moves. */}
+        {!node &&
+          (
+            [
+              // Each as tall as its tile on a phone, where they stack.
+              ["CPU", "max-sm:min-h-[7.625rem]"],
+              ["Memory", "max-sm:min-h-[8.875rem]"],
+              ["Disks", "max-sm:min-h-[6.5rem]"],
+              ["Containers", "max-sm:min-h-[5.375rem]"],
+            ] as const
+          ).map(([label, height]) => (
+            <Tile key={label} label={label} reserve={height}>
+              <Value>
+                <Pending />
+              </Value>
+            </Tile>
+          ))}
         {node && host && (
           <>
             <Tile label="CPU">
@@ -96,15 +115,29 @@ function Disk({ disk }: { disk: DiskTile }) {
 }
 
 // One figure, under a divider.
-function Tile({ label, children }: { label: string; children: ReactNode }) {
+// `reserve`: its height on a phone, while the reading loads; beside the
+// others, as tall as a tile with a sparkline.
+function Tile({
+  label,
+  reserve,
+  children,
+}: {
+  label: string;
+  reserve?: string;
+  children: ReactNode;
+}) {
   return (
     // A rule on each side; the grid's overflow hides the outer ones.
+    // A reserved tile is no figure yet: its label and "Reading" are read as text.
     <div
-      role="group"
-      aria-label={label}
-      className="-ml-px grid min-w-0 content-start gap-1 border-l border-hairline px-4 py-3"
+      role={reserve ? undefined : "group"}
+      aria-label={reserve ? undefined : label}
+      className={cn(
+        "-ml-px grid min-w-0 content-start gap-1 border-l border-hairline px-4 py-3",
+        reserve ? ["sm:min-h-[8.875rem]", reserve] : arrive,
+      )}
     >
-      <span className="text-xs text-muted-foreground" aria-hidden>
+      <span className="text-xs text-muted-foreground" aria-hidden={!reserve}>
         {label}
       </span>
       {children}

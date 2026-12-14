@@ -25,11 +25,15 @@ export function signOut(): Promise<void> {
   return requestPublic<void>(currentSession, { method: "DELETE" });
 }
 
-/** How often an open Dashboard page checks that its session is still live. */
-export const sessionCheckMs = 30_000;
+/**
+ * How often an open Dashboard page checks that its session is still live.
+ * Often enough that the sidebar's Live line has an answer to go by on a
+ * page that reads nothing else.
+ */
+export const sessionCheckMs = 10_000;
 
 /**
- * Checks the session every 30 s while the tab is shown, and again as soon
+ * Checks the session every 10 s while the tab is shown, and again as soon
  * as it's shown after being hidden, so a page that never polls (the env
  * editor, a finished Deployment) still goes to sign in within a minute of
  * its session ending: signed out elsewhere, expired, or ended by `admin
@@ -43,7 +47,7 @@ export function useSessionCheck() {
     queryKey: ["session"],
     queryFn: () => checkSession().then(() => null),
     // The page gate checked the session to serve this page: no check on
-    // mount, the first one is 30 s in.
+    // mount, the first one is 10 s in.
     initialData: null,
     refetchOnMount: false,
     refetchInterval: sessionCheckMs,

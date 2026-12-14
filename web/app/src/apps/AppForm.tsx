@@ -323,7 +323,7 @@ export function AppForm({
                 projects.data ?? [
                   {
                     id: values.project_id,
-                    name: projects.error ? "The Projects didn't load" : "Loading…",
+                    name: projects.error ? "Couldn't read the Projects" : "Reading the Projects…",
                   },
                 ]
               ).map((p) => (

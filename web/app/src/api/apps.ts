@@ -17,6 +17,7 @@ import {
 } from "@/api/generated/domain";
 import type { App, AppListItem, AppUsage, ContainerStats } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
+import { useKeptError } from "@/api/read";
 
 /** Query keys, so mutations can invalidate what they change. */
 export const appKeys = {
@@ -40,39 +41,49 @@ export function isNotFound(err: unknown): boolean {
  * it once, for a page that never polls (the env editor).
  */
 export function useApps({ poll = true } = {}) {
-  return useQuery({
-    queryKey: appKeys.list,
-    queryFn: () => request<AppListItem[]>(appPaths.apps),
-    refetchInterval: poll && 5_000,
-    retry: false,
-  });
+  return useKeptError(
+    useQuery({
+      queryKey: appKeys.list,
+      queryFn: () => request<AppListItem[]>(appPaths.apps),
+      refetchInterval: poll && 5_000,
+      retry: false,
+    }),
+  );
 }
 
 /**
- * Retries only what may pass next time: a network error or a 5xx. A 4xx
- * (an unknown ID, a signed-out session) answers the same again. For the
- * `retry` of a query that reads by ID.
+ * Retries once, and only what may pass next time: a network error or a
+ * 5xx. A 4xx (an unknown ID, a signed-out session) answers the same again.
+ * Once, so a page says soon that Pantalan can't be reached. The default
+ * `retry` of a read; a polled one has none: the next poll is the retry.
  */
 export function retryUnlessAnswered(failures: number, err: Error): boolean {
   if (err instanceof ApiError && err.status < 500) return false;
-  return failures < 3;
+  return failures < 1;
 }
 
 /**
  * One App, by ID. An unknown ID fails at once with a 404 (isNotFound).
- * Polled every 3 s while a Domain's Certificate is pending, so it turns
- * issued or failed on screen.
+ * Polled every 5 s, like a Database, so its page notices when Pantalan
+ * can't be reached; every 3 s while a Domain's Certificate is pending, so
+ * it turns issued or failed on screen. No retries: the next poll is the retry.
  */
 export function useApp(appId: string) {
-  return useQuery({
+  const client = useQueryClient();
+  const query = useQuery({
     queryKey: appKeys.app(appId),
+    // From the Apps list while it's read, so the page has its name at once.
+    initialData: () =>
+      client.getQueryData<AppListItem[]>(appKeys.list)?.find((a) => a.id === appId),
+    initialDataUpdatedAt: () => client.getQueryState(appKeys.list)?.dataUpdatedAt,
     queryFn: () => request<App>(appPaths.app(appId)),
-    retry: retryUnlessAnswered,
+    retry: false,
     refetchInterval: (query) =>
       query.state.data?.domains.some((d) => d.certificate.status === CertificatePending)
         ? 3_000
-        : false,
+        : 5_000,
   });
+  return useKeptError(query);
 }
 
 /**
@@ -112,7 +123,7 @@ export function useAppStats(appId: string, enabled: boolean) {
   return useQuery({
     queryKey: appKeys.stats(appId),
     queryFn: () => request<ContainerStats>(appPaths.stats(appId)),
-    retry: retryUnlessAnswered,
+    retry: false,
     refetchInterval: 5_000,
     enabled,
   });

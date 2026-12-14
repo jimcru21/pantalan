@@ -13,8 +13,9 @@ import type { AppListItem } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
 import { buttonClass, inputClass } from "@/components/form";
 import { appLooks, pillClass, statusClass } from "@/apps/DeploymentStatus";
-import { ErrorCard, Table, Td } from "@/components/panel";
-import { Loading } from "@/components/spinner";
+import { Table, Td } from "@/components/panel";
+import { ReadError, staleSince } from "@/components/read-error";
+import { Loading, Pending } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
@@ -25,7 +26,8 @@ import { Page } from "@/shell/Page";
  * their latest Deployments went, and New Project.
  */
 export function ProjectsPage() {
-  const { data, error } = useProjects();
+  const projects = useProjects();
+  const { data, error } = projects;
   const apps = useApps();
   const create = useCreateProject();
   const navigate = useNavigate();
@@ -57,8 +59,12 @@ export function ProjectsPage() {
         />
       }
     >
-      {!data && !error && <Loading />}
-      {error && !data && <ErrorCard error={error} />}
+      {!data && !error && <Loading what="Projects" />}
+      {error ? (
+        <ReadError query={projects} what="the Projects" />
+      ) : (
+        <ReadError query={apps} what="the Apps" every="5 s" />
+      )}
       {data && data.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <label htmlFor="project-filter" className="sr-only">
@@ -76,45 +82,48 @@ export function ProjectsPage() {
         </div>
       )}
       {data && matching && (
-        <Table
-          label="Projects"
-          head={["Name", "Apps", "Latest Deployments", "Created"]}
-          empty={
-            data.length === 0
-              ? "No Projects yet. Create one with New Project, then add Apps to it."
-              : matching.length === 0 && (
-                  <span className="flex flex-wrap items-center gap-3">
-                    No Project's name contains “{filter}”.
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFilter("");
-                        filterInput.current?.focus();
-                      }}
-                      className={buttonClass.small}
-                    >
-                      Clear the filter
-                    </button>
-                  </span>
-                )
-          }
-        >
-          {matching.map((p) => {
-            const own = apps.data?.filter((a) => a.project_id === p.id);
-            return (
-              <tr key={p.id}>
-                <Td>
-                  <Link to={`/projects/${encodeURIComponent(p.id)}`} className="font-semibold">
-                    {p.name}
-                  </Link>
-                </Td>
-                <Td>{own?.length}</Td>
-                <Td>{own && <Pills apps={own} />}</Td>
-                <Td muted>{formatUTCDate(p.created_at)}</Td>
-              </tr>
-            );
-          })}
-        </Table>
+        // Old App states lose their colour: a signal colour means the state now.
+        <div className={cn("grid", staleSince(apps) && "[&_tbody]:grayscale")}>
+          <Table
+            label="Projects"
+            head={["Name", "Apps", "Latest Deployments", "Created"]}
+            empty={
+              data.length === 0
+                ? "No Projects yet. Create one with New Project, then add Apps to it."
+                : matching.length === 0 && (
+                    <span className="flex flex-wrap items-center gap-3">
+                      No Project's name contains “{filter}”.
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilter("");
+                          filterInput.current?.focus();
+                        }}
+                        className={buttonClass.small}
+                      >
+                        Clear the filter
+                      </button>
+                    </span>
+                  )
+            }
+          >
+            {matching.map((p) => {
+              const own = apps.data?.filter((a) => a.project_id === p.id);
+              return (
+                <tr key={p.id}>
+                  <Td>
+                    <Link to={`/projects/${encodeURIComponent(p.id)}`} className="font-semibold">
+                      {p.name}
+                    </Link>
+                  </Td>
+                  <Td>{own ? own.length : <Pending />}</Td>
+                  <Td>{own ? <Pills apps={own} /> : <Pending />}</Td>
+                  <Td muted>{formatUTCDate(p.created_at)}</Td>
+                </tr>
+              );
+            })}
+          </Table>
+        </div>
       )}
     </Page>
   );

@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { Bell } from "lucide-react";
 import { Link } from "react-router";
 import { useShownNotifications, useUnseenNotifications } from "@/api/notifications";
-import { ErrorCard } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { formatAge } from "@/lib/format";
@@ -71,10 +71,17 @@ export function NotificationBell({
 // The Notifications, newest first. It is mounted only while the panel is
 // open, so it marks them seen only then.
 function NotificationList() {
-  const { data, error } = useShownNotifications();
+  const query = useShownNotifications();
+  const { data, error } = query;
 
-  if (error && !data) return <ErrorCard error={error} />;
-  if (!data) return <Loading />;
+  if (error && !data) {
+    return (
+      <div className="p-3">
+        <ReadError query={query} what="the Notifications" />
+      </div>
+    );
+  }
+  if (!data) return <Loading what="Notifications" />;
   if (data.length === 0)
     return (
       <p className="m-0 px-4 py-6 text-center text-muted-foreground">

@@ -18,20 +18,22 @@ import { useProject } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
 import { buttonClass } from "@/components/form";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
-import { Alert, ErrorCard, Facts, Panel } from "@/components/panel";
-import { Loading } from "@/components/spinner";
+import { Alert, Facts, Panel } from "@/components/panel";
+import { explain, offline, ReadError, staleSince } from "@/components/read-error";
+import { UnknownSince } from "@/overview/NodeSummary";
+import { Arrive, Loading, Pending } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
 import { DatabaseCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
-import { DatabaseState } from "@/databases/DatabaseCard";
+import { databaseLooks, DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
 import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
 import { engines, sizeLabel } from "@/databases/engines";
 import { formatBytes, formatUTCDateTime, secretMask } from "@/lib/format";
-import { NotFoundPage, Page } from "@/shell/Page";
+import { ActionsReserve, MetaReserve, NotFoundPage, Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
@@ -60,15 +62,38 @@ export function DatabasePage() {
       </NotFoundPage>
     );
   }
+  const base = `/databases/${encodeURIComponent(databaseId)}`;
+  const tabs = (
+    <Tabs
+      label="Database"
+      tabs={[
+        [base, "Overview"],
+        [`${base}/backups`, "Backups"],
+        [`${base}/logs`, "Logs"],
+        [`${base}/usage`, "Usage"],
+        [`${base}/settings`, "Settings"],
+      ]}
+    />
+  );
+  const since = staleSince(db);
   if (!db.data) {
     return (
-      <Page title="Database" crumbs={[toList]}>
-        {db.error ? <ErrorCard error={db.error} /> : <Loading />}
+      <Page
+        loading="the Database"
+        crumbs={[toList]}
+        actions={<ActionsReserve />}
+        meta={<MetaReserve phone="database" />}
+        tabs={tabs}
+      >
+        {db.error ? (
+          <ReadError query={db} what="the Database" every="5 s" />
+        ) : (
+          <Loading what="the Database" />
+        )}
       </Page>
     );
   }
 
-  const base = `/databases/${encodeURIComponent(db.data.id)}`;
   return (
     <Page
       title={db.data.name}
@@ -76,31 +101,31 @@ export function DatabasePage() {
         toList,
         {
           to: `/projects/${encodeURIComponent(db.data.project_id)}`,
-          label: project.data?.name ?? "Project",
+          label: project.data?.name ?? "…",
         },
       ]}
       badge={
-        <>
-          <DatabaseState state={db.data.state} large />
-          <DatabaseActivity db={db.data} />
-        </>
+        since ? (
+          <UnknownSince
+            what="the Database"
+            was={databaseLooks[db.data.state]?.label ?? db.data.state}
+            since={since}
+          />
+        ) : (
+          <>
+            <DatabaseState state={db.data.state} large />
+            <DatabaseActivity db={db.data} />
+          </>
+        )
       }
       meta={<About db={db.data} />}
-      actions={<DatabaseStateButtons db={db.data} />}
-      tabs={
-        <Tabs
-          label="Database"
-          tabs={[
-            [base, "Overview"],
-            [`${base}/backups`, "Backups"],
-            [`${base}/logs`, "Logs"],
-            [`${base}/usage`, "Usage"],
-            [`${base}/settings`, "Settings"],
-          ]}
-        />
-      }
+      actions={<DatabaseStateButtons db={db.data} offline={offline(db)} />}
+      tabs={tabs}
     >
-      <Outlet context={db.data satisfies Database} />
+      <ReadError query={db} what="the Database" every="5 s" />
+      <Arrive>
+        <Outlet context={db.data satisfies Database} />
+      </Arrive>
     </Page>
   );
 }
@@ -135,19 +160,20 @@ function About({ db }: { db: Database }) {
 
 function StorageUsed({ id }: { id: string }) {
   const storage = useDatabaseStorage(id);
-  return <>{storage.data ? formatBytes(storage.data.used) : "–"}</>;
+  if (storage.data) return <>{formatBytes(storage.data.used)}</>;
+  return storage.isLoading ? <Pending /> : <>–</>;
 }
 
 // Stop and Restart while it runs (or starts), Start otherwise, all
 // disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin) while it
 // runs. A refusal shows under them.
-function DatabaseStateButtons({ db }: { db: Database }) {
+function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
   return (
     <StateButtons
       actions={runs ? ["stop", "restart"] : ["start"]}
-      disabled={action.isPending || !!db.activity}
+      disabled={action.isPending || !!db.activity || offline}
       error={action.error}
       onAction={(name) => action.mutate(name)}
     >
@@ -220,7 +246,8 @@ function OutOfMemory({ db }: { db: Database }) {
 
 // The running Database's memory against its Size's limit and its CPU now.
 function Usage({ id }: { id: string }) {
-  return <UsageFacts stats={useDatabaseStats(id, true).data} />;
+  const stats = useDatabaseStats(id, true);
+  return <UsageFacts stats={stats.data} pending={stats.isLoading} />;
 }
 
 // How the Project's Apps connect, the password and URL hidden (and not
@@ -243,7 +270,7 @@ function Connection({ db }: { db: Database }) {
         </span>
       }
     >
-      {connection.error && <Alert>{connection.error.message}</Alert>}
+      {connection.error && <Alert>{explain(connection.error)}</Alert>}
       <Facts
         facts={[
           [
@@ -272,7 +299,7 @@ function Connection({ db }: { db: Database }) {
 // The Apps whose env vars address the Database (ADR 0007).
 function LinkedApps({ db }: { db: Database }) {
   const linked = useLinkedApps(db);
-  if (!linked) return <>–</>;
+  if (!linked) return <Pending />;
   if (linked.length === 0) return <span className="text-muted-foreground">None</span>;
   return (
     <span className="flex flex-wrap gap-x-3">

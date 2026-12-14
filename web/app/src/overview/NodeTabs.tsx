@@ -11,7 +11,9 @@ import {
   useNodeImages,
   useNodeUsage,
 } from "@/api/node";
-import { Alert, ErrorCard, Facts, Panel, Table, Td } from "@/components/panel";
+import { Alert, Facts, Panel, Table, Td } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
+import { Loading, Spinner } from "@/components/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NodeCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import {
@@ -68,76 +70,82 @@ export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTa
 }
 
 function ContainersTab() {
-  const { data, error } = useNodeContainers();
-  if (error) return <LoadError error={error} />;
-  if (!data) return null;
+  const query = useNodeContainers();
+  const { data, error } = query;
+  if (isDockerUnreachable(error)) return <DockerUnreachable error={error!} />;
+  if (error && !data) return <ReadError query={query} what="the containers" every="5 s" part />;
   return (
-    <Table
-      // What's checked most first, so it stays in view: Image and Ports scroll off first.
-      head={[
-        "Name",
-        "State",
-        { label: "CPU", num: true },
-        { label: "Memory", num: true },
-        "Uptime",
-        "Image",
-        "Ports",
-      ]}
-      empty={data.length === 0 && "No containers on this Node."}
-    >
-      {data.map((c) => {
-        const running = c.state === "running";
-        return (
-          <tr key={c.id}>
-            <Td>
-              <span
-                title={c.name}
-                className="inline-block max-w-[18rem] truncate align-bottom font-mono text-code font-medium"
-              >
-                {c.name}
-              </span>
-              {/* An App's container links to it; with no name, its App is gone. */}
-              {c.app &&
-                (c.app.name ? (
-                  <Link
-                    to={`/apps/${encodeURIComponent(c.app.id)}`}
-                    title="Pantalan App"
-                    className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary no-underline hover:underline"
-                  >
-                    {c.app.name}
-                  </Link>
-                ) : (
-                  <span
-                    title={`App ${c.app.id}, deleted`}
-                    className="ml-1.5 inline-block rounded-full bg-secondary px-1.75 py-px align-[1px] text-2xs font-semibold text-muted-foreground"
-                  >
-                    Deleted App
-                  </span>
-                ))}
-            </Td>
-            <Td bad={c.trouble !== undefined}>
-              {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
-            </Td>
-            <Td num>{c.stats?.cpu === undefined ? "–" : formatPercentTenths(c.stats.cpu)}</Td>
-            <Td num>{memory(c)}</Td>
-            <Td>{running ? uptime(c.status) : "–"}</Td>
-            <Td mono>
-              <span title={c.image} className="inline-block max-w-[14rem] truncate align-bottom">
-                {c.image}
-              </span>
-            </Td>
-            <Td mono>
-              <span
-                title={formatPorts(c.ports)}
-                className="inline-block max-w-[16rem] truncate align-bottom"
-              >
-                {formatPorts(c.ports)}
-              </span>
-            </Td>
-          </tr>
-        );
-      })}
-    </Table>
+    <>
+      <ReadError query={query} what="the containers" every="5 s" part />
+      <Table
+        // What's checked most first, so it stays in view: Image and Ports scroll off first.
+        head={[
+          "Name",
+          "State",
+          { label: "CPU", num: true },
+          { label: "Memory", num: true },
+          "Uptime",
+          "Image",
+          "Ports",
+        ]}
+        empty={
+          !data ? <Loading what="containers" /> : data.length === 0 && "No containers on this Node."
+        }
+      >
+        {data?.map((c) => {
+          const running = c.state === "running";
+          return (
+            <tr key={c.id}>
+              <Td>
+                <span
+                  title={c.name}
+                  className="inline-block max-w-[18rem] truncate align-bottom font-mono text-code font-medium"
+                >
+                  {c.name}
+                </span>
+                {/* An App's container links to it; with no name, its App is gone. */}
+                {c.app &&
+                  (c.app.name ? (
+                    <Link
+                      to={`/apps/${encodeURIComponent(c.app.id)}`}
+                      title="Pantalan App"
+                      className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary no-underline hover:underline"
+                    >
+                      {c.app.name}
+                    </Link>
+                  ) : (
+                    <span
+                      title={`App ${c.app.id}, deleted`}
+                      className="ml-1.5 inline-block rounded-full bg-secondary px-1.75 py-px align-[1px] text-2xs font-semibold text-muted-foreground"
+                    >
+                      Deleted App
+                    </span>
+                  ))}
+              </Td>
+              <Td bad={c.trouble !== undefined}>
+                {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
+              </Td>
+              <Td num>{c.stats?.cpu === undefined ? "–" : formatPercentTenths(c.stats.cpu)}</Td>
+              <Td num>{memory(c)}</Td>
+              <Td>{running ? uptime(c.status) : "–"}</Td>
+              <Td mono>
+                <span title={c.image} className="inline-block max-w-[14rem] truncate align-bottom">
+                  {c.image}
+                </span>
+              </Td>
+              <Td mono>
+                <span
+                  title={formatPorts(c.ports)}
+                  className="inline-block max-w-[16rem] truncate align-bottom"
+                >
+                  {formatPorts(c.ports)}
+                </span>
+              </Td>
+            </tr>
+          );
+        })}
+      </Table>
+    </>
   );
 }
 
@@ -166,30 +174,48 @@ function formatPorts(ports: ContainerPort[]): string {
 }
 
 function ImagesTab() {
-  const { data, error } = useNodeImages();
-  if (error) return <LoadError error={error} />;
-  if (!data) return null;
+  const query = useNodeImages();
+  const { data, error } = query;
+  if (isDockerUnreachable(error)) return <DockerUnreachable error={error!} />;
+  if (error && !data) return <ReadError query={query} what="the images" every="30 s" part />;
   return (
-    <Table
-      head={["Repository:tag", { label: "Size", num: true }, "Created", "In use"]}
-      empty={data.length === 0 && "No images on this Node."}
-    >
-      {data.map((img) => (
-        <tr key={img.id}>
-          <Td mono>{img.tags.length ? img.tags.join(", ") : "<none>:<none>"}</Td>
-          <Td num>{formatBytes(img.size)}</Td>
-          <Td>{formatUTCDate(img.created)}</Td>
-          <Td>{img.in_use ? "In use" : <span className="text-muted-foreground">Unused</span>}</Td>
-        </tr>
-      ))}
-    </Table>
+    <>
+      <ReadError query={query} what="the images" every="30 s" part />
+      <Table
+        head={["Repository:tag", { label: "Size", num: true }, "Created", "In use"]}
+        empty={!data ? <Loading what="images" /> : data.length === 0 && "No images on this Node."}
+      >
+        {data?.map((img) => (
+          <tr key={img.id}>
+            <Td mono>{img.tags.length ? img.tags.join(", ") : "<none>:<none>"}</Td>
+            <Td num>{formatBytes(img.size)}</Td>
+            <Td>{formatUTCDate(img.created)}</Td>
+            <Td>{img.in_use ? "In use" : <span className="text-muted-foreground">Unused</span>}</Td>
+          </tr>
+        ))}
+      </Table>
+    </>
   );
 }
 
 function DockerTab() {
-  const { data, error, refetch, isFetching } = useNodeDocker();
-  if (error && !isFetching) return <LoadError error={error} onRetry={() => void refetch()} />;
-  if (!data) return null;
+  const query = useNodeDocker();
+  const { data, error, refetch, isFetching } = query;
+  if (error && !isFetching) {
+    if (isDockerUnreachable(error)) {
+      return <DockerUnreachable error={error} onRetry={() => void refetch()} />;
+    }
+    if (!data) return <ReadError query={query} what="Docker's details" part />;
+  }
+  if (!data) {
+    return (
+      <Panel title="Engine">
+        <div className="px-4 py-3">
+          <Loading what="Docker's details" />
+        </div>
+      </Panel>
+    );
+  }
   const facts: [string, ReactNode][] = [
     ["Version", data.version],
     [
@@ -220,6 +246,7 @@ function DockerTab() {
   const du = data.disk_usage;
   return (
     <>
+      <ReadError query={query} what="Docker's details" part />
       <Panel
         title="Engine"
         action={
@@ -227,9 +254,10 @@ function DockerTab() {
             type="button"
             onClick={() => void refetch()}
             disabled={isFetching}
-            className="cursor-pointer rounded-sm border px-2.5 py-1.25 font-medium hover:bg-secondary disabled:cursor-default disabled:opacity-60"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.25 font-medium hover:bg-secondary disabled:cursor-default disabled:opacity-60"
           >
-            Refresh
+            {isFetching && <Spinner />}
+            {isFetching ? "Refreshing…" : "Refresh"}
           </button>
         }
       >
@@ -278,49 +306,59 @@ function DockerTab() {
 }
 
 function EventsTab() {
-  const { data, error } = useNodeEvents();
-  if (error) return <LoadError error={error} />;
-  if (!data) return null;
+  const query = useNodeEvents();
+  const { data, error } = query;
+  if (isDockerUnreachable(error)) return <DockerUnreachable error={error!} />;
+  if (error && !data) return <ReadError query={query} what="the events" every="5 s" part />;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card">
-      {data.stream_error && (
-        <Alert>Not connected to Docker's event stream, retrying: {data.stream_error}</Alert>
-      )}
-      <Table
-        bare
-        head={["Time (UTC)", "Container", "Event", "Detail", "Image"]}
-        empty={data.events.length === 0 && "No container events since Pantalan started."}
-      >
-        {data.events.flatMap((ev, i) => {
-          const detail = eventDetail(ev);
-          const row = (
-            <tr key={i}>
-              <Td mono>{formatUTCTime(ev.time)}</Td>
-              <Td>
-                <b>{ev.container ?? ev.container_id}</b>
-              </Td>
-              <Td bad={["die", "oom", "kill"].includes(ev.action) || ev.health === "unhealthy"}>
-                {ev.action}
-              </Td>
-              <Td>{detail}</Td>
-              <Td mono>{ev.image}</Td>
-            </tr>
-          );
-          if (!ev.gap_before) return [row];
-          return [
-            row,
-            <tr key={`${i}-gap`}>
-              <td
-                colSpan={5}
-                className="bg-warn-soft px-4 py-2 text-center text-xs font-semibold text-warn"
-              >
-                Stream reconnected: earlier events may be missing
-              </td>
-            </tr>,
-          ];
-        })}
-      </Table>
-    </div>
+    <>
+      <ReadError query={query} what="the events" every="5 s" part />
+      <div className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card">
+        {data?.stream_error && (
+          <Alert>Not connected to Docker's event stream, retrying: {data.stream_error}</Alert>
+        )}
+        <Table
+          bare
+          head={["Time (UTC)", "Container", "Event", "Detail", "Image"]}
+          empty={
+            !data ? (
+              <Loading what="events" />
+            ) : (
+              data.events.length === 0 && "No container events since Pantalan started."
+            )
+          }
+        >
+          {data?.events.flatMap((ev, i) => {
+            const detail = eventDetail(ev);
+            const row = (
+              <tr key={i}>
+                <Td mono>{formatUTCTime(ev.time)}</Td>
+                <Td>
+                  <b>{ev.container ?? ev.container_id}</b>
+                </Td>
+                <Td bad={["die", "oom", "kill"].includes(ev.action) || ev.health === "unhealthy"}>
+                  {ev.action}
+                </Td>
+                <Td>{detail}</Td>
+                <Td mono>{ev.image}</Td>
+              </tr>
+            );
+            if (!ev.gap_before) return [row];
+            return [
+              row,
+              <tr key={`${i}-gap`}>
+                <td
+                  colSpan={5}
+                  className="bg-warn-soft px-4 py-2 text-center text-xs font-semibold text-warn"
+                >
+                  Stream reconnected: earlier events may be missing
+                </td>
+              </tr>,
+            ];
+          })}
+        </Table>
+      </div>
+    </>
   );
 }
 
@@ -345,12 +383,10 @@ function eventDetail(ev: NodeEvent): string {
   return "";
 }
 
-// The tab's error: the "Docker unreachable" card for Docker's 503, the
-// message otherwise. Polling carries on, so the tab recovers on its own.
-function LoadError({ error, onRetry }: { error: Error; onRetry?: () => void }) {
-  if (!isDockerUnreachable(error)) {
-    return <ErrorCard error={error} />;
-  }
+// The card for Docker's 503, in place of what it would show: Docker's
+// state, not a stale reading. Polling carries on, so the tab recovers on
+// its own.
+function DockerUnreachable({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   return (
     <div
       role="alert"
