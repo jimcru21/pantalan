@@ -4,6 +4,7 @@ import {
   Boxes,
   ChevronLeft,
   GitBranch,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Server,
@@ -35,6 +36,7 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
   { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps"] },
   { to: "/github-connections", label: "GitHub", icon: GitBranch, under: ["/github-connections/"] },
   { to: "/nodes", label: "Nodes", icon: Server, under: ["/nodes/"] },
+  { to: "/ssh-keys", label: "SSH keys", icon: KeyRound, under: [] },
 ];
 
 /**

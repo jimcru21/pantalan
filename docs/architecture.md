@@ -504,7 +504,12 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   Node agent connects to unless the Admin changes it (the Public IP and the
   Dashboard port).
 - `POST /api/v1/nodes`: adds a Build Node (202); 409 when there is one
-  already. `GET /api/v1/nodes/{id}/setup/stream` follows its setup log as
+  already. It signs in with `private_key` when given, else saved key
+  `ssh_key_id`, else Pantalan's.
+- `GET /api/v1/ssh-keys`: Pantalan's key (ID `pantalan`) then the saved
+  ones (`ssh_keys` table), never with a private key; `POST` saves one
+  (201; 400 about `private_key`, 409 about a taken `name`); `DELETE
+  /api/v1/ssh-keys/{id}` deletes one, 409 for Pantalan's. `GET /api/v1/nodes/{id}/setup/stream` follows its setup log as
   a Deployment Log stream does, ending with `done` `ready` or `failed`.
 
 **Setup** (`service.NodeSetupService`) is the only use of SSH, a port

@@ -25,6 +25,10 @@ const (
 	// NotificationNodeStatusWorse is the Node's status level getting
 	// worse; it is the one kind with no hourly limit.
 	NotificationNodeStatusWorse NotificationKind = "node_status_worse"
+	// NotificationNodeSetupFailed is an added Node's first setup that
+	// failed, or was cut off by a stop, so the Node is gone; its subject
+	// is that Node, whose setup log is still kept.
+	NotificationNodeSetupFailed NotificationKind = "node_setup_failed"
 )
 
 // NotificationSubject is what a Notification is about, as it was named

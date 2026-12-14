@@ -2,6 +2,7 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
+import type { Notification } from "@/api/generated/domain";
 import type { Node, UnseenNotifications } from "@/api/generated/httpapi";
 import { json, status, stubEventSource, stubFetch, type Api } from "./network";
 import { aNode } from "./node-fixtures";
@@ -43,6 +44,7 @@ const liveSession: Api = {
   "GET /api/v1/sessions/current": () => status(204),
   "GET /api/v1/node": () => json<Node>(aNode()),
   "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
+  "GET /api/v1/notifications": () => json<Notification[]>([]),
 };
 
 // No retries, so an error shows at once instead of after the backoff.

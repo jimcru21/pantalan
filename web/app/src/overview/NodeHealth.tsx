@@ -87,7 +87,7 @@ function Disk({ disk }: { disk: DiskTile }) {
         className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted"
       >
         <div
-          className={cn("h-full rounded-full", used >= 0.9 ? "bg-destructive" : "bg-ok")}
+          className={cn("h-full rounded-full", used >= 0.9 ? "bg-warn" : "bg-ok")}
           style={{ width: `${percent}%` }}
         />
       </div>

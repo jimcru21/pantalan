@@ -22,8 +22,8 @@ const keys = {
   webhook: ["notifications", "webhook"] as const,
 };
 
-/** The Notifications, newest first. */
-function useNotifications() {
+/** The Notifications, newest first, without marking them seen. */
+export function useNotifications() {
   return useQuery({
     queryKey: keys.list,
     queryFn: () => request<Notification[]>(notificationPaths.notifications),

@@ -59,6 +59,21 @@ type NodeAccess struct {
 	SSHUser      string `json:"ssh_user"`
 }
 
+// PantalanSSHKeyID is the ID Pantalan's own SSH key goes by among the
+// saved ones; it can't be deleted.
+const PantalanSSHKeyID = "pantalan"
+
+// SSHKey is a key setup can sign in to a server with: Pantalan's own, or
+// one the Admin saved. PublicKey is one line of authorized_keys. The
+// private key is never answered with; CreatedAt is nil for Pantalan's.
+type SSHKey struct {
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	PublicKey  string     `json:"public_key"`
+	PrivateKey []byte     `json:"-"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
+}
+
 // Added reports whether n is a Node the Admin added, not the one
 // Pantalan is installed on.
 func (n Node) Added() bool { return n.Role != NodeRoleApp }

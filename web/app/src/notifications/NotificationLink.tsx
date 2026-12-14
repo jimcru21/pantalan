@@ -4,6 +4,7 @@ import {
   NotificationCertificateFailed,
   NotificationDashboardCertificateFailed,
   NotificationDeploymentFailed,
+  NotificationNodeSetupFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
   type Notification,
@@ -47,6 +48,11 @@ const kinds: Record<NotificationKind, Kind> = {
     title: "Node status worse",
     page: (s) =>
       s.id === "node" ? overview() : { to: `/nodes/${encodeURIComponent(s.id)}`, name: s.name },
+  },
+  // The Node is gone; its setup log is kept.
+  [NotificationNodeSetupFailed]: {
+    title: "Build Node setup failed",
+    page: (s) => ({ to: `/nodes/${encodeURIComponent(s.id)}/setup`, name: "its setup log" }),
   },
 };
 

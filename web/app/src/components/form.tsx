@@ -15,7 +15,8 @@ export const inputClass = control;
 
 // A button's keyboard focus: an outline clear of its edge, in the ring colour, so it shows on any fill.
 export const focusRing =
-  "outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
+  // outline-solid: outline-hidden sets --tw-outline-style to none, which outline-2 alone would reuse.
+  "outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 export const buttonClass = {
   primary: `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent bg-primary px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) enabled:hover:brightness-110 disabled:cursor-default disabled:opacity-70 ${focusRing}`,

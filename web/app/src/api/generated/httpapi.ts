@@ -311,6 +311,11 @@ export interface NodeListItem {
    * the Node Pantalan is installed on.
    */
   address?: string;
+  /**
+   * PublicIP is the Public IP of the Node Pantalan is installed on,
+   * missing while it is unknown and for an added Node.
+   */
+  public_ip?: string;
 }
 /**
  * NewBuildNode is GET /api/v1/nodes/new: what the Add Build Node form
@@ -350,6 +355,23 @@ export interface AddBuildNode {
    * passphrase is refused.
    */
   private_key?: string;
+  /**
+   * SSHKeyID, when given and no PrivateKey is, is the SSH key from
+   * GET /api/v1/ssh-keys setup signs in with; missing or "pantalan" is
+   * Pantalan's own.
+   */
+  ssh_key_id?: string;
+}
+/**
+ * SaveSSHKey is POST /api/v1/ssh-keys: a private key, with no
+ * passphrase, for setup to sign in to servers with, saved under a name
+ * no other key has. It answers 201 with the key, without its private
+ * key. GET /api/v1/ssh-keys lists the keys, Pantalan's own (ID
+ * "pantalan") first; DELETE /api/v1/ssh-keys/{id} deletes a saved one.
+ */
+export interface SaveSSHKey {
+  name: string;
+  private_key: string;
 }
 /**
  * NodeDetail is GET /api/v1/nodes/{id}: one Node as the Nodes list has
@@ -393,6 +415,10 @@ export const StatusOK: StatusLevel = "ok";
 export const StatusWarn: StatusLevel = "warn";
 export const StatusDown: StatusLevel = "down";
 export const StatusOff: StatusLevel = "off";
+/**
+ * StatusSettingUp is an added Node whose setup is running.
+ */
+export const StatusSettingUp: StatusLevel = "setting_up";
 /**
  * StatusUnreachable is the worst: an added Node whose Node agent
  * isn't connected.

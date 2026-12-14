@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import { NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
-import type { NodeDetail } from "@/api/generated/httpapi";
+import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
 import { useNodeDetail, useNodeUsageOf, useRemoveNode } from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
@@ -53,10 +53,16 @@ export function NodePage() {
       crumbs={[toList]}
       meta={<About node={node.data} title={title} />}
       actions={
-        node.data.role !== NodeRoleApp && (
-          <Link to="setup-again" relative="path" className={buttonClass.secondary}>
-            Set up again
+        node.data.status.level === StatusSettingUp ? (
+          <Link to="setup" relative="path" className={buttonClass.secondary}>
+            Setup log
           </Link>
+        ) : (
+          node.data.role !== NodeRoleApp && (
+            <Link to="setup-again" relative="path" className={buttonClass.secondary}>
+              Set up again
+            </Link>
+          )
         )
       }
     >

@@ -262,7 +262,7 @@ two binaries.
 
 A Build Node is a second server that runs your builds, so they don't take
 CPU, memory and disk from the Apps on this one. This version supports one.
-Add it from the Dashboard's Nodes page (Add Build Node), or with the Admin
+Add it from the Dashboard's Nodes page (Add Build Node opens a dialog), or with the Admin
 Token:
 
 ```sh
@@ -284,10 +284,17 @@ stops before it changes anything when it isn't. Pantalan signs in only to set
 the server up, so you can delete the key from `authorized_keys` once the Node
 is ready.
 
-**Or a key of your own.** Instead of Pantalan's key, you can paste a
-private key the server already trusts (choose "A private key of my own", or
-send it as `"private_key"` in the API's body). Pantalan signs in with it
-for that one setup, and otherwise sets up the same way. **A pasted key
+**Or a saved key.** The Dashboard's SSH keys page keeps private keys you
+save there, each under a name, for setup to sign in with; pick one under
+"Sign in with" (or send its ID as `"ssh_key_id"`; `GET /api/v1/ssh-keys`
+lists them). **A saved key is kept in `pantalan.db`**, as Pantalan's own
+is, until you delete it there. Deleting it leaves the Nodes set up with it
+running.
+
+**Or a key pasted once.** Instead, you can paste a private key the server
+already trusts (choose "A private key pasted for this setup only", or send
+it as `"private_key"` in the API's body). Pantalan signs in with it for
+that one setup, and otherwise sets up the same way. **A pasted key
 passes through the Dashboard once and is never kept**: it is not stored, not
 logged and not in any API response. A key protected by a passphrase is
 refused before Pantalan connects, as is text that isn't a private key;

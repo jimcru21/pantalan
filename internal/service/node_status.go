@@ -20,6 +20,8 @@ const (
 	NodeWarn NodeLevel = "warn" // amber: a disk or memory under 10 % free, a container in trouble, a Docker warning, or a failed host read
 	NodeDown NodeLevel = "down" // red: Docker is unreachable
 	NodeOff  NodeLevel = "off"  // grey: no host reading yet
+	// NodeSettingUp is an added Node whose setup is running (violet).
+	NodeSettingUp NodeLevel = "setting_up"
 	// NodeUnreachable is an added Node whose Node agent isn't
 	// connected: the worst.
 	NodeUnreachable NodeLevel = "unreachable"
