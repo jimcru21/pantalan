@@ -137,6 +137,13 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// is served: no Node setup asks for its key before.
 	var certs *dashtls.Manager
 
+	releases := github.New()
+	// Test-only: the GitHub API the latest Release is asked from. The
+	// installer harness points it at its fake release.
+	if api := getenv("PANTALAN_RELEASES_API_URL"); api != "" {
+		releases.API = api
+	}
+
 	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
 	ctx, stop := context.WithCancel(ctx)
@@ -158,7 +165,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Router:          router,
 		Certificates:    authorities,
 		GitHub:          github.New(),
-		Releases:        github.New(),
+		Releases:        releases,
+		UpgradeUnit:     "/etc/systemd/system/pantalan-upgrade.path",
 		Webhook:         webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:          password.Hasher{},
 		Containers:      dockerAPI,

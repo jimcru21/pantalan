@@ -46,6 +46,12 @@ type releaseServer struct {
 	srv  *http.Server
 }
 
+// apiURL is what PANTALAN_RELEASES_API_URL is set to: a GitHub API whose
+// latest Release of Pantalan is the newest fake release.
+func (s *releaseServer) apiURL() string {
+	return "http://" + s.addr + "/api"
+}
+
 // baseURL is what PANTALAN_RELEASE_BASE_URL is set to for origin.
 func (s *releaseServer) baseURL(origin string) string {
 	return "http://" + s.addr + "/" + origin
@@ -73,6 +79,13 @@ func startReleaseServer(root, listenIP string, tags []string) (*releaseServer, [
 			return nil, nil, err
 		}
 	} else if err := buildReleases(filepath.Join(root, "src"), filepath.Join(root, goodOrigin), tags); err != nil {
+		return nil, nil, err
+	}
+	latest := filepath.Join(root, "api", "repos", "jimcru21", "pantalan", "releases", "latest")
+	if err := os.MkdirAll(filepath.Dir(latest), 0o755); err != nil {
+		return nil, nil, err
+	}
+	if err := os.WriteFile(latest, []byte(`{"tag_name":"`+tags[len(tags)-1]+`"}`), 0o644); err != nil {
 		return nil, nil, err
 	}
 	good := filepath.Join(root, goodOrigin, tags[0])

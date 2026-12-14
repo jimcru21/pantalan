@@ -19,6 +19,14 @@ a minor release may break the API.
   "vX.Y.Z available", a dot when collapsed; the panel shows the newest
   Release, when Pantalan last checked and, when a check failed, why.
   `GET /api/v1/upgrade` answers the same.
+- **Upgrades over the API.** `POST /api/v1/upgrade` Upgrades Pantalan to
+  the newest Release found, with no SSH: the installer now sets up
+  `pantalan-upgrade.path` and `pantalan-upgrade.service`, which run that
+  Release's installer as root, exactly as a manual upgrade does.
+  `GET /api/v1/upgrade` says whether one is running and how the last one
+  ended. See [Upgrade without SSH](docs/installation.md#upgrade-without-ssh).
+  **Upgrading from:** an existing install has no such units, so run the
+  install command by hand once for this Release; later Upgrades need no SSH.
 
 ## [0.3.1] - 2026-12-14
 

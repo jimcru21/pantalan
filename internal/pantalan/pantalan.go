@@ -81,8 +81,11 @@ type Edges struct {
 	Certificates      service.Certificates // the certificate authorities
 	GitHub            service.GitHub
 	Releases          service.Releases // Pantalan's own, on GitHub
-	Webhook           service.WebhookSender
-	Hasher            service.PasswordHasher
+	// UpgradeUnit is the path unit the installer sets up for the root
+	// runner (ADR 0013); without it the Dashboard can't Upgrade.
+	UpgradeUnit string
+	Webhook     service.WebhookSender
+	Hasher      service.PasswordHasher
 	// Containers reads App and Database Logs.
 	Containers service.ContainerLogs
 	Docker     httpapi.NodeDocker
@@ -210,7 +213,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Log: log, Now: e.Now, After: e.After})
-	upgrades := service.NewUpgradeService(e.Releases, e.Now)
+	upgrades := service.NewUpgradeService(e.Releases, e.Now, e.DataDir, e.UpgradeUnit)
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore

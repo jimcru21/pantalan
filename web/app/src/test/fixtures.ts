@@ -20,6 +20,7 @@ export function anUpgrade(fields: Partial<Upgrade> = {}): Upgrade {
     latest: "",
     newer: false,
     check_error: "",
+    state: "idle",
     ...fields,
   };
 }
