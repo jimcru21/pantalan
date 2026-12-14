@@ -7,9 +7,31 @@ import { upgradeCheckPath, upgradePath } from "@/api/paths";
 
 const key = ["upgrade"];
 
-/** The running Release, whether this install can Upgrade, and the newest Release. */
+/**
+ * The running Release, whether this install can Upgrade, and the newest
+ * Release. Polled while an Upgrade is under way, through the restart: a
+ * failed read keeps the last answer, so the polling goes on.
+ */
 export function useUpgrade() {
-  return useQuery({ queryKey: key, queryFn: () => request<Upgrade>(upgradePath) });
+  return useQuery({
+    queryKey: key,
+    queryFn: () => request<Upgrade>(upgradePath),
+    refetchInterval: (query) => {
+      const state = query.state.data?.state;
+      return state !== undefined && state !== "idle" && upgradePollMs;
+    },
+  });
+}
+
+const upgradePollMs = 2_000;
+
+/** Upgrades to the newest Release found; Pantalan answers that the Upgrade is under way. */
+export function useRequestUpgrade() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<Upgrade>(upgradePath, { method: "POST" }),
+    onSuccess: (upgrade) => client.setQueryData(key, upgrade),
+  });
 }
 
 /** Checks for a newer Release now; a failed check answers its reason in check_error. */
