@@ -15,6 +15,7 @@
     "smoke": "playwright test"
   },
   "dependencies": {
+    "@sentry/react": "11.27.0",
     "@tanstack/react-query": "5.108.4",
     "@ui-sdk/core": "0.1.0-beta.24",
     "@ui-sdk/react": "0.1.0-beta.24",

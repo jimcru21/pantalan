@@ -7,7 +7,8 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-cmd = "go build -o ./tmp/pantalan ./cmd/pantalan"
+# -tags dev: with Sentry (cmd/pantalan/sentry_dev.go).
+cmd = "go build -tags dev -o ./tmp/pantalan ./cmd/pantalan"
 entrypoint = ["./tmp/pantalan", "serve"]
 include_ext = ["go", "sql", "html", "css", "js"]
 # web/app is the SPA's source: the web service's Vite reloads it. A `make

@@ -41,7 +41,9 @@ import (
 // serveCmd runs the service until ctx is cancelled. Logs go to stdout, which
 // systemd captures into the journal.
 func serveCmd(ctx context.Context, inv invocation) int {
-	log := slog.New(slog.NewTextHandler(inv.stdio.Out, nil))
+	logs, flush := startSentry(inv.getenv, slog.NewTextHandler(inv.stdio.Out, nil))
+	defer flush()
+	log := slog.New(logs)
 	bin := buildInfo()
 	log.Info("starting", "version", bin.Version, "revision", bin.Revision, "go", bin.GoVersion)
 	if err := serve(ctx, log, inv.getenv, inv.world, bin); err != nil {
@@ -257,9 +259,9 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		srv   *http.Server
 		serve func(*http.Server, net.Listener) error
 	}{
-		{"dashboard", cfg.DashboardAddr, &http.Server{Handler: running.Handler(), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
+		{"dashboard", cfg.DashboardAddr, &http.Server{Handler: instrument(running.Handler()), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
 		// The same certificate: the admin tools are on the Dashboard's host.
-		{"admin-tools", cfg.AdminToolsAddr, &http.Server{Handler: running.AdminToolsHandler(), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
+		{"admin-tools", cfg.AdminToolsAddr, &http.Server{Handler: instrument(running.AdminToolsHandler()), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
 		{"proxy", cfg.ProxyAddr, &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
 		{"proxy-https", cfg.ProxyTLSAddr, &http.Server{
 			Handler:           router,

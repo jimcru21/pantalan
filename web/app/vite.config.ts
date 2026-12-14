@@ -83,6 +83,9 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  // The repository root's .env, which also holds compose's settings: Vite
+  // exposes only its VITE_ ones (VITE_SENTRY_DSN, read in dev only).
+  envDir: fileURLToPath(new URL("../..", import.meta.url)),
   build: {
     outDir,
     emptyOutDir: false,
