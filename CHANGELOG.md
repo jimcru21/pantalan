@@ -7,6 +7,44 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- **The running Release in the Dashboard.** The sidebar's foot shows the
+  Release Pantalan runs (`(devel)` for a development build), linking to
+  Settings, which gains an Upgrades panel showing it. The API answers it,
+  and whether this install can Upgrade, at `GET /api/v1/upgrade`.
+- **A check for a newer Release.** Pantalan asks GitHub for its newest
+  Release once a day, and when the Admin presses Check now on the
+  Upgrades panel (`POST /api/v1/upgrade/check`). The sidebar shows
+  "vX.Y.Z available", a dot when collapsed; the panel shows the newest
+  Release, when Pantalan last checked and, when a check failed, why.
+  `GET /api/v1/upgrade` answers the same.
+- **Upgrades over the API.** `POST /api/v1/upgrade` Upgrades Pantalan to
+  the newest Release found, with no SSH: the installer now sets up
+  `pantalan-upgrade.path` and `pantalan-upgrade.service`, which run that
+  Release's installer as root, exactly as a manual upgrade does.
+  `GET /api/v1/upgrade` says whether one is running and how the last one
+  ended. See [Upgrade without SSH](docs/installation.md#upgrade-without-ssh).
+  An Upgrade first waits for the builds, Backups and restores running
+  (`GET /api/v1/upgrade` says `waiting` and for what), and Deployments
+  started meanwhile queue behind it, going on after the restart.
+  **Upgrading from:** an existing install has no such units, so run the
+  install command by hand once for this Release; later Upgrades need no SSH.
+- **Upgrade from the Dashboard.** The Upgrades panel offers "Upgrade to
+  vX.Y.Z", confirmed in a dialog linking that Release's changelog, and
+  shows the last Upgrade: when, from and to which Release, and, when it
+  failed, the step and the end of the installer's log, with Upgrade
+  again. A banner on every page follows the Upgrade through the restart
+  and reloads the Dashboard on the new Release, or says after 5 minutes
+  that it didn't finish and how to read the installer's log. An install
+  without the Upgrade units shows the one-time install command instead.
+- **Automatic Upgrades.** An Automatic Upgrades switch on the Upgrades
+  panel, off by default (`PUT /api/v1/upgrade/automatic`), has the daily
+  check Upgrade Pantalan to the newest Release it finds. A failed
+  automatic Upgrade makes an `upgrade_failed` Notification, sent to the
+  Notification Webhook too; one the Admin started makes none. See
+  [Automatic Upgrades](docs/administration.md#automatic-upgrades).
+
 ## [0.3.1] - 2026-12-14
 
 Pantalan works exactly as in 0.3.0: only its installer tests changed, so

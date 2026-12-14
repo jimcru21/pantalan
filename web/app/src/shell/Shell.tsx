@@ -9,12 +9,15 @@ import {
   LogOut,
   Server,
   Settings,
+  Tag,
   type LucideIcon,
 } from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
+import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
+import { Release } from "@/components/release";
 import { Connection } from "@/shell/Connection";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -53,6 +56,10 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
+  const upgrade = useUpgrade().data;
+  const version =
+    upgrade &&
+    (upgrade.newer ? `${upgrade.running}, ${upgrade.latest} available` : upgrade.running);
   // On a new page (not a tab of the same one), focus it, so a screen reader
   // starts there and keyboard users don't tab through the sidebar again.
   const page = pathname.split("/").slice(0, 3).join("/");
@@ -165,6 +172,31 @@ export function Shell() {
             />
             <Label collapsed={collapsed}>Collapse</Label>
           </button>
+          {upgrade && (
+            <RailTip collapsed={collapsed} tip={`Pantalan ${version}`}>
+              <Link
+                to="/settings"
+                aria-label={`Pantalan ${version}`}
+                className={cn(navItem, "relative text-xs text-sidebar-foreground/70")}
+              >
+                <Tag aria-hidden className="size-4.5 flex-none" />
+                <Label collapsed={collapsed}>
+                  <Release name={upgrade.running} />
+                  {upgrade.newer && (
+                    <>
+                      , <Release name={upgrade.latest} /> available
+                    </>
+                  )}
+                </Label>
+                {upgrade?.newer && collapsed && (
+                  <span
+                    aria-hidden
+                    className="newer-release-dot absolute top-2 left-7 size-2 rounded-full bg-primary"
+                  />
+                )}
+              </Link>
+            </RailTip>
+          )}
         </div>
       </aside>
       <div className="min-w-0">
@@ -206,7 +238,7 @@ function RailTip({
 
 // A sidebar label: hidden from sight on the icon rail (and on a phone), but still the
 // accessible name of its link or button.
-function Label({ collapsed, children }: { collapsed: boolean; children: string }) {
+function Label({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
   return <span className={cn("max-sm:sr-only", collapsed && "sr-only")}>{children}</span>;
 }
 

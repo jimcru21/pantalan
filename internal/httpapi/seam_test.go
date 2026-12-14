@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -74,7 +75,8 @@ type seam struct {
 	// Backups', the admin tools' idle and the Node status checks (see
 	// tick). usageTicks record the Usage of the minute each names (see
 	// usageMinute).
-	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks chan time.Time
+	// releaseTicks run the daily check for a newer Release.
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks, releaseTicks chan time.Time
 
 	runtime *fakeRuntime
 	builder *fakeBuilder
@@ -141,6 +143,8 @@ type seamConfig struct {
 	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
 	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
 	proxy         bool   // run on the real proxy, not the fake router
+	version       string // the running binary's version
+	noUpgradeUnit bool   // an install without the root runner's units
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -166,12 +170,24 @@ func withProxy() seamOption {
 	return func(c *seamConfig) { c.proxy = true }
 }
 
+// withVersion runs Pantalan as a binary of version v ("(devel)" for a
+// development build) instead of pantalanVersion.
+func withVersion(v string) seamOption {
+	return func(c *seamConfig) { c.version = v }
+}
+
+// withoutUpgradeUnit runs Pantalan as installed before the installer set
+// up the root runner's units.
+func withoutUpgradeUnit() seamOption {
+	return func(c *seamConfig) { c.noUpgradeUnit = true }
+}
+
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.
 const nodeWebhookSecret = "test-secret"
 
 func newSeam(t *testing.T, opts ...seamOption) *seam {
 	t.Helper()
-	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret}
+	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret, version: pantalanVersion}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -207,6 +223,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		nodeTicks:    make(chan time.Time),
 		usageTicks:   make(chan time.Time),
 		upgradeTicks: make(chan time.Time),
+		releaseTicks: make(chan time.Time),
 		stop:         func() {},
 		cancel:       func() {},
 	}
@@ -236,6 +253,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Router:            s.router,
 		Certificates:      s.certs,
 		GitHub:            s.github,
+		Releases:          s.github,
+		UpgradeUnit:       upgradeUnit(t, !cfg.noUpgradeUnit),
 		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:            s.hasher,
 		Containers:        s.runtime,
@@ -257,7 +276,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		NoHTTPS:           cfg.noHTTPS,
 		SSH:               s.ssh,
-		Version:           pantalanVersion,
+		Version:           cfg.version,
 		Binary:            s.ownBinary.open,
 		PrepareNode:       deploy.PrepareNode,
 		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
@@ -271,6 +290,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		NodeTicks:          s.nodeTicks,
 		UsageTicks:         s.usageTicks,
 		DockerUpgradeTicks: s.upgradeTicks,
+		ReleaseTicks:       s.releaseTicks,
 		After:              s.clock.After,
 		SettleAfter:        s.settleAfter,
 		HashAfter:          s.hashWait.After,
@@ -466,4 +486,16 @@ func (s *seam) runQueuedInBackground() (done <-chan struct{}) {
 	// Before the store closes: cleanups run last registered first.
 	s.t.Cleanup(func() { <-ch })
 	return ch
+}
+
+// upgradeUnit is the path of the root runner's path unit, there when
+// installed.
+func upgradeUnit(t *testing.T, installed bool) string {
+	path := filepath.Join(t.TempDir(), "pantalan-upgrade.path")
+	if installed {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
 }

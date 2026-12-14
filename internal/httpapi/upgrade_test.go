@@ -1,0 +1,516 @@
+package httpapi_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The running Release and whether this install can Upgrade, as the
+// Dashboard and automation read them.
+
+type upgradeState struct {
+	Running           string `json:"running"`
+	CanUpgrade        bool   `json:"can_upgrade"`
+	CantUpgradeReason string `json:"cant_upgrade_reason"`
+	Latest            string `json:"latest"`
+	Newer             bool   `json:"newer"`
+	CheckedAt         string `json:"checked_at"`
+	CheckError        string `json:"check_error"`
+	State             string `json:"state"`
+}
+
+func TestTheUpgradeStateReportsTheRunningRelease(t *testing.T) {
+	s := newSeam(t)
+
+	for name, opt := range map[string]option{"the Admin Token": withToken(adminToken), "a session": withSession(s.signedIn())} {
+		got := s.get("/api/v1/upgrade", opt)
+		if got.status != http.StatusOK {
+			t.Fatalf("with %s, GET /api/v1/upgrade = %d %s, want 200", name, got.status, got.body)
+		}
+		if want := (upgradeState{Running: "v1.2.0", CanUpgrade: true, State: "idle"}); decode[upgradeState](t, got) != want {
+			t.Errorf("with %s, the Upgrade state = %+v, want %+v", name, decode[upgradeState](t, got), want)
+		}
+	}
+	if got := s.get("/api/v1/upgrade"); got.status != http.StatusUnauthorized {
+		t.Errorf("without a credential, GET /api/v1/upgrade = %d, want 401", got.status)
+	}
+}
+
+func TestADevelopmentBuildCantUpgrade(t *testing.T) {
+	for _, version := range []string{"(devel)", "v1.2.1-0.20261214101500-0123456789ab+dirty"} {
+		s := newSeam(t, withVersion(version))
+
+		got := s.get("/api/v1/upgrade", withToken(adminToken))
+
+		if want := (upgradeState{Running: version, CantUpgradeReason: "devel", State: "idle"}); got.status != http.StatusOK || decode[upgradeState](t, got) != want {
+			t.Errorf("running %s, GET /api/v1/upgrade = %d %s, want 200 %+v", version, got.status, got.body, want)
+		}
+	}
+}
+
+// Pantalan learns the newest Release from GitHub: when the Admin checks
+// now, and on its daily tick.
+
+func TestCheckNowFindsANewerRelease(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+
+	now := s.clock.Now().UTC().Format(time.RFC3339)
+	want := upgradeState{Running: "v1.2.0", CanUpgrade: true, Latest: "v1.3.0", Newer: true, CheckedAt: now, State: "idle"}
+	if got.status != http.StatusOK || decode[upgradeState](t, got) != want {
+		t.Errorf("POST /api/v1/upgrade/check = %d %s, want 200 %+v", got.status, got.body, want)
+	}
+	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got != want {
+		t.Errorf("after the check, the Upgrade state = %+v, want %+v", got, want)
+	}
+}
+
+func TestCheckNowFindsTheRunningReleaseUpToDate(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.2.0")
+
+	got := decode[upgradeState](t, s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken)))
+
+	if got.Latest != "v1.2.0" || got.Newer {
+		t.Errorf("the Upgrade state = %+v, want the latest v1.2.0, not newer", got)
+	}
+}
+
+func TestTheDailyTickChecksForANewerRelease(t *testing.T) {
+	s := newSeam(t)
+	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.CheckedAt != "" || got.Latest != "" {
+		t.Fatalf("before any check, the Upgrade state = %+v, want no check", got)
+	}
+	s.github.publish("v1.3.0")
+
+	tick(s.releaseTicks)
+
+	got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken)))
+	if got.Latest != "v1.3.0" || !got.Newer || got.CheckedAt != s.clock.Now().UTC().Format(time.RFC3339) {
+		t.Errorf("after the daily tick, the Upgrade state = %+v, want v1.3.0 newer, checked now", got)
+	}
+}
+
+func TestAFailedCheckSaysWhyAndWhenAndNotifiesNoOne(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	s.clock.advance(time.Hour)
+	const reason = "403 API rate limit exceeded"
+	s.github.failLatest(reason)
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+
+	state := decode[upgradeState](t, got)
+	if got.status != http.StatusOK || !strings.Contains(state.CheckError, reason) {
+		t.Errorf("POST /api/v1/upgrade/check = %d %s, want 200 with check_error saying %q", got.status, got.body, reason)
+	}
+	if state.CheckedAt != s.clock.Now().UTC().Format(time.RFC3339) {
+		t.Errorf("checked_at = %q, want when it tried, now", state.CheckedAt)
+	}
+	if state.Latest != "v1.3.0" {
+		t.Errorf("latest = %q, want the one found before, v1.3.0", state.Latest)
+	}
+	s.wantNoNotification("after a failed check")
+
+	s.github.failLatest("")
+	if got := decode[upgradeState](t, s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))); got.CheckError != "" {
+		t.Errorf("after a check that worked, check_error = %q, want none", got.CheckError)
+	}
+}
+
+func TestAnInstallWithoutTheUnitsStillSeesANewerRelease(t *testing.T) {
+	s := newSeam(t, withoutUpgradeUnit())
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+
+	got := decode[upgradeState](t, s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken)))
+
+	if want := (upgradeState{Running: "v1.2.0", CantUpgradeReason: "no_unit", Latest: "v1.3.0", Newer: true, CheckedAt: got.CheckedAt, State: "idle"}); got != want {
+		t.Errorf("without the units, the Upgrade state = %+v, want %+v", got, want)
+	}
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("without the units, the daily check wrote the request %q, want none", req)
+	}
+}
+
+func TestADevelopmentBuildHasNoNewerRelease(t *testing.T) {
+	s := newSeam(t, withVersion("(devel)"))
+	s.github.publish("v1.3.0")
+
+	got := decode[upgradeState](t, s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken)))
+
+	if got.Latest != "v1.3.0" || got.Newer {
+		t.Errorf("running (devel), the Upgrade state = %+v, want the latest v1.3.0, not newer", got)
+	}
+}
+
+// An Upgrade asks the root runner (ADR 0013): the service writes the
+// Release to Upgrade to into the request file, in the data directory, that
+// the installer's path unit watches.
+
+// requestedUpgrade is what the request file holds, "" when there is none.
+func (s *seam) requestedUpgrade() string {
+	s.t.Helper()
+	b, err := os.ReadFile(filepath.Join(s.dataDir, "upgrade-request"))
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
+
+	if got.status != http.StatusAccepted || decode[upgradeState](t, got).State != "running" {
+		t.Errorf("POST /api/v1/upgrade = %d %s, want 202 running", got.status, got.body)
+	}
+	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
+		t.Errorf("the request file holds %q, want v1.3.0", req)
+	}
+	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.State != "running" {
+		t.Errorf("after the request, the Upgrade state is %q, want running", got.State)
+	}
+}
+
+func TestASecondUpgradeIsRefusedWhileOneRuns(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
+	s.github.publish("v1.4.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
+
+	if got.status != http.StatusConflict {
+		t.Errorf("a second POST /api/v1/upgrade = %d %s, want 409", got.status, got.body)
+	}
+	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
+		t.Errorf("the request file holds %q, want the first request's v1.3.0", req)
+	}
+}
+
+func TestAnUpgradeIsRefusedWhenItCantRun(t *testing.T) {
+	for name, c := range map[string]struct {
+		opts    []seamOption
+		publish string
+		reason  string
+	}{
+		"a development build":             {[]seamOption{withVersion("(devel)")}, "v1.3.0", "devel"},
+		"an install without the units":    {[]seamOption{withoutUpgradeUnit()}, "v1.3.0", "no_unit"},
+		"no newer Release found":          {nil, "v1.2.0", ""},
+		"no Release found before a check": {nil, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSeam(t, c.opts...)
+			if c.publish != "" {
+				s.github.publish(c.publish)
+				s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+			}
+
+			got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
+
+			if got.status != http.StatusConflict {
+				t.Errorf("POST /api/v1/upgrade = %d %s, want 409", got.status, got.body)
+			}
+			if req := s.requestedUpgrade(); req != "" {
+				t.Errorf("the request file holds %q, want none", req)
+			}
+			state := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken)))
+			if state.CantUpgradeReason != c.reason || state.State != "idle" {
+				t.Errorf("the Upgrade state = %+v, want idle, cant_upgrade_reason %q", state, c.reason)
+			}
+		})
+	}
+}
+
+// The root runner leaves how the Upgrade went in the result file, which
+// Pantalan reads when it starts again.
+
+type lastUpgrade struct {
+	State       string `json:"state"`
+	LastUpgrade *struct {
+		StartedAt string `json:"started_at"`
+		EndedAt   string `json:"ended_at"`
+		From      string `json:"from"`
+		To        string `json:"to"`
+		OK        bool   `json:"ok"`
+		Error     string `json:"error"`
+		Step      string `json:"step"`
+		Log       string `json:"log"`
+	} `json:"last_upgrade"`
+}
+
+func TestTheLastUpgradeIsWhatTheRootRunnerLeft(t *testing.T) {
+	s := newSeam(t)
+	if got := decode[lastUpgrade](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.LastUpgrade != nil {
+		t.Fatalf("before any Upgrade, last_upgrade = %+v, want none", *got.LastUpgrade)
+	}
+	for _, result := range []string{
+		`{"started_at":"2026-12-14T10:00:00Z","ended_at":"2026-12-14T10:02:00Z","from":"v1.1.0","to":"v1.2.0","ok":true,"error":"","step":"","log":"Upgraded v1.1.0 → v1.2.0\n"}`,
+		`{"started_at":"2026-12-14T10:00:00Z","ended_at":"2026-12-14T10:01:00Z","from":"v1.2.0","to":"v1.3.0","ok":false,"error":"the installer exited 1","step":"Installing packages","log":"E: Unable to locate package\n"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(s.dataDir, "upgrade-result.json"), []byte(result), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s.restart()
+
+		got := s.get("/api/v1/upgrade", withToken(adminToken))
+
+		var want lastUpgrade
+		if err := json.Unmarshal([]byte(`{"state":"idle","last_upgrade":`+result+`}`), &want); err != nil {
+			t.Fatal(err)
+		}
+		if state := decode[lastUpgrade](t, got); state.LastUpgrade == nil || *state.LastUpgrade != *want.LastUpgrade || state.State != "idle" {
+			t.Errorf("GET /api/v1/upgrade = %s, want idle, last_upgrade %s", got.body, result)
+		}
+	}
+}
+
+// Automatic Upgrades: a stored switch, off by default. When on, the daily
+// check Upgrades to the newest Release it finds; a failed automatic
+// Upgrade, and only that, makes an upgrade_failed Notification.
+
+type automaticState struct {
+	Automatic bool   `json:"automatic"`
+	State     string `json:"state"`
+}
+
+func (s *seam) setAutomaticUpgrades(on bool, opt option) response {
+	s.t.Helper()
+	body, _ := json.Marshal(map[string]bool{"automatic": on})
+	return s.do(http.MethodPut, "/api/v1/upgrade/automatic", string(body), opt)
+}
+
+// runnerEnds is the root runner done with the Upgrade asked for: it leaves
+// its result, started now, and clears the request.
+func (s *seam) runnerEnds(ok bool) {
+	s.t.Helper()
+	to := strings.TrimSpace(s.requestedUpgrade())
+	if to == "" {
+		s.t.Fatal("no Upgrade asked for")
+	}
+	result, _ := json.Marshal(map[string]any{
+		"started_at": s.clock.Now().UTC(), "ended_at": s.clock.Now().UTC(), "from": "v1.2.0", "to": to,
+		"ok": ok, "error": map[bool]string{true: "", false: "the installer exited 1"}[ok], "step": map[bool]string{true: "", false: "Installing packages"}[ok], "log": "",
+	})
+	if err := os.WriteFile(filepath.Join(s.dataDir, "upgrade-result.json"), result, 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(s.dataDir, "upgrade-request")); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func TestAutomaticUpgradesAreOffUntilTheAdminTurnsThemOn(t *testing.T) {
+	s := newSeam(t)
+	if got := decode[automaticState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.Automatic {
+		t.Fatalf("at first, the Upgrade state = %+v, want automatic off", got)
+	}
+
+	for name, opt := range map[string]option{"the Admin Token": withToken(adminToken), "a session": withSession(s.signedIn())} {
+		for _, on := range []bool{false, true} {
+			got := s.setAutomaticUpgrades(on, opt)
+			if got.status != http.StatusOK || decode[automaticState](t, got).Automatic != on {
+				t.Errorf("with %s, PUT automatic %v = %d %s, want 200 automatic %v", name, on, got.status, got.body, on)
+			}
+		}
+	}
+	if got := s.setAutomaticUpgrades(true, withToken("wrong")); got.status != http.StatusUnauthorized {
+		t.Errorf("without a credential, PUT automatic = %d, want 401", got.status)
+	}
+
+	s.restart()
+
+	if got := decode[automaticState](t, s.get("/api/v1/upgrade", withToken(adminToken))); !got.Automatic {
+		t.Errorf("after a restart, the Upgrade state = %+v, want automatic still on", got)
+	}
+}
+
+func TestWithAutomaticUpgradesOffTheDailyCheckOnlyChecks(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+
+	tick(s.releaseTicks)
+
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the request file holds %q, want none", req)
+	}
+	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.Latest != "v1.3.0" || got.State != "idle" {
+		t.Errorf("the Upgrade state = %+v, want v1.3.0 found, idle", got)
+	}
+}
+
+func TestWithAutomaticUpgradesOnTheDailyCheckUpgradesToTheNewestRelease(t *testing.T) {
+	s := newSeam(t)
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.2.0")
+
+	tick(s.releaseTicks)
+
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("up to date, the request file holds %q, want none", req)
+	}
+
+	s.github.publish("v1.5.0") // skipping v1.3.0 and v1.4.0
+	tick(s.releaseTicks)
+
+	if req := s.requestedUpgrade(); req != "v1.5.0\n" {
+		t.Errorf("the request file holds %q, want the newest, v1.5.0", req)
+	}
+	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.State != "running" {
+		t.Errorf("the Upgrade state = %+v, want running", got)
+	}
+}
+
+func TestADevelopmentBuildDoesntUpgradeAutomatically(t *testing.T) {
+	s := newSeam(t, withVersion("(devel)"))
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+
+	tick(s.releaseTicks)
+
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the request file holds %q, want none", req)
+	}
+}
+
+func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
+	s := newSeam(t)
+	hook := s.webhookAt("chat.example.test")
+	s.setWebhook("https://chat.example.test/hooks/pantalan")
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+	tick(s.releaseTicks)
+	s.clock.advance(time.Minute)
+	s.runnerEnds(false)
+
+	s.restart()
+
+	n := s.onlyNotification("after a failed automatic Upgrade")
+	if n.Kind != "upgrade_failed" || n.Message != "The automatic Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1" {
+		t.Errorf("Notification = %+v, want an upgrade_failed to v1.3.0, saying where and why", n)
+	}
+	if sent := hook.nextCall(t).body.(map[string]any); sent["kind"] != "upgrade_failed" {
+		t.Errorf("the webhook got %v, want the upgrade_failed", sent)
+	}
+
+	s.clock.advance(2 * time.Hour)
+	s.restart()
+
+	s.onlyNotification("after another start, the same failed Upgrade")
+}
+
+func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testing.T) {
+	s := newSeam(t)
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+	tick(s.releaseTicks)
+	s.runnerEnds(false)
+
+	tick(s.releaseTicks)
+
+	if n := s.onlyNotification("after the check read the failed automatic Upgrade"); n.Kind != "upgrade_failed" {
+		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
+	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
+		t.Errorf("the request file holds %q, want v1.3.0 asked for again", req)
+	}
+}
+
+// The installer restarts Pantalan while the root runner still runs, so
+// the request is there when Pantalan starts: how the Upgrade ended is read
+// once the runner clears it.
+func TestAFailedAutomaticUpgradeNotifiesOnceTheRunnerEndsAfterTheRestart(t *testing.T) {
+	s := newSeam(t)
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+	tick(s.releaseTicks)
+	s.clock.advance(time.Minute)
+
+	s.restart()
+	s.wantNoNotification("while the root runner still runs")
+	s.runnerEnds(false)
+
+	for deadline := time.Now().Add(5 * time.Second); len(s.listNotifications()) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no Notification 5s after the root runner ended the failed automatic Upgrade")
+		}
+		s.clock.advance(time.Minute)
+	}
+	if n := s.onlyNotification("after the runner ended"); n.Kind != "upgrade_failed" {
+		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
+}
+
+// A request the root runner never ends (its path unit isn't running, or
+// systemd killed it at its 30-minute timeout) doesn't hold Pantalan up:
+// past that timeout it is dropped, and the Upgrade recorded as failed.
+func TestARequestTheRootRunnerNeverEndsGoesStale(t *testing.T) {
+	s := newSeam(t)
+	s.findRelease("v1.3.0")
+	id := s.runningDatabaseID("main")
+	if got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusAccepted {
+		t.Fatalf("POST /api/v1/upgrade = %d %s, want 202", got.status, got.body)
+	}
+	asked := s.clock.Now().Add(-31 * time.Minute)
+	if err := os.Chtimes(filepath.Join(s.dataDir, "upgrade-request"), asked, asked); err != nil {
+		t.Fatal(err)
+	}
+
+	got := decode[lastUpgrade](t, s.get("/api/v1/upgrade", withToken(adminToken)))
+
+	if got.State != "idle" || got.LastUpgrade == nil || got.LastUpgrade.OK || got.LastUpgrade.To != "v1.3.0" || !strings.Contains(got.LastUpgrade.Error, "30 minutes") {
+		t.Errorf("the Upgrade state = %+v, want idle, the last Upgrade to v1.3.0 failed after 30 minutes", got)
+	}
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the request file holds %q, want it removed", req)
+	}
+	if got := s.do(http.MethodPost, "/api/v1/databases/"+id+"/backups", "", withToken(adminToken)); got.status != http.StatusCreated {
+		t.Errorf("POST a Backup after the stale request = %d %s, want 201", got.status, got.body)
+	}
+}
+
+func TestAnAutomaticUpgradeThatWorkedNotifiesNoOne(t *testing.T) {
+	s := newSeam(t)
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+	tick(s.releaseTicks)
+	s.runnerEnds(true)
+
+	s.restart()
+	tick(s.releaseTicks)
+
+	s.wantNoNotification("after an automatic Upgrade that worked")
+}
+
+func TestAFailedUpgradeTheAdminStartedNotifiesNoOne(t *testing.T) {
+	s := newSeam(t)
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	s.github.publish("v1.3.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
+	s.runnerEnds(false)
+
+	s.restart()
+	s.github.publish("v1.2.0") // nothing newer: the check asks for no Upgrade
+	tick(s.releaseTicks)
+
+	s.wantNoNotification("after a failed Upgrade the Admin started")
+}

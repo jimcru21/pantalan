@@ -824,6 +824,92 @@ export const NodeSetupReady: StreamEnd = "ready";
 export const NodeSetupFailed: StreamEnd = "failed";
 
 //////////
+// source: upgrade.go
+
+/**
+ * Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs,
+ * whether this install can Upgrade, and the newest Release found.
+ */
+export interface Upgrade {
+  /**
+   * Running is the running Release, v1.2.3; for a development build
+   * the binary's version, like (devel).
+   */
+  running: string;
+  can_upgrade: boolean;
+  /**
+   * CantUpgradeReason says why it can't; "" when it can.
+   */
+  cant_upgrade_reason: domain.CantUpgrade;
+  /**
+   * Latest is the newest Release a check found, "" before one has;
+   * Newer is whether it is newer than Running, a Release; an install
+   * that can't Upgrade from the Dashboard is told too.
+   */
+  latest: string;
+  newer: boolean;
+  /**
+   * CheckedAt is when Pantalan last checked for a newer Release,
+   * missing before its first check; CheckError why that check failed,
+   * "" when it worked.
+   */
+  checked_at?: any /* time.Time */;
+  check_error: string;
+  /**
+   * State is where an Upgrade is; while it waits, WaitingFor is the
+   * work it waits for.
+   */
+  state: domain.UpgradeState;
+  waiting_for?: UpgradeWork;
+  /**
+   * LastUpgrade is how the last Upgrade ended, missing before any.
+   */
+  last_upgrade?: UpgradeResult;
+  /**
+   * Automatic is whether the daily check Upgrades to the newest
+   * Release; off by default.
+   */
+  automatic: boolean;
+}
+/**
+ * AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
+ */
+export interface AutomaticUpgrades {
+  automatic: boolean;
+}
+/**
+ * UpgradeWork is what a waiting Upgrade waits for: the Deployments
+ * building or starting, and the Backups and restores running.
+ */
+export interface UpgradeWork {
+  builds: number /* int */;
+  backups: number /* int */;
+  restores: number /* int */;
+}
+/**
+ * UpgradeResult is how an Upgrade ended.
+ */
+export interface UpgradeResult {
+  started_at: any /* time.Time */;
+  ended_at: any /* time.Time */;
+  /**
+   * From is the Release Upgraded from; To the one asked for, "" when
+   * the request named no Release the root runner accepts.
+   */
+  from: string;
+  to: string;
+  ok: boolean;
+  /**
+   * Error says why it failed; Step is the installer's step it failed
+   * at, "" when it failed before the installer ran; Log is the end of
+   * the installer's output.
+   */
+  error: string;
+  step: string;
+  log: string;
+}
+
+//////////
 // source: usage.go
 
 /**

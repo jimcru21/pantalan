@@ -225,6 +225,11 @@ describe("the Notifications panel", () => {
         kind: "node_status_worse",
         subject: { id: "b1", name: "build-1", project_id: "", project_name: "" },
       }),
+      aNotification({
+        id: "n7",
+        kind: "upgrade_failed",
+        subject: { id: "upgrade", name: "Upgrades", project_id: "", project_name: "" },
+      }),
     ]);
 
     const cards = within(
@@ -248,6 +253,7 @@ describe("the Notifications panel", () => {
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],
       ["Node status worse", "Open build-1", "/nodes/b1"],
+      ["Automatic Upgrade failed", "Open Upgrades", "/settings"],
     ]);
   });
 
@@ -257,7 +263,7 @@ describe("the Notifications panel", () => {
     const kinds = Object.entries(domain)
       .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
       .map(([, kind]) => kind as string);
-    expect(kinds).toHaveLength(7);
+    expect(kinds).toHaveLength(8);
     const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
 
     const cards = within(

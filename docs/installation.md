@@ -168,6 +168,64 @@ The installer compares the release it installs (the latest, or
 The unit file is rewritten on every run; your own changes in
 `/etc/systemd/system/pantalan.service.d/` are left alone.
 
+### Upgrade without SSH
+
+The Admin can Upgrade Pantalan from the Dashboard's Settings, on the
+Upgrades panel (see [administration](administration.md#upgrades)).
+Automation can do it over the API, with the Admin Token: `POST /api/v1/upgrade/check` finds the newest Release,
+then `POST /api/v1/upgrade` Upgrades to it. `GET /api/v1/upgrade` says
+whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
+from and to which Release, ok or not, the installer step it failed at and
+the end of the installer's output). It refuses with 409 while an Upgrade
+waits or runs, for a development build, for an install without the Upgrade
+units and when there's no newer Release.
+`PUT /api/v1/upgrade/automatic` turns automatic Upgrades on or off.
+
+An Upgrade restarts Pantalan, which would cut short a build, a Backup or
+a restore. So it first waits: until no Deployment is building or
+starting and no Backup or restore runs, `GET /api/v1/upgrade` says
+`waiting`, with what it waits for in `waiting_for` (counts of
+`builds`, `backups` and `restores`). A Deployment started while the
+Upgrade waits or runs stays queued, its log saying it waits for the
+Upgrade, and goes on once Pantalan is back. While the Upgrade runs, a new
+Backup or restore is refused with 409; a scheduled Backup is skipped,
+said in Pantalan's log, and taken at the next check after. A waiting
+Upgrade can't be cancelled.
+
+It is the upgrade above, run for you as root. The service runs as the
+unprivileged `pantalan` user, so it only writes the Release it wants to
+`/var/lib/pantalan/upgrade-request`. Two units the installer writes (and
+rewrites on every run) do the rest:
+
+- `pantalan-upgrade.path` watches that file and starts
+- `pantalan-upgrade.service`, a oneshot that runs `pantalan upgrade` as
+  root. It accepts only a plain `vX.Y.Z` newer than the installed Release,
+  downloads that Release's `install.sh` and `SHA256SUMS` from Pantalan's
+  release URL, checks the checksum and runs `sh install.sh --version vX.Y.Z`.
+  It leaves the result in `/var/lib/pantalan/upgrade-result.json` (the
+  last Upgrade's only) and removes the request.
+
+The installer stops when `pantalan-upgrade.path` doesn't start. A request
+the runner never ends (systemd stops it after 30 minutes) is dropped by
+Pantalan once it is 30 minutes old, and the Upgrade recorded as failed.
+
+An install made before these units existed has neither: `GET
+/api/v1/upgrade` says `cant_upgrade_reason: "no_unit"`. Run the install
+command once by hand to add them.
+
+**When an Upgrade leaves the Dashboard down.** An Upgrade that fails after
+the new binary is in place can leave the service stopped, with no API to
+ask why. Sign in over SSH and read the installer's log and the runner's:
+
+```sh
+sudo tail -n 100 /var/log/pantalan-install.log
+sudo journalctl -u pantalan-upgrade.service -n 100
+```
+
+Then fix the cause and run the install command again by hand, which
+resumes where the Upgrade stopped; or roll back as below. Nothing is
+rolled back for you.
+
 ### Rolling back
 
 The installer doesn't downgrade, because a newer release may have migrated
@@ -203,8 +261,8 @@ With `install.sh` downloaded as in [Install](#install):
 sudo sh install.sh --uninstall
 ```
 
-`--uninstall` stops and disables the service and removes its unit and
-`/usr/local/bin/pantalan`. It keeps everything else and lists what it kept:
+`--uninstall` stops and disables the service and removes its units (the
+Upgrade units too) and `/usr/local/bin/pantalan`. It keeps everything else and lists what it kept:
 `/etc/pantalan/` (settings and the Admin Token), `/var/lib/pantalan/` (the
 database, TLS certificate and builds), your `pantalan.service.d/` drop-ins,
 the app containers (`label=pantalan.app`, which listen only on loopback),

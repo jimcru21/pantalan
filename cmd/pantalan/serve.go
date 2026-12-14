@@ -126,6 +126,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// daily ticker of its own rather than hold the maintenance up.
 	dockerUpgrades := time.NewTicker(24 * time.Hour)
 	defer dockerUpgrades.Stop()
+	releaseChecks := time.NewTicker(24 * time.Hour)
+	defer releaseChecks.Stop()
 
 	_, dashboardPort, err := net.SplitHostPort(cfg.DashboardAddr)
 	if err != nil {
@@ -134,6 +136,13 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// The Dashboard's certificate is opened after Start, before anything
 	// is served: no Node setup asks for its key before.
 	var certs *dashtls.Manager
+
+	releases := github.New()
+	// Test-only: the GitHub API the latest Release is asked from. The
+	// installer harness points it at its fake release.
+	if api := getenv("PANTALAN_RELEASES_API_URL"); api != "" {
+		releases.API = api
+	}
 
 	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
@@ -156,6 +165,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Router:          router,
 		Certificates:    authorities,
 		GitHub:          github.New(),
+		Releases:        releases,
+		UpgradeUnit:     "/etc/systemd/system/pantalan-upgrade.path",
 		Webhook:         webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:          password.Hasher{},
 		Containers:      dockerAPI,
@@ -192,6 +203,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		IdleTicks:          idleTicks.C,
 		NodeTicks:          nodeTicks.C,
 		DockerUpgradeTicks: dockerUpgrades.C,
+		ReleaseTicks:       releaseChecks.C,
 		UsageTicks:         minuteTicks(ctx),
 		SampleTicks:        world.SampleTicks,
 		EventsBackoff:      world.EventsBackoff,

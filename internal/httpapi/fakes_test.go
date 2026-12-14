@@ -1321,6 +1321,8 @@ type fakeGitHub struct {
 	repos         map[int64][]domain.GitHubRepository // by installation ID
 	branches      map[string][]string                 // by "owner/repo", lowercase
 	used          []string                            // the tokens lists were asked with
+	latest        string                              // Pantalan's newest published Release
+	latestFailure string                              // non-empty: asking for latest fails with it
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -1367,6 +1369,30 @@ func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url 
 	}
 	g.webhooks[appID] = url
 	return nil
+}
+
+// publish is Pantalan's Release tag published on GitHub, the newest.
+func (g *fakeGitHub) publish(tag string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.latest = tag
+}
+
+// failLatest has asking for the newest Release fail with failure; ""
+// lets it answer again.
+func (g *fakeGitHub) failLatest(failure string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.latestFailure = failure
+}
+
+func (g *fakeGitHub) LatestRelease(context.Context) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.latestFailure != "" {
+		return "", fmt.Errorf("%w: GET /repos/jimcru21/pantalan/releases/latest: %s", service.ErrGitHub, g.latestFailure)
+	}
+	return g.latest, nil
 }
 
 func (g *fakeGitHub) fail(failure string) {

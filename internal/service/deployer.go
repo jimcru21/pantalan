@@ -41,8 +41,11 @@ type DeployerDeps struct {
 	// Notifications records a Notification for each failed Deployment;
 	// nil records none.
 	Notifications *NotificationService
-	DataDir       string // holds builds/ (scratch checkouts) and logs/
-	Log           *slog.Logger
+	// Upgrades holds Deployments while an Upgrade waits or runs; nil
+	// holds none.
+	Upgrades *UpgradeService
+	DataDir  string // holds builds/ (scratch checkouts) and logs/
+	Log      *slog.Logger
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 }
@@ -138,6 +141,12 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	if err != nil {
 		return d.finish(ctx, &dep, err)
 	}
+	done, err := d.deps.Upgrades.deploying(ctx, logs)
+	if err != nil {
+		logs.Close()
+		return err // Pantalan stops: still queued, it runs after the restart
+	}
+	defer done()
 	runErr := d.run(ctx, app, &dep, logs)
 	if runErr != nil {
 		fmt.Fprintf(logs, "==> deployment failed: %v\n", runErr)

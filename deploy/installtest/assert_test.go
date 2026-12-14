@@ -276,6 +276,8 @@ var fileLayout = []struct{ path, owner, mode, kind string }{
 	{"/var/lib/pantalan/pantalan.db", "pantalan:pantalan", "600", "regular file"},
 	{"/var/lib/pantalan/tls/key.pem", "pantalan:pantalan", "600", "regular file"},
 	{"/etc/systemd/system/pantalan.service", "root:root", "644", "regular file"},
+	{"/etc/systemd/system/pantalan-upgrade.path", "root:root", "644", "regular file"},
+	{"/etc/systemd/system/pantalan-upgrade.service", "root:root", "644", "regular file"},
 	{"/var/log/pantalan-install.log", "root:root", "600", "regular file"},
 }
 

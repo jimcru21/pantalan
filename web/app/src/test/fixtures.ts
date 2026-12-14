@@ -1,13 +1,27 @@
 // API fixtures, typed by the types generated from the Go structs: a field
 // renamed in Go breaks these at the type check, not at runtime.
 import type { Deployment, Domain, Project } from "@/api/generated/domain";
-import type { App, Database, GitHubConnection, LoginInfo } from "@/api/generated/httpapi";
+import type { App, Database, GitHubConnection, LoginInfo, Upgrade } from "@/api/generated/httpapi";
 
 export function aLoginInfo(fields: Partial<LoginInfo> = {}): LoginInfo {
   return {
     hostname: "node-1",
     address: "203.0.113.7:8443",
     admin_exists: true,
+    ...fields,
+  };
+}
+
+export function anUpgrade(fields: Partial<Upgrade> = {}): Upgrade {
+  return {
+    running: "v1.2.0",
+    can_upgrade: true,
+    cant_upgrade_reason: "",
+    latest: "",
+    newer: false,
+    check_error: "",
+    state: "idle",
+    automatic: false,
     ...fields,
   };
 }

@@ -250,6 +250,78 @@ removed, nor a Node while it is being set up.
 Once it is removed you can add a Build Node again, the same server or
 another.
 
+## Upgrades
+
+The Dashboard shows the **Release** Pantalan runs at the foot of the
+sidebar, linking to Settings, whose Upgrades panel shows it too; the API
+answers it at `GET /api/v1/upgrade`. A development build shows
+`(devel)` and can't be Upgraded.
+
+When a newer Release exists, the Upgrades panel offers **Upgrade to
+vX.Y.Z**. It asks you to confirm first and links that Release's changelog:
+read it, and any "Upgrading from" steps, before you go on. The Upgrade
+runs that Release's installer as root, exactly as a manual upgrade does
+(see [Upgrade without SSH](installation.md#upgrade-without-ssh)). It first
+waits for the builds, Backups and restores running, and Deployments you
+start meanwhile queue behind it; a banner on every page says what it waits
+for, such as "Waiting for 2 builds to end before upgrading". While it
+runs, a banner on every page says "Upgrading to vX.Y.Z… the Dashboard
+restarts"; the Dashboard reloads on its own once Pantalan answers with the
+new Release. If it hasn't after 5 minutes, the banner says the Upgrade
+didn't finish and gives the command to read the installer's log over SSH.
+
+The panel then shows the last Upgrade: when it ended, from and to which
+Release, and whether it worked. A failed one shows the installer step it
+failed at and the end of the installer's log, and offers **Upgrade
+again**: the installer resumes where it stopped. Nothing is rolled back for
+you; to go back, see [Rolling back](installation.md#rolling-back).
+
+An install made before the Upgrade units existed still checks for and
+shows a newer Release, but shows the one-time install command instead
+of the button: run it once over SSH, and later Upgrades need none.
+
+While an Upgrade runs, a new Backup or restore is refused, since the
+restart would cut it short; a scheduled Backup due then is skipped, said
+in Pantalan's log, and taken at the next check. If the root runner never
+ends the Upgrade (`pantalan-upgrade.path` isn't running, or systemd
+stopped the runner at its 30-minute timeout), Pantalan drops the request
+after 30 minutes and records the Upgrade as failed, so Deployments,
+Backups and Upgrades go on.
+
+Once a day Pantalan asks GitHub, without a credential, for its newest
+Release (`https://api.github.com/repos/jimcru21/pantalan/releases/latest`);
+Check now on the Upgrades panel, or `POST /api/v1/upgrade/check`, asks at
+once. When a newer Release exists the sidebar shows "vX.Y.Z available",
+and a dot when collapsed. The panel shows the newest Release and when
+Pantalan last checked. A failed check (no internet, GitHub's rate limit
+of 60 unauthenticated requests an hour) shows "Couldn't check" with the
+reason and when it tried; it makes no Notification and no sidebar mark,
+and keeps the newest Release found before. The answer is kept in memory:
+after a restart Pantalan knows no newer Release until its next check.
+
+### Automatic Upgrades
+
+The **Automatic Upgrades** switch on the Upgrades panel (off by default;
+`PUT /api/v1/upgrade/automatic` with `{"automatic": true}`, read as
+`automatic` in `GET /api/v1/upgrade`) has the daily check Upgrade
+Pantalan to the newest Release it finds, skipping Releases in between
+when need be. It is the same Upgrade as the button's: it waits for
+running builds, Backups and restores, and runs that Release's installer
+as root. Read each Release's changelog for "Upgrading from" steps anyway:
+an automatic Upgrade doesn't stop for them.
+
+A failed automatic Upgrade makes an `upgrade_failed` Notification,
+sent to the Notification Webhook too, saying from and to which Release,
+the installer step it failed at and why. Pantalan reads how the Upgrade
+ended as soon as the root runner is done with it, after the restart or,
+when the failure left it running, while still up; the next daily check
+then tries the Upgrade again. A failed
+Upgrade you started yourself makes no Notification: you are watching it.
+An Upgrade that leaves Pantalan down makes no Notification either, since
+nothing is left running to send one: as with a manual upgrade, see
+[Rolling back](installation.md#rolling-back) and the installer's log,
+`/var/log/pantalan-install.log`.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

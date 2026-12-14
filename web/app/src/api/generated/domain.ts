@@ -634,6 +634,12 @@ export const NotificationNodeStatusWorse: NotificationKind = "node_status_worse"
  */
 export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed";
 /**
+ * NotificationUpgradeFailed is an automatic Upgrade that failed, read
+ * from the root runner's result; an Upgrade the Admin started makes
+ * none.
+ */
+export const NotificationUpgradeFailed: NotificationKind = "upgrade_failed";
+/**
  * NotificationSubject is what a Notification is about, as it was named
  * when the Notification was recorded: the thing may since be renamed or
  * deleted.
@@ -679,6 +685,40 @@ export interface Project {
   name: string;
   created_at: string /* RFC 3339 */;
 }
+
+//////////
+// source: upgrade.go
+
+/**
+ * UpgradeState is where an Upgrade of Pantalan is.
+ */
+export type UpgradeState = string;
+export const UpgradeIdle: UpgradeState = "idle";
+/**
+ * UpgradeWaiting is an Upgrade waiting for the builds, Backups and
+ * restores running to end.
+ */
+export const UpgradeWaiting: UpgradeState = "waiting";
+/**
+ * UpgradeRunning is an Upgrade asked of the root runner, until it is
+ * done with it.
+ */
+export const UpgradeRunning: UpgradeState = "running";
+/**
+ * CantUpgrade says why an install can't Upgrade from the Dashboard; ""
+ * when it can.
+ */
+export type CantUpgrade = string;
+/**
+ * CantUpgradeDevel is a development build: it has no Release to
+ * Upgrade from.
+ */
+export const CantUpgradeDevel: CantUpgrade = "devel";
+/**
+ * CantUpgradeNoUnit is an install made before the installer set up
+ * the root runner's units; one manual run of the installer adds them.
+ */
+export const CantUpgradeNoUnit: CantUpgrade = "no_unit";
 
 //////////
 // source: usage.go

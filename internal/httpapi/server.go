@@ -64,6 +64,7 @@ type Deps struct {
 	// AdminToolsPort.
 	AdminTools     *service.AdminToolService
 	AdminToolsPort string
+	Upgrades       *service.UpgradeService
 	Log            *slog.Logger
 }
 
@@ -165,6 +166,10 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/notifications/webhook", h.notificationWebhook)
 	api.HandleFunc("PUT /api/v1/notifications/webhook", h.setNotificationWebhook)
 	api.HandleFunc("POST /api/v1/notifications/webhook/test", h.testNotificationWebhook)
+	api.HandleFunc("GET /api/v1/upgrade", h.upgrade)
+	api.HandleFunc("POST /api/v1/upgrade/check", h.checkReleases)
+	api.HandleFunc("POST /api/v1/upgrade", h.requestUpgrade)
+	api.HandleFunc("PUT /api/v1/upgrade/automatic", h.setAutomaticUpgrades)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)

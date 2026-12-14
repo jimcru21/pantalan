@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
 import type { Notification } from "@/api/generated/domain";
-import type { Node, UnseenNotifications } from "@/api/generated/httpapi";
+import type { Node, UnseenNotifications, Upgrade } from "@/api/generated/httpapi";
+import { anUpgrade } from "./fixtures";
 import { json, status, stubEventSource, stubFetch, type Api } from "./network";
 import { aNode } from "./node-fixtures";
 
@@ -38,13 +39,14 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
 }
 
 // The shell's session check finds the session live, its footer a
-// healthy Node and its bell nothing unseen, unless a test's api answers
+// healthy Node, its bell nothing unseen and its version a Release, unless a test's api answers
 // them otherwise.
 const liveSession: Api = {
   "GET /api/v1/sessions/current": () => status(204),
   "GET /api/v1/node": () => json<Node>(aNode()),
   "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
   "GET /api/v1/notifications": () => json<Notification[]>([]),
+  "GET /api/v1/upgrade": () => json<Upgrade>(anUpgrade()),
 };
 
 // No retries, so an error shows at once instead of after the backoff.

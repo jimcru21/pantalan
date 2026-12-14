@@ -17,6 +17,7 @@ packages:
       - node.go
       - notification.go
       - project.go
+      - upgrade.go
       - usage.go
       - volume.go
     preserve_comments: types
@@ -37,6 +38,7 @@ packages:
       - respond.go
       - sessions.go
       - stream_events.go
+      - upgrade.go
       - usage.go
       - volumes.go
     preserve_comments: types

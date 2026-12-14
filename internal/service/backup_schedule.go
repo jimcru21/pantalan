@@ -30,7 +30,8 @@ func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Tim
 // is on and which has had no scheduled attempt since the last 02:00, so a
 // new Database's first is taken once it runs. One that can't start it
 // notifies, unless it is starting or busy with a Backup or a restore,
-// which the next check tries again, or deleted.
+// or an Upgrade of Pantalan runs, which the next check tries again, or
+// deleted.
 func (s *DatabaseService) backUpDue(ctx context.Context) {
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
@@ -49,6 +50,9 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		switch {
 		case errors.Is(err, errNotUp):
 			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: it isn't running")
+			continue
+		case errors.Is(err, errUpgrading):
+			s.deps.Log.Info("scheduled Backup skipped while an Upgrade of Pantalan runs; the next check takes it", "database", listed.ID)
 			continue
 		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, domain.ErrNotFound):
 			continue
