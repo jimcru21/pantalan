@@ -1,33 +1,25 @@
 import { useUpdateApp } from "@/api/app-mutations";
 import { useDeploy } from "@/api/deployments";
 import type { App } from "@/api/generated/domain";
-import { AppForm, valuesOf } from "@/apps/AppForm";
+import { valuesOf } from "@/apps/AppFields";
+import { AppForm } from "@/apps/AppForm";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 
 /**
- * The App page's Edit: a modal dialog holding the App form, starting from
- * the App's settings. It mounts only while open, so each opening starts
- * from what the App has now. Saving starts no Deployment: the settings
- * take effect on the next one, but a new Project or name applies to the
- * live one at once. Domains have their own tab.
- *
- * With `fix`, it is the way out of a failed Deployment: it opens as
- * `fix.label`, says what failed, and Save deploys too.
+ * The way out of a failed Deployment: a modal dialog holding the App form,
+ * starting from the App's settings, that opens as `fix.label`, says what
+ * failed, and whose Save saves, then deploys. It mounts only while open,
+ * so each opening starts from what the App has now. Settings are otherwise
+ * edited in place on the App's Settings tab.
  */
-export function EditAppButton({
-  app,
-  fix,
-}: {
-  app: App;
-  fix?: { label: string; failure: string };
-}) {
+export function EditAppButton({ app, fix }: { app: App; fix: { label: string; failure: string } }) {
   const update = useUpdateApp(app.id);
   const deploy = useDeploy(app.id);
 
   return (
     <Dialog
-      label={fix?.label ?? "Edit"}
+      label={fix.label}
       openerClass={buttonClass.small}
       width="lg"
       lazy
@@ -45,17 +37,13 @@ export function EditAppButton({
             bare
             movable
             initial={valuesOf(app)}
-            submitLabel={fix ? "Save and deploy" : "Save"}
+            submitLabel="Save and deploy"
             onCancel={close}
-            note={
-              fix
-                ? `The newest Deployment failed: ${fix.failure} Saving starts a new Deployment.`
-                : "Changes take effect on the next Deployment, but a new Project or name applies to the live one at once. Saving doesn't deploy."
-            }
+            note={`The newest Deployment failed: ${fix.failure} Saving starts a new Deployment.`}
             onSubmit={(settings) =>
               update
                 .mutateAsync(settings)
-                .then(() => fix && deploy.mutateAsync({}))
+                .then(() => deploy.mutateAsync({}))
                 .then(() => close())
             }
             error={update.error ?? deploy.error}

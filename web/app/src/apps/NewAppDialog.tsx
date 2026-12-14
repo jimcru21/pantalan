@@ -1,7 +1,8 @@
 import { useNavigate } from "react-router";
 import { useCreateApp } from "@/api/app-mutations";
 import { BuildImage } from "@/api/generated/domain";
-import { AppForm, newApp } from "@/apps/AppForm";
+import { newApp } from "@/apps/AppFields";
+import { AppForm } from "@/apps/AppForm";
 import { Modal, type DialogParts } from "@/components/dialog";
 
 /**
