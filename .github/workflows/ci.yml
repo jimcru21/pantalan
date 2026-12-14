@@ -189,6 +189,12 @@ jobs:
           path: ${{ runner.temp }}/installtest-images
           key: installtest-images-${{ matrix.distro }}-${{ matrix.arch }}-${{ hashFiles('deploy/installtest/images/**') }}
 
+      # Each Node's systemd takes inotify instances (a path unit one of
+      # its own), all counted against the runner's root: the default 128
+      # runs out with every path's Node up at once.
+      - name: Raise the inotify instance limit
+        run: sudo sysctl -w fs.inotify.max_user_instances=1024
+
       - name: Installer paths
         env:
           INSTALLTEST_DISTROS: ${{ matrix.distro }}
