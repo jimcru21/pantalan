@@ -22,6 +22,14 @@ _Avoid_: Builder, build agent, build server
 The part of Pantalan that runs on an added **Node** and does Pantalan's work there. An added Node whose Node agent isn't connected can't be reached.
 _Avoid_: Daemon, worker, build agent
 
+**Release**:
+A published version of Pantalan, named like v1.2.3, that it is installed or **Upgraded** to. Every **Node agent** runs the Release Pantalan runs.
+_Avoid_: Version (alone), build, tag
+
+**Upgrade**:
+Pantalan, on the **Node** it is installed on, moving to a newer **Release**: when the **Admin** asks, or on its own once a day when the Admin has turned automatic Upgrades on. It waits for running builds, **Backups** and restores, never moves to an older Release and leaves that Node's Docker alone; added Nodes' Node agents follow on their own. Docker's daily package upgrade on an added Node is a Docker upgrade, not an Upgrade.
+_Avoid_: Update, self-update, auto-update
+
 **Public IP**:
 The IPv4 address the internet reaches an **App Node** at. A Domain's DNS A record points at it.
 _Avoid_: Node IP, server IP, external IP
@@ -141,7 +149,7 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 ### Notifications
 
 **Notification**:
-A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, or a **Build Node**'s setup fails. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
+A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or an automatic **Upgrade** fails. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
 **Notification Webhook**:
