@@ -17,8 +17,8 @@ import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
+import { Release } from "@/components/release";
 import { Connection } from "@/shell/Connection";
-import { UpgradeBanner } from "@/shell/UpgradeBanner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
@@ -172,7 +172,7 @@ export function Shell() {
             />
             <Label collapsed={collapsed}>Collapse</Label>
           </button>
-          {version && (
+          {upgrade && (
             <RailTip collapsed={collapsed} tip={`Pantalan ${version}`}>
               <Link
                 to="/settings"
@@ -180,7 +180,14 @@ export function Shell() {
                 className={cn(navItem, "relative text-xs text-sidebar-foreground/70")}
               >
                 <Tag aria-hidden className="size-4.5 flex-none" />
-                <Label collapsed={collapsed}>{version}</Label>
+                <Label collapsed={collapsed}>
+                  <Release name={upgrade.running} />
+                  {upgrade.newer && (
+                    <>
+                      , <Release name={upgrade.latest} /> available
+                    </>
+                  )}
+                </Label>
                 {upgrade?.newer && collapsed && (
                   <span
                     aria-hidden
@@ -193,7 +200,6 @@ export function Shell() {
         </div>
       </aside>
       <div className="min-w-0">
-        <UpgradeBanner />
         <Outlet />
       </div>
       {signOut.isError && (
@@ -232,7 +238,7 @@ function RailTip({
 
 // A sidebar label: hidden from sight on the icon rail (and on a phone), but still the
 // accessible name of its link or button.
-function Label({ collapsed, children }: { collapsed: boolean; children: string }) {
+function Label({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
   return <span className={cn("max-sm:sr-only", collapsed && "sr-only")}>{children}</span>;
 }
 

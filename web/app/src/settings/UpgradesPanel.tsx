@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CantUpgradeDevel, CantUpgradeNoUnit, UpgradeIdle } from "@/api/generated/domain";
 import type { Upgrade } from "@/api/generated/httpapi";
 import {
   useCheckReleases,
@@ -10,6 +11,7 @@ import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
 import { Facts, Panel } from "@/components/panel";
+import { Release } from "@/components/release";
 import { Spinner } from "@/components/spinner";
 import { Time } from "@/components/time";
 
@@ -29,7 +31,8 @@ export function UpgradesPanel() {
     <Panel
       title="Upgrades"
       action={
-        upgrade?.can_upgrade && (
+        upgrade &&
+        upgrade.cant_upgrade_reason !== CantUpgradeDevel && (
           <button
             type="button"
             disabled={check.isPending}
@@ -46,15 +49,14 @@ export function UpgradesPanel() {
         <>
           <Facts
             facts={[
-              ["Running", <span className="font-mono">{upgrade.running}</span>],
+              ["Running", <Release name={upgrade.running} />],
               [
                 "Newest",
                 upgrade.latest ? (
-                  <span className="font-mono">
-                    {upgrade.newer
-                      ? `${upgrade.latest} available`
-                      : `${upgrade.latest}, up to date`}
-                  </span>
+                  <>
+                    <Release name={upgrade.latest} />
+                    {upgrade.newer ? " available" : ", up to date"}
+                  </>
                 ) : (
                   "Not checked yet"
                 ),
@@ -70,9 +72,10 @@ export function UpgradesPanel() {
           {last && (
             <div className="grid gap-2 border-t px-4 py-3 text-meta">
               <p className={last.ok ? "m-0" : "m-0 text-destructive [overflow-wrap:anywhere]"}>
+                <Release name={last.from} /> to <Release name={last.to || "?"} />
                 {last.ok
-                  ? `${last.from} to ${last.to}, done`
-                  : `${last.from} to ${last.to || "?"} failed${last.step ? ` at ${last.step}` : ""}: ${last.error}`}
+                  ? ", done"
+                  : ` failed${last.step ? ` at ${last.step}` : ""}: ${last.error}`}
               </p>
               {!last.ok && last.log && (
                 <pre className="m-0 max-h-60 overflow-auto rounded-sm border bg-background px-3 py-2 font-mono text-code whitespace-pre-wrap">
@@ -86,12 +89,12 @@ export function UpgradesPanel() {
               Couldn't check: {upgrade.check_error}
             </p>
           )}
-          {upgrade.cant_upgrade_reason === "devel" && (
+          {upgrade.cant_upgrade_reason === CantUpgradeDevel && (
             <p className="m-0 border-t px-4 py-3 text-meta text-muted-foreground">
               Development build: can't be Upgraded.
             </p>
           )}
-          {upgrade.cant_upgrade_reason === "no_unit" && (
+          {upgrade.cant_upgrade_reason === CantUpgradeNoUnit && (
             <div className="grid gap-2 border-t px-4 py-3 text-meta">
               <p className="m-0 text-muted-foreground">
                 To Upgrade from the Dashboard, run the installer once on the Node, over SSH:
@@ -105,7 +108,7 @@ export function UpgradesPanel() {
             </div>
           )}
           {upgrade.can_upgrade && <AutomaticUpgrades automatic={upgrade.automatic} />}
-          {upgrade.newer && upgrade.state === "idle" && (
+          {upgrade.can_upgrade && upgrade.newer && upgrade.state === UpgradeIdle && (
             <div className="border-t px-4 py-3">
               <UpgradeButton
                 upgrade={upgrade}
@@ -135,9 +138,9 @@ function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
           checked={automatic}
           disabled={save.isPending}
           onChange={(e) => save.mutate({ automatic: e.target.checked })}
-          className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
+          className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-primary checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
         />
-        Automatic upgrades
+        Automatic Upgrades
       </label>
       <p className="m-0 text-muted-foreground">
         Once a day, Upgrade to the newest Release found. A failed one makes a Notification.
@@ -161,7 +164,7 @@ function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) 
       {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
-            Upgrade to {upgrade.latest}?
+            Upgrade to <Release name={upgrade.latest} />?
           </h2>
           <div id={descriptionId} className="grid gap-2 text-meta">
             <p className="m-0">

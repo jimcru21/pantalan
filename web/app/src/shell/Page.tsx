@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { cn } from "@/lib/utils";
+import { UpgradeBanner } from "@/shell/UpgradeBanner";
 
 /** A link to another page, by its address and what it's called. */
 export type Crumb = { to: string; label: string };
@@ -85,6 +86,7 @@ export function Page({
       </div>
       {/* Room at the foot for a floating notice (ReadError), so it covers nothing. */}
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 p-6 has-[[data-floating]]:pb-36 max-sm:p-4 max-sm:has-[[data-floating]]:pb-48">
+        <UpgradeBanner />
         {children}
       </div>
     </main>

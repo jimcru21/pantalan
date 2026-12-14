@@ -2,6 +2,7 @@
 // the newest one.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
+import { UpgradeIdle } from "@/api/generated/domain";
 import type { AutomaticUpgrades, Upgrade } from "@/api/generated/httpapi";
 import { upgradeAutomaticPath, upgradeCheckPath, upgradePath } from "@/api/paths";
 
@@ -18,7 +19,7 @@ export function useUpgrade() {
     queryFn: () => request<Upgrade>(upgradePath),
     refetchInterval: (query) => {
       const state = query.state.data?.state;
-      return state !== undefined && state !== "idle" && upgradePollMs;
+      return state !== undefined && state !== UpgradeIdle && upgradePollMs;
     },
   });
 }

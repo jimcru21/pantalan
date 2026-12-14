@@ -17,6 +17,9 @@ function upgradeApi(upgrade: Upgrade): Api {
   };
 }
 
+// The banner following an Upgrade, at the top of the page's content.
+const banner = () => screen.findByRole("status", { name: "Upgrade" });
+
 const devel = anUpgrade({ running: "(devel)", can_upgrade: false, cant_upgrade_reason: "devel" });
 const twoHoursAgo = () => new Date(Date.now() - 2 * 3600_000).toISOString();
 const newer = () =>
@@ -92,7 +95,8 @@ describe("the Upgrades panel", () => {
     renderApp("/settings", { api: upgradeApi(newer()) });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText("v1.3.0 available")).toBeInTheDocument();
+    expect(await within(panel).findByText(/available/)).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Newestv1.3.0 available");
     expect(panel).toHaveTextContent("Last checked2h ago");
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
   });
@@ -103,7 +107,8 @@ describe("the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText("v1.2.0, up to date")).toBeInTheDocument();
+    expect(await within(panel).findByText(/up to date/)).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Newestv1.2.0, up to date");
   });
 
   it("says Pantalan hasn't checked yet", async () => {
@@ -136,7 +141,8 @@ describe("the Upgrades panel", () => {
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     await user.click(await within(panel).findByRole("button", { name: "Check now" }));
 
-    expect(await within(panel).findByText("v1.3.0 available")).toBeInTheDocument();
+    expect(await within(panel).findByText(/available/)).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Newestv1.3.0 available");
     expect(
       await screen.findByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" }),
     ).toBeInTheDocument();
@@ -181,7 +187,7 @@ describe("automatic Upgrades", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    const toggle = await within(panel).findByRole("switch", { name: "Automatic upgrades" });
+    const toggle = await within(panel).findByRole("switch", { name: "Automatic Upgrades" });
     expect(toggle).not.toBeChecked();
 
     await user.click(toggle);
@@ -226,9 +232,7 @@ describe("Upgrading from the Upgrades panel", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Upgrade" }));
 
-    expect(
-      await screen.findByText("Upgrading to v1.3.0… the Dashboard restarts."),
-    ).toBeInTheDocument();
+    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
     expect(calls.filter((c) => c.method === "POST" && c.path === "/api/v1/upgrade")).toHaveLength(
       1,
     );
@@ -238,13 +242,23 @@ describe("Upgrading from the Upgrades panel", () => {
   it("shows the one-time install command on an install without the units", async () => {
     renderApp("/settings", {
       api: upgradeApi(
-        anUpgrade({ can_upgrade: false, cant_upgrade_reason: "no_unit", latest: "v1.3.0" }),
+        anUpgrade({
+          can_upgrade: false,
+          cant_upgrade_reason: "no_unit",
+          latest: "v1.3.0",
+          newer: true,
+        }),
       ),
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     expect(await within(panel).findByText(/sudo sh install.sh/)).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
     expect(within(panel).queryByRole("button", { name: /Upgrade/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" }),
+    ).toBeInTheDocument();
   });
 
   it("offers neither the button nor the command on a development build", async () => {
@@ -275,7 +289,7 @@ describe("Upgrading from the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText("v1.1.0 to v1.2.0, done")).toBeInTheDocument();
+    await waitFor(() => expect(panel).toHaveTextContent("v1.1.0 to v1.2.0, done"));
     expect(panel).toHaveTextContent("Last Upgrade2h ago");
   });
 
@@ -297,11 +311,11 @@ describe("Upgrading from the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(
-      await within(panel).findByText(
+    await waitFor(() =>
+      expect(panel).toHaveTextContent(
         "v1.2.0 to v1.3.0 failed at Migrating the database: exit status 1",
       ),
-    ).toBeInTheDocument();
+    );
     expect(within(panel).getByText("pantalan: migrate: disk full")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Upgrade again" })).toBeEnabled();
     expect(within(panel).queryByRole("button", { name: /Roll back/ })).not.toBeInTheDocument();
@@ -311,12 +325,12 @@ describe("Upgrading from the Upgrades panel", () => {
 describe("the Upgrade banner", () => {
   const upgrading = () => ({ ...newer(), state: "running" });
 
-  it("shows on every page while an Upgrade runs", async () => {
-    renderApp("/", { api: upgradeApi(upgrading()) });
+  it.each(["/", "/settings"])("shows on %s while an Upgrade runs, in the page", async (path) => {
+    renderApp(path, { api: upgradeApi(upgrading()) });
 
-    expect(
-      await screen.findByText("Upgrading to v1.3.0… the Dashboard restarts."),
-    ).toBeInTheDocument();
+    const shown = await banner();
+    expect(shown).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(screen.getByRole("main")).toContainElement(shown);
   });
 
   it("says what a waiting Upgrade waits for", async () => {
@@ -347,11 +361,11 @@ describe("the Upgrade banner", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let answer = () => json<Upgrade>(upgrading());
     renderApp("/", { api: { ...upgradeApi(upgrading()), "GET /api/v1/upgrade": () => answer() } });
-    await screen.findByText("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
 
     answer = () => status(502);
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(screen.getByText("Upgrading to v1.3.0… the Dashboard restarts.")).toBeInTheDocument();
+    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
     expect(reloadPage).not.toHaveBeenCalled();
 
     answer = () => json<Upgrade>(anUpgrade({ running: "v1.3.0" }));
@@ -362,13 +376,13 @@ describe("the Upgrade banner", () => {
   it("says after 5 minutes that the Upgrade didn't finish, and how to read the installer's log", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderApp("/", { api: upgradeApi(upgrading()) });
-    await screen.findByText("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
 
     await act(() => vi.advanceTimersByTimeAsync(4 * 60_000));
     expect(screen.queryByText(/didn't finish/)).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(60_000));
 
-    expect(await screen.findByText(/The Upgrade to v1.3.0 didn't finish/)).toBeInTheDocument();
+    expect(await banner()).toHaveTextContent("The Upgrade to v1.3.0 didn't finish");
     expect(screen.getByText("sudo tail -n 100 /var/log/pantalan-install.log")).toBeInTheDocument();
   });
 });
