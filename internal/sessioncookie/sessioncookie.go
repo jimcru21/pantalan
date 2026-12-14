@@ -35,8 +35,10 @@ func Clear(w http.ResponseWriter) {
 }
 
 // cookie is the session cookie with every attribute the spec fixes:
-// __Host- prefix, Secure, HttpOnly, SameSite=Strict, Path=/ and no
-// Domain. Without MaxAge or Expires it lasts the browser session.
+// __Host- prefix, Secure, HttpOnly, SameSite=Lax, Path=/ and no
+// Domain. Without MaxAge or Expires it lasts the browser session. Lax, not
+// Strict: GitHub's redirects back (connecting GitHub) are cross-site, and
+// a Strict cookie would land them on sign-in, losing the manifest's state.
 func cookie(token string) *http.Cookie {
 	return &http.Cookie{
 		Name:     Name,
@@ -44,6 +46,6 @@ func cookie(token string) *http.Cookie {
 		Path:     "/",
 		Secure:   true,
 		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	}
 }
