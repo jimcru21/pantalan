@@ -7,6 +7,17 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-14
+
+Pantalan works exactly as in 0.3.0: only its installer tests changed, so
+upgrading is optional.
+
+### Fixed
+
+- The installer tests no longer fail now and then on Debian 12: they sent
+  a one-byte body with every `GET`, which Go's HTTP/2 server answers with
+  a stream reset that Debian 12's curl 7.88 takes for an error.
+
 ## [0.3.0] - 2026-12-14
 
 Builds can run on a second server, a Build Node, and every App, Database
@@ -177,7 +188,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/jimcru21/pantalan/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jimcru21/pantalan/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jimcru21/pantalan/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jimcru21/pantalan/releases/tag/v0.1.0
