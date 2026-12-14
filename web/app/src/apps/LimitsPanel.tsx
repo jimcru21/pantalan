@@ -3,7 +3,7 @@ import { useUpdateApp } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import { useNodeCapacity } from "@/api/databases";
 import type { App } from "@/api/generated/httpapi";
-import { limitFields, limitOf, settingsOf, valuesOf } from "@/apps/AppForm";
+import { limitFields, limitOf, settingsWith, valuesOf } from "@/apps/AppForm";
 import {
   buttonClass,
   errorsFor,
@@ -47,7 +47,7 @@ export function LimitsPanel({ app }: { app: App }) {
     setNotNumber(refused);
     if (refused) return focusFieldOf(form.current, refused);
     update
-      .mutateAsync(settingsOf({ ...valuesOf(app), ...values }))
+      .mutateAsync(settingsWith(app, "limits", { ...saved, ...values }))
       .catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
