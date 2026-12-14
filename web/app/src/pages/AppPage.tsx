@@ -34,6 +34,7 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { GeneralPanel } from "@/apps/GeneralPanel";
 import { LimitsPanel } from "@/apps/LimitsPanel";
+import { BuildPanel } from "@/apps/BuildPanel";
 import { PortPanel } from "@/apps/PortPanel";
 import { SourcePanel } from "@/apps/SourcePanel";
 import { EnvVars } from "@/apps/EnvVars";
@@ -655,6 +656,7 @@ export function AppSettingsTab() {
       </Panel>
       <GeneralPanel app={app} offline={offline} />
       <SourcePanel app={app} offline={offline} />
+      <BuildPanel app={app} offline={offline} />
       <PortPanel app={app} detected={live?.port} offline={offline} />
       <LimitsPanel app={app} offline={offline} />
       <ApiPanel app={app} />
