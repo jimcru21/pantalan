@@ -52,8 +52,8 @@ func TestSigningInSetsTheSessionCookie(t *testing.T) {
 		t.Fatalf("POST /api/v1/sessions with the right password = %d %q, want 204", got.status, got.body)
 	}
 	c := sessionCookie(t, got)
-	if c.Name != "__Host-pantalan_session" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.Domain != "" {
-		t.Errorf("session cookie = %q, want __Host- prefix, Secure, HttpOnly, SameSite=Strict, Path=/ and no Domain", c.String())
+	if c.Name != "__Host-pantalan_session" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
+		t.Errorf("session cookie = %q, want __Host- prefix, Secure, HttpOnly, SameSite=Lax, Path=/ and no Domain", c.String())
 	}
 	if c.Value == "" || c.MaxAge != 0 || !c.Expires.IsZero() {
 		t.Errorf("session cookie = %q, want a token that lasts the browser session", c.String())

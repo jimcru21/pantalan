@@ -306,8 +306,11 @@ Auth surfaces on the one listener:
   and stores only its SHA-256 hex in `sessions`. The cookie, which
   `internal/sessioncookie` sets, reads and clears for both `httpapi` (which
   issues it) and `dashboard` (whose page gate reads it), is
-  `__Host-pantalan_session; Path=/; Secure; HttpOnly; SameSite=Strict`, with
+  `__Host-pantalan_session; Path=/; Secure; HttpOnly; SameSite=Lax`, with
   no expiry: the server ends a session after 1 h idle or 24 h in all.
+  Lax, so GitHub's cross-site redirects back to the Dashboard (connecting
+  GitHub, installing its App) arrive signed in; cross-site POSTs still go
+  without it, and every GET only reads.
   `last_seen_at` is rewritten at most once a minute. Nothing is cached in
   memory, so `admin reset-password` (which deletes every session) signs the
   browser out on its next request. Every page behind sign-in checks
