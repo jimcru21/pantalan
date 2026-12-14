@@ -1134,6 +1134,208 @@ describe("an App's Port", () => {
   });
 });
 
+describe("an App's Source", () => {
+  const app = anApp({
+    id: "app7",
+    name: "shop",
+    repo_url: "https://github.com/example/shop.git",
+    branch: "main",
+    port: 3000,
+    cpu_limit: 1.5,
+  });
+  const image = anApp({
+    ...app,
+    repo_url: "",
+    branch: "",
+    build_type: "image",
+    image: "ghcr.io/example/shop:1",
+    registry_username: "example-bot",
+  });
+  const sourceApi = (a: App = app): Api => ({
+    ...appPageApi(a, []),
+    ...projectsListApi([aProject()]),
+    ...noConnections,
+  });
+  async function openSource(api: Api, path = "/apps/app7/settings") {
+    const view = renderApp(path, { api });
+    const panel = await screen.findByRole("region", { name: "Source" });
+    return { ...view, panel, p: within(panel) };
+  }
+  // Answers a PUT with the App as saved, keeping each body sent in sent.
+  const saving = (sent: AppSettings[], a: App = app): Api => ({
+    "PUT /api/v1/apps/app7": async (req) => {
+      const body = (await req.json()) as AppSettings;
+      sent.push(body);
+      return json<App>({ ...a, ...body } as App);
+    },
+  });
+
+  it("is edited in place on the Settings tab, saving every other setting as it is and deploying nothing", async () => {
+    const sent: AppSettings[] = [];
+    const { user, p, calls } = await openSource({ ...sourceApi(), ...saving(sent) });
+
+    const form = within(p.getByRole("form", { name: "Source" }));
+    expect(await form.findByLabelText("Repository")).toHaveValue(
+      "https://github.com/example/shop.git",
+    );
+    expect(p.getByText(/Takes effect on the next Deployment/)).toBeInTheDocument();
+    await user.clear(p.getByLabelText("Repository"));
+    await user.type(p.getByLabelText("Repository"), "https://github.com/example/store.git");
+    await user.clear(p.getByLabelText("Branch"));
+    await user.type(p.getByLabelText("Branch"), "release");
+    await user.click(p.getByRole("button", { name: "Save Source" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent).toEqual([
+      {
+        project_id: "p1",
+        name: "shop",
+        repo_url: "https://github.com/example/store.git",
+        branch: "release",
+        build_type: "dockerfile",
+        image: "",
+        registry_username: "",
+        registry_password: "",
+        port: 3000,
+        dockerfile_path: "",
+        docker_context: "",
+        build_stage: "",
+        cpu_limit: 1.5,
+      } satisfies AppSettings,
+    ]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7",
+    ]);
+  });
+
+  it("opens a saved Image App on the Image side, its registry login shown but never its Password, which saving blank keeps", async () => {
+    const sent: AppSettings[] = [];
+    const { user, p } = await openSource({ ...sourceApi(image), ...saving(sent, image) });
+
+    expect(await p.findByLabelText("Image")).toHaveValue("ghcr.io/example/shop:1");
+    expect(p.getByRole("tab", { name: "Docker image" })).toHaveAttribute("aria-selected", "true");
+    expect(p.getByLabelText("Username")).toHaveValue("example-bot");
+    const password = p.getByLabelText("Password");
+    expect(password).toHaveValue("");
+    expect(password).toHaveAccessibleDescription(/Leave it empty to keep the saved one/);
+    await user.click(p.getByRole("button", { name: "Save Source" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent[0]).toMatchObject({
+      build_type: "image",
+      image: "ghcr.io/example/shop:1",
+      registry_username: "example-bot",
+      registry_password: "",
+    });
+  });
+
+  it("switches a git App to an Image", async () => {
+    const sent: AppSettings[] = [];
+    const { user, p } = await openSource({ ...sourceApi(), ...saving(sent) });
+
+    await p.findByLabelText("Repository");
+    await user.click(p.getByRole("tab", { name: "Docker image" }));
+    await user.type(p.getByLabelText("Image"), "ghcr.io/example/shop:2");
+    await user.click(p.getByRole("button", { name: "Save Source" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent[0]).toMatchObject({ build_type: "image", image: "ghcr.io/example/shop:2" });
+  });
+
+  it("switches a saved Image App to a git Source", async () => {
+    const sent: AppSettings[] = [];
+    const { user, p } = await openSource({ ...sourceApi(image), ...saving(sent, image) });
+
+    await p.findByLabelText("Image");
+    await user.click(p.getByRole("tab", { name: "Git URL" }));
+    await user.type(p.getByLabelText("Repository"), "https://github.com/example/shop.git");
+    await user.type(p.getByLabelText("Branch"), "main");
+    await user.click(p.getByRole("button", { name: "Save Source" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent[0]).toMatchObject({
+      build_type: "dockerfile",
+      repo_url: "https://github.com/example/shop.git",
+      branch: "main",
+    });
+  });
+
+  it.each([
+    [
+      "Repository",
+      app,
+      "Repository",
+      "repo_url",
+      "https://example.com/nope",
+      "repo_url must be a git URL",
+    ],
+    ["Image", image, "Image", "image", "nginx:", "image is not a valid reference"],
+    [
+      "half-given registry login",
+      image,
+      "Username",
+      "registry_password",
+      "other-bot",
+      "a registry username needs its password",
+    ],
+  ] as const)(
+    "shows a refused %s beside its field, keeping what was typed",
+    async (_, a, label, field, typed, error) => {
+      const { user, p } = await openSource({
+        ...sourceApi(a),
+        "PUT /api/v1/apps/app7": fieldError(400, field, error),
+      });
+
+      const input = await p.findByLabelText(label);
+      await user.clear(input);
+      await user.type(input, typed);
+      await user.click(p.getByRole("button", { name: "Save Source" }));
+
+      expect(await p.findByText(error)).toBeVisible();
+      const refused = p.getByRole("form", { name: "Source" }).querySelector(`[name=${field}]`);
+      expect(refused).toHaveAttribute("aria-invalid", "true");
+      expect(refused).toHaveFocus();
+      expect(input).toHaveValue(typed);
+      expect(p.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("turns Save off while saving", async () => {
+    const { user, p } = await openSource({
+      ...sourceApi(),
+      "PUT /api/v1/apps/app7": () => new Promise<Response>(() => {}),
+    });
+
+    await p.findByLabelText("Repository");
+    await user.click(p.getByRole("button", { name: "Save Source" }));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: /Save Source/ })).toBeDisabled());
+  });
+
+  it("is off while Pantalan can't be reached", async () => {
+    const api = sourceApi();
+    const route = "GET /api/v1/apps/app7";
+    let down = false;
+    const { p } = await openSource({
+      ...api,
+      [route]: (request: Request) => {
+        if (down) throw new TypeError("Failed to fetch");
+        return api[route]!(request);
+      },
+    });
+    const repo = await p.findByLabelText("Repository");
+    expect(p.getByRole("button", { name: "Save Source" })).toBeEnabled();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: "Save Source" })).toBeDisabled());
+    expect(repo).toBeDisabled();
+  });
+});
+
 describe("the Settings tab's panels", () => {
   const app = anApp({ id: "app7", name: "shop" });
   const api = { ...appPageApi(app), ...projectsListApi([aProject()]), ...noConnections };
@@ -1145,6 +1347,13 @@ describe("the Settings tab's panels", () => {
       name: "Port",
     });
     await vi.waitFor(() => expect(port).toHaveFocus());
+  });
+
+  it("each have an address: opening the tab at #source focuses its first field", async () => {
+    renderApp("/apps/app7/settings#source", { api });
+
+    const source = await screen.findByRole("region", { name: "Source" });
+    await vi.waitFor(() => expect(within(source).getByLabelText("Repository")).toHaveFocus());
   });
 
   it("each have an address: opening the tab at #limits focuses the CPU limit field", async () => {

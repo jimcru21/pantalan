@@ -52,9 +52,9 @@ const gitHubFails = () =>
 describe("the App form's GitHub source", () => {
   it("opens with the Connection preselected and picks a repo, then a branch, starting on its default", async () => {
     const { user, calls, dialog } = await openNewApp({
+      ...appPageApi(anApp({ id: "app9" }), []),
       ...githubApi([acme]),
       "POST /api/v1/apps": () => json<App>(anApp({ id: "app9" }), { status: 201 }),
-      ...appPageApi(anApp({ id: "app9" }), []),
     });
     const d = within(dialog);
 

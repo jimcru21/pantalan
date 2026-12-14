@@ -35,6 +35,7 @@ import { EditEnvButton } from "@/apps/EditEnvButton";
 import { GeneralPanel } from "@/apps/GeneralPanel";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { PortPanel } from "@/apps/PortPanel";
+import { SourcePanel } from "@/apps/SourcePanel";
 import { EnvVars } from "@/apps/EnvVars";
 import {
   appLooks,
@@ -430,7 +431,7 @@ function FirstDeploy({ app, base }: { app: App; base: string }) {
           <Mono>{app.repo_url}</Mono> on <Mono>{app.branch}</Mono>
         </>
       ),
-      `${base}/settings`,
+      `${base}/settings#source`,
     ],
     ["Port", app.port ? <Mono>{app.port}</Mono> : "Detected on deploy", `${base}/settings#port`],
     ["Env vars", app.env_names.length ? `${app.env_names.length} set` : "None yet", `${base}/env`],
@@ -625,7 +626,7 @@ export function AppVolumesTab() {
 
 /**
  * The Settings tab: the App's settings, then deleting it, set apart.
- * Opened at a panel's anchor (#port), it scrolls to that panel and
+ * Opened at a panel's anchor (#source), it scrolls to that panel and
  * focuses its first field.
  */
 export function AppSettingsTab() {
@@ -633,8 +634,18 @@ export function AppSettingsTab() {
   const { hash, key } = useLocation();
   useEffect(() => {
     const panel = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
-    panel?.scrollIntoView?.({ block: "start" });
-    panel?.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+    if (!panel) return;
+    panel.scrollIntoView?.({ block: "start" });
+    const focusFirst = () => {
+      const field = panel.querySelector<HTMLElement>("input, select, textarea");
+      field?.focus({ preventScroll: true });
+      return !!field;
+    };
+    if (focusFirst()) return;
+    // A panel's fields can come after it (the Source waits for the GitHub Connections).
+    const watch = new MutationObserver(() => focusFirst() && watch.disconnect());
+    watch.observe(panel, { childList: true, subtree: true });
+    return () => watch.disconnect();
   }, [hash, key]);
   const live = liveOf(deployments);
   return (
@@ -643,6 +654,7 @@ export function AppSettingsTab() {
         <Facts facts={settings(app, live)} />
       </Panel>
       <GeneralPanel app={app} offline={offline} />
+      <SourcePanel app={app} offline={offline} />
       <PortPanel app={app} detected={live?.port} offline={offline} />
       <LimitsPanel app={app} offline={offline} />
       <ApiPanel app={app} />
