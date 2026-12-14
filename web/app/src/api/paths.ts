@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps, /api/v1/projects, /api/v1/databases, /api/v1/github-connections and /api/v1/notifications the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects, /api/v1/nodes, /api/v1/ssh-keys, /api/v1/databases, /api/v1/github-connections and /api/v1/notifications the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -31,6 +31,15 @@ export const nodePaths = {
   /** GET a Node's Usage over range. */
   usage: (nodeId: string, range: string) =>
     `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,
+};
+
+const sshKeys = "/api/v1/ssh-keys";
+
+export const sshKeyPaths = {
+  /** GET the SSH keys setup can sign in with, Pantalan's first; POST a key to save. */
+  keys: sshKeys,
+  /** DELETE a saved SSH key. */
+  key: (id: string) => `${sshKeys}/${encodeURIComponent(id)}`,
 };
 
 export const projectPaths = {

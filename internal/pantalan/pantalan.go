@@ -224,7 +224,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
-	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Log: log, After: e.After})
+	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Notifications: notifications, Log: log, After: e.After})
 	if err := nodeSetup.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
 	}

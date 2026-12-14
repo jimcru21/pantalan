@@ -1,5 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
+import type { Notification } from "@/api/generated/domain";
 import type { NodeListItem } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { anAddedNode, anAppNode, overviewApi } from "@/test/node-fixtures";
@@ -13,7 +15,7 @@ const nodesApi = (nodes: NodeListItem[] = [anAppNode()]) => ({
 
 describe("the Nodes page", () => {
   it("lists the Node Pantalan is installed on with its role, status and current CPU, memory and disk", async () => {
-    renderApp("/nodes", { api: nodesApi() });
+    renderApp("/nodes", { api: nodesApi([anAppNode({ public_ip: "203.0.113.10" })]) });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Nodes" })).toBeVisible();
     const table = await screen.findByRole("table", { name: "Nodes" });
@@ -21,14 +23,20 @@ describe("the Nodes page", () => {
     expect(rows).toHaveLength(1);
     const cells = within(rows[0]!).getAllByRole("cell");
     expect(cells.map((c) => c.textContent)).toEqual([
-      "node-1",
+      "node-1203.0.113.10 · its page is the Overview",
       "App Node",
-      expect.stringContaining("Healthy"),
-      "30%",
-      "75%6.0 of 8.0 GiB",
-      "/var/lib/docker25.0 GiB free of 100.0 GiB/30.0 GiB free of 40.0 GiB",
+      "Healthy",
+      "CPU 30%",
+      "Memory 75%6.0 of 8.0 GiB",
+      "Disks25.0 GiB free of 100.0 GiB on /var/lib/docker30.0 GiB free of 40.0 GiB on /",
     ]);
-    expect(within(rows[0]!).getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
+    expect(within(rows[0]!).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(rows[0]!).getByRole("link", { name: "node-1" })).toHaveAttribute("href", "/");
+    expect(screen.getByText("Healthy", { selector: "p > span" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Build Node" })).toBeEnabled();
+    expect(
+      within(screen.getByRole("main")).getByRole("link", { name: "SSH keys" }),
+    ).toHaveAttribute("href", "/ssh-keys");
   });
 
   it("offers no way to remove the Node Pantalan is installed on", async () => {
@@ -51,7 +59,9 @@ describe("the Nodes page", () => {
 
     const table = await screen.findByRole("table", { name: "Nodes" });
     expect(within(table).getByText("node-1")).toBeInTheDocument();
-    expect(table).toHaveTextContent("Unavailable: open /proc/meminfo: permission denied");
+    expect(table).toHaveTextContent(
+      "Pantalan can't read this Node.open /proc/meminfo: permission denied",
+    );
   });
 
   it("shows an added Node's status and current CPU, memory and disk, and can't be reached while its Node agent isn't connected", async () => {
@@ -96,18 +106,178 @@ describe("the Nodes page", () => {
       "build-1",
       "Build Node",
       expect.stringContaining("Disk / has under 10% free"),
-      "50%",
-      "25%1.0 of 4.0 GiB",
-      "/5.0 GiB free of 100.0 GiB",
+      "CPU 50%",
+      "Memory 25%1.0 of 4.0 GiB",
+      "Disks5.0 GiB free of 100.0 GiB on /",
     ]);
+    expect(unreachable).toHaveTextContent(
+      "Pantalan can't read this Node.Its Node agent isn't connected",
+    );
+    expect(within(unreachable!).getByRole("link", { name: "Set up again" })).toHaveAttribute(
+      "href",
+      "/nodes/b2/setup-again",
+    );
+    expect(screen.getByText("1 Warning · 1 Can't be reached")).toBeInTheDocument();
+    expect(within(ready!).getByText("Disk / has under 10% free")).toBeVisible();
+    expect(within(ready!).getByRole("link", { name: "Set up again" })).toHaveAttribute(
+      "href",
+      "/nodes/b1/setup-again",
+    );
+    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("1 Build Node, the most this version supports")).toBeInTheDocument();
+  });
+
+  it("shows a Node being set up as setting up, linking to its setup log", async () => {
+    renderApp("/nodes", {
+      api: nodesApi([
+        anAppNode(),
+        {
+          id: "b1",
+          role: "build",
+          hostname: "",
+          address: "10.0.0.5",
+          status: { level: "setting_up", reasons: ["Setting up"] },
+        },
+      ]),
+    });
+
+    const table = await screen.findByRole("table", { name: "Nodes" });
+    const row = within(table).getAllByRole("row")[2]!;
+    expect(within(row).getByText("Setting up")).toBeInTheDocument();
+    expect(within(row).getByText("hostname once set up")).toBeInTheDocument();
+    expect(row).toHaveTextContent("Being set up. Open it to follow the setup log.");
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expect(within(row).getByRole("link", { name: "10.0.0.5" })).toHaveAttribute(
+      "href",
+      "/nodes/b1/setup",
+    );
+    expect(screen.getByText("1 Setting up")).toBeInTheDocument();
+  });
+
+  it("says why the Nodes can't be read, and reads them again when asked", async () => {
+    let fail = true;
+    const { user } = renderApp("/nodes", {
+      api: {
+        "GET /api/v1/nodes": () =>
+          fail
+            ? json({ error: "internal error" }, { status: 500 })
+            : json<NodeListItem[]>([anAppNode()]),
+      },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't read the Nodes. Pantalan answered “internal error”; its log says why: journalctl -u pantalan. This page tries again every 5 s.",
+    );
+    expect(screen.queryByRole("button", { name: "Add Build Node" })).not.toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again now" }));
+
+    expect(await screen.findByRole("table", { name: "Nodes" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the last readings when the Nodes can't be read again, saying they are from then", async () => {
+    let fail = false;
+    renderApp("/nodes", {
+      api: {
+        "GET /api/v1/nodes": () =>
+          fail
+            ? json({ error: "internal error" }, { status: 500 })
+            : json<NodeListItem[]>([anAppNode()]),
+      },
+    });
+    await screen.findByRole("table", { name: "Nodes" });
+
+    fail = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    const banner = await screen.findByText(/^Couldn't read the Nodes since \d\d:\d\d:\d\d, so/);
+    expect(banner).toHaveTextContent(
+      /so these readings are from then\. Pantalan answered “internal error”/,
+    );
+    expect(banner.closest("[role=status]")).not.toBeNull();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText(/^Last read \d\d:\d\d:\d\d · Healthy$/)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Nodes" })).toBeInTheDocument();
+  });
+
+  it("says when the Dashboard can't reach Pantalan at all", async () => {
+    renderApp("/nodes", {
+      api: {
+        "GET /api/v1/nodes": () => {
+          throw new TypeError("Failed to fetch");
+        },
+      },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn't read the Nodes. The Dashboard can't reach Pantalan (Failed to fetch): check that it is running.",
+    );
+  });
+
+  it("shows how the last Build Node setup failed while there is no Build Node", async () => {
+    renderApp("/nodes", {
+      api: {
+        ...nodesApi(),
+        "GET /api/v1/notifications": () =>
+          json<Notification[]>([
+            {
+              id: "n1",
+              kind: "node_setup_failed",
+              subject: { id: "b1", name: "10.0.0.5", project_id: "", project_name: "" },
+              message:
+                "Setting up 10.0.0.5 as a Build Node failed while signing in: 10.0.0.5:22 refused Pantalan's key for root",
+              created_at: new Date().toISOString(),
+              seen: true,
+            },
+          ]),
+      },
+    });
+
+    const note = await screen.findByRole("region", { name: "No Build Node" });
     expect(
-      within(ready!).getByRole("button", { name: "Status: Warning. Disk / has under 10% free" }),
+      await within(note).findByText(
+        /^Setting up 10\.0\.0\.5 as a Build Node failed while signing in/,
+      ),
     ).toBeInTheDocument();
+    expect(within(note).getByRole("link", { name: "Setup log" })).toHaveAttribute(
+      "href",
+      "/nodes/b1/setup",
+    );
     expect(
-      within(unreachable!).getByRole("button", {
-        name: "Status: Can't be reached. Its Node agent isn't connected",
-      }),
-    ).toBeInTheDocument();
+      within(note)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Debian or Ubuntu",
+      "The same CPU architecture as the App Node",
+      "SSH sign-in as root, or as a user who can sudo without a password",
+    ]);
+  });
+
+  it("tells a screen reader when a Node's level changes", async () => {
+    let level: "ok" | "warn" = "ok";
+    renderApp("/nodes", {
+      api: {
+        "GET /api/v1/nodes": () =>
+          json<NodeListItem[]>([
+            anAppNode({
+              status: {
+                level,
+                reasons: [level === "ok" ? "Healthy" : "Memory under 10% available"],
+              },
+            }),
+          ]),
+      },
+    });
+    await screen.findByRole("table", { name: "Nodes" });
+
+    level = "warn";
+    act(() => focusManager.setFocused(true));
+    act(() => focusManager.setFocused(undefined));
+
+    expect(await screen.findByText("node-1 is now Warning.")).toHaveAttribute("role", "status");
   });
 
   it("is reachable from the Dashboard's navigation", async () => {

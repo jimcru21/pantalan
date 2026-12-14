@@ -7,6 +7,38 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- An SSH keys page, in the sidebar: save private keys under a name, and
+  pick one when adding or setting up a Build Node
+  (`GET`/`POST /api/v1/ssh-keys`, `DELETE /api/v1/ssh-keys/{id}`,
+  `ssh_key_id` on `POST /api/v1/nodes`).
+
+### Changed
+
+- Add Build Node opens in a dialog on the Nodes page; `/nodes/new` is
+  gone. The Nodes page shows CPU and memory meters, each Node's address,
+  and what a Build Node is for while there is none.
+- A Node being set up has its own status level, `setting_up` (it was
+  `off`), and the Nodes page links it to its setup log.
+- A Build Node setup that fails makes a Notification
+  (`node_setup_failed`).
+- The Nodes page keeps the last readings when the Nodes can't be read
+  again and says since when; it offers Set up again on a Node that can't
+  be reached, and stacks each Node on a phone.
+- Memory and disk meters turn amber at 90% or more, not red; CPU meters
+  stay green.
+- The Nodes page prints why a Node is in Warning, gives each disk a
+  meter, offers Set up again on any Build Node that isn't Healthy, shows
+  how the last Build Node setup failed while there is none, and links to
+  SSH keys. Its whole row opens a Node. While its readings are stale it
+  says from when, at full contrast.
+
+### Fixed
+
+- Keyboard focus shows again on buttons: Tailwind v4 had drawn no
+  outline. Links get the same solid ring.
+
 ## [0.2.0] - 2026-12-11
 
 The Dashboard now runs the whole Node: Projects, Apps, Databases and their

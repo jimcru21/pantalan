@@ -12,12 +12,13 @@ import type {
 } from "@/api/generated/httpapi";
 import { nodePaths } from "@/api/paths";
 
-/** Every Node with its role, status and current readings, every 5 s. */
+/** Every Node with its role, status and current readings, every 5 s. No retries: the next poll is the retry. */
 export function useNodes() {
   return useQuery({
     queryKey: ["nodes"],
     queryFn: () => request<NodeListItem[]>(nodePaths.nodes),
     refetchInterval: 5_000,
+    retry: false,
   });
 }
 

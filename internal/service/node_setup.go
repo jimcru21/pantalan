@@ -66,7 +66,9 @@ type NodeSetupDeps struct {
 	// with a small test build through it.
 	TestBuild Builder
 	DataDir   string // setup logs go in DataDir/node-setups
-	Log       *slog.Logger
+	// Notifications records a first setup that failed.
+	Notifications *NotificationService
+	Log           *slog.Logger
 	// After times the wait for the Node agent; nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
@@ -123,14 +125,59 @@ func (s *NodeSetupService) key(ctx context.Context) ([]byte, error) {
 	return s.deps.Repo.SSHKey(ctx)
 }
 
+// SSHKeys lists the keys setup can sign in with: Pantalan's first, then
+// the ones the Admin saved, by name.
+func (s *NodeSetupService) SSHKeys(ctx context.Context) ([]domain.SSHKey, error) {
+	public, err := s.PublicKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := s.deps.Repo.SavedSSHKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append([]domain.SSHKey{{ID: domain.PantalanSSHKeyID, Name: pantalansKey, PublicKey: public}}, saved...), nil
+}
+
+const pantalansKey = "Pantalan's key"
+
+// SaveSSHKey keeps private, a key with no passphrase, under name, for
+// setup to sign in with when the Admin picks it.
+func (s *NodeSetupService) SaveSSHKey(ctx context.Context, name string, private []byte) (domain.SSHKey, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.SSHKey{}, domain.InvalidField("name", "give the key a name")
+	}
+	public, err := s.checkKey(private)
+	if err != nil {
+		return domain.SSHKey{}, err
+	}
+	now := time.Now().UTC()
+	k := domain.SSHKey{ID: domain.NewID(), Name: name, PublicKey: public, PrivateKey: private, CreatedAt: &now}
+	if err := s.deps.Repo.SaveSSHKey(ctx, k); err != nil {
+		return domain.SSHKey{}, err
+	}
+	return k, nil
+}
+
+// DeleteSSHKey deletes saved key id. Nodes set up with it keep running:
+// a key is used only during setup.
+func (s *NodeSetupService) DeleteSSHKey(ctx context.Context, id string) error {
+	if id == domain.PantalanSSHKeyID {
+		return fmt.Errorf("%w: Pantalan's own key can't be deleted", domain.ErrConflict)
+	}
+	return s.deps.Repo.DeleteSavedSSHKey(ctx, id)
+}
+
 // BuildNodeRequest is the server to add as a Build Node: where to reach
-// it over SSH, and the host:port its Node agent connects to.
-// PrivateKey, when set, is the Admin's own key to sign in with instead of
-// Pantalan's: it lives only as long as the setup, and is never stored or
-// logged.
+// it over SSH, and the host:port its Node agent connects to. Setup signs
+// in with PrivateKey when set, the Admin's own key pasted for this setup
+// only and never stored or logged; else with saved key SSHKeyID; else
+// with Pantalan's.
 type BuildNodeRequest struct {
 	domain.NodeAccess
 	PrivateKey []byte
+	SSHKeyID   string
 }
 
 func (r *BuildNodeRequest) check() error {
@@ -159,7 +206,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	if err := req.check(); err != nil {
 		return domain.Node{}, err
 	}
-	key, err := s.signInKey(ctx, req.PrivateKey)
+	key, keyName, err := s.signInKey(ctx, req)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -183,7 +230,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 		return domain.Node{}, err
 	}
 	s.running[n.ID] = true
-	s.setups.Go(func() { s.setup(n, req, key, secret, log, false) })
+	s.setups.Go(func() { s.setup(n, req, key, keyName, secret, log, false) })
 	return n, nil
 }
 
@@ -198,7 +245,7 @@ func (s *NodeSetupService) Again(ctx context.Context, id string, req BuildNodeRe
 	if err := req.check(); err != nil {
 		return domain.Node{}, err
 	}
-	key, err := s.signInKey(ctx, req.PrivateKey)
+	key, keyName, err := s.signInKey(ctx, req)
 	if err != nil {
 		return domain.Node{}, err
 	}
@@ -220,24 +267,39 @@ func (s *NodeSetupService) Again(ctx context.Context, id string, req BuildNodeRe
 	secret := s.deps.Nodes.newSecret(id)
 	s.running[id] = true
 	delete(s.ended, id)
-	s.setups.Go(func() { s.setup(n, req, key, secret, log, true) })
+	s.setups.Go(func() { s.setup(n, req, key, keyName, secret, log, true) })
 	return n, nil
 }
 
-// signInKey is the key setup signs in with: pasted, once checked, or
-// else Pantalan's.
-func (s *NodeSetupService) signInKey(ctx context.Context, pasted []byte) ([]byte, error) {
-	if len(pasted) == 0 {
-		return s.key(ctx)
+// signInKey is the key setup signs in with, and what the setup log calls
+// it: pasted, once checked; else the saved key req names; else Pantalan's.
+func (s *NodeSetupService) signInKey(ctx context.Context, req BuildNodeRequest) ([]byte, string, error) {
+	switch {
+	case len(req.PrivateKey) > 0:
+		_, err := s.checkKey(req.PrivateKey)
+		return req.PrivateKey, "the pasted key", err
+	case req.SSHKeyID != "" && req.SSHKeyID != domain.PantalanSSHKeyID:
+		k, err := s.deps.Repo.SavedSSHKey(ctx, req.SSHKeyID)
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil, "", domain.InvalidField("ssh_key_id", "no saved SSH key has this ID: it may have been deleted, so pick another")
+		}
+		return k.PrivateKey, fmt.Sprintf("the SSH key %q", k.Name), err
 	}
-	_, err := s.deps.SSH.PublicKey(pasted)
+	key, err := s.key(ctx)
+	return key, pantalansKey, err
+}
+
+// checkKey is the public key of private key pasted, refused as a field
+// error when Pantalan can't sign in with it.
+func (s *NodeSetupService) checkKey(pasted []byte) (string, error) {
+	public, err := s.deps.SSH.PublicKey(pasted)
 	switch {
 	case errors.Is(err, ErrSSHKeyPassphrase):
-		return nil, domain.InvalidField("private_key", "this key is protected by a passphrase, which Pantalan can't use: paste a key with no passphrase, or use Pantalan's key")
+		return "", domain.InvalidField("private_key", "this key is protected by a passphrase, which Pantalan can't use: paste a key with no passphrase, or use Pantalan's key")
 	case err != nil:
-		return nil, domain.InvalidField("private_key", "this isn't an SSH private key: paste the whole private key, from its BEGIN line to its END line")
+		return "", domain.InvalidField("private_key", "this isn't an SSH private key: paste the whole private key, from its BEGIN line to its END line")
 	}
-	return pasted, nil
+	return public, nil
 }
 
 // Running reports whether Node id's setup runs.
@@ -291,8 +353,18 @@ func (s *NodeSetupService) Recover(ctx context.Context) error {
 		if err := s.deps.Repo.DeleteNode(ctx, n.ID); err != nil {
 			return err
 		}
+		s.notifyFailed(ctx, n, "because Pantalan stopped while it ran")
 	}
 	return nil
+}
+
+// notifyFailed records the Notification of n's first setup failing, why
+// saying how ("while signing in: ...").
+func (s *NodeSetupService) notifyFailed(ctx context.Context, n domain.Node, why string) {
+	subject := domain.NotificationSubject{ID: n.ID, Name: nodeName(n)}
+	if err := s.deps.Notifications.Notify(ctx, domain.NotificationNodeSetupFailed, subject, "Setting up "+subject.Name+" as a Build Node failed "+why); err != nil {
+		s.deps.Log.Error("notify of a failed Node setup", "node", n.ID, "err", err)
+	}
 }
 
 func (s *NodeSetupService) logPath(id string) string {
@@ -308,12 +380,14 @@ func createFile(path string) (*os.File, error) {
 
 // setupRun is one setup: its steps and what it added to the server.
 type setupRun struct {
-	s      *NodeSetupService
-	node   domain.Node
-	req    BuildNodeRequest
-	key    []byte
-	secret string
-	log    io.Writer
+	s    *NodeSetupService
+	node domain.Node
+	req  BuildNodeRequest
+	key  []byte
+	// keyName is what the log calls key: Pantalan's, pasted or saved.
+	keyName string
+	secret  string
+	log     io.Writer
 
 	// again is a setup of a Node that was set up before; oldConf is
 	// its Node agent's settings before this setup wrote new ones.
@@ -330,16 +404,17 @@ type stepError struct{ step, reason string }
 
 func (e *stepError) Error() string { return e.step + ": " + e.reason }
 
-func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte, secret string, log *os.File, again bool) {
+func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte, keyName, secret string, log *os.File, again bool) {
 	ctx := s.ctx
-	r := &setupRun{s: s, node: n, req: req, key: key, secret: secret, log: log, again: again}
+	r := &setupRun{s: s, node: n, req: req, key: key, keyName: keyName, secret: secret, log: log, again: again}
 	err := r.run(ctx)
 	if err != nil {
 		var se *stepError
 		if !errors.As(err, &se) {
 			se = &stepError{reason: err.Error()}
 		}
-		fmt.Fprintf(log, "==> Setup failed while %s: %s\n", strings.ToLower(se.step[:1])+se.step[1:], se.reason)
+		why := strings.ToLower(se.step[:1]) + se.step[1:] + ": " + se.reason
+		fmt.Fprintf(log, "==> Setup failed while %s\n", why)
 		if again {
 			r.putBack(context.WithoutCancel(ctx))
 			s.deps.Nodes.dropNewSecret(n.ID)
@@ -348,6 +423,7 @@ func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte
 			if err := s.deps.Repo.DeleteNode(context.WithoutCancel(ctx), n.ID); err != nil {
 				s.deps.Log.Error("delete a Node whose setup failed", "node", n.ID, "err", err)
 			}
+			s.notifyFailed(context.WithoutCancel(ctx), n, "while "+why)
 		}
 	}
 	if r.conn != nil {
@@ -415,10 +491,10 @@ func (r *setupRun) signIn(ctx context.Context) error {
 	addr := net.JoinHostPort(r.req.Address, strconv.Itoa(r.req.SSHPort))
 	conn, err := r.s.deps.SSH.Dial(ctx, addr, r.req.SSHUser, r.key)
 	switch {
-	case errors.Is(err, ErrSSHKeyRefused) && len(r.req.PrivateKey) > 0:
-		return fmt.Errorf("%s refused the pasted key for %s: check its public key is in %s's ~/.ssh/authorized_keys", addr, r.req.SSHUser, r.req.SSHUser)
-	case errors.Is(err, ErrSSHKeyRefused):
+	case errors.Is(err, ErrSSHKeyRefused) && r.keyName == pantalansKey:
 		return fmt.Errorf("%s refused Pantalan's key for %s: add Pantalan's public key to %s's ~/.ssh/authorized_keys", addr, r.req.SSHUser, r.req.SSHUser)
+	case errors.Is(err, ErrSSHKeyRefused):
+		return fmt.Errorf("%s refused %s for %s: check its public key is in %s's ~/.ssh/authorized_keys", addr, r.keyName, r.req.SSHUser, r.req.SSHUser)
 	case err != nil:
 		return err
 	}

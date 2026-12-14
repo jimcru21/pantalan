@@ -257,7 +257,7 @@ describe("the Notifications panel", () => {
     const kinds = Object.entries(domain)
       .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
       .map(([, kind]) => kind as string);
-    expect(kinds).toHaveLength(6);
+    expect(kinds).toHaveLength(7);
     const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
 
     const cards = within(

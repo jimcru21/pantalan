@@ -221,6 +221,10 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* A link's keyboard focus: the same solid ring as a button's (focusRing). */
+  a:focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring outline-solid;
+  }
   body {
     @apply min-h-screen bg-background font-sans text-sm/[1.45] text-foreground tabular-nums antialiased;
   }

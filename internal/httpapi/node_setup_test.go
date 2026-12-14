@@ -259,13 +259,18 @@ func TestASetupThatCantSignInLeavesNoNode(t *testing.T) {
 	s := newSeam(t)
 	s.ssh.server("10.0.0.5:22", "build-1", "ssh-ed25519 SOMEONE-ELSES-KEY")
 
-	_, log, done := s.setUp("10.0.0.5", "root")
+	id, log, done := s.setUp("10.0.0.5", "root")
 
 	if done != "failed" {
 		t.Fatalf("setup ended %q, want failed; its log:\n%s", done, log)
 	}
 	inOrder(t, log, "==> Setup failed while signing in: 10.0.0.5:22 refused Pantalan's key for root")
 	s.wantNoAddedNode()
+	ns := s.listNotifications()
+	if len(ns) != 1 || ns[0].Kind != "node_setup_failed" || ns[0].Subject.ID != id ||
+		!strings.HasPrefix(ns[0].Message, "Setting up 10.0.0.5 as a Build Node failed while signing in: 10.0.0.5:22 refused Pantalan's key for root") {
+		t.Errorf("Notifications = %+v, want one that the setup of %s failed, with why", ns, id)
+	}
 }
 
 func TestASecondBuildNodeIsRefused(t *testing.T) {
@@ -315,10 +320,14 @@ func TestASetupCutOffByARestartLeavesNoNode(t *testing.T) {
 	id, _ := field(t, got, "id").(string)
 	es := s.stream("/api/v1/nodes/"+id+"/setup/stream", withToken(adminToken))
 	textUntil(t, es, "==> Waiting for the Node agent to connect")
+	s.nodeInList(id, `{"id":"`+id+`","role":"build","hostname":"","address":"10.0.0.5","status":{"level":"setting_up","reasons":["Setting up"]}}`)
 
 	s.killAndRestart()
 
 	s.wantNoAddedNode()
+	if ns := s.listNotifications(); len(ns) != 1 || ns[0].Kind != "node_setup_failed" || !strings.Contains(ns[0].Message, "Pantalan stopped") {
+		t.Errorf("Notifications = %+v, want one that the setup was cut off", ns)
+	}
 	if _, _, done := logText(t, s.stream("/api/v1/nodes/"+id+"/setup/stream", withToken(adminToken))); done != "failed" {
 		t.Errorf("after the restart the setup's log ends %q, want failed", done)
 	}

@@ -572,6 +572,22 @@ export interface NodeAccess {
   ssh_port: number /* int */;
   ssh_user: string;
 }
+/**
+ * PantalanSSHKeyID is the ID Pantalan's own SSH key goes by among the
+ * saved ones; it can't be deleted.
+ */
+export const PantalanSSHKeyID = "pantalan";
+/**
+ * SSHKey is a key setup can sign in to a server with: Pantalan's own, or
+ * one the Admin saved. PublicKey is one line of authorized_keys. The
+ * private key is never answered with; CreatedAt is nil for Pantalan's.
+ */
+export interface SSHKey {
+  id: string;
+  name: string;
+  public_key: string;
+  created_at?: string /* RFC 3339 */;
+}
 
 //////////
 // source: notification.go
@@ -611,6 +627,12 @@ export const NotificationDashboardCertificateFailed: NotificationKind = "dashboa
  * worse; it is the one kind with no hourly limit.
  */
 export const NotificationNodeStatusWorse: NotificationKind = "node_status_worse";
+/**
+ * NotificationNodeSetupFailed is an added Node's first setup that
+ * failed, or was cut off by a stop, so the Node is gone; its subject
+ * is that Node, whose setup log is still kept.
+ */
+export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed";
 /**
  * NotificationSubject is what a Notification is about, as it was named
  * when the Notification was recorded: the thing may since be renamed or

@@ -187,9 +187,9 @@ Night-harbour navies carry the ground and the frame; one beacon blue marks actio
 ### Signal (status tones)
 Each has a text colour and a soft tint, in both themes.
 - **Signal Green** (#5fd693 / #116b3a on #12301f / #dff2e6): Live, Running, Done, a healthy disk meter.
-- **Flare Red** (#ff9c94 / #a8231c on #3a1917 / #fbe4e2): Failed, errors, and the danger button. A meter at 90% or more turns red.
+- **Flare Red** (#ff9c94 / #a8231c on #3a1917 / #fbe4e2): Failed, errors, and the danger button.
 - **Dusk Violet** (#b9a6ff / #5233b0 on #2a2148 / #ece6fb): Queued, Building, Starting, Deploying, Backing up, Restoring.
-- **Lantern Amber** (#f5c66b / #6f4200 on #3a2a0e / #fcefd6): needs attention. A Node that isn't ok, a Certificate from Let's Encrypt staging (browsers warn on it), and the frame of the Overview's "Needs attention" block, which gathers everything waiting on the Admin. Each row in that block still shows its own state in its own badge, so a failed deploy there is red.
+- **Lantern Amber** (#f5c66b / #6f4200 on #3a2a0e / #fcefd6): needs attention. A Node that isn't ok, a memory or disk meter at 90% or more (what makes a Node Warning), a Certificate from Let's Encrypt staging (browsers warn on it), and the frame of the Overview's "Needs attention" block, which gathers everything waiting on the Admin. Each row in that block still shows its own state in its own badge, so a failed deploy there is red.
 
 ### Neutral
 - **Night Water** (#0a141c) / **Day Ground** (#eef2f4): the page ground behind the cards.
@@ -290,7 +290,7 @@ Pier Navy in both themes. Entries are 7px-rounded rows with an 18px icon and a l
 The terminal: Pier Navy, JetBrains Mono at 12px, 16px padding, scrolls and stays pinned to the end. Muted log lines (omitted output, the end message) use Log Fog.
 
 ### Meter
-A 6px (inline) or 8px (Node health) fully rounded track on Shallows with a Signal Green fill, red at 90% or more. Always `role="meter"` with its value.
+A 6px (inline) or 8px (Node health) fully rounded track on Shallows with a Signal Green fill; a memory or disk meter turns amber at 90% or more: nearly full needs attention, it hasn't failed. A CPU meter stays green: CPU never makes a Node Warning, and amber means Warning. `role="meter"` with its value, or `aria-hidden` under a figure that already says it (the Nodes table).
 
 ## Do's and Don'ts
 

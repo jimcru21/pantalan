@@ -1,6 +1,6 @@
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Node } from "@/api/generated/domain";
+import type { Node, SSHKey } from "@/api/generated/domain";
 import type { AddBuildNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { anAddedNode } from "@/test/node-fixtures";
@@ -32,6 +32,8 @@ const againApi = {
     json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
   "GET /api/v1/nodes/new": () =>
     json<NewBuildNode>({ public_key: publicKey, agent_address: "198.51.100.1:8443" }),
+  "GET /api/v1/ssh-keys": () =>
+    json<SSHKey[]>([{ id: "pantalan", name: "Pantalan's key", public_key: publicKey }]),
   "POST /api/v1/nodes/b1/setup": () => json<Node>(b1, { status: 202 }),
 };
 
@@ -48,9 +50,11 @@ describe("setting a Node up again", () => {
     expect(screen.getByLabelText("SSH user")).toHaveValue("alice");
     const address = screen.getByLabelText("Address the Node agent connects to");
     expect(address).toHaveValue("203.0.113.7:8443");
-    expect(screen.getByRole("radio", { name: "Pantalan's key" })).toBeChecked();
-    expect(screen.getByText(publicKey)).toBeVisible();
-    expect(screen.getByRole("radio", { name: "A private key of my own" })).toBeVisible();
+    expect(screen.getByLabelText("Sign in with")).toHaveValue("pantalan");
+    expect(await screen.findByText(publicKey)).toBeVisible();
+    expect(
+      screen.getByRole("option", { name: "A private key pasted for this setup only" }),
+    ).toBeInTheDocument();
 
     await user.clear(address);
     await user.type(address, "10.0.0.1:8443");
@@ -67,6 +71,7 @@ describe("setting a Node up again", () => {
       ssh_port: 2222,
       ssh_user: "alice",
       agent_address: "10.0.0.1:8443",
+      ssh_key_id: "pantalan",
     } satisfies AddBuildNode);
   });
 

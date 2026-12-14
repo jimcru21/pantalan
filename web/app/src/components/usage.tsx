@@ -31,7 +31,7 @@ export function UsageFacts({ stats, noLimit }: { stats?: ContainerStats; noLimit
             className="ml-1 h-1.5 w-16 overflow-hidden rounded-full bg-secondary"
           >
             <span
-              className={cn("block h-full rounded-full", used >= 0.9 ? "bg-destructive" : "bg-ok")}
+              className={cn("block h-full rounded-full", used >= 0.9 ? "bg-warn" : "bg-ok")}
               style={{ width: `${Math.min(used, 1) * 100}%` }}
             />
           </span>

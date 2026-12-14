@@ -55,6 +55,9 @@ func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, 
 		dockerVersion = read.DockerVersion
 	default:
 		item.Hostname = h.deps.Hostname
+		if h.deps.PublicIP != nil {
+			item.PublicIP = h.deps.PublicIP.IP()
+		}
 		read := h.readNode(ctx)
 		item.Status = read.status()
 		item.Host, item.HostError = read.hostInfo()
@@ -120,7 +123,7 @@ func (h *handler) setUpNode(w http.ResponseWriter, r *http.Request, setUp func(c
 		h.writeError(w, err)
 		return
 	}
-	n, err := setUp(r.Context(), service.BuildNodeRequest{NodeAccess: domain.NodeAccess{Address: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress}, PrivateKey: []byte(req.PrivateKey)})
+	n, err := setUp(r.Context(), service.BuildNodeRequest{NodeAccess: domain.NodeAccess{Address: req.Host, SSHPort: req.SSHPort, SSHUser: req.SSHUser, AgentAddress: req.AgentAddress}, PrivateKey: []byte(req.PrivateKey), SSHKeyID: req.SSHKeyID})
 	if err != nil {
 		h.writeError(w, err)
 		return

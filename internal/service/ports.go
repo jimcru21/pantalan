@@ -109,6 +109,15 @@ type NodeRepository interface {
 	SSHKey(ctx context.Context) ([]byte, error)
 	// AddSSHKey keeps key as Pantalan's SSH private key unless it has one.
 	AddSSHKey(ctx context.Context, key []byte) error
+	// SavedSSHKeys lists the keys the Admin saved, by name.
+	SavedSSHKeys(ctx context.Context) ([]domain.SSHKey, error)
+	// SavedSSHKey returns domain.ErrNotFound when no saved key has id.
+	SavedSSHKey(ctx context.Context, id string) (domain.SSHKey, error)
+	// SaveSSHKey refuses a name another saved key has, as a conflict
+	// about "name".
+	SaveSSHKey(ctx context.Context, k domain.SSHKey) error
+	// DeleteSavedSSHKey returns domain.ErrNotFound when no saved key has id.
+	DeleteSavedSSHKey(ctx context.Context, id string) error
 }
 
 // SSH signs in to a server Pantalan adds as a Node, for its setup only.

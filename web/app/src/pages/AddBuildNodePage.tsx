@@ -1,10 +1,13 @@
 import { useRef, useState, type FormEvent } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { PantalanSSHKeyID } from "@/api/generated/domain";
 import type { AddBuildNode } from "@/api/generated/httpapi";
 import { useAddBuildNode, useNewBuildNode, useNodeDetail, useSetUpNodeAgain } from "@/api/nodes";
 import { nodePaths } from "@/api/paths";
+import { useSSHKeys } from "@/api/ssh-keys";
 import { useLogStream } from "@/api/streams";
 import { CopyButton } from "@/components/copy-button";
+import { Dialog, type DialogParts } from "@/components/dialog";
 import {
   buttonClass,
   errorsFor,
@@ -14,35 +17,77 @@ import {
   inputClass,
 } from "@/components/form";
 import { ErrorCard } from "@/components/panel";
-import { Loading } from "@/components/spinner";
+import { Loading, Spinner } from "@/components/spinner";
 import { LogView } from "@/logs/LogView";
+import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
 
-const fields = ["host", "ssh_port", "ssh_user", "agent_address", "private_key"] as const;
+const fields = [
+  "host",
+  "ssh_port",
+  "ssh_user",
+  "agent_address",
+  "ssh_key_id",
+  "private_key",
+] as const;
 const crumbs = [{ to: "/nodes", label: "Nodes" }];
 
+// The key choice that pastes a private key for this setup only.
+const pasted = "pasted";
+
 /**
- * Add Build Node: the key to sign in with (Pantalan's, whose public key to
- * put in the server's authorized_keys, or one the Admin pastes), and where
- * to reach the server. Adding it opens its
- * setup log.
+ * Add Build Node, in a dialog: where to reach the server, the key to sign
+ * in with (Pantalan's, a saved one, or one pasted for this setup only)
+ * and the address its Node agent connects to. Adding it opens its setup
+ * log.
  */
-export function AddBuildNodePage() {
+export function AddBuildNodeButton() {
+  return (
+    <Dialog label="Add Build Node" openerClass={buttonClass.primary} width="lg" lazy described>
+      {(parts) => <AddBuildNode {...parts} />}
+    </Dialog>
+  );
+}
+
+/** What a Build Node's server needs, as a list: here and on the Nodes page. */
+export function BuildNodeNeeds() {
+  return (
+    <ul className="m-0 grid gap-0.5 pl-5 list-disc">
+      <li>Debian or Ubuntu</li>
+      <li>The same CPU architecture as the App Node</li>
+      <li>SSH sign-in as root, or as a user who can sudo without a password</li>
+    </ul>
+  );
+}
+
+function AddBuildNode({ titleId, descriptionId, close }: DialogParts) {
   const { data, error } = useNewBuildNode();
   const add = useAddBuildNode();
   return (
-    <Page title="Add Build Node" crumbs={crumbs}>
+    <div className="grid gap-5 p-5">
+      <div className="grid gap-1">
+        <h2 id={titleId} className="m-0 text-base font-semibold">
+          Add Build Node
+        </h2>
+        <div id={descriptionId} className="grid gap-1 text-meta text-muted-foreground">
+          <p className="m-0">
+            Builds move off the App Node to this server. Pantalan signs in to it once, over SSH, to
+            install its Node agent. The server needs:
+          </p>
+          <BuildNodeNeeds />
+        </div>
+      </div>
       {!data && !error && <Loading />}
-      {error && !data && <ErrorCard error={error} />}
+      {error && !data && <FormAlert>{error.message}</FormAlert>}
       {data && (
         <BuildNodeForm
-          publicKey={data.public_key}
           start={{ host: "", ssh_port: 22, ssh_user: "root", agent_address: data.agent_address }}
           add={add}
           submitLabel="Add Build Node"
+          onCancel={close}
         />
       )}
-    </Page>
+    </div>
   );
 }
 
@@ -53,9 +98,9 @@ export function AddBuildNodePage() {
 export function SetUpAgainPage() {
   const nodeId = useParams().nodeId ?? "";
   const node = useNodeDetail(nodeId);
-  const keys = useNewBuildNode();
+  const defaults = useNewBuildNode();
   const setUp = useSetUpNodeAgain(nodeId);
-  const error = node.error ?? keys.error;
+  const error = node.error ?? defaults.error;
   const n = node.data;
   const here = [
     ...crumbs,
@@ -63,24 +108,25 @@ export function SetUpAgainPage() {
   ];
   return (
     <Page title="Set up again" crumbs={here}>
-      {n && keys.data ? (
+      {n && defaults.data ? (
         <>
           <p className="m-0 max-w-160 text-muted-foreground">
             Pantalan signs in over SSH again and sets the Node up as when it was added, with a new
             secret. The Node keeps its Usage. If setup fails, the Node is left as it was.
           </p>
-          <BuildNodeForm
-            publicKey={keys.data.public_key}
-            start={{
-              host: n.address ?? "",
-              ssh_port: n.ssh_port ?? 22,
-              ssh_user: n.ssh_user ?? "root",
-              agent_address: n.agent_address ?? keys.data.agent_address,
-            }}
-            add={setUp}
-            submitLabel="Set up again"
-            again
-          />
+          <div className="max-w-160">
+            <BuildNodeForm
+              start={{
+                host: n.address ?? "",
+                ssh_port: n.ssh_port ?? 22,
+                ssh_user: n.ssh_user ?? "root",
+                agent_address: n.agent_address ?? defaults.data.agent_address,
+              }}
+              add={setUp}
+              submitLabel="Set up again"
+              again
+            />
+          </div>
         </>
       ) : error ? (
         <ErrorCard error={error} />
@@ -92,27 +138,29 @@ export function SetUpAgainPage() {
 }
 
 function BuildNodeForm({
-  publicKey,
   start,
   add,
   submitLabel,
   again = false,
+  onCancel,
 }: {
-  publicKey: string;
   start: AddBuildNode;
   add: ReturnType<typeof useAddBuildNode>;
   submitLabel: string;
   again?: boolean;
+  onCancel?: () => void;
 }) {
   const navigate = useNavigate();
+  const keys = useSSHKeys();
   const form = useRef<HTMLFormElement>(null);
   const [host, setHost] = useState(start.host);
   const [port, setPort] = useState(String(start.ssh_port));
   const [user, setUser] = useState(start.ssh_user);
   const [address, setAddress] = useState(start.agent_address);
-  const [ownKey, setOwnKey] = useState(false);
+  const [keyId, setKeyId] = useState<string>(PantalanSSHKeyID);
   const [privateKey, setPrivateKey] = useState("");
   const { byField, other } = errorsFor(add.error, fields);
+  const chosen = keys.data?.find((k) => k.id === keyId);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -122,82 +170,37 @@ function BuildNodeForm({
         ssh_port: Number(port),
         ssh_user: user.trim(),
         agent_address: address.trim(),
-        ...(ownKey && { private_key: privateKey }),
+        ...(keyId === pasted ? { private_key: privateKey } : { ssh_key_id: keyId }),
       },
       {
-        onSuccess: (node) =>
-          navigate(`/nodes/${encodeURIComponent(node.id)}/setup${again ? "?again" : ""}`),
+        onSuccess: (node) => {
+          onCancel?.(); // the dialog, if any, closes on the way to the log
+          void navigate(`/nodes/${encodeURIComponent(node.id)}/setup${again ? "?again" : ""}`);
+        },
         onError: (err) => focusFieldOf(form.current, err),
       },
     );
   };
 
   return (
-    <form ref={form} onSubmit={submit} className="grid max-w-160 gap-5">
-      <fieldset className="m-0 grid gap-2 border-0 p-0">
-        <legend className="mb-2 p-0 text-base font-semibold">Key to sign in with</legend>
-        <p className="m-0 text-meta text-muted-foreground">
-          Pantalan signs in to the server once, over SSH, to set it up, as a user who must be root
-          or able to run sudo without a password.
-        </p>
-        <div className="flex flex-wrap gap-x-5 gap-y-1">
-          <label className="flex items-center gap-2">
-            <input type="radio" name="key" checked={!ownKey} onChange={() => setOwnKey(false)} />
-            Pantalan's key
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" name="key" checked={ownKey} onChange={() => setOwnKey(true)} />A
-            private key of my own
-          </label>
-        </div>
-      </fieldset>
-      {ownKey ? (
-        <Field
-          label="Private key"
-          error={byField.private_key}
-          hint="A key the server already trusts, with no passphrase. It is used for this setup only and never kept."
-        >
+    <form ref={form} onSubmit={submit} className="grid gap-5">
+      {other && <FormAlert>{other}</FormAlert>}
+      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_6rem_8rem]">
+        <Field label="Host" error={byField.host} hint="The server's hostname or IP address.">
           {(c) => (
-            <textarea
+            <input
               {...c}
-              name="private_key"
+              name="host"
               required
-              rows={6}
-              spellCheck={false}
+              autoFocus={!again} // in the dialog, Host first; it mounts once its defaults load
               autoComplete="off"
-              value={privateKey}
-              onChange={(e) => setPrivateKey(e.target.value)}
-              className={`${inputClass} font-mono text-code`}
+              spellCheck={false}
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              className={cn(inputClass, "font-mono text-code")}
             />
           )}
         </Field>
-      ) : (
-        <section className="grid gap-2">
-          <h2 className="text-base font-semibold">Pantalan's public key</h2>
-          <p className="m-0 text-meta text-muted-foreground">
-            Add it to <code className="font-mono text-code">~/.ssh/authorized_keys</code> of the
-            user Pantalan signs in as. You can delete it once the Node is ready.
-          </p>
-          <div className="flex items-start gap-2 rounded-sm border bg-card px-3 py-2">
-            <code className="min-w-0 flex-1 font-mono text-code break-all">{publicKey}</code>
-            <CopyButton text={publicKey} />
-          </div>
-        </section>
-      )}
-      {other && <FormAlert>{other}</FormAlert>}
-      <Field label="Host" error={byField.host} hint="The server's hostname or IP address.">
-        {(c) => (
-          <input
-            {...c}
-            name="host"
-            required
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            className={inputClass}
-          />
-        )}
-      </Field>
-      <div className="grid gap-5 sm:grid-cols-2">
         <Field label="SSH port" error={byField.ssh_port}>
           {(c) => (
             <input
@@ -206,7 +209,7 @@ function BuildNodeForm({
               inputMode="numeric"
               value={port}
               onChange={(e) => setPort(e.target.value)}
-              className={inputClass}
+              className={cn(inputClass, "font-mono text-code")}
             />
           )}
         </Field>
@@ -215,12 +218,93 @@ function BuildNodeForm({
             <input
               {...c}
               name="ssh_user"
+              autoComplete="off"
+              spellCheck={false}
               value={user}
               onChange={(e) => setUser(e.target.value)}
-              className={inputClass}
+              className={cn(inputClass, "font-mono text-code")}
             />
           )}
         </Field>
+      </div>
+      <div className="grid gap-3">
+        <Field
+          label="Sign in with"
+          error={byField.ssh_key_id}
+          hint={
+            <>
+              Keys are kept on the{" "}
+              {/* A new tab, so the form keeps what is typed; the keys refetch on return. */}
+              <Link
+                to="/ssh-keys"
+                target="_blank"
+                rel="noopener"
+                className="text-primary hover:underline"
+              >
+                SSH keys
+              </Link>{" "}
+              page.
+            </>
+          }
+        >
+          {(c) => (
+            <select
+              {...c}
+              name="ssh_key_id"
+              value={keyId}
+              onChange={(e) => setKeyId(e.target.value)}
+              className={inputClass}
+            >
+              {(
+                keys.data ?? [{ id: PantalanSSHKeyID, name: "Pantalan's key", public_key: "" }]
+              ).map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.name}
+                </option>
+              ))}
+              <option value={pasted}>A private key pasted for this setup only</option>
+            </select>
+          )}
+        </Field>
+        {keyId === pasted ? (
+          <Field
+            label="Private key"
+            error={byField.private_key}
+            hint="A key the server already trusts, with no passphrase. It is used for this setup only and never kept."
+          >
+            {(c) => (
+              <textarea
+                {...c}
+                name="private_key"
+                required
+                rows={6}
+                spellCheck={false}
+                autoComplete="off"
+                value={privateKey}
+                onChange={(e) => setPrivateKey(e.target.value)}
+                className={cn(inputClass, "font-mono text-code")}
+              />
+            )}
+          </Field>
+        ) : keys.error ? (
+          <FormAlert>{keys.error.message}</FormAlert>
+        ) : !chosen ? (
+          <Loading />
+        ) : (
+          <div className="grid gap-1.5">
+            <p className="m-0 text-meta text-muted-foreground">
+              The server must have this public key in{" "}
+              <code className="font-mono text-code">~/.ssh/authorized_keys</code> of the user
+              Pantalan signs in as.
+            </p>
+            <div className="flex items-start gap-2 rounded-sm border bg-secondary px-3 py-2">
+              <code className="min-w-0 flex-1 font-mono text-code break-all">
+                {chosen.public_key}
+              </code>
+              <CopyButton text={chosen.public_key} />
+            </div>
+          </div>
+        )}
       </div>
       <Field
         label="Address the Node agent connects to"
@@ -232,14 +316,22 @@ function BuildNodeForm({
             {...c}
             name="agent_address"
             required
+            autoComplete="off"
+            spellCheck={false}
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            className={inputClass}
+            className={cn(inputClass, "font-mono text-code")}
           />
         )}
       </Field>
-      <div>
+      <div className={cn("flex gap-2", onCancel && "justify-end")}>
+        {onCancel && (
+          <button type="button" onClick={onCancel} className={buttonClass.secondary}>
+            Cancel
+          </button>
+        )}
         <button type="submit" disabled={add.isPending} className={buttonClass.primary}>
+          {add.isPending && <Spinner />}
           {submitLabel}
         </button>
       </div>

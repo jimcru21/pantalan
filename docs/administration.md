@@ -89,10 +89,12 @@ on (the App Node) and the Build Node you add (one, in this version).
 that server step by step. In short:
 
 - **SSH, once.** Pantalan signs in as root or as a user who can `sudo`
-  without a password, with one of two kinds of key:
+  without a password, with one of three kinds of key:
   - **Pantalan's key**, made once per install and kept in `pantalan.db`.
     It uses SSH for setup only, so you can delete its key from the server's
     `authorized_keys` once the Node is ready.
+  - **A key saved on the SSH keys page**, under a name, kept in
+    `pantalan.db` until you delete it there.
   - **A private key you paste**, one the server already trusts and with no
     passphrase. It passes through the Dashboard once, for that setup, and is
     never kept: not stored, not logged, not returned by the API. A stolen
@@ -110,7 +112,8 @@ that server step by step. In short:
   its own.
 - **A failed setup** shows the step and the reason in its log, leaves no
   Node, removes the Node agent's files it added where it can and never
-  removes Docker.
+  removes Docker. It makes a Notification, which links to the setup log,
+  as does a setup cut off by a stop of Pantalan.
 - **Status and Notifications.** An added Node's status follows the same
   rule as this Node's, on what its Node agent reads of it, with one more,
   worst, status: can't be reached, while its Node agent isn't connected,

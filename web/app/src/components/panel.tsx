@@ -63,25 +63,33 @@ export function Facts({ facts }: { facts: [string, ReactNode][] }) {
 
 export type Column = string | { label: string; num: true };
 
+// Below sm, a `stack` table's rows become blocks whose cells wrap, the
+// first on a line of its own; the head stays for screen readers only.
+const stacked =
+  "max-sm:block max-sm:[&_thead]:sr-only max-sm:[&_tbody]:block max-sm:[&_tr]:flex max-sm:[&_tr]:flex-wrap max-sm:[&_tr]:border-b max-sm:[&_tr]:border-hairline max-sm:[&_tr]:py-1.5 max-sm:[&_tr:last-child]:border-b-0 max-sm:[&_td]:border-b-0 max-sm:[&_td]:py-1 max-sm:[&_td]:whitespace-normal max-sm:[&_td]:min-w-0 max-sm:[&_td]:text-left max-sm:[&_td:first-child]:basis-full";
+
 /**
  * A table in its own card, or `bare` inside one. `empty` is the one row a
- * table with no rows shows; `label` names the table.
+ * table with no rows shows; `label` names the table. `stack` stacks
+ * each row on a phone.
  */
 export function Table({
   head,
   empty,
   bare,
+  stack,
   label,
   children,
 }: {
   head: Column[];
   empty?: ReactNode;
   bare?: boolean;
+  stack?: boolean;
   label?: string;
   children: ReactNode;
 }) {
   const table = (
-    <table aria-label={label} className="w-full border-collapse text-meta">
+    <table aria-label={label} className={cn("w-full border-collapse text-meta", stack && stacked)}>
       <thead>
         <tr>
           {head.map((col) => {

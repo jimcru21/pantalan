@@ -1,7 +1,8 @@
 import { type Node, type NodeStatus, StatusOff } from "@/api/generated/httpapi";
-import { pillClass } from "@/apps/DeploymentStatus";
+import { pillClass, spinning } from "@/apps/DeploymentStatus";
 import { focusRing } from "@/components/form";
 import { nodeLevels } from "@/components/node-level";
+import { Spinner } from "@/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatLoad, formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -49,10 +50,25 @@ export function NodeSummary({ node }: { node: Node | undefined }) {
 
 // A status badge: its level in words, in its colour; the reasons are in
 // its name and its tooltip, one per line. A button so a keyboard can
-// reach the tooltip.
-export function StatusDot({ status }: { status: NodeStatus }) {
+// reach the tooltip. `plain` is text alone, untinted, for a table row
+// that prints the reasons beside it.
+export function StatusDot({ status, plain }: { status: NodeStatus; plain?: boolean }) {
   const level = nodeLevels[status.level] ?? nodeLevels[StatusOff]!;
   const reasons = status.reasons.join("; ");
+  const badge = cn(
+    pillClass,
+    "h-5.5 flex-none rounded-full",
+    level.badge,
+    plain ? "-mx-1 px-1" : ["px-2", level.tint],
+    level.busy && spinning,
+  );
+  const content = (
+    <>
+      {level.busy && <Spinner className="size-3" />}
+      {level.label}
+    </>
+  );
+  if (plain) return <span className={badge}>{content}</span>;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -64,14 +80,9 @@ export function StatusDot({ status }: { status: NodeStatus }) {
                 ? `Status: ${level.label}. ${reasons}`
                 : `Status: ${level.label}`
             }
-            className={cn(
-              pillClass,
-              "h-5.5 flex-none cursor-help rounded-full px-2",
-              level.badge,
-              focusRing,
-            )}
+            className={cn(badge, "cursor-help", focusRing)}
           >
-            {level.label}
+            {content}
           </button>
         }
       />
