@@ -15,6 +15,7 @@ import { AppStatus } from "@/apps/DeploymentStatus";
 import { DomainLink } from "@/apps/Domains";
 import { columnsOf } from "@/apps/canvas-layout";
 import { DatabaseCard } from "@/databases/DatabaseCard";
+import { explainDeployError } from "@/lib/explain";
 import { formatAge, formatRevision } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AddMenu } from "@/projects/AddMenu";
@@ -24,8 +25,9 @@ import { AddMenu } from "@/projects/AddMenu";
  * private App, the Internal name other Apps reach it by), the status
  * of its latest Deployment and how long ago it was, and its branch (or
  * Image, for an Image App) with the revision that Deployment resolved, and
- * the Apps it links to, in words. A failed App's card shows the error and
- * opens its Deployment Log. The
+ * the Apps it links to, in words. A failed App's card says what the error
+ * means (the raw error only when it isn't a known one; the Deployment Log
+ * has the detail) and opens its Deployment Log. The
  * name's link stretches over the whole card; the Domain's sits above it.
  * From the small breakpoint up, the cards sit on a canvas in columns (see
  * columnsOf), with a dashed arrow for each Link and a caption saying what
@@ -131,7 +133,11 @@ export function AppCards({
                 </p>
                 {latest?.status === DeploymentFailed && (
                   <div className="grid justify-items-start gap-1">
-                    {latest.error && <p className="m-0 text-destructive">{latest.error}</p>}
+                    {latest.error && (
+                      <p className="m-0 [overflow-wrap:anywhere] text-destructive">
+                        {explainDeployError(latest.error)?.says ?? latest.error}
+                      </p>
+                    )}
                     {/* Above the name's link, which stretches over the card. */}
                     <div className="relative z-10">
                       <DeploymentLink deployment={latest} label="View Deployment Log" />

@@ -371,7 +371,7 @@ describe("a Project's page", () => {
     expect(card.queryByText("Live")).not.toBeInTheDocument();
   });
 
-  it("shows a failed App's error on its card, and opens its Deployment Log from there", async () => {
+  it("says what a failed App's error means on its card, and opens its Deployment Log from there", async () => {
     const { user } = renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, [
@@ -384,7 +384,8 @@ describe("a Project's page", () => {
               id: "dep-bad",
               app_id: "a2",
               status: "failed",
-              error: "build: exit status 1",
+              error:
+                "build: docker buildx build --tag pantalan/a2:dep-bad --load /var/lib/pantalan/builds/dep-bad: exit status 1",
             }),
           }),
         ]),
@@ -397,7 +398,9 @@ describe("a Project's page", () => {
       "listitem",
     );
     expect(web).not.toHaveTextContent("Deployment Log");
-    expect(worker).toHaveTextContent("build: exit status 1");
+    // The docker command line is for the Deployment Log, not a card.
+    expect(worker).toHaveTextContent("The build failed: its Deployment Log shows which step.");
+    expect(worker).not.toHaveTextContent("docker buildx build");
     await user.click(within(worker!).getByRole("button", { name: "View Deployment Log" }));
 
     const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });

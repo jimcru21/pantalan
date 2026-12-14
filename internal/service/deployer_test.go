@@ -114,6 +114,7 @@ type harness struct {
 	health    *fakeHealth
 	router    *fakeRouter
 	scheduler *fakeScheduler
+	builder   service.Builder // fakeBuilder{} when nil
 }
 
 func newHarness(t *testing.T) *harness {
@@ -145,11 +146,15 @@ func (noCertificates) Forget(context.Context, string) error { return nil }
 func (h *harness) wire() {
 	h.router = &fakeRouter{routes: map[string]string{}}
 	h.scheduler = &fakeScheduler{}
+	var builder service.Builder = fakeBuilder{}
+	if h.builder != nil {
+		builder = h.builder
+	}
 	h.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        h.store,
 		Deployments: h.store,
 		Source:      fakeSource{},
-		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: fakeBuilder{}},
+		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
 		Runtime:     h.runtime,
 		Health:      h.health,
 		Router:      h.router,
