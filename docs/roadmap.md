@@ -39,7 +39,7 @@ Data safety and stability, so an App can run on Pantalan for real.
 ## Phase 5: Several Nodes
 
 - Nodes added from the Dashboard: each is set up once over SSH, then managed by a Node agent, the `pantalan` binary connecting out over HTTPS (ADR 0012)
-- A Build Node first, so builds run off the App Node, with status, Usage and Notifications for every Node. A prototype of a build through the Node agent's link comes before its issues
+- ~~A Build Node first, so builds run off the App Node, with status, Usage and Notifications for every Node (#281)~~ in v0.3.0
 - App Nodes beyond the first: a Project pinned to one Node, since a bridge network does not span hosts
 - One proxy per App Node, with shared Certificate storage once a Domain is served from more than one Node
 - A private registry, once a second App Node has to pull an image
