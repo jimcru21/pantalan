@@ -37,6 +37,7 @@ packages:
       - respond.go
       - sessions.go
       - stream_events.go
+      - upgrade.go
       - usage.go
       - volumes.go
     preserve_comments: types

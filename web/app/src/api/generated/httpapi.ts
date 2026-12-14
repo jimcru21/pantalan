@@ -824,6 +824,27 @@ export const NodeSetupReady: StreamEnd = "ready";
 export const NodeSetupFailed: StreamEnd = "failed";
 
 //////////
+// source: upgrade.go
+
+/**
+ * Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs
+ * and whether this install can Upgrade.
+ */
+export interface Upgrade {
+  /**
+   * Running is the running Release, v1.2.3; for a development build
+   * the binary's version, like (devel).
+   */
+  running: string;
+  can_upgrade: boolean;
+  /**
+   * CantUpgradeReason says why it can't: "devel" for a development
+   * build; "" when it can.
+   */
+  cant_upgrade_reason: string;
+}
+
+//////////
 // source: usage.go
 
 /**
