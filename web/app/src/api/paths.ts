@@ -164,6 +164,8 @@ const notifications = "/api/v1/notifications";
 
 /** GET the running Release and whether this install can Upgrade. */
 export const upgradePath = "/api/v1/upgrade";
+/** POST: check for a newer Release now. */
+export const upgradeCheckPath = "/api/v1/upgrade/check";
 
 export const notificationPaths = {
   /** GET the Notifications, newest first. */

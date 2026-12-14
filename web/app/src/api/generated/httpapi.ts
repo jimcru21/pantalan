@@ -827,8 +827,8 @@ export const NodeSetupFailed: StreamEnd = "failed";
 // source: upgrade.go
 
 /**
- * Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs
- * and whether this install can Upgrade.
+ * Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs,
+ * whether this install can Upgrade, and the newest Release found.
  */
 export interface Upgrade {
   /**
@@ -842,6 +842,19 @@ export interface Upgrade {
    * build; "" when it can.
    */
   cant_upgrade_reason: string;
+  /**
+   * Latest is the newest Release a check found, "" before one has;
+   * Newer is whether it is newer than Running, a Release.
+   */
+  latest: string;
+  newer: boolean;
+  /**
+   * CheckedAt is when Pantalan last checked for a newer Release,
+   * missing before its first check; CheckError why that check failed,
+   * "" when it worked.
+   */
+  checked_at?: any /* time.Time */;
+  check_error: string;
 }
 
 //////////

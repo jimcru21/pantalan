@@ -55,7 +55,10 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
-  const running = useUpgrade().data?.running;
+  const upgrade = useUpgrade().data;
+  const version =
+    upgrade &&
+    (upgrade.newer ? `${upgrade.running}, ${upgrade.latest} available` : upgrade.running);
   // On a new page (not a tab of the same one), focus it, so a screen reader
   // starts there and keyboard users don't tab through the sidebar again.
   const page = pathname.split("/").slice(0, 3).join("/");
@@ -168,15 +171,21 @@ export function Shell() {
             />
             <Label collapsed={collapsed}>Collapse</Label>
           </button>
-          {running && (
-            <RailTip collapsed={collapsed} tip={`Pantalan ${running}`}>
+          {version && (
+            <RailTip collapsed={collapsed} tip={`Pantalan ${version}`}>
               <Link
                 to="/settings"
-                aria-label={`Pantalan ${running}`}
-                className={cn(navItem, "text-xs text-sidebar-foreground/70")}
+                aria-label={`Pantalan ${version}`}
+                className={cn(navItem, "relative text-xs text-sidebar-foreground/70")}
               >
                 <Tag aria-hidden className="size-4.5 flex-none" />
-                <Label collapsed={collapsed}>{running}</Label>
+                <Label collapsed={collapsed}>{version}</Label>
+                {upgrade?.newer && collapsed && (
+                  <span
+                    aria-hidden
+                    className="newer-release-dot absolute top-2 left-7 size-2 rounded-full bg-primary"
+                  />
+                )}
               </Link>
             </RailTip>
           )}
