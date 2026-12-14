@@ -166,10 +166,10 @@ describe("an Image App", () => {
       ]),
     });
 
-    const settings = await screen.findByRole("region", { name: "Settings" });
-    expect(settings).toHaveTextContent(/Image\s*ghcr\.io\/example\/proxy:1\.4/);
-    expect(within(settings).queryByText("Repository")).not.toBeInTheDocument();
-    expect(within(settings).queryByText("Branch")).not.toBeInTheDocument();
+    const source = await screen.findByRole("region", { name: "Source" });
+    expect(await within(source).findByLabelText("Image")).toHaveValue("ghcr.io/example/proxy:1.4");
+    expect(within(source).queryByLabelText("Repository")).not.toBeInTheDocument();
+    expect(within(source).queryByLabelText("Branch")).not.toBeInTheDocument();
     const live = screen.getByRole("region", { name: "Live Deployment" });
     expect(live).toHaveTextContent(/Revision\s*\S+ @ 9f86d08/);
     expect(within(live).getByTitle(digest)).toHaveTextContent(/^9f86d08$/);
@@ -332,7 +332,7 @@ describe("an App's page", () => {
     );
     expect(within(notice).getByRole("link", { name: "Raise its memory Limit" })).toHaveAttribute(
       "href",
-      "/apps/app7/settings",
+      "/apps/app7/settings#limits",
     );
 
     await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
@@ -378,18 +378,25 @@ describe("an App's page", () => {
     expect(window.location.pathname).toBe("/apps/app7/settings");
     expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(tabs.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
-    expect(await screen.findByRole("region", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "General" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Recent Deployments" })).not.toBeInTheDocument();
   });
 
   it("shows its settings on the Settings tab", async () => {
     renderApp("/apps/app7/settings", { api: appPageApi(app, [queued, failed, live]) });
 
-    const settings = await screen.findByRole("region", { name: "Settings" });
-    for (const value of ["https://github.com/example/shop.git", "release", "Dockerfile", "3000"]) {
-      expect(settings).toHaveTextContent(value);
-    }
-    expect(settings).toHaveTextContent(/Internal name\s*shop-internal/);
+    const general = await screen.findByRole("region", { name: "General" });
+    expect(within(general).getByRole("textbox", { name: "Name" })).toHaveValue(app.name);
+    expect(general).toHaveTextContent(/Internal name\s*shop-internal/);
+    const source = screen.getByRole("region", { name: "Source" });
+    expect(await within(source).findByLabelText("Repository")).toHaveValue(
+      "https://github.com/example/shop.git",
+    );
+    expect(within(source).getByLabelText("Branch")).toHaveValue("release");
+    const build = screen.getByRole("region", { name: "Build" });
+    expect(within(build).getByLabelText("Build type")).toHaveValue("dockerfile");
+    const port = screen.getByRole("region", { name: "Port" });
+    expect(within(port).getByRole("textbox", { name: "Port" })).toHaveValue("3000");
   });
 
   it("shows its whole Deployment history on the Deployments tab", async () => {
@@ -413,15 +420,20 @@ describe("an App's page", () => {
       api: appPageApi({ ...app, port: 0 }, [aDeployment({ ...live, port: 8080 })]),
     });
 
-    const settings = await screen.findByRole("region", { name: "Settings" });
-    expect(settings).toHaveTextContent("8080 (detected)");
+    const port = await screen.findByRole("region", { name: "Port" });
+    expect(within(port).getByRole("textbox", { name: "Port" })).toHaveValue("");
+    expect(port).toHaveTextContent("Its live Deployment detected port 8080.");
   });
 
   it("says the port will be detected when the App sets none and nothing is live", async () => {
     renderApp("/apps/app7/settings", { api: appPageApi({ ...app, port: 0 }, [failed]) });
 
-    const settings = await screen.findByRole("region", { name: "Settings" });
-    expect(settings).toHaveTextContent("Detect automatically");
+    const port = await screen.findByRole("region", { name: "Port" });
+    expect(within(port).getByRole("textbox", { name: "Port" })).toHaveAttribute(
+      "placeholder",
+      "Detect automatically",
+    );
+    expect(port).not.toHaveTextContent("detected");
   });
 
   it("says when nothing is live and it has never been deployed", async () => {
@@ -450,12 +462,48 @@ describe("an App's page", () => {
         .getAllByRole("link", { name: "Change" })
         .map((l) => l.getAttribute("href")),
     ).toEqual([
-      "/apps/app7/settings",
-      "/apps/app7/settings",
+      "/apps/app7/settings#source",
+      "/apps/app7/settings#port",
       "/apps/app7/env",
       "/apps/app7/domains",
     ]);
     expect(within(first).getByRole("button", { name: "Deploy" })).toBeInTheDocument();
+  });
+
+  it("before its first Deployment, lands Change next to Port on the Port panel, its field focused", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, state: "not_deployed", domains: [] }, []),
+    });
+
+    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
+    await user.click(within(first).getAllByRole("link", { name: "Change" })[1]!);
+
+    const port = await screen.findByRole("region", { name: "Port" });
+    await waitFor(() => expect(within(port).getByRole("textbox", { name: "Port" })).toHaveFocus());
+  });
+
+  it("before its first Deployment, lands Change next to Source on the Source panel, its first field focused", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, state: "not_deployed", domains: [] }, []),
+    });
+
+    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
+    await user.click(within(first).getAllByRole("link", { name: "Change" })[0]!);
+
+    const source = await screen.findByRole("region", { name: "Source" });
+    await waitFor(() => expect(within(source).getByLabelText("Repository")).toHaveFocus());
+  });
+
+  it("lands Raise its memory Limit on the Limits panel, its first field focused", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, out_of_memory_at: "2026-11-02T03:04:05Z" }, [failed, live]),
+    });
+
+    const notice = await screen.findByRole("status", { name: "Out of memory" });
+    await user.click(within(notice).getByRole("link", { name: "Raise its memory Limit" }));
+
+    const limits = await screen.findByRole("region", { name: "Limits" });
+    await waitFor(() => expect(within(limits).getByLabelText(/CPU limit/)).toHaveFocus());
   });
 
   it("offers the API's deploy call to copy on its Settings tab", async () => {

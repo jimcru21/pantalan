@@ -2,7 +2,14 @@
 // generated API types.
 import { screen, within } from "@testing-library/react";
 import type { NodeCapacity, Deployment, Project } from "@/api/generated/domain";
-import type { App, AppListItem, ContainerStats, Database, Node } from "@/api/generated/httpapi";
+import type {
+  App,
+  AppListItem,
+  ContainerStats,
+  Database,
+  GitHubConnection,
+  Node,
+} from "@/api/generated/httpapi";
 import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
 import { aNode } from "./node-fixtures";
@@ -25,10 +32,11 @@ export function appsListApi(items: AppListItem[] = []): Api {
 
 /**
  * What an App's page fetches: the App, its Deployments, newest first, its
- * Project, its live container's usage, and the Node (with no Public IP)
+ * Project, the Projects (just its own) for the General panel, its live
+ * container's usage, and the Node (with no Public IP)
  * for the Domains tab; no Databases, for the Project's page its
  * breadcrumb leads to; and the Node's capacity, with nothing committed,
- * for the Edit dialog's Limits.
+ * for the Limits panel.
  */
 export function appPageApi(
   app: App = anApp(),
@@ -37,6 +45,7 @@ export function appPageApi(
 ): Api {
   return {
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
+    "GET /api/v1/projects": () => json<Project[]>([project]),
     [`GET /api/v1/apps/${app.id}`]: () => json<App>(app),
     [`GET /api/v1/apps/${app.id}/deployments`]: () => json<Deployment[]>(deployments),
     [`GET /api/v1/apps/${app.id}/stats`]: () =>
@@ -45,6 +54,8 @@ export function appPageApi(
     "GET /api/v1/databases": () => json<Database[]>([]),
     "GET /api/v1/databases/capacity": () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
+    // The Settings tab's Source panel reads them; none, so it opens on Git URL.
+    "GET /api/v1/github-connections": () => json<GitHubConnection[]>([]),
   };
 }
 
@@ -59,8 +70,7 @@ export function unknownAppApi(id: string): Api {
 
 /**
  * Opens app7's page at `path` (one of its tabs) on `api` and clicks
- * `button` in its `region`, which opens a dialog: its Edit or its Edit env
- * vars.
+ * `button` in its `region`, which opens a dialog: its Edit env vars.
  */
 async function openAppDialog(api: Api, path: string, region: string, button: string) {
   const r = renderApp(path, { api });
@@ -68,9 +78,6 @@ async function openAppDialog(api: Api, path: string, region: string, button: str
   await r.user.click(within(panel).getByRole("button", { name: button }));
   return { ...r, dialog: screen.getByRole("dialog") };
 }
-
-/** app7's Settings tab with its Edit dialog open. */
-export const openEdit = (api: Api) => openAppDialog(api, "/apps/app7/settings", "Settings", "Edit");
 
 /** app7's Env vars tab with its env editor open. */
 export const openEnv = (api: Api) =>

@@ -3,9 +3,7 @@ import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import {
   AppStateRunning,
   AppStateStopped,
-  BuildDockerfile,
   BuildImage,
-  BuildRailpack,
   CertificateFailed,
   type Deployment,
   DeploymentFailed,
@@ -32,7 +30,11 @@ import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
+import { GeneralPanel } from "@/apps/GeneralPanel";
 import { LimitsPanel } from "@/apps/LimitsPanel";
+import { BuildPanel } from "@/apps/BuildPanel";
+import { PortPanel } from "@/apps/PortPanel";
+import { SourcePanel } from "@/apps/SourcePanel";
 import { EnvVars } from "@/apps/EnvVars";
 import {
   appLooks,
@@ -47,13 +49,14 @@ import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
-import { Facts, Panel, Table, Td } from "@/components/panel";
+import { Panel, Table, Td } from "@/components/panel";
 import { offline, ReadError, staleSince } from "@/components/read-error";
 import { UnknownSince } from "@/overview/NodeSummary";
 import { Arrive, Loading } from "@/components/spinner";
 import { Time } from "@/components/time";
 import { explainDeployError } from "@/lib/explain";
 import { docs } from "@/lib/docs";
+import { useFocusAnchor } from "@/lib/focus-anchor";
 import { CopyButton } from "@/components/copy-button";
 import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
@@ -428,9 +431,9 @@ function FirstDeploy({ app, base }: { app: App; base: string }) {
           <Mono>{app.repo_url}</Mono> on <Mono>{app.branch}</Mono>
         </>
       ),
-      `${base}/settings`,
+      `${base}/settings#source`,
     ],
-    ["Port", app.port ? <Mono>{app.port}</Mono> : "Detected on deploy", `${base}/settings`],
+    ["Port", app.port ? <Mono>{app.port}</Mono> : "Detected on deploy", `${base}/settings#port`],
     ["Env vars", app.env_names.length ? `${app.env_names.length} set` : "None yet", `${base}/env`],
     [
       "Domains",
@@ -530,7 +533,7 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
   return (
     <OutOfMemoryNotice dismiss={useDismissAppOutOfMemory(app.id)}>
       {app.name} was killed for running out of memory <Time at={at} />.{" "}
-      <Link to={`/apps/${encodeURIComponent(app.id)}/settings`} className="font-medium">
+      <Link to={`/apps/${encodeURIComponent(app.id)}/settings#limits`} className="font-medium">
         Raise its memory Limit
       </Link>
     </OutOfMemoryNotice>
@@ -621,15 +624,22 @@ export function AppVolumesTab() {
   return <VolumesPanel app={app} />;
 }
 
-/** The Settings tab: the App's settings, then deleting it, set apart. */
+/**
+ * The Settings tab: the App's settings, then deleting it, set apart.
+ * Opened at a panel's anchor (#source), it scrolls to that panel and
+ * focuses its first field.
+ */
 export function AppSettingsTab() {
-  const { app, deployments } = useTab();
+  const { app, deployments, offline } = useTab();
+  useFocusAnchor();
+  const live = liveOf(deployments);
   return (
     <>
-      <Panel title="Settings" action={<EditAppButton app={app} />}>
-        <Facts facts={settings(app, liveOf(deployments))} />
-      </Panel>
-      <LimitsPanel app={app} />
+      <GeneralPanel app={app} offline={offline} />
+      <SourcePanel app={app} offline={offline} />
+      <BuildPanel app={app} offline={offline} />
+      <PortPanel app={app} detected={live?.port} offline={offline} />
+      <LimitsPanel app={app} offline={offline} />
       <ApiPanel app={app} />
       <section
         aria-label="Delete this App"
@@ -673,41 +683,6 @@ function ApiPanel({ app }: { app: App }) {
     </Panel>
   );
 }
-
-// live is the Deployment serving the App now, if any: with no port of
-// its own, the App listens on the port that Deployment detected.
-function settings(app: App, live?: Deployment): [string, ReactNode][] {
-  return [
-    // What other Apps in the Project reach this one by, on its network.
-    ["Internal name", <Mono>{app.internal_name}</Mono>],
-    ...(app.build_type === BuildImage
-      ? [["Image", <Mono>{app.image}</Mono>] as [string, ReactNode]]
-      : [
-          ["Repository", <Mono>{app.repo_url}</Mono>] as [string, ReactNode],
-          ["Branch", <Mono>{app.branch}</Mono>] as [string, ReactNode],
-        ]),
-    ["Build type", buildTypes[app.build_type] ?? app.build_type],
-    [
-      "Port",
-      app.port ? (
-        <Mono>{app.port}</Mono>
-      ) : live?.port ? (
-        <>
-          <Mono>{live.port}</Mono> (detected)
-        </>
-      ) : (
-        "Detect automatically"
-      ),
-    ],
-    ["Created", <Time at={app.created_at} />],
-  ];
-}
-
-const buildTypes: Record<string, string> = {
-  [BuildImage]: "Docker image",
-  [BuildDockerfile]: "Dockerfile",
-  [BuildRailpack]: "Railpack",
-};
 
 // One label when every Deployment resolved the same kind, as a Source change mixes them.
 function revisionHeading(deployments: Deployment[]) {
