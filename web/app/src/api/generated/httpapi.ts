@@ -858,10 +858,12 @@ export interface Upgrade {
   checked_at?: any /* time.Time */;
   check_error: string;
   /**
-   * State is "running" from the request of an Upgrade until the root
-   * runner is done with it, else "idle".
+   * State is "waiting" while an Upgrade waits for the work in
+   * WaitingFor to end, "running" from then until the root runner is
+   * done with it, else "idle".
    */
   state: string;
+  waiting_for?: UpgradeWork;
   /**
    * LastUpgrade is how the last Upgrade ended, missing before any.
    */
@@ -877,6 +879,15 @@ export interface Upgrade {
  */
 export interface AutomaticUpgrades {
   automatic: boolean;
+}
+/**
+ * UpgradeWork is what a waiting Upgrade waits for: the Deployments
+ * building or starting, and the Backups and restores running.
+ */
+export interface UpgradeWork {
+  builds: number /* int */;
+  backups: number /* int */;
+  restores: number /* int */;
 }
 /**
  * UpgradeResult is how an Upgrade ended.

@@ -49,7 +49,10 @@ type DatabaseDeps struct {
 	// Notifications records a Notification for each scheduled Backup that
 	// fails or can't start, and each out-of-memory kill; nil records none.
 	Notifications *NotificationService
-	Log           *slog.Logger
+	// Upgrades waits for the Backups and restores running, and refuses
+	// new ones while an Upgrade runs; nil does neither.
+	Upgrades *UpgradeService
+	Log      *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
 	Now   func() time.Time

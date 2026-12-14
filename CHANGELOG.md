@@ -25,6 +25,9 @@ a minor release may break the API.
   Release's installer as root, exactly as a manual upgrade does.
   `GET /api/v1/upgrade` says whether one is running and how the last one
   ended. See [Upgrade without SSH](docs/installation.md#upgrade-without-ssh).
+  An Upgrade first waits for the builds, Backups and restores running
+  (`GET /api/v1/upgrade` says `waiting` and for what), and Deployments
+  started meanwhile queue behind it, going on after the restart.
   **Upgrading from:** an existing install has no such units, so run the
   install command by hand once for this Release; later Upgrades need no SSH.
 - **Upgrade from the Dashboard.** The Upgrades panel offers "Upgrade to

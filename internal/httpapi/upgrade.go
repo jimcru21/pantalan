@@ -31,9 +31,11 @@ type Upgrade struct {
 	// "" when it worked.
 	CheckedAt  *time.Time `json:"checked_at,omitempty"`
 	CheckError string     `json:"check_error"`
-	// State is "running" from the request of an Upgrade until the root
-	// runner is done with it, else "idle".
-	State string `json:"state"`
+	// State is "waiting" while an Upgrade waits for the work in
+	// WaitingFor to end, "running" from then until the root runner is
+	// done with it, else "idle".
+	State      string       `json:"state"`
+	WaitingFor *UpgradeWork `json:"waiting_for,omitempty"`
 	// LastUpgrade is how the last Upgrade ended, missing before any.
 	LastUpgrade *UpgradeResult `json:"last_upgrade,omitempty"`
 	// Automatic is whether the daily check Upgrades to the newest
@@ -44,6 +46,14 @@ type Upgrade struct {
 // AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
 type AutomaticUpgrades struct {
 	Automatic bool `json:"automatic"`
+}
+
+// UpgradeWork is what a waiting Upgrade waits for: the Deployments
+// building or starting, and the Backups and restores running.
+type UpgradeWork struct {
+	Builds   int `json:"builds"`
+	Backups  int `json:"backups"`
+	Restores int `json:"restores"`
 }
 
 // UpgradeResult is how an Upgrade ended.
@@ -114,7 +124,10 @@ func (h *handler) writeUpgradeState(ctx context.Context, w http.ResponseWriter, 
 	up := h.deps.Upgrades
 	u := Upgrade{Running: h.deps.Version, CantUpgradeReason: up.CantUpgrade(), Latest: check.Latest, Newer: up.Newer(check.Latest), CheckError: check.Error, State: "idle"}
 	u.CanUpgrade = u.CantUpgradeReason == ""
-	if up.Running() {
+	if work, ok := up.Waiting(); ok {
+		w := UpgradeWork(work)
+		u.State, u.WaitingFor = "waiting", &w
+	} else if up.Running() {
 		u.State = "running"
 	}
 	if !check.CheckedAt.IsZero() {

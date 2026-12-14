@@ -261,7 +261,10 @@ When a newer Release exists, the Upgrades panel offers **Upgrade to
 vX.Y.Z**. It asks you to confirm first and links that Release's changelog:
 read it, and any "Upgrading from" steps, before you go on. The Upgrade
 runs that Release's installer as root, exactly as a manual upgrade does
-(see [Upgrade without SSH](installation.md#upgrade-without-ssh)). While it
+(see [Upgrade without SSH](installation.md#upgrade-without-ssh)). It first
+waits for the builds, Backups and restores running, and Deployments you
+start meanwhile queue behind it; a banner on every page says what it waits
+for, such as "Waiting for 2 builds to end before upgrading". While it
 runs, a banner on every page says "Upgrading to vX.Y.Z… the Dashboard
 restarts"; the Dashboard reloads on its own once Pantalan answers with the
 new Release. If it hasn't after 5 minutes, the banner says the Upgrade

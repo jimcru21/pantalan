@@ -195,6 +195,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
 		Deployments:   store,
@@ -208,13 +209,13 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Scheduler:     e.Queue,
 		Projects:      store,
 		Notifications: notifications,
+		Upgrades:      upgrades,
 		DataDir:       e.DataDir,
 		Log:           log,
 		After:         e.SettleAfter,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Log: log, Now: e.Now, After: e.After})
-	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Version: e.Version, Now: e.Now, DataDir: e.DataDir, Unit: e.UpgradeUnit, Log: log})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
