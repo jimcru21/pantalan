@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -44,18 +45,19 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return b.local.Build(ctx, req)
 	}
 	name := nodeName(n)
-	if err := b.nodes.awaitConnected(ctx, n.ID, func() {
+	err = b.nodes.awaitConnected(ctx, n.ID, func() {
 		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to connect\n", name)
-	}); err != nil {
-		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
+	})
+	if err == nil {
+		err = b.nodes.onPantalansVersion(ctx, n.ID, func() {
+			fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to replace itself with Pantalan's version\n", name)
+		})
 	}
-	if err := b.nodes.onPantalansVersion(ctx, n.ID, func() {
-		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to replace itself with Pantalan's version\n", name)
-	}); err != nil {
-		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
+	if err == nil && !b.nodes.Connected(n.ID) {
+		err = errNotConnected
 	}
-	if !b.nodes.Connected(n.ID) {
-		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, errNotConnected)
+	if err != nil {
+		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
 	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
 	if err != nil {
@@ -69,23 +71,24 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 }
 
 // measure starts measuring a build on the Build Node. end says how long
-// it took and the bytes it sent and received over the link. Connections
+// it took and the bytes it sent to and received from the Build Node's
+// Docker, which cross the Node agent's link. Connections
 // aren't tied to a build, so those of builds that overlapped it count
 // too, and end says so.
 func (s *NodeService) measure() (end func() string) {
 	start, sent, received := time.Now(), s.linkSent.Load(), s.linkReceived.Load()
 	s.mu.Lock()
-	overlapped := s.buildsOn > 0
-	s.buildsOn++
+	overlapped := s.buildsRunning > 0
+	s.buildsRunning++
 	s.buildsStarted++
 	started := s.buildsStarted
 	s.mu.Unlock()
 	return func() string {
 		s.mu.Lock()
-		s.buildsOn--
+		s.buildsRunning--
 		overlapped = overlapped || s.buildsStarted > started
 		s.mu.Unlock()
-		line := fmt.Sprintf("%s: %s sent and %s received over the link", time.Since(start).Round(100*time.Millisecond),
+		line := fmt.Sprintf("%s: %s sent to it and %s received from it", time.Since(start).Round(100*time.Millisecond),
 			humanize.Bytes(uint64(s.linkSent.Load()-sent)), humanize.Bytes(uint64(s.linkReceived.Load()-received)))
 		if overlapped {
 			line += " (shared with other builds on the Build Node at the time)"
@@ -93,6 +96,43 @@ func (s *NodeService) measure() (end func() string) {
 		return line
 	}
 }
+
+// buildAgentWait is how long a build waits for the Build Node's Node
+// agent to connect: one reconnects by itself within 30 s, as after
+// Pantalan restarts.
+const buildAgentWait = 30 * time.Second
+
+// awaitConnected waits up to buildAgentWait for Node id's Node agent to
+// connect, having called waiting once if it isn't, unless it is replacing
+// itself. err is errNotConnected when it doesn't, or ctx's when ctx ends
+// first.
+func (s *NodeService) awaitConnected(ctx context.Context, id string, waiting func()) error {
+	var deadline <-chan time.Time
+	for {
+		s.mu.Lock()
+		_, ok := s.links[id]
+		replacing := s.replacing[id] != nil // onPantalansVersion's to wait for
+		changed := s.changed
+		s.mu.Unlock()
+		if ok || replacing {
+			return nil
+		}
+		if deadline == nil {
+			deadline = s.agents.After(buildAgentWait)
+			waiting()
+		}
+		select {
+		case <-changed: // Connect wakes it, through versionLocked
+		case <-deadline:
+			return errNotConnected
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// errNotConnected is a Node whose Node agent isn't connected.
+var errNotConnected = errors.New("its Node agent isn't connected")
 
 // buildNode is the Build Node, whatever its state; ok is false when
 // there is none.

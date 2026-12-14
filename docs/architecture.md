@@ -572,10 +572,10 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
   passed on, ended on the Node when it ends on the App Node. That is what
   a buildx build through the Node's Docker needs (#282); many run at once
   over the one link. Each end pings a quiet link every 30 s and drops it
-  after 15 s without an answer. Each end's receive window is 32 MB per
-  stream (Go's defaults, 1 MB on the agent and 4 MB on Pantalan, capped a
-  build's context near 20 MB/s at 50 ms between Nodes) and 1 GB for the
-  connection, which every stream shares.
+  after 15 s without an answer. Each end's receive window is 32 MiB per
+  stream (Go's defaults, 1 MiB on the agent and 4 MiB on Pantalan, capped
+  a build's context near 20 MiB/s at 50 ms between Nodes) and 1 GiB for
+  the connection, which every stream shares.
 - **Connected.** `NodeService` keeps each connected Node's link in memory:
   a Node is ready while it has one. The link drops when the network does,
   and when Pantalan stops. The agent then reconnects by itself, after 1 s
@@ -593,8 +593,9 @@ for the Build Node <name>'s Node agent to connect` and waits up to 30 s
 doesn't connect, it fails the build (`the Build Node <name> can't be
 reached: ...`) and never falls back. A build whose link drops partway
 through fails. As a build there ends, it logs `==> the build on the Build
-Node <name> took <duration>: <n> sent and <n> received over the link`:
-the bytes `ServeBuildNodeDocker` piped while it ran, marked `(shared with
+Node <name> took <duration>: <n> sent to it and <n> received from it`:
+the time from its start there (waits before it don't count) and the bytes
+`ServeBuildNodeDocker` piped over the link while it ran, marked `(shared with
 other builds on the Build Node at the time)` when another build there
 overlapped it, since connections aren't tied to a build. The
 Deployer and its steps around the build are unchanged, so rollbacks,

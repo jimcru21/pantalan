@@ -62,7 +62,7 @@ func measured(sent, received int, shared bool) *regexp.Regexp {
 	if shared {
 		also = regexp.QuoteMeta(" (shared with other builds on the Build Node at the time)")
 	}
-	return regexp.MustCompile(fmt.Sprintf(`(?m)^==> the build on the Build Node build-1 took [0-9.hms]+: %d B sent and %d B received over the link%s$`, sent, received, also))
+	return regexp.MustCompile(fmt.Sprintf(`(?m)^==> the build on the Build Node build-1 took [0-9.hms]+: %d B sent to it and %d B received from it%s$`, sent, received, also))
 }
 
 func TestABuildOnTheBuildNodeLogsHowLongItTookAndWhatItMovedOverTheLink(t *testing.T) {
@@ -292,7 +292,7 @@ func TestBuildsOnTheBuildNodeRunAtOnce(t *testing.T) {
 			t.Errorf("a Deployment is %s, want live", got)
 		}
 		// Each one's bytes are counted with the other's.
-		if log := s.plainLog(app, dep); !regexp.MustCompile(`(?m)^==> the build on the Build Node build-1 took .* over the link \(shared with other builds on the Build Node at the time\)$`).MatchString(log) {
+		if log := s.plainLog(app, dep); !regexp.MustCompile(`(?m)^==> the build on the Build Node build-1 took .* received from it \(shared with other builds on the Build Node at the time\)$`).MatchString(log) {
 			t.Errorf("the Deployment Log doesn't say its link bytes were shared:\n%s", log)
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -50,7 +49,8 @@ func (s *NodeService) versionLocked(id, version string, link NodeLink) {
 	s.changedLocked()
 }
 
-// changedLocked wakes whoever waits on a replacement. s.mu is held.
+// changedLocked wakes whoever waits on a replacement or for a Node agent
+// to connect. s.mu is held.
 func (s *NodeService) changedLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
@@ -59,11 +59,7 @@ func (s *NodeService) changedLocked() {
 // replace sends Pantalan's binary over link and waits for the Node agent
 // to connect again running it; when it doesn't, r fails.
 func (s *NodeService) replace(id string, link NodeLink, r *replacement) {
-	after := s.agents.After
-	if after == nil {
-		after = time.After
-	}
-	deadline := after(nodeReplaceWait)
+	deadline := s.agents.After(nodeReplaceWait)
 	err := s.sendBinary(link)
 	if err != nil {
 		err = fmt.Errorf("couldn't replace itself: %w", err)
@@ -118,47 +114,6 @@ func (s *NodeService) replacementStatus(id string) (_ NodeStatus, ok bool) {
 	}
 	return NodeStatus{Level: NodeOff, Reasons: []string{"Its Node agent is replacing itself with Pantalan's version"}}, true
 }
-
-// buildAgentWait is how long a build waits for the Build Node's Node
-// agent to connect: one reconnects by itself within 30 s, as after
-// Pantalan restarts.
-const buildAgentWait = 30 * time.Second
-
-// awaitConnected waits up to buildAgentWait for Node id's Node agent to
-// connect, having called waiting once if it isn't, unless it is replacing
-// itself. err is
-// errNotConnected when it doesn't, or ctx's when ctx ends first.
-func (s *NodeService) awaitConnected(ctx context.Context, id string, waiting func()) error {
-	var deadline <-chan time.Time
-	for {
-		s.mu.Lock()
-		_, ok := s.links[id]
-		replacing := s.replacing[id] != nil // onPantalansVersion's to wait for
-		changed := s.changed
-		s.mu.Unlock()
-		if ok || replacing {
-			return nil
-		}
-		if deadline == nil {
-			after := s.agents.After
-			if after == nil {
-				after = time.After
-			}
-			deadline = after(buildAgentWait)
-			waiting()
-		}
-		select {
-		case <-changed: // Connect wakes it, through versionLocked
-		case <-deadline:
-			return errNotConnected
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-
-// errNotConnected is a Node whose Node agent isn't connected.
-var errNotConnected = errors.New("its Node agent isn't connected")
 
 // onPantalansVersion waits while Node id's Node agent replaces itself,
 // having called waiting once, and returns why it doesn't run Pantalan's

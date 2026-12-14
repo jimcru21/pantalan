@@ -23,7 +23,7 @@ import (
 func TestAStreamOverALinkWithARoundTripOf100msIsntCappedByASmallWindow(t *testing.T) {
 	const size = 50 << 20
 	const oneWay = 50 * time.Millisecond
-	dir, err := os.MkdirTemp("", "nl")
+	dir, err := os.MkdirTemp("", "nl") // short enough for a unix socket's path
 	if err != nil {
 		t.Fatal(err)
 	}

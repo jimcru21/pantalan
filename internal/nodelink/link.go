@@ -58,9 +58,9 @@ func h2() *http.Protocols {
 // health has each end ping a link that has gone quiet, and drop it when
 // the ping goes unanswered, so a link the network lost silently is
 // noticed within a minute. Its receive windows cap how fast a stream
-// flows: one window per round trip, so 32 MB lets a build's context and
-// image through at 320 MB/s over 100 ms. Every stream shares the
-// connection's window, kept at the client's default of 1 GB.
+// flows: one window per round trip, so 32 MiB lets a build's context and
+// image through at 320 MiB/s over 100 ms. Every stream shares the
+// connection's window, kept at the client's default of 1 GiB.
 func health() *http.HTTP2Config {
 	return &http.HTTP2Config{
 		SendPingTimeout:               30 * time.Second,

@@ -11,6 +11,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
@@ -34,10 +35,10 @@ type NodeService struct {
 	changed   chan struct{}
 	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
 	gates map[string]*semaphore.Weighted
-	// buildsOn and buildsStarted are the builds running on the Build Node
-	// now and those started there so far, which tell measure whether
+	// buildsRunning and buildsStarted are the builds running on the Build
+	// Node now and those started there so far, which tell measure whether
 	// builds overlapped.
-	buildsOn, buildsStarted int
+	buildsRunning, buildsStarted int
 	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
 	// moved to and from the Build Node's Docker over its link.
 	linkSent, linkReceived atomic.Int64
@@ -51,6 +52,9 @@ type pendingSecret struct {
 }
 
 func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
+	if agents.After == nil {
+		agents.After = time.After
+	}
 	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
 }
 
