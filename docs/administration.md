@@ -250,6 +250,14 @@ removed, nor a Node while it is being set up.
 Once it is removed you can add a Build Node again, the same server or
 another.
 
+## Upgrades
+
+The Dashboard shows the **Release** Pantalan runs at the foot of the
+sidebar, linking to Settings, whose Upgrades panel shows it too; the API
+answers it at `GET /api/v1/upgrade`. A development build shows
+`(devel)` and can't be Upgraded. To Upgrade, run the installer again
+(see [installation](installation.md)).
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

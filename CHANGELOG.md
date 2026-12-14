@@ -7,6 +7,13 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- **The running Release in the Dashboard.** The sidebar's foot shows the
+  Release Pantalan runs (`(devel)` for a development build), linking to
+  Settings, which gains an Upgrades panel showing it. The API answers it,
+  and whether this install can Upgrade, at `GET /api/v1/upgrade`.
+
 ## [0.3.1] - 2026-12-14
 
 Pantalan works exactly as in 0.3.0: only its installer tests changed, so

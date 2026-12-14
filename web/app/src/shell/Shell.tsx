@@ -9,11 +9,13 @@ import {
   LogOut,
   Server,
   Settings,
+  Tag,
   type LucideIcon,
 } from "lucide-react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
+import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
 import { Connection } from "@/shell/Connection";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -53,6 +55,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
+  const running = useUpgrade().data?.running;
   // On a new page (not a tab of the same one), focus it, so a screen reader
   // starts there and keyboard users don't tab through the sidebar again.
   const page = pathname.split("/").slice(0, 3).join("/");
@@ -165,6 +168,18 @@ export function Shell() {
             />
             <Label collapsed={collapsed}>Collapse</Label>
           </button>
+          {running && (
+            <RailTip collapsed={collapsed} tip={`Pantalan ${running}`}>
+              <Link
+                to="/settings"
+                aria-label={`Pantalan ${running}`}
+                className={cn(navItem, "text-xs text-sidebar-foreground/70")}
+              >
+                <Tag aria-hidden className="size-4.5 flex-none" />
+                <Label collapsed={collapsed}>{running}</Label>
+              </Link>
+            </RailTip>
+          )}
         </div>
       </aside>
       <div className="min-w-0">

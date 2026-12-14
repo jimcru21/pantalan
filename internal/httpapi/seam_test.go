@@ -141,6 +141,7 @@ type seamConfig struct {
 	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
 	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
 	proxy         bool   // run on the real proxy, not the fake router
+	version       string // the running binary's version
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -166,12 +167,18 @@ func withProxy() seamOption {
 	return func(c *seamConfig) { c.proxy = true }
 }
 
+// withVersion runs Pantalan as a binary of version v ("(devel)" for a
+// development build) instead of pantalanVersion.
+func withVersion(v string) seamOption {
+	return func(c *seamConfig) { c.version = v }
+}
+
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.
 const nodeWebhookSecret = "test-secret"
 
 func newSeam(t *testing.T, opts ...seamOption) *seam {
 	t.Helper()
-	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret}
+	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret, version: pantalanVersion}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -257,7 +264,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		NoHTTPS:           cfg.noHTTPS,
 		SSH:               s.ssh,
-		Version:           pantalanVersion,
+		Version:           cfg.version,
 		Binary:            s.ownBinary.open,
 		PrepareNode:       deploy.PrepareNode,
 		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {

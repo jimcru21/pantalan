@@ -272,6 +272,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Dashboard:      dashboard.New(dashboard.Deps{Sessions: admins, Files: e.Files, Log: log}),
 		AdminTools:     adminTools,
 		AdminToolsPort: e.AdminToolsPort,
+		Version:        e.Version,
 		Log:            log,
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
