@@ -7,6 +7,18 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-14
+
+Connecting GitHub works from a Node's own Dashboard. Upgrade from 0.4.0
+with Upgrade on the Settings page's Upgrades panel.
+
+### Fixed
+
+- Connecting GitHub no longer sends the Admin back to sign-in and fails
+  with "expired or started elsewhere": the session cookie is now
+  `SameSite=Lax`, so GitHub's redirects back to the Dashboard arrive
+  signed in. Cross-site POSTs still go without it.
+
 ## [0.4.0] - 2026-12-14
 
 Pantalan Upgrades itself: the Dashboard shows the running Release and a
@@ -239,7 +251,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/jimcru21/pantalan/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jimcru21/pantalan/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/jimcru21/pantalan/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jimcru21/pantalan/compare/v0.2.0...v0.3.0
