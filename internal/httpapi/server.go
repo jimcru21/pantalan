@@ -170,6 +170,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/notifications/webhook/test", h.testNotificationWebhook)
 	api.HandleFunc("GET /api/v1/upgrade", h.upgrade)
 	api.HandleFunc("POST /api/v1/upgrade/check", h.checkReleases)
+	api.HandleFunc("POST /api/v1/upgrade", h.requestUpgrade)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)

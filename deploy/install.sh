@@ -36,6 +36,10 @@ ENV_FILE=$CONFIG_DIR/pantalan.env
 DATA_DIR=/var/lib/pantalan
 UNIT_FILE=/etc/systemd/system/pantalan.service
 DROPIN_DIR=$UNIT_FILE.d
+# The root runner of Upgrades from the Dashboard (ADR 0013): the path unit
+# starts the oneshot when the service writes the request file.
+UPGRADE_PATH_UNIT=/etc/systemd/system/pantalan-upgrade.path
+UPGRADE_UNIT=/etc/systemd/system/pantalan-upgrade.service
 LOG_FILE=/var/log/pantalan-install.log
 SERVICE_USER=pantalan
 DEFAULT_DASHBOARD_PORT=8443
@@ -939,8 +943,12 @@ ensure_admin() {
 
 start_service() {
 	write_unit
+	write_upgrade_units
 	systemctl daemon-reload
 	systemctl enable --quiet pantalan.service
+	# Pantalan runs without it; only Upgrades from the Dashboard wait for it.
+	systemctl enable --quiet --now pantalan-upgrade.path ||
+		warn "pantalan-upgrade.path didn't start, so Upgrades from the Dashboard wait until it does: see systemctl status pantalan-upgrade.path, then run this again"
 	systemctl restart pantalan.service
 	wait_for_dashboard
 	FINGERPRINT=$("$BIN" tls fingerprint)
@@ -978,6 +986,39 @@ WantedBy=multi-user.target
 EOF
 	chmod 0644 "$UNIT_FILE.new"
 	mv -f "$UNIT_FILE.new" "$UNIT_FILE"
+}
+
+# write_upgrade_units overwrites, on every run like the service's unit, the
+# units that run `pantalan upgrade` as root when the service writes
+# $DATA_DIR/upgrade-request. That runs the requested Release's installer:
+# what is run comes from the release URL, checked against SHA256SUMS.
+write_upgrade_units() {
+	cat >"$UPGRADE_PATH_UNIT.new" <<EOF
+# Written by the Pantalan installer and replaced on every run.
+[Unit]
+Description=Pantalan Upgrade requests from the Dashboard
+Documentation=$REPO_URL
+
+[Path]
+PathExists=$DATA_DIR/upgrade-request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	cat >"$UPGRADE_UNIT.new" <<EOF
+# Written by the Pantalan installer and replaced on every run.
+[Unit]
+Description=Pantalan Upgrade, as the Dashboard requested
+Documentation=$REPO_URL
+
+[Service]
+Type=oneshot
+ExecStart=$BIN upgrade
+TimeoutStartSec=30min
+EOF
+	chmod 0644 "$UPGRADE_PATH_UNIT.new" "$UPGRADE_UNIT.new"
+	mv -f "$UPGRADE_PATH_UNIT.new" "$UPGRADE_PATH_UNIT"
+	mv -f "$UPGRADE_UNIT.new" "$UPGRADE_UNIT"
 }
 
 wait_for_dashboard() {
@@ -1387,9 +1428,15 @@ remove_pantalan() {
 	fi
 }
 
-# remove_service stops and disables the service and removes its unit and
+# remove_service stops and disables the service and removes its units and
 # the binary. With nothing installed it does nothing, so it can re-run.
 remove_service() {
+	if [ -e "$UPGRADE_PATH_UNIT" ] || [ -e "$UPGRADE_UNIT" ]; then
+		systemctl disable --now --quiet pantalan-upgrade.path 2>/dev/null || :
+		rm -f "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT"
+		systemctl daemon-reload
+		say "Removed the Upgrade units $UPGRADE_PATH_UNIT and $UPGRADE_UNIT."
+	fi
 	if [ -e "$UNIT_FILE" ]; then
 		systemctl disable --now --quiet pantalan.service
 		rm -f "$UNIT_FILE"

@@ -839,7 +839,9 @@ export interface Upgrade {
   can_upgrade: boolean;
   /**
    * CantUpgradeReason says why it can't: "devel" for a development
-   * build; "" when it can.
+   * build, "no_unit" for an install made before the installer set up
+   * the root runner's units (one manual run of the installer adds
+   * them); "" when it can.
    */
   cant_upgrade_reason: string;
   /**
@@ -855,6 +857,37 @@ export interface Upgrade {
    */
   checked_at?: any /* time.Time */;
   check_error: string;
+  /**
+   * State is "running" from the request of an Upgrade until the root
+   * runner is done with it, else "idle".
+   */
+  state: string;
+  /**
+   * LastUpgrade is how the last Upgrade ended, missing before any.
+   */
+  last_upgrade?: UpgradeResult;
+}
+/**
+ * UpgradeResult is how an Upgrade ended.
+ */
+export interface UpgradeResult {
+  started_at: any /* time.Time */;
+  ended_at: any /* time.Time */;
+  /**
+   * From is the Release Upgraded from; To the one asked for, "" when
+   * the request named no Release the root runner accepts.
+   */
+  from: string;
+  to: string;
+  ok: boolean;
+  /**
+   * Error says why it failed; Step is the installer's step it failed
+   * at, "" when it failed before the installer ran; Log is the end of
+   * the installer's output.
+   */
+  error: string;
+  step: string;
+  log: string;
 }
 
 //////////

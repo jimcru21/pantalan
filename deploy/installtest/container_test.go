@@ -223,6 +223,8 @@ func (n *container) dumpDiagnostics(t *testing.T) {
 		echo "--- systemctl status pantalan"; systemctl status --no-pager pantalan 2>&1
 		echo "--- journalctl -u pantalan"; journalctl -u pantalan -n 80 --no-pager 2>&1
 		echo "--- /var/log/pantalan-install.log (tail)"; tail -n 80 /var/log/pantalan-install.log 2>&1
+		echo "--- systemctl status pantalan-upgrade.path pantalan-upgrade.service"; systemctl status --no-pager pantalan-upgrade.path pantalan-upgrade.service 2>&1
+		echo "--- journalctl -u pantalan-upgrade.path -u pantalan-upgrade.service"; journalctl -u pantalan-upgrade.path -u pantalan-upgrade.service -n 40 --no-pager 2>&1
 	`})
 	t.Logf("diagnostics from %s:\n%s", n.name, r.Output())
 }

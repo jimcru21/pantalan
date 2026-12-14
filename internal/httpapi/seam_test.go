@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -143,6 +144,7 @@ type seamConfig struct {
 	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
 	proxy         bool   // run on the real proxy, not the fake router
 	version       string // the running binary's version
+	noUpgradeUnit bool   // an install without the root runner's units
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -172,6 +174,12 @@ func withProxy() seamOption {
 // development build) instead of pantalanVersion.
 func withVersion(v string) seamOption {
 	return func(c *seamConfig) { c.version = v }
+}
+
+// withoutUpgradeUnit runs Pantalan as installed before the installer set
+// up the root runner's units.
+func withoutUpgradeUnit() seamOption {
+	return func(c *seamConfig) { c.noUpgradeUnit = true }
 }
 
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.
@@ -246,6 +254,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Certificates:      s.certs,
 		GitHub:            s.github,
 		Releases:          s.github,
+		UpgradeUnit:       upgradeUnit(t, !cfg.noUpgradeUnit),
 		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:            s.hasher,
 		Containers:        s.runtime,
@@ -477,4 +486,16 @@ func (s *seam) runQueuedInBackground() (done <-chan struct{}) {
 	// Before the store closes: cleanups run last registered first.
 	s.t.Cleanup(func() { <-ch })
 	return ch
+}
+
+// upgradeUnit is the path of the root runner's path unit, there when
+// installed.
+func upgradeUnit(t *testing.T, installed bool) string {
+	path := filepath.Join(t.TempDir(), "pantalan-upgrade.path")
+	if installed {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
 }
