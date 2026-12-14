@@ -32,6 +32,7 @@ import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
+import { GeneralPanel } from "@/apps/GeneralPanel";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { PortPanel } from "@/apps/PortPanel";
 import { SourcePanel } from "@/apps/SourcePanel";
@@ -652,6 +653,7 @@ export function AppSettingsTab() {
       <Panel title="Settings" action={<EditAppButton app={app} />}>
         <Facts facts={settings(app, live)} />
       </Panel>
+      <GeneralPanel app={app} offline={offline} />
       <SourcePanel app={app} offline={offline} />
       <PortPanel app={app} detected={live?.port} offline={offline} />
       <LimitsPanel app={app} offline={offline} />

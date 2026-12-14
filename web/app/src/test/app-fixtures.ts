@@ -32,7 +32,8 @@ export function appsListApi(items: AppListItem[] = []): Api {
 
 /**
  * What an App's page fetches: the App, its Deployments, newest first, its
- * Project, its live container's usage, and the Node (with no Public IP)
+ * Project, the Projects (just its own) for the General panel, its live
+ * container's usage, and the Node (with no Public IP)
  * for the Domains tab; no Databases, for the Project's page its
  * breadcrumb leads to; and the Node's capacity, with nothing committed,
  * for the Edit dialog's Limits.
@@ -44,6 +45,7 @@ export function appPageApi(
 ): Api {
   return {
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
+    "GET /api/v1/projects": () => json<Project[]>([project]),
     [`GET /api/v1/apps/${app.id}`]: () => json<App>(app),
     [`GET /api/v1/apps/${app.id}/deployments`]: () => json<Deployment[]>(deployments),
     [`GET /api/v1/apps/${app.id}/stats`]: () =>

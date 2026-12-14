@@ -828,6 +828,178 @@ describe("an App's Limits", () => {
   });
 });
 
+describe("an App's General", () => {
+  const app = anApp({
+    id: "app7",
+    name: "shop",
+    internal_name: "shop-internal",
+    created_at: "2026-11-02T03:04:05Z",
+    port: 3000,
+    cpu_limit: 1.5,
+  });
+  const generalApi = (): Api => ({
+    ...appPageApi(app),
+    ...projectsListApi([aProject(), aProject({ id: "p2", name: "staging" })]),
+    ...noConnections,
+  });
+  async function openGeneral(api: Api, path = "/apps/app7/settings") {
+    const view = renderApp(path, { api });
+    const panel = await screen.findByRole("region", { name: "General" });
+    return { ...view, panel, p: within(panel) };
+  }
+  // Answers a PUT with the App as saved, keeping what was sent in sent.
+  const saving = (sent: { body?: unknown }): Api => ({
+    "PUT /api/v1/apps/app7": async (req) => {
+      sent.body = await req.json();
+      return json<App>({ ...app, ...(sent.body as AppSettings) } as App);
+    },
+  });
+
+  it("renames the App in place, saving every other setting as it is and deploying nothing", async () => {
+    const sent: { body?: unknown } = {};
+    const { user, p, calls } = await openGeneral({ ...generalApi(), ...saving(sent) });
+
+    const name = within(p.getByRole("form", { name: "General" })).getByRole("textbox", {
+      name: "Name",
+    });
+    expect(name).toHaveValue("shop");
+    expect(p.getByText(/applies to the live Deployment at once/)).toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, "store");
+    await user.click(p.getByRole("button", { name: "Save General" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent.body).toEqual({
+      project_id: "p1",
+      name: "store",
+      repo_url: "https://github.com/example/hello.git",
+      branch: "main",
+      build_type: "dockerfile",
+      image: "",
+      registry_username: "",
+      registry_password: "",
+      port: 3000,
+      dockerfile_path: "",
+      docker_context: "",
+      build_stage: "",
+      cpu_limit: 1.5,
+    } satisfies AppSettings);
+    expect(await screen.findByRole("heading", { level: 1, name: "store" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7",
+    ]);
+  });
+
+  it("moves the App to another Project with the same save", async () => {
+    const sent: { body?: unknown } = {};
+    const { user, p } = await openGeneral({
+      ...generalApi(),
+      ...saving(sent),
+      "GET /api/v1/projects/p2": () => json<Project>(aProject({ id: "p2", name: "staging" })),
+    });
+
+    await user.selectOptions(await p.findByRole("combobox", { name: "Project" }), "staging");
+    await user.click(p.getByRole("button", { name: "Save General" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(sent.body).toMatchObject({ project_id: "p2", name: "shop", port: 3000 });
+    expect(await screen.findByRole("link", { name: "staging" })).toHaveAttribute(
+      "href",
+      "/projects/p2",
+    );
+  });
+
+  it("shows a refused move on the Project field", async () => {
+    const { user, p } = await openGeneral({
+      ...generalApi(),
+      "PUT /api/v1/apps/app7": fieldError(
+        409,
+        "project_id",
+        "staging already has an App named shop",
+      ),
+    });
+
+    const project = await p.findByRole("combobox", { name: "Project" });
+    await user.selectOptions(project, "staging");
+    await user.click(p.getByRole("button", { name: "Save General" }));
+
+    expect(await p.findByText("staging already has an App named shop")).toBeVisible();
+    expect(project).toHaveAttribute("aria-invalid", "true");
+    expect(project).toHaveValue("p2");
+    expect(p.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the Internal name and when it was created, read-only", async () => {
+    const { p } = await openGeneral(generalApi());
+
+    expect(p.getByText("Internal name")).toBeInTheDocument();
+    expect(p.getByText("shop-internal")).toBeInTheDocument();
+    expect(p.getByText("Created")).toBeInTheDocument();
+    expect(p.queryByRole("textbox", { name: /Internal name|Created/ })).not.toBeInTheDocument();
+    expect(p.getAllByRole("textbox")).toHaveLength(1); // Name, the only text it edits
+  });
+
+  it("shows a refused Name beside its field, keeping what was typed", async () => {
+    const { user, p } = await openGeneral({
+      ...generalApi(),
+      "PUT /api/v1/apps/app7": fieldError(
+        409,
+        "name",
+        "app blog in this Project has the Internal name shop",
+      ),
+    });
+
+    const name = p.getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "blog");
+    await user.click(p.getByRole("button", { name: "Save General" }));
+
+    expect(await p.findByText("app blog in this Project has the Internal name shop")).toBeVisible();
+    expect(name).toHaveAttribute("aria-invalid", "true");
+    expect(name).toHaveFocus();
+    expect(name).toHaveValue("blog");
+  });
+
+  it("turns Save off while saving", async () => {
+    const { user, p } = await openGeneral({
+      ...generalApi(),
+      "PUT /api/v1/apps/app7": () => new Promise<Response>(() => {}),
+    });
+
+    await user.click(p.getByRole("button", { name: "Save General" }));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: /Save General/ })).toBeDisabled());
+  });
+
+  it("is off while Pantalan can't be reached", async () => {
+    const api = generalApi();
+    const route = "GET /api/v1/apps/app7";
+    let down = false;
+    const { p } = await openGeneral({
+      ...api,
+      [route]: (request: Request) => {
+        if (down) throw new TypeError("Failed to fetch");
+        return api[route]!(request);
+      },
+    });
+    expect(p.getByRole("button", { name: "Save General" })).toBeEnabled();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    await vi.waitFor(() => expect(p.getByRole("button", { name: "Save General" })).toBeDisabled());
+    expect(p.getByRole("textbox", { name: "Name" })).toBeDisabled();
+  });
+
+  it("has an address: opening the tab at #general focuses the Name field", async () => {
+    const { p } = await openGeneral(generalApi(), "/apps/app7/settings#general");
+
+    await vi.waitFor(() => expect(p.getByRole("textbox", { name: "Name" })).toHaveFocus());
+  });
+});
+
 describe("an App's Port", () => {
   const app = anApp({ id: "app7", name: "shop", port: 3000, cpu_limit: 1.5 });
   const live = aDeployment({ app_id: "app7", port: 8080 });
