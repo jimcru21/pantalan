@@ -29,7 +29,10 @@ export function PortPanel({
         <>
           <PortField {...fields} />
           {!app.port && !!detected && (
-            <p className="m-0 text-meta">Its live Deployment detected port {detected}.</p>
+            <p className="m-0 text-meta">
+              Its live Deployment detected port{" "}
+              <span className="font-mono text-code">{detected}</span>.
+            </p>
           )}
         </>
       )}

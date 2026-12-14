@@ -908,7 +908,9 @@ describe("an App's Port", () => {
     const { user, p } = await openPort({ ...portApi(detecting), ...saving(sent, detecting) });
 
     expect(p.getByRole("textbox", { name: "Port" })).toHaveValue("");
-    expect(p.getByText("Its live Deployment detected port 8080.")).toBeInTheDocument();
+    expect(p.getByText(/Its live Deployment detected port/)).toHaveTextContent(
+      "Its live Deployment detected port 8080.",
+    );
     await user.click(p.getByRole("button", { name: "Save Port" }));
 
     expect(await p.findByRole("status")).toHaveTextContent("Saved");
