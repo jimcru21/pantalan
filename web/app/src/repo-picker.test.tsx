@@ -2,10 +2,11 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { GitHubBranch, GitHubRepository } from "@/api/generated/domain";
 import type { App, ErrorResponse, GitHubConnection } from "@/api/generated/httpapi";
-import { appPageApi, openEdit } from "@/test/app-fixtures";
+import { appPageApi } from "@/test/app-fixtures";
 import { aGitHubConnection, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { openNewApp, projectsListApi } from "@/test/project-fixtures";
+import { renderApp } from "@/test/render";
 
 const acme = aGitHubConnection();
 const shop: GitHubRepository = {
@@ -155,11 +156,16 @@ describe("editing an App's source", () => {
     ...projectsListApi([aProject()]),
     ...githubApi(conns, repos),
   });
+  // app7's Settings tab, at its Source panel.
+  async function openSource(api: Api) {
+    const view = renderApp("/apps/app7/settings", { api });
+    const panel = await screen.findByRole("region", { name: "Source" });
+    return { ...view, panel, d: within(panel) };
+  }
 
   it("opens on the GitHub tab when a Connection covers the repo's owner", async () => {
     const app = anApp({ id: "app7", repo_url: "https://github.com/ACME/blog.git", branch: "dev" });
-    const { dialog } = await openEdit(editApi(app, [acme]));
-    const d = within(dialog);
+    const { d } = await openSource(editApi(app, [acme]));
 
     expect(await d.findByRole("tab", { name: "GitHub", selected: true })).toBeInTheDocument();
     expect(await d.findByLabelText("Repository")).toHaveValue("acme/blog");
@@ -168,8 +174,7 @@ describe("editing an App's source", () => {
 
   it("opens on the Git URL tab when no Connection covers the repo's owner", async () => {
     const app = anApp({ id: "app7", repo_url: "https://gitlab.com/acme/blog.git" });
-    const { dialog } = await openEdit(editApi(app, [acme]));
-    const d = within(dialog);
+    const { d } = await openSource(editApi(app, [acme]));
 
     expect(await d.findByRole("tab", { name: "Git URL", selected: true })).toBeInTheDocument();
     expect(d.getByRole("textbox", { name: "Repository" })).toHaveValue(
@@ -180,21 +185,20 @@ describe("editing an App's source", () => {
   it("shows a saved repo the Connection no longer reads, and still saves it", async () => {
     const app = anApp({ id: "app7", repo_url: "https://github.com/acme/secret", branch: "main" });
     let sent: unknown;
-    const { user, dialog } = await openEdit({
+    const { user, d } = await openSource({
       ...editApi(app, [acme]),
       "PUT /api/v1/apps/app7": async (req) => {
         sent = await req.json();
         return json<App>(app);
       },
     });
-    const d = within(dialog);
 
     const repo = await d.findByLabelText("Repository");
     expect(await d.findByText("Not readable by this Connection")).toBeInTheDocument();
     expect(repo).toHaveValue("acme/secret");
-    await user.click(d.getByRole("button", { name: "Save" }));
+    await user.click(d.getByRole("button", { name: "Save Source" }));
 
-    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+    expect(await d.findByRole("status")).toHaveTextContent("Saved");
     expect(sent).toMatchObject({ repo_url: "https://github.com/acme/secret", branch: "main" });
   });
 });

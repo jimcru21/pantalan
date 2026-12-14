@@ -1,7 +1,7 @@
 import { focusManager } from "@tanstack/react-query";
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { NodeCapacity, Project } from "@/api/generated/domain";
+import type { Deployment, NodeCapacity, Project } from "@/api/generated/domain";
 import type {
   App,
   AppListItem,
@@ -10,9 +10,10 @@ import type {
   ErrorResponse,
   GitHubConnection,
 } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi, openEdit } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
+import { overviewApi } from "@/test/node-fixtures";
 import {
   openAddChoice,
   openNewApp,
@@ -432,275 +433,141 @@ describe("editing an App", () => {
     dockerfile_path: "web/Dockerfile",
     env_names: ["DATABASE_URL"],
   });
-  const blog = aProject({ id: "p2", name: "Blog" });
-  // What the edit dialog fetches: the App's page and the Projects to move it to.
-  const editApi = (a: App) => ({
+  const editApi = (a: App = app): Api => ({
     ...appPageApi(a, []),
-    ...projectsListApi([aProject(), blog]),
+    ...projectsListApi([aProject()]),
     ...noConnections,
   });
 
-  it("opens a dialog over the App's Settings tab", async () => {
-    const { dialog } = await openEdit(editApi(app));
+  it("is done in the Settings tab's panels, in order, with no settings list or Edit button", async () => {
+    renderApp("/apps/app7/settings", { api: editApi() });
 
-    expect(await within(dialog).findByLabelText("Name")).toHaveValue("shop");
-    expect(within(dialog).queryByLabelText("Domain")).not.toBeInTheDocument();
-    expect(window.location.pathname).toBe("/apps/app7/settings");
+    await screen.findByRole("region", { name: "General" });
+    const names = screen
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-label") ?? within(r).getByRole("heading").textContent);
+    expect(names).toEqual([
+      "Live Deployment", // the page's header, on every tab
+      "General",
+      "Source",
+      "Build",
+      "Port",
+      "Limits",
+      "API",
+      "Delete this App",
+    ]);
+    expect(screen.queryByRole("region", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("has no address of its own: the old one is not found", async () => {
-    renderApp("/apps/app7/edit", { api: editApi(app) });
+    renderApp("/apps/app7/edit", { api: editApi() });
 
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
   });
 
-  it("starts from the App's settings, saves the changes and closes", async () => {
-    let current = app;
+  it("switches the Source to an Image and back before saving, keeping the git Source", async () => {
     let sent: unknown;
-    const { user, calls, dialog } = await openEdit({
-      ...editApi(app),
-      "GET /api/v1/apps/app7": () => json<App>(current),
-      "PUT /api/v1/apps/app7": async (req) => {
-        sent = await req.json();
-        current = { ...app, ...(sent as AppSettings) } as App;
-        return json<App>(current);
+    const { user } = renderApp("/apps/app7/settings", {
+      api: {
+        ...editApi(),
+        "PUT /api/v1/apps/app7": async (req) => {
+          sent = await req.json();
+          return json<App>(app);
+        },
       },
     });
-    const d = within(dialog);
+    const p = within(await screen.findByRole("region", { name: "Source" }));
 
-    expect(await d.findByLabelText("Name")).toHaveValue("shop");
-    expect(await d.findByLabelText("Repository")).toHaveValue(
-      "https://github.com/example/shop.git",
-    );
-    expect(d.getByLabelText("Branch")).toHaveValue("main");
-    expect(d.getByLabelText("Build type")).toHaveValue("dockerfile");
-    expect(d.getByLabelText("Port")).toHaveValue("3000");
-    expect(d.getByLabelText("Dockerfile path")).toHaveValue("web/Dockerfile");
-    expect(d.getByText(/take effect on the next Deployment/)).toBeInTheDocument();
+    await p.findByLabelText("Repository");
+    await user.click(p.getByRole("tab", { name: "Docker image" }));
+    await user.type(p.getByLabelText("Image"), "ghcr.io/example/shop:2");
+    await user.click(p.getByRole("tab", { name: "Git URL" }));
+    await user.click(p.getByRole("button", { name: "Save Source" }));
 
-    await user.clear(d.getByLabelText("Branch"));
-    await user.type(d.getByLabelText("Branch"), "release");
-    await user.clear(d.getByLabelText("Port"));
-    await user.type(d.getByLabelText("Port"), "8080");
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
-    expect(window.location.pathname).toBe("/apps/app7/settings");
-    const settings = screen.getByRole("region", { name: "Settings" });
-    await vi.waitFor(() => expect(settings).toHaveTextContent("release"));
-    expect(settings).toHaveTextContent("8080");
-    // The settings only: never env vars, the ID or the creation time.
-    expect(sent).toEqual({
-      project_id: "p1",
-      name: "shop",
-      repo_url: "https://github.com/example/shop.git",
-      branch: "release",
-      build_type: "dockerfile",
-      image: "",
-      registry_username: "",
-      registry_password: "",
-      port: 8080,
-      dockerfile_path: "web/Dockerfile",
-      docker_context: "",
-      build_stage: "",
-    } satisfies AppSettings);
-    // Editing never starts a Deployment.
-    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
-  });
-
-  it("leaves the port empty, to be detected, when the App sets none", async () => {
-    const { dialog } = await openEdit(editApi({ ...app, port: 0 }));
-
-    const port = await within(dialog).findByLabelText("Port");
-    expect(port).toHaveValue("");
-    expect(port).toHaveAttribute("placeholder", "Detect automatically");
-  });
-
-  it("shows a validation error beside its field and keeps what was typed", async () => {
-    const { user, dialog } = await openEdit({
-      ...editApi(app),
-      "PUT /api/v1/apps/app7": fieldError(400, "port", "port must be between 1 and 65535"),
-    });
-    const d = within(dialog);
-
-    const port = await d.findByLabelText("Port");
-    await user.clear(port);
-    await user.type(port, "70000");
-    await user.clear(d.getByLabelText("Name"));
-    await user.type(d.getByLabelText("Name"), "store");
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    expect(await d.findByText("port must be between 1 and 65535")).toBeVisible();
-    expect(port).toHaveAttribute("aria-invalid", "true");
-    expect(port).toHaveAccessibleDescription(/port must be between 1 and 65535/);
-    expect(port).toHaveValue("70000");
-    expect(d.getByLabelText("Name")).toHaveValue("store");
-    expect(dialog).toHaveAttribute("open");
-  });
-
-  it("moves the App to another Project with the same PUT", async () => {
-    let sent: unknown;
-    let current = app;
-    const { user, dialog } = await openEdit({
-      ...editApi(app),
-      "GET /api/v1/apps/app7": () => json<App>(current),
-      "PUT /api/v1/apps/app7": async (req) => {
-        sent = await req.json();
-        current = { ...app, project_id: "p2" };
-        return json<App>(current);
-      },
-      "GET /api/v1/projects/p2": () => json<Project>(blog),
-    });
-    const d = within(dialog);
-
-    const project = await d.findByLabelText("Project");
-    expect(project).toHaveValue("p1");
-    expect(project).toHaveAccessibleDescription(/live container/);
-    await d.findByRole("option", { name: "Blog" });
-    await user.selectOptions(project, "Blog");
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
-    expect(sent).toMatchObject({ project_id: "p2", name: "shop" });
-    // Its page now links up to the Project it moved to.
-    expect(await screen.findByRole("link", { name: "Blog" })).toHaveAttribute(
-      "href",
-      "/projects/p2",
-    );
-  });
-
-  it("shows a refused move on the Project field and stays open", async () => {
-    const { user, dialog } = await openEdit({
-      ...editApi(app),
-      "PUT /api/v1/apps/app7": fieldError(
-        409,
-        "project_id",
-        "endpoint with name shop already exists",
-      ),
-    });
-    const d = within(dialog);
-
-    const project = await d.findByLabelText("Project");
-    await d.findByRole("option", { name: "Blog" });
-    await user.selectOptions(project, "Blog");
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    expect(await d.findByText("endpoint with name shop already exists")).toBeVisible();
-    expect(project).toHaveAttribute("aria-invalid", "true");
-    expect(project).toHaveFocus();
-    expect(project).toHaveValue("p2");
-    expect(dialog).toHaveAttribute("open");
-  });
-
-  it("opens a saved Image App on the Docker image tab, with its Image filled in", async () => {
-    const image = anApp({
-      ...app,
-      repo_url: "",
-      branch: "",
-      build_type: "image",
-      image: "nginx:1.27",
-    });
-    const { dialog } = await openEdit(editApi(image));
-    const d = within(dialog);
-
-    expect(await d.findByLabelText("Image")).toHaveValue("nginx:1.27");
-    expect(d.getByRole("tab", { name: "Docker image" })).toHaveAttribute("aria-selected", "true");
-    expect(d.queryByLabelText("Build type")).not.toBeInTheDocument();
-  });
-
-  it("shows a saved Image App's registry username, never its password, and keeps it when left blank", async () => {
-    let sent: unknown;
-    const image = anApp({
-      ...app,
-      repo_url: "",
-      branch: "",
-      build_type: "image",
-      image: "ghcr.io/example/shop:1",
-      registry_username: "example-bot",
-    });
-    const { user, dialog } = await openEdit({
-      ...editApi(image),
-      "PUT /api/v1/apps/app7": async (req) => {
-        sent = await req.json();
-        return json<App>(image);
-      },
-    });
-    const d = within(dialog);
-
-    expect(await d.findByLabelText("Username")).toHaveValue("example-bot");
-    const password = d.getByLabelText("Password");
-    expect(password).toHaveValue("");
-    expect(password).toHaveAccessibleDescription(/Leave it empty to keep the saved one/);
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
-    expect(sent).toMatchObject({ registry_username: "example-bot", registry_password: "" });
-  });
-
-  it("switches a git App to an Image and back to a git build", async () => {
-    const sent: unknown[] = [];
-    const { user, dialog } = await openEdit({
-      ...editApi(app),
-      "PUT /api/v1/apps/app7": async (req) => {
-        sent.push(await req.json());
-        return json<ErrorResponse>({ error: "internal error" }, { status: 500 });
-      },
-    });
-    const d = within(dialog);
-
-    await d.findByLabelText("Repository");
-    await user.click(d.getByRole("tab", { name: "Docker image" }));
-    await user.type(d.getByLabelText("Image"), "ghcr.io/example/shop:2");
-    await user.click(d.getByRole("button", { name: "Save" }));
-    await d.findByRole("alert");
-    expect(sent[0]).toMatchObject({ build_type: "image", image: "ghcr.io/example/shop:2" });
-
-    await user.click(d.getByRole("tab", { name: "Git URL" }));
-    expect(d.getByLabelText("Build type")).toHaveValue("dockerfile");
-    await user.click(d.getByRole("button", { name: "Save" }));
-    await vi.waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toMatchObject({
-      build_type: "dockerfile",
-      repo_url: "https://github.com/example/shop.git",
-    });
-  });
-
-  it("switches a saved Image App to a git Source", async () => {
-    let sent: unknown;
-    const image = anApp({ ...app, repo_url: "", branch: "", build_type: "image", image: "nginx" });
-    const { user, dialog } = await openEdit({
-      ...editApi(image),
-      "PUT /api/v1/apps/app7": async (req) => {
-        sent = await req.json();
-        return json<App>(app);
-      },
-    });
-    const d = within(dialog);
-
-    await d.findByLabelText("Image");
-    await user.click(d.getByRole("tab", { name: "Git URL" }));
-    await user.type(d.getByLabelText("Repository"), "https://github.com/example/shop.git");
-    await user.type(d.getByLabelText("Branch"), "main");
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+    expect(await p.findByRole("status")).toHaveTextContent("Saved");
     expect(sent).toMatchObject({
       build_type: "dockerfile",
       repo_url: "https://github.com/example/shop.git",
       branch: "main",
+      dockerfile_path: "web/Dockerfile",
     });
   });
+});
 
-  it("closes on Cancel, and starts from the App's settings again on reopening", async () => {
-    const { user, dialog } = await openEdit(editApi(app));
+describe("fixing a failed Deployment", () => {
+  const app = anApp({ id: "app7", name: "shop", project_id: "p1", port: 3000, cpu_limit: 1.5 });
+  const failed = aDeployment({
+    id: "dep2",
+    app_id: "app7",
+    status: "failed",
+    error: "health check on port 3000 failed",
+  });
+  // Answers the PUT with the App as saved and the deploy with a queued
+  // Deployment, keeping the order they came in.
+  const fixing = (sent: { order: string[]; body?: unknown }): Api => ({
+    "PUT /api/v1/apps/app7": async (req) => {
+      sent.order.push("save");
+      sent.body = await req.json();
+      return json<App>({ ...app, ...(sent.body as AppSettings) } as App);
+    },
+    "POST /api/v1/apps/app7/deployments": () => {
+      sent.order.push("deploy");
+      return json<Deployment>(aDeployment({ id: "dep3", app_id: "app7", status: "queued" }));
+    },
+  });
+
+  // Changes the port in the open dialog and saves it, which deploys too.
+  async function fixPort(user: ReturnType<typeof renderApp>["user"], dialog: HTMLElement) {
     const d = within(dialog);
+    expect(d.getByText(/Saving starts a new Deployment/)).toBeInTheDocument();
+    expect(d.queryByLabelText(/CPU limit/)).not.toBeInTheDocument();
+    const port = await d.findByLabelText("Port");
+    await user.clear(port);
+    await user.type(port, "8080");
+    await user.click(d.getByRole("button", { name: "Save and deploy" }));
+    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+  }
 
-    await user.clear(await d.findByLabelText("Name"));
-    await user.click(d.getByRole("button", { name: "Cancel" }));
-    expect(dialog).not.toHaveAttribute("open");
+  it("opens a dialog from the Overview whose Save saves, then deploys", async () => {
+    const sent = { order: [] as string[], body: undefined as unknown };
+    const { user } = renderApp("/apps/app7", {
+      api: {
+        ...appPageApi(app, [failed]),
+        ...projectsListApi([aProject()]),
+        ...noConnections,
+        ...fixing(sent),
+      },
+    });
 
-    await user.click(screen.getByRole("button", { name: "Edit" }));
-    expect(await d.findByLabelText("Name")).toHaveValue("shop");
+    const panel = await screen.findByRole("region", { name: "Newest Deployment failed" });
+    await user.click(within(panel).getByRole("button", { name: "Change the port" }));
+    await fixPort(user, screen.getByRole("dialog"));
+
+    expect(sent.order).toEqual(["save", "deploy"]);
+    // The Limits aren't on it, and go back as they are.
+    expect(sent.body).toMatchObject({ port: 8080, cpu_limit: 1.5 });
+    expect(window.location.pathname).toBe("/apps/app7");
+  });
+
+  it("opens the same dialog from the Overview's needs-attention block", async () => {
+    const sent = { order: [] as string[], body: undefined as unknown };
+    const { user } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...projectsListApi([aProject()], [anAppListItem({ ...app, latest_deployment: failed })]),
+        ...noConnections,
+        ...fixing(sent),
+      },
+    });
+
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    await user.click(await within(attention).findByRole("button", { name: "Change the port" }));
+    await fixPort(user, screen.getByRole("dialog"));
+
+    expect(sent.order).toEqual(["save", "deploy"]);
+    expect(sent.body).toMatchObject({ port: 8080, cpu_limit: 1.5 });
   });
 });
 
@@ -725,26 +592,6 @@ describe("an App's Limits", () => {
     expect(await within(dialog).findByLabelText("Name")).toBeInTheDocument();
     expect(within(dialog).queryByLabelText(/CPU limit/)).not.toBeInTheDocument();
     expect(within(dialog).queryByLabelText(/Memory limit/)).not.toBeInTheDocument();
-  });
-
-  it("aren't on the Edit form, which saves them as they are", async () => {
-    let sent: unknown;
-    const { user, dialog } = await openEdit({
-      ...limitsApi(app),
-      "PUT /api/v1/apps/app7": async (req) => {
-        sent = await req.json();
-        return json<App>({ ...app, ...(sent as AppSettings) } as App);
-      },
-    });
-    const d = within(dialog);
-
-    expect(await d.findByLabelText("Name")).toBeInTheDocument();
-    expect(d.queryByLabelText(/CPU limit/)).not.toBeInTheDocument();
-    await user.click(d.getByRole("button", { name: "Save" }));
-
-    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
-    expect(sent).toMatchObject({ cpu_limit: 1.5 });
-    expect(sent).not.toHaveProperty("memory_limit_mb");
   });
 
   it("are edited in the Settings tab's Limits panel, each on its own, from the next Deployment", async () => {

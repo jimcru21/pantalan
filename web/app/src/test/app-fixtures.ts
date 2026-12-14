@@ -36,7 +36,7 @@ export function appsListApi(items: AppListItem[] = []): Api {
  * container's usage, and the Node (with no Public IP)
  * for the Domains tab; no Databases, for the Project's page its
  * breadcrumb leads to; and the Node's capacity, with nothing committed,
- * for the Edit dialog's Limits.
+ * for the Limits panel.
  */
 export function appPageApi(
   app: App = anApp(),
@@ -70,8 +70,7 @@ export function unknownAppApi(id: string): Api {
 
 /**
  * Opens app7's page at `path` (one of its tabs) on `api` and clicks
- * `button` in its `region`, which opens a dialog: its Edit or its Edit env
- * vars.
+ * `button` in its `region`, which opens a dialog: its Edit env vars.
  */
 async function openAppDialog(api: Api, path: string, region: string, button: string) {
   const r = renderApp(path, { api });
@@ -79,9 +78,6 @@ async function openAppDialog(api: Api, path: string, region: string, button: str
   await r.user.click(within(panel).getByRole("button", { name: button }));
   return { ...r, dialog: screen.getByRole("dialog") };
 }
-
-/** app7's Settings tab with its Edit dialog open. */
-export const openEdit = (api: Api) => openAppDialog(api, "/apps/app7/settings", "Settings", "Edit");
 
 /** app7's Env vars tab with its env editor open. */
 export const openEnv = (api: Api) =>

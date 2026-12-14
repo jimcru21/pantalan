@@ -3,9 +3,7 @@ import { Link, Outlet, useLocation, useOutletContext, useParams } from "react-ro
 import {
   AppStateRunning,
   AppStateStopped,
-  BuildDockerfile,
   BuildImage,
-  BuildRailpack,
   CertificateFailed,
   type Deployment,
   DeploymentFailed,
@@ -51,7 +49,7 @@ import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
-import { Facts, Panel, Table, Td } from "@/components/panel";
+import { Panel, Table, Td } from "@/components/panel";
 import { offline, ReadError, staleSince } from "@/components/read-error";
 import { UnknownSince } from "@/overview/NodeSummary";
 import { Arrive, Loading } from "@/components/spinner";
@@ -651,9 +649,6 @@ export function AppSettingsTab() {
   const live = liveOf(deployments);
   return (
     <>
-      <Panel title="Settings" action={<EditAppButton app={app} />}>
-        <Facts facts={settings(app, live)} />
-      </Panel>
       <GeneralPanel app={app} offline={offline} />
       <SourcePanel app={app} offline={offline} />
       <BuildPanel app={app} offline={offline} />
@@ -702,41 +697,6 @@ function ApiPanel({ app }: { app: App }) {
     </Panel>
   );
 }
-
-// live is the Deployment serving the App now, if any: with no port of
-// its own, the App listens on the port that Deployment detected.
-function settings(app: App, live?: Deployment): [string, ReactNode][] {
-  return [
-    // What other Apps in the Project reach this one by, on its network.
-    ["Internal name", <Mono>{app.internal_name}</Mono>],
-    ...(app.build_type === BuildImage
-      ? [["Image", <Mono>{app.image}</Mono>] as [string, ReactNode]]
-      : [
-          ["Repository", <Mono>{app.repo_url}</Mono>] as [string, ReactNode],
-          ["Branch", <Mono>{app.branch}</Mono>] as [string, ReactNode],
-        ]),
-    ["Build type", buildTypes[app.build_type] ?? app.build_type],
-    [
-      "Port",
-      app.port ? (
-        <Mono>{app.port}</Mono>
-      ) : live?.port ? (
-        <>
-          <Mono>{live.port}</Mono> (detected)
-        </>
-      ) : (
-        "Detect automatically"
-      ),
-    ],
-    ["Created", <Time at={app.created_at} />],
-  ];
-}
-
-const buildTypes: Record<string, string> = {
-  [BuildImage]: "Docker image",
-  [BuildDockerfile]: "Dockerfile",
-  [BuildRailpack]: "Railpack",
-};
 
 // One label when every Deployment resolved the same kind, as a Source change mixes them.
 function revisionHeading(deployments: Deployment[]) {
