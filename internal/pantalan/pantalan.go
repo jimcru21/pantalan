@@ -35,6 +35,7 @@ type Store interface {
 	service.Credentials
 	service.NotificationRepository
 	service.UsageRepository
+	service.UpgradeSettings
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -194,7 +195,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
-	upgrades := service.NewUpgradeService(e.Releases, e.Now, e.After, log, e.DataDir, e.UpgradeUnit)
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
 		Deployments:   store,
@@ -232,6 +233,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
 	pruneSessions(ctx, log, admins)
+	upgrades.ReadAutomaticUpgrade(ctx)
 	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Notifications: notifications, Log: log, After: e.After})
 	if err := nodeSetup.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)

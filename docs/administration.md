@@ -291,6 +291,28 @@ reason and when it tried; it makes no Notification and no sidebar mark,
 and keeps the newest Release found before. The answer is kept in memory:
 after a restart Pantalan knows no newer Release until its next check.
 
+### Automatic Upgrades
+
+The **Automatic upgrades** switch on the Upgrades panel (off by default;
+`PUT /api/v1/upgrade/automatic` with `{"automatic": true}`, read as
+`automatic` in `GET /api/v1/upgrade`) has the daily check Upgrade
+Pantalan to the newest Release it finds, skipping Releases in between
+when need be. It is the same Upgrade as the button's: it waits for
+running builds, Backups and restores, and runs that Release's installer
+as root. Read each Release's changelog for "Upgrading from" steps anyway:
+an automatic Upgrade doesn't stop for them.
+
+A failed automatic Upgrade makes an `upgrade_failed` Notification,
+sent to the Notification Webhook too, saying from and to which Release,
+the installer step it failed at and why. Pantalan reads how the Upgrade
+ended when it starts again, or on the next daily check when the failure
+left it running; that check then tries the Upgrade again. A failed
+Upgrade you started yourself makes no Notification: you are watching it.
+An Upgrade that leaves Pantalan down makes no Notification either, since
+nothing is left running to send one: as with a manual upgrade, see
+[Rolling back](installation.md#rolling-back) and the installer's log,
+`/var/log/pantalan-install.log`.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

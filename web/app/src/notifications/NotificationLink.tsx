@@ -7,6 +7,7 @@ import {
   NotificationNodeSetupFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
+  NotificationUpgradeFailed,
   type Notification,
   type NotificationKind,
   type NotificationSubject,
@@ -53,6 +54,11 @@ const kinds: Record<NotificationKind, Kind> = {
   [NotificationNodeSetupFailed]: {
     title: "Build Node setup failed",
     page: (s) => ({ to: `/nodes/${encodeURIComponent(s.id)}/setup`, name: "its setup log" }),
+  },
+  // Settings' Upgrades panel shows how it failed.
+  [NotificationUpgradeFailed]: {
+    title: "Automatic Upgrade failed",
+    page: () => ({ to: "/settings", name: "Upgrades" }),
   },
 };
 

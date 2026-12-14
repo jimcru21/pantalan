@@ -21,6 +21,7 @@ export function anUpgrade(fields: Partial<Upgrade> = {}): Upgrade {
     newer: false,
     check_error: "",
     state: "idle",
+    automatic: false,
     ...fields,
   };
 }

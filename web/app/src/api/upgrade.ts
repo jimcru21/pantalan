@@ -2,8 +2,8 @@
 // the newest one.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Upgrade } from "@/api/generated/httpapi";
-import { upgradeCheckPath, upgradePath } from "@/api/paths";
+import type { AutomaticUpgrades, Upgrade } from "@/api/generated/httpapi";
+import { upgradeAutomaticPath, upgradeCheckPath, upgradePath } from "@/api/paths";
 
 const key = ["upgrade"];
 
@@ -39,6 +39,16 @@ export function useCheckReleases() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => request<Upgrade>(upgradeCheckPath, { method: "POST" }),
+    onSuccess: (upgrade) => client.setQueryData(key, upgrade),
+  });
+}
+
+/** Turns automatic Upgrades, the daily check's, on or off. */
+export function useSetAutomaticUpgrades() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AutomaticUpgrades) =>
+      request<Upgrade>(upgradeAutomaticPath, { method: "PUT", json: body }),
     onSuccess: (upgrade) => client.setQueryData(key, upgrade),
   });
 }

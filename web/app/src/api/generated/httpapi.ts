@@ -868,6 +868,17 @@ export interface Upgrade {
    * LastUpgrade is how the last Upgrade ended, missing before any.
    */
   last_upgrade?: UpgradeResult;
+  /**
+   * Automatic is whether the daily check Upgrades to the newest
+   * Release; off by default.
+   */
+  automatic: boolean;
+}
+/**
+ * AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
+ */
+export interface AutomaticUpgrades {
+  automatic: boolean;
 }
 /**
  * UpgradeWork is what a waiting Upgrade waits for: the Deployments

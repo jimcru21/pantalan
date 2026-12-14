@@ -163,6 +163,43 @@ describe("the Upgrades panel", () => {
   });
 });
 
+describe("automatic Upgrades", () => {
+  it("are switched on and off on the Upgrades panel", async () => {
+    const sent: unknown[] = [];
+    let automatic = false;
+    const { user } = renderApp("/settings", {
+      api: {
+        ...upgradeApi(anUpgrade()),
+        "GET /api/v1/upgrade": () => json<Upgrade>(anUpgrade({ automatic })),
+        "PUT /api/v1/upgrade/automatic": async (request) => {
+          const body = (await request.json()) as { automatic: boolean };
+          sent.push(body);
+          automatic = body.automatic;
+          return json<Upgrade>(anUpgrade({ automatic }));
+        },
+      },
+    });
+
+    const panel = await screen.findByRole("region", { name: "Upgrades" });
+    const toggle = await within(panel).findByRole("switch", { name: "Automatic upgrades" });
+    expect(toggle).not.toBeChecked();
+
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(sent).toEqual([{ automatic: true }, { automatic: false }]);
+  });
+
+  it("aren't offered on a development build", async () => {
+    renderApp("/settings", { api: upgradeApi(devel) });
+
+    const panel = await screen.findByRole("region", { name: "Upgrades" });
+    await within(panel).findByText("Development build: can't be Upgraded.");
+    expect(within(panel).queryByRole("switch")).not.toBeInTheDocument();
+  });
+});
+
 describe("Upgrading from the Upgrades panel", () => {
   it("offers Upgrade to the newer Release, confirming first with its changelog", async () => {
     let upgrading = false;
