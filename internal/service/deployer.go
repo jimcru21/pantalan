@@ -150,6 +150,11 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	runErr := d.run(ctx, app, &dep, logs)
 	if runErr != nil {
 		fmt.Fprintf(logs, "==> deployment failed: %v\n", runErr)
+		if ctx.Err() != nil {
+			// The service is stopping, and its stop signal killed the build
+			// too (systemd signals the whole cgroup): say so, not exit 130.
+			runErr = errInterrupted
+		}
 	}
 	if err := logs.Close(); err != nil {
 		runErr = errors.Join(runErr, fmt.Errorf("close log: %w", err))
