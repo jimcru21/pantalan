@@ -1,7 +1,8 @@
 import { useUpdateApp } from "@/api/app-mutations";
 import { useDeploy } from "@/api/deployments";
 import type { App } from "@/api/generated/domain";
-import { AppForm, valuesOf } from "@/apps/AppForm";
+import { valuesOf } from "@/apps/AppFields";
+import { AppForm } from "@/apps/AppForm";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 

@@ -1,5 +1,5 @@
 import type { App } from "@/api/generated/httpapi";
-import { PortField } from "@/apps/AppForm";
+import { PortField } from "@/apps/AppFields";
 import { GroupPanel } from "@/apps/SettingsPanel";
 
 /**
@@ -16,15 +16,7 @@ export function PortPanel({
   offline: boolean;
 }) {
   return (
-    <GroupPanel
-      app={app}
-      group="port"
-      id="port"
-      title="Port"
-      offline={offline}
-      note="Takes effect on the next Deployment. Saving doesn't deploy."
-      saved="Saved. It applies from the next Deployment."
-    >
+    <GroupPanel app={app} group="port" title="Port" offline={offline}>
       {(fields) => (
         <>
           <PortField {...fields} />
