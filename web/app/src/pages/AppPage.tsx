@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { Link, Outlet, useOutletContext, useParams } from "react-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, Outlet, useLocation, useOutletContext, useParams } from "react-router";
 import {
   AppStateRunning,
   AppStateStopped,
@@ -33,6 +33,7 @@ import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { LimitsPanel } from "@/apps/LimitsPanel";
+import { PortPanel } from "@/apps/PortPanel";
 import { EnvVars } from "@/apps/EnvVars";
 import {
   appLooks,
@@ -430,7 +431,7 @@ function FirstDeploy({ app, base }: { app: App; base: string }) {
       ),
       `${base}/settings`,
     ],
-    ["Port", app.port ? <Mono>{app.port}</Mono> : "Detected on deploy", `${base}/settings`],
+    ["Port", app.port ? <Mono>{app.port}</Mono> : "Detected on deploy", `${base}/settings#port`],
     ["Env vars", app.env_names.length ? `${app.env_names.length} set` : "None yet", `${base}/env`],
     [
       "Domains",
@@ -530,7 +531,7 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
   return (
     <OutOfMemoryNotice dismiss={useDismissAppOutOfMemory(app.id)}>
       {app.name} was killed for running out of memory <Time at={at} />.{" "}
-      <Link to={`/apps/${encodeURIComponent(app.id)}/settings`} className="font-medium">
+      <Link to={`/apps/${encodeURIComponent(app.id)}/settings#limits`} className="font-medium">
         Raise its memory Limit
       </Link>
     </OutOfMemoryNotice>
@@ -621,15 +622,27 @@ export function AppVolumesTab() {
   return <VolumesPanel app={app} />;
 }
 
-/** The Settings tab: the App's settings, then deleting it, set apart. */
+/**
+ * The Settings tab: the App's settings, then deleting it, set apart.
+ * Opened at a panel's anchor (#port), it scrolls to that panel and
+ * focuses its first field.
+ */
 export function AppSettingsTab() {
-  const { app, deployments } = useTab();
+  const { app, deployments, offline } = useTab();
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    const panel = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    panel?.scrollIntoView?.({ block: "start" });
+    panel?.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+  }, [hash, key]);
+  const live = liveOf(deployments);
   return (
     <>
       <Panel title="Settings" action={<EditAppButton app={app} />}>
-        <Facts facts={settings(app, liveOf(deployments))} />
+        <Facts facts={settings(app, live)} />
       </Panel>
-      <LimitsPanel app={app} />
+      <PortPanel app={app} detected={live?.port} offline={offline} />
+      <LimitsPanel app={app} offline={offline} />
       <ApiPanel app={app} />
       <section
         aria-label="Delete this App"

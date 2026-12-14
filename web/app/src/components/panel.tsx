@@ -15,18 +15,21 @@ export function Alert({ children }: { children: ReactNode }) {
   );
 }
 
-/** A card with a titled header: a region named by its title. */
+/** A card with a titled header: a region named by its title; `id` makes it an anchor. */
 export function Panel({
+  id,
   title,
   action,
   children,
 }: {
+  id?: string;
   title: string;
   action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section
+      id={id}
       aria-label={title}
       className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card"
     >

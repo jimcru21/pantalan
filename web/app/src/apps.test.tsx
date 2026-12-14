@@ -332,7 +332,7 @@ describe("an App's page", () => {
     );
     expect(within(notice).getByRole("link", { name: "Raise its memory Limit" })).toHaveAttribute(
       "href",
-      "/apps/app7/settings",
+      "/apps/app7/settings#limits",
     );
 
     await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
@@ -451,11 +451,35 @@ describe("an App's page", () => {
         .map((l) => l.getAttribute("href")),
     ).toEqual([
       "/apps/app7/settings",
-      "/apps/app7/settings",
+      "/apps/app7/settings#port",
       "/apps/app7/env",
       "/apps/app7/domains",
     ]);
     expect(within(first).getByRole("button", { name: "Deploy" })).toBeInTheDocument();
+  });
+
+  it("before its first Deployment, lands Change next to Port on the Port panel, its field focused", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, state: "not_deployed", domains: [] }, []),
+    });
+
+    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
+    await user.click(within(first).getAllByRole("link", { name: "Change" })[1]!);
+
+    const port = await screen.findByRole("region", { name: "Port" });
+    await waitFor(() => expect(within(port).getByRole("textbox", { name: "Port" })).toHaveFocus());
+  });
+
+  it("lands Raise its memory Limit on the Limits panel, its first field focused", async () => {
+    const { user } = renderApp("/apps/app7", {
+      api: appPageApi({ ...app, out_of_memory_at: "2026-11-02T03:04:05Z" }, [failed, live]),
+    });
+
+    const notice = await screen.findByRole("status", { name: "Out of memory" });
+    await user.click(within(notice).getByRole("link", { name: "Raise its memory Limit" }));
+
+    const limits = await screen.findByRole("region", { name: "Limits" });
+    await waitFor(() => expect(within(limits).getByLabelText(/CPU limit/)).toHaveFocus());
   });
 
   it("offers the API's deploy call to copy on its Settings tab", async () => {
