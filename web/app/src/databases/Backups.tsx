@@ -22,7 +22,9 @@ import { largePill, pillClass, spinning } from "@/apps/DeploymentStatus";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
-import { Spinner } from "@/components/spinner";
+import { explain } from "@/components/read-error";
+import { isUnreachable } from "@/api/client";
+import { Loading, Spinner } from "@/components/spinner";
 import { databasePaths } from "@/api/paths";
 import { formatBytes, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -59,9 +61,9 @@ export function BackupsPanel({ db }: { db: Database }) {
     >
       <DailyBackups db={db} />
       {backUp.error && <Alert>{backUp.error.message}</Alert>}
-      {backups.error && <Alert>{backups.error.message}</Alert>}
+      <BackupsError error={backups.error} />
       {db.restore_error && <RestoreFailed db={db} />}
-      <BackupTable db={db} backups={backups.data} />
+      <BackupTable db={db} backups={backups.data} failed={!!backups.error} />
       <p className="m-0 flex flex-wrap justify-between gap-3 border-t px-4 py-2.5 text-meta text-muted-foreground">
         <span>
           A Backup holds only the database {db.database_name}, named when the Database was created.
@@ -158,19 +160,46 @@ export function RecentBackups({ db, action }: { db: Database; action: ReactNode 
   const backups = useDatabaseBackups(db.id);
   return (
     <Panel title="Recent Backups" action={action}>
-      {backups.error && <Alert>{backups.error.message}</Alert>}
-      <BackupTable db={db} backups={backups.data?.slice(0, 3)} />
+      <BackupsError error={backups.error} />
+      <BackupTable db={db} backups={backups.data?.slice(0, 3)} failed={!!backups.error} />
     </Panel>
   );
 }
 
-function BackupTable({ db, backups }: { db: Database; backups: Backup[] | undefined }) {
+// Why the Backups can't be read, but not that Pantalan can't be reached:
+// the page's notice says that.
+function BackupsError({ error }: { error: Error | null }) {
+  return error && !isUnreachable(error) && <Alert>{explain(error)}</Alert>;
+}
+
+function BackupTable({
+  db,
+  backups,
+  failed,
+}: {
+  db: Database;
+  backups: Backup[] | undefined;
+  failed: boolean;
+}) {
   return (
     <Table
       bare
       label="Backups"
       head={["Taken (UTC)", "Kind", { label: "Size", num: true }, "Status", ""]}
-      empty={backups?.length === 0 ? "No Backups yet." : !backups ? "Loading…" : undefined}
+      empty={
+        backups?.length === 0 ? (
+          "No Backups yet."
+        ) : !backups ? (
+          failed ? (
+            "Couldn't read the Backups."
+          ) : (
+            // As tall as a Backup's row, with its buttons.
+            <div className="flex min-h-7.5 items-center">
+              <Loading what="Backups" />
+            </div>
+          )
+        ) : undefined
+      }
     >
       {backups?.map((b) => (
         <tr key={b.id}>

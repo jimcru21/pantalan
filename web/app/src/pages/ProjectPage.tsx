@@ -3,9 +3,8 @@ import { isNotFound, useApps } from "@/api/apps";
 import { useProjectDatabases } from "@/api/databases";
 import { useProject, useRenameProject } from "@/api/projects";
 import { AppCards } from "@/apps/AppCards";
-import { FormAlert } from "@/components/form";
-import { ErrorCard } from "@/components/panel";
-import { Loading } from "@/components/spinner";
+import { ReadError } from "@/components/read-error";
+import { Arrive, Loading } from "@/components/spinner";
 import { AddMenu } from "@/projects/AddMenu";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { ProjectNameButton } from "@/projects/ProjectNameButton";
@@ -31,8 +30,12 @@ export function ProjectPage() {
   }
   if (!project.data) {
     return (
-      <Page title="Project" crumbs={[toList]}>
-        {project.error ? <FormAlert>{project.error.message}</FormAlert> : <Loading />}
+      <Page loading="the Project" crumbs={[toList]}>
+        {project.error ? (
+          <ReadError query={project} what="the Project" />
+        ) : (
+          <Loading what="the Project" />
+        )}
       </Page>
     );
   }
@@ -62,9 +65,23 @@ export function ProjectPage() {
         </>
       }
     >
-      {apps.error && !apps.data && <ErrorCard error={apps.error} />}
-      {databases.error && <ErrorCard error={databases.error} />}
-      {own && dbs && <AppCards apps={own} databases={dbs} projectId={p.id} />}
+      {apps.error ? (
+        <ReadError query={apps} what="the Apps" every="5 s" />
+      ) : (
+        <ReadError query={databases} what="the Databases" every="5 s" />
+      )}
+      {/* The Apps as soon as they're known; the Databases, and the Apps' Links to them, join them as they load. */}
+      {own && (dbs || own.length > 0) ? (
+        <Arrive>
+          <AppCards
+            apps={dbs ? own : own.map((a) => ({ ...a, links: [] }))}
+            databases={dbs ?? []}
+            projectId={p.id}
+          />
+        </Arrive>
+      ) : (
+        !apps.error && <Loading what="Apps and Databases" />
+      )}
     </Page>
   );
 }

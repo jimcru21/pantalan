@@ -6,13 +6,14 @@ import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
 import { useNodeDetail, useNodeUsageOf, useRemoveNode } from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
-import { ErrorCard } from "@/components/panel";
-import { Loading, Spinner } from "@/components/spinner";
+import { ReadError, staleSince } from "@/components/read-error";
+import { Arrive, Loading, Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { NodeCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { Time } from "@/components/time";
-import { StatusDot } from "@/overview/NodeSummary";
-import { NotFoundPage, Page } from "@/shell/Page";
+import { StatusDot, UnknownSince } from "@/overview/NodeSummary";
+import { nodeLevels } from "@/components/node-level";
+import { MetaReserve, NotFoundPage, Page } from "@/shell/Page";
 
 export const nodeRoles: Record<string, string> = {
   [NodeRoleApp]: "App Node",
@@ -40,8 +41,12 @@ export function NodePage() {
   }
   if (!node.data) {
     return (
-      <Page title="Node" crumbs={[toList]}>
-        {node.error ? <ErrorCard error={node.error} /> : <Loading />}
+      <Page loading="the Node" crumbs={[toList]} meta={<MetaReserve phone="node" />}>
+        {node.error ? (
+          <ReadError query={node} what="the Node" every="5 s" />
+        ) : (
+          <Loading what="the Node" />
+        )}
       </Page>
     );
   }
@@ -51,7 +56,7 @@ export function NodePage() {
       title={title}
       mono={Boolean(node.data.hostname || node.data.address)}
       crumbs={[toList]}
-      meta={<About node={node.data} title={title} />}
+      meta={<About node={node.data} title={title} since={staleSince(node)} />}
       actions={
         node.data.status.level === StatusSettingUp ? (
           <Link to="setup" relative="path" className={buttonClass.secondary}>
@@ -66,21 +71,24 @@ export function NodePage() {
         )
       }
     >
-      <NodeUsageHistory nodeId={node.data.id} />
-      <section
-        aria-label="Remove this Node"
-        className="rounded-md border border-destructive/30 bg-card shadow-card"
-      >
-        <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
-          Remove this Node
-        </h2>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-            Builds go back to the App Node, and Pantalan takes its Node agent off the server.
-          </p>
-          <RemoveNodeButton node={node.data} title={title} />
-        </div>
-      </section>
+      <ReadError query={node} what="the Node" every="5 s" />
+      <Arrive>
+        <NodeUsageHistory nodeId={node.data.id} />
+        <section
+          aria-label="Remove this Node"
+          className="rounded-md border border-destructive/30 bg-card shadow-card"
+        >
+          <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
+            Remove this Node
+          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
+              Builds go back to the App Node, and Pantalan takes its Node agent off the server.
+            </p>
+            <RemoveNodeButton node={node.data} title={title} />
+          </div>
+        </section>
+      </Arrive>
     </Page>
   );
 }
@@ -173,7 +181,7 @@ function RemoveNodeButton({ node, title }: { node: NodeDetail; title: string }) 
 // Under the title: the address the Admin typed, then its role, status,
 // Docker version and when Pantalan last upgraded Docker, with why that
 // failed if it did.
-function About({ node, title }: { node: NodeDetail; title: string }) {
+function About({ node, title, since }: { node: NodeDetail; title: string; since?: number }) {
   return (
     <section aria-label={`About ${title}`} className="grid gap-1 text-meta text-muted-foreground">
       {node.address && <span className="font-mono text-code">{node.address}</span>}
@@ -181,7 +189,18 @@ function About({ node, title }: { node: NodeDetail; title: string }) {
         {(
           [
             ["Role", nodeRoles[node.role] ?? node.role],
-            ["Status", <StatusDot status={node.status} />],
+            [
+              "Status",
+              since ? (
+                <UnknownSince
+                  what={title}
+                  was={nodeLevels[node.status.level]?.label ?? node.status.level}
+                  since={since}
+                />
+              ) : (
+                <StatusDot status={node.status} />
+              ),
+            ],
             ["Docker", node.docker_version ?? "Unknown"],
             [
               "Docker upgraded",

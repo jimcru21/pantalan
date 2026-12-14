@@ -1,6 +1,5 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
-import { ApiError } from "@/api/client";
 import { NodeRoleApp, NodeRoleBuild, NotificationNodeSetupFailed } from "@/api/generated/domain";
 import { type NodeListItem, StatusOK, StatusSettingUp } from "@/api/generated/httpapi";
 import { useNodes } from "@/api/nodes";
@@ -8,20 +7,15 @@ import { useNotifications } from "@/api/notifications";
 import { buttonClass } from "@/components/form";
 import { nodeLevels } from "@/components/node-level";
 import { Table, Td } from "@/components/panel";
+import { clock, ReadError, staleSince } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { docs } from "@/lib/docs";
-import {
-  formatAge,
-  formatBytes,
-  formatBytesOf,
-  formatLocalTime,
-  formatPercent,
-} from "@/lib/format";
+import { formatAge, formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "@/overview/NodeSummary";
 import { AddBuildNodeButton, BuildNodeNeeds } from "@/pages/AddBuildNodePage";
 import { nodeRoles } from "@/pages/NodePage";
-import { Page } from "@/shell/Page";
+import { MetaReserve, Page } from "@/shell/Page";
 
 /**
  * Every Node Pantalan manages, each with its role, status and current CPU,
@@ -34,11 +28,11 @@ export function NodesPage() {
   const { data, error } = nodes;
   const builds = data?.filter((n) => n.role === NodeRoleBuild).length ?? 0;
   // When the readings shown are from: set only while they can't be read again.
-  const stale = error && data ? nodes.dataUpdatedAt : undefined;
+  const stale = staleSince(nodes);
   return (
     <Page
       title="Nodes"
-      meta={data && <Health nodes={data} stale={stale} />}
+      meta={data ? <Health nodes={data} stale={stale} /> : <MetaReserve />}
       actions={
         <>
           {builds > 0 && (
@@ -54,8 +48,8 @@ export function NodesPage() {
         </>
       }
     >
-      {!data && !error && <Loading />}
-      {error && <ReadError error={error} since={stale} retry={() => void nodes.refetch()} />}
+      {!data && !error && <Loading what="Nodes" />}
+      <ReadError query={nodes} what="the Nodes" every="5 s" />
       {data && (
         <Table
           label="Nodes"
@@ -81,7 +75,6 @@ export function NodesPage() {
 }
 
 const nameOf = (n: NodeListItem) => n.hostname || n.address || n.id;
-const clock = (ms: number) => formatLocalTime(new Date(ms).toISOString());
 
 // The meta line: how the Nodes are, and from when while they can't be read again.
 function Health({ nodes, stale }: { nodes: NodeListItem[]; stale?: number }) {
@@ -104,47 +97,6 @@ function Health({ nodes, stale }: { nodes: NodeListItem[]; stale?: number }) {
       )}
     </p>
   );
-}
-
-// Why the Nodes can't be read: in place of the table before any reading
-// (an alert), or above the last one, which it says is from `since`.
-function ReadError({ error, since, retry }: { error: Error; since?: number; retry: () => void }) {
-  return (
-    <div
-      role={since ? "status" : "alert"}
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-3 rounded-md px-4 py-3 text-meta",
-        since ? "bg-secondary text-foreground" : "bg-destructive-soft text-destructive",
-      )}
-    >
-      <p className="m-0 max-w-[70ch]">
-        {since
-          ? `Couldn't read the Nodes since ${clock(since)}, so these readings are from then. `
-          : "Couldn't read the Nodes. "}
-        {explain(error)} This page tries again every 5 s.
-      </p>
-      <button type="button" onClick={retry} className={buttonClass.small}>
-        Try again now
-      </button>
-    </div>
-  );
-}
-
-// What went wrong, and where to look: a call that got no answer never
-// reached Pantalan; a 5xx is in Pantalan's log.
-function explain(error: Error): ReactNode {
-  if (!(error instanceof ApiError)) {
-    return `The Dashboard can't reach Pantalan (${error.message}): check that it is running.`;
-  }
-  if (error.status >= 500) {
-    return (
-      <>
-        Pantalan answered “{error.message}”; its log says why:{" "}
-        <code className="font-mono text-code">journalctl -u pantalan</code>.
-      </>
-    );
-  }
-  return `Pantalan answered “${error.message}”.`;
 }
 
 function NodeRow({ node }: { node: NodeListItem }) {

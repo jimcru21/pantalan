@@ -194,7 +194,7 @@ describe("the Nodes page", () => {
 
     const banner = await screen.findByText(/^Couldn't read the Nodes since \d\d:\d\d:\d\d, so/);
     expect(banner).toHaveTextContent(
-      /so these readings are from then\. Pantalan answered “internal error”/,
+      /so what this page shows is from then\. Pantalan answered “internal error”/,
     );
     expect(banner.closest("[role=status]")).not.toBeNull();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -212,7 +212,7 @@ describe("the Nodes page", () => {
     });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't read the Nodes. The Dashboard can't reach Pantalan (Failed to fetch): check that it is running.",
+      "Couldn't read the Nodes. The Dashboard can't reach Pantalan: check that it is running.",
     );
   });
 

@@ -5,6 +5,7 @@
 // doesn't load the Node.
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
+import { useKeptError } from "@/api/read";
 import type {
   Node,
   NodeContainer,
@@ -25,42 +26,50 @@ const polled = { retry: false } as const;
 
 /** The top bar, the Node health panel and the sidebar's Node status, every 5 s. */
 export function useNode() {
-  return useQuery({
-    ...polled,
-    queryKey: ["node"],
-    queryFn: () => request<Node>("/api/v1/node"),
-    refetchInterval: 5_000,
-  });
+  return useKeptError(
+    useQuery({
+      ...polled,
+      queryKey: ["node"],
+      queryFn: () => request<Node>("/api/v1/node"),
+      refetchInterval: 5_000,
+    }),
+  );
 }
 
 /** The Containers tab, every 5 s while it is open. */
 export function useNodeContainers() {
-  return useQuery({
-    ...polled,
-    queryKey: ["node", "containers"],
-    queryFn: () => request<NodeContainer[]>("/api/v1/node/containers"),
-    refetchInterval: 5_000,
-  });
+  return useKeptError(
+    useQuery({
+      ...polled,
+      queryKey: ["node", "containers"],
+      queryFn: () => request<NodeContainer[]>("/api/v1/node/containers"),
+      refetchInterval: 5_000,
+    }),
+  );
 }
 
 /** The Images tab, every 30 s while it is open. */
 export function useNodeImages() {
-  return useQuery({
-    ...polled,
-    queryKey: ["node", "images"],
-    queryFn: () => request<NodeImage[]>("/api/v1/node/images"),
-    refetchInterval: 30_000,
-  });
+  return useKeptError(
+    useQuery({
+      ...polled,
+      queryKey: ["node", "images"],
+      queryFn: () => request<NodeImage[]>("/api/v1/node/images"),
+      refetchInterval: 30_000,
+    }),
+  );
 }
 
 /** The Events tab, every 5 s while it is open. */
 export function useNodeEvents() {
-  return useQuery({
-    ...polled,
-    queryKey: ["node", "events"],
-    queryFn: () => request<NodeEventLog>("/api/v1/node/events"),
-    refetchInterval: 5_000,
-  });
+  return useKeptError(
+    useQuery({
+      ...polled,
+      queryKey: ["node", "events"],
+      queryFn: () => request<NodeEventLog>("/api/v1/node/events"),
+      refetchInterval: 5_000,
+    }),
+  );
 }
 
 /**

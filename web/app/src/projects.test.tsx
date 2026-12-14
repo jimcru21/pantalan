@@ -493,7 +493,7 @@ describe("a Project's page", () => {
     }
   });
 
-  it("shows a spinner, not a bare title, while it first loads", async () => {
+  it("says it is loading the Project, not a bare title, while it first loads", async () => {
     let answer: (r: Response) => void = () => {};
     renderApp("/projects/p1", {
       api: {
@@ -502,10 +502,10 @@ describe("a Project's page", () => {
       },
     });
 
-    expect(await screen.findByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(await screen.findByText("Reading the Project…")).toHaveAttribute("role", "status");
     answer(json<Project>(shop));
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: "In progress" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Reading the Project…")).not.toBeInTheDocument();
   });
 
   it("offers Add in its empty state when it has no Apps", async () => {

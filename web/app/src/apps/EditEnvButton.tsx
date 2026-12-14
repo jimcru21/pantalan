@@ -9,7 +9,7 @@ import type { Database, DatabaseConnection } from "@/api/generated/httpapi";
 import { DeployButton } from "@/apps/DeployButton";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
-import { Spinner } from "@/components/spinner";
+import { Loading, Spinner } from "@/components/spinner";
 import { engines } from "@/databases/engines";
 import { secretMask } from "@/lib/format";
 import {
@@ -70,11 +70,7 @@ function EnvLoader({
     return <EnvEditor appId={appId} initial={env.data.env} reachable={reachable} close={close} />;
   return (
     <>
-      {env.error ? (
-        <FormAlert>{env.error.message}</FormAlert>
-      ) : (
-        <p className="m-0 text-muted-foreground">Loading…</p>
-      )}
+      {env.error ? <FormAlert>{env.error.message}</FormAlert> : <Loading what="env vars" />}
       {reachable()}
       <div className="flex gap-2.5">
         <button type="button" onClick={close} className={buttonClass.secondary}>
@@ -219,7 +215,7 @@ function ReachableApps({ appId, projectId }: { appId: string; projectId: string 
       {apps.error ? (
         <FormAlert>{apps.error.message}</FormAlert>
       ) : !apps.data ? (
-        <p className="m-0 text-meta text-muted-foreground">Loading…</p>
+        <Loading what="Apps" />
       ) : others.length === 0 ? (
         <p className="m-0 text-meta text-muted-foreground">
           No other Apps in this Project to reach by name
@@ -264,7 +260,7 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
       {dbs.error ? (
         <FormAlert>{dbs.error.message}</FormAlert>
       ) : !dbs.data ? (
-        <p className="m-0 text-meta text-muted-foreground">Loading…</p>
+        <Loading what="Databases" />
       ) : sorted.length === 0 ? (
         <p className="m-0 text-meta text-muted-foreground">No Databases in this Project</p>
       ) : (

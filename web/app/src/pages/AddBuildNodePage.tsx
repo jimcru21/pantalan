@@ -16,7 +16,7 @@ import {
   focusFieldOf,
   inputClass,
 } from "@/components/form";
-import { ErrorCard } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading, Spinner } from "@/components/spinner";
 import { LogView } from "@/logs/LogView";
 import { cn } from "@/lib/utils";
@@ -61,7 +61,8 @@ export function BuildNodeNeeds() {
 }
 
 function AddBuildNode({ titleId, descriptionId, close }: DialogParts) {
-  const { data, error } = useNewBuildNode();
+  const defaults = useNewBuildNode();
+  const { data, error } = defaults;
   const add = useAddBuildNode();
   return (
     <div className="grid gap-5 p-5">
@@ -77,8 +78,8 @@ function AddBuildNode({ titleId, descriptionId, close }: DialogParts) {
           <BuildNodeNeeds />
         </div>
       </div>
-      {!data && !error && <Loading />}
-      {error && !data && <FormAlert>{error.message}</FormAlert>}
+      {!data && !error && <Loading what="Pantalan's SSH key and address" />}
+      <ReadError query={defaults} what="Pantalan's SSH key and address" />
       {data && (
         <BuildNodeForm
           start={{ host: "", ssh_port: 22, ssh_user: "root", agent_address: data.agent_address }}
@@ -129,7 +130,10 @@ export function SetUpAgainPage() {
           </div>
         </>
       ) : error ? (
-        <ErrorCard error={error} />
+        <ReadError
+          query={node.error ? node : defaults}
+          what={node.error ? "the Node" : "Pantalan's SSH key and address"}
+        />
       ) : (
         <Loading />
       )}
@@ -287,9 +291,9 @@ function BuildNodeForm({
             )}
           </Field>
         ) : keys.error ? (
-          <FormAlert>{keys.error.message}</FormAlert>
+          <ReadError query={keys} what="the SSH keys" />
         ) : !chosen ? (
-          <Loading />
+          <Loading what="the SSH keys" />
         ) : (
           <div className="grid gap-1.5">
             <p className="m-0 text-meta text-muted-foreground">

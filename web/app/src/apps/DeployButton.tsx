@@ -14,8 +14,11 @@ export function DeployButton({
   appId,
   what,
   onDeployed,
+  offline,
 }: {
   appId: string;
+  /** Pantalan can't be reached: a Deployment couldn't start. */
+  offline?: boolean;
   /** What a Deployment would run, for the tooltip: "nginx:alpine". */
   what?: string;
   onDeployed?: (deployment: Deployment) => void;
@@ -31,7 +34,7 @@ export function DeployButton({
       <button
         type="button"
         onClick={() => deploy.mutate({}, { onSuccess: onDeployed })}
-        disabled={deploy.isPending}
+        disabled={deploy.isPending || offline}
         title={what && `Deploy ${what}`}
         className={buttonClass.primary}
       >

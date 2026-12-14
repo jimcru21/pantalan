@@ -314,7 +314,7 @@ describe("the env editor", () => {
       "GET /api/v1/databases": () => new Promise<Response>((resolve) => (answer = resolve)),
     });
     const section = within(dialog).getByRole("region", { name: "Databases in this Project" });
-    expect(section).toHaveTextContent("Loading…");
+    expect(section).toHaveTextContent("Reading Databases…");
 
     answer(json<Database[]>([aDatabase()]));
 

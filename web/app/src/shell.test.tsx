@@ -1,7 +1,9 @@
-import { screen } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Api } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import type { Node, UnseenNotifications } from "@/api/generated/httpapi";
+import { json, status, type Api } from "@/test/network";
+import { aNode, overviewApi } from "@/test/node-fixtures";
 import { projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -38,6 +40,71 @@ describe("the Dashboard shell", () => {
 
     window.history.forward();
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+  });
+
+  it("moves focus to the new page, so it is read from its start", async () => {
+    const { user } = renderApp("/", { api: shellApi });
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Projects" }));
+
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("says at the sidebar's foot whether Pantalan can be reached, and since when it can't", async () => {
+    let down = false;
+    // Pantalan gone: every read gets no answer.
+    const api: Api = Object.fromEntries(
+      Object.entries<Api[string]>({
+        ...shellApi,
+        "GET /api/v1/node": () => json<Node>(aNode()),
+        "GET /api/v1/sessions/current": () => status(204),
+        "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
+      }).map(([route, answer]) => [
+        route,
+        (request: Request) => {
+          if (down) throw new TypeError("Failed to fetch");
+          return answer(request);
+        },
+      ]),
+    );
+    renderApp("/", { api });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+    expect(
+      await screen.findByText("Can't reach Pantalan", {
+        selector: "[aria-live] *, [aria-live]",
+      }),
+    ).toBeInTheDocument();
+
+    down = false;
+    act(() => focusManager.setFocused(true));
+    act(() => focusManager.setFocused(undefined));
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(
+      screen.getByText("Pantalan answers again.", { selector: "[aria-live]" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says it is connecting until Pantalan first answers", async () => {
+    // No read ever lands.
+    const never = () => new Promise<Response>(() => {});
+    renderApp("/", {
+      api: Object.fromEntries(
+        Object.keys({
+          ...shellApi,
+          "GET /api/v1/node": never,
+          "GET /api/v1/notifications/unseen": never,
+        }).map((route) => [route, never]),
+      ),
+    });
+
+    expect(await screen.findByRole("button", { name: /Connecting…/ })).toBeInTheDocument();
+    expect(screen.queryByText("Live")).not.toBeInTheDocument();
   });
 
   it("shows a not-found page for an address no page has", async () => {

@@ -23,11 +23,12 @@ export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
 
 /**
  * Names a Project by ID from the Projects list, asked for only when
- * enabled; "" until the list has it.
+ * enabled; "…" until the list is read, "" if it hasn't the Project.
  */
 export function useProjectName({ enabled = true }: { enabled?: boolean } = {}) {
   const { data } = useProjects({ enabled });
-  return (id: string) => data?.find((p) => p.id === id)?.name ?? "";
+  // "…" while the list loads.
+  return (id: string) => (data ? (data.find((p) => p.id === id)?.name ?? "") : "…");
 }
 
 /**
@@ -35,9 +36,14 @@ export function useProjectName({ enabled = true }: { enabled?: boolean } = {}) {
  * An empty ID asks nothing, until it's known.
  */
 export function useProject(projectId: string) {
+  const client = useQueryClient();
   return useQuery({
     enabled: projectId !== "",
     queryKey: projectKeys.project(projectId),
+    // From the Projects list while it's read, so a page has its name at once.
+    initialData: () =>
+      client.getQueryData<Project[]>(projectKeys.list)?.find((p) => p.id === projectId),
+    initialDataUpdatedAt: () => client.getQueryState(projectKeys.list)?.dataUpdatedAt,
     queryFn: () => request<Project>(projectPaths.project(projectId)),
     retry: retryUnlessAnswered,
   });

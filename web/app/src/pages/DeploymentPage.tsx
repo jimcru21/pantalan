@@ -15,7 +15,8 @@ import { useDeployment } from "@/api/deployments";
 import { DeploymentLog, PlainLogLink, StillServing } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
-import { ErrorCard, Facts, Panel } from "@/components/panel";
+import { Facts, Panel } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { formatTook, formatUTCDateTime, revisionLabel } from "@/lib/format";
 import { NotFoundPage, Page } from "@/shell/Page";
@@ -62,7 +63,11 @@ export function DeploymentPage() {
   if (!deployment.data) {
     return (
       <Page title={title} up={up}>
-        {deployment.error ? <ErrorCard error={deployment.error} /> : <Loading />}
+        {deployment.error ? (
+          <ReadError query={deployment} what="the Deployment" />
+        ) : (
+          <Loading what="the Deployment" />
+        )}
       </Page>
     );
   }
@@ -109,11 +114,11 @@ function facts(d: Deployment): [string, ReactNode][] {
   const rows: [string, ReactNode][] = [
     ["Status", <DeploymentStatus status={d.status} />],
     ["Ref", <Mono>{d.ref}</Mono>],
-    [revisionLabel(d), d.commit ? <Mono>{d.commit}</Mono> : <Pending />],
-    ["Image", d.image ? <Mono>{d.image}</Mono> : <Pending />],
+    [revisionLabel(d), d.commit ? <Mono>{d.commit}</Mono> : <NotYet />],
+    ["Image", d.image ? <Mono>{d.image}</Mono> : <NotYet />],
     ["Queued", utc(d.created_at)],
-    ["Started", d.started_at ? utc(d.started_at) : <Pending />],
-    ["Finished", d.finished_at ? utc(d.finished_at) : <Pending />],
+    ["Started", d.started_at ? utc(d.started_at) : <NotYet />],
+    ["Finished", d.finished_at ? utc(d.finished_at) : <NotYet />],
   ];
   const took = formatTook(d);
   if (took) rows.push(["Took", took]);
@@ -125,7 +130,8 @@ function utc(rfc3339: string) {
   return `${formatUTCDateTime(rfc3339)} UTC`;
 }
 
-function Pending() {
+// Not yet: the Deployment hasn't got this far. ("…" is a reading still to come.)
+function NotYet() {
   return <span className="text-muted-foreground">–</span>;
 }
 

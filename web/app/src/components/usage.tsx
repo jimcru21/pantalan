@@ -1,5 +1,6 @@
 import type { ContainerStats } from "@/api/generated/httpapi";
 import { formatBytes, formatBytesOf, formatPercentTenths } from "@/lib/format";
+import { Pending } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
 /**
@@ -8,15 +9,29 @@ import { cn } from "@/lib/utils";
  * show them: a few facts for a page header's meta line, not a panel. No
  * history. CPU is missing until a second sample.
  */
-export function UsageFacts({ stats, noLimit }: { stats?: ContainerStats; noLimit?: boolean }) {
+export function UsageFacts({
+  stats,
+  pending,
+  noLimit,
+}: {
+  stats?: ContainerStats;
+  /** The first reading is on its way: "…" rather than "–". */
+  pending?: boolean;
+  noLimit?: boolean;
+}) {
+  const none = pending ? <Pending /> : "–";
   const used = stats && stats.memory_limit > 0 ? stats.memory_used / stats.memory_limit : undefined;
   return (
-    <section aria-label="Usage" className="flex flex-wrap items-center gap-x-5 gap-y-1">
+    // On a phone, one fact a line: as many lines read or reading, so the page doesn't move.
+    <section
+      aria-label="Usage"
+      className="flex flex-wrap items-center gap-x-5 gap-y-1 max-sm:flex-col max-sm:items-start"
+    >
       <span className="flex items-center gap-1.5">
         Memory
         <span className="text-foreground">
           {!stats
-            ? "–"
+            ? none
             : noLimit
               ? `${formatBytes(stats.memory_used)}, no limit`
               : formatBytesOf(stats.memory_used, stats.memory_limit)}
@@ -40,7 +55,7 @@ export function UsageFacts({ stats, noLimit }: { stats?: ContainerStats; noLimit
       <span className="flex gap-1.5">
         CPU
         <span className="text-foreground">
-          {stats?.cpu === undefined ? "–" : formatPercentTenths(stats.cpu)}
+          {stats?.cpu === undefined ? (stats ? "–" : none) : formatPercentTenths(stats.cpu)}
         </span>
       </span>
     </section>

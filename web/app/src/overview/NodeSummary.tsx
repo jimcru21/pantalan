@@ -1,4 +1,5 @@
 import { type Node, type NodeStatus, StatusOff } from "@/api/generated/httpapi";
+import { clock } from "@/components/read-error";
 import { pillClass, spinning } from "@/apps/DeploymentStatus";
 import { focusRing } from "@/components/form";
 import { nodeLevels } from "@/components/node-level";
@@ -7,18 +8,31 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatLoad, formatUptime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** The Overview header's line naming the Node, with its status dot. */
-export function NodeSummary({ node }: { node: Node | undefined }) {
+/**
+ * The Overview header's line naming the Node, with its status dot. While
+ * the Node can't be read again (`since`: when it last was), its status is
+ * Unknown and the line says from when the rest is.
+ */
+export function NodeSummary({ node, since }: { node: Node | undefined; since?: number }) {
   const host = node?.host;
   return (
     <section
       aria-label="Node"
-      className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground"
+      // Two lines on a phone, held while the Node loads.
+      className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground max-sm:min-h-[2.8125rem]"
     >
       {node && (
         <>
           <div className="flex min-w-0 items-center gap-2.5">
-            <StatusDot status={node.status} />
+            {since ? (
+              <UnknownSince
+                what="the Node"
+                was={nodeLevels[node.status.level]?.label ?? node.status.level}
+                since={since}
+              />
+            ) : (
+              <StatusDot status={node.status} />
+            )}
             {host ? (
               <>
                 <span className="font-mono text-code font-semibold whitespace-nowrap text-foreground">
@@ -45,6 +59,24 @@ export function NodeSummary({ node }: { node: Node | undefined }) {
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * In place of a status badge while `what` can't be read again: Unknown,
+ * its tooltip saying what it `was`, then when it was last read.
+ */
+export function UnknownSince({ what, was, since }: { what: string; was: string; since: number }) {
+  return (
+    <span className="inline-flex items-center gap-2.5 text-meta text-muted-foreground">
+      <StatusDot
+        status={{
+          level: StatusOff,
+          reasons: [`Couldn't read ${what} since ${clock(since)}; it was ${was} then.`],
+        }}
+      />
+      <span className="whitespace-nowrap">Last read {clock(since)}</span>
+    </span>
   );
 }
 

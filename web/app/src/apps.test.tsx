@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { App, AppListItem } from "@/api/generated/httpapi";
@@ -7,6 +8,95 @@ import { json, status } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
+
+describe("an App's page while Pantalan can't be reached", () => {
+  it("turns the App's status Unknown, and Deploy, Stop and Restart off", async () => {
+    const app = anApp();
+    const api = appPageApi(app);
+    const route = `GET /api/v1/apps/${app.id}`;
+    let down = false;
+    renderApp(`/apps/${app.id}`, {
+      api: {
+        ...api,
+        [route]: (request: Request) => {
+          if (down) throw new TypeError("Failed to fetch");
+          return api[route]!(request);
+        },
+      },
+    });
+    expect(await screen.findByRole("button", { name: "Deploy" })).toBeEnabled();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    expect(
+      await screen.findByRole("button", {
+        name: /^Status: Unknown\. Couldn't read the App since \d\d:\d\d:\d\d; it was Running then\.$/,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Restart" })).toBeDisabled();
+  });
+
+  it("turns off Deploy before the first Deployment too", async () => {
+    const app = { ...anApp(), state: "not_deployed" as const, domains: [] };
+    const api = appPageApi(app, []);
+    const route = `GET /api/v1/apps/${app.id}`;
+    let down = false;
+    renderApp(`/apps/${app.id}`, {
+      api: {
+        ...api,
+        [route]: (request: Request) => {
+          if (down) throw new TypeError("Failed to fetch");
+          return api[route]!(request);
+        },
+      },
+    });
+    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
+    expect(within(first).getByRole("button", { name: "Deploy" })).toBeEnabled();
+
+    down = true;
+    act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
+    act(() => focusManager.setFocused(undefined));
+
+    await waitFor(() =>
+      expect(within(first).getByRole("button", { name: "Deploy" })).toBeDisabled(),
+    );
+    for (const deploy of screen.getAllByRole("button", { name: "Deploy" })) {
+      expect(deploy).toBeDisabled();
+    }
+  });
+});
+
+describe("a page still loading", () => {
+  it("names no App in its heading while the App loads", async () => {
+    const app = anApp();
+    renderApp(`/apps/${app.id}`, {
+      api: {
+        ...appPageApi(app),
+        [`GET /api/v1/apps/${app.id}`]: () => new Promise<Response>(() => {}),
+      },
+    });
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Reading the App" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a Project's Apps while its Databases still load", async () => {
+    renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(aProject()),
+        "GET /api/v1/apps": () => json<AppListItem[]>([anAppListItem({ name: "shop-web" })]),
+        "GET /api/v1/databases": () => new Promise<Response>(() => {}),
+      },
+    });
+
+    expect(await screen.findByRole("list", { name: "Apps" })).toHaveTextContent("shop-web");
+  });
+});
 
 describe("the old Apps address", () => {
   it("sends /apps to the Projects page", async () => {
@@ -177,7 +267,7 @@ describe("an App's page", () => {
 
     const tabs = within(await screen.findByRole("navigation", { name: "App" }));
     expect(tabs.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("region", { name: "Deployment in progress" })).toHaveTextContent(
+    expect(await screen.findByRole("region", { name: "Deployment in progress" })).toHaveTextContent(
       "Deploying v3",
     );
     const recent = within(screen.getByRole("region", { name: "Recent Deployments" })).getAllByRole(
@@ -282,7 +372,7 @@ describe("an App's page", () => {
       ["Settings", "/apps/app7/settings"],
     ]);
     // The counts say what's inside.
-    expect(tabs.getByRole("link", { name: "Deployments 2" })).toBeInTheDocument();
+    expect(await tabs.findByRole("link", { name: "Deployments 2" })).toBeInTheDocument();
     await user.click(tabs.getByRole("link", { name: "Settings" }));
 
     expect(window.location.pathname).toBe("/apps/app7/settings");

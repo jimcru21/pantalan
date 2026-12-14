@@ -5,6 +5,9 @@ import { useProjectName } from "@/api/projects";
 import { DomainLink } from "@/apps/Domains";
 import { AppStatus } from "@/apps/DeploymentStatus";
 import { Table, Td } from "@/components/panel";
+import { clock, staleSince } from "@/components/read-error";
+import { Loading } from "@/components/spinner";
+import { cn } from "@/lib/utils";
 import { formatAge, formatRevision } from "@/lib/format";
 
 /**
@@ -14,21 +17,38 @@ import { formatAge, formatRevision } from "@/lib/format";
  * the number of Projects.
  */
 export function AppList() {
-  const all = [...(useApps().data ?? [])].sort(
+  const query = useApps();
+  const all = [...(query.data ?? [])].sort(
     (a, b) => troubleRank(a) - troubleRank(b) || deployed(b) - deployed(a),
   );
   const apps = all.slice(0, maxApps);
   const projectName = useProjectName({ enabled: all.length > 0 });
+  const since = staleSince(query);
   return (
     <section
       aria-label="Apps"
-      className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card"
+      className={cn(
+        "min-w-0 overflow-x-auto rounded-md border bg-card shadow-card",
+        // Old states lose their colour: a signal colour means the state now.
+        since && "[&_tbody]:grayscale",
+      )}
     >
       <h2 className="m-0 border-b px-4 py-3 text-sm font-semibold">Apps</h2>
       <Table
         bare
         head={["Status", "App", "Project", "Revision", { label: "Deployed", num: true }]}
-        empty={apps.length === 0 && "No Apps yet."}
+        empty={
+          // The page's notice says why it can't be read.
+          !query.data ? (
+            query.error ? (
+              "Couldn't read the Apps."
+            ) : (
+              <Loading what="Apps" />
+            )
+          ) : (
+            apps.length === 0 && "No Apps yet."
+          )
+        }
       >
         {apps.map((app) => {
           const d = app.latest_deployment;
@@ -66,7 +86,10 @@ export function AppList() {
       </Table>
       {all.length > 0 && (
         <p className="m-0 flex flex-wrap justify-between gap-3 border-t px-4 py-3 text-meta text-muted-foreground">
-          Showing {apps.length} of {all.length} Apps: trouble first, then newest Deployments.
+          <span>
+            Showing {apps.length} of {all.length} Apps: trouble first, then newest Deployments.
+            {since && ` As last read at ${clock(since)}.`}
+          </span>
           <Link to="/projects">All Projects</Link>
         </p>
       )}

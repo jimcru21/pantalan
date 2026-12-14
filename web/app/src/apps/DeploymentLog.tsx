@@ -112,10 +112,10 @@ export function DeploymentLink({
               {d.ref}
             </Fact>
             <Fact term={revisionLabel(d)} mono>
-              {d.commit || <Pending />}
+              {d.commit || <NotYet />}
             </Fact>
             <Fact term="Started">{formatUTCDateTime(startedAt(d))} UTC</Fact>
-            <Fact term="Took">{formatTook(d) ?? <Pending />}</Fact>
+            <Fact term="Took">{formatTook(d) ?? <NotYet />}</Fact>
           </dl>
           <DeploymentLog
             appId={d.app_id}
@@ -175,7 +175,8 @@ function Fact({ term, mono, children }: { term: string; mono?: boolean; children
   );
 }
 
-function Pending() {
+// Not yet: the Deployment hasn't got this far. ("…" is a reading still to come.)
+function NotYet() {
   return <span className="text-muted-foreground">–</span>;
 }
 

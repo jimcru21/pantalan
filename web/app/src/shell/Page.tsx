@@ -11,12 +11,15 @@ export type Crumb = { to: string; label: string };
  * in this page's title; `up` links to the page above this one instead;
  * `actions` sit at the heading's end (e.g. a "New App" link), `badge`
  * beside the title and `meta` under it. `mono` sets a title a machine
- * named, such as a hostname, in monospace. The heading is always a band
+ * named, such as a hostname, in monospace. With no `title` yet, the
+ * heading holds "…", read out as reading `loading` (e.g. "the App"), so
+ * no stand-in word reads as its name. The heading is always a band
  * across the page, so every page starts the same way; `tabs` run along
  * its bottom edge.
  */
 export function Page({
   title,
+  loading,
   mono,
   up,
   crumbs,
@@ -26,7 +29,8 @@ export function Page({
   tabs,
   children,
 }: {
-  title: string;
+  title?: string;
+  loading?: string;
   mono?: boolean;
   up?: Crumb;
   crumbs?: Crumb[];
@@ -44,10 +48,19 @@ export function Page({
           {up.label}
         </Link>
       )}
-      {crumbs && <Breadcrumb crumbs={crumbs} current={title} />}
+      {crumbs && <Breadcrumb crumbs={crumbs} current={title ?? "…"} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className={cn("text-xl font-semibold", mono && "font-mono")}>{title}</h1>
+          <h1 className={cn("text-xl font-semibold", mono && "font-mono")}>
+            {title ?? (
+              <>
+                <span aria-hidden className="text-muted-foreground">
+                  …
+                </span>
+                <span className="sr-only">Reading {loading ?? "this page"}</span>
+              </>
+            )}
+          </h1>
           {badge}
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -70,11 +83,28 @@ export function Page({
         {heading}
         {tabs}
       </div>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 p-6 max-sm:p-4">
+      {/* Room at the foot for a floating notice (ReadError), so it covers nothing. */}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 p-6 has-[[data-floating]]:pb-36 max-sm:p-4 max-sm:has-[[data-floating]]:pb-48">
         {children}
       </div>
     </main>
   );
+}
+
+// How tall each page's meta wraps on a phone, as measured there.
+const phoneHeights = {
+  line: "",
+  node: "max-sm:min-h-[2.8125rem]",
+  database: "max-sm:min-h-[5.5rem]",
+  app: "max-sm:min-h-[5.8125rem]",
+};
+
+/**
+ * Holds the meta line's height while what goes in it loads, so the page
+ * doesn't move: one line, or as tall as `phone`'s meta wraps on a phone.
+ */
+export function MetaReserve({ phone = "line" }: { phone?: keyof typeof phoneHeights }) {
+  return <div aria-hidden className={cn("min-h-5", phoneHeights[phone])} />;
 }
 
 function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
@@ -96,6 +126,15 @@ function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
       </ol>
     </nav>
   );
+}
+
+/**
+ * Holds a row of action buttons' place while what they act on loads: as
+ * tall as a button, and too wide to share a phone's line with the title,
+ * so it wraps there as the buttons do.
+ */
+export function ActionsReserve() {
+  return <div aria-hidden className="h-[2.375rem] w-[22rem] max-w-full" />;
 }
 
 /** The page for an address that names nothing: a heading, why, and a way back. */

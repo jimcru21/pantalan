@@ -44,7 +44,7 @@ describe("an App's Volumes tab", () => {
     expect(names.indexOf("Volumes")).toBeGreaterThan(names.indexOf("Domains"));
     expect(names.indexOf("Volumes")).toBeLessThan(names.indexOf("Settings"));
 
-    await user.click(tabs.getByRole("link", { name: "Volumes 2" }));
+    await user.click(await tabs.findByRole("link", { name: "Volumes 2" }));
 
     expect(window.location.pathname).toBe("/apps/app7/volumes");
     expect(await screen.findByRole("region", { name: "Volumes" })).toBeInTheDocument();

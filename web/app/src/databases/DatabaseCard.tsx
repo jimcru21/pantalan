@@ -8,7 +8,8 @@ import { Spinner } from "@/components/spinner";
 import { engines, sizeLabel } from "@/databases/engines";
 import { cn } from "@/lib/utils";
 
-const looks: Record<string, { label: string; className: string; soft: string }> = {
+/** How each state of a Database reads. */
+export const databaseLooks: Record<string, { label: string; className: string; soft: string }> = {
   starting: { label: "Starting", className: "text-progress", soft: "bg-progress-soft" },
   running: { label: "Running", className: "text-ok", soft: "bg-ok-soft" },
   stopped: { label: "Stopped", className: idle, soft: "bg-secondary" },
@@ -17,7 +18,7 @@ const looks: Record<string, { label: string; className: string; soft: string }> 
 
 /** A Database's state as a badge, like a Deployment's status; `large` in its page's header. */
 export function DatabaseState({ state, large }: { state: Database["state"]; large?: boolean }) {
-  const look = looks[state] ?? { label: state, className: idle, soft: "bg-secondary" };
+  const look = databaseLooks[state] ?? { label: state, className: idle, soft: "bg-secondary" };
   return (
     <span
       className={cn(

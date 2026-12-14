@@ -1,5 +1,5 @@
 import { useShownNotifications } from "@/api/notifications";
-import { ErrorCard } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { formatAge } from "@/lib/format";
 import { NotificationLink } from "@/notifications/NotificationLink";
@@ -10,12 +10,13 @@ import { Page } from "@/shell/Page";
  * shows seen.
  */
 export function NotificationsPage() {
-  const { data, error } = useShownNotifications();
+  const query = useShownNotifications();
+  const { data, error } = query;
 
   return (
     <Page title="Notifications">
-      {!data && !error && <Loading />}
-      {error && !data && <ErrorCard error={error} />}
+      {!data && !error && <Loading what="Notifications" />}
+      <ReadError query={query} what="the Notifications" />
       {data && data.length === 0 && (
         <p className="m-0 text-muted-foreground">No Notifications yet.</p>
       )}

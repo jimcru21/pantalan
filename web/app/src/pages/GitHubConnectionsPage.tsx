@@ -4,7 +4,8 @@ import type { GitHubConnection } from "@/api/generated/httpapi";
 import { ConnectGitHubButton } from "@/github/ConnectGitHubButton";
 import { RemoveConnectionButton } from "@/github/RemoveConnectionButton";
 import { SendPushesButton } from "@/github/SendPushesButton";
-import { ErrorCard, Table, Td } from "@/components/panel";
+import { Table, Td } from "@/components/panel";
+import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { Page } from "@/shell/Page";
@@ -13,7 +14,8 @@ const link = "font-medium text-primary hover:underline";
 
 /** The GitHub Connections: one row each, with Connect GitHub. */
 export function GitHubConnectionsPage() {
-  const { data, error } = useGitHubConnections();
+  const query = useGitHubConnections();
+  const { data, error } = query;
   const [removed, setRemoved] = useState<GitHubConnection>();
 
   return (
@@ -29,8 +31,8 @@ export function GitHubConnectionsPage() {
           </a>
         </p>
       )}
-      {!data && !error && <Loading />}
-      {error && !data && <ErrorCard error={error} />}
+      {!data && !error && <Loading what="Connections" />}
+      <ReadError query={query} what="the GitHub Connections" />
       {data && (
         <Table
           label="GitHub Connections"

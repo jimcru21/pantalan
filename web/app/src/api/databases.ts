@@ -21,6 +21,7 @@ import type {
   DatabaseUsage,
 } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
+import { useKeptError } from "@/api/read";
 import type { StateAction } from "@/components/state-buttons";
 
 export const databaseKeys = {
@@ -39,28 +40,43 @@ export const databaseKeys = {
  * 2 s while one is starting, so it turns running or failed on screen.
  */
 export function useProjectDatabases(projectId: string) {
-  return useQuery({
-    queryKey: databaseKeys.project(projectId),
-    queryFn: () =>
-      request<Database[]>(`${databasePaths.databases}?project_id=${encodeURIComponent(projectId)}`),
-    retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.some((db) => db.state === DatabaseStarting) ? 2_000 : 5_000,
-  });
+  return useKeptError(
+    useQuery({
+      queryKey: databaseKeys.project(projectId),
+      queryFn: () =>
+        request<Database[]>(
+          `${databasePaths.databases}?project_id=${encodeURIComponent(projectId)}`,
+        ),
+      retry: false,
+      refetchInterval: (query) =>
+        query.state.data?.some((db) => db.state === DatabaseStarting) ? 2_000 : 5_000,
+    }),
+  );
 }
 
 /**
  * One Database, by ID. An unknown ID fails at once with a 404
- * (isNotFound). Polled like the list, so its state moves on screen.
+ * (isNotFound). Polled like the list, so its state moves on screen. No
+ * retries: the next poll is the retry.
  */
 export function useDatabase(id: string) {
-  return useQuery({
+  const client = useQueryClient();
+  // From a Project's Databases list already read, so the page has its name at once.
+  const listed = () =>
+    client
+      .getQueryCache()
+      .findAll({ queryKey: ["databases", "project"] })
+      .find((q) => (q.state.data as Database[] | undefined)?.some((db) => db.id === id));
+  const query = useQuery({
     queryKey: databaseKeys.one(id),
+    initialData: () => (listed()?.state.data as Database[] | undefined)?.find((db) => db.id === id),
+    initialDataUpdatedAt: () => listed()?.state.dataUpdatedAt,
     queryFn: () => request<Database>(databasePaths.database(id)),
-    retry: retryUnlessAnswered,
+    retry: false,
     refetchInterval: (query) =>
       query.state.data?.state === DatabaseStarting || query.state.data?.activity ? 2_000 : 5_000,
   });
+  return useKeptError(query);
 }
 
 /** The Database's Backups, newest first: every 2 s while one runs. */
@@ -68,7 +84,7 @@ export function useDatabaseBackups(id: string) {
   return useQuery({
     queryKey: databaseKeys.backups(id),
     queryFn: () => request<Backup[]>(databasePaths.backups(id)),
-    retry: retryUnlessAnswered,
+    retry: false,
     refetchInterval: (query) =>
       query.state.data?.some((b) => b.state === BackupRunning) ? 2_000 : 10_000,
   });
@@ -138,7 +154,7 @@ export function useDatabaseStats(id: string, enabled: boolean) {
   return useQuery({
     queryKey: databaseKeys.stats(id),
     queryFn: () => request<ContainerStats>(databasePaths.stats(id)),
-    retry: retryUnlessAnswered,
+    retry: false,
     refetchInterval: 5_000,
     enabled,
   });

@@ -25,6 +25,14 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True when Pantalan gave no answer: none at all, or a proxy's 502 or 504
+ * in front of a Pantalan that isn't there. Any other answer came from it.
+ */
+export function isUnreachable(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 502 || err.status === 504;
+}
+
 /** A 401 behind sign-in: the session ended. The browser is already on its way to /login. */
 export class SignedOutError extends ApiError {
   constructor() {
