@@ -44,7 +44,7 @@ type DeployerDeps struct {
 	// their Certificates.
 	Certificates *CertificateService
 	// DNS deletes a deleted App's Domains' DNS records Pantalan kept, and
-	// switches a moved App's to its new App Node; nil touches none.
+	// switches a moved App's to its new App Node.
 	DNS       *DNSService
 	Scheduler Scheduler
 	// Projects names an App's Project in the Notification of its failed
@@ -554,9 +554,7 @@ func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func
 		return err
 	}
 	if live.ID == "" {
-		if d.deps.DNS != nil {
-			d.deps.DNS.Switch(ctx, after.ProjectID, now.Domains)
-		}
+		d.deps.DNS.Switch(ctx, after.ProjectID, now.Domains)
 		for _, dom := range now.Domains {
 			d.deps.Certificates.Track(ctx, after.ProjectID, dom) // requested anew on its new App Node
 		}

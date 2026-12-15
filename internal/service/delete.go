@@ -64,9 +64,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		if err := d.deps.Certificates.Drop(ctx, app.ProjectID, dom.Hostname); err != nil {
 			return err
 		}
-		if d.deps.DNS != nil {
-			d.deps.DNS.Drop(ctx, dom.Hostname)
-		}
+		d.deps.DNS.Drop(ctx, dom.Hostname)
 	}
 	// On every App Node it ran on: the first Node, which also keeps the
 	// images it built, the one its Project is on, and any it moved from.

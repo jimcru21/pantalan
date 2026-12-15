@@ -144,7 +144,7 @@ type CertificateDeps struct {
 	Connections CloudflareConnections
 	Cloudflare  Cloudflare
 	// DNS switches a moved Domain's record once its new App Node holds
-	// its Certificate; nil switches none.
+	// its Certificate.
 	DNS *DNSService
 }
 
