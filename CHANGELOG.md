@@ -7,6 +7,78 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+Projects can run on more than one server, App Nodes, and the Dashboard
+can have its own Dashboard Domain with a trusted Certificate. The Admin
+changes their password from Settings. Upgrade from 0.5.0 with Upgrade
+on the Settings page's Upgrades panel.
+
+### Upgrading from 0.5.0
+
+- Nothing to do on this Node: the upgrade adds columns, tables and
+  triggers, and existing Projects stay on this Node. The database is
+  snapshotted to `pantalan.db.bak-<schema version>` first.
+- API clients must change: `POST /api/v1/nodes` requires `role`
+  (`build` or `app`), `GET /api/v1/databases/capacity` takes
+  `?project_id=`, and `GET /api/v1/sessions/current` answers 200 with
+  `{username}` instead of 204.
+- An App Node needs ports 80 and 443 free and open to the internet, and
+  must reach this Node's Dashboard port, `8443`, as a Build Node does.
+- Before [rolling back](docs/installation.md#rolling-back) to 0.5.0,
+  [remove every App Node](docs/administration.md#removing-a-node): 0.5.0
+  doesn't know them, and their Node agents would stay on the servers,
+  retrying.
+
+### Added
+
+- **App Nodes.** Add more servers as App Nodes from the Nodes page, set
+  up over SSH as a Build Node is, with their Public IP. A Project picks
+  its App Node when it is created (ADR 0014), and its Apps, Databases
+  and Domains run there: the App Node's own proxy serves its Domains on
+  ports 80 and 443 with their Certificates, and its Docker gets
+  `live-restore`. Logs, Usage, Traffic, Crashes and the Databases'
+  admin tools work as on this Node; Backups are kept on this Node.
+  While an App Node can't be reached, its Deployments fail at once and
+  its running Apps keep running. Moving an App to a Project on another
+  App Node redeploys it there, keeps the old one serving until the new
+  one is live and warns to repoint DNS; an App with Volumes can't move.
+  An App Node with Projects can't be removed.
+- **Node names.** Every Node has a name, shown on the Nodes page, that
+  the Admin can rename from the Node's page.
+- **Dashboard Domain.** Set a hostname in Settings, and the proxy serves
+  the Dashboard there over HTTPS with a Let's Encrypt Certificate; plain
+  HTTP gets a 308 to HTTPS. `https://<node-ip>:8443` keeps working as
+  before. A GitHub Connection sending pushes to the Dashboard Domain has
+  GitHub verify TLS. See [Dashboard Domain](docs/administration.md#dashboard-domain)
+  (`/api/v1/dashboard-domain`).
+- **Password change.** A Password panel in Settings changes the Admin's
+  password, given the current one, to one of 15 to 256 characters. It
+  signs out every other session and keeps yours; a wrong current
+  password counts as a failed sign-in
+  (`PUT /api/v1/sessions/current/password`). See
+  [Admin account](docs/administration.md#admin-account).
+- A Crash of an App or Database makes a `crashed` Notification, at most
+  once an hour; before, only running out of memory did.
+
+### Changed
+
+- Builds on a Build Node move data faster over links with a long round
+  trip, wait up to 30 seconds for a reconnecting Node agent instead of
+  failing at once, and log how long they took and how much crossed the
+  link.
+
+### Fixed
+
+- Adding a Node no longer hangs forever on "Copying Pantalan's binary"
+  when the network stops carrying large packets: after 60 seconds with
+  nothing sent, setup fails, says to check the firewall or MTU, and
+  removes what it added.
+- A Certificate request cut off by a dropped link waits and tries again
+  instead of failing.
+- A failed automatic Upgrade's Notification is no longer lost when
+  Pantalan stops before it is made.
+
 ## [0.5.0] - 2026-12-14
 
 An App's settings are edited in place on its Settings tab. Upgrade from
@@ -274,7 +346,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/jimcru21/pantalan/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jimcru21/pantalan/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jimcru21/pantalan/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/jimcru21/pantalan/compare/v0.3.1...v0.4.0
