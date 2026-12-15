@@ -134,6 +134,14 @@ _Avoid_: User, root, owner
 What a **Database**'s container writes to stdout and stderr.
 _Avoid_: App Log (for a Database), engine log
 
+**Password change**:
+The **Admin** replacing their own password with one they choose, from the **Dashboard**, by giving the current one. It signs out every other Dashboard session and keeps the one that made it.
+_Avoid_: Password reset (for this)
+
+**Password reset**:
+Giving the **Admin** a new generated password from the command line on the **Node** Pantalan is installed on, without the current one. It signs out every Dashboard session.
+_Avoid_: Password change (for this), password recovery
+
 **Admin Token**:
 The shared secret that authenticates automation against the API, separate from the Admin's password.
 _Avoid_: API key, password
