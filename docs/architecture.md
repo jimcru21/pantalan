@@ -387,7 +387,7 @@ plain text; `…/log/stream` streams it:
 
 - each event is a chunk of whole lines, and its `id` is the byte offset in
   the file after it, so a reconnect's `Last-Event-ID` resumes exactly;
-- a first connect replays the last 1 MiB from a line start, after an
+- a first connect replays the last 256 KiB from a line start, after an
   `omitted` event (data and id: the bytes left out) when it skipped any;
 - it follows the file (polled every 250 ms) while the Deployment runs,
   then sends `done` (data: the final status) and ends;

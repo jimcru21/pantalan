@@ -57,8 +57,8 @@ describe("the App Log", () => {
 
   it("keeps only the last 256 KiB on screen, with the omission line", async () => {
     const { log, stream } = await openAppLog();
-    const line = (i: number) => `GET /item/${String(i).padStart(6, "0")} 200\n`; // 22 bytes
-    const lines = Array.from({ length: 15_000 }, (_, i) => line(i)).join(""); // 330 kB
+    const line = (i: number) => `GET /item/${String(i).padStart(6, "0")} 200\n`; // 21 bytes
+    const lines = Array.from({ length: 15_000 }, (_, i) => line(i)).join(""); // 315 kB
 
     print(stream, lines);
 
