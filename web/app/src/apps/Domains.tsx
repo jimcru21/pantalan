@@ -13,7 +13,6 @@ import {
 } from "@/api/generated/domain";
 import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
-import { useNode } from "@/api/node";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Panel } from "@/components/panel";
@@ -126,8 +125,8 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
 
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
-  // the Public IP needs no DNS setup.
-  const ip = useNode().data?.public_ip;
+  // the Public IP of the App's App Node needs no DNS setup.
+  const ip = app.public_ip;
 
   function addDomain(json: AddDomainRequest) {
     add.mutate(json, {
@@ -187,7 +186,9 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
               <>
                 A bare hostname, such as shop.example.com. Point its DNS{" "}
                 <span className="font-mono">A</span> record at{" "}
-                {ip ? `${ip}, this Node's Public IP.` : "this Node's Public IP."}
+                {ip
+                  ? `${ip}, the Public IP of the App Node it runs on.`
+                  : "the Public IP of the App Node it runs on."}
               </>
             }
           >
