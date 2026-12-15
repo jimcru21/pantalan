@@ -537,8 +537,12 @@ func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func
 		return err
 	}
 	if live.ID == "" {
+		for _, dom := range now.Domains {
+			d.deps.Certificates.Track(ctx, after.ProjectID, dom) // requested anew on its new App Node
+		}
 		return nil
 	}
+	// Its Certificates move along with its routes, once it is live there.
 	_, err = d.again(ctx, live)
 	return err
 }

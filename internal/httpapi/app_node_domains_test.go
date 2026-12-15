@@ -244,3 +244,26 @@ func TestAnAppMovedToAnAddedAppNodeIsServedThereAndGetsItsCertificateThere(t *te
 		t.Error("the first Node still serves web.example.test over HTTPS")
 	}
 }
+
+func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *testing.T) {
+	s := newSeam(t)
+	node, _, _ := s.readyAppNode("node-b")
+	s.backendOn(node)
+	app := s.createApp("web")
+	s.deployed(app)
+	s.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.waitForCertificate(app, "web.example.test", "issued")
+	target := s.createProjectOn("Elsewhere", node)
+
+	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK {
+		t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
+	}
+
+	// Its Deployment on node-b is queued: the first Node serves it still.
+	if _, routed := s.router.table()["web.example.test"]; !routed {
+		t.Errorf("the first Node stopped routing web.example.test before the App is live on node-b: %v", s.router.table())
+	}
+	if got := s.servedOverHTTPS("web.example.test"); got != "letsencrypt" {
+		t.Errorf("the first Node serves web.example.test over HTTPS with %q before the App is live on node-b, want letsencrypt", got)
+	}
+}

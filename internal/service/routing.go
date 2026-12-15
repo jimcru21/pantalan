@@ -55,6 +55,11 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	if wasServing && !before.onFirst() && before.node != now.node {
 		d.pushDomains(ctx, before.node)
 	}
+	if wasServing && before.node != now.node {
+		for _, dom := range app.Domains {
+			d.deps.Certificates.track(ctx, now.node, dom) // requested anew on its new App Node
+		}
+	}
 	return hostnames, app
 }
 

@@ -113,11 +113,7 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	save := func() error { return s.apps.UpdateApp(ctx, settings) }
 	switch {
 	case from.NodeID != to.NodeID:
-		if err = s.live.Move(ctx, before, settings, save); err == nil {
-			for _, d := range before.Domains {
-				s.certs.Track(ctx, settings.ProjectID, d) // requested anew on its new App Node
-			}
-		}
+		err = s.live.Move(ctx, before, settings, save)
 	case before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name):
 		err = s.live.Reconnect(ctx, before, settings, save)
 	default:
