@@ -159,7 +159,31 @@ export interface Domain {
    * and never stored: the service fills it in on read.
    */
   certificate: Certificate;
+  /**
+   * DNSRecord is who keeps the Domain's DNS record. It is read-only and
+   * never stored: the service fills it in on read.
+   */
+  dns_record: DNSRecord;
   created_at: string /* RFC 3339 */;
+}
+/**
+ * DNSRecordStatus is who keeps a Domain's DNS record.
+ */
+export type DNSRecordStatus = string;
+/**
+ * DNSRecordManaged: Pantalan keeps its A record pointing at the
+ * Public IP of its App Node, through the Cloudflare Connection.
+ */
+export const DNSRecordManaged: DNSRecordStatus = "managed";
+/**
+ * DNSRecordManual: the Admin sets its DNS record by hand.
+ */
+export const DNSRecordManual: DNSRecordStatus = "manual";
+/**
+ * DNSRecord is how a Domain's DNS record stands.
+ */
+export interface DNSRecord {
+  status: DNSRecordStatus;
 }
 /**
  * CertificateStatus is where a Domain's Certificate stands.

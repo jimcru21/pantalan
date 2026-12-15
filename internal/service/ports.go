@@ -636,6 +636,26 @@ type Cloudflare interface {
 	// It writes nothing. A token Cloudflare refuses is a
 	// domain.InvalidField of "token".
 	CheckToken(ctx context.Context, token string) (domain.CloudflareConnection, error)
+	// Records are hostname's A, AAAA and CNAME records in zone zoneID,
+	// every page of them.
+	Records(ctx context.Context, token, zoneID, hostname string) ([]CloudflareRecord, error)
+	// WriteRecord points hostname's A record at ip, proxied or not,
+	// marked as managed by Pantalan: it overwrites the record with ID id,
+	// or creates one when id is "".
+	WriteRecord(ctx context.Context, token, zoneID, id, hostname, ip string, proxied bool) error
+	// DeleteRecord deletes the record with ID id.
+	DeleteRecord(ctx context.Context, token, zoneID, id string) error
+}
+
+// CloudflareRecord is a DNS record of a hostname in a Cloudflare zone.
+type CloudflareRecord struct {
+	ID      string
+	Type    string // A, AAAA or CNAME
+	Content string // the address or hostname it points at
+	Proxied bool
+	// Managed is true when it carries Pantalan's marker: Pantalan
+	// created or adopted it, and may change or delete it.
+	Managed bool
 }
 
 // Releases tells Pantalan's own Releases.

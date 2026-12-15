@@ -1,5 +1,7 @@
 package domain
 
+import "strings"
+
 // CloudflareConnection is the one Cloudflare account whose DNS records
 // and Origin CA certificates Pantalan keeps, through an API token, with
 // what Pantalan learned when it checked the token. The token never
@@ -14,6 +16,19 @@ type CloudflareConnection struct {
 	// that the token lacks.
 	MissingPermissions []CloudflarePermission `json:"missing_permissions"`
 	Token              string                 `json:"-"`
+}
+
+// Zone is the zone hostname is in: the one of c's zones whose name is
+// the longest suffix of hostname. It is false when c sees none.
+func (c CloudflareConnection) Zone(hostname string) (CloudflareZone, bool) {
+	var found CloudflareZone
+	for _, z := range c.Zones {
+		name := strings.ToLower(z.Name)
+		if (hostname == name || strings.HasSuffix(hostname, "."+name)) && len(name) > len(found.Name) {
+			found = z
+		}
+	}
+	return found, found.ID != ""
 }
 
 // CloudflareZone is a zone in Cloudflare: a domain and every hostname

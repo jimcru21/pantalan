@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   App,
   AddDomainRequest,
+  CloudflareConnection,
   ErrorResponse,
   Node,
   UpdateDomainRequest,
@@ -437,6 +438,59 @@ describe("the Hostname field's DNS hint", () => {
     expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
       /Point its DNS A record at the Public IP of the App Node it runs on\./,
     );
+  });
+});
+
+describe("a Domain's DNS record", () => {
+  const connection = {
+    "GET /api/v1/cloudflare-connection": () =>
+      json<CloudflareConnection>({
+        connection: {
+          account_id: "acc1",
+          account_name: "Alice's Account",
+          zones: [{ id: "z1", name: "example.com" }],
+          missing_permissions: [],
+        },
+      }),
+  };
+
+  it("is kept by Pantalan, the add form says, for a hostname in a zone the Cloudflare Connection sees", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.type(p.getByLabelText("Hostname"), "Blog.Example.com");
+
+    await waitFor(() =>
+      expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+        /Pantalan keeps its DNS A record, in the Cloudflare zone example\.com\./,
+      ),
+    );
+  });
+
+  it("is the Admin's to set, the add form says, for a hostname in no zone the Connection sees", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.type(p.getByLabelText("Hostname"), "shop.notexample.com");
+
+    expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+      /Point its DNS A record at the Public IP of the App Node it runs on\./,
+    );
+  });
+
+  it("shows on each row as managed or manual", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [{ ...shop, dns_record: { status: "managed" } }, www] }),
+    });
+    const domains = within(await screen.findByRole("list", { name: "Domains" }));
+    const [shopRow, wwwRow] = domains.getAllByRole("listitem");
+
+    expect(within(shopRow!).getByText("DNS managed")).toBeVisible();
+    expect(within(wwwRow!).getByText("DNS manual")).toBeVisible();
   });
 });
 

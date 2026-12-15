@@ -8,11 +8,13 @@ import {
   CertificateFailed,
   CertificateIssued,
   CertificatePending,
+  DNSRecordManaged,
   type Certificate,
   type Domain,
 } from "@/api/generated/domain";
 import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
 import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
+import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Panel } from "@/components/panel";
@@ -123,6 +125,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(add.error, ["hostname", "redirect_to"]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
+  const zone = zoneOf(useCloudflareConnection().data?.connection?.zones ?? [], hostname);
 
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
   // the Public IP of the App's App Node needs no DNS setup.
@@ -183,13 +186,20 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
             label="Hostname"
             error={byField.hostname}
             hint={
-              <>
-                A bare hostname, such as shop.example.com. Point its DNS{" "}
-                <span className="font-mono">A</span> record at{" "}
-                {ip
-                  ? `${ip}, the Public IP of the App Node it runs on.`
-                  : "the Public IP of the App Node it runs on."}
-              </>
+              zone ? (
+                <>
+                  A bare hostname, such as shop.example.com. Pantalan keeps its DNS{" "}
+                  <span className="font-mono">A</span> record, in the Cloudflare zone {zone}.
+                </>
+              ) : (
+                <>
+                  A bare hostname, such as shop.example.com. Point its DNS{" "}
+                  <span className="font-mono">A</span> record at{" "}
+                  {ip
+                    ? `${ip}, the Public IP of the App Node it runs on.`
+                    : "the Public IP of the App Node it runs on."}
+                </>
+              )
             }
           >
             {(c) => (
@@ -331,6 +341,15 @@ function DomainRow({
           {d.hostname}
         </a>
         {!enabled && <span className="text-meta">Off</span>}
+        {d.dns_record.status === DNSRecordManaged ? (
+          <span className="text-meta" title="Pantalan keeps its A record in Cloudflare">
+            DNS managed
+          </span>
+        ) : (
+          <span className="text-meta" title="You set its DNS record by hand">
+            DNS manual
+          </span>
+        )}
         <CertificateBadge
           certificate={d.certificate}
           staging={d.certificate_authority === AuthorityLetsEncryptStaging}
@@ -743,4 +762,16 @@ function Wires({
       ))}
     </svg>
   );
+}
+
+/**
+ * The name of the zone hostname is in, of zones: the longest that is a
+ * suffix of it, as Pantalan picks it; "" when none is.
+ */
+function zoneOf(zones: { name: string }[], hostname: string) {
+  const h = hostname.trim().toLowerCase();
+  return zones
+    .map((z) => z.name.toLowerCase())
+    .filter((name) => h === name || h.endsWith(`.${name}`))
+    .reduce((longest, name) => (name.length > longest.length ? name : longest), "");
 }
