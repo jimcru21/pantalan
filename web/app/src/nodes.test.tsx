@@ -33,7 +33,7 @@ describe("the Nodes page", () => {
     expect(within(rows[0]!).queryByRole("button")).not.toBeInTheDocument();
     expect(within(rows[0]!).getByRole("link", { name: "node-1" })).toHaveAttribute("href", "/");
     expect(screen.getByText("Healthy", { selector: "p > span" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add Build Node" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Add Node" })).toBeEnabled();
     expect(
       within(screen.getByRole("main")).getByRole("link", { name: "SSH keys" }),
     ).toHaveAttribute("href", "/ssh-keys");
@@ -124,7 +124,7 @@ describe("the Nodes page", () => {
       "/nodes/b1/setup-again",
     );
     expect(within(table).queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getByText("1 Build Node, the most this version supports")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Node" })).toBeEnabled(); // App Nodes have no limit
   });
 
   it("shows a Node being set up as setting up, linking to its setup log", async () => {
@@ -168,7 +168,7 @@ describe("the Nodes page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn't read the Nodes. Pantalan answered “internal error”; its log says why: journalctl -u pantalan. This page tries again every 5 s.",
     );
-    expect(screen.queryByRole("button", { name: "Add Build Node" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Node" })).not.toBeInTheDocument();
     fail = false;
     await user.click(screen.getByRole("button", { name: "Try again now" }));
 
@@ -251,7 +251,7 @@ describe("the Nodes page", () => {
         .map((li) => li.textContent),
     ).toEqual([
       "Debian or Ubuntu",
-      "The same CPU architecture as the App Node",
+      "The same CPU architecture as the Node Pantalan is installed on",
       "SSH sign-in as root, or as a user who can sudo without a password",
     ]);
   });

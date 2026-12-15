@@ -1,12 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Node, SSHKey } from "@/api/generated/domain";
-import type {
-  AddBuildNode,
-  ErrorResponse,
-  NewBuildNode,
-  NodeListItem,
-} from "@/api/generated/httpapi";
+import type { AddNode, ErrorResponse, NewBuildNode, NodeListItem } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -51,17 +46,18 @@ function openSetup() {
   return { ...view, stream };
 }
 
-// Opens Add Build Node from the Nodes page, and returns its dialog.
+// Opens Add Node from the Nodes page, and returns its dialog.
 async function openAdd(user: User) {
-  await user.click(await screen.findByRole("button", { name: "Add Build Node" }));
-  return screen.findByRole("dialog", { name: "Add Build Node" });
+  await user.click(await screen.findByRole("button", { name: "Add Node" }));
+  return screen.findByRole("dialog", { name: "Add Node" });
 }
 
-describe("adding a Build Node", () => {
+describe("adding a Node", () => {
   it("starts from the Nodes page, shows Pantalan's key and the Node agent's address, and sets the Node up with what the Admin gives", async () => {
     const { user, calls } = renderApp("/nodes", { api: addApi() });
 
     const dialog = await openAdd(user);
+    await user.selectOptions(within(dialog).getByLabelText("Role"), "Build Node");
 
     expect(window.location.pathname).toBe("/nodes");
     expect(await within(dialog).findByText(publicKey)).toBeVisible();
@@ -74,20 +70,34 @@ describe("adding a Build Node", () => {
     await user.type(screen.getByLabelText("Host"), "10.0.0.5");
     await user.clear(address);
     await user.type(address, "10.0.0.1:8443");
-    await user.click(within(dialog).getByRole("button", { name: "Add Build Node" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Build Node setup" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
     expect(window.location.pathname).toBe("/nodes/b1/setup");
     const post = calls.find((c) => c.method === "POST");
     expect(await post?.request.json()).toEqual({
+      role: "build",
       host: "10.0.0.5",
       ssh_port: 22,
       ssh_user: "root",
       agent_address: "10.0.0.1:8443",
       ssh_key_id: "pantalan",
-    } satisfies AddBuildNode);
+    } satisfies AddNode);
+  });
+
+  it("adds an App Node unless told otherwise, saying its server needs ports 80 and 443 free", async () => {
+    const { user, calls } = renderApp("/nodes", { api: addApi() });
+
+    const dialog = await openAdd(user);
+
+    expect(within(dialog).getByLabelText("Role")).toHaveValue("app");
+    expect(dialog).toHaveAccessibleDescription(/Ports 80 and 443 free, for an App Node's proxy/);
+    await user.type(within(dialog).getByLabelText("Host"), "10.0.0.6");
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
+
+    await screen.findByRole("heading", { level: 1, name: "Node setup" });
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toMatchObject({ role: "app", host: "10.0.0.6" });
   });
 
   it("signs in with a saved SSH key, showing its public key", async () => {
@@ -98,9 +108,9 @@ describe("adding a Build Node", () => {
     expect(within(dialog).getByText(laptopKey)).toBeVisible();
     expect(within(dialog).queryByText(publicKey)).not.toBeInTheDocument();
     await user.type(within(dialog).getByLabelText("Host"), "10.0.0.5");
-    await user.click(within(dialog).getByRole("button", { name: "Add Build Node" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
-    await screen.findByRole("heading", { level: 1, name: "Build Node setup" });
+    await screen.findByRole("heading", { level: 1, name: "Node setup" });
     const post = calls.find((c) => c.method === "POST");
     expect(await post?.request.json()).toMatchObject({ ssh_key_id: "k1" });
   });
@@ -121,19 +131,18 @@ describe("adding a Build Node", () => {
     // a paste, not typing: user.type would read the key's braces as keys
     await user.click(screen.getByLabelText("Private key"));
     await user.paste(pasted);
-    await user.click(within(dialog).getByRole("button", { name: "Add Build Node" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Build Node setup" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
     const post = calls.find((c) => c.method === "POST");
     expect(await post?.request.json()).toEqual({
+      role: "app",
       host: "10.0.0.5",
       ssh_port: 22,
       ssh_user: "root",
       agent_address: "203.0.113.7:8443",
       private_key: pasted,
-    } satisfies AddBuildNode);
+    } satisfies AddNode);
   });
 
   it.each([
@@ -154,7 +163,7 @@ describe("adding a Build Node", () => {
     await user.type(screen.getByLabelText("Host"), "10.0.0.5");
     await user.click(screen.getByLabelText("Private key"));
     await user.paste("not a key");
-    await user.click(within(dialog).getByRole("button", { name: "Add Build Node" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
     expect(await screen.findByText(refusal)).toBeVisible();
     const key = screen.getByLabelText("Private key");
@@ -176,7 +185,7 @@ describe("adding a Build Node", () => {
     const dialog = await openAdd(user);
     const host = await within(dialog).findByLabelText("Host");
     await user.type(host, "10.0.0.6");
-    await user.click(within(dialog).getByRole("button", { name: "Add Build Node" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "this version of Pantalan supports one Build Node",
@@ -197,7 +206,7 @@ describe("adding a Build Node", () => {
 
     const dialog = await openAdd(user);
     await user.type(await within(dialog).findByLabelText("Host"), "10.0.0.5");
-    await user.click(within(dialog).getByRole("button", { name: "Add Build Node" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
     expect(
       await screen.findByText("give the host and port the Node agent connects to"),
@@ -208,8 +217,8 @@ describe("adding a Build Node", () => {
     );
   });
 
-  it("isn't offered while there is a Build Node already, saying it is the most there can be", async () => {
-    renderApp("/nodes", {
+  it("offers only App Nodes while there is a Build Node already, saying it is the most there can be", async () => {
+    const { user } = renderApp("/nodes", {
       api: {
         ...addApi(),
         "GET /api/v1/nodes": () =>
@@ -221,13 +230,18 @@ describe("adding a Build Node", () => {
     });
 
     await screen.findByRole("table", { name: "Nodes" });
-    expect(screen.queryByRole("button", { name: "Add Build Node" })).not.toBeInTheDocument();
-    expect(screen.getByText(/1 Build Node, the most this version supports/)).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "No Build Node" })).not.toBeInTheDocument();
+    const dialog = await openAdd(user);
+    expect(within(dialog).getByRole("option", { name: "App Node" })).toBeEnabled();
+    expect(
+      within(dialog).getByRole("option", {
+        name: "Build Node: there is one, the most this version supports",
+      }),
+    ).toBeDisabled();
   });
 });
 
-describe("a Build Node's setup", () => {
+describe("a Node's setup", () => {
   it("shows its log as it happens, the server's host key fingerprint included, then that the Node is ready", async () => {
     const { stream } = openSetup();
     const log = await screen.findByRole("log", { name: "Setup log" });
@@ -248,7 +262,7 @@ describe("a Build Node's setup", () => {
     act(() => stream.emit("ready", { type: "done" }));
 
     expect(log).toHaveTextContent("build-1 is ready.");
-    expect(await screen.findByText("The Build Node is ready.")).toBeVisible();
+    expect(await screen.findByText("The Node is ready.")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

@@ -4,11 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import type { Node } from "@/api/generated/domain";
 import type {
-  AddBuildNode,
+  AddNode,
   NewBuildNode,
   NodeDetail,
   NodeListItem,
   NodeUsage,
+  SetNodePublicIP,
 } from "@/api/generated/httpapi";
 import { nodePaths } from "@/api/paths";
 import { useKeptError } from "@/api/read";
@@ -68,7 +69,7 @@ export function useRemoveNode(nodeId: string) {
   });
 }
 
-/** What the Add Build Node form starts from: Pantalan's key and the Node agent's address. */
+/** What the Add Node form starts from: Pantalan's key and the Node agent's address. */
 export function useNewBuildNode() {
   return useQuery({
     queryKey: ["nodes", "new"],
@@ -77,27 +78,46 @@ export function useNewBuildNode() {
 }
 
 /**
- * POST /api/v1/nodes: starts setting a Build Node up and resolves to the
- * Node, whose setup log then streams. A refused add fails with an
- * ApiError, whose `field` names the field it is about, if one.
+ * POST /api/v1/nodes: starts setting a Node up and resolves to the Node,
+ * whose setup log then streams. A refused add fails with an ApiError,
+ * whose `field` names the field it is about, if one.
  */
-export function useAddBuildNode() {
+export function useAddNode() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (node: AddBuildNode) =>
-      request<Node>(nodePaths.nodes, { method: "POST", json: node }),
+    mutationFn: (node: AddNode) => request<Node>(nodePaths.nodes, { method: "POST", json: node }),
     gcTime: 0, // its variables may hold a pasted private key: keep none once the form is gone
     onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"], exact: true }),
   });
 }
 
-/** POST /api/v1/nodes/{id}/setup: sets an added Node up again, as useAddBuildNode adds one. */
+/** POST /api/v1/nodes/{id}/setup: sets an added Node up again, as useAddNode adds one. */
 export function useSetUpNodeAgain(nodeId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (node: AddBuildNode) =>
+    mutationFn: (node: AddNode) =>
       request<Node>(nodePaths.setup(nodeId), { method: "POST", json: node }),
     gcTime: 0, // its variables may hold a pasted private key
     onSuccess: () => void client.invalidateQueries({ queryKey: ["nodes"] }),
+  });
+}
+
+/**
+ * PUT /api/v1/nodes/{id}/public-ip: sets an added App Node's Public IP; ""
+ * goes back to the one its Node agent reports. A refusal fails with an
+ * ApiError about public_ip.
+ */
+export function useSetNodePublicIP(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (publicIP: string) =>
+      request<NodeDetail>(nodePaths.publicIP(nodeId), {
+        method: "PUT",
+        json: { public_ip: publicIP } satisfies SetNodePublicIP,
+      }),
+    onSuccess: (node) => {
+      client.setQueryData(["nodes", nodeId], node);
+      void client.invalidateQueries({ queryKey: ["nodes"], exact: true });
+    },
   });
 }
