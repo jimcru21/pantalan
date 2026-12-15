@@ -647,6 +647,8 @@ type Cloudflare interface {
 	WriteRecord(ctx context.Context, token, zoneID, id, hostname, ip string, proxied bool) error
 	// DeleteRecord deletes the record with ID id.
 	DeleteRecord(ctx context.Context, token, zoneID, id string) error
+	// SSLMode reads zone zoneID's SSL mode; nothing writes it.
+	SSLMode(ctx context.Context, token, zoneID string) (domain.CloudflareSSLMode, error)
 	// SignOriginCertificate has Cloudflare sign csr, in PEM, as a
 	// Cloudflare Origin CA certificate for hostname valid for 15 years,
 	// and returns it in PEM.

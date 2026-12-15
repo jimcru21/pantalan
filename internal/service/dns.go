@@ -43,7 +43,19 @@ type DNSService struct {
 	// managed or failed; a removed Domain's stays failed until its
 	// record is deleted. A retry runs only while its failed one is here.
 	records map[string]*domain.DNSRecord
+	// sslModes are the zones' SSL modes, by zone ID, as last read.
+	sslModes map[string]sslModeRead
 }
+
+// sslModeRead is a zone's SSL mode and when it was read.
+type sslModeRead struct {
+	mode domain.CloudflareSSLMode
+	at   time.Time
+}
+
+// sslModeFresh is how long a zone's SSL mode is shown before it is read
+// again.
+const sslModeFresh = time.Minute
 
 type DNSDeps struct {
 	Apps        AppRepository
@@ -68,7 +80,7 @@ func NewDNSService(deps DNSDeps) *DNSService {
 	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		nodes: deps.Nodes, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
-		log: deps.Log, records: map[string]*domain.DNSRecord{}}
+		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}}
 }
 
 // Recover reads, at startup, which Domains' records Pantalan keeps: those
@@ -427,14 +439,48 @@ func (s *DNSService) set(hostname string, r *domain.DNSRecord) {
 	}
 }
 
-// fill sets who keeps each of app's Domains' DNS record.
-func (s *DNSService) fill(app *domain.App) {
+// fill sets who keeps each of app's Domains' DNS record, and the SSL
+// mode of the zone of each on Cloudflare Origin CA.
+func (s *DNSService) fill(ctx context.Context, app *domain.App) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i, d := range app.Domains {
 		app.Domains[i].DNSRecord = domain.DNSRecord{Status: domain.DNSRecordManual}
 		if r := s.records[d.Hostname]; r != nil {
 			app.Domains[i].DNSRecord = *r
 		}
 	}
+	s.mu.Unlock()
+	for i, d := range app.Domains {
+		if d.CertificateAuthority == domain.AuthorityCloudflareOriginCA {
+			app.Domains[i].CloudflareSSLMode = s.sslMode(ctx, d.Hostname)
+		}
+	}
+}
+
+// sslMode is the SSL mode of the zone of Domain hostname, read from
+// Cloudflare at most once per sslModeFresh; SSLModeUnchecked when it
+// can't be read.
+//
+// shortcut: read when an App is read, so a mode changed in Cloudflare
+// shows up to a minute later; read it in the background if that's felt.
+func (s *DNSService) sslMode(ctx context.Context, hostname string) domain.CloudflareSSLMode {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	if !ok || err != nil || slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsRead) {
+		return domain.SSLModeUnchecked
+	}
+	s.mu.Lock()
+	read, cached := s.sslModes[zone.ID]
+	s.mu.Unlock()
+	if cached && time.Since(read.at) < sslModeFresh {
+		return read.mode
+	}
+	mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
+	if err != nil {
+		s.log.Warn("read a zone's SSL mode", "zone", zone.Name, "err", err)
+		mode = domain.SSLModeUnchecked
+	}
+	s.mu.Lock()
+	s.sslModes[zone.ID] = sslModeRead{mode, time.Now()}
+	s.mu.Unlock()
+	return mode
 }

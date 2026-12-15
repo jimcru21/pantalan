@@ -13,6 +13,8 @@ import {
   DNSRecordConflict,
   DNSRecordFailed,
   DNSRecordManaged,
+  SSLModeStrict,
+  SSLModeUnchecked,
   type Certificate,
   type Domain,
 } from "@/api/generated/domain";
@@ -500,6 +502,21 @@ function DomainRow({
             )}
           </span>
         )}
+        {d.cloudflare_ssl_mode === SSLModeUnchecked ? (
+          <span className="basis-full pb-1 text-meta text-muted-foreground">
+            Couldn't check Cloudflare's SSL mode for this zone; it needs to be Full (strict). Give
+            the Cloudflare token Zone Settings Read to check it.
+          </span>
+        ) : (
+          d.cloudflare_ssl_mode &&
+          d.cloudflare_ssl_mode !== SSLModeStrict && (
+            <span className="basis-full pb-1 text-meta text-destructive">
+              Cloudflare's SSL mode for this zone is{" "}
+              {sslModeNames[d.cloudflare_ssl_mode] ?? d.cloudflare_ssl_mode}, not Full (strict): set
+              it in Cloudflare, or visitors may get a redirect loop or an unverified origin.
+            </span>
+          )
+        )}
         {d.certificate.status === CertificatePending && (
           <span className="basis-full pb-1 text-meta text-muted-foreground">
             Usually under a minute. This page updates on its own.
@@ -631,6 +648,14 @@ function DomainRow({
 }
 
 /** What saving changes does, in a sentence or two, for the Save strip. */
+/** Cloudflare's SSL modes, as its dashboard names them. */
+const sslModeNames: Record<string, string> = {
+  off: "Off",
+  flexible: "Flexible",
+  full: "Full",
+  strict: "Full (strict)",
+};
+
 function effectOf(hostname: string, c: UpdateDomainRequest): string {
   const said: string[] = [];
   if (c.enabled === false) said.push(`${hostname} stops answering.`);

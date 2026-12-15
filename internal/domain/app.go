@@ -154,7 +154,11 @@ type Domain struct {
 	// DNSRecord is who keeps the Domain's DNS record. It is read-only and
 	// never stored: the service fills it in on read.
 	DNSRecord DNSRecord `json:"dns_record"`
-	CreatedAt time.Time `json:"created_at"`
+	// CloudflareSSLMode is, on Cloudflare Origin CA only, the SSL mode of
+	// the Domain's zone in Cloudflare. It is read-only and never stored:
+	// the service reads it from Cloudflare on read.
+	CloudflareSSLMode CloudflareSSLMode `json:"cloudflare_ssl_mode,omitempty"`
+	CreatedAt         time.Time         `json:"created_at"`
 }
 
 // DNSRecordStatus is who keeps a Domain's DNS record.
