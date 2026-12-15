@@ -187,7 +187,7 @@ func TestALastEventIDThatIsNoOffsetIsRefused(t *testing.T) {
 	}
 }
 
-func TestAFirstConnectReplaysTheLastMiBAfterAnOmissionEvent(t *testing.T) {
+func TestAFirstConnectReplaysTheLast256KiBAfterAnOmissionEvent(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")
 	var build strings.Builder
@@ -213,8 +213,8 @@ func TestAFirstConnectReplaysTheLastMiBAfterAnOmissionEvent(t *testing.T) {
 	if omitted.id != omitted.data {
 		t.Errorf("omitted's id = %q, want the offset the replay starts at, %s", omitted.id, omitted.data)
 	}
-	if len(text) > 1<<20 || len(text) < 1<<20-len("build line 000000\n") {
-		t.Errorf("replayed %d bytes, want the last 1 MiB, from a line start", len(text))
+	if len(text) > 256<<10 || len(text) < 256<<10-len("build line 000000\n") {
+		t.Errorf("replayed %d bytes, want the last 256 KiB, from a line start", len(text))
 	}
 	if !strings.HasPrefix(text, "build line ") || whole[skipped-1] != '\n' {
 		t.Errorf("replay starts %q, want the start of a line", text[:20])
@@ -376,7 +376,7 @@ func TestThePlainTextLogIsTheWholeLog(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()
 	app := s.createApp("web")
-	s.builder.writes(strings.Repeat("a noisy build line\n", 100_000)) // well over the stream's 1 MiB
+	s.builder.writes(strings.Repeat("a noisy build line\n", 100_000)) // well over the stream's 256 KiB
 	dep := s.deploy(app, "")
 	s.runQueued()
 

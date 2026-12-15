@@ -20,10 +20,10 @@ import { StreamDone, StreamOmitted } from "@/api/generated/httpapi";
 import { sessionState } from "@/api/sessions";
 
 /**
- * How much text a log keeps: 1 MiB, the server's first replay. Older
+ * How much text a log keeps: 256 KiB, the server's first replay. Older
  * output is dropped from the top, a whole line at a time.
  */
-export const maxLogText = 1 << 20;
+export const maxLogText = 256 << 10;
 
 export type LogStream = {
   /** The output so far: at most maxLogText, starting at a line's start. */

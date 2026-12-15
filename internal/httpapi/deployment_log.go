@@ -18,8 +18,8 @@ import (
 
 const (
 	// logReplay is how much of a Deployment Log a first connect replays:
-	// its last 1 MiB, so a noisy build can't freeze the browser.
-	logReplay = 1 << 20
+	// its last 256 KiB, so a noisy build loads fast.
+	logReplay = 256 << 10
 	// logPoll is how often a stream looks for new output while its
 	// Deployment runs.
 	logPoll = 250 * time.Millisecond

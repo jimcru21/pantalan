@@ -87,21 +87,21 @@ describe("the Deployment Log", () => {
     expect(log).toHaveTextContent("build line 131072");
   });
 
-  it("keeps only the last 1 MiB on screen, with the omission line", async () => {
+  it("keeps only the last 256 KiB on screen, with the omission line", async () => {
     const { log, stream } = await openLog();
     const line = (i: number) => `build line ${String(i).padStart(6, "0")}\n`; // 18 bytes
     const lines = (from: number, to: number) =>
       Array.from({ length: to - from }, (_, i) => line(from + i)).join("");
 
-    send(stream, lines(0, 40_000)); // 720 kB
+    send(stream, lines(0, 10_000)); // 180 kB
     expect(within(log).queryByText("Earlier output omitted")).not.toBeInTheDocument();
-    send(stream, lines(40_000, 80_000)); // 1.44 MB in all
+    send(stream, lines(10_000, 20_000)); // 360 kB in all
 
     expect(within(log).getByText("Earlier output omitted")).toBeInTheDocument();
     const shown = log.textContent ?? "";
-    expect(shown.length).toBeLessThanOrEqual((1 << 20) + "Earlier output omitted".length);
+    expect(shown.length).toBeLessThanOrEqual(256 * 1024 + "Earlier output omitted".length);
     expect(shown).not.toContain(line(0));
-    expect(shown).toContain(line(79_999));
+    expect(shown).toContain(line(19_999));
     expect(shown).toMatch(/omitted\s*build line \d{6}\n/); // from a line's start
   });
 
