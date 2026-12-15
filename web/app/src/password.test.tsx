@@ -1,5 +1,5 @@
-import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type {
   DashboardDomain,
   ErrorResponse,
@@ -135,5 +135,57 @@ describe("the Password panel", () => {
     for (const label of ["New password", "New password again"]) {
       expect(within(panel).getByLabelText(label)).toHaveAttribute("autocomplete", "new-password");
     }
+  });
+});
+
+describe("the Password panel's wait", () => {
+  async function changeWith(answer: () => Response) {
+    const opened = await openPanel({ "PUT /api/v1/sessions/current/password": answer });
+    const { user, panel } = opened;
+    await user.type(within(panel).getByLabelText("Current password"), "old password here");
+    await user.type(within(panel).getByLabelText("New password"), "correct horse battery staple");
+    await user.type(
+      within(panel).getByLabelText("New password again"),
+      "correct horse battery staple",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Change password" }));
+    return opened;
+  }
+
+  it("counts down a throttled wait, without sending the Admin to sign in", async () => {
+    // Only the clock and setInterval are fake: Testing Library's waits and
+    // userEvent keep using the real setTimeout.
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const { panel } = await changeWith(() =>
+      json<ErrorResponse>(
+        { error: "too many failed sign-ins" },
+        { status: 429, headers: { "Retry-After": "65" } },
+      ),
+    );
+
+    const alert = await within(panel).findByRole("alert");
+    expect(alert).toHaveTextContent("Too many attempts. Try again in 1 min 5 s");
+    expect(within(panel).getByRole("button", { name: "Change password" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(6_000));
+    expect(alert).toHaveTextContent("Try again in 59 s");
+
+    act(() => vi.advanceTimersByTime(59_000));
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Change password" })).toBeEnabled();
+  });
+
+  it("tells a busy Node apart from a wrong password, with the wait", async () => {
+    const { panel } = await changeWith(() =>
+      json<ErrorResponse>(
+        { error: "too many sign-ins in progress" },
+        { status: 503, headers: { "Retry-After": "5" } },
+      ),
+    );
+
+    const alert = await within(panel).findByRole("alert");
+    expect(alert).toHaveTextContent(/busy.*Try again in 5 s/);
+    expect(alert).not.toHaveTextContent(/incorrect/i);
   });
 });

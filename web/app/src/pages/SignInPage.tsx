@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { useLocation, useNavigate } from "react-router";
@@ -7,6 +7,7 @@ import { fetchLoginInfo, signIn } from "@/api/sessions";
 import { Spinner } from "@/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { returnPath } from "@/lib/return-to";
+import { formatWait, useCountdown } from "@/use-countdown";
 import { useTheme } from "@/use-theme";
 
 /**
@@ -164,39 +165,6 @@ function ThemeToggle() {
 
 function isThrottled(err: Error): err is ApiError {
   return err instanceof ApiError && err.status === 429;
-}
-
-/**
- * A wait that counts down each second: the whole seconds left (0 before it
- * starts and once it's over), and start(seconds).
- */
-function useCountdown(): [number, (seconds: number) => void] {
-  const [wait, setWait] = useState<{ until: number; now: number } | null>(null);
-  const until = wait?.until;
-  useEffect(() => {
-    if (until === undefined) return;
-    const tick = setInterval(() => {
-      const now = Date.now();
-      setWait((w) => w && { ...w, now });
-      if (now >= until) clearInterval(tick);
-    }, 1000);
-    return () => clearInterval(tick);
-  }, [until]);
-
-  const left = wait ? Math.max(0, Math.ceil((wait.until - wait.now) / 1000)) : 0;
-  const start = (seconds: number) => {
-    const now = Date.now();
-    setWait({ until: now + seconds * 1000, now });
-  };
-  return [left, start];
-}
-
-// "45 s", "1 min 5 s", "15 min".
-function formatWait(seconds: number): string {
-  const min = Math.floor(seconds / 60);
-  const sec = seconds % 60;
-  if (min === 0) return `${sec} s`;
-  return sec === 0 ? `${min} min` : `${min} min ${sec} s`;
 }
 
 // What a refused sign-in says. Any wrong username or password gets the one
