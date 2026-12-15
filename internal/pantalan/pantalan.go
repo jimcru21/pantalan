@@ -223,6 +223,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// their order and nothing new starts while interrupted ones are
 	// cleaned up. Then the Domains' Certificates (requesting those
 	// missing), the Databases and session pruning; last the workers.
+	if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
+		return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)
+	}
 	if err := deployer.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery: %w", err)
 	}
@@ -287,7 +290,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
 
-	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log, Now: e.Now}
+	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Log: log, Now: e.Now}
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
 		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },

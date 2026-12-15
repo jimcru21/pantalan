@@ -10,12 +10,12 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error, public_ip_override`
+const nodeColumns = `id, role, name, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error, public_ip_override`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
 	var upgradedAt string
-	if err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError, &n.PublicIPOverride); err != nil {
+	if err := row.Scan(&n.ID, &n.Role, &n.Name, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError, &n.PublicIPOverride); err != nil {
 		return n, err
 	}
 	if upgradedAt != "" {
@@ -53,9 +53,37 @@ func (s *Store) GetNode(ctx context.Context, id string) (domain.Node, error) {
 
 // AddNode stores n with the SHA-256 of its Node agent's secret.
 func (s *Store) AddNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, hostname, state, address, agent_address, ssh_port, ssh_user, secret_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, n.Role, n.Hostname, n.State, n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO nodes (id, role, name, hostname, state, address, agent_address, ssh_port, ssh_user, secret_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Role, n.Name, n.Hostname, n.State, n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256)
+	if isUniqueViolation(err) {
+		return nodeNameTaken(n.Name)
+	}
 	return err
+}
+
+// NameFirstNode names the Node Pantalan is installed on hostname, unless
+// it has a name already. When another Node has that name, its name is
+// hostname followed by " (Pantalan)".
+func (s *Store) NameFirstNode(ctx context.Context, hostname string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = CASE WHEN EXISTS (SELECT 1 FROM nodes WHERE name = ?1) THEN ?1 || ' (Pantalan)' ELSE ?1 END WHERE id = ?2 AND name = ''`,
+		hostname, domain.FirstNodeID)
+	return err
+}
+
+// RenameNode changes Node id's name and nothing else.
+func (s *Store) RenameNode(ctx context.Context, id, name string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE nodes SET name = ? WHERE id = ?`, name, id)
+	if isUniqueViolation(err) {
+		return nodeNameTaken(name)
+	}
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("node %s: %w", id, domain.ErrNotFound))
+}
+
+func nodeNameTaken(name string) error {
+	return domain.ConflictingField("name", fmt.Sprintf("a Node named %s already exists", name))
 }
 
 // NodeBySecret is the Node whose secret has the SHA-256 secretSHA256.
@@ -63,9 +91,13 @@ func (s *Store) NodeBySecret(ctx context.Context, secretSHA256 string) (domain.N
 	return s.node(ctx, `secret_sha256 = ?`, secretSHA256)
 }
 
-// SetNodeHostname records the hostname the Node reports.
+// SetNodeHostname records the hostname the Node reports. The first one
+// it reports becomes its name, unless the Admin renamed it from its
+// address first or another Node has that name.
 func (s *Store) SetNodeHostname(ctx context.Context, id, hostname string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET hostname = ? WHERE id = ?`, hostname, id)
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET hostname = ?2,
+		name = CASE WHEN hostname = '' AND name = address AND ?2 != '' AND NOT EXISTS (SELECT 1 FROM nodes WHERE name = ?2 AND id != ?1) THEN ?2 ELSE name END
+		WHERE id = ?1`, id, hostname)
 	return err
 }
 

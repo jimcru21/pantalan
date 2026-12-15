@@ -39,6 +39,34 @@ describe("the Node overview", () => {
     expect(within(top).getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
   });
 
+  it("names the Node by its Node name, which the Admin can rename", async () => {
+    let node = aNode({ name: "web" });
+    let sent: unknown;
+    const { user } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node": () => json<Node>(node),
+        "PUT /api/v1/nodes/node": async (req) => {
+          sent = await req.json();
+          node = { ...node, name: "web-1" };
+          return json({ id: "node", name: "web-1" });
+        },
+      },
+    });
+
+    const top = await screen.findByRole("region", { name: "Node" });
+    expect(await within(top).findByText("web")).toBeInTheDocument();
+    expect(top).not.toHaveTextContent("node-1");
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename web" });
+    await user.clear(within(dialog).getByLabelText("Name"));
+    await user.type(within(dialog).getByLabelText("Name"), "web-1");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(await within(top).findByText("web-1")).toBeInTheDocument();
+    expect(sent).toEqual({ name: "web-1" });
+  });
+
   it("shows the Node's Public IP in the header when it is known", async () => {
     renderApp("/", {
       api: {

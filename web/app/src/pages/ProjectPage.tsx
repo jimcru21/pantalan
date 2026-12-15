@@ -7,7 +7,7 @@ import { ReadError } from "@/components/read-error";
 import { Arrive, Loading } from "@/components/spinner";
 import { AddMenu } from "@/projects/AddMenu";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
-import { ProjectNameButton } from "@/projects/ProjectNameButton";
+import { NameButton } from "@/components/name-button";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 const toList = { to: "/projects", label: "Projects" };
@@ -53,7 +53,7 @@ export function ProjectPage() {
         <>
           {/* With nothing in the Project, Add is in the empty state instead. */}
           {!empty && <AddMenu projectId={p.id} />}
-          <ProjectNameButton
+          <NameButton
             key={p.name}
             label="Rename"
             title={`Rename ${p.name}`}

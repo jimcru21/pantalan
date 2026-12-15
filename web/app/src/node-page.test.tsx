@@ -4,6 +4,7 @@ import type {
   ErrorResponse,
   NodeDetail,
   NodeListItem,
+  NodeSettings,
   NodeUsage,
   NodeUsageBucket,
   SetNodePublicIP,
@@ -154,6 +155,45 @@ describe("an added Node's page", () => {
     expect(about).toHaveTextContent("DockerUnknown");
   });
 
+  it("renames the Node, showing a name another Node has beside the field", async () => {
+    let node = anAddedNode();
+    const sent: unknown[] = [];
+    const { user } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(node),
+        "GET /api/v1/nodes/b1": () => json<NodeDetail>(node),
+        "PUT /api/v1/nodes/b1": async (req) => {
+          const body = (await req.json()) as NodeSettings;
+          sent.push(body);
+          if (body.name === "node-1") {
+            return json<ErrorResponse>(
+              { error: "a Node named node-1 already exists", field: "name" },
+              { status: 409 },
+            );
+          }
+          node = { ...node, name: body.name };
+          return json(node);
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename build-1" });
+    const name = within(dialog).getByLabelText("Name");
+    expect(name).toHaveValue("build-1");
+    await user.clear(name);
+    await user.type(name, "node-1");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(await within(dialog).findByText("a Node named node-1 already exists")).toBeVisible();
+
+    await user.clear(name);
+    await user.type(name, "builder");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "builder" })).toBeVisible();
+    expect(sent).toEqual([{ name: "node-1" }, { name: "builder" }] satisfies NodeSettings[]);
+  });
+
   it("is opened from the Nodes page", async () => {
     const { user } = renderApp("/nodes", {
       api: {
@@ -238,7 +278,13 @@ describe("removing an added Node", () => {
 });
 
 describe("an added App Node's page", () => {
-  const a1 = anAddedNode({ id: "a1", role: "app", hostname: "app-1", public_ip: "203.0.113.20" });
+  const a1 = anAddedNode({
+    id: "a1",
+    role: "app",
+    name: "app-1",
+    hostname: "app-1",
+    public_ip: "203.0.113.20",
+  });
 
   async function openPublicIP(put: Api[string]) {
     let node: NodeDetail = a1;

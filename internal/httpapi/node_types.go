@@ -14,6 +14,8 @@ import (
 // Node is GET /api/v1/node: the top bar, the Node health panel and the
 // sidebar's Node status.
 type Node struct {
+	// Name is the Node name of the Node Pantalan is installed on.
+	Name string `json:"name"`
 	// IP is the Node address the request came in on.
 	IP string `json:"ip"`
 	// PublicIP is the Node's Public IP, missing while it is unknown.
@@ -35,6 +37,8 @@ type Node struct {
 type NodeListItem struct {
 	ID   string          `json:"id"`
 	Role domain.NodeRole `json:"role" tstype:"domain.NodeRole"`
+	// Name is its Node name, which names it everywhere.
+	Name string `json:"name"`
 	// Hostname is the one the Node reports.
 	Hostname string     `json:"hostname"`
 	Status   NodeStatus `json:"status"`
@@ -87,6 +91,13 @@ type AddNode struct {
 	// GET /api/v1/ssh-keys setup signs in with; missing or "pantalan" is
 	// Pantalan's own.
 	SSHKeyID string `json:"ssh_key_id,omitempty"`
+}
+
+// NodeSettings is PUT /api/v1/nodes/{id}: the Node's new Node name,
+// unique among Nodes without regard to case and not empty, with its
+// leading and trailing spaces trimmed. It answers 200 with the Node.
+type NodeSettings struct {
+	Name string `json:"name"`
 }
 
 // SaveSSHKey is POST /api/v1/ssh-keys: a private key, with no

@@ -8,6 +8,7 @@ import type {
   NewBuildNode,
   NodeDetail,
   NodeListItem,
+  NodeSettings,
   NodeUsage,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
@@ -65,6 +66,26 @@ export function useRemoveNode(nodeId: string) {
     onSuccess: () => {
       client.removeQueries({ queryKey: ["nodes", nodeId] });
       void client.invalidateQueries({ queryKey: ["nodes"], exact: true });
+    },
+  });
+}
+
+/**
+ * PUT /api/v1/nodes/:id: renames any Node, the one Pantalan is installed
+ * on included. A name another Node has fails with an ApiError on field
+ * "name". The Nodes and the Overview's Node are read again.
+ */
+export function useRenameNode(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      request<Node>(nodePaths.node(nodeId), {
+        method: "PUT",
+        json: { name } satisfies NodeSettings,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["nodes"] });
+      void client.invalidateQueries({ queryKey: ["node"], exact: true });
     },
   });
 }

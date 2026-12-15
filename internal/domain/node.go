@@ -33,6 +33,8 @@ const (
 type Node struct {
 	ID   string   `json:"id"`
 	Role NodeRole `json:"role"`
+	// Name is its Node name, which names it everywhere.
+	Name string `json:"name"`
 	// Hostname is the one an added Node's Node agent last reported; ""
 	// for the Node Pantalan is installed on, and until it connects.
 	Hostname   string    `json:"hostname"`

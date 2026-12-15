@@ -90,6 +90,7 @@ func TestTheNodeEndpointGivesHostFactsTheStatBandAndTheStatusAsRawValues(t *test
 	got := s.get("/api/v1/node", withToken(adminToken))
 
 	assertJSON(t, "GET /api/v1/node", got, http.StatusOK, `{
+		"name": "node",
 		"ip": "127.0.0.1",
 		"arch": "`+runtime.GOARCH+`",
 		"status": {"level": "ok", "reasons": ["Healthy"]},
@@ -293,6 +294,7 @@ func TestBeforeTheFirstHostReadingTheNodeEndpointHasNoHost(t *testing.T) {
 	got := s.get("/api/v1/node", withToken(adminToken))
 
 	assertJSON(t, "GET /api/v1/node", got, http.StatusOK, `{
+		"name": "node",
 		"ip": "127.0.0.1",
 		"arch": "`+runtime.GOARCH+`",
 		"status": {"level": "off", "reasons": ["No Node information yet"]},

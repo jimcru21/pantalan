@@ -20,6 +20,7 @@ const GiB = 2 ** 30;
 /** A healthy Node with a host reading and Docker up. */
 export function aNode(fields: Partial<Node> = {}): Node {
   return {
+    name: "node-1",
     ip: "203.0.113.10",
     arch: "amd64",
     status: { level: "ok", reasons: ["Healthy"] },
@@ -54,7 +55,7 @@ export function aNode(fields: Partial<Node> = {}): Node {
 /** The Nodes list's entry for the Node Pantalan is installed on, read as aNode reads it. */
 export function anAppNode(fields: Partial<NodeListItem> = {}): NodeListItem {
   const { status, host } = aNode();
-  return { id: "node", role: "app", hostname: "node-1", status, host, ...fields };
+  return { id: "node", role: "app", name: "node-1", hostname: "node-1", status, host, ...fields };
 }
 
 /** A Build Node Pantalan added, ready, as GET /api/v1/nodes/{id} has it. */
@@ -62,6 +63,7 @@ export function anAddedNode(fields: Partial<NodeDetail> = {}): NodeDetail {
   return {
     id: "b1",
     role: "build",
+    name: "build-1",
     hostname: "build-1",
     status: { level: "ok", reasons: ["Healthy"] },
     ...fields,

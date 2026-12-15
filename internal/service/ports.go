@@ -93,10 +93,18 @@ type NodeRepository interface {
 	// NodeBySecret returns domain.ErrNotFound when no Node's secret has
 	// the SHA-256 secretSHA256.
 	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
+	// SetNodeHostname records the hostname Node id reports; the first
+	// one it reports names it, unless it was renamed or the name is taken.
 	SetNodeHostname(ctx context.Context, id, hostname string) error
 	// SetNodePublicIP records the Public IP the Admin set for added Node
 	// id, "" for none.
 	SetNodePublicIP(ctx context.Context, id, ip string) error
+	// NameFirstNode names the Node Pantalan is installed on hostname,
+	// unless it has a name already.
+	NameFirstNode(ctx context.Context, hostname string) error
+	// RenameNode answers a *domain.FieldError conflict when another Node
+	// has the name, domain.ErrNotFound when there is no Node id.
+	RenameNode(ctx context.Context, id, name string) error
 	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
 	// SetUpNode records that added Node n, set up again, is ready at its
 	// addresses with a new secret, kept as its SHA-256 in hex.

@@ -68,8 +68,6 @@ export function NodesPage() {
   );
 }
 
-const nameOf = (n: NodeListItem) => n.hostname || n.address || n.id;
-
 // The meta line: how the Nodes are, and from when while they can't be read again.
 function Health({ nodes, stale }: { nodes: NodeListItem[]; stale?: number }) {
   const levels = new Map<string, number>();
@@ -111,7 +109,7 @@ function NodeRow({ node }: { node: NodeListItem }) {
             to={to}
             className="font-semibold group-hover:underline after:absolute after:inset-0"
           >
-            {nameOf(node)}
+            {node.name}
           </Link>
           {/* relative: an address stays selectable */}
           <span className="relative block text-muted-foreground">
@@ -122,11 +120,11 @@ function NodeRow({ node }: { node: NodeListItem }) {
                   {node.public_ip && " · "}its page is the Overview
                 </span>
               </>
-            ) : node.hostname ? (
+            ) : node.name !== node.address ? (
               node.address
             ) : (
               level === StatusSettingUp && (
-                <span className="font-sans text-meta">hostname once set up</span>
+                <span className="font-sans text-meta">named by its hostname once set up</span>
               )
             )}
           </span>
@@ -262,7 +260,7 @@ function LevelChanges({ nodes }: { nodes?: NodeListItem[] }) {
     const before = new Map(last?.map((n) => [n.id, n.status.level]));
     const changed = (nodes ?? [])
       .filter((n) => before.has(n.id) && before.get(n.id) !== n.status.level)
-      .map((n) => `${nameOf(n)} is now ${nodeLevels[n.status.level]?.label ?? n.status.level}.`);
+      .map((n) => `${n.name} is now ${nodeLevels[n.status.level]?.label ?? n.status.level}.`);
     if (changed.length) setSaid(changed.join(" "));
   }
   return (

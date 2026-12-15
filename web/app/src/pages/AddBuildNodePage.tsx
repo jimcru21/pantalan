@@ -125,7 +125,7 @@ export function SetUpAgainPage() {
   const n = node.data;
   const here = [
     ...crumbs,
-    { to: `/nodes/${encodeURIComponent(nodeId)}`, label: n?.hostname || n?.address || "Node" },
+    { to: `/nodes/${encodeURIComponent(nodeId)}`, label: n?.name || "Node" },
   ];
   return (
     <Page title="Set up again" crumbs={here}>

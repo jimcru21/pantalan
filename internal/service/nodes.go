@@ -69,6 +69,19 @@ func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
 	return s.nodes.GetNode(ctx, id)
 }
 
+// Rename changes Node id's name and nothing else: nothing is
+// redeployed, restarted or reconnected. The name is trimmed.
+func (s *NodeService) Rename(ctx context.Context, id, name string) (domain.Node, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.Node{}, domain.InvalidField("name", "name is required")
+	}
+	if err := s.nodes.RenameNode(ctx, id, name); err != nil {
+		return domain.Node{}, err
+	}
+	return s.nodes.GetNode(ctx, id)
+}
+
 // add stores n with the secret its Node agent proves itself with, and
 // returns the secret: random, made for this Node, and kept only as its
 // SHA-256. Setup writes it to the Node.
@@ -284,7 +297,7 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	_, again := s.pending[id]
 	s.mu.Unlock()
 	if n.State == domain.NodeSettingUp || again {
-		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, nodeName(n))
+		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, n.Name)
 	}
 	if err := s.nodes.DeleteNode(ctx, id); err != nil {
 		return err
