@@ -119,16 +119,20 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 		d.serve(after, live.upstream)
 	case ok:
 		d.pushDomains(ctx, live.node)
-	case d.deps.Nodes != nil:
-		d.pushDomains(ctx, d.projectNode(ctx, after.ProjectID)) // for its Certificates
+	default:
+		d.pushDomains(ctx, projectNode(ctx, d.deps.Projects, after.ProjectID)) // for its Certificates
 	}
 	return nil
 }
 
-// projectNode is the App Node of the Project with ID id, the first Node
-// when it can't be read.
-func (d *Deployer) projectNode(ctx context.Context, id string) string {
-	if p, err := d.deps.Projects.GetProject(ctx, id); err == nil && p.NodeID != "" {
+// projectNode is the App Node of the Project with ID id, which serves its
+// Apps' Domains; the first Node with no projects, or when it can't be
+// read.
+func projectNode(ctx context.Context, projects ProjectRepository, id string) string {
+	if projects == nil {
+		return domain.FirstNodeID
+	}
+	if p, err := projects.GetProject(ctx, id); err == nil && p.NodeID != "" {
 		return p.NodeID
 	}
 	return domain.FirstNodeID

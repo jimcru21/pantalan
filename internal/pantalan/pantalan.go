@@ -318,11 +318,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
 	r.Apps = service.NewAppService(store, store, deployer, certificates, func(ctx context.Context, node string) (int, int64, error) {
-		_, rt, err := runtimes.On(ctx, node)
+		_, d, err := runtimes.Docker(ctx, node)
 		if err != nil {
 			return 0, 0, err
 		}
-		return rt.NodeTotals(ctx)
+		return d.Runtime.NodeTotals(ctx)
 	})
 	deps := httpapi.Deps{
 		Apps:           r.Apps,

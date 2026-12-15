@@ -156,6 +156,8 @@ func (h *harness) wire() {
 		Source:      fakeSource{},
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
 		Runtime:     h.runtime,
+		Runtimes:    service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}), h.store, service.NodeDocker{Runtime: h.runtime}, nil),
+		Projects:    h.store,
 		Health:      h.health,
 		Router:      h.router,
 		Scheduler:   h.scheduler,

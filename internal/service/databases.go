@@ -141,11 +141,7 @@ func (s *DatabaseService) runtimeOf(ctx context.Context, db domain.Database) (Ru
 // dockerOf is the Docker of the App Node db's Project runs on, as
 // runtimeOf.
 func (s *DatabaseService) dockerOf(ctx context.Context, db domain.Database) (NodeDocker, error) {
-	p, err := s.deps.Projects.GetProject(ctx, db.ProjectID)
-	if err != nil {
-		return NodeDocker{}, err
-	}
-	_, d, err := s.deps.Runtimes.Docker(ctx, p.NodeID)
+	_, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
 	return d, err
 }
 
@@ -552,11 +548,11 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 	} else if err != nil {
 		return c, err
 	}
-	_, rt, err := s.deps.Runtimes.On(ctx, p.NodeID)
+	_, d, err := s.deps.Runtimes.Docker(ctx, p.NodeID)
 	if err != nil {
 		return c, err
 	}
-	if c.CPUs, c.Memory, err = rt.NodeTotals(ctx); err != nil {
+	if c.CPUs, c.Memory, err = d.Runtime.NodeTotals(ctx); err != nil {
 		return c, fmt.Errorf("read the Node's totals: %w", err)
 	}
 	projects, err := s.deps.Projects.ListProjects(ctx)

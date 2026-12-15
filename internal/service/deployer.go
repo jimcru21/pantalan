@@ -31,8 +31,8 @@ type DeployerDeps struct {
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
-	// Runtime is the first Node's, and Runtimes every App Node's; nil
-	// runs everything on Runtime.
+	// Runtime is the first Node's, which builds; Runtimes every App
+	// Node's.
 	Runtime  Runtime
 	Runtimes *Runtimes
 	Health   HealthChecker
@@ -286,23 +286,14 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 
 // appNode is the App Node app's Project runs on, and its Runtime.
 func (d *Deployer) appNode(ctx context.Context, app domain.App) (domain.Node, Runtime, error) {
-	if d.deps.Runtimes == nil {
-		return domain.Node{ID: domain.FirstNodeID}, d.deps.Runtime, nil
-	}
-	p, err := d.deps.Projects.GetProject(ctx, app.ProjectID)
-	if err != nil {
-		return domain.Node{}, nil, err
-	}
-	return d.deps.Runtimes.On(ctx, p.NodeID)
+	n, docker, err := d.deps.Runtimes.Project(ctx, app.ProjectID)
+	return n, docker.Runtime, err
 }
 
 // runtimeOn is the Runtime of App Node id, "" being the first Node.
 func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
-	if d.deps.Runtimes == nil {
-		return d.deps.Runtime, nil
-	}
-	_, rt, err := d.deps.Runtimes.On(ctx, id)
-	return rt, err
+	_, docker, err := d.deps.Runtimes.Docker(ctx, id)
+	return docker.Runtime, err
 }
 
 // sendImage moves image, built into the first Node's Docker, to added App

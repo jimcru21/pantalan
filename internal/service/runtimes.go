@@ -46,13 +46,6 @@ func (r *Runtimes) Project(ctx context.Context, projectID string) (domain.Node, 
 	return r.Docker(ctx, p.NodeID)
 }
 
-// On is App Node id, "" being the first Node, and its Runtime; see
-// Docker.
-func (r *Runtimes) On(ctx context.Context, id string) (domain.Node, Runtime, error) {
-	n, d, err := r.Docker(ctx, id)
-	return n, d.Runtime, err
-}
-
 // Docker is App Node id, "" being the first Node, and its Docker. An
 // added App Node whose Node agent isn't connected fails at once, naming
 // the Node (ErrNotConnected); one that is gone is domain.ErrNotFound.
