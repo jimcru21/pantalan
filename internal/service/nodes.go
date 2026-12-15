@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,19 @@ func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
 
 // Get returns domain.ErrNotFound when there is no Node with ID id.
 func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
+	return s.nodes.GetNode(ctx, id)
+}
+
+// Rename changes Node id's name and nothing else: nothing is
+// redeployed, restarted or reconnected. The name is trimmed.
+func (s *NodeService) Rename(ctx context.Context, id, name string) (domain.Node, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.Node{}, domain.InvalidField("name", "name is required")
+	}
+	if err := s.nodes.RenameNode(ctx, id, name); err != nil {
+		return domain.Node{}, err
+	}
 	return s.nodes.GetNode(ctx, id)
 }
 
@@ -258,7 +272,7 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	_, again := s.pending[id]
 	s.mu.Unlock()
 	if n.State == domain.NodeSettingUp || again {
-		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, nodeName(n))
+		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, n.Name)
 	}
 	if err := s.nodes.DeleteNode(ctx, id); err != nil {
 		return err

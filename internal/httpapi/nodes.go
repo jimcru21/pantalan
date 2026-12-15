@@ -45,7 +45,7 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 // version: the first Node's read as the Node overview reads them, an
 // added Node's through its Node agent.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
-	item := NodeListItem{ID: n.ID, Role: n.Role, Hostname: n.Hostname}
+	item := NodeListItem{ID: n.ID, Role: n.Role, Name: n.Name, Hostname: n.Hostname}
 	switch {
 	case n.Added():
 		item.Address = n.Address
@@ -189,6 +189,22 @@ func (h *handler) streamNodeSetup(w http.ResponseWriter, r *http.Request) {
 		case <-poll.C:
 		}
 	}
+}
+
+// renameNode answers the Node with its new name: 409 when another Node
+// has it, 400 when it is empty.
+func (h *handler) renameNode(w http.ResponseWriter, r *http.Request) {
+	var req NodeSettings
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	n, err := h.deps.Nodes.Rename(r.Context(), r.PathValue("id"), req.Name)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, n)
 }
 
 // removeNode is refused with a 409 for the Node Pantalan is installed on.

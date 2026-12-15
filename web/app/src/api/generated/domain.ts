@@ -544,6 +544,10 @@ export interface Node extends NodeAccess {
   id: string;
   role: NodeRole;
   /**
+   * Name is its Node name, which names it everywhere.
+   */
+  name: string;
+  /**
    * Hostname is the one an added Node's Node agent last reported; ""
    * for the Node Pantalan is installed on, and until it connects.
    */

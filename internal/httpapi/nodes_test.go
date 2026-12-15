@@ -18,6 +18,7 @@ func TestTheNodesListHasTheNodePantalanIsInstalledOnAsAnAppNode(t *testing.T) {
 		assertJSON(t, "GET /api/v1/nodes with "+name, got, http.StatusOK, `[{
 			"id": "node",
 			"role": "app",
+			"name": "node",
 			"hostname": "node-1",
 			"status": {"level": "ok", "reasons": ["Healthy"]},
 			"host": {

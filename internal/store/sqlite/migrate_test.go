@@ -414,3 +414,43 @@ func TestAFreshInstallAndAnUpgradeBothHaveTheNodePantalanIsInstalledOnAsTheOneAp
 		s.Close()
 	}
 }
+
+func TestUpgradingToNodeNamesNamesEachAddedNodeByItsHostnameElseItsAddress(t *testing.T) {
+	dir := t.TempDir()
+	old, err := open(t.Context(), dir, releasedMigrations(t, 37))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO nodes (id, role, hostname, address) VALUES ('b1', 'build', 'build-1', '10.0.0.5')`,
+		`INSERT INTO nodes (id, role, hostname, address) VALUES ('b2', 'build', '', '10.0.0.6')`,
+	} {
+		if _, err := old.db.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	if err := s.NameFirstNode(t.Context(), "BUILD-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	nodes, err := s.ListNodes(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, n := range nodes {
+		names = append(names, n.Name)
+	}
+	if want := []string{"BUILD-1 (Pantalan)", "build-1", "10.0.0.6"}; !slices.Equal(names, want) {
+		t.Errorf("Node names after the upgrade = %q, want %q", names, want)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 )
 
@@ -79,8 +80,14 @@ func (n nodeRead) status() NodeStatus {
 }
 
 func (h *handler) node(w http.ResponseWriter, r *http.Request) {
+	first, err := h.deps.Nodes.Get(r.Context(), domain.FirstNodeID)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
 	n := h.readNode(r.Context())
 	out := Node{
+		Name:   first.Name,
 		IP:     localIP(r),
 		Arch:   runtime.GOARCH,
 		Status: n.status(),
