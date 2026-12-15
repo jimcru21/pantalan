@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
-import { pillClass, spinning } from "@/apps/DeploymentStatus";
+import { idle, pillClass, spinning } from "@/apps/DeploymentStatus";
 import {
   AuthorityCloudflareOriginCA,
   AuthorityLetsEncrypt,
@@ -16,6 +16,7 @@ import {
   SSLModeStrict,
   SSLModeUnchecked,
   type Certificate,
+  type DNSRecordStatus,
   type Domain,
 } from "@/api/generated/domain";
 import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
@@ -211,7 +212,8 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
               zone ? (
                 <>
                   A bare hostname, such as shop.example.com. Pantalan keeps its DNS{" "}
-                  <span className="font-mono">A</span> record, in the Cloudflare zone {zone}.
+                  <span className="font-mono">A</span> record, in the Cloudflare zone{" "}
+                  <span className="font-mono">{zone}</span>.
                 </>
               ) : (
                 <>
@@ -319,7 +321,8 @@ function ConfirmReplacing({
       {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
-            Replace the DNS record of {conflict?.req.hostname.trim().toLowerCase()}?
+            Replace the DNS record of{" "}
+            <span className="font-mono">{conflict?.req.hostname.trim().toLowerCase()}</span>?
           </h2>
           <p id={descriptionId} className="m-0 text-meta">
             {conflict?.message} Pantalan can replace it with its own{" "}
@@ -430,19 +433,7 @@ function DomainRow({
           {d.hostname}
         </a>
         {!enabled && <span className="text-meta">Off</span>}
-        {d.dns_record.status === DNSRecordManaged ? (
-          <span className="text-meta" title="Pantalan keeps its A record in Cloudflare">
-            DNS managed
-          </span>
-        ) : d.dns_record.status === DNSRecordFailed ? (
-          <span className="text-meta text-destructive">DNS failed</span>
-        ) : d.dns_record.status === DNSRecordConflict ? (
-          <span className="text-meta text-warn">DNS conflict</span>
-        ) : (
-          <span className="text-meta" title="You set its DNS record by hand">
-            DNS manual
-          </span>
-        )}
+        <DNSRecordBadge status={d.dns_record.status} />
         <CertificateBadge
           certificate={d.certificate}
           staging={d.certificate_authority === AuthorityLetsEncryptStaging}
@@ -484,7 +475,10 @@ function DomainRow({
         )}
         {d.dns_record.status === DNSRecordConflict && (
           <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pb-1 text-meta">
-            It already has {d.dns_record.conflict}, so Pantalan keeps no DNS record for it.
+            <span>
+              It already has <span className="font-mono text-code">{d.dns_record.conflict}</span>,
+              so Pantalan keeps no DNS record for it.
+            </span>
             <button
               type="button"
               aria-label={`${replace.isPending ? "Replacing" : "Replace it"}: ${d.hostname}`}
@@ -510,7 +504,7 @@ function DomainRow({
         ) : (
           d.cloudflare_ssl_mode &&
           d.cloudflare_ssl_mode !== SSLModeStrict && (
-            <span className="basis-full pb-1 text-meta text-destructive">
+            <span className="basis-full pb-1 text-meta text-warn">
               Cloudflare's SSL mode for this zone is{" "}
               {sslModeNames[d.cloudflare_ssl_mode] ?? d.cloudflare_ssl_mode}, not Full (strict): set
               it in Cloudflare, or visitors may get a redirect loop or an unverified origin.
@@ -647,7 +641,6 @@ function DomainRow({
   );
 }
 
-/** What saving changes does, in a sentence or two, for the Save strip. */
 /** Cloudflare's SSL modes, as its dashboard names them. */
 const sslModeNames: Record<string, string> = {
   off: "Off",
@@ -656,6 +649,7 @@ const sslModeNames: Record<string, string> = {
   strict: "Full (strict)",
 };
 
+/** What saving changes does, in a sentence or two, for the Save strip. */
 function effectOf(hostname: string, c: UpdateDomainRequest): string {
   const said: string[] = [];
   if (c.enabled === false) said.push(`${hostname} stops answering.`);
@@ -707,6 +701,29 @@ export function CertificateBadge({
       return <span className={cn(badge, "text-destructive")}>Certificate failed</span>;
     default:
       return null;
+  }
+}
+
+/** Who keeps a Domain's DNS record, as a plain status badge. */
+function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
+  const badge = cn(pillClass, "shrink-0");
+  switch (status) {
+    case DNSRecordManaged:
+      return (
+        <span className={cn(badge, "text-ok")} title="Pantalan keeps its A record in Cloudflare">
+          DNS managed
+        </span>
+      );
+    case DNSRecordFailed:
+      return <span className={cn(badge, "text-destructive")}>DNS failed</span>;
+    case DNSRecordConflict:
+      return <span className={cn(badge, "text-warn")}>DNS conflict</span>;
+    default:
+      return (
+        <span className={cn(badge, idle)} title="You set its DNS record by hand">
+          DNS manual
+        </span>
+      );
   }
 }
 
@@ -916,10 +933,6 @@ function Wires({
 }
 
 /**
- * The name of the zone hostname is in, of zones: the longest that is a
- * suffix of it, as Pantalan picks it; "" when none is.
- */
-/**
  * Why Cloudflare Origin CA can't sign for hostname through the Cloudflare
  * Connection (connection), or "" when it can.
  */
@@ -934,6 +947,10 @@ function originCAUnavailable(
   return "";
 }
 
+/**
+ * The name of the zone hostname is in, of zones: the longest that is a
+ * suffix of it, as Pantalan picks it; "" when none is.
+ */
 function zoneOf(zones: { name: string }[], hostname: string) {
   const h = hostname.trim().toLowerCase();
   return zones

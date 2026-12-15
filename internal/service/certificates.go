@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +15,16 @@ import (
 // Certificates is where Domains' Certificates come from: the certificate
 // authorities, and the files they leave.
 type Certificates interface {
-	IssuedCertificates
+	// Obtain requests a Certificate for hostname from authority and
+	// returns when it expires once it is issued, or the authority's error.
+	// It may take minutes.
+	Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, err error)
+	// Held returns when the Certificate held for hostname from authority
+	// expires, and false when none is held.
+	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, ok bool)
+	// Forget deletes the Certificates and private keys held for hostname,
+	// from every authority.
+	Forget(ctx context.Context, hostname string) error
 
 	// Request, Install and Discard are for Cloudflare Origin CA, whose
 	// Certificates Pantalan has signed (ADR 0015); Obtain is for the
@@ -33,21 +41,6 @@ type Certificates interface {
 	// Discard deletes hostname's Certificate from authority and its keys,
 	// and returns its serial number in decimal; "" when none was held.
 	Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (serial string, err error)
-}
-
-// IssuedCertificates are the Certificates the authorities that issue
-// their own (Let's Encrypt) give, and the files of every authority.
-type IssuedCertificates interface {
-	// Obtain requests a Certificate for hostname from authority and
-	// returns when it expires once it is issued, or the authority's error.
-	// It may take minutes.
-	Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, err error)
-	// Held returns when the Certificate held for hostname from authority
-	// expires, and false when none is held.
-	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, ok bool)
-	// Forget deletes the Certificates and private keys held for hostname,
-	// from every authority.
-	Forget(ctx context.Context, hostname string) error
 }
 
 // Retries of a failed Certificate request: after firstRetry, then each
@@ -145,7 +138,7 @@ type CertificateDeps struct {
 	Connections CloudflareConnections
 	Cloudflare  Cloudflare
 	// DNS switches a moved Domain's record once its new App Node holds
-	// its Certificate; nil switches none.
+	// its Certificate.
 	DNS *DNSService
 }
 
@@ -399,11 +392,19 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	}
 	if err != nil {
 		c.log.Warn("certificate request failed", "domain", hostname, "authority", r.authority, "err", err)
-		c.fail(hostname, r, r.cert.ExpiresAt, err)
+		switch renewing := r.cert.Status == domain.CertificateIssued; {
+		case renewing && r.cert.ExpiresAt.Sub(c.now()) > nearExpiry:
+			// It stays issued, and the daily CheckExpiry tries again, as
+			// autocert would.
+		case renewing:
+			c.failNearExpiry(hostname, r, *r.cert.ExpiresAt, err)
+		default:
+			c.fail(hostname, r, r.cert.ExpiresAt, err)
+		}
 		return
 	}
 	if expires.Sub(c.now()) <= nearExpiry {
-		c.failNearExpiry(hostname, r, expires)
+		c.failNearExpiry(hostname, r, expires, nil)
 		return
 	}
 	c.log.Info("certificate issued", "domain", hostname, "authority", r.authority, "expires", expires)
@@ -424,10 +425,10 @@ func (c *CertificateService) issue(ctx context.Context, hostname string, r *cert
 // its new App Node holds its Certificate: its DNS record switches there,
 // and from's Cloudflare Origin CA Certificate, if any, is revoked.
 func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
-	if c.dns != nil {
-		if app, ok := c.appOf(ctx, hostname); ok {
-			c.dns.Switched(ctx, app.ProjectID, hostname)
-		}
+	if app, _, err := appWithDomain(ctx, c.apps, hostname); err == nil {
+		c.dns.SwitchDomain(ctx, app.ProjectID, hostname)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		c.log.Error("find the App of a moved domain", "domain", hostname, "err", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -438,27 +439,17 @@ func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
 	}
 }
 
-// appOf is the App with Domain hostname, false when there is none.
-func (c *CertificateService) appOf(ctx context.Context, hostname string) (domain.App, bool) {
-	apps, err := c.apps.ListApps(ctx)
-	if err != nil {
-		c.log.Error("list apps", "domain", hostname, "err", err)
-		return domain.App{}, false
-	}
-	for _, app := range apps {
-		if _, ok := domain.FindDomain(app.Domains, hostname); ok {
-			return app, true
-		}
-	}
-	return domain.App{}, false
-}
-
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
-// has not been renewed. Call it with c.mu held.
-func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time) {
+// has not been renewed, the last renewal failing with cause when known.
+// Call it with c.mu held.
+func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time, cause error) {
 	c.log.Warn("certificate near expiry is not renewed", "domain", hostname, "authority", r.authority, "expires", expires)
 	r.served = r.authority
-	c.fail(hostname, r, issued(expires).ExpiresAt, fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339)))
+	err := fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339))
+	if cause != nil {
+		err = fmt.Errorf("%w: %w", err, cause)
+	}
+	c.fail(hostname, r, issued(expires).ExpiresAt, err)
 }
 
 // fail turns r failed with err, still serving the Certificate expiring
@@ -496,22 +487,18 @@ func (c *CertificateService) notify(hostname string, failure error) {
 		}
 		return
 	}
-	apps, err := c.apps.ListApps(ctx)
+	app, _, err := appWithDomain(ctx, c.apps, hostname)
 	if err != nil {
-		c.log.Error("no notification of a failed certificate", "domain", hostname, "err", err)
+		if !errors.Is(err, domain.ErrNotFound) {
+			c.log.Error("no notification of a failed certificate", "domain", hostname, "err", err)
+		}
 		return
 	}
-	for _, app := range apps {
-		if !slices.ContainsFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname }) {
-			continue
-		}
-		project := projectName(ctx, c.projects, app.ProjectID)
-		subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
-		message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project, failure)
-		if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, message); err != nil {
-			c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
-		}
-		return
+	project := projectName(ctx, c.projects, app.ProjectID)
+	subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
+	message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project, failure)
+	if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, message); err != nil {
+		c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
 	}
 }
 
@@ -519,7 +506,8 @@ func (c *CertificateService) notify(hostname string, failure error) {
 // autocert renews it in the background and reports a failed renewal to
 // no one. A Certificate near expiry turns its Domain failed, and is
 // retried as a failed request is. A Cloudflare Origin CA Certificate,
-// which no autocert renews, is renewed from 30 days before it expires.
+// which no autocert renews, is renewed here from 30 days before it
+// expires, a failed renewal turning it failed only once near expiry.
 func (c *CertificateService) CheckExpiry(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -536,12 +524,12 @@ func (c *CertificateService) CheckExpiry(ctx context.Context) {
 			expires = *r.cert.ExpiresAt
 		}
 		if r.authority == domain.AuthorityCloudflareOriginCA && expires.Sub(c.now()) <= originRenewal {
-			r.cert = domain.Certificate{Status: domain.CertificatePending, ExpiresAt: issued(expires).ExpiresAt}
+			r.cert = issued(expires) // while it renews, as Let's Encrypt's does
 			go c.obtain(context.WithoutCancel(ctx), hostname, r)
 			continue
 		}
 		if expires.Sub(c.now()) <= nearExpiry {
-			c.failNearExpiry(hostname, r, expires)
+			c.failNearExpiry(hostname, r, expires, nil)
 		} else {
 			r.cert = issued(expires)
 		}

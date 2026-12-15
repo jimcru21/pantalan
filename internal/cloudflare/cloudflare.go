@@ -72,9 +72,11 @@ func (c *Client) CheckToken(ctx context.Context, token string) (domain.Cloudflar
 		method, path string
 		body         any
 	}{
-		{domain.CloudflareDNSEdit, http.MethodPost, "/zones/%s/dns_records", map[string]string{"type": "A"}},
-		{domain.CloudflareSSLEdit, http.MethodGet, "/certificates?zone_id=%s", nil},
-		{domain.CloudflareZoneSettingsRead, http.MethodGet, "/zones/%s/settings/ssl", nil},
+		// The Edit probes write a body Cloudflare refuses as invalid, so
+		// they change nothing; Read would let a GET through.
+		{domain.CloudflareDNSEdit, http.MethodPost, "/zones/{zone}/dns_records", map[string]string{"type": "A"}},
+		{domain.CloudflareSSLEdit, http.MethodPost, "/certificates", map[string]string{"request_type": "origin-rsa"}},
+		{domain.CloudflareZoneSettingsRead, http.MethodGet, "/zones/{zone}/settings/ssl", nil},
 	}
 	for _, p := range probes {
 		if len(conn.Zones) == 0 {
@@ -82,7 +84,7 @@ func (c *Client) CheckToken(ctx context.Context, token string) (domain.Cloudflar
 			continue
 		}
 		var out json.RawMessage
-		_, err := c.call(ctx, p.method, fmt.Sprintf(p.path, url.PathEscape(conn.Zones[0].ID)), token, p.body, &out)
+		_, err := c.call(ctx, p.method, strings.ReplaceAll(p.path, "{zone}", url.PathEscape(conn.Zones[0].ID)), token, p.body, &out)
 		var status *statusError
 		switch _, refused := refusal(err); {
 		case refused:

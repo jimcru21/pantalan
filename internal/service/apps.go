@@ -135,12 +135,14 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 // sees, its DNS record is then kept (see DNSService.Keep). replaceDNS is
 // the Admin's answer to a conflict there: with none (nil), a conflict
 // refuses the Domain, saying what the records point at; true replaces
-// them (see DNSService.Replace) and false leaves the record to the Admin.
+// them (see DNSService.Replace) and false leaves the record to the Admin
+// for good (domain.Domain.ManualDNSRecord).
 func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority, replaceDNS *bool) (domain.App, error) {
 	if authority == "" {
 		authority = domain.AuthorityLetsEncrypt
 	}
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority, CreatedAt: s.now().UTC()}
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority,
+		ManualDNSRecord: replaceDNS != nil && !*replaceDNS, CreatedAt: s.now().UTC()}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
 		return domain.App{}, err
 	}

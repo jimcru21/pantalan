@@ -83,6 +83,43 @@ func TestTheConnectionListsTheDomainsWhoseRecordsItKeeps(t *testing.T) {
 	}
 }
 
+// connectionDomains are the Domains the Cloudflare Connection's answer
+// says depend on it.
+func (s *seam) connectionDomains() []string {
+	s.t.Helper()
+	return decode[struct {
+		Domains []string `json:"domains"`
+	}](s.t, s.get("/api/v1/cloudflare-connection", withToken(adminToken))).Domains
+}
+
+func TestTheConnectionListsAnOriginCADomainWhoseRecordIsManual(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.record(conflicting[1])
+	app := s.createPrivateApp("shop")
+	got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/domains",
+		`{"hostname":"shop.example.com","certificate_authority":"cloudflare-origin-ca","replace_dns_record":false}`, withToken(adminToken))
+	if got.status != http.StatusCreated {
+		t.Fatalf("add on Origin CA, keeping its record: %d %s", got.status, got.body)
+	}
+
+	if d := s.connectionDomains(); !reflect.DeepEqual(d, []string{"shop.example.com"}) {
+		t.Errorf("domains = %q, want the Origin CA Domain, whose renewal needs the Connection", d)
+	}
+}
+
+func TestTheConnectionDoesntListARemovedDomainWhoseRecordIsStillBeingDeleted(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	s.cloudflare.fail("503 Service Unavailable")
+	s.removeDomain(app, "shop.example.com")
+	s.cloudflare.fail("")
+
+	if d := s.connectionDomains(); len(d) != 0 {
+		t.Errorf("domains = %q, want none", d)
+	}
+}
+
 func TestRemovingTheConnectionDeletesNoRecordAndLeavesEveryRecordToTheAdmin(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set(publicIP)

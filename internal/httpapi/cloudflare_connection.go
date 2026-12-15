@@ -8,9 +8,10 @@ import (
 
 // CloudflareConnection is the body of every answer of
 // /api/v1/cloudflare-connection: the Connection, null when there is
-// none, and the hostnames of the Domains whose DNS record Pantalan keeps
-// through it, which removing it leaves to the Admin. Its token is never
-// in it.
+// none, and the hostnames of the Domains that depend on it: those whose
+// DNS record Pantalan keeps through it, which removing it leaves to the
+// Admin, and those on Cloudflare Origin CA, whose renewal needs it. Its
+// token is never in it.
 type CloudflareConnection struct {
 	Connection *domain.CloudflareConnection `json:"connection" tstype:"domain.CloudflareConnection | null,required"`
 	Domains    []string                     `json:"domains"`
@@ -26,7 +27,7 @@ type CloudflareTokenRequest struct {
 
 func (h *handler) cloudflareConnection(w http.ResponseWriter, r *http.Request) {
 	c, ok, err := h.deps.Cloudflare.Get(r.Context())
-	h.writeCloudflareConnection(w, c, ok, err)
+	h.writeCloudflareConnection(w, r, c, ok, err)
 }
 
 func (h *handler) checkCloudflareToken(w http.ResponseWriter, r *http.Request) {
@@ -50,19 +51,23 @@ func (h *handler) saveCloudflareConnection(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	c, err := h.deps.Cloudflare.Save(r.Context(), req.Token)
-	h.writeCloudflareConnection(w, c, true, err)
+	h.writeCloudflareConnection(w, r, c, true, err)
 }
 
 func (h *handler) removeCloudflareConnection(w http.ResponseWriter, r *http.Request) {
-	h.writeCloudflareConnection(w, domain.CloudflareConnection{}, false, h.deps.Cloudflare.Remove(r.Context()))
+	h.writeCloudflareConnection(w, r, domain.CloudflareConnection{}, false, h.deps.Cloudflare.Remove(r.Context()))
 }
 
-func (h *handler) writeCloudflareConnection(w http.ResponseWriter, c domain.CloudflareConnection, ok bool, err error) {
+func (h *handler) writeCloudflareConnection(w http.ResponseWriter, r *http.Request, c domain.CloudflareConnection, ok bool, err error) {
+	var dependents []string
+	if err == nil {
+		dependents, err = h.deps.Cloudflare.Dependents(r.Context())
+	}
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	out := CloudflareConnection{Domains: h.deps.Cloudflare.Domains()}
+	out := CloudflareConnection{Domains: dependents}
 	if ok {
 		out.Connection = &c
 	}

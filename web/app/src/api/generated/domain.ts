@@ -166,7 +166,8 @@ export interface Domain {
   dns_record: DNSRecord;
   /**
    * CloudflareSSLMode is, on Cloudflare Origin CA only, the SSL mode of
-   * the Domain's zone in Cloudflare. It is read-only and never stored:
+   * the Domain's zone in Cloudflare; none when the Cloudflare Connection
+   * doesn't see that zone. It is read-only and never stored:
    * the service reads it from Cloudflare on read.
    */
   cloudflare_ssl_mode?: CloudflareSSLMode;

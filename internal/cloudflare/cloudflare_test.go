@@ -59,7 +59,10 @@ func cloudflareAPI(denied string, auth *[]string) http.HandlerFunc {
 			return
 		case r.Method == http.MethodPost && r.URL.Path == "/zones/z1/dns_records":
 			probe = "dns"
-		case r.Method == http.MethodGet && r.URL.Path == "/certificates" && r.URL.Query().Get("zone_id") == "z1":
+		case r.Method == http.MethodGet && r.URL.Path == "/certificates":
+			answer(w, http.StatusOK, "[]") // SSL and Certificates Read lists them: no proof of Edit
+			return
+		case r.Method == http.MethodPost && r.URL.Path == "/certificates":
 			probe = "certificates"
 		case r.Method == http.MethodGet && r.URL.Path == "/zones/z1/settings/ssl":
 			probe = "settings"
@@ -73,7 +76,7 @@ func cloudflareAPI(denied string, auth *[]string) http.HandlerFunc {
 		case probe == "dns":
 			refuse(w, http.StatusBadRequest, 9005, "Content for A record is invalid.")
 		case probe == "certificates":
-			answer(w, http.StatusOK, "[]")
+			refuse(w, http.StatusBadRequest, 1010, "csr is required")
 		default:
 			answer(w, http.StatusOK, `{"id":"ssl","value":"strict","editable":true}`)
 		}

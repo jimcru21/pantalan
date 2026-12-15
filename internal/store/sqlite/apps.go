@@ -81,8 +81,8 @@ func (s *Store) SetAppEnv(ctx context.Context, id string, env map[string]string)
 
 // AddDomain adds d to the Domains of the App with ID appID.
 func (s *Store) AddDomain(ctx context.Context, appID string, d domain.Domain) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO domains (hostname, app_id, redirect_to, enabled, certificate_authority, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?)`,
-		d.Hostname, appID, d.RedirectTo, d.Enabled, d.CertificateAuthority, formatTime(d.CreatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO domains (hostname, app_id, redirect_to, enabled, certificate_authority, manual_dns_record, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?)`,
+		d.Hostname, appID, d.RedirectTo, d.Enabled, d.CertificateAuthority, d.ManualDNSRecord, formatTime(d.CreatedAt))
 	if isUniqueViolation(err) {
 		return s.domainTaken(ctx, d.Hostname)
 	}
@@ -297,7 +297,7 @@ func (s *Store) volumes(ctx context.Context, where string, args ...any) (map[str
 // domains reads the Domains that where (a WHERE clause, or "") selects,
 // by App ID, each App's oldest first.
 func (s *Store) domains(ctx context.Context, where string, args ...any) (map[string][]domain.Domain, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT app_id, hostname, coalesce(redirect_to, ''), enabled, certificate_authority, created_at FROM domains `+where+` ORDER BY created_at, rowid`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT app_id, hostname, coalesce(redirect_to, ''), enabled, certificate_authority, manual_dns_record, created_at FROM domains `+where+` ORDER BY created_at, rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func (s *Store) domains(ctx context.Context, where string, args ...any) (map[str
 	for rows.Next() {
 		var appID, createdAt string
 		var d domain.Domain
-		if err := rows.Scan(&appID, &d.Hostname, &d.RedirectTo, &d.Enabled, &d.CertificateAuthority, &createdAt); err != nil {
+		if err := rows.Scan(&appID, &d.Hostname, &d.RedirectTo, &d.Enabled, &d.CertificateAuthority, &d.ManualDNSRecord, &createdAt); err != nil {
 			return nil, err
 		}
 		if d.CreatedAt, err = parseTime(createdAt); err != nil {

@@ -262,12 +262,13 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
-	// Domains in memory only, so it is sent them, and its Certificates are
-	// taken up; and while it is connected, its Docker's events are heard
+	// Domains in memory only, so it is sent them, and its Certificates and
+	// DNS records are taken up; and while it is connected, its Docker's events are heard
 	// for Crashes, and its out-of-memory kills watched.
 	nodes.OnConnect(func(linked context.Context, id string) {
 		deployer.Reached(ctx, id)
 		certificates.Reached(ctx, id)
+		r.workers.Go(func() { dns.Reached(ctx, id) }) // it waits on Cloudflare
 		if n, err := nodes.Get(linked, id); err != nil || n.Role != domain.NodeRoleApp {
 			return
 		}
@@ -350,7 +351,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Runtimes:        runtimes,
 		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:          github,
-		Cloudflare:      service.NewCloudflareService(store, e.Cloudflare, dns),
+		Cloudflare:      service.NewCloudflareService(store, store, e.Cloudflare, dns),
 		Notifications:   notifications,
 		Usage:           usage,
 		Sessions:        admins,

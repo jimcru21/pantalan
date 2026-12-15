@@ -196,7 +196,9 @@ func TestAFailedOriginCARequestNotifies(t *testing.T) {
 	}
 }
 
-func TestWithTheConnectionRemovedTheCertificateKeepsServingAndADueRenewalNotifiesItIsGone(t *testing.T) {
+// As with Let's Encrypt, a renewal that keeps failing turns the Domain
+// failed, and notifies, only once its Certificate is near expiry.
+func TestWithTheConnectionRemovedTheCertificateKeepsServingAndFailsNearExpiryNotifyingItIsGone(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.originDomain("shop.example.com")
 
@@ -208,6 +210,14 @@ func TestWithTheConnectionRemovedTheCertificateKeepsServingAndADueRenewalNotifie
 	}
 
 	s.clock.advance(fifteenYears - 29*24*time.Hour)
+	s.certificates.CheckExpiry(t.Context())
+	time.Sleep(10 * time.Millisecond) // the renewal fails in the background
+	if cert := certificateOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); cert["status"] != "issued" {
+		t.Errorf("certificate 29 days before expiry, its renewal failed = %v, want still issued", cert)
+	}
+	s.wantNoNotification("29 days before expiry")
+
+	s.clock.advance(23 * 24 * time.Hour)
 	s.certificates.CheckExpiry(t.Context())
 
 	s.waitForCertificate(app, "shop.example.com", "failed")
