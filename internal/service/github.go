@@ -24,6 +24,7 @@ type GitHubService struct {
 	conns    GitHubConnections
 	github   GitHub
 	hostname string
+	trusted  func(host string) bool
 	now      func() time.Time
 
 	mu     sync.Mutex
@@ -41,14 +42,21 @@ type GitHubDeps struct {
 	Connections GitHubConnections
 	GitHub      GitHub
 	Hostname    string // the Node's, for the App's name
-	Now         func() time.Time
+	// Trusted reports whether the Dashboard is served at host (with its
+	// port, if any) with a Certificate a TLS client trusts: GitHub
+	// verifies TLS for a webhook there. nil trusts none.
+	Trusted func(host string) bool
+	Now     func() time.Time
 }
 
 func NewGitHubService(d GitHubDeps) *GitHubService {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &GitHubService{conns: d.Connections, github: d.GitHub, hostname: d.Hostname, now: d.Now, states: map[string]pendingState{}}
+	if d.Trusted == nil {
+		d.Trusted = func(string) bool { return false }
+	}
+	return &GitHubService{conns: d.Connections, github: d.GitHub, hostname: d.Hostname, trusted: d.Trusted, now: d.Now, states: map[string]pendingState{}}
 }
 
 // A GitHub login: letters, digits and single dashes, at most 39.
@@ -114,6 +122,10 @@ func dashboardBase(raw string) (string, error) {
 	return "https://" + u.Host, nil
 }
 
+// hostOf is base's host, with its port if it has one; base is what
+// dashboardBase returns.
+func hostOf(base string) string { return strings.TrimPrefix(base, "https://") }
+
 // Connect saves the GitHub Connection of the App GitHub created from the
 // manifest state was handed out with, given the code GitHub returned. It
 // replaces any Connection of the same account.
@@ -145,7 +157,7 @@ func (s *GitHubService) Connect(ctx context.Context, caller, code, state string)
 	}
 	// Best effort: the App exists on GitHub now, so the Connection is
 	// saved either way; "Send pushes to this address" sets it again.
-	_ = s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL)
+	_ = s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL, s.trusted(hostOf(p.dashboard)))
 	if inst, err := s.github.FindInstallation(ctx, c.AppID, c.PrivateKey); err == nil {
 		c.InstallationID, c.InstallationURL = inst.ID, inst.URL
 	} // not installed yet is the usual case here; the list asks again
@@ -196,7 +208,7 @@ func (s *GitHubService) SetWebhookURL(ctx context.Context, id, dashboardURL stri
 		return domain.GitHubConnection{}, err
 	}
 	c.WebhookURL = base + "/webhooks/github"
-	if err := s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL); err != nil {
+	if err := s.github.SetWebhook(ctx, c.AppID, c.PrivateKey, c.WebhookURL, s.trusted(hostOf(base))); err != nil {
 		return domain.GitHubConnection{}, err
 	}
 	return c, s.conns.SetGitHubWebhookURL(ctx, id, c.WebhookURL)

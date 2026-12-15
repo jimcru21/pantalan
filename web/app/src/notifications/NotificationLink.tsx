@@ -41,9 +41,13 @@ const kinds: Record<NotificationKind, Kind> = {
     title: (s) => (s.app_id ? "App crashed" : "Database crashed"),
     page: (s) => (s.app_id ? app(s) : database(s)),
   },
+  // The Dashboard Domain's has no app_id: Settings shows it.
   [NotificationCertificateFailed]: {
     title: "Certificate failed",
-    page: (s) => ({ to: `/apps/${encodeURIComponent(s.app_id ?? "")}`, name: s.name }),
+    page: (s) =>
+      s.app_id
+        ? { to: `/apps/${encodeURIComponent(s.app_id)}`, name: s.name }
+        : { to: "/settings", name: "Dashboard Domain" },
   },
   [NotificationDashboardCertificateFailed]: {
     title: "Dashboard certificate failed",

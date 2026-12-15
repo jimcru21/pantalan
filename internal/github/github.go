@@ -149,14 +149,19 @@ func pagePath(path string, page int) string {
 	return path + "?per_page=" + strconv.Itoa(perPage) + "&page=" + strconv.Itoa(page)
 }
 
-// SetWebhook points the App's webhook at url, skipping TLS verification:
-// the Dashboard's certificate is self-signed unless the Admin gave it one.
-func (c *Client) SetWebhook(ctx context.Context, appID int64, privateKey, url string) error {
+// SetWebhook points the App's webhook at url, verifying TLS only when
+// verifyTLS: the Dashboard certificate is self-signed, and only the
+// Dashboard Domain is served a trusted Certificate.
+func (c *Client) SetWebhook(ctx context.Context, appID int64, privateKey, url string, verifyTLS bool) error {
 	jwt, err := c.appJWT(appID, privateKey)
 	if err != nil {
 		return err
 	}
-	config := map[string]string{"url": url, "content_type": "json", "insecure_ssl": "1"}
+	insecure := "1"
+	if verifyTLS {
+		insecure = "0"
+	}
+	config := map[string]string{"url": url, "content_type": "json", "insecure_ssl": insecure}
 	var out struct{}
 	return c.call(ctx, http.MethodPatch, "/app/hook/config", "Bearer "+jwt, config, &out)
 }

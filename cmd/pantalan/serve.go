@@ -256,6 +256,18 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	dashboardTLS := func() *tls.Config {
 		return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 	}
+	// The admin tools are on the Dashboard's host: the Dashboard Domain's
+	// Certificate for it, once served, and the Dashboard certificate for
+	// any other.
+	adminToolsTLS := dashboardTLS()
+	adminToolsTLS.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if certificates.DashboardServed(hello.ServerName) {
+			return authorities.GetCertificate(hello)
+		}
+		return certs.GetCertificate(hello)
+	}
+	dashboard := instrument(running.Handler())
+	router.Dashboard = dashboard // on the Dashboard Domain
 	serveDashboardTLS := func(srv *http.Server, ln net.Listener) error {
 		return srv.ServeTLS(dashtls.RedirectPlainHTTP(ln), "", "")
 	}
@@ -266,9 +278,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		srv   *http.Server
 		serve func(*http.Server, net.Listener) error
 	}{
-		{"dashboard", cfg.DashboardAddr, &http.Server{Handler: instrument(running.Handler()), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
-		// The same certificate: the admin tools are on the Dashboard's host.
-		{"admin-tools", cfg.AdminToolsAddr, &http.Server{Handler: instrument(running.AdminToolsHandler()), ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
+		{"dashboard", cfg.DashboardAddr, &http.Server{Handler: dashboard, ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
+		{"admin-tools", cfg.AdminToolsAddr, &http.Server{Handler: instrument(running.AdminToolsHandler()), ReadHeaderTimeout: 10 * time.Second, TLSConfig: adminToolsTLS}, serveDashboardTLS},
 		{"proxy", cfg.ProxyAddr, &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
 		{"proxy-https", cfg.ProxyTLSAddr, &http.Server{
 			Handler:           router,

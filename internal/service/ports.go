@@ -31,7 +31,8 @@ type AppRepository interface {
 	// AddDomain adds d to the App with ID appID. It returns
 	// domain.ErrNotFound when there is no such App, and a
 	// domain.ErrConflict about hostname naming the App that has it when
-	// an App already has the hostname, whatever its case.
+	// an App already has the hostname, whatever its case, or saying it
+	// is the Dashboard Domain when it is.
 	AddDomain(ctx context.Context, appID string, d domain.Domain) error
 	// UpdateDomain writes d's redirect target, whether it's on and its
 	// Certificate authority to the Domain of the App with ID appID that
@@ -523,6 +524,9 @@ type Router interface {
 	// RemoveRoutesTo removes every route to upstream, whatever its host.
 	// Redirects stay.
 	RemoveRoutesTo(upstream string)
+	// ServeDashboard serves the Dashboard at host, the Dashboard Domain:
+	// over HTTPS, and plain HTTP with a 308 to HTTPS. RemoveRoute stops it.
+	ServeDashboard(host string)
 	TrafficCounter
 }
 
@@ -600,9 +604,9 @@ type GitHub interface {
 	// what installation installationID may read. It returns
 	// domain.ErrNotFound when GitHub has no such installation.
 	InstallationToken(ctx context.Context, appID int64, privateKey string, installationID int64) (string, error)
-	// SetWebhook points the App's webhook at url, skipping TLS
-	// verification: the Dashboard's certificate is often self-signed.
-	SetWebhook(ctx context.Context, appID int64, privateKey, url string) error
+	// SetWebhook points the App's webhook at url, verifying TLS only
+	// when verifyTLS: the Dashboard certificate is self-signed.
+	SetWebhook(ctx context.Context, appID int64, privateKey, url string, verifyTLS bool) error
 	// ListRepositories returns, every page of it, what the installation
 	// whose token is token can read.
 	ListRepositories(ctx context.Context, token string) ([]domain.GitHubRepository, error)
@@ -615,6 +619,21 @@ type GitHub interface {
 type Releases interface {
 	// LatestRelease is the newest Release's tag, like v1.2.3.
 	LatestRelease(ctx context.Context) (string, error)
+}
+
+// DashboardDomainSettings stores the Dashboard Domain, which shares one
+// hostname space with the Apps' Domains, case aside.
+type DashboardDomainSettings interface {
+	// DashboardDomain is the Dashboard Domain, "" when none is set.
+	DashboardDomain(ctx context.Context) (string, error)
+	// SetDashboardDomain sets the Dashboard Domain to hostname, or
+	// removes it when hostname is "". The hostname it had becomes a
+	// former one, and hostname is a former one no longer. A hostname an
+	// App has is refused with a conflict naming the App.
+	SetDashboardDomain(ctx context.Context, hostname string) error
+	// FormerDashboardDomains are the hostnames the Dashboard Domain had
+	// and has no longer.
+	FormerDashboardDomains(ctx context.Context) ([]string, error)
 }
 
 // UpgradeSettings stores whether Pantalan Upgrades itself.

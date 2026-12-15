@@ -217,8 +217,13 @@ func marshalEnv(env map[string]string) (string, error) {
 	return string(data), err
 }
 
-// domainTaken is the conflict for a hostname an App already has.
+// domainTaken is the conflict for a hostname an App, or the Dashboard,
+// already has.
 func (s *Store) domainTaken(ctx context.Context, host string) error {
+	var dashboard bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM dashboard_domain WHERE hostname = ?)`, host).Scan(&dashboard); err == nil && dashboard {
+		return domain.ConflictingField("hostname", fmt.Sprintf("%s is the Dashboard Domain", host))
+	}
 	var holder string
 	if err := s.db.QueryRowContext(ctx, `SELECT apps.name FROM domains JOIN apps ON apps.id = domains.app_id WHERE domains.hostname = ?`, host).Scan(&holder); err != nil {
 		return domain.ConflictingField("hostname", fmt.Sprintf("domain %s is already in use", host))

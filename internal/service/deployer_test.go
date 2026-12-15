@@ -377,6 +377,7 @@ func (r *fakeRouter) SetRoute(host, _, upstream string)     { r.routes[host] = u
 func (r *fakeRouter) SetRedirect(host, target string)       { r.routes[host] = "redirect:" + target }
 func (r *fakeRouter) RemoveRoute(host string)               { delete(r.routes, host) }
 func (*fakeRouter) RemoveRoutesTo(string)                   {}
+func (r *fakeRouter) ServeDashboard(host string)            { r.routes[host] = "dashboard" }
 func (*fakeRouter) TakeTraffic() map[string]service.Traffic { return nil }
 
 // fakeScheduler records jobs; tests call Deployer.Run themselves.

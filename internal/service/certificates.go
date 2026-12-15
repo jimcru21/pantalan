@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,8 +60,11 @@ type CertificateService struct {
 	noHTTPS error
 
 	mu sync.Mutex
-	// hosts is, by hostname, each Domain that is to get a Certificate.
+	// hosts is, by hostname, each Domain that is to get a Certificate,
+	// and the Dashboard Domain.
 	hosts map[string]*certificateRequest
+	// dashboard is the Dashboard Domain, "" when there is none.
+	dashboard string
 }
 
 // certificateRequest is one Domain's Certificate from one authority.
@@ -323,6 +327,13 @@ func (c *CertificateService) notify(hostname string, failure error) {
 		return
 	}
 	ctx := context.Background()
+	if hostname == c.dashboard {
+		subject := domain.NotificationSubject{ID: hostname, Name: hostname}
+		if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, fmt.Sprintf("The Dashboard Domain %s can't get its Certificate: %v", hostname, failure)); err != nil {
+			c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
+		}
+		return
+	}
 	apps, err := c.apps.ListApps(ctx)
 	if err != nil {
 		c.log.Error("no notification of a failed certificate", "domain", hostname, "err", err)
@@ -400,6 +411,49 @@ func (c *CertificateService) Requested(hostname string) domain.CertificateAuthor
 		return r.authority
 	}
 	return domain.AuthorityNone
+}
+
+// TrackDashboard takes up hostname as the Dashboard Domain: it gets its
+// Certificate from Let's Encrypt, on the first Node, as a Domain that's
+// on does (see Track). A failed one is requested again at once.
+func (c *CertificateService) TrackDashboard(ctx context.Context, hostname string) {
+	c.mu.Lock()
+	c.dashboard = hostname
+	c.mu.Unlock()
+	c.track(ctx, domain.FirstNodeID, domain.Domain{Hostname: hostname, Enabled: true, CertificateAuthority: domain.AuthorityLetsEncrypt})
+}
+
+// DropDashboard stops HTTPS for hostname, the Dashboard Domain no
+// longer, and deletes its Certificates.
+func (c *CertificateService) DropDashboard(ctx context.Context, hostname string) error {
+	c.mu.Lock()
+	if c.dashboard == hostname {
+		c.dashboard = ""
+	}
+	c.mu.Unlock()
+	return c.Drop(ctx, "", hostname)
+}
+
+// DashboardCertificate is how the Certificate of hostname, the Dashboard
+// Domain, stands.
+func (c *CertificateService) DashboardCertificate(hostname string) domain.Certificate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.hosts[hostname]; ok && hostname == c.dashboard {
+		return r.cert
+	}
+	return domain.Certificate{Status: domain.CertificateNone}
+}
+
+// DashboardServed reports whether host, in any case, is the Dashboard
+// Domain and the first Node serves it a Certificate: a TLS client can
+// trust the Dashboard there.
+func (c *CertificateService) DashboardServed(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.hosts[host]
+	return ok && host != "" && host == c.dashboard && r.served != domain.AuthorityNone
 }
 
 // fill sets how each of app's Domains' Certificate stands.

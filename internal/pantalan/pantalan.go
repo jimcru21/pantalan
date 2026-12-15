@@ -36,6 +36,7 @@ type Store interface {
 	service.NotificationRepository
 	service.UsageRepository
 	service.UpgradeSettings
+	service.DashboardDomainSettings
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -223,8 +224,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
 	})
 	usage.UseRuntimes(runtimes)
-	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
+	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Trusted: certificates.DashboardServed, Now: e.Now})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
@@ -296,6 +297,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if err := certificates.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of certificates: %w", err)
 	}
+	dashboardDomain := service.NewDashboardDomainService(store, store, certificates, e.Router)
+	if err := dashboardDomain.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of the Dashboard Domain: %w", err)
+	}
 	if err := databases.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
@@ -323,35 +328,36 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return d.Runtime.NodeTotals(ctx)
 	})
 	deps := httpapi.Deps{
-		Apps:           r.Apps,
-		Projects:       service.NewProjectService(store, store, store, store, runtimes),
-		Nodes:          r.Nodes,
-		NodeSetup:      nodeSetup,
-		NodeAgents:     e.NodeAgents(nodes, ctx.Done()),
-		DashboardPort:  e.DashboardPort,
-		Databases:      databases,
-		Deployer:       deployer,
-		Runtimes:       runtimes,
-		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
-		GitHub:         github,
-		Notifications:  notifications,
-		Usage:          usage,
-		Sessions:       admins,
-		Hostname:       e.Hostname,
-		Host:           e.Sampler,
-		PublicIP:       e.PublicIP,
-		Docker:         e.Docker,
-		Events:         e.Events,
-		Now:            e.Now,
-		After:          e.After,
-		Stopping:       ctx.Done(),
-		AdminToken:     e.AdminToken,
-		WebhookSecret:  e.WebhookSecret,
-		Dashboard:      dashboard.New(dashboard.Deps{Sessions: admins, Files: e.Files, Log: log}),
-		AdminTools:     adminTools,
-		AdminToolsPort: e.AdminToolsPort,
-		Upgrades:       upgrades,
-		Log:            log,
+		Apps:            r.Apps,
+		Projects:        service.NewProjectService(store, store, store, store, runtimes),
+		Nodes:           r.Nodes,
+		NodeSetup:       nodeSetup,
+		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),
+		DashboardPort:   e.DashboardPort,
+		Databases:       databases,
+		Deployer:        deployer,
+		Runtimes:        runtimes,
+		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
+		GitHub:          github,
+		Notifications:   notifications,
+		Usage:           usage,
+		Sessions:        admins,
+		Hostname:        e.Hostname,
+		Host:            e.Sampler,
+		PublicIP:        e.PublicIP,
+		Docker:          e.Docker,
+		Events:          e.Events,
+		Now:             e.Now,
+		After:           e.After,
+		Stopping:        ctx.Done(),
+		AdminToken:      e.AdminToken,
+		WebhookSecret:   e.WebhookSecret,
+		Dashboard:       dashboard.New(dashboard.Deps{Sessions: admins, Files: e.Files, Log: log}),
+		AdminTools:      adminTools,
+		AdminToolsPort:  e.AdminToolsPort,
+		Upgrades:        upgrades,
+		DashboardDomain: dashboardDomain,
+		Log:             log,
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
 

@@ -67,7 +67,9 @@ type Deps struct {
 	AdminTools     *service.AdminToolService
 	AdminToolsPort string
 	Upgrades       *service.UpgradeService
-	Log            *slog.Logger
+	// DashboardDomain is the Dashboard's own public hostname.
+	DashboardDomain *service.DashboardDomainService
+	Log             *slog.Logger
 }
 
 type handler struct {
@@ -174,6 +176,10 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/upgrade/check", h.checkReleases)
 	api.HandleFunc("POST /api/v1/upgrade", h.requestUpgrade)
 	api.HandleFunc("PUT /api/v1/upgrade/automatic", h.setAutomaticUpgrades)
+	api.HandleFunc("GET /api/v1/dashboard-domain", h.dashboardDomain)
+	api.HandleFunc("PUT /api/v1/dashboard-domain", h.setDashboardDomain)
+	api.HandleFunc("DELETE /api/v1/dashboard-domain", h.removeDashboardDomain)
+	api.HandleFunc("POST /api/v1/dashboard-domain/certificate/retry", h.retryDashboardCertificate)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)

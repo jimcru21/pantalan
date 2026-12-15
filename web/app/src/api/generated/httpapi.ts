@@ -105,6 +105,32 @@ export interface AppListItem extends App {
 }
 
 //////////
+// source: dashboard_domain.go
+
+/**
+ * DashboardDomain is the body of every answer of
+ * /api/v1/dashboard-domain: the Dashboard Domain, "" when none is set,
+ * its Certificate, the Public IP its DNS must point at ("" while
+ * unknown), the Dashboard listener's port, where the Dashboard stays
+ * reachable at that address, and the GitHub Connections whose webhook
+ * URL is still on a hostname it had and has no longer.
+ */
+export interface DashboardDomain {
+  hostname: string;
+  certificate: domain.Certificate;
+  public_ip: string;
+  dashboard_port: string;
+  stranded_connections: GitHubConnection[];
+}
+/**
+ * DashboardDomainRequest is the body of PUT /api/v1/dashboard-domain:
+ * the hostname, bare, in any case (it is stored lowercase).
+ */
+export interface DashboardDomainRequest {
+  hostname: string;
+}
+
+//////////
 // source: databases.go
 
 /**

@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps, /api/v1/projects, /api/v1/nodes, /api/v1/ssh-keys, /api/v1/databases, /api/v1/github-connections and /api/v1/notifications the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects, /api/v1/nodes, /api/v1/ssh-keys, /api/v1/databases, /api/v1/github-connections, /api/v1/notifications and /api/v1/dashboard-domain the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -185,4 +185,13 @@ export const notificationPaths = {
   webhook: `${notifications}/webhook`,
   /** POST: send a test message to the Notification Webhook. */
   webhookTest: `${notifications}/webhook/test`,
+};
+
+const dashboardDomain = "/api/v1/dashboard-domain";
+
+export const dashboardDomainPaths = {
+  /** GET the Dashboard Domain, PUT one to set, DELETE to remove it. */
+  dashboardDomain,
+  /** POST: request its failed Certificate again now. */
+  certificateRetry: `${dashboardDomain}/certificate/retry`,
 };

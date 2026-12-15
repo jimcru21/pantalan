@@ -509,7 +509,7 @@ function effectOf(hostname: string, c: UpdateDomainRequest): string {
  * How a Domain's Certificate stands; nothing when it gets none. One from
  * Let's Encrypt staging is marked: browsers don't trust it.
  */
-function CertificateBadge({
+export function CertificateBadge({
   certificate,
   staging,
 }: {
