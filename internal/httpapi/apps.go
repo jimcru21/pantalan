@@ -64,7 +64,9 @@ func (h *handler) writeApp(w http.ResponseWriter, r *http.Request, status int, a
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, status, appOf(app, state))
+	out := appOf(app, state)
+	out.PublicIP = h.publicIPOf(r.Context(), app.ProjectID)
+	h.writeJSON(w, status, out)
 }
 
 // appAction answers the App, as GET does, once action on the App with

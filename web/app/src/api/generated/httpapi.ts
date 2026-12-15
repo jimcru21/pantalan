@@ -77,6 +77,12 @@ export interface App extends domain.App {
   state: domain.AppState;
   internal_name: string;
   env_names: string[];
+  /**
+   * PublicIP is that of the App Node the App's Project is on, which its
+   * Domains' A records must point at; missing while it is unknown, and
+   * in the list of Apps.
+   */
+  public_ip?: string;
 }
 /**
  * UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when

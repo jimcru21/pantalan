@@ -64,11 +64,18 @@ func (d *Deployer) Recover(ctx context.Context) error {
 // memory, and a reboot or Docker upgrade gives containers new ports.
 func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	dep, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
-	if errors.Is(err, domain.ErrNotFound) || err == nil && !onFirstNode(dep) {
-		return nil // an added App Node's routes aren't Pantalan's to restore
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("live deployment for %s: %w", app.ID, err)
+	}
+	if !onFirstNode(dep) {
+		// Served once its Node agent connects (Reached), which none has yet.
+		d.routing.Lock()
+		defer d.routing.Unlock()
+		d.serving[app.ID] = liveRoute{node: dep.NodeID, upstream: dep.Upstream}
+		return nil
 	}
 	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
 	switch {

@@ -180,6 +180,27 @@ type NodeLink interface {
 	// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
 	// and returns the version Docker reports after.
 	UpgradeDocker(ctx context.Context) (version string, err error)
+	// ServeDomains has an added App Node's proxy serve table, all the
+	// Domains it serves, in place of what it served before.
+	ServeDomains(ctx context.Context, table []NodeDomain) error
+	// WaitHealthy waits, on the App Node, until upstream answers HTTP, as
+	// HealthChecker.Wait does.
+	WaitHealthy(ctx context.Context, upstream string) error
+	// Certificates are the App Node's own (ADR 0006): requested, held and
+	// forgotten there, so their private keys never cross the link.
+	Certificates
+}
+
+// NodeDomain is one Domain an added App Node serves: it routes to
+// Upstream, or redirects to RedirectTo, or neither while its App isn't
+// live there or it is off; and gets its Certificate from Authority,
+// AuthorityNone when it gets none.
+type NodeDomain struct {
+	Hostname   string
+	AppID      string
+	Upstream   string
+	RedirectTo string
+	Authority  domain.CertificateAuthority
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over

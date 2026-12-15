@@ -3,23 +3,33 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/health"
+	"github.com/pantalan/pantalan/internal/letsencrypt"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/publicip"
 )
 
 // agentConfigPath is the Node agent's file, which setup writes on an
 // added Node, readable by root only.
 const agentConfigPath = "/etc/pantalan/agent.conf"
+
+// agentCertsDir is where an App Node's Node agent keeps its Domains'
+// Certificates and private keys, one directory per authority (ADR 0006).
+const agentCertsDir = nodelink.DataDir + "/certs"
 
 // agentCmd is `pantalan agent`: the Node agent (ADR 0012), which runs on
 // an added Node as root and stays connected to Pantalan until stopped.
@@ -30,7 +40,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	if path == "" {
 		path = agentConfigPath
 	}
-	a, err := readAgentConfig(path)
+	a, role, err := readAgentConfig(path)
 	if err != nil {
 		fmt.Fprintln(inv.stdio.Err, "pantalan:", err)
 		return 1
@@ -44,26 +54,67 @@ func agentCmd(ctx context.Context, inv invocation) int {
 		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
+	if role == string(domain.NodeRoleApp) {
+		serveDomains(ctx, a)
+	}
 	a.Run(ctx)
 	return 0
 }
 
+// serveDomains has a, an App Node's Node agent, serve the Domains
+// Pantalan sends it on ports 80 and 443 until ctx ends, with Pantalan's
+// proxy and Certificates of its own, as serve does on the first Node.
+// Never the Dashboard: an unknown hostname fails the TLS handshake. As
+// there, without 443 its Domains are served over plain HTTP only.
+func serveDomains(ctx context.Context, a *nodelink.Agent) {
+	router := proxy.New(a.Log, a.HasCertificate)
+	authorities := letsencrypt.New(agentCertsDir, a)
+	a.Proxy, a.Certificates, a.Health = router, authorities, health.NewHTTP()
+	for _, s := range []struct {
+		addr string
+		srv  *http.Server
+	}{
+		{":80", &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}},
+		{":443", &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second,
+			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: authorities.GetCertificate, NextProtos: letsencrypt.NextProtos}}},
+	} {
+		ln, err := net.Listen("tcp", s.addr)
+		if err != nil {
+			a.Log.Error("not serving Domains: can't listen", "addr", s.addr, "err", err)
+			if s.srv.TLSConfig != nil {
+				a.NoHTTPS = err
+			}
+			continue
+		}
+		context.AfterFunc(ctx, func() { s.srv.Close() })
+		go func() {
+			serve := s.srv.Serve
+			if s.srv.TLSConfig != nil {
+				serve = func(ln net.Listener) error { return s.srv.ServeTLS(ln, "", "") }
+			}
+			if err := serve(ln); err != http.ErrServerClosed {
+				a.Log.Error("serving Domains stopped", "addr", s.addr, "err", err)
+			}
+		}()
+	}
+}
+
 // readAgentConfig reads the Node agent's file: key=value lines, with
-// server (host:port of the Dashboard listener), secret and dashboard-key
-// (dashtls.KeyPin). It holds the secret, so one others can read is
-// refused.
-func readAgentConfig(path string) (*nodelink.Agent, error) {
+// server (host:port of the Dashboard listener), secret, dashboard-key
+// (dashtls.KeyPin) and, optionally, the Node's role. It holds the secret,
+// so one others can read is refused.
+func readAgentConfig(path string) (_ *nodelink.Agent, role string, _ error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s is readable by others (mode %v); it holds the Node's secret: chmod 600 it", path, fi.Mode().Perm())
+		return nil, "", fmt.Errorf("%s is readable by others (mode %v); it holds the Node's secret: chmod 600 it", path, fi.Mode().Perm())
 	}
 	a := &nodelink.Agent{}
 	var pin string
@@ -78,15 +129,18 @@ func readAgentConfig(path string) (*nodelink.Agent, error) {
 		if p, ok := fields[k]; ok {
 			*p = v
 		}
+		if k == "role" {
+			role = v
+		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for k, p := range fields {
 		if *p == "" {
-			return nil, fmt.Errorf("%s has no %s", path, k)
+			return nil, "", fmt.Errorf("%s has no %s", path, k)
 		}
 	}
 	a.Trusts = func(cert *x509.Certificate) bool { return dashtls.KeyPin(cert) == pin }
-	return a, nil
+	return a, role, nil
 }
