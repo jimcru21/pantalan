@@ -85,7 +85,7 @@ A public hostname that belongs to one **App** and either serves it or redirects 
 _Avoid_: Host, URL, route
 
 **Certificate**:
-What lets a **Domain** be served over HTTPS. Pantalan gets it from the Domain's **Certificate authority** and renews it before it expires; each Certificate covers exactly one Domain.
+What lets a **Domain** or the **Dashboard Domain** be served over HTTPS. Pantalan gets it from the Domain's **Certificate authority**, or from Let's Encrypt for the Dashboard Domain, and renews it before it expires; each Certificate covers exactly one of them.
 _Avoid_: SSL, cert, TLS cert
 
 **Certificate authority**:
@@ -146,8 +146,12 @@ _Avoid_: GitHub App, integration, Git provider
 The browser interface to Pantalan, reached after the Admin signs in.
 _Avoid_: Panel, console, UI
 
+**Dashboard Domain**:
+The one public hostname the **Admin** can give the **Dashboard**, served over HTTPS only, with a **Certificate**. It belongs to no **App**, so it is not a **Domain**, and with or without it the Dashboard stays reachable at the address of the **Node** Pantalan is installed on.
+_Avoid_: Domain (for the Dashboard), Dashboard URL, admin domain
+
 **Dashboard certificate**:
-The certificate the **Dashboard** is served with over HTTPS, made and renewed by Pantalan itself. It belongs to no **Domain**, so it is not a **Certificate**.
+The certificate the **Dashboard** is served with over HTTPS at its **Node**'s address, made and renewed by Pantalan itself. It belongs to no **Domain** and to no **Dashboard Domain**, so it is not a **Certificate**.
 _Avoid_: Certificate (for the Dashboard), TLS cert
 
 ### Notifications
