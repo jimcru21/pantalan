@@ -11,24 +11,24 @@ import (
 )
 
 const deploymentColumns = `id, app_id, ref, commit_sha, image, build_type, repo_url, dockerfile_path, docker_context, build_stage,
-	container_id, upstream, port, status, error, created_at, started_at, finished_at`
+	container_id, upstream, port, status, error, created_at, started_at, finished_at, node_id`
 
 // SaveDeployment inserts or replaces a deployment by ID. It updates in place
 // rather than using INSERT OR REPLACE, which deletes the old row first.
 func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error {
 	startedAt, finishedAt := optionalTime(dep.StartedAt), optionalTime(dep.FinishedAt)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET
 			app_id = excluded.app_id, ref = excluded.ref, commit_sha = excluded.commit_sha,
 			image = excluded.image, build_type = excluded.build_type, repo_url = excluded.repo_url,
 			dockerfile_path = excluded.dockerfile_path, docker_context = excluded.docker_context,
 			build_stage = excluded.build_stage, container_id = excluded.container_id, upstream = excluded.upstream, port = excluded.port,
 			status = excluded.status, error = excluded.error, created_at = excluded.created_at,
-			started_at = excluded.started_at, finished_at = excluded.finished_at`,
+			started_at = excluded.started_at, finished_at = excluded.finished_at, node_id = excluded.node_id`,
 		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image,
 		string(dep.BuildType), dep.RepoURL, dep.DockerfilePath, dep.DockerContext, dep.BuildStage, dep.ContainerID, dep.Upstream, dep.Port,
-		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt)
+		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt, dep.NodeID)
 	return err
 }
 
@@ -101,7 +101,7 @@ func scanDeployment(row scanner) (domain.Deployment, error) {
 	)
 	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt); err != nil {
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID); err != nil {
 		return domain.Deployment{}, err
 	}
 	dep.Status = domain.DeploymentStatus(status)

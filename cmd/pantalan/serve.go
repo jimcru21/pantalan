@@ -163,6 +163,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		},
 		BuildNodeSocket: buildNode.Socket,
 		Runtime:         runtime,
+		AppNodeRuntime:  func(_, socket string) service.Runtime { return docker.On(socket) },
+		AppNodeSockets:  filepath.Join(cfg.DataDir, "app-nodes"),
 		Health:          health.NewHTTP(),
 		Router:          router,
 		Certificates:    authorities,

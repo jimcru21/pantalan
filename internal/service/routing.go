@@ -20,12 +20,13 @@ type domainRouting struct {
 	serving map[string]string
 }
 
-// goLive routes each of the App's Domains that's on to upstream and stops
-// routing anything to the previous live Deployment's upstream (none when
-// empty), and returns the hostnames it routed and the App as it read it.
-// The Domains are read again here, because they may have changed while
-// the Deployment built.
-func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previous string) ([]string, domain.App) {
+// goLive routes each of the App's Domains that's on to dep's upstream
+// and stops routing anything to the previous live Deployment's upstream
+// (none when it has none), and returns the hostnames it routed and the
+// App as it read it. The Domains are read again here, because they may
+// have changed while the Deployment built. Only the first Node's
+// upstreams are routed: another's are on its own loopback.
+func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
 	d.routing.Lock()
 	defer d.routing.Unlock()
 	if current, err := d.deps.Apps.GetApp(ctx, app.ID); err == nil {
@@ -33,10 +34,20 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, upstream, previou
 	} else {
 		d.deps.Log.Warn("read app domains at go-live", "app", app.ID, "err", err)
 	}
-	if previous != "" && previous != upstream {
-		d.deps.Router.RemoveRoutesTo(previous)
+	if previous.Upstream != "" && onFirstNode(previous) && (!onFirstNode(dep) || previous.Upstream != dep.Upstream) {
+		d.deps.Router.RemoveRoutesTo(previous.Upstream)
 	}
-	return d.serve(app, upstream), app
+	if !onFirstNode(dep) {
+		// shortcut: an added App Node's Domains are served by no one until it runs a proxy of its own (#335).
+		if _, ok := d.serving[app.ID]; ok {
+			delete(d.serving, app.ID)
+			for _, dom := range app.Domains {
+				d.deps.Router.RemoveRoute(dom.Hostname)
+			}
+		}
+		return nil, app
+	}
+	return d.serve(app, dep.Upstream), app
 }
 
 // serve routes each of app's serving Domains that's on to upstream and

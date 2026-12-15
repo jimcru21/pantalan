@@ -20,6 +20,14 @@ func appOf(a domain.App, state domain.AppState) App {
 	return App{App: a, State: state, InternalName: domain.InternalName(a.Name), EnvNames: domain.EnvNames(a.Env)}
 }
 
+// UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when
+// the edit moved it to a Project on another App Node, that Node's Public
+// IP, which its Domains' A records must now point at ("" while unknown).
+type UpdatedApp struct {
+	App             `tstype:",extends"`
+	MovedToPublicIP string `json:"moved_to_public_ip,omitempty"`
+}
+
 // AppListItem is one row of GET /api/v1/apps: the App, and its newest
 // Deployment so the list can show each App's status without a request per
 // App. LatestDeployment is missing for an App never deployed. Links are

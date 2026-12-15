@@ -79,6 +79,14 @@ export interface App extends domain.App {
   env_names: string[];
 }
 /**
+ * UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when
+ * the edit moved it to a Project on another App Node, that Node's Public
+ * IP, which its Domains' A records must now point at ("" while unknown).
+ */
+export interface UpdatedApp extends App {
+  moved_to_public_ip?: string;
+}
+/**
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
  * Deployment so the list can show each App's status without a request per
  * App. LatestDeployment is missing for an App never deployed. Links are
@@ -756,11 +764,19 @@ export interface NotificationWebhookURL {
 // source: projects.go
 
 /**
- * ProjectSettings is the body of POST /api/v1/projects and of
- * PUT /api/v1/projects/{id} (a rename).
+ * ProjectSettings is the body of PUT /api/v1/projects/{id} (a rename).
  */
 export interface ProjectSettings {
   name: string;
+}
+/**
+ * NewProject is the body of POST /api/v1/projects: its name, and the App
+ * Node it runs on, the Node Pantalan is installed on when empty. Only
+ * creation sets the App Node.
+ */
+export interface NewProject {
+  name: string;
+  node_id?: string;
 }
 
 //////////

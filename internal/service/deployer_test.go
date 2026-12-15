@@ -126,7 +126,7 @@ func newHarness(t *testing.T) *harness {
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
-	h.apps = service.NewAppService(h.store, h.store, h.deployer, service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Log: slog.New(slog.DiscardHandler)}), h.runtime.NodeTotals)
+	h.apps = service.NewAppService(h.store, h.store, h.deployer, service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Log: slog.New(slog.DiscardHandler)}), func(ctx context.Context, _ string) (int, int64, error) { return h.runtime.NodeTotals(ctx) })
 	return h
 }
 
@@ -197,7 +197,8 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	project, err := service.NewProjectService(h.store, h.store, h.store, h.runtime).Create(context.Background(), name)
+	runtimes := service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}), h.runtime, nil)
+	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, runtimes).Create(context.Background(), name, "")
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -323,11 +324,15 @@ func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error)
 func (*fakeRuntime) ExecStream(context.Context, string, []string, io.Reader, io.Writer) (int, string, error) {
 	return 1, "", errors.New("the service tests run no Databases")
 }
-func (*fakeRuntime) Logs(context.Context, string, int) (string, error) { return "", nil }
-func (*fakeRuntime) Stop(context.Context, string) error                { return nil }
-func (*fakeRuntime) Resume(context.Context, string) error              { return nil }
-func (*fakeRuntime) RemoveVolume(context.Context, string) error        { return nil }
-func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)    { return 0, 0, nil }
+func (*fakeRuntime) Logs(context.Context, string, int) (string, error)  { return "", nil }
+func (*fakeRuntime) Stop(context.Context, string) error                 { return nil }
+func (*fakeRuntime) Resume(context.Context, string) error               { return nil }
+func (*fakeRuntime) RemoveVolume(context.Context, string) error         { return nil }
+func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)     { return 0, 0, nil }
+func (*fakeRuntime) SaveImage(context.Context, string, io.Writer) error { return nil }
+
+func (*fakeRuntime) LoadImage(context.Context, io.Reader) error { return nil }
+
 func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(string, time.Time)) error {
 	<-ctx.Done()
 	return ctx.Err()

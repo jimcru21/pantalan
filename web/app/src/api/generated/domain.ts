@@ -439,6 +439,10 @@ export interface Deployment {
   dockerfile_path?: string;
   docker_context?: string;
   build_stage?: string;
+  /**
+   * NodeID is the App Node it runs on, "" until it starts running.
+   */
+  node_id?: string;
 }
 
 //////////
@@ -693,6 +697,11 @@ export interface Project {
   id: string;
   name: string;
   created_at: string /* RFC 3339 */;
+  /**
+   * NodeID is the App Node its Apps run on, set when it is created and
+   * never changed.
+   */
+  node_id: string;
 }
 
 //////////

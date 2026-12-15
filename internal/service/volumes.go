@@ -84,10 +84,14 @@ func (d *Deployer) Volumes(ctx context.Context, appID string) ([]VolumeUsage, er
 	if err != nil {
 		return nil, err
 	}
+	_, rt, err := d.appNode(ctx, app)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]VolumeUsage, 0, len(app.Volumes))
 	// shortcut: one docker system df per Volume, about a second each; read them all in one call if Apps get many Volumes.
 	for _, v := range app.Volumes {
-		size, err := d.deps.Runtime.VolumeSize(ctx, volumeName(appID, v.ID))
+		size, err := rt.VolumeSize(ctx, volumeName(appID, v.ID))
 		if err != nil {
 			return nil, fmt.Errorf("storage used by volume %s: %w", v.ID, err)
 		}
@@ -110,8 +114,9 @@ func mounts(app domain.App) []Mount {
 // dropRemovedVolumes deletes the files and records of app's Volumes that
 // were removed when its new live container started (so it doesn't mount
 // them) and still are: the container before it is retired by now. One
-// Docker can't remove yet is left for the next go-live.
-func (d *Deployer) dropRemovedVolumes(ctx context.Context, started domain.App) {
+// Docker can't remove yet is left for the next go-live. rt is the
+// Runtime of the App Node the container started on.
+func (d *Deployer) dropRemovedVolumes(ctx context.Context, rt Runtime, started domain.App) {
 	d.volumes.Lock()
 	defer d.volumes.Unlock()
 	now, err := d.deps.Apps.GetApp(ctx, started.ID)
@@ -123,7 +128,7 @@ func (d *Deployer) dropRemovedVolumes(ctx context.Context, started domain.App) {
 		if was, ok := domain.FindVolume(started.Volumes, v.ID); !ok || !was.Removed || !v.Removed {
 			continue
 		}
-		if err := d.deps.Runtime.RemoveVolume(ctx, volumeName(started.ID, v.ID)); err != nil {
+		if err := rt.RemoveVolume(ctx, volumeName(started.ID, v.ID)); err != nil {
 			d.deps.Log.Warn("remove volume", "app", started.ID, "volume", v.ID, "err", err)
 			continue
 		}

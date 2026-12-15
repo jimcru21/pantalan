@@ -25,6 +25,8 @@ import (
 type NodeService struct {
 	nodes  NodeRepository
 	agents NodeAgentVersion
+	// projects are read for those on an App Node, which can't be removed.
+	projects ProjectRepository
 
 	mu    sync.Mutex
 	links map[string]NodeLink // by Node ID, while its Node agent is connected
@@ -53,11 +55,11 @@ type pendingSecret struct {
 	proved bool
 }
 
-func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
+func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents NodeAgentVersion) *NodeService {
 	if agents.After == nil {
 		agents.After = time.After
 	}
-	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
+	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -283,8 +285,8 @@ func (s *NodeService) link(id string) (NodeLink, error) {
 // its Node agent, if connected, to take itself off the Node. Builds take
 // it into account from the next Deployment; those running end on their
 // own. A Node that can't be reached is removed all the same. Remove
-// refuses the App Node, the Node Pantalan is installed on, and a Node
-// being set up.
+// refuses the Node Pantalan is installed on, a Node being set up, and an
+// App Node any Project is on, naming them.
 func (s *NodeService) Remove(ctx context.Context, id string) error {
 	n, err := s.nodes.GetNode(ctx, id)
 	if err != nil {
@@ -298,6 +300,19 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	s.mu.Unlock()
 	if n.State == domain.NodeSettingUp || again {
 		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, n.Name)
+	}
+	projects, err := s.projects.ListProjects(ctx)
+	if err != nil {
+		return err
+	}
+	var on []string
+	for _, p := range projects {
+		if p.NodeID == id {
+			on = append(on, p.Name)
+		}
+	}
+	if len(on) > 0 {
+		return fmt.Errorf("%w: %s runs the Projects %s; delete them first", domain.ErrConflict, n.Name, strings.Join(on, ", "))
 	}
 	if err := s.nodes.DeleteNode(ctx, id); err != nil {
 		return err

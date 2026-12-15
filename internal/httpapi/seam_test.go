@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -79,7 +80,10 @@ type seam struct {
 	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks, releaseTicks chan time.Time
 
 	runtime *fakeRuntime
-	builder *fakeBuilder
+	// appNodes are the added App Nodes' Docker, by Node ID (appNode).
+	appNodes   map[string]*fakeRuntime
+	appNodesMu sync.Mutex
+	builder    *fakeBuilder
 	// nodeBuilder builds on the Build Node, through the socket Pantalan
 	// serves its Docker on.
 	nodeBuilder *fakeBuilder
@@ -295,6 +299,14 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		SettleAfter:        s.settleAfter,
 		HashAfter:          s.hashWait.After,
 	}
+	s.edges.AppNodeSockets = shortDir(t)
+	s.edges.AppNodeRuntime = func(id, socket string) service.Runtime {
+		r := s.appNode(id)
+		r.mu.Lock()
+		r.via = socket
+		r.mu.Unlock()
+		return r
+	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
 		s.edges.Router = s.proxy
@@ -309,6 +321,23 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.client = s.srv.Client()
 	s.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return s
+}
+
+// appNode is the Docker of the added App Node with ID id: a fakeRuntime
+// that runs each container through the socket Pantalan serves that
+// Node's Docker on, so through its Node agent's link.
+func (s *seam) appNode(id string) *fakeRuntime {
+	s.appNodesMu.Lock()
+	defer s.appNodesMu.Unlock()
+	if s.appNodes == nil {
+		s.appNodes = map[string]*fakeRuntime{}
+	}
+	r, ok := s.appNodes[id]
+	if !ok {
+		r = newFakeRuntime()
+		s.appNodes[id] = r
+	}
+	return r
 }
 
 // start starts Pantalan on s.edges and serves its handlers. It returns

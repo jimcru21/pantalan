@@ -45,6 +45,9 @@ type Deployment struct {
 	DockerfilePath string    `json:"dockerfile_path,omitempty"`
 	DockerContext  string    `json:"docker_context,omitempty"`
 	BuildStage     string    `json:"build_stage,omitempty"`
+
+	// NodeID is the App Node it runs on, "" until it starts running.
+	NodeID string `json:"node_id,omitempty"`
 }
 
 // ValidateRef rejects refs that git would parse as a flag.

@@ -9,11 +9,11 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const projectColumns = `id, name, created_at`
+const projectColumns = `id, name, created_at, node_id`
 
 func (s *Store) CreateProject(ctx context.Context, p domain.Project) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?)`,
-		p.ID, p.Name, formatTime(p.CreatedAt))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO projects (`+projectColumns+`) VALUES (?, ?, ?, ?)`,
+		p.ID, p.Name, formatTime(p.CreatedAt), p.NodeID)
 	if isUniqueViolation(err) {
 		return projectNameTaken(p.Name)
 	}
@@ -74,7 +74,7 @@ func scanProject(row scanner) (domain.Project, error) {
 		p         domain.Project
 		createdAt string
 	)
-	if err := row.Scan(&p.ID, &p.Name, &createdAt); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &createdAt, &p.NodeID); err != nil {
 		return domain.Project{}, err
 	}
 	var err error
