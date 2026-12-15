@@ -156,6 +156,7 @@ type SSHSession interface {
 	HostKey() string
 	// Run runs cmd with stdin (nil for none), its output and errors to
 	// out, until it exits or ctx ends; an exit other than 0 is an error.
+	// Once ctx ends, the session is closed: sign in again to run more.
 	Run(ctx context.Context, cmd string, stdin io.Reader, out io.Writer) error
 	Close() error
 }

@@ -105,7 +105,10 @@ func (s *session) Run(ctx context.Context, cmd string, stdin io.Reader, out io.W
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		sess.Close()
+		// Closing only the session can block for good: a stdin write
+		// stuck on a full TCP buffer holds the connection's write lock.
+		s.client.Close()
+		<-done // so nothing is written to out once Run has returned
 		return ctx.Err()
 	}
 }

@@ -531,6 +531,10 @@ func (r *setupRun) checkUser(ctx context.Context) error {
 	return nil
 }
 
+// copyStall is how long the binary's copy may send nothing before setup
+// gives up on it: a network that drops large packets stalls it for good.
+const copyStall = 60 * time.Second
+
 func (r *setupRun) copyBinary(ctx context.Context) error {
 	bin, err := r.s.deps.Binary()
 	if err != nil {
@@ -538,7 +542,44 @@ func (r *setupRun) copyBinary(ctx context.Context) error {
 	}
 	defer bin.Close()
 	r.added = append(r.added, agentBinary)
-	return r.remote(ctx, "sh -c 'cat > "+agentBinary+".new && chmod 0755 "+agentBinary+".new && mv -f "+agentBinary+".new "+agentBinary+"'", bin)
+	stalled := fmt.Errorf("the server stopped receiving data for %.0f seconds: check the network between Pantalan and %s, such as a firewall or an MTU that drops large packets", copyStall.Seconds(), r.req.Address)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	sent := make(chan struct{}, 1)
+	go func() {
+		timeout := r.s.deps.After(copyStall)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sent:
+				timeout = r.s.deps.After(copyStall)
+			case <-timeout:
+				cancel(stalled)
+				return
+			}
+		}
+	}()
+	err = r.remote(ctx, "sh -c 'cat > "+agentBinary+".new && chmod 0755 "+agentBinary+".new && mv -f "+agentBinary+".new "+agentBinary+"'", progress{bin, sent})
+	if err != nil && context.Cause(ctx) == stalled {
+		return stalled
+	}
+	return err
+}
+
+// progress signals sent each time the copy takes more of r: SSH reads
+// stdin again only once what it read before is sent.
+type progress struct {
+	r    io.Reader
+	sent chan<- struct{}
+}
+
+func (p progress) Read(b []byte) (int, error) {
+	select {
+	case p.sent <- struct{}{}:
+	default:
+	}
+	return p.r.Read(b)
 }
 
 func (r *setupRun) waitForAgent(ctx context.Context) error {
@@ -587,6 +628,9 @@ func (r *setupRun) remote(ctx context.Context, cmd string, stdin io.Reader) erro
 	if err == nil {
 		return nil
 	}
+	if ctx.Err() != nil { // the SSH port closed the connection
+		r.conn = nil
+	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
 		return errors.New(strings.TrimPrefix(last, "pantalan-install: "))
@@ -619,10 +663,18 @@ func (r *setupRun) putBack(ctx context.Context) {
 // removeAdded removes, as far as it can, the Node agent's files setup
 // added. It never removes Docker.
 func (r *setupRun) removeAdded(ctx context.Context) {
-	if r.conn == nil || len(r.added) == 0 {
+	if len(r.added) == 0 {
 		return
 	}
 	fmt.Fprintln(r.log, "==> Removing what setup added to the server")
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if r.conn == nil { // closed when a step was cut off
+		if err := r.signIn(ctx); err != nil {
+			fmt.Fprintf(r.log, "Couldn't sign in again to remove them: %v\n", err)
+			return
+		}
+	}
 	var script []string
 	for _, path := range slices.Backward(r.added) { // the Node agent stopped first
 		switch path {
