@@ -81,7 +81,7 @@ func stallingServer(t *testing.T) string {
 		}
 		go ssh.DiscardRequests(reqs)
 		for nch := range chans {
-			ch, chReqs, err := nch.Accept()
+			_, chReqs, err := nch.Accept() // its data is never read
 			if err != nil {
 				return
 			}
@@ -93,7 +93,6 @@ func stallingServer(t *testing.T) string {
 					}
 				}
 			}()
-			_ = ch
 		}
 	}()
 	return l.Addr().String()

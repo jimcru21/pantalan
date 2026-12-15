@@ -69,7 +69,8 @@ type NodeSetupDeps struct {
 	// Notifications records a first setup that failed.
 	Notifications *NotificationService
 	Log           *slog.Logger
-	// After times the wait for the Node agent; nil means time.After.
+	// After times the wait for the Node agent and a stalled binary copy;
+	// nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
 
@@ -570,7 +571,7 @@ func (r *setupRun) copyBinary(ctx context.Context) error {
 // progress signals sent each time the copy takes more of r: SSH reads
 // stdin again only once what it read before is sent.
 type progress struct {
-	r    io.Reader
+	src  io.Reader
 	sent chan<- struct{}
 }
 
@@ -579,7 +580,7 @@ func (p progress) Read(b []byte) (int, error) {
 	case p.sent <- struct{}{}:
 	default:
 	}
-	return p.r.Read(b)
+	return p.src.Read(b)
 }
 
 func (r *setupRun) waitForAgent(ctx context.Context) error {
@@ -660,6 +661,9 @@ func (r *setupRun) putBack(ctx context.Context) {
 	}
 }
 
+// removeWait bounds removing what setup added, signing in again included.
+const removeWait = time.Minute
+
 // removeAdded removes, as far as it can, the Node agent's files setup
 // added. It never removes Docker.
 func (r *setupRun) removeAdded(ctx context.Context) {
@@ -667,7 +671,7 @@ func (r *setupRun) removeAdded(ctx context.Context) {
 		return
 	}
 	fmt.Fprintln(r.log, "==> Removing what setup added to the server")
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, removeWait)
 	defer cancel()
 	if r.conn == nil { // closed when a step was cut off
 		if err := r.signIn(ctx); err != nil {
