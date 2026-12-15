@@ -399,11 +399,19 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	}
 	if err != nil {
 		c.log.Warn("certificate request failed", "domain", hostname, "authority", r.authority, "err", err)
-		c.fail(hostname, r, r.cert.ExpiresAt, err)
+		switch renewing := r.cert.Status == domain.CertificateIssued; {
+		case renewing && r.cert.ExpiresAt.Sub(c.now()) > nearExpiry:
+			// It stays issued, and the daily CheckExpiry tries again, as
+			// autocert would.
+		case renewing:
+			c.failNearExpiry(hostname, r, *r.cert.ExpiresAt, err)
+		default:
+			c.fail(hostname, r, r.cert.ExpiresAt, err)
+		}
 		return
 	}
 	if expires.Sub(c.now()) <= nearExpiry {
-		c.failNearExpiry(hostname, r, expires)
+		c.failNearExpiry(hostname, r, expires, nil)
 		return
 	}
 	c.log.Info("certificate issued", "domain", hostname, "authority", r.authority, "expires", expires)
@@ -454,11 +462,16 @@ func (c *CertificateService) appOf(ctx context.Context, hostname string) (domain
 }
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
-// has not been renewed. Call it with c.mu held.
-func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time) {
+// has not been renewed, the last renewal failing with cause when known.
+// Call it with c.mu held.
+func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time, cause error) {
 	c.log.Warn("certificate near expiry is not renewed", "domain", hostname, "authority", r.authority, "expires", expires)
 	r.served = r.authority
-	c.fail(hostname, r, issued(expires).ExpiresAt, fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339)))
+	err := fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339))
+	if cause != nil {
+		err = fmt.Errorf("%w: %w", err, cause)
+	}
+	c.fail(hostname, r, issued(expires).ExpiresAt, err)
 }
 
 // fail turns r failed with err, still serving the Certificate expiring
@@ -519,7 +532,8 @@ func (c *CertificateService) notify(hostname string, failure error) {
 // autocert renews it in the background and reports a failed renewal to
 // no one. A Certificate near expiry turns its Domain failed, and is
 // retried as a failed request is. A Cloudflare Origin CA Certificate,
-// which no autocert renews, is renewed from 30 days before it expires.
+// which no autocert renews, is renewed here from 30 days before it
+// expires, a failed renewal turning it failed only once near expiry.
 func (c *CertificateService) CheckExpiry(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -536,12 +550,12 @@ func (c *CertificateService) CheckExpiry(ctx context.Context) {
 			expires = *r.cert.ExpiresAt
 		}
 		if r.authority == domain.AuthorityCloudflareOriginCA && expires.Sub(c.now()) <= originRenewal {
-			r.cert = domain.Certificate{Status: domain.CertificatePending, ExpiresAt: issued(expires).ExpiresAt}
+			r.cert = issued(expires) // while it renews, as Let's Encrypt's does
 			go c.obtain(context.WithoutCancel(ctx), hostname, r)
 			continue
 		}
 		if expires.Sub(c.now()) <= nearExpiry {
-			c.failNearExpiry(hostname, r, expires)
+			c.failNearExpiry(hostname, r, expires, nil)
 		} else {
 			r.cert = issued(expires)
 		}
