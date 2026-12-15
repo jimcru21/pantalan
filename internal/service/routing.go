@@ -30,7 +30,7 @@ type domainRouting struct {
 // previous live Deployment's upstream (none when it has none), and
 // returns the serving hostnames it routed and the App as it read it. The Domains are read again here, because they may have
 // changed while the Deployment built. A Domain moving to another App
-// Node stops being served by the one before.
+// Node stops being served by the one before, and its DNS record switches.
 func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
 	d.routing.Lock()
 	defer d.routing.Unlock()
@@ -65,6 +65,9 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 		d.pushDomains(ctx, before.node)
 	}
 	if wasServing && before.node != now.node {
+		if d.deps.DNS != nil {
+			d.deps.DNS.Switch(ctx, app.ProjectID, app.Domains)
+		}
 		for _, dom := range app.Domains {
 			d.deps.Certificates.track(ctx, now.node, dom) // requested anew on its new App Node
 		}

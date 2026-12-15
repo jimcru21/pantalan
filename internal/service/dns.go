@@ -140,6 +140,21 @@ func (s *DNSService) keep(ctx context.Context, projectID, hostname string) (bool
 	return true, nil
 }
 
+// Switch points the record Pantalan keeps of each of the Domains of the
+// Project with ID projectID, moved there from another App Node, at the
+// Public IP of its App Node now, as Keep does. A Domain whose record it
+// doesn't keep is left as it is.
+func (s *DNSService) Switch(ctx context.Context, projectID string, domains []domain.Domain) {
+	for _, d := range domains {
+		s.mu.Lock()
+		managed := s.managed[d.Hostname]
+		s.mu.Unlock()
+		if managed {
+			s.Keep(ctx, projectID, d.Hostname)
+		}
+	}
+}
+
 // Drop deletes the marked records of Domain hostname, removed, and no
 // other. A failure is logged.
 func (s *DNSService) Drop(ctx context.Context, hostname string) {

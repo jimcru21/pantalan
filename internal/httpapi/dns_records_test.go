@@ -232,3 +232,75 @@ func TestTheDashboardDomainAndRenamingANodeTouchNoRecord(t *testing.T) {
 
 	s.wantRecords()
 }
+
+// moveToNodeB has app's Project moved to a Project on a new App Node
+// node-b, whose Public IP is nodeBIP, through the API.
+func (s *seam) moveToNodeB(app string) {
+	s.t.Helper()
+	node, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set(nodeBIP)
+	s.backendOn(node)
+	target := s.createProjectOn("Elsewhere", node)
+	if got := s.editApp(app, "shop", target, "shop"); got.status != http.StatusOK {
+		s.t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
+	}
+}
+
+const nodeBIP = "198.51.100.20"
+
+func TestMovingALiveAppToAnotherAppNodeSwitchesItsMarkedRecordsOnceItIsLiveThere(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	manual := fakeRecord{Zone: "z1", ID: "manual", Type: "A", Name: "blog.example.com", Content: publicIP}
+	s.cloudflare.record(fakeRecord{Zone: "z1", ID: "cname", Type: "CNAME", Name: "blog.example.com", Content: "blogs.example.net"})
+	s.mustAddDomain(app, "blog.example.com")
+	s.cloudflare.record(manual)
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+
+	s.moveToNodeB(app)
+
+	// The first Node serves it until it is live on node-b.
+	s.wantRecords(marked("z1", "rec1", "shop.example.com"),
+		fakeRecord{Zone: "z1", ID: "cname", Type: "CNAME", Name: "blog.example.com", Content: "blogs.example.net"}, manual)
+	s.runQueued()
+	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true},
+		fakeRecord{Zone: "z1", ID: "cname", Type: "CNAME", Name: "blog.example.com", Content: "blogs.example.net"}, manual)
+	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if st := dnsRecordOf(t, got, "shop.example.com"); st != "managed" {
+		t.Errorf("dns record after the move = %q, want managed", st)
+	}
+}
+
+func TestMovingAnAppWithNothingLiveToAnotherAppNodeSwitchesItsMarkedRecordsAtOnce(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+
+	s.moveToNodeB(app)
+
+	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true})
+}
+
+func TestMovingAnAppWithinItsAppNodeChangesNoRecord(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	s.deployed(app)
+	s.cloudflare.fail("503 Service Unavailable") // any call to Cloudflare would fail
+	target := s.createProjectOn("Elsewhere", domain.FirstNodeID)
+
+	if got := s.editApp(app, "shop", target, "shop"); got.status != http.StatusOK {
+		t.Fatalf("PUT a move = %d %q", got.status, got.body)
+	}
+	s.runQueued()
+
+	s.cloudflare.fail("")
+	s.wantRecords(marked("z1", "rec1", "shop.example.com"))
+	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if st := dnsRecordOf(t, got, "shop.example.com"); st != "managed" {
+		t.Errorf("dns record after the move = %q, want managed", st)
+	}
+}
