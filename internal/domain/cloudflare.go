@@ -38,6 +38,21 @@ type CloudflareZone struct {
 	Name string `json:"name"`
 }
 
+// CloudflareSSLMode is a zone's SSL mode as Cloudflare's API names it
+// (off, flexible, full, strict), or SSLModeUnchecked. Anything but
+// SSLModeStrict is a warning for a Domain on Cloudflare Origin CA: in
+// flexible, Cloudflare reaches it over plain HTTP and the redirect to
+// HTTPS loops. Pantalan never changes it.
+type CloudflareSSLMode string
+
+const (
+	// SSLModeStrict is "Full (strict)" in Cloudflare's dashboard.
+	SSLModeStrict CloudflareSSLMode = "strict"
+	// SSLModeUnchecked: the mode couldn't be read, as when the token
+	// lacks Zone Settings Read.
+	SSLModeUnchecked CloudflareSSLMode = "unchecked"
+)
+
 // CloudflarePermission is a permission of a Cloudflare API token that
 // Pantalan uses, named as Cloudflare's dashboard names it.
 type CloudflarePermission string

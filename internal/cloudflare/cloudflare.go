@@ -144,6 +144,14 @@ func (c *Client) DeleteRecord(ctx context.Context, token, zoneID, id string) err
 	return err
 }
 
+func (c *Client) SSLMode(ctx context.Context, token, zoneID string) (domain.CloudflareSSLMode, error) {
+	var out struct {
+		Value domain.CloudflareSSLMode `json:"value"`
+	}
+	_, err := c.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(zoneID)+"/settings/ssl", token, nil, &out)
+	return out.Value, err
+}
+
 // originValidity is the days a Cloudflare Origin CA certificate is
 // valid: 15 years, the most Cloudflare signs.
 const originValidity = 5475

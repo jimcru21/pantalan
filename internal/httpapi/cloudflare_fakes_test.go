@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -30,10 +31,12 @@ type fakeCloudflare struct {
 	// signed are the hostnames of the Origin CA certificates signed, the
 	// nth with serial n+1; revoked, the serials revoked.
 	signed, revoked []string
+	// sslModes are the zones' SSL modes by zone ID; strict when unset.
+	sslModes map[string]string
 }
 
 func newFakeCloudflare() *fakeCloudflare {
-	return &fakeCloudflare{tokens: map[string]domain.CloudflareConnection{}}
+	return &fakeCloudflare{tokens: map[string]domain.CloudflareConnection{}, sslModes: map[string]string{}}
 }
 
 // token makes token known, seeing and lacking what conn says.
@@ -174,4 +177,29 @@ func (c *fakeCloudflare) DeleteRecord(_ context.Context, _, zoneID, id string) e
 	}
 	c.records = slices.DeleteFunc(c.records, func(r fakeRecord) bool { return r.Zone == zoneID && r.ID == id })
 	return nil
+}
+
+// setSSLMode sets zone's SSL mode, as if the Admin did in Cloudflare.
+func (c *fakeCloudflare) setSSLMode(zone, mode string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sslModes[zone] = mode
+}
+
+// sslModeNow is zone's SSL mode, strict unless set: the fake, like the
+// port, has no way to change it.
+func (c *fakeCloudflare) sslModeNow(zone string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cmp.Or(c.sslModes[zone], "strict")
+}
+
+func (c *fakeCloudflare) SSLMode(_ context.Context, _, zoneID string) (domain.CloudflareSSLMode, error) {
+	c.mu.Lock()
+	failure := c.failure
+	c.mu.Unlock()
+	if failure != "" {
+		return "", fmt.Errorf("%w: %s", service.ErrCloudflare, failure)
+	}
+	return domain.CloudflareSSLMode(c.sslModeNow(zoneID)), nil
 }

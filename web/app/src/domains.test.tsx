@@ -611,6 +611,51 @@ describe("a Domain's DNS record", () => {
   });
 });
 
+describe("a Domain's Cloudflare SSL mode", () => {
+  const originCA = (hostname: string, mode?: string) =>
+    aDomain({
+      hostname,
+      certificate_authority: "cloudflare-origin-ca",
+      ...(mode && { cloudflare_ssl_mode: mode }),
+    });
+  const row = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" }))
+      .getAllByRole("listitem")
+      .find((r) => within(r).queryByRole("link", { name: hostname }))!;
+
+  it("warns on an Origin CA row whose zone isn't on Full (strict), naming the mode", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          originCA("shop.example.com", "flexible"),
+          originCA("www.shop.example.com", "strict"),
+          aDomain({ hostname: "le.shop.example.com" }),
+        ],
+      }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(row("shop.example.com")).toHaveTextContent(
+      "Cloudflare's SSL mode for this zone is Flexible, not Full (strict)",
+    );
+    expect(row("www.shop.example.com")).not.toHaveTextContent(/SSL mode/);
+    expect(row("le.shop.example.com")).not.toHaveTextContent(/SSL mode/);
+  });
+
+  it("says on an Origin CA row when the mode couldn't be checked", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [originCA("shop.example.com", "unchecked")] }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(row("shop.example.com")).toHaveTextContent(
+      "Couldn't check Cloudflare's SSL mode for this zone",
+    );
+    expect(row("shop.example.com")).toHaveTextContent("Zone Settings Read");
+  });
+});
+
 describe("an App's Domain link", () => {
   it("in the header, is the oldest Domain over http, with +N for the rest", async () => {
     renderApp("/apps/app7", { api: appPageApi(app, [aDeployment({ app_id: "app7" })]) });

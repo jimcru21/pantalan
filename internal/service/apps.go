@@ -355,7 +355,7 @@ func (s *AppService) Get(ctx context.Context, id string) (domain.App, error) {
 	app, err := s.apps.GetApp(ctx, id)
 	if err == nil {
 		s.certs.fill(&app)
-		s.dns.fill(&app)
+		s.dns.fill(ctx, &app)
 	}
 	return app, err
 }
@@ -366,7 +366,7 @@ func (s *AppService) List(ctx context.Context) ([]domain.App, error) {
 	apps, err := s.apps.ListApps(ctx)
 	for i := range apps {
 		s.certs.fill(&apps[i])
-		s.dns.fill(&apps[i])
+		s.dns.fill(ctx, &apps[i])
 	}
 	return apps, err
 }
