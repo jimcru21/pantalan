@@ -58,6 +58,7 @@ func (p *Proxy) SetRoute(host, app, upstream string) {
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.SetXForwarded()
+			forwardCloudflareClient(r)
 			r.Out.Host = r.In.Host // apps see their public domain, not 127.0.0.1
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
