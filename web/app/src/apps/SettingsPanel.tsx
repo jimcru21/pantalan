@@ -126,7 +126,12 @@ export function GroupPanel({
       pending={update.isPending}
       busy={busy}
       error={other}
-      saved={update.isSuccess && savedText}
+      saved={
+        update.isSuccess &&
+        (update.data.moved_to_public_ip
+          ? `Saved. The App now runs on another App Node: point its Domains' DNS A records at ${update.data.moved_to_public_ip}.`
+          : savedText)
+      }
     >
       {children(
         {
