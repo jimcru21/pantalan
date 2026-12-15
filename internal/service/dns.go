@@ -369,7 +369,8 @@ func (s *DNSService) CheckOriginCA(ctx context.Context, hostname string) error {
 	return nil
 }
 
-// manages reports whether Pantalan keeps Domain hostname's record.
+// manages reports whether Pantalan keeps Domain hostname's record,
+// managed, failed or in conflict.
 func (s *DNSService) manages(hostname string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

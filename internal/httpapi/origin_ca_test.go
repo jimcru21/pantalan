@@ -189,9 +189,9 @@ func TestAFailedOriginCARequestNotifies(t *testing.T) {
 	if !strings.Contains(cert["error"].(string), "Internal error") {
 		t.Errorf("certificate = %v, want Cloudflare's error", cert)
 	}
-	// Cloudflare failing fails the DNS record too, which notifies apart.
+	// The DNS record's write fails too and notifies of its own.
 	ns := s.listNotifications()
-	if i := slices.IndexFunc(ns, func(n notification) bool { return n.Kind == "certificate_failed" }); i < 0 || ns[i].Subject.AppID != app {
+	if !slices.ContainsFunc(ns, func(n notification) bool { return n.Kind == "certificate_failed" && n.Subject.AppID == app }) {
 		t.Errorf("Notifications = %+v, want a certificate_failed of shop.example.com", ns)
 	}
 }
