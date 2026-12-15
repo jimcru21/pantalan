@@ -2,22 +2,34 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
 // fakeCloudflare is Cloudflare's API: the tokens it knows, each with what
-// it sees and lacks, and the zones' DNS records, whatever token asks.
+// it sees and lacks, the zones' DNS records, and the Origin CA
+// certificates it signed and revoked, whatever token asks.
 type fakeCloudflare struct {
 	mu      sync.Mutex
 	tokens  map[string]domain.CloudflareConnection
 	failure string // non-empty: every call fails with it
 	records []fakeRecord
 	lastID  int
+	now     func() time.Time // when it signs
+	// signed are the hostnames of the Origin CA certificates signed, the
+	// nth with serial n+1; revoked, the serials revoked.
+	signed, revoked []string
 }
 
 func newFakeCloudflare() *fakeCloudflare {
@@ -106,6 +118,52 @@ func (c *fakeCloudflare) WriteRecord(_ context.Context, _, zoneID, id, hostname,
 	}
 	c.records[i] = r
 	return nil
+}
+
+func (c *fakeCloudflare) SignOriginCertificate(_ context.Context, _, hostname string, csr []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failure != "" {
+		return nil, fmt.Errorf("%w: %s", service.ErrCloudflare, c.failure)
+	}
+	block, _ := pem.Decode(csr)
+	if block == nil {
+		return nil, fmt.Errorf("%w: POST /certificates: 400 not a CSR", service.ErrCloudflare)
+	}
+	req, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	c.signed = append(c.signed, hostname)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(int64(len(c.signed))), DNSNames: []string{hostname},
+		NotBefore: c.now(), NotAfter: c.now().AddDate(0, 0, 5475)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, req.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
+}
+
+func (c *fakeCloudflare) RevokeOriginCertificate(_ context.Context, _, serial string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failure != "" {
+		return fmt.Errorf("%w: %s", service.ErrCloudflare, c.failure)
+	}
+	c.revoked = append(c.revoked, serial)
+	return nil
+}
+
+// originCertificates are the hostnames of the Origin CA certificates
+// signed, oldest first, and the serials of those revoked.
+func (c *fakeCloudflare) originCertificates() (signed, revoked []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.signed), slices.Clone(c.revoked)
 }
 
 func (c *fakeCloudflare) DeleteRecord(_ context.Context, _, zoneID, id string) error {

@@ -243,3 +243,40 @@ func TestWriteRecordCreatesOrOverwritesAMarkedARecord(t *testing.T) {
 		t.Errorf("writes = %q, want %q", writes, want)
 	}
 }
+
+func TestSignOriginCertificateAsksForA15YearECDSACertificateForTheHostnameAndRevokeRevokesIt(t *testing.T) {
+	var requests []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer cf-token" {
+			refuse(w, http.StatusForbidden, 9109, "Invalid access token")
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, r.Method+" "+r.URL.Path+" "+string(body))
+		switch r.Method {
+		case http.MethodPost:
+			answer(w, http.StatusOK, `{"id":"1234","certificate":"-----BEGIN CERTIFICATE-----\nsigned\n-----END CERTIFICATE-----\n","expires_on":"2041-12-11 05:20:00 +0000 UTC"}`)
+		case http.MethodDelete:
+			answer(w, http.StatusOK, `{"id":"1234","revoked_at":"2026-12-15T18:43:47.928893Z"}`)
+		}
+	})
+
+	chain, err := c.SignOriginCertificate(t.Context(), "cf-token", "shop.example.com", []byte("-----BEGIN CERTIFICATE REQUEST-----\ncsr\n-----END CERTIFICATE REQUEST-----\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "-----BEGIN CERTIFICATE-----\nsigned\n-----END CERTIFICATE-----\n"; string(chain) != want {
+		t.Errorf("chain = %q, want %q", chain, want)
+	}
+	if err := c.RevokeOriginCertificate(t.Context(), "cf-token", "1234"); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		`POST /certificates {"csr":"-----BEGIN CERTIFICATE REQUEST-----\ncsr\n-----END CERTIFICATE REQUEST-----\n","hostnames":["shop.example.com"],"request_type":"origin-ecc","requested_validity":5475}`,
+		"DELETE /certificates/1234 ",
+	}
+	if !reflect.DeepEqual(requests, want) {
+		t.Errorf("requests = %q, want %q", requests, want)
+	}
+}

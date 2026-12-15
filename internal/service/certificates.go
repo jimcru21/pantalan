@@ -16,6 +16,28 @@ import (
 // Certificates is where Domains' Certificates come from: the certificate
 // authorities, and the files they leave.
 type Certificates interface {
+	IssuedCertificates
+
+	// Request, Install and Discard are for Cloudflare Origin CA, whose
+	// Certificates Pantalan has signed (ADR 0015); Obtain is for the
+	// others.
+
+	// Request makes and keeps a new private key for hostname's
+	// Certificate from authority, and returns its CSR, in PEM. The key
+	// never leaves where it is made.
+	Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) (csr []byte, err error)
+	// Install keeps chain, in PEM, signed for the key of hostname's latest
+	// Request, as its Certificate from authority, and returns when it
+	// expires.
+	Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (expires time.Time, err error)
+	// Discard deletes hostname's Certificate from authority and its keys,
+	// and returns its serial number in decimal; "" when none was held.
+	Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (serial string, err error)
+}
+
+// IssuedCertificates are the Certificates the authorities that issue
+// their own (Let's Encrypt) give, and the files of every authority.
+type IssuedCertificates interface {
 	// Obtain requests a Certificate for hostname from authority and
 	// returns when it expires once it is issued, or the authority's error.
 	// It may take minutes.
@@ -38,13 +60,18 @@ const (
 	lastRetry  = time.Hour
 )
 
+// originRenewal is how long before it expires a Cloudflare Origin CA
+// Certificate is renewed: no autocert does that, so Pantalan does, as
+// autocert does Let's Encrypt's.
+const originRenewal = 30 * 24 * time.Hour
+
 // nearExpiry is how long before it expires a Certificate whose renewal
 // keeps failing turns its Domain failed. autocert renews from 30 days
 // before, so by then renewal has been failing for weeks.
 const nearExpiry = 7 * 24 * time.Hour
 
-// CertificateService gets each Domain that's on and has a Let's Encrypt
-// authority its Certificate, whether or not its App is live, retries a
+// CertificateService gets each Domain that's on and has an authority
+// other than none its Certificate, whether or not its App is live, retries a
 // failed request, and keeps how each stands. That is held in memory
 // only: Recover rebuilds it at startup from the Certificates held.
 type CertificateService struct {
@@ -52,6 +79,8 @@ type CertificateService struct {
 	projects      ProjectRepository
 	notifications *NotificationService
 	certs         Certificates
+	connections   CloudflareConnections
+	cloudflare    Cloudflare
 	nodes         *NodeService
 	log           *slog.Logger
 	now           func() time.Time
@@ -106,10 +135,14 @@ type CertificateDeps struct {
 	// Notifications records a Notification for each failed Certificate
 	// request; nil records none.
 	Notifications *NotificationService
+	// Connections and Cloudflare sign and revoke the Cloudflare Origin CA
+	// Certificates, through the Cloudflare Connection.
+	Connections CloudflareConnections
+	Cloudflare  Cloudflare
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, nodes: deps.Nodes, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, nodes: deps.Nodes, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -165,7 +198,7 @@ func (c *CertificateService) certificatesOn(node string) Certificates {
 
 // Track takes up d, a Domain of an App in the Project with ID projectID,
 // as it is stored now, on that Project's App Node. A Domain that's on
-// with a Let's Encrypt authority is issued when its Certificate is held,
+// with an authority other than none is issued when its Certificate is held,
 // however near its expiry (the daily CheckExpiry judges that), or else
 // requested in the background; Track never waits for that. A failed one
 // is requested again at once, its retries starting over, as is one whose
@@ -231,7 +264,7 @@ func (c *CertificateService) Retry(ctx context.Context, projectID string, d doma
 	case !d.Enabled:
 		return domain.ConflictingField("enabled", "the Domain is off: turn it on to get its Certificate")
 	case !d.GetsCertificate():
-		return domain.ConflictingField("certificate_authority", "the Domain gets no Certificate: pick a Let's Encrypt authority")
+		return domain.ConflictingField("certificate_authority", "the Domain gets no Certificate: pick a Certificate authority")
 	}
 	c.Track(ctx, projectID, d)
 	return nil
@@ -254,10 +287,76 @@ func (c *CertificateService) Drop(ctx context.Context, projectID, hostname strin
 		c.log.Warn("the certificates of a removed domain stay on its App Node, which can't be reached", "domain", hostname, "node", node)
 		return nil
 	}
+	c.revoke(ctx, certs, hostname)
 	if err := certs.Forget(ctx, hostname); err != nil {
 		return fmt.Errorf("delete the certificates of %s: %w", hostname, err)
 	}
 	return nil
+}
+
+// Revoke deletes the Cloudflare Origin CA Certificate of hostname, a
+// Domain of an App in the Project with ID projectID that has left that
+// authority, from its App Node, and has Cloudflare revoke it in the
+// background. A failure is logged, and blocks nothing.
+func (c *CertificateService) Revoke(ctx context.Context, projectID, hostname string) {
+	node := projectNode(ctx, c.projects, projectID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.hosts[hostname]; ok {
+		node = r.node
+		if r.served == domain.AuthorityCloudflareOriginCA { // a switch: it is no longer served meanwhile
+			r.served, r.cert.ExpiresAt = domain.AuthorityNone, nil
+		}
+	}
+	if certs := c.certificatesOn(node); certs != nil {
+		c.revoke(ctx, certs, hostname)
+	} else {
+		c.log.Warn("the Origin CA certificate of a domain stays unrevoked on its App Node, which can't be reached", "domain", hostname, "node", node)
+	}
+}
+
+// revoke deletes hostname's Cloudflare Origin CA Certificate from certs,
+// if they hold one, and has Cloudflare revoke it in the background. Call
+// it with c.mu held.
+func (c *CertificateService) revoke(ctx context.Context, certs Certificates, hostname string) {
+	serial, err := certs.Discard(ctx, hostname, domain.AuthorityCloudflareOriginCA)
+	if err != nil || serial == "" {
+		if err != nil {
+			c.log.Warn("delete an Origin CA certificate", "domain", hostname, "err", err)
+		}
+		return
+	}
+	go func() {
+		ctx := context.WithoutCancel(ctx)
+		conn, err := c.connections.CloudflareConnection(ctx)
+		if err == nil {
+			err = c.cloudflare.RevokeOriginCertificate(ctx, conn.Token, serial)
+		}
+		if err != nil {
+			c.log.Warn("revoke an Origin CA certificate", "domain", hostname, "serial", serial, "err", err)
+		}
+	}()
+}
+
+// signOrigin gets hostname a Cloudflare Origin CA Certificate on certs:
+// its key and CSR are made there, and Cloudflare signs the CSR through
+// the Cloudflare Connection, whose token stays here (ADR 0015).
+func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates, hostname string) (time.Time, error) {
+	conn, err := c.connections.CloudflareConnection(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		return time.Time{}, errors.New("there is no Cloudflare Connection to sign it: set one up again in Settings")
+	} else if err != nil {
+		return time.Time{}, err
+	}
+	csr, err := certs.Request(ctx, hostname, domain.AuthorityCloudflareOriginCA)
+	if err != nil {
+		return time.Time{}, err
+	}
+	chain, err := c.cloudflare.SignOriginCertificate(ctx, conn.Token, hostname, csr)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return certs.Install(ctx, hostname, domain.AuthorityCloudflareOriginCA, chain)
 }
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {
@@ -266,7 +365,11 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	c.mu.Unlock()
 	var expires time.Time
 	err := ErrNotConnected
-	if certs != nil {
+	switch {
+	case certs == nil:
+	case r.authority == domain.AuthorityCloudflareOriginCA:
+		expires, err = c.signOrigin(ctx, certs, hostname)
+	default:
 		expires, err = certs.Obtain(ctx, hostname, r.authority)
 	}
 	c.mu.Lock()
@@ -356,7 +459,8 @@ func (c *CertificateService) notify(hostname string, failure error) {
 // CheckExpiry, run daily, reads each issued Certificate as held now:
 // autocert renews it in the background and reports a failed renewal to
 // no one. A Certificate near expiry turns its Domain failed, and is
-// retried as a failed request is.
+// retried as a failed request is. A Cloudflare Origin CA Certificate,
+// which no autocert renews, is renewed from 30 days before it expires.
 func (c *CertificateService) CheckExpiry(ctx context.Context) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -371,6 +475,11 @@ func (c *CertificateService) CheckExpiry(ctx context.Context) {
 		}
 		if !ok {
 			expires = *r.cert.ExpiresAt
+		}
+		if r.authority == domain.AuthorityCloudflareOriginCA && expires.Sub(c.now()) <= originRenewal {
+			r.cert = domain.Certificate{Status: domain.CertificatePending, ExpiresAt: issued(expires).ExpiresAt}
+			go c.obtain(context.WithoutCancel(ctx), hostname, r)
+			continue
 		}
 		if expires.Sub(c.now()) <= nearExpiry {
 			c.failNearExpiry(hostname, r, expires)
@@ -492,6 +601,24 @@ func (c nodeCertificates) Held(ctx context.Context, hostname string, authority d
 	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
 	defer cancel()
 	return link.Held(ctx, hostname, authority)
+}
+
+// errOriginOnAddedNode: Cloudflare Origin CA is for the first Node only,
+// for now.
+var errOriginOnAddedNode = errors.New("Cloudflare Origin CA isn't available on added App Nodes yet")
+
+func (c nodeCertificates) Request(context.Context, string, domain.CertificateAuthority) ([]byte, error) {
+	return nil, errOriginOnAddedNode
+}
+
+func (c nodeCertificates) Install(context.Context, string, domain.CertificateAuthority, []byte) (time.Time, error) {
+	return time.Time{}, errOriginOnAddedNode
+}
+
+// Discard holds nothing to discard: an added App Node gets no Origin CA
+// Certificate yet.
+func (c nodeCertificates) Discard(context.Context, string, domain.CertificateAuthority) (string, error) {
+	return "", nil
 }
 
 func (c nodeCertificates) Forget(ctx context.Context, hostname string) error {

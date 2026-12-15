@@ -241,6 +241,12 @@ export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
  * trust what it issues.
  */
 export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
+/**
+ * AuthorityCloudflareOriginCA is Cloudflare's Origin CA, through the
+ * Cloudflare Connection: only Cloudflare trusts what it signs, so the
+ * Domain is served to browsers through Cloudflare's proxy.
+ */
+export const AuthorityCloudflareOriginCA: CertificateAuthority = "cloudflare-origin-ca";
 
 //////////
 // source: cloudflare.go
