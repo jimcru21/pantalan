@@ -19,6 +19,7 @@ const setupURL = "/api/v1/nodes/b1/setup/stream";
 const settingUp: Node = {
   id: "b1",
   role: "build",
+  name: "10.0.0.5",
   hostname: "",
   state: "setting-up",
   address: "10.0.0.5",
@@ -215,7 +216,13 @@ describe("adding a Build Node", () => {
         "GET /api/v1/nodes": () =>
           json<NodeListItem[]>([
             anAppNode(),
-            { id: "b1", role: "build", hostname: "build-1", status: { level: "ok", reasons: [] } },
+            {
+              id: "b1",
+              role: "build",
+              name: "build-1",
+              hostname: "build-1",
+              status: { level: "ok", reasons: [] },
+            },
           ]),
       },
     });

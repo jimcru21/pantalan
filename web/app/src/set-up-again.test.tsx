@@ -17,6 +17,7 @@ const broken = anAddedNode({
 const b1: Node = {
   id: "b1",
   role: "build",
+  name: "build-1",
   hostname: "build-1",
   state: "ready",
   address: "10.0.0.5",

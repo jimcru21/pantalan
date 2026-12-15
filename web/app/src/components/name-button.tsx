@@ -1,15 +1,15 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
-import type { Project } from "@/api/generated/domain";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 
 /**
- * A button that opens a dialog asking for a Project's name: New Project
- * and Rename. `save` sends the name; a refusal shows beside the name (a
- * clash) or above it, and the dialog stays open with what was typed. */
-export function ProjectNameButton({
+ * A button that opens a dialog asking for a name: New Project, and
+ * Rename for a Project or a Node. `save` sends the name; a refusal shows
+ * beside the name (a clash) or above it, and the dialog stays open with
+ * what was typed. */
+export function NameButton<T>({
   label,
   title,
   submitLabel,
@@ -23,8 +23,8 @@ export function ProjectNameButton({
   submitLabel: string;
   initial?: string;
   primary?: boolean;
-  save: UseMutationResult<Project, Error, string>;
-  onSaved?: (project: Project) => void;
+  save: UseMutationResult<T, Error, string>;
+  onSaved?: (saved: T) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initial);
@@ -34,9 +34,9 @@ export function ProjectNameButton({
     event.preventDefault();
     if (save.isPending) return;
     save.mutate(name, {
-      onSuccess: (project) => {
+      onSuccess: (saved) => {
         close();
-        onSaved?.(project);
+        onSaved?.(saved);
       },
       onError: () => input.current?.focus(),
     });

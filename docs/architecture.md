@@ -499,9 +499,13 @@ made the table put it there, so a fresh install and an upgrade both have
 it. It can't be removed: `NodeService.Remove` refuses it with a 409.
 
 - `GET /api/v1/nodes`: every Node, the one Pantalan is installed on
-  first, with its `id`, `role`, the `hostname` it reports, and its
-  `status`, `host` and `host_error` read as `GET /api/v1/node` reads
-  them (wire type `NodeListItem`), so they agree with the Overview.
+  first, with its `id`, `role`, its `name` (its Node name), the
+  `hostname` it reports, and its `status`, `host` and `host_error`
+  read as `GET /api/v1/node` reads them (wire type `NodeListItem`), so
+  they agree with the Overview.
+- `PUT /api/v1/nodes/{id}`: renames any Node (`{"name": ...}`), and
+  changes nothing else; 409 on `name` when another Node has it without
+  regard to case, 400 when it is empty once trimmed.
 - `DELETE /api/v1/nodes/{id}`: 409 for the App Node.
 - `GET /api/v1/nodes/new`: Pantalan's SSH public key and the address the
   Node agent connects to unless the Admin changes it (the Public IP and the
