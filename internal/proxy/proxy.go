@@ -120,7 +120,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
 		return
 	}
-	if rt.dashboard && p.Dashboard != nil {
+	if rt.dashboard {
+		if p.Dashboard == nil { // an added App Node's proxy serves no Dashboard
+			http.Error(w, "no app is configured for this domain", http.StatusNotFound)
+			return
+		}
 		if r.TLS == nil { // never a Dashboard page over plain HTTP
 			http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 			return

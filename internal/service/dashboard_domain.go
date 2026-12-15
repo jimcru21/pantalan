@@ -113,12 +113,16 @@ func (s *DashboardDomainService) change(ctx context.Context, hostname string) (D
 		}
 		if before != "" {
 			s.router.RemoveRoute(before)
-			if err := s.certs.DropDashboard(ctx, before); err != nil {
-				return DashboardDomain{}, err
-			}
 		}
 		if hostname != "" {
 			s.serve(ctx, hostname)
+		}
+		// Last: the new hostname is served even when the old one's
+		// Certificate files can't be deleted.
+		if before != "" {
+			if err := s.certs.DropDashboard(ctx, before); err != nil {
+				return DashboardDomain{}, err
+			}
 		}
 	}
 	return s.Get(ctx)

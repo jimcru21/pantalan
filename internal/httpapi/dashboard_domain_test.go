@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -198,4 +199,13 @@ func TestTheDashboardDomainListsTheGitHubConnectionsStillOnAHostnameItHadBefore(
 	if got := s.dashboardDomain()["stranded_connections"]; len(got.([]any)) != 0 {
 		t.Errorf("stranded connections once moved = %v, want none", got)
 	}
+}
+
+func TestWithoutHTTPSTheDashboardDomainsCertificateIsFailedAndNeverRequested(t *testing.T) {
+	s := newSeam(t, withoutHTTPS(errors.New("listen tcp :443: bind: address already in use")))
+	got := s.setDashboardDomain("dash.test")
+	if field(t, got, "certificate.status") != "failed" || !strings.Contains(field(t, got, "certificate.error").(string), ":443") {
+		t.Errorf("set the Dashboard Domain without HTTPS = %q, want its certificate failed, naming the address", got.body)
+	}
+	s.wantNoRequest("dash.test", "without HTTPS")
 }
