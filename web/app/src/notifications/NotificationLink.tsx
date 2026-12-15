@@ -5,6 +5,7 @@ import {
   NotificationCrashed,
   NotificationDashboardCertificateFailed,
   NotificationDeploymentFailed,
+  NotificationDNSRecordFailed,
   NotificationNodeSetupFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
@@ -48,6 +49,14 @@ const kinds: Record<NotificationKind, Kind> = {
       s.app_id
         ? { to: `/apps/${encodeURIComponent(s.app_id)}`, name: s.name }
         : { to: "/settings", name: "Dashboard Domain" },
+  },
+  // A removed Domain's has no app_id: Settings shows the Cloudflare Connection.
+  [NotificationDNSRecordFailed]: {
+    title: "DNS record failed",
+    page: (s) =>
+      s.app_id
+        ? { to: `/apps/${encodeURIComponent(s.app_id)}`, name: s.name }
+        : { to: "/settings", name: "Cloudflare Connection" },
   },
   [NotificationDashboardCertificateFailed]: {
     title: "Dashboard certificate failed",
