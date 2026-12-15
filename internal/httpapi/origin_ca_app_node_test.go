@@ -1,0 +1,142 @@
+package httpapi_test
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// On an added App Node, a Cloudflare Origin CA Certificate's key and CSR
+// are made by its Node agent, and only the CSR and the signed
+// Certificate cross its link: Pantalan's Node has Cloudflare sign it,
+// with the token that never leaves it (ADR 0015).
+
+// liveOriginOnNodeB deploys an App named shop live on a new App Node
+// node-b, whose Public IP is nodeBIP, adds it shop.example.com on
+// Cloudflare Origin CA and waits for its Certificate; it returns the App
+// and node-b's agent.
+func (s *seam) liveOriginOnNodeB() (app string, agent *fakeNodeAgent) {
+	s.t.Helper()
+	node, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set(nodeBIP)
+	s.onNode(node)
+	s.backendOn(node)
+	app = s.createApp("shop")
+	if _, status, failure := s.deployed(app); status != "live" {
+		s.t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+	if got := s.addDomainOn(app, "shop.example.com", originCA); got.status != http.StatusCreated {
+		s.t.Fatalf("add shop.example.com on %s = %d %s, want 201", originCA, got.status, got.body)
+	}
+	s.waitForCertificate(app, "shop.example.com", "issued")
+	return app, agent
+}
+
+func TestAnOriginCADomainOnAnAddedAppNodeGetsItsCertificateFromACSRMadeThere(t *testing.T) {
+	s := withCloudflare(t)
+
+	_, agent := s.liveOriginOnNodeB()
+
+	if signed, _ := s.cloudflare.originCertificates(); !slices.Equal(signed, []string{"shop.example.com"}) {
+		t.Errorf("Cloudflare signed %q, want one for shop.example.com", signed)
+	}
+	// node-b installed it for the key it made its CSR with.
+	if _, ok := agent.certs.Held(t.Context(), "shop.example.com", originCA); !ok {
+		t.Error("node-b holds no Origin CA Certificate for shop.example.com")
+	}
+	if _, ok := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
+		t.Error("the first Node holds node-b's Origin CA Certificate")
+	}
+	agent.waitServes("shop.example.com", http.StatusPermanentRedirect) // to HTTPS
+	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Proxied: true, Managed: true})
+}
+
+func TestAnOriginCACertificateOnAnAddedAppNodeRenewsThereFrom30DaysBeforeExpiry(t *testing.T) {
+	s := withCloudflare(t)
+	app, agent := s.liveOriginOnNodeB()
+
+	s.clock.advance(fifteenYears - 29*24*time.Hour)
+	s.certificates.CheckExpiry(t.Context())
+
+	renewed := s.clock.Now().Add(fifteenYears)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		cert := certificateOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com")
+		if cert["status"] == "issued" && cert["expires_at"] == renewed.UTC().Format(time.RFC3339) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("certificate 29 days before expiry = %v, want renewed, expiring %s", cert, renewed)
+		}
+	}
+	if expires, ok := agent.certs.Held(t.Context(), "shop.example.com", originCA); !ok || !expires.Equal(renewed.Truncate(time.Second)) {
+		t.Errorf("node-b holds a Certificate expiring %s (%t), want the renewed one, expiring %s", expires, ok, renewed)
+	}
+}
+
+func TestRemovingAnOriginCADomainOnAnAddedAppNodeRevokesItsCertificateThere(t *testing.T) {
+	s := withCloudflare(t)
+	app, agent := s.liveOriginOnNodeB()
+
+	if got := s.removeDomain(app, "shop.example.com"); got.status != http.StatusOK {
+		t.Fatalf("remove = %d %s", got.status, got.body)
+	}
+
+	s.waitForRevoked("1")
+	if _, ok := agent.certs.Held(t.Context(), "shop.example.com", originCA); ok {
+		t.Error("node-b still holds the revoked Certificate")
+	}
+}
+
+func TestMovingAnOriginCADomainSwitchesItsRecordOnceTheNewNodeHoldsItsCertificateAndRevokesTheOldOne(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.originDomain("shop.example.com")
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+
+	s.moveToNodeB(app)
+	s.runQueued()
+
+	s.waitForRevoked("1") // the first Node's
+	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Proxied: true, Managed: true})
+	if signed, _ := s.cloudflare.originCertificates(); len(signed) != 2 {
+		t.Errorf("Cloudflare signed %q, want a second Certificate, node-b's", signed)
+	}
+	if _, ok := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
+		t.Error("the first Node still holds its revoked Certificate")
+	}
+}
+
+func TestAnOriginCADomainWhoseNewNodeCantGetItsCertificateKeepsItsRecordAtTheOldNodeAndNotifies(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.originDomain("shop.example.com")
+	s.cloudflare.fail("Internal error")
+
+	s.moveToNodeB(app) // nothing live: at once
+
+	s.waitForCertificate(app, "shop.example.com", "failed")
+	s.wantRecords(proxiedRecord("z1", "rec1", "shop.example.com"))
+	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "managed" {
+		t.Errorf("dns record = %q, want managed: no switch tried before node-b holds its Certificate", st)
+	}
+	ns := s.listNotifications()
+	if !slices.ContainsFunc(ns, func(n notification) bool {
+		return n.Kind == "certificate_failed" && n.Subject.AppID == app && strings.Contains(n.Message, "Internal error")
+	}) {
+		t.Errorf("Notifications = %+v, want a certificate_failed of shop.example.com", ns)
+	}
+	if _, revoked := s.cloudflare.originCertificates(); len(revoked) != 0 {
+		t.Errorf("revoked %q while the move is unfinished, want nothing", revoked)
+	}
+
+	// Once node-b gets it, on its retry, the move completes.
+	s.cloudflare.fail("")
+	s.clock.advance(firstRetryDelay)
+	s.waitForRevoked("1")
+	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Proxied: true, Managed: true})
+}
+
+// firstRetryDelay is when a failed Certificate request is first retried.
+const firstRetryDelay = 5 * time.Minute

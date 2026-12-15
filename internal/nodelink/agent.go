@@ -237,6 +237,9 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+certificatePath, a.obtain)
 	mux.HandleFunc("GET "+certificatePath, a.held)
 	mux.HandleFunc("DELETE "+certificatePath, a.forget)
+	mux.HandleFunc("POST "+signedPath, a.request)
+	mux.HandleFunc("PUT "+signedPath, a.install)
+	mux.HandleFunc("DELETE "+signedPath, a.discard)
 	mux.HandleFunc("POST "+trafficPath, a.takeTraffic)
 	return mux
 }

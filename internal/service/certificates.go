@@ -81,6 +81,7 @@ type CertificateService struct {
 	certs         Certificates
 	connections   CloudflareConnections
 	cloudflare    Cloudflare
+	dns           *DNSService
 	nodes         *NodeService
 	log           *slog.Logger
 	now           func() time.Time
@@ -112,6 +113,10 @@ type certificateRequest struct {
 	// waiting is a pending request waiting for its added App Node's Node
 	// agent to connect (Reached).
 	waiting bool
+	// from is the App Node the Domain moved from, "" when none: once
+	// this Certificate is issued, its DNS record switches here and from's
+	// Cloudflare Origin CA Certificate is revoked (moved).
+	from string
 }
 
 type CertificateDeps struct {
@@ -139,10 +144,13 @@ type CertificateDeps struct {
 	// Certificates, through the Cloudflare Connection.
 	Connections CloudflareConnections
 	Cloudflare  Cloudflare
+	// DNS switches a moved Domain's record once its new App Node holds
+	// its Certificate; nil switches none.
+	DNS *DNSService
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, nodes: deps.Nodes, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -234,7 +242,10 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 		return
 	}
 	if tracked { // a switch or a retry: HTTPS keeps working meanwhile
-		r.served, r.cert.ExpiresAt = previous.served, previous.cert.ExpiresAt
+		r.served, r.cert.ExpiresAt, r.from = previous.served, previous.cert.ExpiresAt, previous.from
+	} else if previous != nil {
+		// shortcut: a move unfinished when Pantalan stops is forgotten (its record stays at from, its Certificate there unrevoked); keep from in the database if that bites.
+		r.from = previous.node
 	}
 	c.takeUp(ctx, d.Hostname, r, retry)
 }
@@ -250,7 +261,7 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 		return
 	}
 	if expires, ok := certs.Held(ctx, hostname, r.authority); ok && !retry {
-		r.cert, r.served = issued(expires), r.authority
+		c.issue(ctx, hostname, r, expires)
 		return
 	}
 	go c.obtain(context.WithoutCancel(ctx), hostname, r)
@@ -279,6 +290,11 @@ func (c *CertificateService) Drop(ctx context.Context, projectID, hostname strin
 	defer c.mu.Unlock()
 	if r, ok := c.hosts[hostname]; ok {
 		node = r.node
+		if r.from != "" { // removed mid-move
+			if from := c.certificatesOn(r.from); from != nil {
+				c.revoke(ctx, from, hostname)
+			}
+		}
 	}
 	delete(c.hosts, hostname)
 	certs := c.certificatesOn(node)
@@ -391,7 +407,50 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 		return
 	}
 	c.log.Info("certificate issued", "domain", hostname, "authority", r.authority, "expires", expires)
+	c.issue(ctx, hostname, r, expires)
+}
+
+// issue has r served, its Certificate expiring at expires, and finishes
+// the move it is part of in the background. Call it with c.mu held.
+func (c *CertificateService) issue(ctx context.Context, hostname string, r *certificateRequest, expires time.Time) {
 	r.cert, r.served = issued(expires), r.authority
+	if r.from != "" {
+		go c.moved(context.WithoutCancel(ctx), hostname, r.from)
+		r.from = ""
+	}
+}
+
+// moved finishes the move of Domain hostname from App Node from, now that
+// its new App Node holds its Certificate: its DNS record switches there,
+// and from's Cloudflare Origin CA Certificate, if any, is revoked.
+func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
+	if c.dns != nil {
+		if app, ok := c.appOf(ctx, hostname); ok {
+			c.dns.Switched(ctx, app.ProjectID, hostname)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if certs := c.certificatesOn(from); certs != nil {
+		c.revoke(ctx, certs, hostname)
+	} else {
+		c.log.Warn("the Origin CA certificate of a moved domain stays unrevoked on its old App Node, which can't be reached", "domain", hostname, "node", from)
+	}
+}
+
+// appOf is the App with Domain hostname, false when there is none.
+func (c *CertificateService) appOf(ctx context.Context, hostname string) (domain.App, bool) {
+	apps, err := c.apps.ListApps(ctx)
+	if err != nil {
+		c.log.Error("list apps", "domain", hostname, "err", err)
+		return domain.App{}, false
+	}
+	for _, app := range apps {
+		if _, ok := domain.FindDomain(app.Domains, hostname); ok {
+			return app, true
+		}
+	}
+	return domain.App{}, false
 }
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
@@ -603,22 +662,30 @@ func (c nodeCertificates) Held(ctx context.Context, hostname string, authority d
 	return link.Held(ctx, hostname, authority)
 }
 
-// errOriginOnAddedNode: Cloudflare Origin CA is for the first Node only,
-// for now.
-var errOriginOnAddedNode = errors.New("Cloudflare Origin CA isn't available on added App Nodes yet")
-
-func (c nodeCertificates) Request(context.Context, string, domain.CertificateAuthority) ([]byte, error) {
-	return nil, errOriginOnAddedNode
+func (c nodeCertificates) Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
+	link, err := c.nodes.link(c.id)
+	if err != nil {
+		return nil, err
+	}
+	return link.Request(ctx, hostname, authority)
 }
 
-func (c nodeCertificates) Install(context.Context, string, domain.CertificateAuthority, []byte) (time.Time, error) {
-	return time.Time{}, errOriginOnAddedNode
+func (c nodeCertificates) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
+	link, err := c.nodes.link(c.id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return link.Install(ctx, hostname, authority, chain)
 }
 
-// Discard holds nothing to discard: an added App Node gets no Origin CA
-// Certificate yet.
-func (c nodeCertificates) Discard(context.Context, string, domain.CertificateAuthority) (string, error) {
-	return "", nil
+func (c nodeCertificates) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
+	link, err := c.nodes.link(c.id)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Discard(ctx, hostname, authority)
 }
 
 func (c nodeCertificates) Forget(ctx context.Context, hostname string) error {
