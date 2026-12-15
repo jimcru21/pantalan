@@ -64,6 +64,9 @@ export const appPaths = {
   /** POST: request the Domain's failed Certificate again now. */
   certificateRetry: (appId: string, hostname: string) =>
     `${app(appId)}/domains/${encodeURIComponent(hostname)}/certificate/retry`,
+  /** POST: replace the Domain's DNS records in conflict with Pantalan's A record. */
+  dnsRecordReplace: (appId: string, hostname: string) =>
+    `${app(appId)}/domains/${encodeURIComponent(hostname)}/dns-record/replace`,
   /** GET the App's Volumes with the storage each uses, POST a Volume. */
   volumes: (appId: string) => `${app(appId)}/volumes`,
   /** PATCH or DELETE one Volume of the App. */

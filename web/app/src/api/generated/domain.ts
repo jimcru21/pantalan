@@ -187,6 +187,12 @@ export const DNSRecordManaged: DNSRecordStatus = "managed";
  */
 export const DNSRecordFailed: DNSRecordStatus = "failed";
 /**
+ * DNSRecordConflict: its hostname has records Pantalan would replace
+ * (another A record, a CNAME or an AAAA one), so it keeps none until
+ * the Admin confirms replacing them.
+ */
+export const DNSRecordConflict: DNSRecordStatus = "conflict";
+/**
  * DNSRecordManual: the Admin sets its DNS record by hand.
  */
 export const DNSRecordManual: DNSRecordStatus = "manual";
@@ -199,6 +205,11 @@ export interface DNSRecord {
    * Error is why the last write failed while Status is failed.
    */
   error?: string;
+  /**
+   * Conflict is what the records in conflict point at while Status is
+   * conflict, such as "a CNAME record pointing at shops.example.net".
+   */
+  conflict?: string;
 }
 /**
  * CertificateStatus is where a Domain's Certificate stands.

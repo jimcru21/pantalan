@@ -132,8 +132,11 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 // serves it); otherwise it redirects to redirectTo, which must be a
 // serving Domain of the App. Its Certificate authority is authority,
 // Let's Encrypt when that is "". In a zone the Cloudflare Connection
-// sees, its DNS record is then kept (see DNSService.Keep).
-func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority) (domain.App, error) {
+// sees, its DNS record is then kept (see DNSService.Keep). replaceDNS is
+// the Admin's answer to a conflict there: with none (nil), a conflict
+// refuses the Domain, saying what the records point at; true replaces
+// them (see DNSService.Replace) and false leaves the record to the Admin.
+func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority, replaceDNS *bool) (domain.App, error) {
 	if authority == "" {
 		authority = domain.AuthorityLetsEncrypt
 	}
@@ -147,6 +150,15 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 	if authority == domain.AuthorityCloudflareOriginCA {
 		if err := s.dns.CheckOriginCA(ctx, d.Hostname); err != nil {
 			return domain.App{}, err
+		}
+	}
+	if replaceDNS == nil {
+		app, err := s.apps.GetApp(ctx, appID)
+		if err != nil {
+			return domain.App{}, fmt.Errorf("add domain: %w", err)
+		}
+		if c := s.dns.Conflict(ctx, app.ProjectID, d.Hostname); c != "" {
+			return domain.App{}, domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", d.Hostname, c))
 		}
 	}
 	var projectID string
@@ -166,7 +178,12 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
 	}
-	s.dns.Keep(ctx, projectID, d.Hostname)
+	switch {
+	case replaceDNS == nil:
+		s.dns.Keep(ctx, projectID, d.Hostname)
+	case *replaceDNS:
+		s.dns.Replace(ctx, projectID, d.Hostname)
+	}
 	return s.Get(ctx, appID)
 }
 
@@ -279,6 +296,22 @@ func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname strin
 	if err := s.certs.Retry(ctx, app.ProjectID, d); err != nil {
 		return domain.App{}, err
 	}
+	return s.Get(ctx, appID)
+}
+
+// ReplaceDNSRecord replaces the records in conflict of the Domain
+// hostname, whatever its case, of the App with ID appID with the A record
+// Pantalan keeps (see DNSService.Replace), and returns the App.
+func (s *AppService) ReplaceDNSRecord(ctx context.Context, appID, hostname string) (domain.App, error) {
+	app, err := s.apps.GetApp(ctx, appID)
+	if err != nil {
+		return domain.App{}, err
+	}
+	d, ok := domain.FindDomain(app.Domains, strings.ToLower(hostname))
+	if !ok {
+		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+	}
+	s.dns.Replace(ctx, app.ProjectID, d.Hostname)
 	return s.Get(ctx, appID)
 }
 

@@ -230,6 +230,13 @@ export interface AddDomainRequest {
   hostname: string;
   redirect_to?: string;
   certificate_authority?: domain.CertificateAuthority;
+  /**
+   * ReplaceDNSRecord answers a conflict: the hostname's records Pantalan
+   * would replace with its A record. Left out, a conflict refuses the
+   * Domain with a 409 on field "replace_dns_record" saying what they
+   * point at; true replaces them, false leaves the record to the Admin.
+   */
+  replace_dns_record?: boolean;
 }
 /**
  * UpdateDomainRequest is the body of PATCH

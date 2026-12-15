@@ -171,6 +171,10 @@ const (
 	// DNSRecordFailed: Pantalan keeps its A record, but its last write
 	// failed; it is retried until the record is in sync.
 	DNSRecordFailed DNSRecordStatus = "failed"
+	// DNSRecordConflict: its hostname has records Pantalan would replace
+	// (another A record, a CNAME or an AAAA one), so it keeps none until
+	// the Admin confirms replacing them.
+	DNSRecordConflict DNSRecordStatus = "conflict"
 	// DNSRecordManual: the Admin sets its DNS record by hand.
 	DNSRecordManual DNSRecordStatus = "manual"
 )
@@ -180,6 +184,9 @@ type DNSRecord struct {
 	Status DNSRecordStatus `json:"status"`
 	// Error is why the last write failed while Status is failed.
 	Error string `json:"error,omitempty"`
+	// Conflict is what the records in conflict point at while Status is
+	// conflict, such as "a CNAME record pointing at shops.example.net".
+	Conflict string `json:"conflict,omitempty"`
 }
 
 // CertificateStatus is where a Domain's Certificate stands.
