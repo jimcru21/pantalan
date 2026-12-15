@@ -15,7 +15,16 @@ import (
 // Certificates is where Domains' Certificates come from: the certificate
 // authorities, and the files they leave.
 type Certificates interface {
-	IssuedCertificates
+	// Obtain requests a Certificate for hostname from authority and
+	// returns when it expires once it is issued, or the authority's error.
+	// It may take minutes.
+	Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, err error)
+	// Held returns when the Certificate held for hostname from authority
+	// expires, and false when none is held.
+	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, ok bool)
+	// Forget deletes the Certificates and private keys held for hostname,
+	// from every authority.
+	Forget(ctx context.Context, hostname string) error
 
 	// Request, Install and Discard are for Cloudflare Origin CA, whose
 	// Certificates Pantalan has signed (ADR 0015); Obtain is for the
@@ -32,21 +41,6 @@ type Certificates interface {
 	// Discard deletes hostname's Certificate from authority and its keys,
 	// and returns its serial number in decimal; "" when none was held.
 	Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (serial string, err error)
-}
-
-// IssuedCertificates are the Certificates the authorities that issue
-// their own (Let's Encrypt) give, and the files of every authority.
-type IssuedCertificates interface {
-	// Obtain requests a Certificate for hostname from authority and
-	// returns when it expires once it is issued, or the authority's error.
-	// It may take minutes.
-	Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, err error)
-	// Held returns when the Certificate held for hostname from authority
-	// expires, and false when none is held.
-	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, ok bool)
-	// Forget deletes the Certificates and private keys held for hostname,
-	// from every authority.
-	Forget(ctx context.Context, hostname string) error
 }
 
 // Retries of a failed Certificate request: after firstRetry, then each
@@ -432,7 +426,7 @@ func (c *CertificateService) issue(ctx context.Context, hostname string, r *cert
 // and from's Cloudflare Origin CA Certificate, if any, is revoked.
 func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
 	if app, _, err := appWithDomain(ctx, c.apps, hostname); err == nil {
-		c.dns.Switched(ctx, app.ProjectID, hostname)
+		c.dns.SwitchDomain(ctx, app.ProjectID, hostname)
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		c.log.Error("find the App of a moved domain", "domain", hostname, "err", err)
 	}

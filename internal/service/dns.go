@@ -305,20 +305,20 @@ func (s *DNSService) Forget() {
 // Project with ID projectID, moved there from another App Node, at the
 // Public IP of its App Node now, as Keep does. A Domain whose record it
 // doesn't keep is left as it is, and one getting a Cloudflare Origin CA
-// Certificate switches only once its new App Node holds it (Switched):
+// Certificate switches only once its new App Node holds it (SwitchDomain):
 // Cloudflare's proxy would fail on a Node without it.
 func (s *DNSService) Switch(ctx context.Context, projectID string, domains []domain.Domain) {
 	for _, d := range domains {
 		if !d.GetsCertificate() || d.CertificateAuthority != domain.AuthorityCloudflareOriginCA {
-			s.Switched(ctx, projectID, d.Hostname)
+			s.SwitchDomain(ctx, projectID, d.Hostname)
 		}
 	}
 }
 
-// Switched points the record Pantalan keeps of Domain hostname, of the
+// SwitchDomain points the record Pantalan keeps of Domain hostname, of the
 // Project with ID projectID, at the Public IP of its App Node now, as
 // Keep does; a record it doesn't keep is left as it is.
-func (s *DNSService) Switched(ctx context.Context, projectID, hostname string) {
+func (s *DNSService) SwitchDomain(ctx context.Context, projectID, hostname string) {
 	if s.manages(hostname) {
 		s.Keep(ctx, projectID, hostname)
 	}
