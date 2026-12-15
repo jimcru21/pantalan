@@ -44,7 +44,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if !ok || n.State != domain.NodeReady || b.onBuildNode == nil {
 		return b.local.Build(ctx, req)
 	}
-	name := nodeName(n)
+	name := n.Name
 	err = b.nodes.awaitConnected(ctx, n.ID, func() {
 		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to connect\n", name)
 	})
@@ -219,13 +219,4 @@ func (c counted) Read(p []byte) (int, error) {
 	k, err := c.r.Read(p)
 	c.n.Add(int64(k))
 	return k, err
-}
-
-// nodeName is the name an added Node is known by: the hostname it
-// reports, or the address it was added by until it has reported one.
-func nodeName(n domain.Node) string {
-	if n.Hostname != "" {
-		return n.Hostname
-	}
-	return n.Address
 }

@@ -36,7 +36,7 @@ export function NodeSummary({ node, since }: { node: Node | undefined; since?: n
             {host ? (
               <>
                 <span className="font-mono text-code font-semibold whitespace-nowrap text-foreground">
-                  {host.hostname}
+                  {node.name}
                 </span>
                 <span className="min-w-0 truncate font-mono text-code">
                   {node.public_ip ?? node.ip} · {host.os} · {node.arch}

@@ -260,6 +260,10 @@ export interface GitHubWebhookURLRequest {
  */
 export interface Node {
   /**
+   * Name is the Node name of the Node Pantalan is installed on.
+   */
+  name: string;
+  /**
    * IP is the Node address the request came in on.
    */
   ip: string;
@@ -291,6 +295,10 @@ export interface Node {
 export interface NodeListItem {
   id: string;
   role: domain.NodeRole;
+  /**
+   * Name is its Node name, which names it everywhere.
+   */
+  name: string;
   /**
    * Hostname is the one the Node reports.
    */
@@ -361,6 +369,14 @@ export interface AddBuildNode {
    * Pantalan's own.
    */
   ssh_key_id?: string;
+}
+/**
+ * NodeSettings is PUT /api/v1/nodes/{id}: the Node's new Node name,
+ * unique among Nodes without regard to case and not empty, with its
+ * leading and trailing spaces trimmed. It answers 200 with the Node.
+ */
+export interface NodeSettings {
+  name: string;
 }
 /**
  * SaveSSHKey is POST /api/v1/ssh-keys: a private key, with no

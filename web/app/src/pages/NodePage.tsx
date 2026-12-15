@@ -3,9 +3,10 @@ import { Link, useNavigate, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import { NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
 import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
-import { useNodeDetail, useNodeUsageOf, useRemoveNode } from "@/api/nodes";
+import { useNodeDetail, useNodeUsageOf, useRemoveNode, useRenameNode } from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
+import { NameButton } from "@/components/name-button";
 import { ReadError, staleSince } from "@/components/read-error";
 import { Arrive, Loading, Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
@@ -23,13 +24,14 @@ export const nodeRoles: Record<string, string> = {
 const toList = { to: "/nodes", label: "Nodes" };
 
 /**
- * An added Node's page: the hostname it reports, the address the Admin
- * typed beneath, its role, status and Docker version, then its Usage
+ * An added Node's page: its Node name, which the Admin can rename, the
+ * address the Admin typed beneath, its role, status and Docker version, then its Usage
  * over the Overview's ranges.
  */
 export function NodePage() {
   const { nodeId = "" } = useParams();
   const node = useNodeDetail(nodeId);
+  const rename = useRenameNode(nodeId);
 
   if (isNotFound(node.error)) {
     return (
@@ -50,25 +52,35 @@ export function NodePage() {
       </Page>
     );
   }
-  const title = node.data.hostname || node.data.address || "Node";
+  const title = node.data.name;
   return (
     <Page
       title={title}
-      mono={Boolean(node.data.hostname || node.data.address)}
+      mono
       crumbs={[toList]}
       meta={<About node={node.data} title={title} since={staleSince(node)} />}
       actions={
-        node.data.status.level === StatusSettingUp ? (
-          <Link to="setup" relative="path" className={buttonClass.secondary}>
-            Setup log
-          </Link>
-        ) : (
-          node.data.role !== NodeRoleApp && (
-            <Link to="setup-again" relative="path" className={buttonClass.secondary}>
-              Set up again
+        <>
+          {node.data.status.level === StatusSettingUp ? (
+            <Link to="setup" relative="path" className={buttonClass.secondary}>
+              Setup log
             </Link>
-          )
-        )
+          ) : (
+            node.data.role !== NodeRoleApp && (
+              <Link to="setup-again" relative="path" className={buttonClass.secondary}>
+                Set up again
+              </Link>
+            )
+          )}
+          <NameButton
+            key={title}
+            label="Rename"
+            title={`Rename ${title}`}
+            submitLabel="Rename"
+            initial={title}
+            save={rename}
+          />
+        </>
       }
     >
       <ReadError query={node} what="the Node" every="5 s" />

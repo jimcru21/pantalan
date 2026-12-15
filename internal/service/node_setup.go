@@ -219,7 +219,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	if _, ok := buildNodeIn(nodes); ok {
 		return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
 	}
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp, NodeAccess: req.NodeAccess}
+	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, Name: req.Address, State: domain.NodeSettingUp, NodeAccess: req.NodeAccess}
 	log, err := createFile(s.logPath(n.ID))
 	if err != nil {
 		return domain.Node{}, err
@@ -361,7 +361,7 @@ func (s *NodeSetupService) Recover(ctx context.Context) error {
 // notifyFailed records the Notification of n's first setup failing, why
 // saying how ("while signing in: ...").
 func (s *NodeSetupService) notifyFailed(ctx context.Context, n domain.Node, why string) {
-	subject := domain.NotificationSubject{ID: n.ID, Name: nodeName(n)}
+	subject := domain.NotificationSubject{ID: n.ID, Name: n.Name}
 	if err := s.deps.Notifications.Notify(ctx, domain.NotificationNodeSetupFailed, subject, "Setting up "+subject.Name+" as a Build Node failed "+why); err != nil {
 		s.deps.Log.Error("notify of a failed Node setup", "node", n.ID, "err", err)
 	}
@@ -481,8 +481,8 @@ func (r *setupRun) run(ctx context.Context) error {
 			return &stepError{step: step.name, reason: err.Error()}
 		}
 	}
-	if n, err := r.s.deps.Repo.GetNode(ctx, r.node.ID); err == nil && n.Hostname != "" {
-		fmt.Fprintf(r.log, "%s is ready.\n", n.Hostname)
+	if n, err := r.s.deps.Repo.GetNode(ctx, r.node.ID); err == nil {
+		fmt.Fprintf(r.log, "%s is ready.\n", n.Name)
 	}
 	return nil
 }

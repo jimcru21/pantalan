@@ -18,7 +18,7 @@ import { ReadError, staleSince } from "@/components/read-error";
 import { Loading, Pending } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ProjectNameButton } from "@/projects/ProjectNameButton";
+import { NameButton } from "@/components/name-button";
 import { Page } from "@/shell/Page";
 
 /**
@@ -49,7 +49,7 @@ export function ProjectsPage() {
     <Page
       title="Projects"
       actions={
-        <ProjectNameButton
+        <NameButton
           label="New Project"
           title="New Project"
           submitLabel="Create Project"
