@@ -109,21 +109,28 @@ func (h *handler) appStats(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, errAppNotRunning)
 		return
 	}
-	n := h.readNode(ctx)
-	if n.dockerErr != nil {
-		h.dockerUnreachable(w, n.dockerErr)
+	h.writeContainerStats(w, r, deps[live].NodeID, domain.DeploymentLabel, deps[live].ID, errAppNotRunning)
+}
+
+// writeContainerStats answers the memory and CPU of the running
+// container labelled label=value on App Node node, notRunning when none
+// runs there.
+func (h *handler) writeContainerStats(w http.ResponseWriter, r *http.Request, node, label, value string, notRunning error) {
+	ctx := r.Context()
+	_, d, err := h.deps.Runtimes.Docker(ctx, node)
+	if err != nil {
+		h.writeError(w, err)
 		return
 	}
-	for _, c := range n.docker.Containers {
-		if c.Labels[domain.DeploymentLabel] != deps[live].ID || !c.Running() {
-			continue
-		}
-		if s, ok := h.deps.Docker.Stats(ctx, n.docker.APIVersion, []string{c.ID})[c.ID]; ok {
-			h.writeJSON(w, http.StatusOK, containerStats(s))
-			return
-		}
+	u, ok, err := d.Usage.ReadContainer(ctx, label, value)
+	switch {
+	case err != nil:
+		h.dockerUnreachable(w, err)
+	case !ok:
+		h.writeError(w, notRunning)
+	default:
+		h.writeJSON(w, http.StatusOK, &ContainerStats{MemoryUsed: u.MemoryUsed, MemoryLimit: u.MemoryLimit, CPU: u.CPU})
 	}
-	h.writeError(w, errAppNotRunning)
 }
 
 func (h *handler) listDeployments(w http.ResponseWriter, r *http.Request) {

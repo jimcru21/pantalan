@@ -270,21 +270,12 @@ func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	n := h.readNode(ctx)
-	if n.dockerErr != nil {
-		h.dockerUnreachable(w, n.dockerErr)
+	p, err := h.deps.Projects.Get(ctx, db.ProjectID)
+	if err != nil {
+		h.writeError(w, err)
 		return
 	}
-	for _, c := range n.docker.Containers {
-		if c.Labels[domain.DatabaseLabel] != db.ID || !c.Running() {
-			continue
-		}
-		if s, ok := h.deps.Docker.Stats(ctx, n.docker.APIVersion, []string{c.ID})[c.ID]; ok {
-			h.writeJSON(w, http.StatusOK, containerStats(s))
-			return
-		}
-	}
-	h.writeError(w, service.ErrDatabaseNotRunning)
+	h.writeContainerStats(w, r, p.NodeID, domain.DatabaseLabel, db.ID, service.ErrDatabaseNotRunning)
 }
 
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {

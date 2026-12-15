@@ -333,6 +333,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
+		Runtimes:       runtimes,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:         github,
 		Notifications:  notifications,

@@ -96,6 +96,9 @@ type ContainerUsage struct {
 	// MemoryUsed is now; MemoryLimit is its limit, or the Node's memory
 	// without one.
 	MemoryUsed, MemoryLimit uint64
+	// CPU is its CPU since Docker's previous read of it (1 is one CPU);
+	// nil on the first.
+	CPU *float64
 }
 
 // UsageReader reads the containers the Usage points come from.
@@ -104,6 +107,9 @@ type UsageReader interface {
 	// Database once, leaving out one whose read failed. Its error is
 	// Docker being unreachable.
 	ReadContainers(ctx context.Context) ([]ContainerUsage, error)
+	// ReadContainer reads the running container labelled label=value
+	// alone; false when none runs. Its error is Docker being unreachable.
+	ReadContainer(ctx context.Context, label, value string) (ContainerUsage, bool, error)
 	// ReadNode reads the Node's Usage from its host's samples from from
 	// up to, not including, to; false when there is none.
 	ReadNode(ctx context.Context, from, to time.Time) (NodeUsage, bool)
