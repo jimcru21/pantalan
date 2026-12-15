@@ -244,6 +244,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
 	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
 	s.docker = &fakeDocker{clock: s.clock}
+	s.cloudflare.now = s.clock.Now
 	// Docker reports each container Pantalan stops or removes as it dies.
 	s.runtime.onDie = func(id string, attrs map[string]string) {
 		s.events.send(dockerEvent("die", id, attrs, s.clock.Now()))

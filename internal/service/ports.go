@@ -194,8 +194,9 @@ type NodeLink interface {
 	// HealthChecker.Wait does.
 	WaitHealthy(ctx context.Context, upstream string) error
 	// Certificates are the App Node's own (ADR 0006): requested, held and
-	// forgotten there, so their private keys never cross the link.
-	Certificates
+	// forgotten there, so their private keys never cross the link. They
+	// get no Cloudflare Origin CA Certificates yet.
+	IssuedCertificates
 }
 
 // NodeDomain is one Domain an added App Node serves: it routes to
@@ -645,6 +646,14 @@ type Cloudflare interface {
 	WriteRecord(ctx context.Context, token, zoneID, id, hostname, ip string, proxied bool) error
 	// DeleteRecord deletes the record with ID id.
 	DeleteRecord(ctx context.Context, token, zoneID, id string) error
+	// SignOriginCertificate has Cloudflare sign csr, in PEM, as a
+	// Cloudflare Origin CA certificate for hostname valid for 15 years,
+	// and returns it in PEM.
+	SignOriginCertificate(ctx context.Context, token, hostname string, csr []byte) ([]byte, error)
+	// RevokeOriginCertificate revokes the Cloudflare Origin CA
+	// certificate whose serial number, in decimal, is serial: Cloudflare's
+	// ID for it.
+	RevokeOriginCertificate(ctx context.Context, token, serial string) error
 }
 
 // CloudflareRecord is a DNS record of a hostname in a Cloudflare zone.

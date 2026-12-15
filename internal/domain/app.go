@@ -221,19 +221,23 @@ const (
 	// AuthorityLetsEncryptStaging runs the real flow, but browsers don't
 	// trust what it issues.
 	AuthorityLetsEncryptStaging CertificateAuthority = "letsencrypt-staging"
+	// AuthorityCloudflareOriginCA is Cloudflare's Origin CA, through the
+	// Cloudflare Connection: only Cloudflare trusts what it signs, so the
+	// Domain is served to browsers through Cloudflare's proxy.
+	AuthorityCloudflareOriginCA CertificateAuthority = "cloudflare-origin-ca"
 )
 
 // ValidateCertificateAuthority refuses an authority Pantalan doesn't know.
 func ValidateCertificateAuthority(a CertificateAuthority) error {
 	switch a {
-	case AuthorityNone, AuthorityLetsEncrypt, AuthorityLetsEncryptStaging:
+	case AuthorityNone, AuthorityLetsEncrypt, AuthorityLetsEncryptStaging, AuthorityCloudflareOriginCA:
 		return nil
 	}
-	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt or letsencrypt-staging", a))
+	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt, letsencrypt-staging or cloudflare-origin-ca", a))
 }
 
 // GetsCertificate reports whether d is to have a Certificate: it is on,
-// with a Let's Encrypt authority.
+// with an authority other than none.
 func (d Domain) GetsCertificate() bool { return d.Enabled && d.CertificateAuthority != AuthorityNone }
 
 // Serves reports whether d serves its App rather than redirecting.

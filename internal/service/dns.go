@@ -20,7 +20,8 @@ const recoverDNSTimeout = 30 * time.Second
 
 // DNSService keeps the DNS record of each Domain in a zone the Cloudflare
 // Connection sees: an A record pointing at the Public IP of the Domain's
-// App Node, unproxied and marked as managed by Pantalan. It creates or
+// App Node, marked as managed by Pantalan, and proxied through
+// Cloudflare on Cloudflare Origin CA only. It creates or
 // adopts the record when the Domain is added and deletes it when the
 // Domain is removed, and never changes or deletes a record without the
 // marker. Which Domains' records it keeps is held in memory only:
@@ -165,7 +166,7 @@ func (s *DNSService) keep(ctx context.Context, projectID, hostname string, repla
 		}
 	}
 	if !p.inSync {
-		if err := s.cloudflare.WriteRecord(ctx, p.conn.Token, p.zone.ID, p.id, hostname, p.ip, false); err != nil {
+		if err := s.cloudflare.WriteRecord(ctx, p.conn.Token, p.zone.ID, p.id, hostname, p.ip, p.proxied); err != nil {
 			return nil, err
 		}
 	}
@@ -178,6 +179,8 @@ type dnsPlan struct {
 	conn domain.CloudflareConnection
 	zone domain.CloudflareZone
 	ip   string // the Public IP of its App Node
+	// proxied is whether its record goes through Cloudflare's proxy.
+	proxied bool
 	// id is the A record to overwrite, marked or already at ip; "" for a
 	// new one. inSync is true when a marked one is as it should be.
 	id     string
@@ -198,6 +201,9 @@ func (s *DNSService) plan(ctx context.Context, projectID, hostname string) (dnsP
 	if p.ip == "" {
 		return dnsPlan{}, true, errors.New("its App Node's Public IP is unknown")
 	}
+	if p.proxied, err = s.proxied(ctx, hostname); err != nil {
+		return dnsPlan{}, true, err
+	}
 	records, err := s.cloudflare.Records(ctx, conn.Token, zone.ID, hostname)
 	if err != nil {
 		return dnsPlan{}, true, err
@@ -208,7 +214,7 @@ func (s *DNSService) plan(ctx context.Context, projectID, hostname string) (dnsP
 			continue
 		}
 		p.id = cmp.Or(p.id, r.ID)
-		p.inSync = p.inSync || r.Managed && r.Content == p.ip && !r.Proxied
+		p.inSync = p.inSync || r.Managed && r.Content == p.ip && r.Proxied == p.proxied
 	}
 	return p, true, nil
 }
@@ -329,6 +335,45 @@ func (s *DNSService) drop(ctx context.Context, hostname string) error {
 		}
 	}
 	return nil
+}
+
+// proxied reports whether Domain hostname's record goes through
+// Cloudflare's proxy: it does on Cloudflare Origin CA, whose Certificate
+// only Cloudflare trusts, and on no other authority.
+func (s *DNSService) proxied(ctx context.Context, hostname string) (bool, error) {
+	apps, err := s.apps.ListApps(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, app := range apps {
+		if d, ok := domain.FindDomain(app.Domains, hostname); ok {
+			return d.CertificateAuthority == domain.AuthorityCloudflareOriginCA, nil
+		}
+	}
+	return false, nil
+}
+
+// CheckOriginCA refuses Cloudflare Origin CA for Domain hostname unless
+// the Cloudflare Connection sees its zone and its token has SSL and
+// Certificates Edit.
+func (s *DNSService) CheckOriginCA(ctx context.Context, hostname string) error {
+	conn, _, ok, err := s.zone(ctx, hostname)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return domain.InvalidField("certificate_authority", fmt.Sprintf("Cloudflare Origin CA needs a Cloudflare Connection that sees the zone of %s", hostname))
+	case slices.Contains(conn.MissingPermissions, domain.CloudflareSSLEdit):
+		return domain.InvalidField("certificate_authority", "Cloudflare Origin CA needs the Cloudflare token to have SSL and Certificates Edit")
+	}
+	return nil
+}
+
+// manages reports whether Pantalan keeps Domain hostname's record.
+func (s *DNSService) manages(hostname string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.records[hostname] != nil
 }
 
 // zone is the Cloudflare Connection and the zone of its that hostname is
