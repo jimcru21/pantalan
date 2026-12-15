@@ -623,6 +623,21 @@ type GitHub interface {
 	ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error)
 }
 
+// ErrCloudflare wraps every error Cloudflare answers with. The message
+// says only the method, the path, the status and Cloudflare's own
+// message: never the token.
+var ErrCloudflare = errors.New("cloudflare")
+
+// Cloudflare is every call Pantalan makes to Cloudflare's API, each with
+// the Cloudflare Connection's token.
+type Cloudflare interface {
+	// CheckToken asks Cloudflare what token can do: its account, the
+	// zones it sees and which of the permissions Pantalan uses it lacks.
+	// It writes nothing. A token Cloudflare refuses is a
+	// domain.InvalidField of "token".
+	CheckToken(ctx context.Context, token string) (domain.CloudflareConnection, error)
+}
+
 // Releases tells Pantalan's own Releases.
 type Releases interface {
 	// LatestRelease is the newest Release's tag, like v1.2.3.
@@ -673,6 +688,16 @@ type GitHubConnections interface {
 	// DeleteGitHubConnection returns domain.ErrNotFound when there is no
 	// such Connection.
 	DeleteGitHubConnection(ctx context.Context, id string) error
+}
+
+// CloudflareConnections stores the Cloudflare Connection: one, or none.
+type CloudflareConnections interface {
+	// CloudflareConnection returns domain.ErrNotFound when there is none.
+	CloudflareConnection(ctx context.Context) (domain.CloudflareConnection, error)
+	// SaveCloudflareConnection stores c, replacing the one there was.
+	SaveCloudflareConnection(ctx context.Context, c domain.CloudflareConnection) error
+	// DeleteCloudflareConnection removes the Connection, if there is one.
+	DeleteCloudflareConnection(ctx context.Context) error
 }
 
 // PasswordHasher turns a password into a self-describing hash string and

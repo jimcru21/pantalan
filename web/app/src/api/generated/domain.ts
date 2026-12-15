@@ -210,6 +210,56 @@ export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
 export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
 
 //////////
+// source: cloudflare.go
+
+/**
+ * CloudflareConnection is the one Cloudflare account whose DNS records
+ * and Origin CA certificates Pantalan keeps, through an API token, with
+ * what Pantalan learned when it checked the token. The token never
+ * leaves Pantalan's Node (ADR 0015): no API answer carries it.
+ */
+export interface CloudflareConnection {
+  account_id: string;
+  account_name: string;
+  /**
+   * Zones are the zones the token sees: Pantalan keeps the DNS records
+   * of the Domains in them.
+   */
+  zones: CloudflareZone[];
+  /**
+   * MissingPermissions are the Cloudflare permissions Pantalan uses
+   * that the token lacks.
+   */
+  missing_permissions: CloudflarePermission[];
+}
+/**
+ * CloudflareZone is a zone in Cloudflare: a domain and every hostname
+ * under it.
+ */
+export interface CloudflareZone {
+  id: string;
+  name: string;
+}
+/**
+ * CloudflarePermission is a permission of a Cloudflare API token that
+ * Pantalan uses, named as Cloudflare's dashboard names it.
+ */
+export type CloudflarePermission = string;
+/**
+ * CloudflareDNSEdit writes the Domains' DNS records. A Cloudflare
+ * Connection needs it.
+ */
+export const CloudflareDNSEdit: CloudflarePermission = "DNS Edit";
+/**
+ * CloudflareSSLEdit gets Cloudflare Origin CA certificates.
+ */
+export const CloudflareSSLEdit: CloudflarePermission = "SSL and Certificates Edit";
+/**
+ * CloudflareZoneSettingsRead reads a zone's SSL mode.
+ */
+export const CloudflareZoneSettingsRead: CloudflarePermission = "Zone Settings Read";
+
+//////////
 // source: database.go
 
 /**
