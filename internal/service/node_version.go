@@ -17,7 +17,8 @@ type NodeAgentVersion struct {
 	Version string
 	// Binary opens Pantalan's own binary.
 	Binary func() (io.ReadCloser, error)
-	// After times a replacement out; nil means time.After.
+	// After times a replacement, and a build's wait for a Node agent to
+	// connect, out; nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
 
@@ -48,7 +49,8 @@ func (s *NodeService) versionLocked(id, version string, link NodeLink) {
 	s.changedLocked()
 }
 
-// changedLocked wakes whoever waits on a replacement. s.mu is held.
+// changedLocked wakes whoever waits on a replacement or for a Node agent
+// to connect. s.mu is held.
 func (s *NodeService) changedLocked() {
 	close(s.changed)
 	s.changed = make(chan struct{})
@@ -57,11 +59,7 @@ func (s *NodeService) changedLocked() {
 // replace sends Pantalan's binary over link and waits for the Node agent
 // to connect again running it; when it doesn't, r fails.
 func (s *NodeService) replace(id string, link NodeLink, r *replacement) {
-	after := s.agents.After
-	if after == nil {
-		after = time.After
-	}
-	deadline := after(nodeReplaceWait)
+	deadline := s.agents.After(nodeReplaceWait)
 	err := s.sendBinary(link)
 	if err != nil {
 		err = fmt.Errorf("couldn't replace itself: %w", err)

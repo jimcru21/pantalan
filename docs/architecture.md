@@ -572,7 +572,10 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
   passed on, ended on the Node when it ends on the App Node. That is what
   a buildx build through the Node's Docker needs (#282); many run at once
   over the one link. Each end pings a quiet link every 30 s and drops it
-  after 15 s without an answer.
+  after 15 s without an answer. Each end's receive window is 32 MiB per
+  stream (Go's defaults, 1 MiB on the agent and 4 MiB on Pantalan, capped
+  a build's context near 20 MiB/s at 50 ms between Nodes) and 1 GiB for
+  the connection, which every stream shares.
 - **Connected.** `NodeService` keeps each connected Node's link in memory:
   a Node is ready while it has one. The link drops when the network does,
   and when Pantalan stops. The agent then reconnects by itself, after 1 s
@@ -584,8 +587,17 @@ The build step has a second path. `NodeService.Builders` wraps each
 build type's builder: with no Build Node, or one still `setting-up`, it
 builds on the App Node as before; with a `ready` one it logs `==> building
 on the Build Node <hostname>` and builds through the Build Node's
-builder, and when that Node's agent isn't connected it fails the build
-(`the Build Node <name> can't be reached: ...`) and never falls back. The
+builder. When that Node's agent isn't connected the build logs `==> waiting
+for the Build Node <name>'s Node agent to connect` and waits up to 30 s
+(the agent reconnects within that, as after Pantalan restarts); if it
+doesn't connect, it fails the build (`the Build Node <name> can't be
+reached: ...`) and never falls back. A build whose link drops partway
+through fails. As a build there ends, it logs `==> the build on the Build
+Node <name> took <duration>: <n> sent to it and <n> received from it`:
+the time from its start there (waits before it don't count) and the bytes
+`ServeBuildNodeDocker` piped over the link while it ran, marked `(shared with
+other builds on the Build Node at the time)` when another build there
+overlapped it, since connections aren't tied to a build. The
 Deployer and its steps around the build are unchanged, so rollbacks,
 redeploys and `PANTALAN_WORKERS` behave as before; an Image is pulled on
 the App Node as before.
