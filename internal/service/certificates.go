@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -432,10 +431,10 @@ func (c *CertificateService) issue(ctx context.Context, hostname string, r *cert
 // its new App Node holds its Certificate: its DNS record switches there,
 // and from's Cloudflare Origin CA Certificate, if any, is revoked.
 func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
-	if c.dns != nil {
-		if app, ok := c.appOf(ctx, hostname); ok {
-			c.dns.Switched(ctx, app.ProjectID, hostname)
-		}
+	if app, _, err := appWithDomain(ctx, c.apps, hostname); err == nil {
+		c.dns.Switched(ctx, app.ProjectID, hostname)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		c.log.Error("find the App of a moved domain", "domain", hostname, "err", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -444,21 +443,6 @@ func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
 	} else {
 		c.log.Warn("the Origin CA certificate of a moved domain stays unrevoked on its old App Node, which can't be reached", "domain", hostname, "node", from)
 	}
-}
-
-// appOf is the App with Domain hostname, false when there is none.
-func (c *CertificateService) appOf(ctx context.Context, hostname string) (domain.App, bool) {
-	apps, err := c.apps.ListApps(ctx)
-	if err != nil {
-		c.log.Error("list apps", "domain", hostname, "err", err)
-		return domain.App{}, false
-	}
-	for _, app := range apps {
-		if _, ok := domain.FindDomain(app.Domains, hostname); ok {
-			return app, true
-		}
-	}
-	return domain.App{}, false
 }
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
@@ -509,22 +493,18 @@ func (c *CertificateService) notify(hostname string, failure error) {
 		}
 		return
 	}
-	apps, err := c.apps.ListApps(ctx)
+	app, _, err := appWithDomain(ctx, c.apps, hostname)
 	if err != nil {
-		c.log.Error("no notification of a failed certificate", "domain", hostname, "err", err)
+		if !errors.Is(err, domain.ErrNotFound) {
+			c.log.Error("no notification of a failed certificate", "domain", hostname, "err", err)
+		}
 		return
 	}
-	for _, app := range apps {
-		if !slices.ContainsFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname }) {
-			continue
-		}
-		project := projectName(ctx, c.projects, app.ProjectID)
-		subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
-		message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project, failure)
-		if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, message); err != nil {
-			c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
-		}
-		return
+	project := projectName(ctx, c.projects, app.ProjectID)
+	subject := domain.NotificationSubject{ID: hostname, Name: hostname, ProjectID: app.ProjectID, ProjectName: project, AppID: app.ID}
+	message := fmt.Sprintf("%s of %s in %s can't get its Certificate: %v", hostname, app.Name, project, failure)
+	if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, message); err != nil {
+		c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
 	}
 }
 

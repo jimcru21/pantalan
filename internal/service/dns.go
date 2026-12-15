@@ -378,17 +378,12 @@ func (s *DNSService) notify(hostname, what string, failure error) {
 	ctx := context.Background()
 	subject := domain.NotificationSubject{ID: hostname, Name: hostname}
 	message := fmt.Sprintf("%s %s: %v", hostname, what, failure)
-	apps, err := s.apps.ListApps(ctx)
-	if err != nil {
-		s.log.Error("list apps for a DNS record notification", "hostname", hostname, "err", err)
-	}
-	for _, app := range apps {
-		if slices.ContainsFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname }) {
-			project := projectName(ctx, s.projects, app.ProjectID)
-			subject.ProjectID, subject.ProjectName, subject.AppID = app.ProjectID, project, app.ID
-			message = fmt.Sprintf("%s of %s in %s %s: %v", hostname, app.Name, project, what, failure)
-			break
-		}
+	if app, _, err := appWithDomain(ctx, s.apps, hostname); err == nil {
+		project := projectName(ctx, s.projects, app.ProjectID)
+		subject.ProjectID, subject.ProjectName, subject.AppID = app.ProjectID, project, app.ID
+		message = fmt.Sprintf("%s of %s in %s %s: %v", hostname, app.Name, project, what, failure)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		s.log.Error("find the App of a DNS record notification", "hostname", hostname, "err", err)
 	}
 	if err := s.notifications.Notify(ctx, domain.NotificationDNSRecordFailed, subject, message); err != nil {
 		s.log.Error("notify of a failed DNS record", "hostname", hostname, "err", err)
@@ -418,16 +413,11 @@ func (s *DNSService) drop(ctx context.Context, hostname string) error {
 // Cloudflare's proxy: it does on Cloudflare Origin CA, whose Certificate
 // only Cloudflare trusts, and on no other authority.
 func (s *DNSService) proxied(ctx context.Context, hostname string) (bool, error) {
-	apps, err := s.apps.ListApps(ctx)
-	if err != nil {
-		return false, err
+	_, d, err := appWithDomain(ctx, s.apps, hostname)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
 	}
-	for _, app := range apps {
-		if d, ok := domain.FindDomain(app.Domains, hostname); ok {
-			return d.CertificateAuthority == domain.AuthorityCloudflareOriginCA, nil
-		}
-	}
-	return false, nil
+	return d.CertificateAuthority == domain.AuthorityCloudflareOriginCA, err
 }
 
 // CheckOriginCA refuses Cloudflare Origin CA for Domain hostname unless

@@ -133,6 +133,21 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 	return nil
 }
 
+// appWithDomain is the App with Domain hostname, and that Domain;
+// domain.ErrNotFound when no App has it.
+func appWithDomain(ctx context.Context, apps AppRepository, hostname string) (domain.App, domain.Domain, error) {
+	list, err := apps.ListApps(ctx)
+	if err != nil {
+		return domain.App{}, domain.Domain{}, fmt.Errorf("list apps: %w", err)
+	}
+	for _, app := range list {
+		if d, ok := domain.FindDomain(app.Domains, hostname); ok {
+			return app, d, nil
+		}
+	}
+	return domain.App{}, domain.Domain{}, fmt.Errorf("domain %s: %w", hostname, domain.ErrNotFound)
+}
+
 // projectNode is the App Node of the Project with ID id, which serves its
 // Apps' Domains; the first Node with no projects, or when it can't be
 // read.
