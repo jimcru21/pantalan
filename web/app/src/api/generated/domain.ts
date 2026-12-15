@@ -510,8 +510,8 @@ export interface GitHubHook {
  */
 export type NodeRole = string;
 /**
- * NodeRoleApp runs Apps and Databases. The Node Pantalan is installed
- * on is the one App Node.
+ * NodeRoleApp runs Apps and Databases: the Node Pantalan is installed
+ * on, and any the Admin adds.
  */
 export const NodeRoleApp: NodeRole = "app";
 /**
@@ -563,6 +563,11 @@ export interface Node extends NodeAccess {
   docker_version: string;
   docker_upgraded_at?: string /* RFC 3339 */;
   docker_upgrade_error?: string;
+  /**
+   * PublicIPOverride is the Public IP the Admin set for an added App
+   * Node, in place of the one its Node agent reports; "" when unset.
+   */
+  public_ip_override?: string;
 }
 /**
  * NodeAccess is how Pantalan last reached an added Node: Address is the

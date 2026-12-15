@@ -1,7 +1,7 @@
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Node, SSHKey } from "@/api/generated/domain";
-import type { AddBuildNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
+import type { AddNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { anAddedNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -61,9 +61,7 @@ describe("setting a Node up again", () => {
     await user.type(address, "10.0.0.1:8443");
     await user.click(screen.getByRole("button", { name: "Set up again" }));
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Build Node setup" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
     expect(window.location.pathname).toBe("/nodes/b1/setup");
     const post = calls.find((c) => c.method === "POST");
     expect(post?.request.url).toMatch(/\/api\/v1\/nodes\/b1\/setup$/);
@@ -73,7 +71,7 @@ describe("setting a Node up again", () => {
       ssh_user: "alice",
       agent_address: "10.0.0.1:8443",
       ssh_key_id: "pantalan",
-    } satisfies AddBuildNode);
+    } satisfies AddNode);
   });
 
   it("says a failed setup again left the Node as it was", async () => {

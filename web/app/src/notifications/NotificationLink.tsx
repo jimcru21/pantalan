@@ -52,7 +52,7 @@ const kinds: Record<NotificationKind, Kind> = {
   },
   // The Node is gone; its setup log is kept.
   [NotificationNodeSetupFailed]: {
-    title: "Build Node setup failed",
+    title: "Node setup failed",
     page: (s) => ({ to: `/nodes/${encodeURIComponent(s.id)}/setup`, name: "its setup log" }),
   },
   // Settings' Upgrades panel shows how it failed.

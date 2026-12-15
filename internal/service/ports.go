@@ -96,6 +96,9 @@ type NodeRepository interface {
 	// SetNodeHostname records the hostname Node id reports; the first
 	// one it reports names it, unless it was renamed or the name is taken.
 	SetNodeHostname(ctx context.Context, id, hostname string) error
+	// SetNodePublicIP records the Public IP the Admin set for added Node
+	// id, "" for none.
+	SetNodePublicIP(ctx context.Context, id, ip string) error
 	// NameFirstNode names the Node Pantalan is installed on hostname,
 	// unless it has a name already.
 	NameFirstNode(ctx context.Context, hostname string) error
@@ -190,6 +193,9 @@ type NodeAgentReading struct {
 	// CPU is the busy share of all its CPUs (1 is all of them); nil
 	// until the host has two samples.
 	CPU *float64
+	// PublicIP is the Node's Public IP as the first Node's is found, ""
+	// while it is unknown.
+	PublicIP string
 }
 
 type DatabaseRepository interface {

@@ -25,7 +25,7 @@ func TestANodeIsNamedByItsAddressUntilItConnectsThenByItsHostname(t *testing.T) 
 	s.nodeInList("node", `{"id":"node","name":"node"}`)
 
 	s.ssh.server("10.0.0.5:22", "build-1", s.publicKey())
-	got := s.do(http.MethodPost, "/api/v1/nodes", `{"host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"127.0.0.1:1"}`, withToken(adminToken))
+	got := s.do(http.MethodPost, "/api/v1/nodes", `{"role":"build","host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"127.0.0.1:1"}`, withToken(adminToken))
 	id, _ := field(t, got, "id").(string)
 	textUntil(t, s.stream("/api/v1/nodes/"+id+"/setup/stream", withToken(adminToken)), "==> Waiting for the Node agent to connect")
 	s.nodeInList(id, `{"id":"`+id+`","name":"10.0.0.5","status":{"level":"setting_up","reasons":["Setting up"]}}`)

@@ -51,8 +51,10 @@ type NodeListItem struct {
 	// Address is the host the Admin gave for an added Node; missing for
 	// the Node Pantalan is installed on.
 	Address string `json:"address,omitempty"`
-	// PublicIP is the Public IP of the Node Pantalan is installed on,
-	// missing while it is unknown and for an added Node.
+	// PublicIP is an App Node's Public IP, which its Domains' A records
+	// point at: for an added one, the one the Admin set, else the one its
+	// Node agent reports. Missing while it is unknown and for the Build
+	// Node.
 	PublicIP string `json:"public_ip,omitempty"`
 }
 
@@ -68,12 +70,14 @@ type NewBuildNode struct {
 	AgentAddress string `json:"agent_address"`
 }
 
-// AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
-// It answers 202 with the Node, whose setup's log streams at
+// AddNode is POST /api/v1/nodes: the server to add as a Node of Role. It
+// answers 202 with the Node, whose setup's log streams at
 // /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
-// it too, to set an added Node up again.
-type AddBuildNode struct {
-	Host string `json:"host"`
+// it too, to set an added Node up again; that keeps its role.
+type AddNode struct {
+	// Role is "app" or "build". There is at most one Build Node.
+	Role domain.NodeRole `json:"role,omitempty" tstype:"domain.NodeRole"`
+	Host string          `json:"host"`
 	// SSHPort is 22 when it is 0.
 	SSHPort      int    `json:"ssh_port"`
 	SSHUser      string `json:"ssh_user"`
@@ -122,6 +126,18 @@ type NodeDetail struct {
 	// Node, whose Docker Pantalan never upgrades.
 	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
 	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
+	// PublicIPOverride is the Public IP the Admin set for an added App
+	// Node (SetNodePublicIP); missing when its Node agent's is used.
+	PublicIPOverride string `json:"public_ip_override,omitempty"`
+}
+
+// SetNodePublicIP is PUT /api/v1/nodes/{id}/public-ip: the IPv4 address
+// an added App Node's Domains point at, in place of the one its Node
+// agent reports; "" goes back to that one. It answers with the
+// NodeDetail. The Node Pantalan is installed on and the Build Node are
+// refused with a 409.
+type SetNodePublicIP struct {
+	PublicIP string `json:"public_ip"`
 }
 
 // NodeStatus is the status dot: its level and the reasons for it.

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/publicip"
 )
 
 // agentConfigPath is the Node agent's file, which setup writes on an
@@ -38,7 +40,8 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	// The Node is read as the first Node is, by its own sampler.
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: a.ProcRoot}, a.Log, time.Now)
 	go sampler.Run(ctx, nil)
-	a.Node = &nodeinfo.AgentReader{Host: sampler, Docker: nodeinfo.NewDocker(a.DockerSocket, nil, time.Now), Now: time.Now}
+	a.Node = &nodeinfo.AgentReader{Host: sampler, Docker: nodeinfo.NewDocker(a.DockerSocket, nil, time.Now), Now: time.Now,
+		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	a.Run(ctx)

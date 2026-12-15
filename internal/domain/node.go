@@ -6,8 +6,8 @@ import "time"
 type NodeRole string
 
 const (
-	// NodeRoleApp runs Apps and Databases. The Node Pantalan is installed
-	// on is the one App Node.
+	// NodeRoleApp runs Apps and Databases: the Node Pantalan is installed
+	// on, and any the Admin adds.
 	NodeRoleApp NodeRole = "app"
 	// NodeRoleBuild runs builds.
 	NodeRoleBuild NodeRole = "build"
@@ -48,6 +48,9 @@ type Node struct {
 	DockerVersion      string     `json:"docker_version"`
 	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
 	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
+	// PublicIPOverride is the Public IP the Admin set for an added App
+	// Node, in place of the one its Node agent reports; "" when unset.
+	PublicIPOverride string `json:"public_ip_override,omitempty"`
 }
 
 // NodeAccess is how Pantalan last reached an added Node: Address is the
@@ -78,4 +81,4 @@ type SSHKey struct {
 
 // Added reports whether n is a Node the Admin added, not the one
 // Pantalan is installed on.
-func (n Node) Added() bool { return n.Role != NodeRoleApp }
+func (n Node) Added() bool { return n.ID != FirstNodeID }

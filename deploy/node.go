@@ -14,7 +14,9 @@ var installScript string
 // installer's own messages (distro, systemd, architecture, Docker), and
 // otherwise installs Docker CE when the server has none and starts it.
 // arch is the architecture the server must have, as GOARCH spells it;
-// empty accepts either one Pantalan supports.
-func PrepareNode(arch string) string {
-	return "PANTALAN_INSTALL_NO_MAIN=1\n" + installScript + "\nprepare_node " + arch + "\n"
+// empty accepts either one Pantalan supports. role is the Node's: an App
+// Node ("app") is also refused while ports 80 or 443 are in use, and gets
+// Docker's live-restore.
+func PrepareNode(arch, role string) string {
+	return "PANTALAN_INSTALL_NO_MAIN=1\n" + installScript + "\nprepare_node '" + arch + "' '" + role + "'\n"
 }

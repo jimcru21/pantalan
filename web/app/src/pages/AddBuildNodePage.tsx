@@ -1,8 +1,13 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { PantalanSSHKeyID } from "@/api/generated/domain";
-import type { AddBuildNode } from "@/api/generated/httpapi";
-import { useAddBuildNode, useNewBuildNode, useNodeDetail, useSetUpNodeAgain } from "@/api/nodes";
+import {
+  NodeRoleApp,
+  NodeRoleBuild,
+  PantalanSSHKeyID,
+  type NodeRole,
+} from "@/api/generated/domain";
+import type { AddNode } from "@/api/generated/httpapi";
+import { useAddNode, useNewBuildNode, useNodeDetail, useSetUpNodeAgain } from "@/api/nodes";
 import { nodePaths } from "@/api/paths";
 import { useSSHKeys } from "@/api/ssh-keys";
 import { useLogStream } from "@/api/streams";
@@ -23,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { Page } from "@/shell/Page";
 
 const fields = [
+  "role",
   "host",
   "ssh_port",
   "ssh_user",
@@ -36,55 +42,69 @@ const crumbs = [{ to: "/nodes", label: "Nodes" }];
 const pasted = "pasted";
 
 /**
- * Add Build Node, in a dialog: where to reach the server, the key to sign
- * in with (Pantalan's, a saved one, or one pasted for this setup only)
- * and the address its Node agent connects to. Adding it opens its setup
- * log.
+ * Add Node, in a dialog: its role (an App Node, or the Build Node while
+ * there is none), where to reach the server, the key to sign in with
+ * (Pantalan's, a saved one, or one pasted for this setup only) and the
+ * address its Node agent connects to. Adding it opens its setup log.
  */
-export function AddBuildNodeButton() {
+export function AddNodeButton({ buildNode }: { buildNode: boolean }) {
   return (
-    <Dialog label="Add Build Node" openerClass={buttonClass.primary} width="lg" lazy described>
-      {(parts) => <AddBuildNode {...parts} />}
+    <Dialog label="Add Node" openerClass={buttonClass.primary} width="lg" lazy described>
+      {(parts) => <AddNodeDialog {...parts} buildNode={buildNode} />}
     </Dialog>
   );
 }
 
-/** What a Build Node's server needs, as a list: here and on the Nodes page. */
-export function BuildNodeNeeds() {
+/** What a Node's server needs, as a list: here and on the Nodes page. */
+export function NodeNeeds({ appNode }: { appNode?: boolean }) {
   return (
     <ul className="m-0 grid gap-0.5 pl-5 list-disc">
       <li>Debian or Ubuntu</li>
-      <li>The same CPU architecture as the App Node</li>
+      <li>The same CPU architecture as the Node Pantalan is installed on</li>
       <li>SSH sign-in as root, or as a user who can sudo without a password</li>
+      {appNode && <li>Ports 80 and 443 free, for an App Node's proxy</li>}
     </ul>
   );
 }
 
-function AddBuildNode({ titleId, descriptionId, close }: DialogParts) {
+function AddNodeDialog({
+  titleId,
+  descriptionId,
+  close,
+  buildNode,
+}: DialogParts & { buildNode: boolean }) {
   const defaults = useNewBuildNode();
   const { data, error } = defaults;
-  const add = useAddBuildNode();
+  const add = useAddNode();
   return (
     <div className="grid gap-5 p-5">
       <div className="grid gap-1">
         <h2 id={titleId} className="m-0 text-base font-semibold">
-          Add Build Node
+          Add Node
         </h2>
         <div id={descriptionId} className="grid gap-1 text-meta text-muted-foreground">
           <p className="m-0">
-            Builds move off the App Node to this server. Pantalan signs in to it once, over SSH, to
-            install its Node agent. The server needs:
+            An App Node runs Apps and Databases; the Build Node runs builds, off the App Nodes.
+            Pantalan signs in to the server once, over SSH, to install its Node agent. The server
+            needs:
           </p>
-          <BuildNodeNeeds />
+          <NodeNeeds appNode />
         </div>
       </div>
       {!data && !error && <Loading what="Pantalan's SSH key and address" />}
       <ReadError query={defaults} what="Pantalan's SSH key and address" />
       {data && (
-        <BuildNodeForm
-          start={{ host: "", ssh_port: 22, ssh_user: "root", agent_address: data.agent_address }}
+        <NodeForm
+          start={{
+            role: NodeRoleApp,
+            host: "",
+            ssh_port: 22,
+            ssh_user: "root",
+            agent_address: data.agent_address,
+          }}
           add={add}
-          submitLabel="Add Build Node"
+          submitLabel="Add Node"
+          buildNode={buildNode}
           onCancel={close}
         />
       )}
@@ -93,7 +113,7 @@ function AddBuildNode({ titleId, descriptionId, close }: DialogParts) {
 }
 
 /**
- * Set up again: the Add Build Node form, filled in with how the Node was
+ * Set up again: the Add Node form, without its role, filled in with how the Node was
  * last set up. Setting it up opens its setup log.
  */
 export function SetUpAgainPage() {
@@ -116,7 +136,7 @@ export function SetUpAgainPage() {
             secret. The Node keeps its Usage. If setup fails, the Node is left as it was.
           </p>
           <div className="max-w-160">
-            <BuildNodeForm
+            <NodeForm
               start={{
                 host: n.address ?? "",
                 ssh_port: n.ssh_port ?? 22,
@@ -141,22 +161,27 @@ export function SetUpAgainPage() {
   );
 }
 
-function BuildNodeForm({
+function NodeForm({
   start,
   add,
   submitLabel,
   again = false,
+  buildNode = false,
   onCancel,
 }: {
-  start: AddBuildNode;
-  add: ReturnType<typeof useAddBuildNode>;
+  start: AddNode;
+  add: ReturnType<typeof useAddNode>;
   submitLabel: string;
+  /** Setting a Node up again, which keeps its role. */
   again?: boolean;
+  /** Whether there is a Build Node already, the most there can be. */
+  buildNode?: boolean;
   onCancel?: () => void;
 }) {
   const navigate = useNavigate();
   const keys = useSSHKeys();
   const form = useRef<HTMLFormElement>(null);
+  const [role, setRole] = useState<NodeRole | undefined>(start.role);
   const [host, setHost] = useState(start.host);
   const [port, setPort] = useState(String(start.ssh_port));
   const [user, setUser] = useState(start.ssh_user);
@@ -170,6 +195,7 @@ function BuildNodeForm({
     e.preventDefault();
     add.mutate(
       {
+        role,
         host: host.trim(),
         ssh_port: Number(port),
         ssh_user: user.trim(),
@@ -189,6 +215,26 @@ function BuildNodeForm({
   return (
     <form ref={form} onSubmit={submit} className="grid gap-5">
       {other && <FormAlert>{other}</FormAlert>}
+      {!again && (
+        <Field label="Role" error={byField.role}>
+          {(c) => (
+            <select
+              {...c}
+              name="role"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+              className={inputClass}
+            >
+              <option value={NodeRoleApp}>App Node</option>
+              <option value={NodeRoleBuild} disabled={buildNode}>
+                {buildNode
+                  ? "Build Node: there is one, the most this version supports"
+                  : "Build Node"}
+              </option>
+            </select>
+          )}
+        </Field>
+      )}
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_6rem_8rem]">
         <Field label="Host" error={byField.host} hint="The server's hostname or IP address.">
           {(c) => (
@@ -344,7 +390,7 @@ function BuildNodeForm({
 }
 
 /**
- * A Build Node's setup log, live. A failed setup leaves no Node, and a
+ * A Node's setup log, live. A failed setup leaves no Node, and a
  * failed setup again (?again) leaves the Node as it was: the failure line
  * names the step and the reason.
  */
@@ -357,7 +403,7 @@ export function NodeSetupPage() {
     .findLast((line) => line.startsWith("==> Setup failed"))
     ?.slice(4);
   return (
-    <Page title="Build Node setup" crumbs={crumbs}>
+    <Page title="Node setup" crumbs={crumbs}>
       {stream.done === "failed" && (
         <FormAlert>
           <b className="block font-semibold">{failure ?? "Setup failed."}</b>
@@ -369,7 +415,7 @@ export function NodeSetupPage() {
       <LogView
         stream={stream}
         label="Setup log"
-        end={stream.done === "ready" ? "The Build Node is ready." : undefined}
+        end={stream.done === "ready" ? "The Node is ready." : undefined}
       />
     </Page>
   );

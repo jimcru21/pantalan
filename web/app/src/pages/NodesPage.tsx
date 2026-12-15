@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { NodeRoleApp, NodeRoleBuild, NotificationNodeSetupFailed } from "@/api/generated/domain";
+import { FirstNodeID, NodeRoleBuild, NotificationNodeSetupFailed } from "@/api/generated/domain";
 import { type NodeListItem, StatusOK, StatusSettingUp } from "@/api/generated/httpapi";
 import { useNodes } from "@/api/nodes";
 import { useNotifications } from "@/api/notifications";
@@ -13,15 +13,15 @@ import { docs } from "@/lib/docs";
 import { formatAge, formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "@/overview/NodeSummary";
-import { AddBuildNodeButton, BuildNodeNeeds } from "@/pages/AddBuildNodePage";
+import { AddNodeButton, NodeNeeds } from "@/pages/AddBuildNodePage";
 import { nodeRoles } from "@/pages/NodePage";
 import { MetaReserve, Page } from "@/shell/Page";
 
 /**
  * Every Node Pantalan manages, each with its role, status and current CPU,
- * memory and disks, read as the Overview reads them. Add Build Node opens
- * in a dialog while there is no Build Node; until then a note under the
- * table says what one is for, and how the last setup failed, if one did.
+ * memory and disks, read as the Overview reads them. Add Node opens in a
+ * dialog. While there is no Build Node, a note under the table says what
+ * one is for, and how the last setup failed, if one did.
  */
 export function NodesPage() {
   const nodes = useNodes();
@@ -35,16 +35,10 @@ export function NodesPage() {
       meta={data ? <Health nodes={data} stale={stale} /> : <MetaReserve />}
       actions={
         <>
-          {builds > 0 && (
-            // max-sm: on a phone it would wrap between the title and the health line
-            <span className="self-center text-meta text-muted-foreground max-sm:hidden">
-              1 Build Node, the most this version supports
-            </span>
-          )}
           <Link to="/ssh-keys" className={buttonClass.secondary}>
             SSH keys
           </Link>
-          {data && builds === 0 && <AddBuildNodeButton />}
+          {data && <AddNodeButton buildNode={builds > 0} />}
         </>
       }
     >
@@ -101,8 +95,8 @@ function NodeRow({ node }: { node: NodeListItem }) {
   const host = node.host;
   const level = node.status.level;
   const id = encodeURIComponent(node.id);
-  const app = node.role === NodeRoleApp;
-  // The Overview is the App Node's page; a Node being set up opens its log.
+  const app = node.id === FirstNodeID;
+  // The Overview is the first Node's page; a Node being set up opens its log.
   const to = app ? "/" : level === StatusSettingUp ? `/nodes/${id}/setup` : `/nodes/${id}`;
   const memory = host?.memory.total ? host.memory.used / host.memory.total : 0;
   const setUpAgain = !app && level !== StatusOK && level !== StatusSettingUp;
@@ -244,7 +238,7 @@ function NoBuildNode() {
         Builds run on the App Node, beside your Apps, and take its CPU and memory while they run. A
         Build Node takes them off it. Its server needs:
       </p>
-      <BuildNodeNeeds />
+      <NodeNeeds />
       <a
         href={docs.buildNode}
         target="_blank"
