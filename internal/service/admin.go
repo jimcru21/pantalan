@@ -56,10 +56,11 @@ const (
 const touchEvery = time.Minute
 
 // AdminService owns every rule about the Admin: creating them and
-// resetting their password (the `pantalan admin` CLI), and signing them
-// in and out of the Dashboard and checking their sessions. Passwords are
-// always generated (crypto/rand.Text, 26 base32 characters, 130 bits),
-// never chosen.
+// resetting their password (the `pantalan admin` CLI), signing them in
+// and out of the Dashboard and checking their sessions, and the Password
+// change in the Dashboard. A password is generated (crypto/rand.Text, 26
+// base32 characters, 130 bits) at creation and at a Password reset, and
+// chosen by the Admin at a Password change.
 //
 // It keeps nothing about the Admin in memory: every check reads the
 // store, so a password reset by the CLI takes effect on the very next
@@ -138,6 +139,56 @@ func (s *AdminService) ResetPassword(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("reset admin password: %w", err)
 	}
 	return password, nil
+}
+
+// ChangePassword is a Password change by the session token names: it
+// checks current as a sign-in checks its password, then stores next as
+// the password and ends every other session, keeping this one. It fails
+// with ErrNoSession unless token names a live session, a domain.FieldError
+// on "newPassword" when next breaks domain.CheckNewPassword, one on
+// "currentPassword" when current is wrong (never ErrBadCredentials, which
+// would read as a signed-out session), and a *RetryLaterError as SignIn
+// does.
+func (s *AdminService) ChangePassword(ctx context.Context, token, current, next string) error {
+	sess, now, err := s.liveSession(ctx, token)
+	if err != nil {
+		return err
+	}
+	if err := domain.CheckNewPassword(next); err != nil {
+		return err
+	}
+	// The Password change has no username of its own: it is the Admin's.
+	admin, err := s.creds.GetAdmin(ctx)
+	if err != nil {
+		return s.signInError(err)
+	}
+	checked, release, err := s.checkPassword(ctx, admin.Username, current)
+	if err != nil {
+		return wrongCurrentPassword(err)
+	}
+	defer release()
+	hash, err := s.hasher.Hash(next) // still holding the hash slot
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	// A reset (or a rehash) that committed since the check wins.
+	err = s.creds.ChangePassword(ctx, checked, hash, now, sess.TokenHash)
+	if errors.Is(err, domain.ErrConflict) {
+		return wrongCurrentPassword(ErrBadCredentials)
+	}
+	if err != nil {
+		return fmt.Errorf("change admin password: %w", err)
+	}
+	return nil
+}
+
+// wrongCurrentPassword turns ErrBadCredentials into a field error on the
+// current password.
+func wrongCurrentPassword(err error) error {
+	if errors.Is(err, ErrBadCredentials) {
+		return domain.InvalidField("currentPassword", "current password is incorrect")
+	}
+	return err
 }
 
 func (s *AdminService) generate() (password, hash string, err error) {

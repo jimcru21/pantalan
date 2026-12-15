@@ -843,6 +843,14 @@ export interface SignInRequest {
   username: string;
   password: string;
 }
+/**
+ * PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.
+ * The repeated new password is checked in the browser only.
+ */
+export interface PasswordChangeRequest {
+  currentPassword: string;
+  newPassword: string;
+}
 
 //////////
 // source: stream_events.go

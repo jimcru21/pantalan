@@ -547,6 +547,12 @@ type Credentials interface {
 	// and clears the failure count. It returns domain.ErrNotFound when
 	// there is no Admin.
 	ResetPassword(ctx context.Context, hash string, at time.Time) error
+	// ChangePassword records a Password change, only while the Admin's
+	// password hash is still checked (the one the current password was
+	// verified against): it replaces the hash, clears the failure count
+	// and ends every session but keep's (a token hash). It returns
+	// domain.ErrConflict, and changes nothing, when the hash has changed.
+	ChangePassword(ctx context.Context, checked, hash string, at time.Time, keep string) error
 	// ReserveAttempt reads the Admin and, unless admit refuses them, counts
 	// one more failed sign-in at at. It returns the Admin as read, admit's
 	// error (and counts nothing), or domain.ErrNotFound when there is no

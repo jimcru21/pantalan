@@ -196,6 +196,9 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/login-info", h.loginInfo)
 	mux.Handle("POST /api/v1/sessions", sameOrigin.Handler(http.HandlerFunc(h.signIn)))
 	mux.Handle("DELETE /api/v1/sessions/current", sameOrigin.Handler(http.HandlerFunc(h.signOut)))
+	// Only the session cookie may change the password: the Admin Token is
+	// no credential for it.
+	mux.Handle("PUT /api/v1/sessions/current/password", sameOrigin.Handler(http.HandlerFunc(h.changePassword)))
 	// Checking the session must not extend it, as requireCredential's
 	// Authenticate would, so it is out here too.
 	mux.HandleFunc("GET /api/v1/sessions/current", h.checkSession)
