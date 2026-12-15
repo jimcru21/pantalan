@@ -326,21 +326,12 @@ func (l *Link) ServeDomains(ctx context.Context, table []service.NodeDomain) err
 // TakeTraffic takes the Traffic the App Node's proxy counted for each
 // App since the last take, which starts it counting again.
 func (l *Link) TakeTraffic(ctx context.Context) (map[string]service.Traffic, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+trafficPath, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := l.cc.RoundTrip(req)
+	body, err := l.call(ctx, http.MethodPost, trafficPath, nil, nil, http.StatusOK)
 	if err != nil {
 		return nil, fmt.Errorf("take the Traffic: %w", err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("take the Traffic: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
-	}
 	var t map[string]service.Traffic
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&t); err != nil {
+	if err := json.Unmarshal(body, &t); err != nil {
 		return nil, fmt.Errorf("take the Traffic: %w", err)
 	}
 	return t, nil
@@ -383,8 +374,13 @@ func certificateQuery(hostname string, authority domain.CertificateAuthority) ur
 	return url.Values{"hostname": {hostname}, "authority": {string(authority)}}
 }
 
+// callLimit is the most call reads of an answer: the Traffic of many
+// Apps is the longest.
+const callLimit = 8 << 20
+
 // call sends method path?query with body to the Node agent and returns
-// its answer, an error with its text unless its status is want.
+// its answer, up to callLimit bytes, an error with its text unless its
+// status is want.
 func (l *Link) call(ctx context.Context, method, path string, query url.Values, body io.Reader, want int) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, "http://node-agent"+path+"?"+query.Encode(), body)
 	if err != nil {
@@ -396,7 +392,7 @@ func (l *Link) call(ctx context.Context, method, path string, query url.Values, 
 		return nil, fmt.Errorf("reach the Node agent: %w (%w)", err, service.ErrNotConnected)
 	}
 	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	out, err := io.ReadAll(io.LimitReader(resp.Body, callLimit))
 	if err != nil {
 		return nil, fmt.Errorf("read the Node agent's answer: %w", err)
 	}
