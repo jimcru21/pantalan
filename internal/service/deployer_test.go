@@ -332,6 +332,7 @@ func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)     { return
 func (*fakeRuntime) SaveImage(context.Context, string, io.Writer) error { return nil }
 
 func (*fakeRuntime) LoadImage(context.Context, io.Reader) error { return nil }
+func (*fakeRuntime) RemoveImage(context.Context, string) error  { return nil }
 
 func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(string, time.Time)) error {
 	<-ctx.Done()

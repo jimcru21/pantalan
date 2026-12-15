@@ -301,7 +301,7 @@ func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
 	return rt, err
 }
 
-// sendImage sends image, built into the first Node's Docker, to added App
+// sendImage moves image, built into the first Node's Docker, to added App
 // Node node's, through Pantalan and its Node agent's link.
 func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
 	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
@@ -321,6 +321,10 @@ func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, 
 	}
 	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
 		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
+	// A rollback builds again, so the first Node has no use for its copy.
+	if err := d.deps.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
+		d.deps.Log.Warn("remove the image sent to an App Node", "image", image, "err", err)
+	}
 	return nil
 }
 

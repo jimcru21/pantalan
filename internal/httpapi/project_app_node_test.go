@@ -70,6 +70,9 @@ func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheA
 	if !strings.Contains(strings.Join(b.images(), " "), image) {
 		t.Errorf("images on node-b = %v, want %s sent there", b.images(), image)
 	}
+	if slices.Contains(s.runtime.images(), image) {
+		t.Errorf("images on the first Node = %v, want %s removed once node-b has it", s.runtime.images(), image)
+	}
 	if !strings.Contains(docker.received(), "run "+image+"\n") {
 		t.Errorf("node-b's Docker got %q, want the container run through its link", docker.received())
 	}
