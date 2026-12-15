@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { ApiError } from "@/api/client";
 import { useChangePassword } from "@/api/sessions";
 import {
   buttonClass,
@@ -10,6 +11,7 @@ import {
 } from "@/components/form";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
+import { formatWait, useCountdown } from "@/use-countdown";
 
 const empty = { currentPassword: "", newPassword: "", repeat: "" };
 
@@ -24,6 +26,12 @@ export function PasswordPanel() {
   const [mismatch, setMismatch] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(change.error, ["currentPassword", "newPassword"]);
+  const [waitFor, wait] = useCountdown();
+  // Throttled (429) or no hash slot (503): the wait, in place of the error.
+  const refused =
+    change.error instanceof ApiError && [429, 503].includes(change.error.status)
+      ? change.error
+      : undefined;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -36,7 +44,13 @@ export function PasswordPanel() {
     setMismatch(false);
     change.mutate(
       { currentPassword: values.currentPassword, newPassword: values.newPassword },
-      { onSuccess: () => setValues(empty), onError: (err) => focusFieldOf(form.current, err) },
+      {
+        onSuccess: () => setValues(empty),
+        onError: (err) => {
+          focusFieldOf(form.current, err);
+          if (err instanceof ApiError && [429, 503].includes(err.status)) wait(err.retryAfter ?? 5);
+        },
+      },
     );
   }
 
@@ -55,7 +69,16 @@ export function PasswordPanel() {
   return (
     <Panel title="Password">
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 px-4 py-3">
-        {other && <FormAlert>{other}</FormAlert>}
+        {refused
+          ? waitFor > 0 && (
+              <FormAlert>
+                {refused.status === 429
+                  ? "Too many attempts."
+                  : "The Node is busy checking other passwords."}{" "}
+                Try again in {formatWait(waitFor)}.
+              </FormAlert>
+            )
+          : other && <FormAlert>{other}</FormAlert>}
         {/* For password managers: the account the new password belongs to. */}
         <input type="text" name="username" autoComplete="username" hidden readOnly />
         <Field label="Current password" error={byField.currentPassword}>
@@ -75,7 +98,11 @@ export function PasswordPanel() {
           {input("repeat", "new-password")}
         </Field>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" disabled={change.isPending} className={buttonClass.primary}>
+          <button
+            type="submit"
+            disabled={change.isPending || waitFor > 0}
+            className={buttonClass.primary}
+          >
             {change.isPending && <Spinner />}
             Change password
           </button>
