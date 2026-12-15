@@ -730,6 +730,13 @@ func (r *fakeRuntime) SaveImage(_ context.Context, image string, w io.Writer) er
 	return err
 }
 
+func (r *fakeRuntime) RemoveImage(_ context.Context, image string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.imageSet, image)
+	return nil
+}
+
 // LoadImage has each image an archive SaveImage wrote holds.
 func (r *fakeRuntime) LoadImage(_ context.Context, archive io.Reader) error {
 	b, err := io.ReadAll(archive)

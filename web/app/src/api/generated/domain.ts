@@ -626,6 +626,12 @@ export const NotificationBackupFailed: NotificationKind = "backup_failed";
  */
 export const NotificationOutOfMemory: NotificationKind = "out_of_memory";
 /**
+ * NotificationCrashed is a Crash of a Database or an App other than an
+ * out-of-memory kill; its subject is the Database, or the App with
+ * AppID set.
+ */
+export const NotificationCrashed: NotificationKind = "crashed";
+/**
  * NotificationCertificateFailed is a Domain's Certificate that can't be
  * obtained, or is near expiry unrenewed; its subject is the Domain.
  */
@@ -664,8 +670,8 @@ export interface NotificationSubject {
   project_name: string;
   /**
    * AppID is the App of a Domain, the subject of a failed Certificate,
-   * or the App itself, the subject of an out-of-memory kill; missing for
-   * any other subject.
+   * or the App itself, the subject of an out-of-memory kill or a Crash;
+   * missing for any other subject.
    */
   app_id?: string;
 }

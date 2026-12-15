@@ -99,7 +99,7 @@ func (s *seam) watchingOn(node string) {
 	}
 }
 
-func TestACrashOnAnAddedAppNodeIsRecordedAndAnOutOfMemoryKillThereNotifiesAsOnTheFirstNode(t *testing.T) {
+func TestACrashOrAnOutOfMemoryKillOnAnAddedAppNodeIsRecordedAndNotifiesAsOnTheFirstNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
 	s.onNode(node)
@@ -115,18 +115,48 @@ func TestACrashOnAnAddedAppNodeIsRecordedAndAnOutOfMemoryKillThereNotifiesAsOnTh
 	if u := s.usage("/api/v1/apps/"+app+"/usage", "1h"); len(u.Crashes) != 1 || u.Crashes[0].ExitCode == nil || *u.Crashes[0].ExitCode != 1 {
 		t.Errorf("the App's crashes = %+v, want the one node-b's Docker reported, exit code 1", u.Crashes)
 	}
+	if n := s.onlyNotification("after a crash on node-b"); n.Kind != "crashed" || n.Subject.AppID != app {
+		t.Errorf("Notification = %+v, want a crashed of the App web", n)
+	}
 
 	s.watchingOn(node)
 	b.killAppOutOfMemory(app, s.clock.Now())
-	n := s.onlyNotification("after an out-of-memory kill on node-b")
-	if n.Kind != "out_of_memory" || n.Subject.AppID != app || n.Message != "web in on "+node+" was killed for running out of memory" {
-		t.Errorf("Notification = %+v, want an out_of_memory of the App web", n)
+	if ns := s.listNotifications(); len(ns) != 2 || ns[0].Kind != "out_of_memory" || ns[0].Subject.AppID != app || ns[0].Message != "web in on "+node+" was killed for running out of memory" {
+		t.Errorf("Notifications = %+v, want an out_of_memory of the App web", ns)
 	}
 	b.killOutOfMemory(db, s.clock.Now())
-	if ns := s.listNotifications(); len(ns) != 2 || ns[0].Kind != "out_of_memory" || ns[0].Subject.ID != db {
+	if ns := s.listNotifications(); len(ns) != 3 || ns[0].Kind != "out_of_memory" || ns[0].Subject.ID != db {
 		t.Errorf("Notifications = %+v, want the Database's out_of_memory too", ns)
 	}
 	if got := s.get("/api/v1/databases/"+db, withToken(adminToken)); field(t, got, "out_of_memory_at") == nil {
 		t.Errorf("GET the Database = %q, want its out-of-memory notice", got.body)
+	}
+}
+
+func TestTheLiveMemoryAndCPUOfAnAppAndADatabaseOnAnAddedAppNodeAreReadThere(t *testing.T) {
+	s := newSeam(t)
+	node, _, _ := s.readyAppNode("node-b")
+	s.onNode(node)
+	app := s.createApp("web")
+	live, status, _ := s.deployed(app)
+	if status != "live" {
+		t.Fatalf("the Deployment = %s, want live", status)
+	}
+	db := s.runningDatabaseID("main")
+	s.appNodeDocker(node).change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{appContainer("c-web", app, live), {ID: "c-db", State: "running", Labels: map[string]string{domain.DatabaseLabel: db}}}
+		d.stats = map[string]nodeinfo.ContainerStats{
+			"c-web": {MemUsed: 100 << 20, MemLimit: 1 << 30, CPUPercent: 12.5, HasCPU: true},
+			"c-db":  {MemUsed: 50 << 20, MemLimit: 512 << 20},
+		}
+	})
+
+	if got := s.get("/api/v1/apps/"+app+"/stats", withToken(adminToken)); got.status != http.StatusOK ||
+		field(t, got, "memory_used") != float64(100<<20) || field(t, got, "cpu") != 0.125 {
+		t.Errorf("GET the App's stats = %d %q, want 100 MiB and CPU 0.125 read on node-b", got.status, got.body)
+	}
+	if got := s.get("/api/v1/databases/"+db+"/stats", withToken(adminToken)); got.status != http.StatusOK ||
+		field(t, got, "memory_used") != float64(50<<20) || field(t, got, "memory_limit") != float64(512<<20) {
+		t.Errorf("GET the Database's stats = %d %q, want 50 MiB of 512 MiB read on node-b", got.status, got.body)
 	}
 }

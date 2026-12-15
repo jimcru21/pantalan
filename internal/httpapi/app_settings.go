@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"cmp"
 	"context"
 	"net/http"
 
@@ -153,7 +152,7 @@ func (h *handler) publicIPOf(ctx context.Context, id string) string {
 	if err != nil {
 		return ""
 	}
-	n, err := h.deps.Nodes.Get(ctx, cmp.Or(p.NodeID, domain.FirstNodeID))
+	n, err := h.deps.Nodes.Get(ctx, p.NodeID)
 	if err != nil {
 		return ""
 	}

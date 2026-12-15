@@ -34,23 +34,45 @@ func (r UsageReader) ReadContainers(ctx context.Context) ([]service.ContainerUsa
 	stats := r.Docker.Stats(ctx, summary.APIVersion, ids)
 	var out []service.ContainerUsage
 	for _, c := range summary.Containers {
-		s, ok := stats[c.ID]
-		if !ok {
-			continue
+		if s, ok := stats[c.ID]; ok {
+			out = append(out, containerUsage(c, s))
 		}
-		out = append(out, service.ContainerUsage{
-			ID:             c.ID,
-			App:            c.Labels[domain.AppLabel],
-			Deployment:     c.Labels[domain.DeploymentLabel],
-			Database:       c.Labels[domain.DatabaseLabel],
-			CPUTotal:       s.CPUTotal,
-			SystemCPUTotal: s.SystemCPUTotal,
-			CPUs:           s.OnlineCPUs,
-			MemoryUsed:     s.MemUsed,
-			MemoryLimit:    s.MemLimit,
-		})
 	}
 	return out, nil
+}
+
+func (r UsageReader) ReadContainer(ctx context.Context, label, value string) (service.ContainerUsage, bool, error) {
+	summary, err := r.Docker.Summary(ctx)
+	if err != nil {
+		return service.ContainerUsage{}, false, err
+	}
+	for _, c := range summary.Containers {
+		if c.Labels[label] != value || !c.Running() {
+			continue
+		}
+		if s, ok := r.Docker.Stats(ctx, summary.APIVersion, []string{c.ID})[c.ID]; ok {
+			return containerUsage(c, s), true, nil
+		}
+	}
+	return service.ContainerUsage{}, false, nil
+}
+
+func containerUsage(c Container, s ContainerStats) service.ContainerUsage {
+	u := service.ContainerUsage{
+		ID:             c.ID,
+		App:            c.Labels[domain.AppLabel],
+		Deployment:     c.Labels[domain.DeploymentLabel],
+		Database:       c.Labels[domain.DatabaseLabel],
+		CPUTotal:       s.CPUTotal,
+		SystemCPUTotal: s.SystemCPUTotal,
+		CPUs:           s.OnlineCPUs,
+		MemoryUsed:     s.MemUsed,
+		MemoryLimit:    s.MemLimit,
+	}
+	if s.HasCPU {
+		u.CPU = new(s.CPUPercent / 100)
+	}
+	return u
 }
 
 // ReadNode is the Node's Usage from the samples read from from up to,

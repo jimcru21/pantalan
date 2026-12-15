@@ -32,8 +32,10 @@ type Deps struct {
 	// Databases runs the Projects' Databases.
 	Databases *service.DatabaseService
 	Deployer  *service.Deployer
-	AppLogs   *service.AppLogs
-	GitHub    *service.GitHubService
+	// Runtimes are the App Nodes' Docker, for their containers' stats.
+	Runtimes *service.Runtimes
+	AppLogs  *service.AppLogs
+	GitHub   *service.GitHubService
 	// Notifications are the Admin's Notifications.
 	Notifications *service.NotificationService
 	// Usage answers the Usage history of Apps, Databases and the Node.

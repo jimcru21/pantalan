@@ -68,7 +68,7 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
-  const node = useNodeCapacity().data;
+  const node = useNodeCapacity(projectId).data;
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",

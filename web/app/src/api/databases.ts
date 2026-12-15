@@ -29,7 +29,7 @@ export const databaseKeys = {
   project: (projectId: string) => ["databases", "project", projectId] as const,
   one: (id: string) => ["databases", id] as const,
   connection: (id: string) => ["databases", id, "connection"] as const,
-  capacity: ["databases", "capacity"] as const,
+  capacity: (projectId: string) => ["databases", "capacity", projectId] as const,
   storage: (id: string) => ["databases", id, "storage"] as const,
   stats: (id: string) => ["databases", id, "stats"] as const,
   backups: (id: string) => ["databases", id, "backups"] as const,
@@ -245,11 +245,11 @@ export function useLinkedApps(db: Database) {
   return useApps().data?.filter((a) => a.project_id === db.project_id && a.links.includes(db.id));
 }
 
-/** The Node's CPUs and memory, and the memory all Databases' Sizes and Apps' memory Limits add up to. */
-export function useNodeCapacity() {
+/** The CPUs and memory of the Project's App Node, and the memory its Databases' Sizes and Apps' memory Limits add up to. */
+export function useNodeCapacity(projectId: string) {
   return useQuery({
-    queryKey: databaseKeys.capacity,
-    queryFn: () => request<NodeCapacity>(databasePaths.capacity),
+    queryKey: databaseKeys.capacity(projectId),
+    queryFn: () => request<NodeCapacity>(databasePaths.capacity(projectId)),
     retry: retryUnlessAnswered,
   });
 }

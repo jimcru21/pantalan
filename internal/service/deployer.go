@@ -31,8 +31,8 @@ type DeployerDeps struct {
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
-	// Runtime is the first Node's, and Runtimes every App Node's; nil
-	// runs everything on Runtime.
+	// Runtime is the first Node's, which builds; Runtimes every App
+	// Node's.
 	Runtime  Runtime
 	Runtimes *Runtimes
 	Health   HealthChecker
@@ -69,6 +69,10 @@ type Deployer struct {
 
 	mu       sync.Mutex
 	appLocks map[string]*sync.Mutex
+	// interrupted are, by added App Node, the containers of Deployments
+	// a restart cut off there, removed once its Node agent connects.
+	// Guarded by mu.
+	interrupted map[string][]string
 	// starting is read-locked while Start records a Deployment and
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
@@ -83,7 +87,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, domainRouting: domainRouting{serving: map[string]liveRoute{}}}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, domainRouting: domainRouting{serving: map[string]liveRoute{}}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -255,9 +259,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
 		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
 	}
-	switch {
-	case node.Added():
+	if node.Added() {
 		fmt.Fprintf(logs, "==> live on the App Node %s\n", node.Name)
+	}
+	switch {
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
 	case slices.ContainsFunc(app.Domains, domain.Domain.Serves):
@@ -281,26 +286,17 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 
 // appNode is the App Node app's Project runs on, and its Runtime.
 func (d *Deployer) appNode(ctx context.Context, app domain.App) (domain.Node, Runtime, error) {
-	if d.deps.Runtimes == nil {
-		return domain.Node{ID: domain.FirstNodeID}, d.deps.Runtime, nil
-	}
-	p, err := d.deps.Projects.GetProject(ctx, app.ProjectID)
-	if err != nil {
-		return domain.Node{}, nil, err
-	}
-	return d.deps.Runtimes.On(ctx, p.NodeID)
+	n, docker, err := d.deps.Runtimes.Project(ctx, app.ProjectID)
+	return n, docker.Runtime, err
 }
 
 // runtimeOn is the Runtime of App Node id, "" being the first Node.
 func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
-	if d.deps.Runtimes == nil {
-		return d.deps.Runtime, nil
-	}
-	_, rt, err := d.deps.Runtimes.On(ctx, id)
-	return rt, err
+	_, docker, err := d.deps.Runtimes.Docker(ctx, id)
+	return docker.Runtime, err
 }
 
-// sendImage sends image, built into the first Node's Docker, to added App
+// sendImage moves image, built into the first Node's Docker, to added App
 // Node node's, through Pantalan and its Node agent's link.
 func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
 	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
@@ -320,6 +316,10 @@ func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, 
 	}
 	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
 		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
+	// A rollback builds again, so the first Node has no use for its copy.
+	if err := d.deps.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
+		d.deps.Log.Warn("remove the image sent to an App Node", "image", image, "err", err)
+	}
 	return nil
 }
 
@@ -360,6 +360,20 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 		return fmt.Errorf("the container stopped within %s of starting", settlePeriod)
 	}
 	return nil
+}
+
+// waitHealthy waits until dep's upstream answers HTTP: on the first Node
+// from here, and on an added App Node by its Node agent, since the
+// upstream is on that Node's loopback.
+func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error {
+	if domain.IsFirstNode(dep.NodeID) {
+		return d.deps.Health.Wait(ctx, dep.Upstream)
+	}
+	link, err := d.deps.Nodes.link(dep.NodeID)
+	if err != nil {
+		return err
+	}
+	return link.WaitHealthy(ctx, dep.Upstream)
 }
 
 // build fetches dep.Ref of dep's repository and builds it into
@@ -537,8 +551,12 @@ func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func
 		return err
 	}
 	if live.ID == "" {
+		for _, dom := range now.Domains {
+			d.deps.Certificates.Track(ctx, after.ProjectID, dom) // requested anew on its new App Node
+		}
 		return nil
 	}
+	// Its Certificates move along with its routes, once it is live there.
 	_, err = d.again(ctx, live)
 	return err
 }

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -226,6 +227,7 @@ func (a *Agent) hostname() string {
 func (a *Agent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /docker", a.docker)
+	mux.HandleFunc("POST "+loopbackPath, a.loopback)
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
@@ -381,6 +383,24 @@ func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
 // docker connects the stream to the Node's Docker, both ways, until
 // Docker ends it or Pantalan does.
 func (a *Agent) docker(w http.ResponseWriter, r *http.Request) {
+	a.bridge(w, r, "unix", a.DockerSocket, "the Node's Docker")
+}
+
+// loopback connects the stream to the port asked for on the Node's
+// loopback, as docker does to its Docker; nothing off the Node is
+// reached.
+func (a *Agent) loopback(w http.ResponseWriter, r *http.Request) {
+	port := r.URL.Query().Get("port")
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		http.Error(w, "no port: "+port, http.StatusBadRequest)
+		return
+	}
+	a.bridge(w, r, "tcp", net.JoinHostPort("127.0.0.1", port), "port "+port)
+}
+
+// bridge connects the stream to addr on network, what, both ways, until
+// it ends the stream or Pantalan does.
+func (a *Agent) bridge(w http.ResponseWriter, r *http.Request, network, addr, what string) {
 	a.mu.Lock()
 	if a.removing {
 		a.mu.Unlock()
@@ -390,9 +410,9 @@ func (a *Agent) docker(w http.ResponseWriter, r *http.Request) {
 	a.streams.Add(1)
 	a.mu.Unlock()
 	defer a.streams.Done()
-	d, err := (&net.Dialer{}).DialContext(r.Context(), "unix", a.DockerSocket)
+	d, err := (&net.Dialer{}).DialContext(r.Context(), network, addr)
 	if err != nil {
-		http.Error(w, "the Node's Docker can't be reached: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, what+" can't be reached: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer d.Close()
@@ -405,7 +425,7 @@ func (a *Agent) docker(w http.ResponseWriter, r *http.Request) {
 	}
 	go func() {
 		io.Copy(d, r.Body)
-		d.(*net.UnixConn).CloseWrite()
+		d.(interface{ CloseWrite() error }).CloseWrite()
 	}()
 	buf := make([]byte, 32<<10)
 	for {
@@ -419,7 +439,7 @@ func (a *Agent) docker(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err != nil {
-			return // Docker is done; ending the response passes that on
+			return // it is done; ending the response passes that on
 		}
 	}
 }

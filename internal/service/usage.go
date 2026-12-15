@@ -96,6 +96,9 @@ type ContainerUsage struct {
 	// MemoryUsed is now; MemoryLimit is its limit, or the Node's memory
 	// without one.
 	MemoryUsed, MemoryLimit uint64
+	// CPU is its CPU since Docker's previous read of it (1 is one CPU);
+	// nil on the first.
+	CPU *float64
 }
 
 // UsageReader reads the containers the Usage points come from.
@@ -104,6 +107,9 @@ type UsageReader interface {
 	// Database once, leaving out one whose read failed. Its error is
 	// Docker being unreachable.
 	ReadContainers(ctx context.Context) ([]ContainerUsage, error)
+	// ReadContainer reads the running container labelled label=value
+	// alone; false when none runs. Its error is Docker being unreachable.
+	ReadContainer(ctx context.Context, label, value string) (ContainerUsage, bool, error)
 	// ReadNode reads the Node's Usage from its host's samples from from
 	// up to, not including, to; false when there is none.
 	ReadNode(ctx context.Context, from, to time.Time) (NodeUsage, bool)
@@ -136,8 +142,8 @@ type UsageNodes interface {
 	Connected(id string) bool
 	// Read is what Node id's Node agent reads of its Node now.
 	Read(ctx context.Context, id string) (NodeAgentReading, error)
-	// TakeTraffic takes what added App Node id's proxy counted.
-	TakeTraffic(ctx context.Context, id string) (map[string]Traffic, error)
+	// link is Node id's Node agent's, while it is connected.
+	link(id string) (NodeLink, error)
 }
 
 type UsageDeps struct {
@@ -148,8 +154,12 @@ type UsageDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Databases   DatabaseRepository
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Projects names a Crash's Project in its Notification, which
+	// Notifications records; nil records none.
+	Projects      ProjectRepository
+	Notifications *NotificationService
+	Log           *slog.Logger
+	Now           func() time.Time
 }
 
 // UsageService records the Usage of Apps and Databases (Run) and answers
@@ -176,10 +186,10 @@ func NewUsageService(deps UsageDeps) *UsageService {
 	return &UsageService{deps: deps, stops: &expectedStops{now: deps.Now}, crashed: map[string]Crash{}}
 }
 
-// ReadOn has Run read the containers on the App Nodes of runtimes, which
-// are made after u, as they expect its stops (ExpectingStops). Call it
-// before Run.
-func (u *UsageService) ReadOn(runtimes *Runtimes) { u.runtimes = runtimes }
+// UseRuntimes has Run read the containers on the App Nodes of
+// runtimes, which are made after u, as they expect its stops
+// (ExpectingStops). Call it before Run.
+func (u *UsageService) UseRuntimes(runtimes *Runtimes) { u.runtimes = runtimes }
 
 // Run records the minute of each tick, until ctx ends. A tick for a
 // minute already recorded, or an earlier one, records nothing.
@@ -293,7 +303,13 @@ func (u *UsageService) readsOn(n domain.Node) bool {
 // traffic: an App moved mid-minute has some on each Node. A Node whose
 // take fails adds none: a gap.
 func (u *UsageService) takeTraffic(ctx context.Context, id string, traffic map[string]Traffic) {
-	taken, err := u.deps.Nodes.TakeTraffic(ctx, id)
+	link, err := u.deps.Nodes.link(id)
+	var taken map[string]Traffic
+	if err == nil {
+		takeCtx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+		taken, err = link.TakeTraffic(takeCtx)
+		cancel()
+	}
 	if err != nil {
 		u.deps.Log.Warn("take an App Node's traffic", "node", id, "err", err)
 		return
@@ -306,9 +322,9 @@ func (u *UsageService) takeTraffic(ctx context.Context, id string, traffic map[s
 	}
 }
 
-// readOn is a container's read and the Runtime of the App Node it runs
-// on.
-type readOn struct {
+// nodeContainer is a container's read and the Runtime of the App Node
+// it runs on.
+type nodeContainer struct {
 	ContainerUsage
 	rt Runtime
 }
@@ -316,14 +332,14 @@ type readOn struct {
 // readContainers reads the containers on the first Node and on each of
 // nodes that is an added App Node whose Node agent is connected. A Node
 // whose read fails is left out: a gap.
-func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) []readOn {
+func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) []nodeContainer {
 	ids := []string{domain.FirstNodeID}
 	for _, n := range nodes {
 		if u.readsOn(n) {
 			ids = append(ids, n.ID)
 		}
 	}
-	var read []readOn
+	var read []nodeContainer
 	for _, id := range ids {
 		_, d, err := u.runtimes.Docker(ctx, id)
 		if err != nil {
@@ -338,7 +354,7 @@ func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) 
 			continue
 		}
 		for _, c := range cs {
-			read = append(read, readOn{c, d.Runtime})
+			read = append(read, nodeContainer{c, d.Runtime})
 		}
 	}
 	return read

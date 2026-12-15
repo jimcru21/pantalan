@@ -168,6 +168,9 @@ type NodeLink interface {
 	// DialDocker opens a connection to the Node's Docker Engine API,
 	// which implements CloseWrite; ending ctx ends it.
 	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
+	// DialLoopback opens a connection to port on the Node's loopback, as
+	// DialDocker does.
+	DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error)
 	// Read is what the Node agent reads of its Node now.
 	Read(ctx context.Context) (NodeAgentReading, error)
 	// Remove tells the Node agent its Node is removed: it takes itself
@@ -438,6 +441,9 @@ type Runtime interface {
 	// loads the images of such an archive, with their tags.
 	SaveImage(ctx context.Context, image string, w io.Writer) error
 	LoadImage(ctx context.Context, archive io.Reader) error
+	// RemoveImage removes the tag image, and so the image if it has no
+	// other tag.
+	RemoveImage(ctx context.Context, image string) error
 	// EnsureNetwork creates the bridge network name with labels, and
 	// succeeds when it exists already. Its errors read well on their own.
 	EnsureNetwork(ctx context.Context, name string, labels map[string]string) error

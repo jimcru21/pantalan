@@ -62,6 +62,11 @@ func (r *Runtime) SaveImage(ctx context.Context, image string, w io.Writer) erro
 	return nil
 }
 
+func (r *Runtime) RemoveImage(ctx context.Context, image string) error {
+	_, err := execx.Output(r.command(ctx, "image", "rm", image))
+	return err
+}
+
 // LoadImage loads the images of archive as docker load does.
 func (r *Runtime) LoadImage(ctx context.Context, archive io.Reader) error {
 	cmd := r.command(ctx, "image", "load", "--quiet")

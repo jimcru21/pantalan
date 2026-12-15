@@ -21,32 +21,36 @@ type NodeDocker struct {
 // Runtimes are the App Nodes' Docker: the first Node's own, and each
 // added App Node's, reached through its Node agent's link.
 type Runtimes struct {
-	nodes *NodeService
-	local NodeDocker
-	added func(id string) (NodeDocker, error)
+	nodes    *NodeService
+	projects ProjectRepository
+	local    NodeDocker
+	added    func(id string) (NodeDocker, error)
 
 	mu   sync.Mutex
 	made map[string]NodeDocker // by Node ID
 }
 
 // NewRuntimes picks between local, the first Node's Docker, and those
-// added makes, once per added App Node.
-func NewRuntimes(nodes *NodeService, local NodeDocker, added func(id string) (NodeDocker, error)) *Runtimes {
-	return &Runtimes{nodes: nodes, local: local, added: added, made: map[string]NodeDocker{}}
+// added makes, once per added App Node; projects say which a Project's.
+func NewRuntimes(nodes *NodeService, projects ProjectRepository, local NodeDocker, added func(id string) (NodeDocker, error)) *Runtimes {
+	return &Runtimes{nodes: nodes, projects: projects, local: local, added: added, made: map[string]NodeDocker{}}
 }
 
-// On is App Node id, "" being the first Node, and its Runtime; see
-// Docker.
-func (r *Runtimes) On(ctx context.Context, id string) (domain.Node, Runtime, error) {
-	n, d, err := r.Docker(ctx, id)
-	return n, d.Runtime, err
+// Project is the App Node the Project with ID projectID runs on, and its
+// Docker; see Docker.
+func (r *Runtimes) Project(ctx context.Context, projectID string) (domain.Node, NodeDocker, error) {
+	p, err := r.projects.GetProject(ctx, projectID)
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, err
+	}
+	return r.Docker(ctx, p.NodeID)
 }
 
 // Docker is App Node id, "" being the first Node, and its Docker. An
 // added App Node whose Node agent isn't connected fails at once, naming
 // the Node (ErrNotConnected); one that is gone is domain.ErrNotFound.
 func (r *Runtimes) Docker(ctx context.Context, id string) (domain.Node, NodeDocker, error) {
-	if id == "" {
+	if domain.IsFirstNode(id) {
 		id = domain.FirstNodeID
 	}
 	n, err := r.nodes.Get(ctx, id)
@@ -69,10 +73,4 @@ func (r *Runtimes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 		r.made[id] = d
 	}
 	return n, d, nil
-}
-
-// onFirstNode reports whether dep ran on the Node Pantalan is installed
-// on: its upstream is on this Node's loopback.
-func onFirstNode(dep domain.Deployment) bool {
-	return dep.NodeID == "" || dep.NodeID == domain.FirstNodeID
 }

@@ -201,13 +201,14 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	r := &Running{}
 	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Log: log, Now: e.Now})
+	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
-	runtimes := service.NewRuntimes(nodes, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
+	runtimes := service.NewRuntimes(nodes, store, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -221,9 +222,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Unlock()
 		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
 	})
-	usage.ReadOn(runtimes)
+	usage.UseRuntimes(runtimes)
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
-	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
@@ -249,18 +249,16 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Log:           log,
 		After:         e.SettleAfter,
 	})
-	// An added App Node's Node agent keeps its Domains in memory only: it
-	// is sent them, and its Certificates taken up, each time it connects.
-	nodes.OnConnect(func(id string) {
-		deployer.Reached(ctx, id)
-		certificates.Reached(ctx, id)
-	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
-	// While an added App Node's Node agent is connected, its Docker's
-	// events are heard for Crashes, and its out-of-memory kills watched.
-	nodes.WhileConnected(func(linked context.Context, id string) {
+	// Each time an added App Node's Node agent connects: it keeps its
+	// Domains in memory only, so it is sent them, and its Certificates are
+	// taken up; and while it is connected, its Docker's events are heard
+	// for Crashes, and its out-of-memory kills watched.
+	nodes.OnConnect(func(linked context.Context, id string) {
+		deployer.Reached(ctx, id)
+		certificates.Reached(ctx, id)
 		if n, err := nodes.Get(linked, id); err != nil || n.Role != domain.NodeRoleApp {
 			return
 		}
@@ -318,11 +316,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
 	r.Apps = service.NewAppService(store, store, deployer, certificates, func(ctx context.Context, node string) (int, int64, error) {
-		_, rt, err := runtimes.On(ctx, node)
+		_, d, err := runtimes.Docker(ctx, node)
 		if err != nil {
 			return 0, 0, err
 		}
-		return rt.NodeTotals(ctx)
+		return d.Runtime.NodeTotals(ctx)
 	})
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
@@ -333,6 +331,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
+		Runtimes:       runtimes,
 		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:         github,
 		Notifications:  notifications,

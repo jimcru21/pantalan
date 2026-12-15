@@ -82,14 +82,11 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return errProjectHasDatabases
 		}
 	}
-	p, err := s.projects.GetProject(ctx, id)
+	_, d, err := s.runtimes.Project(ctx, id)
 	if err != nil {
 		return err
 	}
-	_, rt, err := s.runtimes.On(ctx, p.NodeID)
-	if err != nil {
-		return err
-	}
+	rt := d.Runtime
 	for _, label := range []string{domain.PgAdminLabel, domain.PhpMyAdminLabel} {
 		if err := rt.RemoveLabelled(ctx, label, id); err != nil {
 			return fmt.Errorf("remove the Project's admin tools: %w", err)

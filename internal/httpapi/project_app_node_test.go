@@ -70,11 +70,14 @@ func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheA
 	if !strings.Contains(strings.Join(b.images(), " "), image) {
 		t.Errorf("images on node-b = %v, want %s sent there", b.images(), image)
 	}
+	if slices.Contains(s.runtime.images(), image) {
+		t.Errorf("images on the first Node = %v, want %s removed once node-b has it", s.runtime.images(), image)
+	}
 	if !strings.Contains(docker.received(), "run "+image+"\n") {
 		t.Errorf("node-b's Docker got %q, want the container run through its link", docker.received())
 	}
 	log := s.plainLog(app, id)
-	inOrder(t, log, "==> deploying on the App Node node-b", "==> building", "==> sending the image to the App Node node-b", "==> live on the App Node node-b")
+	inOrder(t, log, "==> deploying on the App Node node-b", "==> building", "==> sending the image to the App Node node-b", "==> live on the App Node node-b", "==> live at shop.example.test")
 	if took := regexp.MustCompile(`(?m)^==> sending the image to the App Node node-b took [0-9.hms]+: [0-9]+ B$`); !took.MatchString(log) {
 		t.Errorf("the Deployment Log doesn't say how long sending the image took:\n%s", log)
 	}
