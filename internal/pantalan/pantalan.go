@@ -111,7 +111,7 @@ type Edges struct {
 	NodeAgents func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler
 	// PrepareNode is the installer's script that Node setup runs on a
 	// server to check it and apply the installer's Docker rules.
-	PrepareNode func(arch string) string
+	PrepareNode func(arch, role string) string
 	// DashboardKey is the Dashboard certificate's key pin, which an added
 	// Node's Node agent trusts; DashboardPort the Dashboard listener's
 	// port, which it connects to unless the Admin says otherwise.

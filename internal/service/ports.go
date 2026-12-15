@@ -94,6 +94,9 @@ type NodeRepository interface {
 	// the SHA-256 secretSHA256.
 	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
 	SetNodeHostname(ctx context.Context, id, hostname string) error
+	// SetNodePublicIP records the Public IP the Admin set for added Node
+	// id, "" for none.
+	SetNodePublicIP(ctx context.Context, id, ip string) error
 	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
 	// SetUpNode records that added Node n, set up again, is ready at its
 	// addresses with a new secret, kept as its SHA-256 in hex.
@@ -182,6 +185,9 @@ type NodeAgentReading struct {
 	// CPU is the busy share of all its CPUs (1 is all of them); nil
 	// until the host has two samples.
 	CPU *float64
+	// PublicIP is the Node's Public IP as the first Node's is found, ""
+	// while it is unknown.
+	PublicIP string
 }
 
 type DatabaseRepository interface {

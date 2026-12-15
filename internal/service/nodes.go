@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -150,6 +152,30 @@ func (s *NodeService) dropNewSecret(id string) {
 	if p != nil && p.proved && link != nil {
 		link.Close()
 	}
+}
+
+// SetPublicIP sets added App Node id's Public IP to ip, an IPv4 address,
+// in place of the one its Node agent reports; "" goes back to that one.
+// The Node Pantalan is installed on keeps PANTALAN_PUBLIC_IP's.
+func (s *NodeService) SetPublicIP(ctx context.Context, id, ip string) (domain.Node, error) {
+	ip = strings.TrimSpace(ip)
+	if addr, err := netip.ParseAddr(ip); ip != "" && (err != nil || !addr.Is4()) {
+		return domain.Node{}, domain.InvalidField("public_ip", "give an IPv4 address, such as 203.0.113.7, or nothing to use the one its Node agent reports")
+	}
+	n, err := s.nodes.GetNode(ctx, id)
+	switch {
+	case err != nil:
+		return domain.Node{}, err
+	case !n.Added():
+		return domain.Node{}, fmt.Errorf("%w: the Public IP of the Node Pantalan is installed on is set by PANTALAN_PUBLIC_IP", domain.ErrConflict)
+	case n.Role != domain.NodeRoleApp:
+		return domain.Node{}, fmt.Errorf("%w: only an App Node has a Public IP", domain.ErrConflict)
+	}
+	if err := s.nodes.SetNodePublicIP(ctx, id, ip); err != nil {
+		return domain.Node{}, err
+	}
+	n.PublicIPOverride = ip
+	return n, nil
 }
 
 // Connect records that the Node agent of Node id is connected over link,

@@ -43,6 +43,8 @@ type fakeNodeAgent struct {
 	executable string
 	// packages are the machine's, which Docker's upgrade upgrades.
 	packages *fakePackages
+	// publicIP is the Public IP the agent finds its machine has.
+	publicIP *fakePublicIP
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
@@ -113,7 +115,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan"), packages: &fakePackages{}}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan"), packages: &fakePackages{}, publicIP: &fakePublicIP{}}
 	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
 	restarted := make(chan struct{}, 1)
 	// agent is the Node agent as it starts from its binary, of version
@@ -128,7 +130,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			Trusts:       trusting(dashtls.KeyPin(s.srv.Certificate())),
 			ProcRoot:     proc,
 			DockerSocket: filepath.Join(proc, "no-docker.sock"),
-			Node:         &nodeinfo.AgentReader{Host: fa.host, Docker: fa.docker, Now: s.clock.Now},
+			Node:         &nodeinfo.AgentReader{Host: fa.host, Docker: fa.docker, PublicIP: fa.publicIP, Now: s.clock.Now},
 			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 				if err == nil {
@@ -320,11 +322,23 @@ func (fa *fakeNodeAgent) dialled() int {
 // as its SHA-256 as Pantalan keeps it.
 func (s *seam) addBuildNode() (id, secret string) {
 	s.t.Helper()
+	return s.addNodeOf(domain.NodeRoleBuild)
+}
+
+// addAppNode stores a ready added App Node, as addBuildNode stores a
+// Build Node.
+func (s *seam) addAppNode() (id, secret string) {
+	s.t.Helper()
+	return s.addNodeOf(domain.NodeRoleApp)
+}
+
+func (s *seam) addNodeOf(role domain.NodeRole) (id, secret string) {
+	s.t.Helper()
 	secret = rand.Text()
 	sum := sha256.Sum256([]byte(secret))
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	n := domain.Node{ID: domain.NewID(), Role: role, State: domain.NodeReady}
 	if err := s.store.AddNode(s.t.Context(), n, hex.EncodeToString(sum[:])); err != nil {
-		s.t.Fatalf("add a Build Node: %v", err)
+		s.t.Fatalf("add a Node: %v", err)
 	}
 	return n.ID, secret
 }

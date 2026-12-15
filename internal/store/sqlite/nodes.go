@@ -10,12 +10,12 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error`
+const nodeColumns = `id, role, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error, public_ip_override`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
 	var upgradedAt string
-	if err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError); err != nil {
+	if err := row.Scan(&n.ID, &n.Role, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError, &n.PublicIPOverride); err != nil {
 		return n, err
 	}
 	if upgradedAt != "" {
@@ -69,6 +69,13 @@ func (s *Store) SetNodeHostname(ctx context.Context, id, hostname string) error 
 	return err
 }
 
+// SetNodePublicIP records the Public IP the Admin set for added Node id,
+// "" for none.
+func (s *Store) SetNodePublicIP(ctx context.Context, id, ip string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET public_ip_override = ? WHERE id = ? AND id != 'node'`, ip, id)
+	return err
+}
+
 // SetNodeState records how far Node id's setup has got.
 func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeState) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = ? WHERE id = ?`, state, id)
@@ -79,7 +86,7 @@ func (s *Store) SetNodeState(ctx context.Context, id string, state domain.NodeSt
 // addresses, with the secret whose SHA-256 is secretSHA256: the old
 // secret no longer opens anything.
 func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = 'ready', address = ?, agent_address = ?, ssh_port = ?, ssh_user = ?, secret_sha256 = ? WHERE id = ? AND role != 'app'`,
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET state = 'ready', address = ?, agent_address = ?, ssh_port = ?, ssh_user = ?, secret_sha256 = ? WHERE id = ? AND id != 'node'`,
 		n.Address, n.AgentAddress, n.SSHPort, n.SSHUser, secretSHA256, n.ID)
 	return err
 }
@@ -88,7 +95,7 @@ func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 strin
 // at at: the version Docker then reported, kept only when it worked, and
 // why it failed, "" when it didn't.
 func (s *Store) SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET docker_upgraded_at = ?, docker_upgrade_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND role != 'app'`,
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET docker_upgraded_at = ?, docker_upgrade_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND id != 'node'`,
 		formatTime(at), upgradeErr, upgradeErr, version, id)
 	return err
 }
@@ -98,7 +105,7 @@ func (s *Store) SetNodeDockerUpgrade(ctx context.Context, id string, at time.Tim
 // Pantalan is installed on is never deleted.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND role != 'app'`, id)
+		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND id != 'node'`, id)
 		if err != nil {
 			return err
 		}

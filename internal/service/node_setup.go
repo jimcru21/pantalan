@@ -56,14 +56,14 @@ type NodeSetupDeps struct {
 	// Binary opens Pantalan's own binary, which setup copies to the Node.
 	Binary func() (io.ReadCloser, error)
 	// PrepareNode is the installer's script that checks a server and
-	// applies its Docker rules, for a Node of the architecture arch
-	// (deploy.PrepareNode).
-	PrepareNode func(arch string) string
+	// applies its Docker rules, for a Node of the architecture arch and
+	// role (deploy.PrepareNode).
+	PrepareNode func(arch, role string) string
 	// DashboardKey is the Dashboard certificate's key pin
 	// (dashtls.KeyPin), which the Node agent trusts Pantalan by.
 	DashboardKey func() string
-	// TestBuild builds on the Build Node, as builds there do; setup ends
-	// with a small test build through it.
+	// TestBuild builds on the Build Node, as builds there do; a Build
+	// Node's setup ends with a small test build through it.
 	TestBuild Builder
 	DataDir   string // setup logs go in DataDir/node-setups
 	// Notifications records a first setup that failed.
@@ -73,7 +73,7 @@ type NodeSetupDeps struct {
 	After func(time.Duration) <-chan time.Time
 }
 
-// NodeSetupService adds a Build Node: it signs in to the server over SSH
+// NodeSetupService adds a Build Node or an App Node: it signs in to the server over SSH
 // with Pantalan's key, prepares it with the installer's rules, installs
 // the Node agent and waits for it to connect. A setup leaves a ready
 // Node or none.
@@ -169,18 +169,19 @@ func (s *NodeSetupService) DeleteSSHKey(ctx context.Context, id string) error {
 	return s.deps.Repo.DeleteSavedSSHKey(ctx, id)
 }
 
-// BuildNodeRequest is the server to add as a Build Node: where to reach
-// it over SSH, and the host:port its Node agent connects to. Setup signs
-// in with PrivateKey when set, the Admin's own key pasted for this setup
+// NodeRequest is the server to add as a Node of Role: where to reach it
+// over SSH, and the host:port its Node agent connects to. Setup signs in
+// with PrivateKey when set, the Admin's own key pasted for this setup
 // only and never stored or logged; else with saved key SSHKeyID; else
-// with Pantalan's.
-type BuildNodeRequest struct {
+// with Pantalan's. Setting a Node up again keeps its role.
+type NodeRequest struct {
+	Role domain.NodeRole
 	domain.NodeAccess
 	PrivateKey []byte
 	SSHKeyID   string
 }
 
-func (r *BuildNodeRequest) check() error {
+func (r *NodeRequest) check() error {
 	if r.SSHPort == 0 {
 		r.SSHPort = 22
 	}
@@ -199,10 +200,13 @@ func (r *BuildNodeRequest) check() error {
 	return nil
 }
 
-// Add stores a Build Node that is setting up, and sets it up in the
+// Add stores a Node that is setting up, and sets it up in the
 // background; its log follows it (OpenLog). This version supports one
-// Build Node.
-func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domain.Node, error) {
+// Build Node, and any number of App Nodes.
+func (s *NodeSetupService) Add(ctx context.Context, req NodeRequest) (domain.Node, error) {
+	if req.Role != domain.NodeRoleApp && req.Role != domain.NodeRoleBuild {
+		return domain.Node{}, domain.InvalidField("role", "pick the Node's role: app or build")
+	}
 	if err := req.check(); err != nil {
 		return domain.Node{}, err
 	}
@@ -216,10 +220,10 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 	if err != nil {
 		return domain.Node{}, err
 	}
-	if _, ok := buildNodeIn(nodes); ok {
+	if _, ok := buildNodeIn(nodes); ok && req.Role == domain.NodeRoleBuild {
 		return domain.Node{}, fmt.Errorf("%w: this version of Pantalan supports one Build Node, and it has one", domain.ErrConflict)
 	}
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeSettingUp, NodeAccess: req.NodeAccess}
+	n := domain.Node{ID: domain.NewID(), Role: req.Role, State: domain.NodeSettingUp, NodeAccess: req.NodeAccess}
 	log, err := createFile(s.logPath(n.ID))
 	if err != nil {
 		return domain.Node{}, err
@@ -241,7 +245,7 @@ func (s *NodeSetupService) Add(ctx context.Context, req BuildNodeRequest) (domai
 // put back.
 // shortcut: a setup again cut off by a stop keeps the old secret, so the
 // Node agent may be left with the new one; set it up again once more.
-func (s *NodeSetupService) Again(ctx context.Context, id string, req BuildNodeRequest) (domain.Node, error) {
+func (s *NodeSetupService) Again(ctx context.Context, id string, req NodeRequest) (domain.Node, error) {
 	if err := req.check(); err != nil {
 		return domain.Node{}, err
 	}
@@ -273,7 +277,7 @@ func (s *NodeSetupService) Again(ctx context.Context, id string, req BuildNodeRe
 
 // signInKey is the key setup signs in with, and what the setup log calls
 // it: pasted, once checked; else the saved key req names; else Pantalan's.
-func (s *NodeSetupService) signInKey(ctx context.Context, req BuildNodeRequest) ([]byte, string, error) {
+func (s *NodeSetupService) signInKey(ctx context.Context, req NodeRequest) ([]byte, string, error) {
 	switch {
 	case len(req.PrivateKey) > 0:
 		_, err := s.checkKey(req.PrivateKey)
@@ -362,7 +366,11 @@ func (s *NodeSetupService) Recover(ctx context.Context) error {
 // saying how ("while signing in: ...").
 func (s *NodeSetupService) notifyFailed(ctx context.Context, n domain.Node, why string) {
 	subject := domain.NotificationSubject{ID: n.ID, Name: nodeName(n)}
-	if err := s.deps.Notifications.Notify(ctx, domain.NotificationNodeSetupFailed, subject, "Setting up "+subject.Name+" as a Build Node failed "+why); err != nil {
+	as := "a Build Node"
+	if n.Role == domain.NodeRoleApp {
+		as = "an App Node"
+	}
+	if err := s.deps.Notifications.Notify(ctx, domain.NotificationNodeSetupFailed, subject, "Setting up "+subject.Name+" as "+as+" failed "+why); err != nil {
 		s.deps.Log.Error("notify of a failed Node setup", "node", n.ID, "err", err)
 	}
 }
@@ -382,7 +390,7 @@ func createFile(path string) (*os.File, error) {
 type setupRun struct {
 	s    *NodeSetupService
 	node domain.Node
-	req  BuildNodeRequest
+	req  NodeRequest
 	key  []byte
 	// keyName is what the log calls key: Pantalan's, pasted or saved.
 	keyName string
@@ -404,7 +412,7 @@ type stepError struct{ step, reason string }
 
 func (e *stepError) Error() string { return e.step + ": " + e.reason }
 
-func (s *NodeSetupService) setup(n domain.Node, req BuildNodeRequest, key []byte, keyName, secret string, log *os.File, again bool) {
+func (s *NodeSetupService) setup(n domain.Node, req NodeRequest, key []byte, keyName, secret string, log *os.File, again bool) {
 	ctx := s.ctx
 	r := &setupRun{s: s, node: n, req: req, key: key, keyName: keyName, secret: secret, log: log, again: again}
 	err := r.run(ctx)
@@ -446,7 +454,7 @@ func (r *setupRun) run(ctx context.Context) error {
 		{"Signing in", r.signIn},
 		{"Checking the user is root or can sudo without a password", r.checkUser},
 		{"Checking the server and applying the installer's Docker rules", func(ctx context.Context) error {
-			return r.remote(ctx, "sh -s", strings.NewReader(r.s.deps.PrepareNode(runtime.GOARCH)))
+			return r.remote(ctx, "sh -s", strings.NewReader(r.s.deps.PrepareNode(runtime.GOARCH, string(r.node.Role))))
 		}},
 		{"Copying Pantalan's binary", r.copyBinary},
 		{"Writing the Node's secret and address", func(ctx context.Context) error {
@@ -466,7 +474,7 @@ func (r *setupRun) run(ctx context.Context) error {
 			return r.remote(ctx, "sh -c 'cat > "+agentUnit+" && systemctl daemon-reload && systemctl enable pantalan-agent.service && systemctl restart pantalan-agent.service'", strings.NewReader(agentUnitFile))
 		}},
 		{"Waiting for the Node agent to connect", r.waitForAgent},
-		{"Running a test build", r.testBuild},
+		{"Running a test build", r.testBuild}, // a Build Node's only
 		{"Marking the Node ready", func(ctx context.Context) error {
 			if r.again {
 				n := r.node
@@ -476,6 +484,9 @@ func (r *setupRun) run(ctx context.Context) error {
 			return r.s.deps.Repo.SetNodeState(ctx, r.node.ID, domain.NodeReady)
 		}},
 	} {
+		if step.name == "Running a test build" && r.node.Role != domain.NodeRoleBuild {
+			continue
+		}
 		fmt.Fprintf(r.log, "==> %s\n", step.name)
 		if err := step.do(ctx); err != nil {
 			return &stepError{step: step.name, reason: err.Error()}

@@ -17,7 +17,7 @@ func (s *seam) saveKey(name, privateKey string) response {
 // addNodeWithSavedKey is addNode signing in with saved SSH key keyID.
 func (s *seam) addNodeWithSavedKey(host, user, keyID string) response {
 	s.t.Helper()
-	body, _ := json.Marshal(map[string]any{"host": host, "ssh_port": 22, "ssh_user": user, "agent_address": s.agentAddress(), "ssh_key_id": keyID})
+	body, _ := json.Marshal(map[string]any{"role": "build", "host": host, "ssh_port": 22, "ssh_user": user, "agent_address": s.agentAddress(), "ssh_key_id": keyID})
 	return s.do(http.MethodPost, "/api/v1/nodes", string(body), withToken(adminToken))
 }
 

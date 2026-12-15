@@ -312,8 +312,10 @@ export interface NodeListItem {
    */
   address?: string;
   /**
-   * PublicIP is the Public IP of the Node Pantalan is installed on,
-   * missing while it is unknown and for an added Node.
+   * PublicIP is an App Node's Public IP, which its Domains' A records
+   * point at: for an added one, the one the Admin set, else the one its
+   * Node agent reports. Missing while it is unknown and for the Build
+   * Node.
    */
   public_ip?: string;
 }
@@ -335,12 +337,16 @@ export interface NewBuildNode {
   agent_address: string;
 }
 /**
- * AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
- * It answers 202 with the Node, whose setup's log streams at
+ * AddNode is POST /api/v1/nodes: the server to add as a Node of Role. It
+ * answers 202 with the Node, whose setup's log streams at
  * /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
- * it too, to set an added Node up again.
+ * it too, to set an added Node up again; that keeps its role.
  */
-export interface AddBuildNode {
+export interface AddNode {
+  /**
+   * Role is "app" or "build". There is at most one Build Node.
+   */
+  role?: domain.NodeRole;
   host: string;
   /**
    * SSHPort is 22 when it is 0.
@@ -396,6 +402,21 @@ export interface NodeDetail extends NodeListItem {
    */
   docker_upgraded_at?: any /* time.Time */;
   docker_upgrade_error?: string;
+  /**
+   * PublicIPOverride is the Public IP the Admin set for an added App
+   * Node (SetNodePublicIP); missing when its Node agent's is used.
+   */
+  public_ip_override?: string;
+}
+/**
+ * SetNodePublicIP is PUT /api/v1/nodes/{id}/public-ip: the IPv4 address
+ * an added App Node's Domains point at, in place of the one its Node
+ * agent reports; "" goes back to that one. It answers with the
+ * NodeDetail. The Node Pantalan is installed on and the Build Node are
+ * refused with a 409.
+ */
+export interface SetNodePublicIP {
+  public_ip: string;
 }
 /**
  * NodeStatus is the status dot: its level and the reasons for it.
