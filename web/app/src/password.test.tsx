@@ -1,0 +1,139 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type {
+  DashboardDomain,
+  ErrorResponse,
+  NotificationWebhook,
+  PasswordChangeRequest,
+} from "@/api/generated/httpapi";
+import { json, status, type Api, type ApiCall } from "@/test/network";
+import { renderApp } from "@/test/render";
+
+// The rest of the Settings page.
+const settingsApi = {
+  "GET /api/v1/notifications/webhook": () => json<NotificationWebhook>({ host: "" }),
+  "GET /api/v1/dashboard-domain": () =>
+    json<DashboardDomain>({
+      hostname: "",
+      certificate: { status: "none" },
+      public_ip: "",
+      dashboard_port: "8443",
+      stranded_connections: [],
+    }),
+};
+
+const changes = (calls: ApiCall[]) =>
+  calls.filter((c) => c.method === "PUT" && c.path === "/api/v1/sessions/current/password");
+
+async function openPanel(api: Api = {}) {
+  const rendered = renderApp("/settings", { api: { ...settingsApi, ...api } });
+  const panel = await screen.findByRole("region", { name: "Password" });
+  return { ...rendered, panel };
+}
+
+describe("the Password panel", () => {
+  it("is first on the Settings page", async () => {
+    await openPanel();
+    expect(screen.getAllByRole("region")[0]).toHaveAccessibleName("Password");
+  });
+
+  it("changes the password, then clears its fields and says every other session was signed out", async () => {
+    const { user, panel, calls } = await openPanel({
+      "PUT /api/v1/sessions/current/password": () => status(204),
+    });
+    await user.type(within(panel).getByLabelText("Current password"), "old password here");
+    await user.type(within(panel).getByLabelText("New password"), "correct horse battery staple");
+    await user.type(
+      within(panel).getByLabelText("New password again"),
+      "correct horse battery staple",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Change password" }));
+
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "Password changed. Every other session was signed out.",
+    );
+    for (const label of ["Current password", "New password", "New password again"]) {
+      expect(within(panel).getByLabelText(label)).toHaveValue("");
+    }
+    expect(await changes(calls)[0]?.request.clone().json()).toEqual<PasswordChangeRequest>({
+      currentPassword: "old password here",
+      newPassword: "correct horse battery staple",
+    });
+  });
+
+  it("refuses to submit while the two new passwords differ", async () => {
+    const { user, panel, calls } = await openPanel();
+    await user.type(within(panel).getByLabelText("Current password"), "old password here");
+    await user.type(within(panel).getByLabelText("New password"), "correct horse battery staple");
+    await user.type(
+      within(panel).getByLabelText("New password again"),
+      "correct horse battery stapel",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Change password" }));
+
+    expect(within(panel).getByLabelText("New password again")).toHaveAccessibleDescription(
+      "The new passwords don't match.",
+    );
+    expect(changes(calls)).toHaveLength(0);
+  });
+
+  it("shows the server's error beside its field", async () => {
+    const { user, panel } = await openPanel({
+      "PUT /api/v1/sessions/current/password": () =>
+        json<ErrorResponse>(
+          { error: "new password must be at least 15 characters", field: "newPassword" },
+          { status: 400 },
+        ),
+    });
+    await user.type(within(panel).getByLabelText("Current password"), "old password here");
+    await user.type(within(panel).getByLabelText("New password"), "short");
+    await user.type(within(panel).getByLabelText("New password again"), "short");
+    await user.click(within(panel).getByRole("button", { name: "Change password" }));
+
+    expect(
+      await within(panel).findByText("new password must be at least 15 characters"),
+    ).toBeInTheDocument();
+    expect(within(panel).getByLabelText("New password")).toHaveAccessibleDescription(
+      expect.stringContaining("new password must be at least 15 characters"),
+    );
+  });
+
+  it("says a wrong current password beside it, without sending the Admin to sign in", async () => {
+    const { user, panel } = await openPanel({
+      "PUT /api/v1/sessions/current/password": () =>
+        json<ErrorResponse>(
+          { error: "current password is incorrect", field: "currentPassword" },
+          { status: 400 },
+        ),
+    });
+    await user.type(within(panel).getByLabelText("Current password"), "not it");
+    await user.type(within(panel).getByLabelText("New password"), "correct horse battery staple");
+    await user.type(
+      within(panel).getByLabelText("New password again"),
+      "correct horse battery staple",
+    );
+    await user.click(within(panel).getByRole("button", { name: "Change password" }));
+
+    expect(await within(panel).findByText("current password is incorrect")).toBeInTheDocument();
+    expect(within(panel).getByLabelText("Current password")).toHaveAccessibleDescription(
+      "current password is incorrect",
+    );
+    expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
+    expect(within(panel).getByLabelText("New password")).toHaveValue(
+      "correct horse battery staple",
+    );
+  });
+
+  it("lets a password manager save the new password", async () => {
+    const { panel } = await openPanel();
+    const form = panel.querySelector("form");
+    expect(form?.querySelector('input[autocomplete="username"]')).not.toBeNull();
+    expect(within(panel).getByLabelText("Current password")).toHaveAttribute(
+      "autocomplete",
+      "current-password",
+    );
+    for (const label of ["New password", "New password again"]) {
+      expect(within(panel).getByLabelText(label)).toHaveAttribute("autocomplete", "new-password");
+    }
+  });
+});

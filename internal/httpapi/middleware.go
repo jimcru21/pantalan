@@ -32,6 +32,11 @@ type Sessions interface {
 	CheckSession(ctx context.Context, token string) error
 	// SignOut ends the session token names, if there is one.
 	SignOut(ctx context.Context, token string) error
+	// ChangePassword is a Password change by the session token names. It
+	// fails with service.ErrNoSession, a domain.FieldError on
+	// "currentPassword" or "newPassword", or a *service.RetryLaterError
+	// as SignIn does.
+	ChangePassword(ctx context.Context, token, current, next string) error
 }
 
 // requireCredential lets a request through with either credential:

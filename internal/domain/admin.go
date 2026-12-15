@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Admin is the single person account that signs in to the Dashboard. Its
@@ -55,6 +56,26 @@ func NormalizeUsername(name string) (string, error) {
 
 func isUsernameRune(r rune) bool {
 	return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' || r == '.' || r == '_' || r == '-'
+}
+
+// A password the Admin chooses is MinPasswordLen to MaxPasswordLen
+// characters, of any kind: as the only sign-in factor it must be long
+// (NIST SP 800-63B rev 4), and there are no composition rules.
+const (
+	MinPasswordLen = 15
+	MaxPasswordLen = 256
+)
+
+// CheckNewPassword checks a password the Admin chose, counting characters,
+// not bytes. The error is about the "newPassword" field.
+func CheckNewPassword(password string) error {
+	switch n := utf8.RuneCountInString(password); {
+	case n < MinPasswordLen:
+		return InvalidField("newPassword", fmt.Sprintf("new password must be at least %d characters", MinPasswordLen))
+	case n > MaxPasswordLen:
+		return InvalidField("newPassword", fmt.Sprintf("new password must be at most %d characters", MaxPasswordLen))
+	}
+	return nil
 }
 
 // SameUsername reports whether a submitted username names the Admin whose

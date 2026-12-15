@@ -78,6 +78,32 @@ func (h *handler) checkSession(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.
+// The repeated new password is checked in the browser only.
+type PasswordChangeRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
+}
+
+// changePassword is a Password change by the browser's session: 204, the
+// cookie left as it is, or why not, as 401 (no live session), 400 (a
+// field error on currentPassword or newPassword, or a malformed body),
+// 429 (throttled) or 503 (no hash slot), the last two with Retry-After.
+// A wrong current password is a 400, not a 401: the Dashboard reads a
+// 401 as its session ending.
+func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req PasswordChangeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Sessions.ChangePassword(r.Context(), sessioncookie.Token(r), req.CurrentPassword, req.NewPassword); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // signOut ends the browser's session, if it has one, and clears its
 // cookie.
 func (h *handler) signOut(w http.ResponseWriter, r *http.Request) {
