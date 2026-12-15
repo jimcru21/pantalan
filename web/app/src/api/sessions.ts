@@ -3,7 +3,12 @@
 // (`PUT /api/v1/sessions/current/password`). Every sign-in rule is the
 // server's.
 import { useMutation, useQuery } from "@tanstack/react-query";
-import type { LoginInfo, PasswordChangeRequest, SignInRequest } from "@/api/generated/httpapi";
+import type {
+  CurrentSession,
+  LoginInfo,
+  PasswordChangeRequest,
+  SignInRequest,
+} from "@/api/generated/httpapi";
 import { ApiError, request, requestPublic } from "@/api/client";
 
 const currentSession = "/api/v1/sessions/current";
@@ -67,6 +72,14 @@ export function useSessionCheck() {
     refetchInterval: sessionCheckMs,
     refetchOnWindowFocus: "always",
     retry: false,
+  });
+}
+
+/** Whose session this is: the Admin's username, for the Password panel. */
+export function useCurrentSession() {
+  return useQuery({
+    queryKey: ["session", "current"],
+    queryFn: () => request<CurrentSession>(currentSession),
   });
 }
 

@@ -844,6 +844,14 @@ export interface SignInRequest {
   password: string;
 }
 /**
+ * CurrentSession is GET /api/v1/sessions/current's body: whose session
+ * it is. Only a live session reads the username; the sign-in screen's
+ * LoginInfo never names it.
+ */
+export interface CurrentSession {
+  username: string;
+}
+/**
  * PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.
  * The repeated new password is checked in the browser only.
  */

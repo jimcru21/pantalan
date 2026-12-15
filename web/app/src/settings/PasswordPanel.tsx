@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
-import { ApiError } from "@/api/client";
-import { useChangePassword } from "@/api/sessions";
+import { isRetryLater } from "@/api/client";
+import { useChangePassword, useCurrentSession } from "@/api/sessions";
 import {
   buttonClass,
   errorsFor,
@@ -22,16 +22,14 @@ const empty = { currentPassword: "", newPassword: "", repeat: "" };
  */
 export function PasswordPanel() {
   const change = useChangePassword();
+  const username = useCurrentSession().data?.username ?? "";
   const [values, setValues] = useState(empty);
   const [mismatch, setMismatch] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(change.error, ["currentPassword", "newPassword"]);
-  const [waitFor, wait] = useCountdown();
+  const [waitLeft, startWait] = useCountdown();
   // Throttled (429) or no hash slot (503): the wait, in place of the error.
-  const refused =
-    change.error instanceof ApiError && [429, 503].includes(change.error.status)
-      ? change.error
-      : undefined;
+  const refused = isRetryLater(change.error) ? change.error : undefined;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -48,59 +46,67 @@ export function PasswordPanel() {
         onSuccess: () => setValues(empty),
         onError: (err) => {
           focusFieldOf(form.current, err);
-          if (err instanceof ApiError && [429, 503].includes(err.status)) wait(err.retryAfter ?? 5);
+          if (isRetryLater(err)) startWait(err.retryAfter ?? 5);
         },
       },
     );
   }
 
-  const input = (name: keyof typeof empty, autoComplete: string) => (c: object) => (
-    <input
-      {...c}
-      name={name}
-      type="password"
-      value={values[name]}
-      onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
-      autoComplete={autoComplete}
-      className={inputClass}
-    />
-  );
+  const passwordInput =
+    (name: keyof typeof empty, autoComplete: string) => (fieldProps: object) => (
+      <input
+        {...fieldProps}
+        name={name}
+        type="password"
+        value={values[name]}
+        onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
+        autoComplete={autoComplete}
+        className={inputClass}
+      />
+    );
 
   return (
     <Panel title="Password">
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 px-4 py-3">
         {refused
-          ? waitFor > 0 && (
+          ? waitLeft > 0 && (
               <FormAlert>
                 {refused.status === 429
                   ? "Too many attempts."
                   : "The Node is busy checking other passwords."}{" "}
-                Try again in {formatWait(waitFor)}.
+                Try again in {formatWait(waitLeft)}.
               </FormAlert>
             )
           : other && <FormAlert>{other}</FormAlert>}
         {/* For password managers: the account the new password belongs to. */}
-        <input type="text" name="username" autoComplete="username" hidden readOnly />
+        <input
+          type="text"
+          name="username"
+          autoComplete="username"
+          value={username}
+          hidden
+          readOnly
+        />
         <Field label="Current password" error={byField.currentPassword}>
-          {input("currentPassword", "current-password")}
+          {passwordInput("currentPassword", "current-password")}
         </Field>
         <Field
           label="New password"
           error={byField.newPassword}
           hint="15 to 256 characters, any kind. Every other session is signed out."
         >
-          {input("newPassword", "new-password")}
+          {passwordInput("newPassword", "new-password")}
         </Field>
         <Field
           label="New password again"
           error={mismatch ? "The new passwords don't match." : undefined}
         >
-          {input("repeat", "new-password")}
+          {passwordInput("repeat", "new-password")}
         </Field>
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={change.isPending || waitFor > 0}
+            disabled={change.isPending || waitLeft > 0}
             className={buttonClass.primary}
           >
             {change.isPending && <Spinner />}

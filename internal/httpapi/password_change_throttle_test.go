@@ -38,8 +38,8 @@ func TestWrongCurrentPasswordsAndFailedSignInsShareOneBackOff(t *testing.T) {
 					t.Errorf("%s after 5 failures = %d Retry-After %q %q, want 429 Retry-After 1", what, got.status, got.header.Get("Retry-After"), got.body)
 				}
 			}
-			if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusNoContent {
-				t.Errorf("session check after a throttled Password change = %d, want 204", got.status)
+			if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusOK {
+				t.Errorf("session check after a throttled Password change = %d, want 200", got.status)
 			}
 
 			// The refused attempts weren't counted: once the wait is over,

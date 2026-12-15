@@ -65,17 +65,25 @@ func (h *handler) signIn(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkSession answers 204 while the browser's session cookie names a
-// live session, and 401 once it doesn't. It is Sessions.CheckSession, so
-// it doesn't count as activity: a page checking every 30 s never keeps
-// its session alive, but notices within 30 s that it has ended. It reads
-// the cookie alone; the Admin Token has no session.
+// CurrentSession is GET /api/v1/sessions/current's body: whose session
+// it is. Only a live session reads the username; the sign-in screen's
+// LoginInfo never names it.
+type CurrentSession struct {
+	Username string `json:"username"`
+}
+
+// checkSession answers CurrentSession while the browser's session cookie
+// names a live session, and 401 once it doesn't. It is
+// Sessions.CheckSession, so it doesn't count as activity: a page checking
+// every 30 s never keeps its session alive, but notices within 30 s that
+// it has ended. It reads the cookie alone; the Admin Token has no session.
 func (h *handler) checkSession(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Sessions.CheckSession(r.Context(), sessioncookie.Token(r)); err != nil {
+	username, err := h.deps.Sessions.CheckSession(r.Context(), sessioncookie.Token(r))
+	if err != nil {
 		h.writeError(w, err) // a 401 once the session has ended
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	h.writeJSON(w, http.StatusOK, CurrentSession{Username: username})
 }
 
 // PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.

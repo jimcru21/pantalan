@@ -301,6 +301,7 @@ Auth surfaces on the one listener:
 |---|---|---|---|
 | Dashboard pages | `/login`: not needed; any other page: a live session, or a 303 to `/login?next=…` | no: a request with an `Authorization` header gets 401 | `/assets/…` needs nothing |
 | `GET /api/v1/login-info`, `POST /api/v1/sessions`, `GET` and `DELETE /api/v1/sessions/current` | not needed (`GET …/sessions/current` checks it) | not needed | the sign-in contract; `POST` and `DELETE` are behind `http.CrossOriginProtection` whatever credential comes with them |
+| `PUT /api/v1/sessions/current/password` | yes, a live session, behind `http.CrossOriginProtection` | no: the Admin Token is no credential for it, so a token alone gets 401 | the Password change; the cookie is read alone, whatever `Authorization` header comes with it |
 | the rest of `/api/v1/…` | yes, behind `http.CrossOriginProtection` (a cross-origin unsafe request gets 403) | yes, from any origin | an `Authorization` header is judged alone, whatever cookie comes with it; no credential, a wrong token or an ended session gets 401 |
 | `/webhooks/github` | no | no | HMAC signature: a GitHub App's delivery with its Connection's webhook secret (no Connection: 401), any other with `PANTALAN_WEBHOOK_SECRET` (empty: 401) |
 | `/healthz` | no | no | none needed |
@@ -317,8 +318,11 @@ Auth surfaces on the one listener:
   instead of the form, and sign-in gets 403. `DELETE
   /api/v1/sessions/current` ends the browser's session, if any, and
   answers 204 clearing the cookie. `GET /api/v1/sessions/current` answers
-  204 while the cookie names a live session and 401 once it doesn't, with
-  `AdminService.CheckSession`, so checking never extends the session.
+  200 with `{"username"}` (the Password panel's hidden username field for
+  password managers) while the cookie names a live session and 401 once
+  it doesn't, with `AdminService.CheckSession`, so checking never extends
+  the session. Only a live session reads the username: `login-info`
+  never names it.
 - `service.AdminService` issues a `crypto/rand.Text()` token per sign-in
   and stores only its SHA-256 hex in `sessions`. The cookie, which
   `internal/sessioncookie` sets, reads and clears for both `httpapi` (which
@@ -339,14 +343,20 @@ Auth surfaces on the one listener:
   the daily maintenance tick that also checks TLS renewal.
 - Sign-in throttling: one failure counter on the `admin` row, whatever
   username was submitted (unknown usernames verify against a dummy hash).
+  A Password change's current password shares it: a wrong one counts as a
+  failed sign-in (answered 400 on `currentPassword`, never 401), and the
+  wait refuses it with the same 429.
   Five failures are free; then the next attempt waits 1 s after the last
   failure, doubling to 15 min. An attempt inside the wait gets 429 with
   `Retry-After` before its password is checked, and isn't counted. A
   checked attempt is counted before its password is verified (the wait is
   checked and the count raised in one write transaction), and a success
   resets it, so racing attempts can't all be checked when a wait ends.
-- At most 2 Argon2id hashes run at once; a sign-in that can't get a slot
-  within 5 s gets 503 with `Retry-After: 5` and isn't counted. A hash
+  A correct password resets it as soon as it verifies, even if what
+  follows (a rehash, hashing a Password change's new password) fails.
+- At most 2 Argon2id hashes run at once, shared by sign-ins and Password
+  changes; one that can't get a slot within 5 s gets 503 with
+  `Retry-After: 5` and isn't counted. A hash
   whose PHC parameters differ from the current ones is replaced at the
   next successful sign-in; a sign-in that finds another sign-in's rehash
   in its place checks the password against it once more, rather than

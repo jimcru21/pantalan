@@ -76,8 +76,8 @@ func TestAPasswordChangeSignsOutEveryOtherSession(t *testing.T) {
 			if got := s.changeAdminPassword(old, next(old), withSession(session)); got.status != http.StatusNoContent {
 				t.Fatalf("PUT /api/v1/sessions/current/password = %d %q, want 204", got.status, got.body)
 			}
-			if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusNoContent {
-				t.Errorf("session check for the changing session = %d, want 204", got.status)
+			if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusOK {
+				t.Errorf("session check for the changing session = %d, want 200", got.status)
 			}
 			if got := s.get("/api/v1/sessions/current", withSession(other)); got.status != http.StatusUnauthorized {
 				t.Errorf("session check for another session = %d, want 401", got.status)
@@ -95,8 +95,8 @@ func TestAWrongCurrentPasswordIsAFieldErrorAndKeepsTheSession(t *testing.T) {
 	if msg := fieldError(t, got, "currentPassword"); !strings.Contains(msg, "incorrect") {
 		t.Errorf("error = %q, want it to say the current password is incorrect", msg)
 	}
-	if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusNoContent {
-		t.Errorf("session check after a wrong current password = %d, want 204", got.status)
+	if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusOK {
+		t.Errorf("session check after a wrong current password = %d, want 200", got.status)
 	}
 	if got := s.signIn("alice", old); got.status != http.StatusNoContent {
 		t.Errorf("sign-in with the unchanged password = %d %q, want 204", got.status, got.body)

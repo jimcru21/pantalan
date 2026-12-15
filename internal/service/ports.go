@@ -559,6 +559,8 @@ type Credentials interface {
 	// Admin. Two attempts reserved at once are counted one after the
 	// other, the second seeing the first's failure.
 	ReserveAttempt(ctx context.Context, at time.Time, admit func(domain.Admin) error) (domain.Admin, error)
+	// ClearFailures clears the failure count: a password checked correct.
+	ClearFailures(ctx context.Context) error
 	// StartSession records a successful sign-in, only while the Admin's
 	// password hash is still checked (the one the password was verified
 	// against): it clears the failure count, replaces the hash with

@@ -1,6 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type {
+  CurrentSession,
   DashboardDomain,
   ErrorResponse,
   NotificationWebhook,
@@ -59,6 +60,16 @@ describe("the Password panel", () => {
       currentPassword: "old password here",
       newPassword: "correct horse battery staple",
     });
+  });
+
+  it("names the Admin for password managers, so the new password is filed under their account", async () => {
+    const { panel } = await openPanel({
+      "GET /api/v1/sessions/current": () => json<CurrentSession>({ username: "alice" }),
+    });
+    expect(await within(panel).findByDisplayValue("alice")).toHaveAttribute(
+      "autocomplete",
+      "username",
+    );
   });
 
   it("refuses to submit while the two new passwords differ", async () => {
