@@ -155,7 +155,8 @@ type Domain struct {
 	// never stored: the service fills it in on read.
 	DNSRecord DNSRecord `json:"dns_record"`
 	// CloudflareSSLMode is, on Cloudflare Origin CA only, the SSL mode of
-	// the Domain's zone in Cloudflare. It is read-only and never stored:
+	// the Domain's zone in Cloudflare; none when the Cloudflare Connection
+	// doesn't see that zone. It is read-only and never stored:
 	// the service reads it from Cloudflare on read.
 	CloudflareSSLMode CloudflareSSLMode `json:"cloudflare_ssl_mode,omitempty"`
 	// ManualDNSRecord is true when the Admin, adding the Domain, kept

@@ -67,6 +67,19 @@ func TestWithoutZoneSettingsReadAnOriginCADomainSaysItsSSLModeIsUnchecked(t *tes
 	}
 }
 
+func TestAnOriginCADomainShowsNoSSLModeOnceTheConnectionIsRemoved(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.originDomain("shop.example.com")
+
+	if got := s.do(http.MethodDelete, "/api/v1/cloudflare-connection", "", withToken(adminToken)); got.status != http.StatusOK {
+		t.Fatalf("remove the Connection = %d %s", got.status, got.body)
+	}
+
+	if m := sslModeOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); m != "" {
+		t.Errorf("SSL mode = %q, want none: there is no zone to read it from", m)
+	}
+}
+
 func TestADomainOnAnotherAuthorityShowsNoSSLMode(t *testing.T) {
 	s := withCloudflare(t)
 	s.cloudflare.setSSLMode("z1", "flexible")

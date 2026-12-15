@@ -516,14 +516,18 @@ func (s *DNSService) fill(ctx context.Context, app *domain.App) {
 
 // sslMode is the SSL mode of the zone of Domain hostname, read from
 // Cloudflare at most once per sslModeFresh; SSLModeUnchecked when it
-// can't be read.
+// can't be read, and "" when the Cloudflare Connection, if any, doesn't
+// see that zone.
 //
 // shortcut: read when an App is read, so a mode changed in Cloudflare
 // shows up to a minute later; read it in the background if that's felt.
 func (s *DNSService) sslMode(ctx context.Context, hostname string) domain.CloudflareSSLMode {
 	conn, zone, ok, err := s.zone(ctx, hostname)
-	if !ok || err != nil || slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsRead) {
+	switch {
+	case err != nil || ok && slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsRead):
 		return domain.SSLModeUnchecked
+	case !ok:
+		return ""
 	}
 	s.mu.Lock()
 	read, cached := s.sslModes[zone.ID]
