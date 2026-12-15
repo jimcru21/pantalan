@@ -280,3 +280,20 @@ func TestSignOriginCertificateAsksForA15YearECDSACertificateForTheHostnameAndRev
 		t.Errorf("requests = %q, want %q", requests, want)
 	}
 }
+
+func TestSSLModeReadsTheZonesSSLSettingWithTheToken(t *testing.T) {
+	var asked []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		answer(w, http.StatusOK, `{"id":"ssl","value":"flexible","editable":true,"modified_on":null}`)
+	})
+
+	mode, err := c.SSLMode(t.Context(), "cf-token", "z1")
+
+	if err != nil || mode != "flexible" {
+		t.Errorf("SSLMode = %q, %v, want flexible", mode, err)
+	}
+	if want := []string{"GET /zones/z1/settings/ssl Bearer cf-token"}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+}

@@ -164,6 +164,12 @@ export interface Domain {
    * never stored: the service fills it in on read.
    */
   dns_record: DNSRecord;
+  /**
+   * CloudflareSSLMode is, on Cloudflare Origin CA only, the SSL mode of
+   * the Domain's zone in Cloudflare. It is read-only and never stored:
+   * the service reads it from Cloudflare on read.
+   */
+  cloudflare_ssl_mode?: CloudflareSSLMode;
   created_at: string /* RFC 3339 */;
 }
 /**
@@ -279,6 +285,23 @@ export interface CloudflareZone {
   id: string;
   name: string;
 }
+/**
+ * CloudflareSSLMode is a zone's SSL mode as Cloudflare's API names it
+ * (off, flexible, full, strict), or SSLModeUnchecked. Anything but
+ * SSLModeStrict is a warning for a Domain on Cloudflare Origin CA: in
+ * flexible, Cloudflare reaches it over plain HTTP and the redirect to
+ * HTTPS loops. Pantalan never changes it.
+ */
+export type CloudflareSSLMode = string;
+/**
+ * SSLModeStrict is "Full (strict)" in Cloudflare's dashboard.
+ */
+export const SSLModeStrict: CloudflareSSLMode = "strict";
+/**
+ * SSLModeUnchecked: the mode couldn't be read, as when the token
+ * lacks Zone Settings Read.
+ */
+export const SSLModeUnchecked: CloudflareSSLMode = "unchecked";
 /**
  * CloudflarePermission is a permission of a Cloudflare API token that
  * Pantalan uses, named as Cloudflare's dashboard names it.
