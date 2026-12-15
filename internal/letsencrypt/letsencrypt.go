@@ -1,7 +1,8 @@
 // Package letsencrypt gets Domains their Certificates from Let's Encrypt,
 // with autocert: one Manager per certificate authority, each caching its
 // Certificates, private keys and ACME account key in its own directory
-// (ADR 0006). It also supplies the HTTPS listener's certificate lookup,
+// (ADR 0006). It also keeps the Cloudflare Origin CA Certificates
+// Pantalan has signed, in a directory of their own (see origin.go). It also supplies the HTTPS listener's certificate lookup,
 // which answers the tls-alpn-01 challenge. Only a hand check against
 // Let's Encrypt staging covers the ACME conversation: CI has no ACME
 // server.
@@ -45,13 +46,16 @@ type Domains interface {
 	Requested(hostname string) domain.CertificateAuthority
 }
 
-// Authorities is Let's Encrypt and its staging environment.
+// Authorities is Let's Encrypt, its staging environment, and the files
+// of Cloudflare Origin CA.
 type Authorities struct {
 	managers map[domain.CertificateAuthority]*autocert.Manager
+	origin   autocert.DirCache
 	domains  Domains
 
 	mu       sync.Mutex
-	failedAt map[string]time.Time // by authority and hostname
+	failedAt map[string]time.Time        // by authority and hostname
+	served   map[string]*tls.Certificate // Origin CA's, by hostname, once read
 }
 
 // autocert answers a request made within a minute of a failed one with
@@ -61,7 +65,8 @@ const failureRemembered = time.Minute + time.Second
 // New keeps each authority's files under dir/<authority>, and asks domains
 // which hostnames it may request and serve a Certificate for.
 func New(dir string, domains Domains) *Authorities {
-	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains, failedAt: map[string]time.Time{}}
+	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains, failedAt: map[string]time.Time{}, served: map[string]*tls.Certificate{},
+		origin: autocert.DirCache(filepath.Join(dir, string(domain.AuthorityCloudflareOriginCA)))}
 	for authority, url := range map[domain.CertificateAuthority]string{
 		domain.AuthorityLetsEncrypt:        autocert.DefaultACMEDirectory,
 		domain.AuthorityLetsEncryptStaging: stagingDirectory,
@@ -148,29 +153,38 @@ func explain(ctx context.Context, client *acme.Client, err error) error {
 // Held reads when the Certificate autocert keeps for hostname from
 // authority expires.
 func (a *Authorities) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
-	m, ok := a.managers[authority]
-	if !ok {
+	var cache autocert.Cache = a.origin
+	if m, ok := a.managers[authority]; ok {
+		cache = m.Cache
+	} else if authority != domain.AuthorityCloudflareOriginCA {
 		return time.Time{}, false
 	}
-	data, err := m.Cache.Get(ctx, hostname) // the private key, then the chain, leaf first
+	data, err := cache.Get(ctx, hostname)
 	if err != nil {
 		return time.Time{}, false
 	}
+	leaf, ok := leafOf(data)
+	if !ok {
+		return time.Time{}, false
+	}
+	return leaf.NotAfter, true
+}
+
+// leafOf is the first Certificate of data, a private key then a chain,
+// leaf first, in PEM.
+func leafOf(data []byte) (*x509.Certificate, bool) {
 	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
 		if block.Type != "CERTIFICATE" {
 			continue
 		}
 		leaf, err := x509.ParseCertificate(block.Bytes)
-		if err != nil {
-			return time.Time{}, false
-		}
-		return leaf.NotAfter, true
+		return leaf, err == nil
 	}
-	return time.Time{}, false
+	return nil, false
 }
 
 // Forget deletes hostname's Certificates and private keys, ECDSA and RSA,
-// from every authority's directory.
+// from every authority's directory, Cloudflare Origin CA's too.
 // shortcut: autocert keeps what it has loaded in memory until restart, so
 // hostname added again before that may get it back with no request.
 func (a *Authorities) Forget(ctx context.Context, hostname string) error {
@@ -181,7 +195,7 @@ func (a *Authorities) Forget(ctx context.Context, hostname string) error {
 			}
 		}
 	}
-	return nil
+	return a.forgetOrigin(ctx, hostname)
 }
 
 // GetCertificate is the HTTPS listener's lookup: a Domain's Certificate
@@ -193,6 +207,9 @@ func (a *Authorities) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certifica
 	authority, issued := a.domains.Lookup(host)
 	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto {
 		authority, issued = a.domains.Requested(host), true // the challenge
+	}
+	if authority == domain.AuthorityCloudflareOriginCA && issued {
+		return a.originCertificate(host)
 	}
 	m, ok := a.managers[authority] // none for AuthorityNone
 	if !ok || !issued {

@@ -143,6 +143,18 @@ func (noCertificates) Held(context.Context, string, domain.CertificateAuthority)
 
 func (noCertificates) Forget(context.Context, string) error { return nil }
 
+func (noCertificates) Request(context.Context, string, domain.CertificateAuthority) ([]byte, error) {
+	return nil, errors.New("no certificate authority here")
+}
+
+func (noCertificates) Install(context.Context, string, domain.CertificateAuthority, []byte) (time.Time, error) {
+	return time.Time{}, errors.New("no certificate authority here")
+}
+
+func (noCertificates) Discard(context.Context, string, domain.CertificateAuthority) (string, error) {
+	return "", nil
+}
+
 func (h *harness) wire() {
 	h.router = &fakeRouter{routes: map[string]string{}}
 	h.scheduler = &fakeScheduler{}

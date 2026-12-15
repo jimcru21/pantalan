@@ -2,8 +2,14 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -1242,6 +1248,8 @@ func (r *fakeRouter) table() map[string]string {
 type fakeCertificates struct {
 	mu      sync.Mutex
 	files   map[string]time.Time              // by hostname and authority: when it expires
+	serials map[string]string                 // by hostname and authority: an installed one's serial
+	keys    map[string][]byte                 // by hostname and authority: the latest request's key, in PEM
 	waiting map[string]chan certificateAnswer // by hostname and authority: the request waiting
 	closed  chan struct{}                     // closed when the test ends, ending every request
 }
@@ -1252,7 +1260,7 @@ type certificateAnswer struct {
 }
 
 func newFakeCertificates(t *testing.T) *fakeCertificates {
-	f := &fakeCertificates{files: map[string]time.Time{}, waiting: map[string]chan certificateAnswer{}, closed: make(chan struct{})}
+	f := &fakeCertificates{files: map[string]time.Time{}, serials: map[string]string{}, keys: map[string][]byte{}, waiting: map[string]chan certificateAnswer{}, closed: make(chan struct{})}
 	t.Cleanup(func() { close(f.closed) })
 	return f
 }
@@ -1297,10 +1305,53 @@ func (f *fakeCertificates) Held(_ context.Context, hostname string, authority do
 func (f *fakeCertificates) Forget(_ context.Context, hostname string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, authority := range []domain.CertificateAuthority{domain.AuthorityLetsEncrypt, domain.AuthorityLetsEncryptStaging} {
+	for _, authority := range []domain.CertificateAuthority{domain.AuthorityLetsEncrypt, domain.AuthorityLetsEncryptStaging, domain.AuthorityCloudflareOriginCA} {
 		delete(f.files, certificateKey(hostname, authority))
+		delete(f.serials, certificateKey(hostname, authority))
 	}
 	return nil
+}
+
+func (f *fakeCertificates) Request(_ context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{hostname}}, key)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keys[certificateKey(hostname, authority)] = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), nil
+}
+
+func (f *fakeCertificates) Install(_ context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := certificateKey(hostname, authority)
+	cert, err := tls.X509KeyPair(chain, f.keys[key])
+	if err != nil {
+		return time.Time{}, err
+	}
+	f.files[key], f.serials[key] = cert.Leaf.NotAfter, cert.Leaf.SerialNumber.String()
+	return cert.Leaf.NotAfter, nil
+}
+
+func (f *fakeCertificates) Discard(_ context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := certificateKey(hostname, authority)
+	serial := f.serials[key]
+	delete(f.files, key)
+	delete(f.serials, key)
+	delete(f.keys, key)
+	return serial, nil
 }
 
 // issue answers the request for hostname's Certificate from authority with

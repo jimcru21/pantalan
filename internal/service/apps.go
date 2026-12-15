@@ -144,6 +144,11 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 	if err := domain.ValidateCertificateAuthority(authority); err != nil {
 		return domain.App{}, err
 	}
+	if authority == domain.AuthorityCloudflareOriginCA {
+		if err := s.dns.CheckOriginCA(ctx, d.Hostname); err != nil {
+			return domain.App{}, err
+		}
+	}
 	var projectID string
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		if !d.Serves() {
@@ -193,7 +198,10 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 // redirect there, or serve when it is "", and a non-nil enabled turns it
 // on or off, and a non-nil authority sets its Certificate authority. The
 // routes change at once. A Domain that another Domain that's on
-// redirects to can't be made a redirect or turned off.
+// redirects to can't be made a redirect or turned off. Cloudflare Origin
+// CA is refused where the Cloudflare Connection can't sign for it (see
+// DNSService.CheckOriginCA); its Certificate is revoked once the Domain
+// leaves it, and its kept record is proxied only while it is on it.
 func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool, authority *domain.CertificateAuthority) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
 	if authority != nil {
@@ -201,10 +209,18 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return domain.App{}, err
 		}
 	}
+	var projectID string
+	var switched bool // to or from Cloudflare Origin CA
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
 		if !ok {
 			return fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+		}
+		wasOrigin := d.CertificateAuthority == domain.AuthorityCloudflareOriginCA
+		if authority != nil && *authority == domain.AuthorityCloudflareOriginCA && !wasOrigin {
+			if err := s.dns.CheckOriginCA(ctx, hostname); err != nil {
+				return err
+			}
 		}
 		if redirectTo != nil {
 			d.RedirectTo = strings.ToLower(*redirectTo)
@@ -231,10 +247,18 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return err
 		}
 		s.certs.Track(ctx, app.ProjectID, d)
+		isOrigin := d.CertificateAuthority == domain.AuthorityCloudflareOriginCA
+		if wasOrigin && !isOrigin {
+			s.certs.Revoke(ctx, app.ProjectID, hostname)
+		}
+		projectID, switched = app.ProjectID, wasOrigin != isOrigin
 		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update domain: %w", err)
+	}
+	if switched && s.dns.manages(hostname) {
+		s.dns.Keep(ctx, projectID, hostname)
 	}
 	return s.Get(ctx, appID)
 }
