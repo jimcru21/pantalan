@@ -7,11 +7,15 @@ A self-hosted platform that deploys apps from git or from Docker images as conta
 ### Infrastructure
 
 **Node**:
-A server running Docker that Pantalan manages: the one Pantalan is installed on, and each one the **Admin** adds. Each has one role, picked when it is added and never changed: **App Node** or **Build Node**.
+A server running Docker that Pantalan manages: the one Pantalan is installed on, and each one the **Admin** adds. Each has one role, picked when it is added and never changed: **App Node** or **Build Node**. Each has a **Node name**.
 _Avoid_: Host, server, machine, Swarm node
 
+**Node name**:
+What Pantalan calls a **Node** everywhere it shows it, unique among Nodes and never empty. It starts as the Node's hostname, or as the address the **Admin** gave until an added Node first connects, and the Admin can rename any Node, the one Pantalan is installed on included. Renaming changes nothing else, and **Notifications** already made keep the old one.
+_Avoid_: Hostname (for the name), label, alias
+
 **App Node**:
-A **Node** that runs **Apps** and **Databases**. Today there is exactly one, the Node Pantalan is installed on, which also builds Apps while there is no **Build Node**.
+A **Node** that runs **Apps** and **Databases**: the Node Pantalan is installed on, which also builds Apps while there is no **Build Node**, and each one the **Admin** adds as an App Node.
 _Avoid_: Application node, worker
 
 **Build Node**:
@@ -31,13 +35,13 @@ Pantalan, on the **Node** it is installed on, moving to a newer **Release**: whe
 _Avoid_: Update, self-update, auto-update
 
 **Public IP**:
-The IPv4 address the internet reaches an **App Node** at. A Domain's DNS A record points at it.
+The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A Domain's DNS A record points at the Public IP of the App Node its App's **Project** runs on.
 _Avoid_: Node IP, server IP, external IP
 
 ### Apps
 
 **Project**:
-A named group of Apps that the Admin manages together. Every App belongs to exactly one Project and can move to another. Apps in the same Project reach each other by name; Apps in different Projects share no private network, though they can still reach each other through their public domains.
+A named group of Apps that the Admin manages together, running with its **Databases** on one **App Node** picked when the Project is created and never changed. Every App belongs to exactly one Project and can move to another, but only to a Project on another App Node if it has no **Volumes**. Apps in the same Project reach each other by name; Apps in different Projects share no private network, though they can still reach each other through their public domains.
 _Avoid_: Workspace, stack, environment
 
 **App**:
