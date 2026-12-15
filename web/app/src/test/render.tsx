@@ -3,9 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
 import type { Notification } from "@/api/generated/domain";
-import type { DashboardDomain, Node, UnseenNotifications, Upgrade } from "@/api/generated/httpapi";
+import type {
+  CurrentSession,
+  DashboardDomain,
+  Node,
+  UnseenNotifications,
+  Upgrade,
+} from "@/api/generated/httpapi";
 import { anUpgrade } from "./fixtures";
-import { json, status, stubEventSource, stubFetch, type Api } from "./network";
+import { json, stubEventSource, stubFetch, type Api } from "./network";
 import { aNode } from "./node-fixtures";
 
 /**
@@ -42,7 +48,7 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
 // healthy Node, its bell nothing unseen and its version a Release, and Settings no
 // Dashboard Domain, unless a test's api answers them otherwise.
 const liveSession: Api = {
-  "GET /api/v1/sessions/current": () => status(204),
+  "GET /api/v1/sessions/current": () => json<CurrentSession>({ username: "alice" }),
   "GET /api/v1/node": () => json<Node>(aNode()),
   "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
   "GET /api/v1/notifications": () => json<Notification[]>([]),

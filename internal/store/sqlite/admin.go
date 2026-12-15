@@ -46,6 +46,30 @@ func (s *Store) ResetPassword(ctx context.Context, hash string, at time.Time) er
 	})
 }
 
+// ChangePassword checks the hash, replaces it and ends the other sessions
+// under one write lock, so a password reset commits either before (and
+// the change is refused with domain.ErrConflict) or after (and wins).
+func (s *Store) ChangePassword(ctx context.Context, checked, hash string, at time.Time, keep string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE admin SET password_hash = ?, password_changed_at = ?,
+			failed_logins = 0, last_failed_at = NULL WHERE id = 1 AND password_hash = ?`, hash, formatTime(at), checked)
+		if err != nil {
+			return err
+		}
+		if err := touchedRow(res, fmt.Errorf("%w: the password changed", domain.ErrConflict)); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash != ?`, keep)
+		return err
+	})
+}
+
+// ClearFailures clears the failure count.
+func (s *Store) ClearFailures(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE admin SET failed_logins = 0, last_failed_at = NULL WHERE id = 1`)
+	return err
+}
+
 // ReserveAttempt reads the Admin and counts the failure under one write
 // lock, so no other attempt can be counted in between.
 func (s *Store) ReserveAttempt(ctx context.Context, at time.Time, admit func(domain.Admin) error) (domain.Admin, error) {

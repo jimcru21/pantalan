@@ -1,8 +1,14 @@
 // The sign-in API (`GET /api/v1/login-info`, `POST /api/v1/sessions`,
-// `GET` and `DELETE /api/v1/sessions/current`). Every sign-in rule is the
+// `GET` and `DELETE /api/v1/sessions/current`) and the Password change
+// (`PUT /api/v1/sessions/current/password`). Every sign-in rule is the
 // server's.
-import { useQuery } from "@tanstack/react-query";
-import type { LoginInfo, SignInRequest } from "@/api/generated/httpapi";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import type {
+  CurrentSession,
+  LoginInfo,
+  PasswordChangeRequest,
+  SignInRequest,
+} from "@/api/generated/httpapi";
 import { ApiError, request, requestPublic } from "@/api/client";
 
 const currentSession = "/api/v1/sessions/current";
@@ -18,6 +24,19 @@ export function fetchLoginInfo(): Promise<LoginInfo> {
  */
 export function signIn(credentials: SignInRequest): Promise<void> {
   return requestPublic<void>("/api/v1/sessions", { method: "POST", json: credentials });
+}
+
+/**
+ * A Password change by this browser's session, which stays signed in while
+ * every other session is signed out. A wrong current password or a refused
+ * new one fails with an ApiError on field "currentPassword" or
+ * "newPassword" (a 400, never the 401 that means the session ended).
+ */
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: (json: PasswordChangeRequest) =>
+      request<void>(`${currentSession}/password`, { method: "PUT", json }),
+  });
 }
 
 /** Ends this browser's session on the server and clears its cookie. */
@@ -53,6 +72,14 @@ export function useSessionCheck() {
     refetchInterval: sessionCheckMs,
     refetchOnWindowFocus: "always",
     retry: false,
+  });
+}
+
+/** Whose session this is: the Admin's username, for the Password panel. */
+export function useCurrentSession() {
+  return useQuery({
+    queryKey: ["session", "current"],
+    queryFn: () => request<CurrentSession>(currentSession),
   });
 }
 

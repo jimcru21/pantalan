@@ -65,14 +65,48 @@ func (h *handler) signIn(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkSession answers 204 while the browser's session cookie names a
-// live session, and 401 once it doesn't. It is Sessions.CheckSession, so
-// it doesn't count as activity: a page checking every 30 s never keeps
-// its session alive, but notices within 30 s that it has ended. It reads
-// the cookie alone; the Admin Token has no session.
+// CurrentSession is GET /api/v1/sessions/current's body: whose session
+// it is. Only a live session reads the username; the sign-in screen's
+// LoginInfo never names it.
+type CurrentSession struct {
+	Username string `json:"username"`
+}
+
+// checkSession answers CurrentSession while the browser's session cookie
+// names a live session, and 401 once it doesn't. It is
+// Sessions.CheckSession, so it doesn't count as activity: a page checking
+// every 30 s never keeps its session alive, but notices within 30 s that
+// it has ended. It reads the cookie alone; the Admin Token has no session.
 func (h *handler) checkSession(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Sessions.CheckSession(r.Context(), sessioncookie.Token(r)); err != nil {
+	username, err := h.deps.Sessions.CheckSession(r.Context(), sessioncookie.Token(r))
+	if err != nil {
 		h.writeError(w, err) // a 401 once the session has ended
+		return
+	}
+	h.writeJSON(w, http.StatusOK, CurrentSession{Username: username})
+}
+
+// PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.
+// The repeated new password is checked in the browser only.
+type PasswordChangeRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
+}
+
+// changePassword is a Password change by the browser's session: 204, the
+// cookie left as it is, or why not, as 401 (no live session), 400 (a
+// field error on currentPassword or newPassword, or a malformed body),
+// 429 (throttled) or 503 (no hash slot), the last two with Retry-After.
+// A wrong current password is a 400, not a 401: the Dashboard reads a
+// 401 as its session ending.
+func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req PasswordChangeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Sessions.ChangePassword(r.Context(), sessioncookie.Token(r), req.CurrentPassword, req.NewPassword); err != nil {
+		h.writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

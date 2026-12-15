@@ -33,6 +33,14 @@ export function isUnreachable(err: unknown): boolean {
   return !(err instanceof ApiError) || err.status === 502 || err.status === 504;
 }
 
+/**
+ * A password check Pantalan refused unchecked, to retry after
+ * err.retryAfter: throttled after failures (429) or no hash slot free (503).
+ */
+export function isRetryLater(err: unknown): err is ApiError {
+  return err instanceof ApiError && (err.status === 429 || err.status === 503);
+}
+
 /** A 401 behind sign-in: the session ended. The browser is already on its way to /login. */
 export class SignedOutError extends ApiError {
   constructor() {

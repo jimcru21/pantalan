@@ -26,12 +26,17 @@ type Sessions interface {
 	// Authenticate returns service.ErrNoSession unless token names a live
 	// session, and extends it.
 	Authenticate(ctx context.Context, token string) error
-	// CheckSession is Authenticate without extending the session: an
-	// open stream re-checks its session with it, and GET
-	// /api/v1/sessions/current answers with it.
-	CheckSession(ctx context.Context, token string) error
+	// CheckSession is Authenticate without extending the session that
+	// also returns the Admin's username: an open stream re-checks its
+	// session with it, and GET /api/v1/sessions/current answers with it.
+	CheckSession(ctx context.Context, token string) (username string, err error)
 	// SignOut ends the session token names, if there is one.
 	SignOut(ctx context.Context, token string) error
+	// ChangePassword is a Password change by the session token names. It
+	// fails with service.ErrNoSession, a domain.FieldError on
+	// "currentPassword" or "newPassword", or a *service.RetryLaterError
+	// as SignIn does.
+	ChangePassword(ctx context.Context, token, current, next string) error
 }
 
 // requireCredential lets a request through with either credential:

@@ -109,6 +109,29 @@ func TestASuccessfulSignInClearsTheFailureCount(t *testing.T) {
 	wantRetryLater(t, a.signIn("alice", pw), service.ErrThrottled, time.Second, "after five failures since the success")
 }
 
+// Hashing the new password fails only when the Node does (no memory, no
+// randomness), so it is driven here and not over HTTP.
+func TestACorrectCurrentPasswordClearsTheFailureCountEvenWhenTheChangeFails(t *testing.T) {
+	a := newAdminHarness(t)
+	pw := a.create(t, "alice")
+	token, err := a.svc.SignIn(t.Context(), "alice", pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.failSignIns(t, 4)
+
+	a.hasher.mu.Lock()
+	a.hasher.hashErr = errors.New("out of memory")
+	a.hasher.mu.Unlock()
+	if err := a.svc.ChangePassword(t.Context(), token, pw, "a new password of my own"); err == nil {
+		t.Fatal("change password with a failing hasher succeeded")
+	}
+
+	// Five more are free again; only the sixth attempt waits.
+	a.failSignIns(t, 5)
+	wantRetryLater(t, a.signIn("alice", pw), service.ErrThrottled, time.Second, "after five failures since the correct current password")
+}
+
 func TestAnAttemptInsideTheWaitIsRefusedUncheckedAndUncounted(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "alice")
@@ -664,6 +687,7 @@ type fakeHasher struct {
 
 	mu                   sync.Mutex
 	gated                bool
+	hashErr              error // what Hash fails with, if not nil
 	verifies, hashes     int
 	running, peakRunning int
 }
@@ -689,6 +713,11 @@ func (h *fakeHasher) end() {
 func (h *fakeHasher) Hash(pw string) (string, error) {
 	h.begin(&h.hashes)
 	defer h.end()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hashErr != nil {
+		return "", h.hashErr
+	}
 	return currentParams + pw, nil
 }
 

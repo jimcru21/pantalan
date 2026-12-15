@@ -399,8 +399,12 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 - The Dashboard is **HTTPS only**, with a self-signed certificate. Always
   compare its fingerprint (`sudo pantalan tls fingerprint`) with what your
   browser shows before signing in.
-- The **Admin password** is always generated, never chosen. Repeated failed
-  sign-ins are slowed down, up to 15 minutes between attempts.
+- The **Admin password** is generated at install. A **Password change** in
+  Settings replaces it with one you choose (needs the current password,
+  signs out every other session); a **Password reset** on the server
+  (`sudo pantalan admin reset-password`) prints a new generated one and
+  signs out every session. Repeated failed sign-ins are slowed down, up to
+  15 minutes between attempts.
 - The **Admin Token** works only for the API, never for the Dashboard. Keep
   it secret: anyone with it can deploy containers on your server.
 - App containers listen only on `127.0.0.1`, reachable through the proxy.
