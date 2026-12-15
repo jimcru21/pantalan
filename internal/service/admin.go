@@ -170,20 +170,53 @@ func (s *AdminService) AdminExists(ctx context.Context) (bool, error) {
 // racing at the end of a wait can't both be checked: the second sees the
 // first's failure and waits.
 func (s *AdminService) SignIn(ctx context.Context, username, password string) (string, error) {
+	hash, release, err := s.checkPassword(ctx, username, password)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	var rehashed string
+	if s.hasher.NeedsRehash(hash) {
+		// Still holding the hash slot.
+		if rehashed, err = s.hasher.Hash(password); err != nil {
+			return "", fmt.Errorf("rehash password: %w", err)
+		}
+	}
+
+	return s.startSession(ctx, password, hash, rehashed)
+}
+
+// checkPassword is the password check a sign-in and a Password change
+// share. It refuses the attempt unchecked and uncounted while the back-off
+// runs, counts it as a failure before checking it, takes a hash slot, and
+// checks an unknown username against the dummy hash so it takes as long.
+// It returns the stored hash the password verified against and, still
+// held, the hash slot's release func. It fails with ErrNoAdmin,
+// ErrBadCredentials or a *RetryLaterError as SignIn does, the slot freed.
+func (s *AdminService) checkPassword(ctx context.Context, username, password string) (string, func(), error) {
 	// Refuse throttled attempts before they queue for a hash slot.
 	admin, err := s.creds.GetAdmin(ctx)
 	if err == nil {
 		err = s.admit(admin)
 	}
 	if err != nil {
-		return "", s.signInError(err)
+		return "", nil, s.signInError(err)
 	}
 	release, err := s.acquireHashSlot(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	defer release()
-	admin, err = s.creds.ReserveAttempt(ctx, s.now().UTC(), s.admit)
+	hash, err := s.verify(ctx, username, password)
+	if err != nil {
+		release()
+		return "", nil, err
+	}
+	return hash, release, nil
+}
+
+// verify is checkPassword once it holds its hash slot.
+func (s *AdminService) verify(ctx context.Context, username, password string) (string, error) {
+	admin, err := s.creds.ReserveAttempt(ctx, s.now().UTC(), s.admit)
 	if err != nil {
 		return "", s.signInError(err)
 	}
@@ -201,15 +234,7 @@ func (s *AdminService) SignIn(ctx context.Context, username, password string) (s
 	if !ok || !known {
 		return "", ErrBadCredentials
 	}
-	var rehashed string
-	if s.hasher.NeedsRehash(hash) {
-		// Still holding the hash slot.
-		if rehashed, err = s.hasher.Hash(password); err != nil {
-			return "", fmt.Errorf("rehash password: %w", err)
-		}
-	}
-
-	return s.startSession(ctx, password, hash, rehashed)
+	return hash, nil
 }
 
 // startSession starts a session for a sign-in whose password verified
