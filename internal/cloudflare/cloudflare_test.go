@@ -3,9 +3,11 @@ package cloudflare_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -164,5 +166,80 @@ func TestACloudflareErrorSaysOnlyTheMethodPathStatusAndMessage(t *testing.T) {
 	}
 	if want := "cloudflare: GET /zones?per_page=50&page=1: 500 Internal error"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+// recordsAPI answers zone z1's DNS records as Cloudflare does, two a
+// page, and records each write's method, path and body.
+func recordsAPI(records []string, writes *[]string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer cf-token" {
+			refuse(w, http.StatusForbidden, 9109, "Invalid access token")
+			return
+		}
+		if r.Method != http.MethodGet {
+			body, _ := io.ReadAll(r.Body)
+			*writes = append(*writes, r.Method+" "+r.URL.Path+" "+string(body))
+			answer(w, http.StatusOK, `{"id":"new"}`)
+			return
+		}
+		if r.URL.Path != "/zones/z1/dns_records" || r.URL.Query().Get("name") != "shop.example.com" {
+			refuse(w, http.StatusNotFound, 7003, "No route for the URI "+r.URL.String())
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		from, to := min(2*(page-1), len(records)), min(2*page, len(records))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"success":true,"errors":[],"messages":[],"result":[%s],"result_info":{"page":%d,"per_page":2,"total_pages":%d}}`,
+			strings.Join(records[from:to], ","), page, (len(records)+1)/2)
+	}
+}
+
+func TestRecordsAreAHostnamesAAAAAAndCNAMERecordsFromEveryPageMarkedOnesManaged(t *testing.T) {
+	var writes []string
+	c := newClient(t, recordsAPI([]string{
+		`{"id":"r1","type":"A","name":"shop.example.com","content":"203.0.113.7","proxied":false,"comment":"managed by Pantalan"}`,
+		`{"id":"r2","type":"TXT","name":"shop.example.com","content":"v=spf1"}`,
+		`{"id":"r3","type":"AAAA","name":"shop.example.com","content":"2001:db8::1","proxied":true,"comment":"mine"}`,
+		`{"id":"r4","type":"CNAME","name":"shop.example.com","content":"elsewhere.example.net"}`,
+	}, &writes))
+
+	got, err := c.Records(t.Context(), "cf-token", "z1", "shop.example.com")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []service.CloudflareRecord{
+		{ID: "r1", Type: "A", Content: "203.0.113.7", Managed: true},
+		{ID: "r3", Type: "AAAA", Content: "2001:db8::1", Proxied: true},
+		{ID: "r4", Type: "CNAME", Content: "elsewhere.example.net"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("records = %+v, want %+v", got, want)
+	}
+}
+
+func TestWriteRecordCreatesOrOverwritesAMarkedARecord(t *testing.T) {
+	var writes []string
+	c := newClient(t, recordsAPI(nil, &writes))
+
+	if err := c.WriteRecord(t.Context(), "cf-token", "z1", "", "shop.example.com", "203.0.113.7", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WriteRecord(t.Context(), "cf-token", "z1", "r1", "shop.example.com", "203.0.113.7", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteRecord(t.Context(), "cf-token", "z1", "r1"); err != nil {
+		t.Fatal(err)
+	}
+
+	record := `{"comment":"managed by Pantalan","content":"203.0.113.7","name":"shop.example.com","proxied":%t,"ttl":1,"type":"A"}`
+	want := []string{
+		"POST /zones/z1/dns_records " + fmt.Sprintf(record, false),
+		"PUT /zones/z1/dns_records/r1 " + fmt.Sprintf(record, true),
+		"DELETE /zones/z1/dns_records/r1 ",
+	}
+	if !reflect.DeepEqual(writes, want) {
+		t.Errorf("writes = %q, want %q", writes, want)
 	}
 }

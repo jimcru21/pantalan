@@ -151,7 +151,26 @@ type Domain struct {
 	// Certificate is how the Domain's Certificate stands. It is read-only
 	// and never stored: the service fills it in on read.
 	Certificate Certificate `json:"certificate"`
-	CreatedAt   time.Time   `json:"created_at"`
+	// DNSRecord is who keeps the Domain's DNS record. It is read-only and
+	// never stored: the service fills it in on read.
+	DNSRecord DNSRecord `json:"dns_record"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// DNSRecordStatus is who keeps a Domain's DNS record.
+type DNSRecordStatus string
+
+const (
+	// DNSRecordManaged: Pantalan keeps its A record pointing at the
+	// Public IP of its App Node, through the Cloudflare Connection.
+	DNSRecordManaged DNSRecordStatus = "managed"
+	// DNSRecordManual: the Admin sets its DNS record by hand.
+	DNSRecordManual DNSRecordStatus = "manual"
+)
+
+// DNSRecord is how a Domain's DNS record stands.
+type DNSRecord struct {
+	Status DNSRecordStatus `json:"status"`
 }
 
 // CertificateStatus is where a Domain's Certificate stands.

@@ -227,6 +227,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	usage.UseRuntimes(runtimes)
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
+	var firstNodeIP func() string
+	if e.PublicIP != nil {
+		firstNodeIP = e.PublicIP.IP
+	}
+	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, FirstNodeIP: firstNodeIP, Log: log})
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Trusted: certificates.DashboardServed, Now: e.Now})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
@@ -244,6 +249,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Router:        e.Router,
 		Nodes:         nodes,
 		Certificates:  certificates,
+		DNS:           dns,
 		Scheduler:     e.Queue,
 		Projects:      store,
 		Notifications: notifications,
@@ -289,7 +295,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// routes first, before the queue runs, so re-queued deployments keep
 	// their order and nothing new starts while interrupted ones are
 	// cleaned up. Then the Domains' Certificates (requesting those
-	// missing), the Databases and session pruning; last the workers.
+	// missing) and DNS records, the Databases and session pruning; last the workers.
 	if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
 		return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)
 	}
@@ -298,6 +304,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	if err := certificates.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of certificates: %w", err)
+	}
+	if err := dns.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of DNS records: %w", err)
 	}
 	dashboardDomain := service.NewDashboardDomainService(store, store, certificates, e.Router)
 	if err := dashboardDomain.Recover(ctx); err != nil {
@@ -322,7 +331,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
-	r.Apps = service.NewAppService(store, store, deployer, certificates, func(ctx context.Context, node string) (int, int64, error) {
+	r.Apps = service.NewAppService(store, store, deployer, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
 		_, d, err := runtimes.Docker(ctx, node)
 		if err != nil {
 			return 0, 0, err

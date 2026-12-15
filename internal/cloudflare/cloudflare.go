@@ -29,7 +29,8 @@ func New() *Client {
 	return &Client{API: "https://api.cloudflare.com/client/v4", HTTP: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// perPage is the most zones Cloudflare answers per page.
+// perPage is the most zones Cloudflare answers per page; records are
+// asked for as many.
 const perPage = 50
 
 // CheckToken lists the zones the token sees, every page of them, and
@@ -93,6 +94,54 @@ func (c *Client) CheckToken(ctx context.Context, token string) (domain.Cloudflar
 		}
 	}
 	return conn, nil
+}
+
+// marker is the comment that marks a record as managed by Pantalan;
+// Cloudflare's Free plan allows comments of up to 100 characters.
+const marker = "managed by Pantalan"
+
+func (c *Client) Records(ctx context.Context, token, zoneID, hostname string) ([]service.CloudflareRecord, error) {
+	records := []service.CloudflareRecord{}
+	for page := 1; ; page++ {
+		var got []struct {
+			ID      string `json:"id"`
+			Type    string `json:"type"`
+			Content string `json:"content"`
+			Proxied bool   `json:"proxied"`
+			Comment string `json:"comment"`
+		}
+		path := fmt.Sprintf("/zones/%s/dns_records?name=%s&per_page=%d&page=%d", url.PathEscape(zoneID), url.QueryEscape(hostname), perPage, page)
+		pages, err := c.call(ctx, http.MethodGet, path, token, nil, &got)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range got {
+			if r.Type == "A" || r.Type == "AAAA" || r.Type == "CNAME" {
+				records = append(records, service.CloudflareRecord{ID: r.ID, Type: r.Type, Content: r.Content, Proxied: r.Proxied, Managed: r.Comment == marker})
+			}
+		}
+		if page >= pages {
+			return records, nil
+		}
+	}
+}
+
+func (c *Client) WriteRecord(ctx context.Context, token, zoneID, id, hostname, ip string, proxied bool) error {
+	// The whole record, as a PUT resets what it leaves out; ttl 1 is automatic.
+	record := map[string]any{"type": "A", "name": hostname, "content": ip, "ttl": 1, "proxied": proxied, "comment": marker}
+	method, path := http.MethodPost, "/zones/"+url.PathEscape(zoneID)+"/dns_records"
+	if id != "" {
+		method, path = http.MethodPut, path+"/"+url.PathEscape(id)
+	}
+	var out json.RawMessage
+	_, err := c.call(ctx, method, path, token, record, &out)
+	return err
+}
+
+func (c *Client) DeleteRecord(ctx context.Context, token, zoneID, id string) error {
+	var out json.RawMessage
+	_, err := c.call(ctx, http.MethodDelete, "/zones/"+url.PathEscape(zoneID)+"/dns_records/"+url.PathEscape(id), token, nil, &out)
+	return err
 }
 
 // refusal is err's status when Cloudflare refused the token: it is

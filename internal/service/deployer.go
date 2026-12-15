@@ -43,7 +43,10 @@ type DeployerDeps struct {
 	// Certificates stops HTTPS for a deleted App's Domains and deletes
 	// their Certificates.
 	Certificates *CertificateService
-	Scheduler    Scheduler
+	// DNS deletes a deleted App's Domains' DNS records Pantalan kept; nil
+	// deletes none.
+	DNS       *DNSService
+	Scheduler Scheduler
 	// Projects names an App's Project in the Notification of its failed
 	// Deployment.
 	Projects ProjectRepository

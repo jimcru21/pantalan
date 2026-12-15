@@ -38,14 +38,15 @@ type AppService struct {
 	projects ProjectRepository
 	live     LiveMover
 	certs    *CertificateService
+	dns      *DNSService
 	// nodeTotals is Runtime.NodeTotals of App Node nodeID: what it has,
 	// which no Limit may exceed.
 	nodeTotals func(ctx context.Context, nodeID string) (cpus int, memory int64, err error)
 	now        func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, certs: certs, nodeTotals: nodeTotals, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -130,7 +131,8 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 // App's live Deployment at once (with nothing live, its next go-live
 // serves it); otherwise it redirects to redirectTo, which must be a
 // serving Domain of the App. Its Certificate authority is authority,
-// Let's Encrypt when that is "".
+// Let's Encrypt when that is "". In a zone the Cloudflare Connection
+// sees, its DNS record is then kept (see DNSService.Keep).
 func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority) (domain.App, error) {
 	if authority == "" {
 		authority = domain.AuthorityLetsEncrypt
@@ -142,6 +144,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 	if err := domain.ValidateCertificateAuthority(authority); err != nil {
 		return domain.App{}, err
 	}
+	var projectID string
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
@@ -152,17 +155,20 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 			return err
 		}
 		s.certs.Track(ctx, app.ProjectID, d)
+		projectID = app.ProjectID
 		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
 	}
+	s.dns.Keep(ctx, projectID, d.Hostname)
 	return s.Get(ctx, appID)
 }
 
 // RemoveDomain removes hostname, whatever its case, from the Domains of
 // the App with ID appID and returns the App. The hostname stops serving
-// at once, and another App may then add it.
+// at once, and another App may then add it, and its DNS record is
+// deleted when Pantalan kept it.
 // It is refused while another Domain that's on redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
@@ -178,6 +184,7 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
 	}
+	s.dns.Drop(ctx, hostname)
 	return s.Get(ctx, appID)
 }
 
@@ -285,20 +292,24 @@ func (s *AppService) DismissOutOfMemory(ctx context.Context, id string) error {
 	return s.apps.SetAppOutOfMemory(ctx, id, nil)
 }
 
-// Get returns the App with ID id, with how each Domain's Certificate stands.
+// Get returns the App with ID id, with how each Domain's Certificate
+// and DNS record stand.
 func (s *AppService) Get(ctx context.Context, id string) (domain.App, error) {
 	app, err := s.apps.GetApp(ctx, id)
 	if err == nil {
 		s.certs.fill(&app)
+		s.dns.fill(&app)
 	}
 	return app, err
 }
 
-// List returns every App, with how each Domain's Certificate stands.
+// List returns every App, with how each Domain's Certificate and DNS
+// record stand.
 func (s *AppService) List(ctx context.Context) ([]domain.App, error) {
 	apps, err := s.apps.ListApps(ctx)
 	for i := range apps {
 		s.certs.fill(&apps[i])
+		s.dns.fill(&apps[i])
 	}
 	return apps, err
 }
