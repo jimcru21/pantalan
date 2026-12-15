@@ -48,5 +48,10 @@ const (
 	NodeSetupFailed StreamEnd = "failed"
 )
 
+// LogReplay is how much of a log a stream's first connect replays: a
+// Deployment Log's last 256 KiB, so a noisy build loads fast. The SPA
+// keeps no more than this of any log on screen.
+const LogReplay = 256 << 10
+
 // message is the unnamed event that carries a log's output.
 const message StreamEvent = ""
