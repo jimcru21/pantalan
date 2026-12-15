@@ -510,6 +510,104 @@ describe("a Domain's DNS record", () => {
     expect(within(row).getByText("DNS failed")).toBeVisible();
     expect(row).toHaveTextContent("cloudflare: 503 Service Unavailable");
   });
+
+  // The API refuses an add with a conflict until it is answered.
+  const conflicting = (added: App) => ({
+    ...appPageApi(app),
+    "POST /api/v1/apps/app7/domains": async (r: Request) =>
+      "replace_dns_record" in (await r.clone().json())
+        ? json<App>(added, { status: 201 })
+        : json<ErrorResponse>(
+            {
+              error: "blog.example.com already has a CNAME record pointing at blogs.example.net.",
+              field: "replace_dns_record",
+            },
+            { status: 409 },
+          ),
+  });
+  const blog = aDomain({ hostname: "blog.example.com", created_at: "2026-11-03T09:00:00Z" });
+  const posts = (calls: ApiCall[]) =>
+    Promise.all(
+      calls
+        .filter((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains")
+        .map((c) => c.request.json()),
+    );
+
+  it.each([
+    ["Replace it", true, "managed"],
+    ["Keep it", false, "manual"],
+  ] as const)(
+    "with a conflict, is asked about when adding, saying what it points at; %s answers",
+    async (answer, replace, status) => {
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: conflicting({
+          ...app,
+          domains: [shop, www, { ...blog, dns_record: { status } }],
+        }),
+      });
+      const p = within(await screen.findByRole("region", { name: "Domains" }));
+      await user.type(p.getByLabelText("Hostname"), "blog.example.com");
+      await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "Replace the DNS record of blog.example.com?",
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        /already has a CNAME record pointing at blogs\.example\.net\./,
+      );
+      await user.click(within(dialog).getByRole("button", { name: answer }));
+
+      expect(await p.findByRole("link", { name: "blog.example.com" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(p.queryByRole("alert")).not.toBeInTheDocument();
+      expect(await posts(calls)).toEqual([
+        { hostname: "blog.example.com" },
+        { hostname: "blog.example.com", replace_dns_record: replace },
+      ] satisfies AddDomainRequest[]);
+    },
+  );
+
+  it("with a conflict, is not added when the question is cancelled", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: conflicting({ ...app, domains: [shop, www, blog] }),
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    await user.type(p.getByLabelText("Hostname"), "blog.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await posts(calls)).toHaveLength(1);
+    expect(p.getByLabelText("Hostname")).toHaveValue("blog.example.com");
+  });
+
+  it("shows a conflict on its row, with what it points at, and replaces it on confirm", async () => {
+    const inConflict = {
+      ...shop,
+      dns_record: { status: "conflict", conflict: "an AAAA record pointing at 2001:db8::1" },
+    };
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi({ ...app, domains: [inConflict, www] }),
+        "POST /api/v1/apps/app7/domains/shop.example.com/dns-record/replace": () =>
+          json<App>({ ...app, domains: [{ ...shop, dns_record: { status: "managed" } }, www] }),
+      },
+    });
+    const domains = within(await screen.findByRole("list", { name: "Domains" }));
+    const [shopRow, wwwRow] = domains.getAllByRole("listitem");
+    expect(within(shopRow!).getByText("DNS conflict")).toBeVisible();
+    expect(shopRow).toHaveTextContent("It already has an AAAA record pointing at 2001:db8::1");
+    expect(within(wwwRow!).queryByRole("button", { name: /Replace it/ })).not.toBeInTheDocument();
+
+    await user.click(
+      within(shopRow!).getByRole("button", { name: "Replace it: shop.example.com" }),
+    );
+
+    expect(await within(shopRow!).findByText("DNS managed")).toBeVisible();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
 });
 
 describe("an App's Domain link", () => {

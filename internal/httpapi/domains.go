@@ -15,6 +15,11 @@ type AddDomainRequest struct {
 	Hostname             string                      `json:"hostname"`
 	RedirectTo           string                      `json:"redirect_to,omitempty"`
 	CertificateAuthority domain.CertificateAuthority `json:"certificate_authority,omitempty" tstype:"domain.CertificateAuthority"`
+	// ReplaceDNSRecord answers a conflict: the hostname's records Pantalan
+	// would replace with its A record. Left out, a conflict refuses the
+	// Domain with a 409 on field "replace_dns_record" saying what they
+	// point at; true replaces them, false leaves the record to the Admin.
+	ReplaceDNSRecord *bool `json:"replace_dns_record,omitempty"`
 }
 
 // UpdateDomainRequest is the body of PATCH
@@ -38,7 +43,7 @@ func (h *handler) addDomain(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.AddDomain(r.Context(), r.PathValue("id"), req.Hostname, req.RedirectTo, req.CertificateAuthority)
+	app, err := h.deps.Apps.AddDomain(r.Context(), r.PathValue("id"), req.Hostname, req.RedirectTo, req.CertificateAuthority, req.ReplaceDNSRecord)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -66,6 +71,17 @@ func (h *handler) updateDomain(w http.ResponseWriter, r *http.Request) {
 // and answers the App. It is refused for a Domain that's off or on none.
 func (h *handler) retryCertificate(w http.ResponseWriter, r *http.Request) {
 	app, err := h.deps.Apps.RetryCertificate(r.Context(), r.PathValue("id"), r.PathValue("hostname"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeApp(w, r, http.StatusOK, app)
+}
+
+// replaceDNSRecord replaces a Domain's DNS records in conflict with the
+// A record Pantalan keeps, and answers the App.
+func (h *handler) replaceDNSRecord(w http.ResponseWriter, r *http.Request) {
+	app, err := h.deps.Apps.ReplaceDNSRecord(r.Context(), r.PathValue("id"), r.PathValue("hostname"))
 	if err != nil {
 		h.writeError(w, err)
 		return
