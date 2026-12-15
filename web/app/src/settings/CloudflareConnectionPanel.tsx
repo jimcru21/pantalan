@@ -10,6 +10,7 @@ import {
   CloudflareSSLEdit,
   CloudflareZoneSettingsRead,
   type CloudflareConnection,
+  type CloudflarePermission,
 } from "@/api/generated/domain";
 import { Dialog } from "@/components/dialog";
 import {
@@ -25,7 +26,7 @@ import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
 // What a token lacking each permission keeps Pantalan from doing.
-const lacking: Record<string, string> = {
+const lacking: Record<CloudflarePermission, string> = {
   [CloudflareDNSEdit]: "Pantalan can't keep DNS records, so the token can't be saved.",
   [CloudflareSSLEdit]: "Domains can't use Cloudflare Origin CA.",
   [CloudflareZoneSettingsRead]: "Pantalan can't check a zone's SSL mode.",
@@ -95,7 +96,7 @@ function TokenFacts({ token }: { token: CloudflareConnection }) {
         [
           "Missing permissions",
           token.missing_permissions.length ? (
-            <ul className="m-0 list-none p-0 text-destructive">
+            <ul className="m-0 list-none p-0 text-warn">
               {token.missing_permissions.map((p) => (
                 <li key={p}>{`${p}: ${lacking[p] ?? ""}`}</li>
               ))}
