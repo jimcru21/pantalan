@@ -255,9 +255,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
 		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
 	}
-	switch {
-	case node.Added():
+	if node.Added() {
 		fmt.Fprintf(logs, "==> live on the App Node %s\n", node.Name)
+	}
+	switch {
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
 	case slices.ContainsFunc(app.Domains, domain.Domain.Serves):

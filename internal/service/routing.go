@@ -23,8 +23,7 @@ type domainRouting struct {
 // goLive routes each of the App's Domains that's on to dep's upstream,
 // by the proxy of dep's App Node, and stops routing anything to the
 // previous live Deployment's upstream (none when it has none), and
-// returns the hostnames the first Node's proxy routed and the App as it
-// read it. The Domains are read again here, because they may have
+// returns the serving hostnames it routed and the App as it read it. The Domains are read again here, because they may have
 // changed while the Deployment built. A Domain moving to another App
 // Node stops being served by the one before.
 func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
@@ -51,6 +50,11 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	} else {
 		d.serving[app.ID] = now
 		d.pushDomains(ctx, now.node)
+		for _, dom := range app.Domains {
+			if dom.Enabled && dom.Serves() {
+				hostnames = append(hostnames, dom.Hostname)
+			}
+		}
 	}
 	if wasServing && !before.onFirst() && before.node != now.node {
 		d.pushDomains(ctx, before.node)
