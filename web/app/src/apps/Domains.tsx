@@ -8,16 +8,24 @@ import {
   CertificateFailed,
   CertificateIssued,
   CertificatePending,
+  DNSRecordConflict,
   DNSRecordFailed,
   DNSRecordManaged,
   type Certificate,
   type Domain,
 } from "@/api/generated/domain";
 import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
-import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
+import {
+  useAddDomain,
+  useRemoveDomain,
+  useReplaceDNSRecord,
+  useRetryCertificate,
+  useUpdateDomain,
+} from "@/api/domains";
+import { ApiError } from "@/api/client";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
-import { Dialog } from "@/components/dialog";
+import { Dialog, Modal } from "@/components/dialog";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import {
@@ -124,7 +132,13 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
   const form = useRef<HTMLFormElement>(null);
-  const { byField, other } = errorsFor(add.error, ["hostname", "redirect_to"]);
+  // An add refused for a DNS record conflict, asking the Admin.
+  const [conflict, setConflict] = useState<{ req: AddDomainRequest; message: string }>();
+  const { byField, other } = errorsFor(add.error, [
+    "hostname",
+    "redirect_to",
+    "replace_dns_record",
+  ]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
   const zone = zoneOf(useCloudflareConnection().data?.connection?.zones ?? [], hostname);
 
@@ -138,7 +152,10 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         setHostname("");
         setRedirectTo("");
       },
-      onError: (err) => focusFieldOf(form.current, err),
+      onError: (err) =>
+        err instanceof ApiError && err.field === "replace_dns_record"
+          ? setConflict({ req: json, message: err.message })
+          : focusFieldOf(form.current, err),
     });
   }
 
@@ -267,7 +284,72 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           )}
         </div>
       </form>
+      <ConfirmReplacing
+        conflict={conflict}
+        onClose={() => setConflict(undefined)}
+        onAnswer={(replace) =>
+          conflict && addDomain({ ...conflict.req, replace_dns_record: replace })
+        }
+      />
     </Panel>
+  );
+}
+
+/**
+ * Asks, when adding a Domain whose hostname has DNS records in conflict,
+ * whether Pantalan replaces them with its A record or the Admin keeps
+ * them and sets the record by hand. Cancel adds nothing.
+ */
+function ConfirmReplacing({
+  conflict,
+  onClose,
+  onAnswer,
+}: {
+  conflict?: { req: AddDomainRequest; message: string };
+  onClose: () => void;
+  onAnswer: (replace: boolean) => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Modal open={!!conflict} onClose={onClose} width="sm" described lazy initialFocus={cancel}>
+      {({ titleId, descriptionId, close }) => (
+        <div className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Replace the DNS record of {conflict?.req.hostname.trim().toLowerCase()}?
+          </h2>
+          <p id={descriptionId} className="m-0 text-meta">
+            {conflict?.message} Pantalan can replace it with its own{" "}
+            <span className="font-mono">A</span> record at the Public IP of the App Node, or you
+            keep it and set the record by hand.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button ref={cancel} type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                onAnswer(false);
+              }}
+              className={buttonClass.secondary}
+            >
+              Keep it
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                onAnswer(true);
+              }}
+              className={buttonClass.primary}
+            >
+              Replace it
+            </button>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -292,6 +374,7 @@ function DomainRow({
 }) {
   const update = useUpdateDomain(app.id);
   const retry = useRetryCertificate(app.id);
+  const replace = useReplaceDNSRecord(app.id);
   const [draft, setDraft] = useState<UpdateDomainRequest>({});
   const [saved, setSaved] = useState(false);
   const enabled = draft.enabled ?? d.enabled;
@@ -348,6 +431,8 @@ function DomainRow({
           </span>
         ) : d.dns_record.status === DNSRecordFailed ? (
           <span className="text-meta text-destructive">DNS failed</span>
+        ) : d.dns_record.status === DNSRecordConflict ? (
+          <span className="text-meta text-warn">DNS conflict</span>
         ) : (
           <span className="text-meta" title="You set its DNS record by hand">
             DNS manual
@@ -387,6 +472,26 @@ function DomainRow({
             <span className="font-mono text-code [overflow-wrap:anywhere]">
               {d.dns_record.error}
             </span>
+          </span>
+        )}
+        {d.dns_record.status === DNSRecordConflict && (
+          <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pb-1 text-meta">
+            It already has {d.dns_record.conflict}, so Pantalan keeps no DNS record for it.
+            <button
+              type="button"
+              aria-label={`${replace.isPending ? "Replacing" : "Replace it"}: ${d.hostname}`}
+              disabled={replace.isPending}
+              onClick={() => replace.mutate(d.hostname)}
+              className={buttonClass.small}
+            >
+              {replace.isPending && <Spinner />}
+              {replace.isPending ? "Replacing…" : "Replace it"}
+            </button>
+            {replace.error && (
+              <span role="alert" className="basis-full text-destructive">
+                Couldn't replace the DNS record: {replace.error.message}
+              </span>
+            )}
           </span>
         )}
         {d.certificate.status === CertificatePending && (

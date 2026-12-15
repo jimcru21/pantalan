@@ -130,25 +130,6 @@ func TestADomainInAZoneTheConnectionDoesntSeeIsManualAndTouchesNoRecord(t *testi
 	}
 }
 
-func TestADomainWhoseHostnamePointsElsewhereIsLeftManual(t *testing.T) {
-	for _, other := range []fakeRecord{
-		{Zone: "z1", ID: "a", Type: "A", Name: "shop.example.com", Content: "198.51.100.1"},
-		{Zone: "z1", ID: "cname", Type: "CNAME", Name: "shop.example.com", Content: "shops.example.net"},
-		{Zone: "z1", ID: "aaaa", Type: "AAAA", Name: "shop.example.com", Content: "2001:db8::1"},
-	} {
-		s := withCloudflare(t)
-		s.cloudflare.record(other)
-		app := s.createPrivateApp("shop")
-
-		got := s.addDomain(app, "shop.example.com")
-
-		if st := dnsRecordOf(t, got, "shop.example.com"); st != "manual" {
-			t.Errorf("beside a %s record: dns record = %q, want manual", other.Type, st)
-		}
-		s.wantRecords(other)
-	}
-}
-
 func TestADomainIsAddedWhileCloudflareFailsAndShowsFailedWithTheReason(t *testing.T) {
 	s := withCloudflare(t)
 	s.cloudflare.fail("503 Service Unavailable")
@@ -170,7 +151,9 @@ func TestRemovingADomainDeletesItsMarkedRecordAndNoOther(t *testing.T) {
 	s.mustAddDomain(app, "shop.example.com")
 	s.cloudflare.record(fakeRecord{Zone: "z1", ID: "www", Type: "A", Name: "www.example.com", Content: publicIP})
 	s.cloudflare.record(fakeRecord{Zone: "z1", ID: "manual", Type: "A", Name: "blog.example.com", Content: "198.51.100.1"})
-	s.mustAddDomain(app, "blog.example.com")
+	if got := s.addDomainAnswering(app, "blog.example.com", "false"); got.status != http.StatusCreated {
+		t.Fatalf("add blog.example.com, keeping its record: %d %s", got.status, got.body)
+	}
 
 	for _, h := range []string{"shop.example.com", "blog.example.com"} {
 		if got := s.removeDomain(app, h); got.status != http.StatusOK {
@@ -263,7 +246,9 @@ func TestMovingALiveAppToAnotherAppNodeSwitchesItsMarkedRecordsOnceItIsLiveThere
 	s.mustAddDomain(app, "shop.example.com")
 	manual := fakeRecord{Zone: "z1", ID: "manual", Type: "A", Name: "blog.example.com", Content: publicIP}
 	s.cloudflare.record(fakeRecord{Zone: "z1", ID: "cname", Type: "CNAME", Name: "blog.example.com", Content: "blogs.example.net"})
-	s.mustAddDomain(app, "blog.example.com")
+	if got := s.addDomainAnswering(app, "blog.example.com", "false"); got.status != http.StatusCreated {
+		t.Fatalf("add blog.example.com, keeping its record: %d %s", got.status, got.body)
+	}
 	s.cloudflare.record(manual)
 	if _, status, failure := s.deployed(app); status != "live" {
 		t.Fatalf("the Deployment = %s %q, want live", status, failure)
