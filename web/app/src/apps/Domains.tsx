@@ -2,12 +2,14 @@ import { useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
 import { pillClass, spinning } from "@/apps/DeploymentStatus";
 import {
+  AuthorityCloudflareOriginCA,
   AuthorityLetsEncrypt,
   AuthorityLetsEncryptStaging,
   AuthorityNone,
   CertificateFailed,
   CertificateIssued,
   CertificatePending,
+  CloudflareSSLEdit,
   DNSRecordManaged,
   type Certificate,
   type Domain,
@@ -291,6 +293,7 @@ function DomainRow({
 }) {
   const update = useUpdateDomain(app.id);
   const retry = useRetryCertificate(app.id);
+  const originCA = originCAUnavailable(useCloudflareConnection().data?.connection, d.hostname);
   const [draft, setDraft] = useState<UpdateDomainRequest>({});
   const [saved, setSaved] = useState(false);
   const enabled = draft.enabled ?? d.enabled;
@@ -365,6 +368,9 @@ function DomainRow({
           <option value={AuthorityNone}>None</option>
           <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
           <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
+          <option value={AuthorityCloudflareOriginCA} disabled={!!originCA}>
+            {originCA ? `Cloudflare Origin CA: ${originCA}` : "Cloudflare Origin CA"}
+          </option>
         </select>
         <input
           type="checkbox"
@@ -521,6 +527,10 @@ function effectOf(hostname: string, c: UpdateDomainRequest): string {
     said.push("It gets a Certificate from Let's Encrypt.");
   if (c.certificate_authority === AuthorityLetsEncryptStaging)
     said.push("It gets a staging Certificate, which browsers don't trust.");
+  if (c.certificate_authority === AuthorityCloudflareOriginCA)
+    said.push(
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+    );
   return said.join(" ");
 }
 
@@ -768,6 +778,21 @@ function Wires({
  * The name of the zone hostname is in, of zones: the longest that is a
  * suffix of it, as Pantalan picks it; "" when none is.
  */
+/**
+ * Why Cloudflare Origin CA can't sign for hostname through the Cloudflare
+ * Connection (connection), or "" when it can.
+ */
+function originCAUnavailable(
+  connection: { zones: { name: string }[]; missing_permissions: string[] } | null | undefined,
+  hostname: string,
+) {
+  if (!zoneOf(connection?.zones ?? [], hostname))
+    return "needs a Cloudflare Connection that sees its zone";
+  if (connection?.missing_permissions.includes(CloudflareSSLEdit))
+    return "the Cloudflare token lacks SSL and Certificates Edit";
+  return "";
+}
+
 function zoneOf(zones: { name: string }[], hostname: string) {
   const h = hostname.trim().toLowerCase();
   return zones

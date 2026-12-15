@@ -788,7 +788,85 @@ describe("a Domain's Certificate authority", () => {
       within(authority("shop.example.com"))
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["None", "Let's Encrypt", "Let's Encrypt staging"]);
+    ).toEqual([
+      "None",
+      "Let's Encrypt",
+      "Let's Encrypt staging",
+      "Cloudflare Origin CA: needs a Cloudflare Connection that sees its zone",
+    ]);
+  });
+
+  const connection = (zone: string, missing: string[] = []) => ({
+    "GET /api/v1/cloudflare-connection": () =>
+      json<CloudflareConnection>({
+        connection: {
+          account_id: "acc1",
+          account_name: "Alice's Account",
+          zones: [{ id: "z1", name: zone }],
+          missing_permissions: missing,
+        },
+      }),
+  });
+  const originCA = (hostname: string) =>
+    within(authority(hostname)).getByRole("option", { name: /^Cloudflare Origin CA/ });
+
+  it("offers Cloudflare Origin CA in a zone the Cloudflare Connection sees, saying it goes through Cloudflare's proxy", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        ...connection("example.com"),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<App>({
+            ...app,
+            domains: [{ ...shop, certificate_authority: "cloudflare-origin-ca" }, www],
+          }),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+    await waitFor(() => expect(originCA("shop.example.com")).toBeEnabled());
+
+    await user.selectOptions(authority("shop.example.com"), "Cloudflare Origin CA");
+    expect(
+      screen.getByRole("group", { name: "Unsaved change to shop.example.com" }),
+    ).toHaveTextContent(
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+    );
+    await saveRow(user, "shop.example.com");
+    await saved("shop.example.com");
+    expect(authority("shop.example.com")).toHaveDisplayValue("Cloudflare Origin CA");
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([
+      { certificate_authority: "cloudflare-origin-ca" },
+    ] satisfies UpdateDomainRequest[]);
+  });
+
+  it("disables Cloudflare Origin CA, saying why, outside a zone the Connection sees", async () => {
+    renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection("example.org") },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(originCA("shop.example.com")).toBeDisabled();
+    expect(originCA("shop.example.com")).toHaveTextContent(
+      "Cloudflare Origin CA: needs a Cloudflare Connection that sees its zone",
+    );
+  });
+
+  it("disables Cloudflare Origin CA, saying why, when the token lacks SSL and Certificates Edit", async () => {
+    renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection("example.com", ["SSL and Certificates Edit"]) },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await waitFor(() =>
+      expect(originCA("shop.example.com")).toHaveTextContent(
+        "Cloudflare Origin CA: the Cloudflare token lacks SSL and Certificates Edit",
+      ),
+    );
+    expect(originCA("shop.example.com")).toBeDisabled();
   });
 
   it("saves a change on Save, saying what it does", async () => {

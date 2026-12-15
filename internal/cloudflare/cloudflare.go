@@ -144,6 +144,27 @@ func (c *Client) DeleteRecord(ctx context.Context, token, zoneID, id string) err
 	return err
 }
 
+// originValidity is the days a Cloudflare Origin CA certificate is
+// valid: 15 years, the most Cloudflare signs.
+const originValidity = 5475
+
+func (c *Client) SignOriginCertificate(ctx context.Context, token, hostname string, csr []byte) ([]byte, error) {
+	in := map[string]any{"csr": string(csr), "hostnames": []string{hostname}, "request_type": "origin-ecc", "requested_validity": originValidity}
+	var out struct {
+		Certificate string `json:"certificate"`
+	}
+	if _, err := c.call(ctx, http.MethodPost, "/certificates", token, in, &out); err != nil {
+		return nil, err
+	}
+	return []byte(out.Certificate), nil
+}
+
+func (c *Client) RevokeOriginCertificate(ctx context.Context, token, serial string) error {
+	var out json.RawMessage
+	_, err := c.call(ctx, http.MethodDelete, "/certificates/"+url.PathEscape(serial), token, nil, &out)
+	return err
+}
+
 // refusal is err's status when Cloudflare refused the token: it is
 // invalid, or lacks the permission.
 func refusal(err error) (*statusError, bool) {

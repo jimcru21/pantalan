@@ -226,7 +226,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
 	})
 	usage.UseRuntimes(runtimes)
-	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare})
 	var firstNodeIP func() string
 	if e.PublicIP != nil {
 		firstNodeIP = e.PublicIP.IP
