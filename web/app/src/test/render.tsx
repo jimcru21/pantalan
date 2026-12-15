@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
 import type { Notification } from "@/api/generated/domain";
 import type {
+  CloudflareConnection,
   CurrentSession,
   DashboardDomain,
   Node,
@@ -46,7 +47,7 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
 
 // The shell's session check finds the session live, its footer a
 // healthy Node, its bell nothing unseen and its version a Release, and Settings no
-// Dashboard Domain, unless a test's api answers them otherwise.
+// Dashboard Domain nor Cloudflare Connection, unless a test's api answers them otherwise.
 const liveSession: Api = {
   "GET /api/v1/sessions/current": () => json<CurrentSession>({ username: "alice" }),
   "GET /api/v1/node": () => json<Node>(aNode()),
@@ -61,6 +62,7 @@ const liveSession: Api = {
       dashboard_port: "8443",
       stranded_connections: [],
     }),
+  "GET /api/v1/cloudflare-connection": () => json<CloudflareConnection>({ connection: null }),
 };
 
 // No retries, so an error shows at once instead of after the backoff.

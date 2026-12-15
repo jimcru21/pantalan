@@ -105,6 +105,27 @@ export interface AppListItem extends App {
 }
 
 //////////
+// source: cloudflare_connection.go
+
+/**
+ * CloudflareConnection is the body of every answer of
+ * /api/v1/cloudflare-connection: the Connection, null when there is
+ * none. Its token is never in it.
+ */
+export interface CloudflareConnection {
+  connection: domain.CloudflareConnection | null;
+}
+/**
+ * CloudflareTokenRequest is the body of PUT /api/v1/cloudflare-connection
+ * and of POST /api/v1/cloudflare-connection/check: a Cloudflare API
+ * token. POST .../check answers what Cloudflare says the token can do
+ * (a domain.CloudflareConnection), and saves nothing.
+ */
+export interface CloudflareTokenRequest {
+  token: string;
+}
+
+//////////
 // source: dashboard_domain.go
 
 /**

@@ -37,6 +37,7 @@ type Store interface {
 	service.UsageRepository
 	service.UpgradeSettings
 	service.DashboardDomainSettings
+	service.CloudflareConnections
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -88,6 +89,7 @@ type Edges struct {
 	Certificates   service.Certificates // the certificate authorities
 	GitHub         service.GitHub
 	Releases       service.Releases // Pantalan's own, on GitHub
+	Cloudflare     service.Cloudflare
 	// UpgradeUnit is the path unit the installer sets up for the root
 	// runner (ADR 0013); without it the Dashboard can't Upgrade.
 	UpgradeUnit string
@@ -339,6 +341,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Runtimes:        runtimes,
 		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:          github,
+		Cloudflare:      service.NewCloudflareService(store, e.Cloudflare),
 		Notifications:   notifications,
 		Usage:           usage,
 		Sessions:        admins,
