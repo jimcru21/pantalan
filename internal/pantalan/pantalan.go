@@ -231,7 +231,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:         e.SettleAfter,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore

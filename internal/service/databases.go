@@ -36,7 +36,10 @@ type DatabaseDeps struct {
 	Apps interface {
 		ListApps(ctx context.Context) ([]domain.App, error)
 	}
-	Runtime Runtime
+	// Runtime is the first Node's, and Runtimes every App Node's: a
+	// Database runs on its Project's.
+	Runtime  Runtime
+	Runtimes *Runtimes
 	// Containers reads the Database Log.
 	Containers ContainerLogs
 	// AdminTools is told of each Database created, deleted or given a
@@ -105,7 +108,14 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
-	if err := s.fitsNode(ctx, db.Size); err != nil {
+	rt, err := s.runtimeOf(ctx, db)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Database{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", db.ProjectID))
+	}
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.fitsNode(ctx, rt, db.Size); err != nil {
 		return domain.Database{}, err
 	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
@@ -119,8 +129,19 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
-	s.launch(ctx, db, func(ctx context.Context) { s.start(ctx, db) })
+	s.launch(ctx, db, func(ctx context.Context) { s.start(ctx, rt, db) })
 	return db, nil
+}
+
+// runtimeOf is the Runtime of the App Node db's Project runs on; one
+// whose Node agent isn't connected fails at once (ErrNotConnected).
+func (s *DatabaseService) runtimeOf(ctx context.Context, db domain.Database) (Runtime, error) {
+	p, err := s.deps.Projects.GetProject(ctx, db.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	_, rt, err := s.deps.Runtimes.On(ctx, p.NodeID)
+	return rt, err
 }
 
 // Recover watches again every Database that was starting when Pantalan
@@ -155,8 +176,12 @@ func (s *DatabaseService) Stop(ctx context.Context, id string) (domain.Database,
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return domain.Database{}, err
+	}
 	s.halt(id)
-	if err := s.deps.Runtime.Stop(context.WithoutCancel(ctx), databaseContainerName(id)); err != nil {
+	if err := rt.Stop(context.WithoutCancel(ctx), databaseContainerName(id)); err != nil {
 		return domain.Database{}, fmt.Errorf("stop the container: %w", err)
 	}
 	return s.record(ctx, db, domain.DatabaseStopped)
@@ -189,7 +214,11 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	return s.relaunch(ctx, db)
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	return s.relaunch(ctx, rt, db)
 }
 
 var errSizeStarting = fmt.Errorf("%w: the Database is starting; change its Size once it runs or has failed", domain.ErrConflict)
@@ -218,7 +247,11 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if size == db.Size {
 		return db, nil
 	}
-	if err := s.fitsNode(ctx, size); err != nil {
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.fitsNode(ctx, rt, size); err != nil {
 		return domain.Database{}, err
 	}
 	if err := s.deps.Databases.SetDatabaseSize(ctx, id, size); err != nil {
@@ -232,12 +265,12 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if db.State == domain.DatabaseStopped {
 		return db, nil
 	}
-	return s.relaunch(ctx, db)
+	return s.relaunch(ctx, rt, db)
 }
 
-// fitsNode refuses a Size whose CPUs or memory exceed the Node's.
-func (s *DatabaseService) fitsNode(ctx context.Context, size domain.Size) error {
-	cpus, memory, err := s.deps.Runtime.NodeTotals(ctx)
+// fitsNode refuses a Size whose CPUs or memory exceed those of rt's Node.
+func (s *DatabaseService) fitsNode(ctx context.Context, rt Runtime, size domain.Size) error {
+	cpus, memory, err := rt.NodeTotals(ctx)
 	if err != nil {
 		return fmt.Errorf("read the Node's totals: %w", err)
 	}
@@ -248,15 +281,15 @@ func (s *DatabaseService) fitsNode(ctx context.Context, size domain.Size) error 
 }
 
 // relaunch ends db's start, if any, records it as starting and starts it
-// in a new container in the background. s.runs.mu must be held.
-func (s *DatabaseService) relaunch(ctx context.Context, db domain.Database) (domain.Database, error) {
+// in a new container on rt in the background. s.runs.mu must be held.
+func (s *DatabaseService) relaunch(ctx context.Context, rt Runtime, db domain.Database) (domain.Database, error) {
 	s.halt(db.ID)
 	wipe := db.State == domain.DatabaseFailed && !db.Ran
 	db, err := s.record(ctx, db, domain.DatabaseStarting)
 	if err != nil {
 		return domain.Database{}, err
 	}
-	s.launch(ctx, db, func(ctx context.Context) { s.replace(ctx, db, wipe) })
+	s.launch(ctx, db, func(ctx context.Context) { s.replace(ctx, rt, db, wipe) })
 	return db, nil
 }
 
@@ -272,12 +305,16 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 	if err := s.refuseBusy(id); err != nil {
 		return err
 	}
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return err
+	}
 	s.halt(id)
 	ctx = context.WithoutCancel(ctx)
-	if err := s.deps.Runtime.RemoveLabelled(ctx, domain.DatabaseLabel, id); err != nil {
+	if err := rt.RemoveLabelled(ctx, domain.DatabaseLabel, id); err != nil {
 		return fmt.Errorf("remove the container: %w", err)
 	}
-	if err := s.deps.Runtime.RemoveVolume(ctx, databaseContainerName(id)); err != nil {
+	if err := rt.RemoveVolume(ctx, databaseContainerName(id)); err != nil {
 		return fmt.Errorf("remove the volume: %w", err)
 	}
 	if err := os.RemoveAll(filepath.Join(s.deps.BackupDir, id)); err != nil {
@@ -322,22 +359,22 @@ func (s *DatabaseService) record(ctx context.Context, db domain.Database, state 
 	return db, nil
 }
 
-// replace stops and removes db's container, empties its volume if wipe,
-// and starts it in a new container.
-func (s *DatabaseService) replace(ctx context.Context, db domain.Database, wipe bool) {
+// replace stops and removes db's container on rt, empties its volume if
+// wipe, and starts it in a new container.
+func (s *DatabaseService) replace(ctx context.Context, rt Runtime, db domain.Database, wipe bool) {
 	name := databaseContainerName(db.ID)
-	err := s.deps.Runtime.Stop(ctx, name)
+	err := rt.Stop(ctx, name)
 	if err == nil {
-		err = s.deps.Runtime.RemoveLabelled(ctx, domain.DatabaseLabel, db.ID)
+		err = rt.RemoveLabelled(ctx, domain.DatabaseLabel, db.ID)
 	}
 	if err == nil && wipe {
-		err = s.deps.Runtime.RemoveVolume(ctx, name)
+		err = rt.RemoveVolume(ctx, name)
 	}
 	if err != nil {
 		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("replace the container: %v", err))
 		return
 	}
-	s.start(ctx, db)
+	s.start(ctx, rt, db)
 }
 
 // outOfMemoryRetry is how long the watch of out-of-memory kills waits
@@ -390,10 +427,15 @@ func (s *DatabaseService) DismissOutOfMemory(ctx context.Context, id string) err
 
 // StorageUsed returns how many bytes the Database's volume holds.
 func (s *DatabaseService) StorageUsed(ctx context.Context, id string) (int64, error) {
-	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
 		return 0, err
 	}
-	return s.deps.Runtime.VolumeSize(ctx, databaseContainerName(id))
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	return rt.VolumeSize(ctx, databaseContainerName(id))
 }
 
 // ErrDatabaseNotRunning is a conflict: the Database is stopped or
@@ -567,14 +609,14 @@ func DatabaseHealthCheck(db domain.Database) []string { return engineOf(db.Engin
 // databaseContainerName names a Database's container and its volume.
 func databaseContainerName(id string) string { return "pantalan-db-" + id }
 
-func (s *DatabaseService) start(ctx context.Context, db domain.Database) {
+func (s *DatabaseService) start(ctx context.Context, rt Runtime, db domain.Database) {
 	for _, network := range []string{networkName(db.ProjectID), databasesNetworkName(db.ProjectID)} {
-		if err := s.deps.Runtime.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: db.ProjectID}); err != nil {
+		if err := rt.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: db.ProjectID}); err != nil {
 			s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("create the Project's network: %v", err))
 			return
 		}
 	}
-	if _, err := s.deps.Runtime.Start(ctx, DatabaseContainer(db)); err != nil {
+	if _, err := rt.Start(ctx, DatabaseContainer(db)); err != nil {
 		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("start the container: %v", err))
 		return
 	}
@@ -584,18 +626,27 @@ func (s *DatabaseService) start(ctx context.Context, db domain.Database) {
 // watch runs db's health check until it passes, then records db as
 // running. It records db as failed, with its last Database Log lines,
 // once its container has stopped or the check hasn't passed in
-// startTimeout.
+// startTimeout. Its App Node's Node agent not connected, as just after
+// Pantalan restarts, fails it only once startTimeout has passed.
 func (s *DatabaseService) watch(ctx context.Context, db domain.Database) {
 	name := databaseContainerName(db.ID)
 	deadline := s.deps.Now().Add(startTimeout)
 	for {
-		if code, _, err := s.deps.Runtime.Exec(ctx, name, DatabaseHealthCheck(db)); err == nil && code == 0 {
-			s.setState(ctx, db, domain.DatabaseRunning, "")
-			return
+		rt, err := s.runtimeOf(ctx, db)
+		if err == nil {
+			if code, _, err := rt.Exec(ctx, name, DatabaseHealthCheck(db)); err == nil && code == 0 {
+				s.setState(ctx, db, domain.DatabaseRunning, "")
+				return
+			}
 		}
-		running, err := s.deps.Runtime.Running(ctx, name)
+		var running bool
+		if err == nil {
+			running, err = rt.Running(ctx, name)
+		}
 		var reason string
 		switch {
+		case errors.Is(err, ErrNotConnected) && s.deps.Now().Before(deadline):
+			// Its Node agent may yet connect, as it does after Pantalan restarts.
 		case err != nil:
 			reason = fmt.Sprintf("check the container: %v", err)
 		case !running:
@@ -604,8 +655,10 @@ func (s *DatabaseService) watch(ctx context.Context, db domain.Database) {
 			reason = fmt.Sprintf("the health check didn't pass within %s", startTimeout)
 		}
 		if reason != "" {
-			if logs, err := s.deps.Runtime.Logs(ctx, name, failedLogTail); err == nil && logs != "" {
-				reason += "; its last lines:\n" + logs
+			if rt != nil {
+				if logs, err := rt.Logs(ctx, name, failedLogTail); err == nil && logs != "" {
+					reason += "; its last lines:\n" + logs
+				}
 			}
 			s.setState(ctx, db, domain.DatabaseFailed, reason)
 			return
