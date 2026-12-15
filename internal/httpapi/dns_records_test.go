@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -212,6 +213,66 @@ func TestWhoKeepsADomainsDNSRecordSurvivesARestart(t *testing.T) {
 	}
 }
 
+func TestAConflictSurvivesARestartWithItsReplaceAction(t *testing.T) {
+	s := withCloudflare(t)
+	app := conflictLater(s)
+
+	s.restart()
+
+	if c := dnsConflictOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); c != "a CNAME record pointing at shops.example.net" {
+		t.Errorf("conflict after a restart = %q, want the CNAME record", c)
+	}
+	got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/domains/shop.example.com/dns-record/replace", "", withToken(adminToken))
+	if st := dnsRecordOf(t, got, "shop.example.com"); got.status != http.StatusOK || st != "managed" {
+		t.Errorf("replace after a restart = %d, dns record %q, want 200 and managed", got.status, st)
+	}
+}
+
+func TestAFailedDNSRecordStaysFailedAfterARestartAndIsRetried(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.fail("503 Service Unavailable")
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+
+	s.restart()
+
+	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "failed" {
+		t.Errorf("dns record after a restart = %q, want failed", st)
+	}
+	s.cloudflare.fail("")
+	s.clock.waitForTimer(t)
+	s.clock.advance(5 * time.Minute)
+	s.waitForRecords(marked("z1", "rec1", "shop.example.com"))
+}
+
+func TestARecordLeftAtAnOldPublicIPIsSyncedAtStartup(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	s.publicIP.set(nodeBIP) // the Node's Public IP changed while Pantalan was stopped
+
+	s.restart()
+
+	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true})
+}
+
+func TestAnAddedAppNodesRecordsAreSyncedOnceItsNodeAgentReconnects(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	agent := s.moveToNodeB(app)
+
+	s.restart() // node-b's Node agent waits to reconnect
+
+	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "managed" {
+		t.Errorf("dns record while node-b can't be reached = %q, want managed", st)
+	}
+	s.wantNoNotification("while node-b can't be reached")
+	agent.publicIP.set("198.51.100.21")
+	agent.reconnect()
+	s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: "198.51.100.21", Managed: true})
+}
+
 func TestTheDashboardDomainAndRenamingANodeTouchNoRecord(t *testing.T) {
 	s := withCloudflare(t)
 
@@ -226,8 +287,9 @@ func TestTheDashboardDomainAndRenamingANodeTouchNoRecord(t *testing.T) {
 }
 
 // moveToNodeB has app's Project moved to a Project on a new App Node
-// node-b, whose Public IP is nodeBIP, through the API.
-func (s *seam) moveToNodeB(app string) {
+// node-b, whose Public IP is nodeBIP, through the API, and returns
+// node-b's Node agent.
+func (s *seam) moveToNodeB(app string) *fakeNodeAgent {
 	s.t.Helper()
 	node, _, agent := s.readyAppNode("node-b")
 	agent.publicIP.set(nodeBIP)
@@ -236,6 +298,7 @@ func (s *seam) moveToNodeB(app string) {
 	if got := s.editApp(app, "shop", target, "shop"); got.status != http.StatusOK {
 		s.t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
 	}
+	return agent
 }
 
 const nodeBIP = "198.51.100.20"

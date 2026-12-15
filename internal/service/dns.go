@@ -84,34 +84,51 @@ func NewDNSService(deps DNSDeps) *DNSService {
 		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}}
 }
 
-// Recover reads, at startup, which Domains' records Pantalan keeps: those
-// with a marked A record. Call it once, before the handlers run.
+// Recover rebuilds, at startup, how each Domain's DNS record stands, as
+// KeepAll does: records left stale are synced and failed ones retried.
+// A Domain whose App Node's Public IP isn't known yet, such as an added
+// App Node whose Node agent hasn't connected, shows managed while it has
+// a marked A record, and is kept once it connects (Reached). Call it
+// once, before the handlers run.
 func (s *DNSService) Recover(ctx context.Context) error {
-	apps, err := s.apps.ListApps(ctx)
-	if err != nil {
-		return fmt.Errorf("list apps: %w", err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, recoverDNSTimeout)
 	defer cancel()
-	for _, app := range apps {
-		for _, d := range app.Domains {
-			conn, zone, ok, err := s.zone(ctx, d.Hostname)
-			if !ok || err != nil {
-				continue
-			}
-			records, err := s.cloudflare.Records(ctx, conn.Token, zone.ID, d.Hostname)
-			if err != nil {
-				s.log.Warn("read a Domain's DNS records", "hostname", d.Hostname, "err", err)
-				continue
-			}
-			for _, r := range records {
-				if r.Managed && r.Type == "A" {
-					s.set(d.Hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
-				}
-			}
+	return s.keepEach(ctx, func(projectID, hostname string) {
+		if s.publicIP(ctx, projectID) != "" {
+			s.Keep(ctx, projectID, hostname)
+		} else if s.marked(ctx, hostname) {
+			s.set(hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
 		}
+	})
+}
+
+// Reached keeps the DNS records of the Domains on added App Node node
+// once its Node agent has connected, its Public IP now known.
+//
+// shortcut: an Origin CA Domain moving to node switches there before its
+// Certificate does (see Switch); check the move here if that bites.
+func (s *DNSService) Reached(ctx context.Context, node string) {
+	err := s.keepEach(ctx, func(projectID, hostname string) {
+		if projectNode(ctx, s.projects, projectID) == node {
+			s.Keep(ctx, projectID, hostname)
+		}
+	})
+	if err != nil {
+		s.log.Error("keep the DNS records of a connected App Node", "node", node, "err", err)
 	}
-	return nil
+}
+
+// marked reports whether Domain hostname has an A record Pantalan marked.
+func (s *DNSService) marked(ctx context.Context, hostname string) bool {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	if !ok || err != nil {
+		return false
+	}
+	records, err := s.cloudflare.Records(ctx, conn.Token, zone.ID, hostname)
+	if err != nil {
+		s.log.Warn("read a Domain's DNS records", "hostname", hostname, "err", err)
+	}
+	return slices.ContainsFunc(records, func(r CloudflareRecord) bool { return r.Managed && r.Type == "A" })
 }
 
 // Keep points the A record of Domain hostname, of the Project with ID
@@ -253,6 +270,13 @@ func describeConflict(records []CloudflareRecord) string {
 // shortcut: it waits on Cloudflare for every Domain in turn; move it to
 // the background if saving a token with many Domains is ever felt slow.
 func (s *DNSService) KeepAll(ctx context.Context) error {
+	return s.keepEach(ctx, func(projectID, hostname string) { s.Keep(ctx, projectID, hostname) })
+}
+
+// keepEach has keep called with each Domain of each App, and the ID of
+// its App's Project, but those whose record the Admin kept
+// (domain.Domain.ManualDNSRecord).
+func (s *DNSService) keepEach(ctx context.Context, keep func(projectID, hostname string)) error {
 	apps, err := s.apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
@@ -260,7 +284,7 @@ func (s *DNSService) KeepAll(ctx context.Context) error {
 	for _, app := range apps {
 		for _, d := range app.Domains {
 			if !d.ManualDNSRecord {
-				s.Keep(ctx, app.ProjectID, d.Hostname)
+				keep(app.ProjectID, d.Hostname)
 			}
 		}
 	}
