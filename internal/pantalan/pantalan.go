@@ -208,7 +208,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
-	runtimes := service.NewRuntimes(nodes, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
+	runtimes := service.NewRuntimes(nodes, store, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -255,7 +255,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		deployer.Reached(ctx, id)
 		certificates.Reached(ctx, id)
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// While an added App Node's Node agent is connected, its Docker's

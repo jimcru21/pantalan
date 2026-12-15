@@ -57,6 +57,9 @@ const (
 	// trafficPath is where Pantalan takes the Traffic an App Node's proxy
 	// counted.
 	trafficPath = "/traffic"
+	// loopbackPath is where Pantalan connects to a port on the Node's
+	// loopback, as to an admin tool there.
+	loopbackPath = "/loopback"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -188,9 +191,20 @@ func (l *Link) end() {
 // implements CloseWrite, which passes a half-close on to Docker. Ending
 // ctx ends the connection, on the Node too.
 func (l *Link) DialDocker(ctx context.Context) (io.ReadWriteCloser, error) {
+	return l.dial(ctx, "/docker", "the Node's Docker")
+}
+
+// DialLoopback opens a connection to port on the Node's loopback, as
+// DialDocker does to its Docker.
+func (l *Link) DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error) {
+	return l.dial(ctx, loopbackPath+"?"+url.Values{"port": {port}}.Encode(), "port "+port+" on the Node")
+}
+
+// dial opens a connection to what the Node agent connects path to, what.
+func (l *Link) dial(ctx context.Context, path, what string) (io.ReadWriteCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent/docker", pr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+path, pr)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -199,14 +213,14 @@ func (l *Link) DialDocker(ctx context.Context) (io.ReadWriteCloser, error) {
 	if err != nil {
 		cancel()
 		pw.Close()
-		return nil, fmt.Errorf("reach the Node's Docker: %w", err)
+		return nil, fmt.Errorf("reach %s: %w", what, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		resp.Body.Close()
 		cancel()
 		pw.Close()
-		return nil, fmt.Errorf("reach the Node's Docker: %s", strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("reach %s: %s", what, strings.TrimSpace(string(msg)))
 	}
 	s := &stream{w: pw, r: resp.Body, cancel: cancel}
 	context.AfterFunc(ctx, func() { s.Close() })
@@ -391,9 +405,9 @@ func (l *Link) call(ctx context.Context, method, path string, query url.Values, 
 	return out, nil
 }
 
-// stream is one connection to the Node's Docker, carried by one HTTP/2
-// stream: the request body is what goes to Docker, the response body
-// what comes back.
+// stream is one connection to the Node's Docker or loopback, carried by
+// one HTTP/2 stream: the request body is what goes there, the response
+// body what comes back.
 type stream struct {
 	w      *io.PipeWriter
 	r      io.ReadCloser
@@ -403,8 +417,8 @@ type stream struct {
 func (s *stream) Read(p []byte) (int, error)  { return s.r.Read(p) }
 func (s *stream) Write(p []byte) (int, error) { return s.w.Write(p) }
 
-// CloseWrite tells Docker nothing more is coming, as closing a socket's
-// write side does; what Docker still sends can be read.
+// CloseWrite tells the other end nothing more is coming, as closing a
+// socket's write side does; what it still sends can be read.
 func (s *stream) CloseWrite() error { return s.w.Close() }
 
 // Close ends the connection both ways.

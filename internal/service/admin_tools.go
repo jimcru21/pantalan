@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,8 +36,11 @@ const (
 
 type AdminToolDeps struct {
 	Databases DatabaseRepository
-	Runtime   Runtime
-	Log       *slog.Logger
+	// Runtimes run each Project's tools on its App Node, and Nodes reach
+	// those on an added one.
+	Runtimes *Runtimes
+	Nodes    *NodeService
+	Log      *slog.Logger
 	// Now is the clock a tool's idle time is measured by; nil means
 	// time.Now.
 	Now func() time.Time
@@ -45,8 +49,9 @@ type AdminToolDeps struct {
 // AdminToolService runs each Project's admin tools: one pgAdmin for all
 // its PostgreSQL Databases and one phpMyAdmin for all its MariaDB ones,
 // each logged in to every Database as its own user, on the Project's
-// Databases network (which no App joins), its port published on the
-// Node's loopback for the Dashboard's second port to proxy to.
+// Databases network (which no App joins) on the Project's App Node, its
+// port published on that Node's loopback for the Dashboard's second port
+// to proxy to, through the Node agent's link on an added App Node.
 //
 // A tool is created on the first Open, stopped after adminToolIdle
 // without a request (RunIdleStop) and started again on the next Open,
@@ -67,6 +72,7 @@ type toolKey struct {
 // adminTool is what Pantalan knows of a Project's tool: where it
 // answers, or that it is being started, or why its start failed.
 type adminTool struct {
+	node     domain.Node // the App Node it runs on, once known
 	upstream string
 	starting bool
 	err      error
@@ -103,20 +109,20 @@ func NewAdminToolService(deps AdminToolDeps) *AdminToolService {
 // ErrToolStarting is Open's answer while the tool starts.
 var ErrToolStarting = errors.New("the admin tool is starting")
 
-// Open returns the address the Project's admin tool for engine answers
-// on, starting it in the background (pulling its image may take
+// Open returns how to connect to the Project's admin tool for engine,
+// starting it in the background (pulling its image may take
 // minutes) when it isn't running: then, and until it is, it returns
 // ErrToolStarting. It returns domain.ErrNotFound when the Project has no
 // Database of that engine, and once why the last start failed, the next
 // call trying again. Every call counts as a request to the tool.
-func (s *AdminToolService) Open(ctx context.Context, projectID string, engine domain.Engine) (string, error) {
+func (s *AdminToolService) Open(ctx context.Context, projectID string, engine domain.Engine) (AdminToolDial, error) {
 	kind := adminToolOf(engine)
 	// Under the lock, so a Changed can't slip between the list and the start.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var dbs []domain.Database
 	for _, db := range all {
@@ -125,7 +131,7 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 		}
 	}
 	if len(dbs) == 0 {
-		return "", fmt.Errorf("%w: the Project has no %s Database", domain.ErrNotFound, kind.engineName)
+		return nil, fmt.Errorf("%w: the Project has no %s Database", domain.ErrNotFound, kind.engineName)
 	}
 
 	key := toolKey{projectID, engine}
@@ -137,30 +143,54 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 	t.used = s.deps.Now()
 	switch {
 	case t.upstream != "":
-		return t.upstream, nil
+		return s.dial(t), nil
 	case t.starting:
-		return "", ErrToolStarting
+		return nil, ErrToolStarting
 	case t.err != nil:
 		err, t.err = t.err, nil
-		return "", err
+		return nil, err
 	}
+	node, d, err := s.deps.Runtimes.Project(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	rt := d.Runtime
+	t.node = node
 	name := kind.containerName(projectID)
-	running, err := s.deps.Runtime.Running(ctx, name)
+	running, err := rt.Running(ctx, name)
 	if ctx.Err() != nil {
 		// The browser gave up on the request: that says nothing about the tool.
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	}
 	if err == nil && running && !t.stale {
-		if t.upstream, err = s.deps.Runtime.Upstream(ctx, name, adminToolPort); err != nil {
-			return "", err
+		if t.upstream, err = rt.Upstream(ctx, name, adminToolPort); err != nil {
+			return nil, err
 		}
-		return t.upstream, nil
+		return s.dial(t), nil
 	}
 	// It exists but is stopped (idle): start it again as it was.
 	resume := err == nil && !t.stale
 	t.starting, t.stale = true, false
-	go s.start(context.WithoutCancel(ctx), key, dbs, t, resume)
-	return "", ErrToolStarting
+	go s.start(context.WithoutCancel(ctx), rt, key, dbs, t, resume)
+	return nil, ErrToolStarting
+}
+
+// AdminToolDial connects to an admin tool, as http.Transport's
+// DialContext does; the address it is given is ignored.
+type AdminToolDial func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// dial connects to t at its upstream on its App Node: through the Node
+// agent's link on an added one. s.mu must be held.
+func (s *AdminToolService) dial(t *adminTool) AdminToolDial {
+	node, upstream := t.node, t.upstream
+	if !node.Added() {
+		return func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, upstream)
+		}
+	}
+	return func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return s.deps.Nodes.DialLoopback(ctx, node.ID, upstream)
+	}
 }
 
 // Forget drops where the Project's tool for engine answers, once it
@@ -193,7 +223,11 @@ func (s *AdminToolService) Changed(ctx context.Context, projectID string, engine
 // the next Open replaces it. s.mu must be held.
 func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 	kind := adminToolOf(key.engine)
-	if err := s.deps.Runtime.RemoveLabelled(ctx, kind.label, key.project); err != nil {
+	_, d, err := s.deps.Runtimes.Project(ctx, key.project)
+	if err == nil {
+		err = d.Runtime.RemoveLabelled(ctx, kind.label, key.project)
+	}
+	if err != nil {
 		s.deps.Log.Error("remove "+kind.name, "project", key.project, "err", err)
 		s.tools[key] = &adminTool{stale: true}
 		return
@@ -246,7 +280,11 @@ func (s *AdminToolService) stopIdle(ctx context.Context) {
 			s.remove(ctx, key)
 		default:
 			kind := adminToolOf(key.engine)
-			if err := s.deps.Runtime.Stop(ctx, kind.containerName(key.project)); err != nil {
+			_, d, err := s.deps.Runtimes.Project(ctx, key.project)
+			if err == nil {
+				err = d.Runtime.Stop(ctx, kind.containerName(key.project))
+			}
+			if err != nil {
 				s.deps.Log.Error("stop idle "+kind.name, "project", key.project, "err", err)
 				continue
 			}
@@ -257,23 +295,23 @@ func (s *AdminToolService) stopIdle(ctx context.Context) {
 
 // start starts the tool again when resume, or else (or when that fails)
 // replaces whatever is left of it with a new one listing dbs.
-func (s *AdminToolService) start(ctx context.Context, key toolKey, dbs []domain.Database, t *adminTool, resume bool) {
+func (s *AdminToolService) start(ctx context.Context, rt Runtime, key toolKey, dbs []domain.Database, t *adminTool, resume bool) {
 	kind := adminToolOf(key.engine)
 	name := kind.containerName(key.project)
 	var c Container
 	var err error
 	if resume {
-		if err = s.deps.Runtime.Resume(ctx, name); err == nil {
-			c.Upstream, err = s.deps.Runtime.Upstream(ctx, name, adminToolPort)
+		if err = rt.Resume(ctx, name); err == nil {
+			c.Upstream, err = rt.Upstream(ctx, name, adminToolPort)
 		}
 	}
 	if !resume || err != nil {
-		err = s.deps.Runtime.RemoveLabelled(ctx, kind.label, key.project)
+		err = rt.RemoveLabelled(ctx, kind.label, key.project)
 		if err == nil {
-			err = s.deps.Runtime.EnsureNetwork(ctx, databasesNetworkName(key.project), map[string]string{domain.ProjectLabel: key.project})
+			err = rt.EnsureNetwork(ctx, databasesNetworkName(key.project), map[string]string{domain.ProjectLabel: key.project})
 		}
 		if err == nil {
-			c, err = s.deps.Runtime.Start(ctx, kind.container(key.project, dbs))
+			c, err = rt.Start(ctx, kind.container(key.project, dbs))
 		}
 	}
 	if err != nil {

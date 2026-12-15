@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
@@ -254,6 +255,34 @@ func (s *NodeService) DialDocker(ctx context.Context, id string) (io.ReadWriteCl
 		return nil, err
 	}
 	return link.DialDocker(ctx)
+}
+
+// DialLoopback opens a connection to upstream, an address on added Node
+// id's loopback, through its Node agent; closing it ends it there too.
+func (s *NodeService) DialLoopback(ctx context.Context, id, upstream string) (net.Conn, error) {
+	_, port, err := net.SplitHostPort(upstream)
+	if err != nil {
+		return nil, err
+	}
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	// The connection outlives ctx, which only dials it.
+	there, err := link.DialLoopback(context.WithoutCancel(ctx), port)
+	if err != nil {
+		return nil, err
+	}
+	here, conn := net.Pipe()
+	go func() {
+		io.Copy(there, conn)
+		there.Close()
+	}()
+	go func() {
+		io.Copy(conn, there)
+		conn.Close()
+	}()
+	return here, nil
 }
 
 // Read is what Node id's Node agent reads of its Node now; see NodeLink.

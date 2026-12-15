@@ -168,6 +168,9 @@ type NodeLink interface {
 	// DialDocker opens a connection to the Node's Docker Engine API,
 	// which implements CloseWrite; ending ctx ends it.
 	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
+	// DialLoopback opens a connection to port on the Node's loopback, as
+	// DialDocker does.
+	DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error)
 	// Read is what the Node agent reads of its Node now.
 	Read(ctx context.Context) (NodeAgentReading, error)
 	// Remove tells the Node agent its Node is removed: it takes itself
