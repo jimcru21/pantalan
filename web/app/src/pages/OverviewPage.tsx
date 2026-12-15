@@ -1,6 +1,8 @@
 import { useSearchParams } from "react-router";
 import { useApps } from "@/api/apps";
 import { useNode } from "@/api/node";
+import { useRenameNode } from "@/api/nodes";
+import { NameButton } from "@/components/name-button";
 import { ReadError, staleSince } from "@/components/read-error";
 import { AppList } from "@/overview/AppList";
 import { Attention } from "@/overview/Attention";
@@ -18,13 +20,29 @@ import { cn } from "@/lib/utils";
 export function OverviewPage() {
   const node = useNode();
   const apps = useApps();
+  const rename = useRenameNode("node"); // the Node Pantalan is installed on
   // The open tab is in the address (?tab=docker), so a reload or a shared link keeps it.
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") ?? "containers") as NodeTab;
   const setTab = (next: NodeTab) =>
     setParams(next === "containers" ? {} : { tab: next }, { replace: true });
   return (
-    <Page title="Overview" meta={<NodeSummary node={node.data} since={staleSince(node)} />}>
+    <Page
+      title="Overview"
+      meta={<NodeSummary node={node.data} since={staleSince(node)} />}
+      actions={
+        node.data && (
+          <NameButton
+            key={node.data.name}
+            label="Rename"
+            title={`Rename ${node.data.name}`}
+            submitLabel="Rename"
+            initial={node.data.name}
+            save={rename}
+          />
+        )
+      }
+    >
       {/* One notice: with Pantalan unreachable, both fail. */}
       {node.error ? (
         <ReadError query={node} what="the Node" every="5 s" />

@@ -138,10 +138,8 @@ type NodeWatchDeps struct {
 	// Nodes has the added Nodes, read through their Node agents.
 	Nodes         *NodeService
 	Notifications *NotificationService
-	// Hostname names the Node in its Notifications.
-	Hostname string
-	Log      *slog.Logger
-	Now      func() time.Time
+	Log           *slog.Logger
+	Now           func() time.Time
 }
 
 // nodeReconnectGrace is how long an added Node's Node agent has to
@@ -162,7 +160,7 @@ func WatchNodeStatus(ctx context.Context, deps NodeWatchDeps, ticks <-chan time.
 		st := deps.Node.ReadNode(ctx).Status()
 		if rank, ok := worseLevels[st.Level]; ok {
 			if rank > worseLevels[last] {
-				notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: domain.FirstNodeID, Name: deps.Hostname}, st)
+				notifyFirstNodeWorse(ctx, deps, st)
 			}
 			last = st.Level
 		}
@@ -214,7 +212,7 @@ func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]
 		}
 		// Only can't be reached, a Node switched off, is worth repeating.
 		if rank > worseLevels[was.level] || st.Level == NodeUnreachable {
-			notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: n.ID, Name: nodeName(n)}, st)
+			notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: n.ID, Name: n.Name}, st)
 		}
 		seen[n.ID] = addedNodeCheck{level: st.Level}
 		if st.Level == NodeUnreachable {
@@ -222,6 +220,17 @@ func checkAddedNodes(ctx context.Context, deps NodeWatchDeps, before map[string]
 		}
 	}
 	return seen
+}
+
+// notifyFirstNodeWorse records the Notification of the first Node's
+// status st, worse than before, under the name it has now.
+func notifyFirstNodeWorse(ctx context.Context, deps NodeWatchDeps, st NodeStatus) {
+	n, err := deps.Nodes.Get(ctx, domain.FirstNodeID)
+	if err != nil {
+		deps.Log.Error("read the Node's name to notify of its status", "err", err)
+		return
+	}
+	notifyNodeWorse(ctx, deps, domain.NotificationSubject{ID: n.ID, Name: n.Name}, st)
 }
 
 // notifyNodeWorse records the Notification of the Node subject's status

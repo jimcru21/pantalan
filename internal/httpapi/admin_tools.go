@@ -87,7 +87,7 @@ func (h *handler) adminTool(engine domain.Engine) http.HandlerFunc {
 	name := service.AdminToolName(engine)
 	return func(w http.ResponseWriter, r *http.Request) {
 		project := r.PathValue("project")
-		upstream, err := h.deps.AdminTools.Open(r.Context(), project, engine)
+		dial, err := h.deps.AdminTools.Open(r.Context(), project, engine)
 		switch {
 		case errors.Is(err, service.ErrToolStarting):
 			starting(w, name)
@@ -99,8 +99,10 @@ func (h *handler) adminTool(engine domain.Engine) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		target := &url.URL{Scheme: "http", Host: upstream}
+		target := &url.URL{Scheme: "http", Host: "admin-tool"} // dial says where
 		proxy := &httputil.ReverseProxy{
+			// shortcut: a connection per request, none kept idle; pool them per tool if that bites.
+			Transport: &http.Transport{DialContext: dial, DisableKeepAlives: true},
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.SetURL(target)
 				pr.SetXForwarded()

@@ -148,6 +148,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 
 	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
+	// An added App Node's Docker, which Pantalan serves on socket.
+	appNodeDocker := func(_, socket string) pantalan.AppNodeDocker {
+		api := nodeinfo.NewDocker(socket, world.Statfs, world.now)
+		return pantalan.AppNodeDocker{Runtime: docker.On(socket), Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log)}
+	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	running, err := pantalan.Start(ctx, pantalan.Edges{
@@ -163,6 +168,8 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		},
 		BuildNodeSocket: buildNode.Socket,
 		Runtime:         runtime,
+		AppNodeDocker:   appNodeDocker,
+		AppNodeSockets:  filepath.Join(cfg.DataDir, "app-nodes"),
 		Health:          health.NewHTTP(),
 		Router:          router,
 		Certificates:    authorities,

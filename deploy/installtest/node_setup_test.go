@@ -133,10 +133,10 @@ func (a appNode) addBuildNodeWithKey(t *testing.T, b Node, user, privateKey stri
 	return text.String(), done
 }
 
-// addBody is POST /api/v1/nodes's body adding b, signing in as user
-// with privateKey ("" for Pantalan's key).
+// addBody is POST /api/v1/nodes's body adding b as a Build Node,
+// signing in as user with privateKey ("" for Pantalan's key).
 func (a appNode) addBody(b Node, user, privateKey string) string {
-	req := map[string]any{"host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"}
+	req := map[string]any{"role": "build", "host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"}
 	if privateKey != "" {
 		req["private_key"] = privateKey
 	}

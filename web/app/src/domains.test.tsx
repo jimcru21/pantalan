@@ -353,22 +353,19 @@ describe("an App's redirects", () => {
   });
 });
 
-// The Node's Public IP decides whether a test domain is offered and what
-// the DNS hint names.
-const withPublicIP = (api: Api, public_ip = "198.51.100.7") => ({
-  ...api,
-  "GET /api/v1/node": () => json<Node>(aNode({ ip: "10.0.0.5", public_ip })),
-});
+// The Public IP of the App's App Node decides whether a test domain is
+// offered and what the DNS hint names.
+const onAppNode = { ...app, public_ip: "198.51.100.7" };
 
 describe("Use a test domain", () => {
   it("with a Public IP, adds <internal-name>.<public-ip>.sslip.io", async () => {
     const test = aDomain({ hostname: "shop-internal.198.51.100.7.sslip.io" });
     const { user, calls } = renderApp("/apps/app7/domains", {
-      api: withPublicIP({
-        ...appPageApi(app),
+      api: {
+        ...appPageApi(onAppNode),
         "POST /api/v1/apps/app7/domains": () =>
-          json<App>({ ...app, domains: [shop, www, test] }, { status: 201 }),
-      }),
+          json<App>({ ...onAppNode, domains: [shop, www, test] }, { status: 201 }),
+      },
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
 
@@ -394,8 +391,8 @@ describe("Use a test domain", () => {
 
   it("shows a refused test domain's error on the Hostname field", async () => {
     const { user } = renderApp("/apps/app7/domains", {
-      api: withPublicIP({
-        ...appPageApi(app),
+      api: {
+        ...appPageApi(onAppNode),
         "POST /api/v1/apps/app7/domains": () =>
           json<ErrorResponse>(
             {
@@ -404,7 +401,7 @@ describe("Use a test domain", () => {
             },
             { status: 409 },
           ),
-      }),
+      },
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
 
@@ -417,23 +414,28 @@ describe("Use a test domain", () => {
 });
 
 describe("the Hostname field's DNS hint", () => {
-  it("names the Node's Public IP when it is known", async () => {
-    renderApp("/apps/app7/domains", { api: withPublicIP(appPageApi(app)) });
+  it("names the Public IP of the App's App Node when it is known", async () => {
+    renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(onAppNode),
+        "GET /api/v1/node": () => json<Node>(aNode({ public_ip: "203.0.113.9" })),
+      },
+    });
 
     const p = within(await screen.findByRole("region", { name: "Domains" }));
     await waitFor(() =>
       expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
-        /Point its DNS A record at 198\.51\.100\.7, this Node's Public IP\./,
+        /Point its DNS A record at 198\.51\.100\.7, the Public IP of the App Node it runs on\./,
       ),
     );
   });
 
-  it("says this Node's Public IP when it isn't known", async () => {
+  it("says the App Node's Public IP when it isn't known", async () => {
     renderApp("/apps/app7/domains", { api: appPageApi(app) });
 
     const p = within(await screen.findByRole("region", { name: "Domains" }));
     expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
-      /Point its DNS A record at this Node's Public IP\./,
+      /Point its DNS A record at the Public IP of the App Node it runs on\./,
     );
   });
 });

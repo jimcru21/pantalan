@@ -439,6 +439,10 @@ export interface Deployment {
   dockerfile_path?: string;
   docker_context?: string;
   build_stage?: string;
+  /**
+   * NodeID is the App Node it runs on, "" until it starts running.
+   */
+  node_id?: string;
 }
 
 //////////
@@ -510,8 +514,8 @@ export interface GitHubHook {
  */
 export type NodeRole = string;
 /**
- * NodeRoleApp runs Apps and Databases. The Node Pantalan is installed
- * on is the one App Node.
+ * NodeRoleApp runs Apps and Databases: the Node Pantalan is installed
+ * on, and any the Admin adds.
  */
 export const NodeRoleApp: NodeRole = "app";
 /**
@@ -544,6 +548,10 @@ export interface Node extends NodeAccess {
   id: string;
   role: NodeRole;
   /**
+   * Name is its Node name, which names it everywhere.
+   */
+  name: string;
+  /**
    * Hostname is the one an added Node's Node agent last reported; ""
    * for the Node Pantalan is installed on, and until it connects.
    */
@@ -559,6 +567,11 @@ export interface Node extends NodeAccess {
   docker_version: string;
   docker_upgraded_at?: string /* RFC 3339 */;
   docker_upgrade_error?: string;
+  /**
+   * PublicIPOverride is the Public IP the Admin set for an added App
+   * Node, in place of the one its Node agent reports; "" when unset.
+   */
+  public_ip_override?: string;
 }
 /**
  * NodeAccess is how Pantalan last reached an added Node: Address is the
@@ -613,6 +626,12 @@ export const NotificationBackupFailed: NotificationKind = "backup_failed";
  */
 export const NotificationOutOfMemory: NotificationKind = "out_of_memory";
 /**
+ * NotificationCrashed is a Crash of a Database or an App other than an
+ * out-of-memory kill; its subject is the Database, or the App with
+ * AppID set.
+ */
+export const NotificationCrashed: NotificationKind = "crashed";
+/**
  * NotificationCertificateFailed is a Domain's Certificate that can't be
  * obtained, or is near expiry unrenewed; its subject is the Domain.
  */
@@ -651,8 +670,8 @@ export interface NotificationSubject {
   project_name: string;
   /**
    * AppID is the App of a Domain, the subject of a failed Certificate,
-   * or the App itself, the subject of an out-of-memory kill; missing for
-   * any other subject.
+   * or the App itself, the subject of an out-of-memory kill or a Crash;
+   * missing for any other subject.
    */
   app_id?: string;
 }
@@ -684,6 +703,11 @@ export interface Project {
   id: string;
   name: string;
   created_at: string /* RFC 3339 */;
+  /**
+   * NodeID is the App Node its Apps run on, set when it is created and
+   * never changed.
+   */
+  node_id: string;
 }
 
 //////////

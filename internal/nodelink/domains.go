@@ -1,0 +1,203 @@
+package nodelink
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+// domains is what an App Node's Node agent knows of the Domains it
+// serves: Pantalan's pushes, kept in memory only, so a restarted Node
+// agent serves nothing until it is connected again.
+type domains struct {
+	dmu    sync.Mutex
+	routed map[string]bool // hostnames the proxy has a route for
+	// certs is, by hostname, the authority each Domain gets its
+	// Certificate from and the one whose issued Certificate is served
+	// ("" for none yet): the previous authority's while a switch waits.
+	certs map[string]hostCertificate
+}
+
+type hostCertificate struct {
+	requested, served domain.CertificateAuthority
+}
+
+// Lookup is the authority whose issued Certificate the Node serves for
+// hostname, and false when it serves none (letsencrypt.Domains).
+func (a *Agent) Lookup(hostname string) (domain.CertificateAuthority, bool) {
+	a.dmu.Lock()
+	defer a.dmu.Unlock()
+	if c := a.certs[hostname]; c.served != "" {
+		return c.served, true
+	}
+	return domain.AuthorityNone, false
+}
+
+// Requested is the authority hostname gets its Certificate from,
+// AuthorityNone when none (letsencrypt.Domains).
+func (a *Agent) Requested(hostname string) domain.CertificateAuthority {
+	a.dmu.Lock()
+	defer a.dmu.Unlock()
+	if c, ok := a.certs[hostname]; ok {
+		return c.requested
+	}
+	return domain.AuthorityNone
+}
+
+// HasCertificate is the proxy's question: is hostname served over HTTPS?
+func (a *Agent) HasCertificate(hostname string) bool {
+	_, ok := a.Lookup(hostname)
+	return ok
+}
+
+// servesDomains answers, and reports false, when the Node serves none.
+func (a *Agent) servesDomains(w http.ResponseWriter) bool {
+	if a.Proxy == nil {
+		http.Error(w, "this Node serves no Domains", http.StatusNotFound)
+		return false
+	}
+	return true
+}
+
+// serveDomains has the proxy serve the table Pantalan sends, all the
+// Domains the Node serves, in place of what it served before. A Domain
+// gets the Certificate the table says; one held already is served at
+// once, as after the Node agent restarts.
+func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	var table []service.NodeDomain
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32<<20)).Decode(&table); err != nil {
+		http.Error(w, "read the Domains: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.dmu.Lock()
+	defer a.dmu.Unlock()
+	if a.certs == nil {
+		a.certs = map[string]hostCertificate{}
+	}
+	routed := map[string]bool{}
+	for _, d := range table {
+		switch {
+		case d.Upstream != "":
+			a.Proxy.SetRoute(d.Hostname, d.AppID, d.Upstream)
+			routed[d.Hostname] = true
+		case d.RedirectTo != "":
+			a.Proxy.SetRedirect(d.Hostname, d.RedirectTo)
+			routed[d.Hostname] = true
+		}
+		if d.Authority == "" || d.Authority == domain.AuthorityNone {
+			delete(a.certs, d.Hostname) // HTTPS stops at once; its files stay
+			continue
+		}
+		c := a.certs[d.Hostname]
+		c.requested = d.Authority
+		if c.served == "" {
+			if _, ok := a.Certificates.Held(r.Context(), d.Hostname, d.Authority); ok {
+				c.served = d.Authority
+			}
+		}
+		a.certs[d.Hostname] = c
+	}
+	for host := range a.routed {
+		if !routed[host] {
+			a.Proxy.RemoveRoute(host)
+		}
+	}
+	a.routed = routed
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// takeTraffic answers the Traffic the proxy counted for each App since
+// the last take, and starts it counting again.
+func (a *Agent) takeTraffic(w http.ResponseWriter, _ *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(a.Proxy.TakeTraffic())
+}
+
+// checkHealth waits until the upstream in the query answers HTTP on the
+// Node: it is on the Node's loopback, which Pantalan can't reach.
+func (a *Agent) checkHealth(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	if err := a.Health.Wait(r.Context(), r.URL.Query().Get("upstream")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// obtain requests the Certificate of the hostname in the query from its
+// authority, and answers when it expires, or the authority's error. Only
+// that expiry crosses the link: the Certificate and its key stay here.
+func (a *Agent) obtain(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	if a.NoHTTPS != nil {
+		http.Error(w, "the Node isn't serving HTTPS: "+a.NoHTTPS.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	host, authority := r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority"))
+	a.dmu.Lock()
+	if a.certs == nil {
+		a.certs = map[string]hostCertificate{}
+	}
+	c := a.certs[host]
+	c.requested = authority // its challenge is answered only for this authority
+	a.certs[host] = c
+	a.dmu.Unlock()
+	expires, err := a.Certificates.Obtain(r.Context(), host, authority)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	a.dmu.Lock()
+	if c, ok := a.certs[host]; ok && c.requested == authority {
+		c.served = authority
+		a.certs[host] = c
+	}
+	a.dmu.Unlock()
+	io.WriteString(w, expires.Format(time.RFC3339Nano))
+}
+
+// held answers when the Certificate held for the hostname in the query
+// from its authority expires, or 404 when none is held.
+func (a *Agent) held(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	expires, ok := a.Certificates.Held(r.Context(), r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority")))
+	if !ok {
+		http.Error(w, "no Certificate is held", http.StatusNotFound)
+		return
+	}
+	io.WriteString(w, expires.Format(time.RFC3339Nano))
+}
+
+// forget stops HTTPS for the hostname in the query and deletes its
+// Certificates and keys.
+func (a *Agent) forget(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	host := r.URL.Query().Get("hostname")
+	a.dmu.Lock()
+	delete(a.certs, host)
+	a.dmu.Unlock()
+	if err := a.Certificates.Forget(r.Context(), host); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

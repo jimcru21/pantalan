@@ -2,10 +2,17 @@ package httpapi
 
 import "net/http"
 
-// ProjectSettings is the body of POST /api/v1/projects and of
-// PUT /api/v1/projects/{id} (a rename).
+// ProjectSettings is the body of PUT /api/v1/projects/{id} (a rename).
 type ProjectSettings struct {
 	Name string `json:"name"`
+}
+
+// NewProject is the body of POST /api/v1/projects: its name, and the App
+// Node it runs on, the Node Pantalan is installed on when empty. Only
+// creation sets the App Node.
+type NewProject struct {
+	Name   string `json:"name"`
+	NodeID string `json:"node_id,omitempty"`
 }
 
 func (h *handler) listProjects(w http.ResponseWriter, r *http.Request) {
@@ -18,12 +25,12 @@ func (h *handler) listProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) createProject(w http.ResponseWriter, r *http.Request) {
-	var req ProjectSettings
+	var req NewProject
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	p, err := h.deps.Projects.Create(r.Context(), req.Name)
+	p, err := h.deps.Projects.Create(r.Context(), req.Name, req.NodeID)
 	if err != nil {
 		h.writeError(w, err)
 		return

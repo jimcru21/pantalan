@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import {
   NotificationBackupFailed,
   NotificationCertificateFailed,
+  NotificationCrashed,
   NotificationDashboardCertificateFailed,
   NotificationDeploymentFailed,
   NotificationNodeSetupFailed,
@@ -36,6 +37,10 @@ const kinds: Record<NotificationKind, Kind> = {
     title: (s) => (s.app_id ? "App ran out of memory" : "Database ran out of memory"),
     page: (s) => (s.app_id ? app(s) : database(s)),
   },
+  [NotificationCrashed]: {
+    title: (s) => (s.app_id ? "App crashed" : "Database crashed"),
+    page: (s) => (s.app_id ? app(s) : database(s)),
+  },
   [NotificationCertificateFailed]: {
     title: "Certificate failed",
     page: (s) => ({ to: `/apps/${encodeURIComponent(s.app_id ?? "")}`, name: s.name }),
@@ -52,7 +57,7 @@ const kinds: Record<NotificationKind, Kind> = {
   },
   // The Node is gone; its setup log is kept.
   [NotificationNodeSetupFailed]: {
-    title: "Build Node setup failed",
+    title: "Node setup failed",
     page: (s) => ({ to: `/nodes/${encodeURIComponent(s.id)}/setup`, name: "its setup log" }),
   },
   // Settings' Upgrades panel shows how it failed.

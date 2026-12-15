@@ -7,18 +7,21 @@ import {
   AppStateNotDeployed,
   AppStateRunning,
   AppStateStopped,
+  FirstNodeID,
+  NodeRoleApp,
   type Project,
 } from "@/api/generated/domain";
-import type { AppListItem } from "@/api/generated/httpapi";
+import { type AppListItem, StatusSettingUp } from "@/api/generated/httpapi";
 import { useCreateProject, useProjects } from "@/api/projects";
-import { buttonClass, inputClass } from "@/components/form";
+import { useNodes } from "@/api/nodes";
+import { buttonClass, Field, inputClass } from "@/components/form";
 import { appLooks, pillClass, statusClass } from "@/apps/DeploymentStatus";
 import { Table, Td } from "@/components/panel";
 import { ReadError, staleSince } from "@/components/read-error";
 import { Loading, Pending } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ProjectNameButton } from "@/projects/ProjectNameButton";
+import { NameButton } from "@/components/name-button";
 import { Page } from "@/shell/Page";
 
 /**
@@ -29,7 +32,9 @@ export function ProjectsPage() {
   const projects = useProjects();
   const { data, error } = projects;
   const apps = useApps();
-  const create = useCreateProject();
+  const [nodeId, setNodeId] = useState("");
+  const create = useCreateProject(nodeId);
+  const appNodes = useAppNodes();
   const navigate = useNavigate();
   const [filter, setFilter] = useState("");
   const filterInput = useRef<HTMLInputElement>(null);
@@ -49,14 +54,38 @@ export function ProjectsPage() {
     <Page
       title="Projects"
       actions={
-        <ProjectNameButton
+        <NameButton
           label="New Project"
           title="New Project"
           submitLabel="Create Project"
           primary
           save={create}
           onSaved={(p) => navigate(`/projects/${encodeURIComponent(p.id)}`)}
-        />
+        >
+          {/* With one App Node there is nothing to pick. */}
+          {appNodes.length > 1 && (
+            <Field
+              label="App Node"
+              hint="Its Apps and Databases run there. It can't be changed later."
+            >
+              {(c) => (
+                <select
+                  {...c}
+                  name="node_id"
+                  className={`${inputClass} h-10`}
+                  value={nodeId || FirstNodeID}
+                  onChange={(e) => setNodeId(e.target.value)}
+                >
+                  {appNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          )}
+        </NameButton>
       }
     >
       {!data && !error && <Loading what="Projects" />}
@@ -126,6 +155,15 @@ export function ProjectsPage() {
         </div>
       )}
     </Page>
+  );
+}
+
+// The App Nodes a new Project can run on: those set up, the Node Pantalan
+// is installed on first, as the Nodes list has it.
+function useAppNodes() {
+  const nodes = useNodes();
+  return (nodes.data ?? []).filter(
+    (n) => n.role === NodeRoleApp && n.status.level !== StatusSettingUp,
   );
 }
 

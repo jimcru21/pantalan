@@ -70,6 +70,13 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return fmt.Errorf("live deployment for %s: %w", app.ID, err)
 	}
+	if !domain.IsFirstNode(dep.NodeID) {
+		// Served once its Node agent connects (Reached), which none has yet.
+		d.routing.Lock()
+		defer d.routing.Unlock()
+		d.serving[app.ID] = liveRoute{node: dep.NodeID, upstream: dep.Upstream}
+		return nil
+	}
 	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
 	switch {
 	case err != nil:
@@ -105,7 +112,18 @@ func (d *Deployer) failInterrupted(ctx context.Context, dep domain.Deployment) e
 		if id == "" {
 			id = containerName(dep.AppID, dep.ID)
 		}
-		d.removeContainer(ctx, id)
+		// No added App Node is connected yet: one's container goes once its
+		// Node agent connects (Reached).
+		// shortcut: kept in memory only, so a container is left if Pantalan stops again first; sweep the Node's containers on connect if that bites.
+		if rt, err := d.runtimeOn(ctx, dep.NodeID); errors.Is(err, ErrNotConnected) {
+			d.mu.Lock()
+			d.interrupted[dep.NodeID] = append(d.interrupted[dep.NodeID], id)
+			d.mu.Unlock()
+		} else if err != nil {
+			d.deps.Log.Warn("remove container", "container", id, "err", err)
+		} else {
+			d.removeContainer(ctx, rt, id)
+		}
 	}
 	if err := os.RemoveAll(d.buildDir(dep.ID)); err != nil {
 		d.deps.Log.Warn("remove build dir", "deployment", dep.ID, "err", err)

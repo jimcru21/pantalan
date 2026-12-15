@@ -233,9 +233,10 @@ removed, nor a Node while it is being set up.
 - **Builds** go back to this Node from the next Deployment. A build
   already running on the removed Build Node isn't moved: it ends on its
   own, and the Node agent waits for it before it goes.
-- **The Node agent** stops and removes its service, its binary and its
-  file (`pantalan-agent.service`, `/usr/local/bin/pantalan`,
-  `/etc/pantalan/agent.conf`). **Docker stays**, with its images and the
+- **The Node agent** stops and removes its service, its binary, its
+  file and an App Node's Certificates and keys (`pantalan-agent.service`,
+  `/usr/local/bin/pantalan`, `/etc/pantalan/agent.conf`,
+  `/var/lib/pantalan-agent`). **Docker stays**, with its images and the
   build cache, as do Pantalan's key in `authorized_keys` if you left it.
 - **The Node's secret** is refused from then on, so a leftover Node agent
   can't connect again, and **its Usage is deleted** with it.
@@ -244,7 +245,7 @@ removed, nor a Node while it is being set up.
   root on that server:
 
   ```sh
-  sudo sh -c 'systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload'
+  sudo sh -c 'systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rm -rf /var/lib/pantalan-agent; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload'
   ```
 
 Once it is removed you can add a Build Node again, the same server or

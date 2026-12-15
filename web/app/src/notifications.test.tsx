@@ -194,6 +194,18 @@ describe("the Notifications panel", () => {
           app_id: "app-1",
         },
       }),
+      aNotification({ id: "n2b", kind: "crashed", subject: database }),
+      aNotification({
+        id: "n2c",
+        kind: "crashed",
+        subject: {
+          id: "app-1",
+          name: "storefront",
+          project_id: "p1",
+          project_name: "shop",
+          app_id: "app-1",
+        },
+      }),
       aNotification({
         id: "n3",
         kind: "certificate_failed",
@@ -249,6 +261,8 @@ describe("the Notifications panel", () => {
       ["Backup failed", "Open main", "/databases/db-1"],
       ["Database ran out of memory", "Open main", "/databases/db-1"],
       ["App ran out of memory", "Open storefront", "/apps/app-1"],
+      ["Database crashed", "Open main", "/databases/db-1"],
+      ["App crashed", "Open storefront", "/apps/app-1"],
       ["Certificate failed", "Open shop.test", "/apps/app-1"],
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],
@@ -263,7 +277,7 @@ describe("the Notifications panel", () => {
     const kinds = Object.entries(domain)
       .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
       .map(([, kind]) => kind as string);
-    expect(kinds).toHaveLength(8);
+    expect(kinds).toHaveLength(9);
     const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
 
     const cards = within(

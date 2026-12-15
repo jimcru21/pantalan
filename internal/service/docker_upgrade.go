@@ -44,10 +44,10 @@ func (s *NodeService) UpgradeDocker(ctx context.Context, now func() time.Time, l
 		failure := ""
 		if err != nil {
 			failure = err.Error()
-			log.Warn("Docker's upgrade failed", "node", nodeName(n), "err", err)
+			log.Warn("Docker's upgrade failed", "node", n.Name, "err", err)
 		}
 		if err := s.nodes.SetNodeDockerUpgrade(ctx, n.ID, now(), version, failure); err != nil {
-			log.Error("record Docker's upgrade", "node", nodeName(n), "err", err)
+			log.Error("record Docker's upgrade", "node", n.Name, "err", err)
 		}
 	}
 }

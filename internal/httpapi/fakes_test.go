@@ -375,6 +375,11 @@ type fakeRuntime struct {
 	// listen, when set, is where containers started with a port are
 	// reached (listenAt).
 	listen string
+	// via, when set, is the socket an added App Node's Docker is served
+	// on: each container is run through it, so through the Node agent's
+	// link, and fails to start as docker run does when that Docker can't
+	// be reached.
+	via string
 }
 
 // digestOf is the digest a pull of ref resolves: its own for a
@@ -653,7 +658,15 @@ func (r *fakeRuntime) networkOf(id string) (network, alias string) {
 	return r.containers[id].network, r.containers[id].alias
 }
 
-func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
+func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
+	r.mu.Lock()
+	via := r.via
+	r.mu.Unlock()
+	if via != "" {
+		if err := throughLink(ctx, via, "run "+spec.Image+"\n"); err != nil {
+			return service.Container{}, fmt.Errorf("docker: error during connect: %w", err)
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	joins := []string{spec.Network}
@@ -687,6 +700,57 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		r.mu.Lock()
 	}
 	return ctr, nil
+}
+
+// throughLink sends msg to the fakeNodeDocker at socket and checks it
+// echoes it back.
+func throughLink(ctx context.Context, socket, msg string) error {
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	io.WriteString(c, msg)
+	c.(*net.UnixConn).CloseWrite()
+	if got, _ := io.ReadAll(c); string(got) != msg+"bye\n" {
+		return errors.New("EOF")
+	}
+	return nil
+}
+
+// SaveImage writes image, as the tar archive docker save would, to w.
+func (r *fakeRuntime) SaveImage(_ context.Context, image string, w io.Writer) error {
+	r.mu.Lock()
+	ok := r.imageSet[image]
+	r.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("reference does not exist: %s", image)
+	}
+	_, err := io.WriteString(w, "image "+image+"\n")
+	return err
+}
+
+func (r *fakeRuntime) RemoveImage(_ context.Context, image string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.imageSet, image)
+	return nil
+}
+
+// LoadImage has each image an archive SaveImage wrote holds.
+func (r *fakeRuntime) LoadImage(_ context.Context, archive io.Reader) error {
+	b, err := io.ReadAll(archive)
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(string(b)) {
+		image, ok := strings.CutPrefix(strings.TrimSpace(line), "image ")
+		if !ok {
+			return fmt.Errorf("unexpected EOF")
+		}
+		r.addImage(image)
+	}
+	return nil
 }
 
 // crash makes every container started from now on exit at once.
@@ -1205,6 +1269,11 @@ func (f *fakeCertificates) Obtain(ctx context.Context, hostname string, authorit
 		}
 		return a.expires, a.err
 	case <-ctx.Done():
+		f.mu.Lock()
+		if f.waiting[key] == answer {
+			delete(f.waiting, key) // a request that ended waits no more
+		}
+		f.mu.Unlock()
 		return time.Time{}, ctx.Err()
 	case <-f.closed:
 		return time.Time{}, errors.New("test over")

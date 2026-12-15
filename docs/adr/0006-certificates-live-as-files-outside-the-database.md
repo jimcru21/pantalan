@@ -10,3 +10,4 @@ ADR 0001 puts all state in one SQLite file, but the Certificates Pantalan gets f
 
 - Restoring a database snapshot without `certs/` works: every Domain re-issues, within Let's Encrypt's rate limits.
 - Each Certificate authority has its own directory, since the cache is keyed by hostname alone and a staging Certificate must never be served as a production one.
+- Each App Node keeps the Certificates for the Domains it serves under its own `certs/`: an added App Node's Node agent gets and renews them there, so their private keys never cross a Node agent's link (ADR 0014).

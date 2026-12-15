@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -34,7 +35,13 @@ func (s *seam) addNode(host, user string, opts ...option) response {
 // form; "" is Pantalan's key.
 func (s *seam) addNodeWithKey(host, user, privateKey string, opts ...option) response {
 	s.t.Helper()
-	req := map[string]any{"host": host, "ssh_port": 22, "ssh_user": user, "agent_address": s.agentAddress()}
+	return s.addNodeAs("build", host, user, privateKey, opts...)
+}
+
+// addNodeAs is addNodeWithKey adding a Node of role.
+func (s *seam) addNodeAs(role, host, user, privateKey string, opts ...option) response {
+	s.t.Helper()
+	req := map[string]any{"role": role, "host": host, "ssh_port": 22, "ssh_user": user, "agent_address": s.agentAddress()}
 	if privateKey != "" {
 		req["private_key"] = privateKey
 	}
@@ -55,7 +62,13 @@ func (s *seam) setUp(host, user string) (id, log, done string) {
 // setUpWithKey is setUp signing in with privateKey; "" is Pantalan's key.
 func (s *seam) setUpWithKey(host, user, privateKey string) (id, log, done string) {
 	s.t.Helper()
-	got := s.addNodeWithKey(host, user, privateKey)
+	return s.setUpAs("build", host, user, privateKey)
+}
+
+// setUpAs is setUpWithKey adding a Node of role.
+func (s *seam) setUpAs(role, host, user, privateKey string) (id, log, done string) {
+	s.t.Helper()
+	got := s.addNodeAs(role, host, user, privateKey)
 	id, _ = field(s.t, got, "id").(string)
 	if got.status != http.StatusAccepted || id == "" {
 		s.t.Fatalf("POST /api/v1/nodes = %d %q, want 202 with the Node's ID", got.status, got.body)
@@ -163,6 +176,55 @@ func TestABuildNodeIsSetUpOverSSHAndShowsReady(t *testing.T) {
 	}
 	if _, after, _ := strings.Cut(conf, "secret="); strings.Contains(log, strings.SplitN(after, "\n", 2)[0]) {
 		t.Errorf("the setup log shows the Node's secret:\n%s", log)
+	}
+}
+
+func TestAnAppNodeIsSetUpOverSSHAndShowsReadyWithItsPublicIP(t *testing.T) {
+	s := newSeam(t)
+	srv := s.ssh.server("10.0.0.6:22", "app-1", s.publicKey())
+
+	id, log, done := s.setUpAs("app", "10.0.0.6", "root", "")
+
+	if done != "ready" {
+		t.Fatalf("setup ended %q, want ready; its log:\n%s", done, log)
+	}
+	inOrder(t, log,
+		"==> Signing in",
+		"==> Checking the user is root or can sudo without a password",
+		"==> Checking the server and applying the installer's Docker rules", "Installing Docker CE",
+		"==> Copying Pantalan's binary",
+		"==> Writing the Node's secret and address",
+		"==> Installing and starting the Node agent",
+		"==> Waiting for the Node agent to connect",
+		"==> Marking the Node ready",
+		"app-1 is ready")
+	if strings.Contains(log, "test build") || len(s.nodeBuilder.requests()) != 0 {
+		t.Errorf("an App Node's setup ran a test build; its log:\n%s", log)
+	}
+	srv.nodeAgent().publicIP.set("203.0.113.20")
+	s.nodeInList(id, `{"id":"`+id+`","role":"app","hostname":"app-1","address":"10.0.0.6","public_ip":"203.0.113.20","status":{"level":"ok","reasons":["Healthy"]}}`)
+}
+
+func TestAnAppNodeSetupStopsBeforeItChangesAnythingWhilePort80Or443IsInUse(t *testing.T) {
+	for port, holder := range map[int]string{80: "nginx", 443: "caddy"} {
+		s := newSeam(t)
+		srv := s.ssh.server("10.0.0.6:22", "app-1", s.publicKey())
+		srv.listening = map[int]string{port: holder}
+
+		id, log, done := s.setUpAs("app", "10.0.0.6", "root", "")
+
+		if done != "failed" {
+			t.Fatalf("setup with port %d in use ended %q, want failed; its log:\n%s", port, done, log)
+		}
+		why := fmt.Sprintf("port %d is in use by %s", port, holder)
+		inOrder(t, log, "==> Setup failed while checking the server and applying the installer's Docker rules: "+why)
+		s.wantNoAddedNode()
+		if paths := srv.paths(); len(paths) != 0 {
+			t.Errorf("the server was left with %v, want nothing", paths)
+		}
+		if ns := s.listNotifications(); len(ns) != 1 || ns[0].Subject.ID != id || !strings.Contains(ns[0].Message, "Setting up 10.0.0.6 as an App Node failed") || !strings.Contains(ns[0].Message, why) {
+			t.Errorf("Notifications = %+v, want one that the App Node's setup failed, saying why", ns)
+		}
 	}
 }
 
@@ -292,14 +354,35 @@ func TestASecondBuildNodeIsRefused(t *testing.T) {
 	}
 }
 
+func TestSeveralAppNodesAreSetUpBesideTheBuildNode(t *testing.T) {
+	s := newSeam(t)
+	key := s.publicKey()
+	s.ssh.server("10.0.0.5:22", "build-1", key)
+	if _, log, done := s.setUp("10.0.0.5", "root"); done != "ready" {
+		t.Fatalf("the Build Node's setup ended %q; its log:\n%s", done, log)
+	}
+	for _, host := range []string{"10.0.0.6", "10.0.0.7"} {
+		s.ssh.server(host+":22", "app-"+host, key)
+		if _, log, done := s.setUpAs("app", host, "root", ""); done != "ready" {
+			t.Fatalf("the App Node %s's setup ended %q; its log:\n%s", host, done, log)
+		}
+	}
+
+	if l, _ := field(t, wrapped(s.get("/api/v1/nodes", withToken(adminToken))), "list").([]any); len(l) != 4 {
+		t.Errorf("the Nodes list has %d Nodes, want the first Node, the Build Node and two App Nodes", len(l))
+	}
+}
+
 func TestAddingABuildNodeChecksWhatItIsGiven(t *testing.T) {
 	s := newSeam(t)
 	for name, tc := range map[string]struct{ body, field string }{
-		"no host":                   {`{"host":"","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "host"},
-		"a port out of range":       {`{"host":"10.0.0.5","ssh_port":70000,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "ssh_port"},
-		"no user":                   {`{"host":"10.0.0.5","ssh_port":22,"ssh_user":"","agent_address":"203.0.113.7:8443"}`, "ssh_user"},
-		"an address with no port":   {`{"host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7"}`, "agent_address"},
-		"a host with a space in it": {`{"host":"10.0.0.5 -oProxyCommand=x","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "host"},
+		"no host":                   {`{"role":"build","host":"","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "host"},
+		"a port out of range":       {`{"role":"build","host":"10.0.0.5","ssh_port":70000,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "ssh_port"},
+		"no user":                   {`{"role":"build","host":"10.0.0.5","ssh_port":22,"ssh_user":"","agent_address":"203.0.113.7:8443"}`, "ssh_user"},
+		"an address with no port":   {`{"role":"build","host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7"}`, "agent_address"},
+		"a host with a space in it": {`{"role":"build","host":"10.0.0.5 -oProxyCommand=x","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "host"},
+		"no role":                   {`{"host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "role"},
+		"a role there is no such":   {`{"role":"db","host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"203.0.113.7:8443"}`, "role"},
 	} {
 		got := s.do(http.MethodPost, "/api/v1/nodes", tc.body, withToken(adminToken))
 		if got.status != http.StatusBadRequest || field(t, got, "field") != tc.field {
@@ -315,7 +398,7 @@ func TestAddingABuildNodeChecksWhatItIsGiven(t *testing.T) {
 func TestASetupCutOffByARestartLeavesNoNode(t *testing.T) {
 	s := newSeam(t)
 	s.ssh.server("10.0.0.5:22", "build-1", s.publicKey())
-	body := `{"host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"127.0.0.1:1"}`
+	body := `{"role":"build","host":"10.0.0.5","ssh_port":22,"ssh_user":"root","agent_address":"127.0.0.1:1"}`
 	got := s.do(http.MethodPost, "/api/v1/nodes", body, withToken(adminToken))
 	id, _ := field(t, got, "id").(string)
 	es := s.stream("/api/v1/nodes/"+id+"/setup/stream", withToken(adminToken))

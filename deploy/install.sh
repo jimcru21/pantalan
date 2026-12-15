@@ -1580,10 +1580,12 @@ print_purged() {
 # the pantalan binary (deploy.PrepareNode), on that server instead of main:
 # the same rules and messages as preflight's, and the same Docker install.
 
-# prepare_node [ARCH]: refuses the server as preflight would (and unless
-# it is ARCH, when given), then installs Docker CE if it has none, and
-# starts it. Its output goes to the caller only: nothing is logged on the
-# server.
+# prepare_node [ARCH] [ROLE]: refuses the server as preflight would (and
+# unless it is ARCH, when given), then installs Docker CE if it has none,
+# and starts it. An App Node (ROLE app) is also refused while ports 80 or
+# 443 are in use or its daemon.json turns live-restore off, and its
+# Docker gets live-restore. Its output goes to the caller only: nothing is
+# logged on the server.
 prepare_node() {
 	exec </dev/null
 	check_os
@@ -1592,6 +1594,11 @@ prepare_node() {
 		die "this server is $ARCH, and Pantalan's Node is $1: a Node Pantalan adds must have the same architecture."
 	fi
 	check_systemd
+	if [ "${2:-}" = app ]; then
+		check_port 80 "an App Node's proxy needs it"
+		check_port 443 "an App Node's proxy needs it"
+		check_live_restore
+	fi
 	classify_docker
 	TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
 	trap 'rm -rf "$TMP_DIR"' EXIT
@@ -1602,6 +1609,34 @@ prepare_node() {
 		quietly apt_install curl ca-certificates
 	fi
 	ensure_docker
+	[ "${2:-}" != app ] || turn_on_live_restore
+}
+
+# check_live_restore: an App Node's Apps must keep running while Docker is
+# upgraded. A daemon.json whose operator turned live-restore off is
+# refused, never overruled.
+check_live_restore() {
+	! docker_daemon_config | grep -Eq '"live-restore"[[:space:]]*:[[:space:]]*false' ||
+		die "/etc/docker/daemon.json turns live-restore off, which an App Node needs so its Apps keep running while Docker is upgraded. Set \"live-restore\": true in it, then set the Node up again."
+}
+
+# turn_on_live_restore turns live-restore on in Docker's daemon.json, made
+# when it has none or an empty one, and has Docker reload it; one that
+# names live-restore already is left as it is (check_live_restore).
+turn_on_live_restore() {
+	tolr_file="$HOST_ROOT/etc/docker/daemon.json"
+	case $(docker_daemon_config | tr -d ' \t\r\n') in
+	'' | '{}')
+		mkdir -p "$HOST_ROOT/etc/docker"
+		printf '{\n  "live-restore": true\n}\n' >"$tolr_file"
+		;;
+	*'"live-restore"'*) return 0 ;;
+	*)
+		# The key goes first in the object, so the comma after it is right.
+		sed -i '0,/{/s//{\n  "live-restore": true,/' "$tolr_file"
+		;;
+	esac
+	quietly systemctl reload docker.service
 }
 
 main() {

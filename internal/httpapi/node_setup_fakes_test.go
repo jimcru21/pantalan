@@ -72,6 +72,8 @@ type fakeServer struct {
 	// dockerRefusal, when set, is the installer's refusal of the
 	// server's Docker; failing names a command that fails.
 	dockerRefusal, failing string
+	// listening are the processes listening on its TCP ports, by port.
+	listening map[int]string
 
 	mu    sync.Mutex
 	files map[string]string
@@ -208,6 +210,14 @@ func (c *fakeSession) Run(_ context.Context, cmd string, stdin io.Reader, out io
 			fmt.Fprintln(out, "pantalan-install: "+srv.dockerRefusal)
 			return errors.New("Process exited with status 1")
 		}
+		if strings.HasSuffix(strings.TrimSpace(in), " 'app'") { // an App Node's proxy needs 80 and 443
+			for _, port := range []int{80, 443} {
+				if holder := srv.listening[port]; holder != "" {
+					fmt.Fprintf(out, "pantalan-install: port %d is in use by %s, and an App Node's proxy needs it\n", port, holder)
+					return errors.New("Process exited with status 1")
+				}
+			}
+		}
 		fmt.Fprintln(out, "Installing Docker CE from Docker's apt repository")
 	default:
 		srv.mu.Lock()
@@ -258,6 +268,13 @@ func (srv *fakeServer) file(path string) (string, bool) {
 	defer srv.mu.Unlock()
 	data, ok := srv.files[path]
 	return data, ok
+}
+
+// nodeAgent is the Node agent running on the server, nil when none is.
+func (srv *fakeServer) nodeAgent() *fakeNodeAgent {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	return srv.agent
 }
 
 // paths are the files setup left on the server.

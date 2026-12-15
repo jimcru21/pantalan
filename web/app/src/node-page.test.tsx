@@ -1,6 +1,16 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { NodeDetail, NodeListItem, NodeUsage, NodeUsageBucket } from "@/api/generated/httpapi";
+import type {
+  ErrorResponse,
+  NodeDetail,
+  NodeListItem,
+  NodeSettings,
+  NodeUsage,
+  NodeUsageBucket,
+  SetNodePublicIP,
+} from "@/api/generated/httpapi";
+import type { Project } from "@/api/generated/domain";
+import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { anAddedNode, anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -43,6 +53,7 @@ const week: NodeUsage = {
 function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": hour }): Api {
   return {
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
+    "GET /api/v1/projects": () => json<Project[]>([]),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
   };
@@ -147,6 +158,45 @@ describe("an added Node's page", () => {
     expect(about).toHaveTextContent("DockerUnknown");
   });
 
+  it("renames the Node, showing a name another Node has beside the field", async () => {
+    let node = anAddedNode();
+    const sent: unknown[] = [];
+    const { user } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(node),
+        "GET /api/v1/nodes/b1": () => json<NodeDetail>(node),
+        "PUT /api/v1/nodes/b1": async (req) => {
+          const body = (await req.json()) as NodeSettings;
+          sent.push(body);
+          if (body.name === "node-1") {
+            return json<ErrorResponse>(
+              { error: "a Node named node-1 already exists", field: "name" },
+              { status: 409 },
+            );
+          }
+          node = { ...node, name: body.name };
+          return json(node);
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename build-1" });
+    const name = within(dialog).getByLabelText("Name");
+    expect(name).toHaveValue("build-1");
+    await user.clear(name);
+    await user.type(name, "node-1");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(await within(dialog).findByText("a Node named node-1 already exists")).toBeVisible();
+
+    await user.clear(name);
+    await user.type(name, "builder");
+    await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "builder" })).toBeVisible();
+    expect(sent).toEqual([{ name: "node-1" }, { name: "builder" }] satisfies NodeSettings[]);
+  });
+
   it("is opened from the Nodes page", async () => {
     const { user } = renderApp("/nodes", {
       api: {
@@ -227,5 +277,98 @@ describe("removing an added Node", () => {
 
     expect(await within(dialog).findByText(/build-1 is being set up/)).toBeVisible();
     expect(window.location.pathname).toBe("/nodes/b1");
+  });
+});
+
+describe("an added App Node's page", () => {
+  const a1 = anAddedNode({
+    id: "a1",
+    role: "app",
+    name: "app-1",
+    hostname: "app-1",
+    public_ip: "203.0.113.20",
+  });
+
+  async function openPublicIP(put: Api[string]) {
+    let node: NodeDetail = a1;
+    const view = renderApp("/nodes/a1", {
+      api: {
+        ...nodeApi(a1),
+        "GET /api/v1/nodes/a1": () => json<NodeDetail>(node),
+        "PUT /api/v1/nodes/a1/public-ip": async (req) => {
+          const res = await put(req);
+          if (res.ok) node = (await res.clone().json()) as NodeDetail;
+          return res;
+        },
+      },
+    });
+    const about = await screen.findByRole("region", { name: "About app-1" });
+    await view.user.click(within(about).getByRole("button", { name: "Change Public IP" }));
+    return { ...view, about, dialog: screen.getByRole("dialog", { name: "Public IP of app-1" }) };
+  }
+
+  it("shows the Public IP its Domains point at, which the Admin can set in place of the one its Node agent reports", async () => {
+    const set = { ...a1, public_ip: "198.51.100.4", public_ip_override: "198.51.100.4" };
+    const { user, calls, about, dialog } = await openPublicIP(() => json<NodeDetail>(set));
+
+    expect(about).toHaveTextContent("RoleApp Node");
+    expect(about).toHaveTextContent("Public IP203.0.113.20");
+    const input = within(dialog).getByLabelText("Public IP");
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("placeholder", "203.0.113.20");
+    await user.type(input, "198.51.100.4");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(about).toHaveTextContent("Public IP198.51.100.4"));
+    expect(dialog).not.toBeVisible();
+    const put = calls.find((c) => c.method === "PUT");
+    expect(await put?.request.json()).toEqual({
+      public_ip: "198.51.100.4",
+    } satisfies SetNodePublicIP);
+  });
+
+  it("shows a refused Public IP beside it, keeping the dialog open", async () => {
+    const refusal = "give an IPv4 address, such as 203.0.113.7";
+    const { user, dialog } = await openPublicIP(() =>
+      json<ErrorResponse>({ error: refusal, field: "public_ip" }, { status: 400 }),
+    );
+
+    const input = within(dialog).getByLabelText("Public IP");
+    await user.type(input, "app-1.example.com");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(await within(dialog).findByText(refusal)).toBeVisible();
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveValue("app-1.example.com");
+  });
+
+  it("lists the Projects on it, each linking to its page", async () => {
+    renderApp("/nodes/a1", {
+      api: {
+        ...nodeApi(a1),
+        "GET /api/v1/projects": () =>
+          json<Project[]>([
+            aProject({ id: "p1", name: "Shop", node_id: "a1" }),
+            aProject({ id: "p2", name: "Blog", node_id: "node" }),
+          ]),
+      },
+    });
+
+    const projects = await screen.findByRole("region", { name: "Projects" });
+    expect(await within(projects).findByRole("link", { name: "Shop" })).toHaveAttribute(
+      "href",
+      "/projects/p1",
+    );
+    expect(within(projects).queryByText("Blog")).not.toBeInTheDocument();
+  });
+
+  it("says removing it takes its Node agent off the server, and nothing about builds", async () => {
+    const { user } = renderApp("/nodes/a1", { api: nodeApi(a1) });
+
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Remove app-1?" });
+    expect(dialog).toHaveAccessibleDescription(/takes its Node agent off the server/);
+    expect(dialog).not.toHaveAccessibleDescription(/build/);
   });
 });

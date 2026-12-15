@@ -163,3 +163,21 @@ func TestCrashesAreListedByRangeKept7DaysAndDeletedWithTheirAppOrDatabase(t *tes
 		t.Errorf("the App's crashes after deleting it = %d, want none", n)
 	}
 }
+
+func TestACrashNotifiesButOneOutOfMemoryLeavesThatToItsOwnNotification(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	s.deploy(app, "")
+	s.runQueued()
+	db := s.runningDatabaseID("main")
+
+	s.dockerReports("oom", s.dbContainer(db), "")
+	s.dockerReports("die", s.dbContainer(db), "137")
+	s.wantNoNotification("after an out-of-memory kill, whose watch notifies of it")
+
+	s.dockerReports("die", s.liveContainer(app), "1")
+	n := s.onlyNotification("after the App crashed")
+	if n.Kind != "crashed" || n.Subject.ID != app || n.Subject.AppID != app || n.Message != "web in default crashed with exit code 1" {
+		t.Errorf("Notification = %+v, want a crashed of web in default, with its exit code", n)
+	}
+}

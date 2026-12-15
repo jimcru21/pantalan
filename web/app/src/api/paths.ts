@@ -18,16 +18,18 @@ const nodes = "/api/v1/nodes";
 const node = (nodeId: string) => `${nodes}/${encodeURIComponent(nodeId)}`;
 
 export const nodePaths = {
-  /** GET the Nodes list, POST a Build Node to add. */
+  /** GET the Nodes list, POST a Node to add. */
   nodes,
   /** GET one Node, DELETE (remove) it. */
   node,
-  /** GET what the Add Build Node form starts from: Pantalan's public key and the Node agent's address. */
+  /** GET what the Add Node form starts from: Pantalan's public key and the Node agent's address. */
   new: `${nodes}/new`,
   /** POST to set an added Node up again. */
   setup: (nodeId: string) => `${node(nodeId)}/setup`,
   /** A Node's setup log as Server-Sent Events. */
   setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
+  /** PUT an added App Node's Public IP. */
+  publicIP: (nodeId: string) => `${node(nodeId)}/public-ip`,
   /** GET a Node's Usage over range. */
   usage: (nodeId: string, range: string) =>
     `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,
@@ -100,8 +102,9 @@ export const databasePaths = {
   databases,
   /** GET and DELETE one Database. */
   database,
-  /** GET the Node's CPUs and memory, and the memory all Databases' Sizes add up to. */
-  capacity: `${databases}/capacity`,
+  /** GET the CPUs and memory of the Project's App Node, and the memory its Databases' Sizes and Apps' Limits add up to. */
+  capacity: (projectId: string) =>
+    `${databases}/capacity?project_id=${encodeURIComponent(projectId)}`,
   /** GET the Database's password and connection URL. */
   connection: (id: string) => `${database(id)}/connection`,
   /** GET how many bytes the Database's data takes. */

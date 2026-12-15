@@ -1,11 +1,17 @@
 import { act, screen, within } from "@testing-library/react";
 import type { Project } from "@/api/generated/domain";
 import { describe, expect, it, vi } from "vitest";
-import type { AppEnv, AppListItem, LoginInfo, SignInRequest } from "@/api/generated/httpapi";
+import type {
+  AppEnv,
+  AppListItem,
+  LoginInfo,
+  NodeListItem,
+  SignInRequest,
+} from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo, anApp, aProject } from "@/test/fixtures";
 import { json, status, type Api, type ApiCall } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { anAppNode, overviewApi } from "@/test/node-fixtures";
 import { projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
@@ -145,6 +151,7 @@ describe("an ended session", () => {
           return status(204);
         }),
         "GET /api/v1/projects/p1": () => json<Project>(aProject()),
+        "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
         "GET /api/v1/apps": () =>
           signedIn
             ? json<AppListItem[]>([anAppListItem({ name: "hello" })])

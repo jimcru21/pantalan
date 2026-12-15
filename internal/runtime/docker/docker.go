@@ -30,6 +30,8 @@ import (
 
 type Runtime struct {
 	bin string
+	// host is the Docker daemon's address; "" is the docker CLI's default.
+	host string
 	// pulling is held from a pull to its untag, so one Deployment never
 	// untags an image another has pulled but not yet tagged.
 	// shortcut: pulls run one at a time, even of different images; lock per image if that gets slow.
@@ -37,6 +39,41 @@ type Runtime struct {
 }
 
 func New() *Runtime { return &Runtime{bin: "docker"} }
+
+// On runs containers in the Docker served on the unix socket at socket.
+func On(socket string) *Runtime { return &Runtime{bin: "docker", host: "unix://" + socket} }
+
+// command is the docker CLI running args against r's Docker.
+func (r *Runtime) command(ctx context.Context, args ...string) *exec.Cmd {
+	if r.host != "" {
+		args = append([]string{"--host", r.host}, args...)
+	}
+	return exec.CommandContext(ctx, r.bin, args...)
+}
+
+// SaveImage writes image as docker save does.
+func (r *Runtime) SaveImage(ctx context.Context, image string, w io.Writer) error {
+	cmd := r.command(ctx, "image", "save", image)
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker image save %s: %w: %s", image, err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+func (r *Runtime) RemoveImage(ctx context.Context, image string) error {
+	_, err := execx.Output(r.command(ctx, "image", "rm", image))
+	return err
+}
+
+// LoadImage loads the images of archive as docker load does.
+func (r *Runtime) LoadImage(ctx context.Context, archive io.Reader) error {
+	cmd := r.command(ctx, "image", "load", "--quiet")
+	cmd.Stdin = archive
+	_, err := execx.Output(cmd)
+	return err
+}
 
 // Start runs the container with its port, if any, published on an
 // ephemeral loopback port, which becomes the proxy's upstream.
@@ -83,7 +120,7 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 	}
 	args = append(append(args, spec.Image), spec.Args...)
 
-	cmd := exec.CommandContext(ctx, r.bin, args...)
+	cmd := r.command(ctx, args...)
 	cmd.Env = env
 	id, err := execx.Output(cmd)
 	if err != nil {
@@ -113,7 +150,7 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 
 // ExposedPorts reads the TCP ports the image EXPOSEs.
 func (r *Runtime) ExposedPorts(ctx context.Context, image string) ([]int, error) {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "image", "inspect", "--format", "{{json .Config.ExposedPorts}}", image))
+	out, err := execx.Output(r.command(ctx, "image", "inspect", "--format", "{{json .Config.ExposedPorts}}", image))
 	if err != nil {
 		return nil, fmt.Errorf("inspect image: %w", err)
 	}
@@ -145,7 +182,7 @@ func exposedPorts(config string) ([]int, error) {
 
 // Running asks Docker whether the container is running now.
 func (r *Runtime) Running(ctx context.Context, containerID string) (bool, error) {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "container", "inspect", "--format", "{{.State.Running}}", containerID))
+	out, err := execx.Output(r.command(ctx, "container", "inspect", "--format", "{{.State.Running}}", containerID))
 	if err != nil {
 		return false, fmt.Errorf("inspect container: %w", err)
 	}
@@ -155,7 +192,7 @@ func (r *Runtime) Running(ctx context.Context, containerID string) (bool, error)
 // Upstream asks Docker where the container's port is published now. Docker
 // picks a new ephemeral port whenever it restarts the container.
 func (r *Runtime) Upstream(ctx context.Context, containerID string, port int) (string, error) {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "port", containerID, fmt.Sprintf("%d/tcp", port)))
+	out, err := execx.Output(r.command(ctx, "port", containerID, fmt.Sprintf("%d/tcp", port)))
 	if err != nil {
 		return "", fmt.Errorf("look up published port: %w", err)
 	}
@@ -170,7 +207,7 @@ func (r *Runtime) Upstream(ctx context.Context, containerID string, port int) (s
 // Exec runs cmd in the container with docker exec, whose exit code is
 // cmd's, or Docker's own when it refuses.
 func (r *Runtime) Exec(ctx context.Context, containerID string, cmd []string) (int, string, error) {
-	out, err := exec.CommandContext(ctx, r.bin, append([]string{"exec", containerID}, cmd...)...).CombinedOutput()
+	out, err := r.command(ctx, append([]string{"exec", containerID}, cmd...)...).CombinedOutput()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exit.ExitCode(), string(out), nil
@@ -187,7 +224,7 @@ func (r *Runtime) ExecStream(ctx context.Context, containerID string, cmd []stri
 	if stdin != nil {
 		args = []string{"exec", "-i", containerID}
 	}
-	c := exec.CommandContext(ctx, r.bin, append(args, cmd...)...)
+	c := r.command(ctx, append(args, cmd...)...)
 	var stderr bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, &stderr
 	err := c.Run()
@@ -201,7 +238,7 @@ func (r *Runtime) ExecStream(ctx context.Context, containerID string, cmd []stri
 // Logs reads the container's last tail lines, stdout and stderr as they
 // came.
 func (r *Runtime) Logs(ctx context.Context, containerID string, tail int) (string, error) {
-	out, err := exec.CommandContext(ctx, r.bin, "logs", "--tail", strconv.Itoa(tail), containerID).CombinedOutput()
+	out, err := r.command(ctx, "logs", "--tail", strconv.Itoa(tail), containerID).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("docker logs %s: %w: %s", containerID, err, strings.TrimSpace(string(out)))
 	}
@@ -211,7 +248,7 @@ func (r *Runtime) Logs(ctx context.Context, containerID string, tail int) (strin
 // NodeTotals asks Docker for the CPUs and memory of the machine it runs
 // on.
 func (r *Runtime) NodeTotals(ctx context.Context) (int, int64, error) {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "info", "--format", "{{.NCPU}} {{.MemTotal}}"))
+	out, err := execx.Output(r.command(ctx, "info", "--format", "{{.NCPU}} {{.MemTotal}}"))
 	if err != nil {
 		return 0, 0, fmt.Errorf("docker info: %w", err)
 	}
@@ -226,7 +263,7 @@ func (r *Runtime) NodeTotals(ctx context.Context) (int, int64, error) {
 // OutOfMemoryKills follows docker events for the oom events of
 // containers labelled key.
 func (r *Runtime) OutOfMemoryKills(ctx context.Context, key string, report func(value string, at time.Time)) error {
-	cmd := exec.CommandContext(ctx, r.bin, "events", "--filter", "type=container", "--filter", "event=oom",
+	cmd := r.command(ctx, "events", "--filter", "type=container", "--filter", "event=oom",
 		"--filter", "label="+key, "--format", "{{json .}}")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -257,7 +294,7 @@ func (r *Runtime) OutOfMemoryKills(ctx context.Context, key string, report func(
 // Stop stops the container with docker stop, which waits the
 // container's own stop timeout; no such container is no error.
 func (r *Runtime) Stop(ctx context.Context, containerID string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "stop", containerID))
+	_, err := execx.Output(r.command(ctx, "stop", containerID))
 	if err != nil && strings.Contains(err.Error(), "No such container") {
 		return nil
 	}
@@ -266,14 +303,14 @@ func (r *Runtime) Stop(ctx context.Context, containerID string) error {
 
 // Resume starts the stopped container again with docker start.
 func (r *Runtime) Resume(ctx context.Context, containerID string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "start", containerID))
+	_, err := execx.Output(r.command(ctx, "start", containerID))
 	return err
 }
 
 // RemoveVolume removes the named volume; one that isn't there counts as
 // removed.
 func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "volume", "rm", name))
+	_, err := execx.Output(r.command(ctx, "volume", "rm", name))
 	if err != nil && strings.Contains(err.Error(), "no such volume") {
 		return nil
 	}
@@ -284,7 +321,7 @@ func (r *Runtime) RemoveVolume(ctx context.Context, name string) error {
 // every volume, so it takes a second or so. Docker gives it to four
 // significant digits.
 func (r *Runtime) VolumeSize(ctx context.Context, name string) (int64, error) {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "system", "df", "--verbose", "--format", "{{json .Volumes}}"))
+	out, err := execx.Output(r.command(ctx, "system", "df", "--verbose", "--format", "{{json .Volumes}}"))
 	if err != nil {
 		return 0, err
 	}
@@ -319,7 +356,7 @@ func parseSize(s string) int64 {
 }
 
 func (r *Runtime) Remove(ctx context.Context, containerID string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "rm", "--force", containerID))
+	_, err := execx.Output(r.command(ctx, "rm", "--force", containerID))
 	return err
 }
 
@@ -327,7 +364,7 @@ func (r *Runtime) Remove(ctx context.Context, containerID string) error {
 // or not, with their anonymous volumes (pgAdmin's image declares one);
 // named volumes stay.
 func (r *Runtime) RemoveLabelled(ctx context.Context, key, value string) error {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label="+key+"="+value))
+	out, err := execx.Output(r.command(ctx, "ps", "--all", "--quiet", "--no-trunc", "--filter", "label="+key+"="+value))
 	if err != nil {
 		return fmt.Errorf("list containers: %w", err)
 	}
@@ -335,7 +372,7 @@ func (r *Runtime) RemoveLabelled(ctx context.Context, key, value string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err = execx.Output(exec.CommandContext(ctx, r.bin, append([]string{"rm", "--force", "--volumes"}, ids...)...))
+	_, err = execx.Output(r.command(ctx, append([]string{"rm", "--force", "--volumes"}, ids...)...))
 	return err
 }
 
@@ -346,7 +383,7 @@ func (r *Runtime) EnsureNetwork(ctx context.Context, name string, labels map[str
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		args = append(args, "--label", k+"="+labels[k])
 	}
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, append(args, name)...))
+	_, err := execx.Output(r.command(ctx, append(args, name)...))
 	return networkCreateError(err)
 }
 
@@ -366,7 +403,7 @@ func networkCreateError(err error) error {
 
 // RemoveNetwork removes the network name; one that isn't there counts as removed.
 func (r *Runtime) RemoveNetwork(ctx context.Context, name string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "rm", name))
+	_, err := execx.Output(r.command(ctx, "network", "rm", name))
 	if err != nil && strings.Contains(err.Error(), "not found") {
 		return nil
 	}
@@ -374,12 +411,12 @@ func (r *Runtime) RemoveNetwork(ctx context.Context, name string) error {
 }
 
 func (r *Runtime) Connect(ctx context.Context, network, containerID, alias string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "connect", "--alias", alias, network, containerID))
+	_, err := execx.Output(r.command(ctx, "network", "connect", "--alias", alias, network, containerID))
 	return err
 }
 
 func (r *Runtime) Disconnect(ctx context.Context, network, containerID string) error {
-	_, err := execx.Output(exec.CommandContext(ctx, r.bin, "network", "disconnect", network, containerID))
+	_, err := execx.Output(r.command(ctx, "network", "disconnect", network, containerID))
 	return err
 }
 
@@ -399,7 +436,7 @@ func (r *Runtime) Pull(ctx context.Context, ref string, login service.RegistryLo
 	}
 	defer os.RemoveAll(config)
 	docker := func(args ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, r.bin, append([]string{"--config", config}, args...)...)
+		return r.command(ctx, append([]string{"--config", config}, args...)...)
 	}
 
 	r.pulling.Lock()
@@ -462,7 +499,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 // RemoveImages removes repository's tags by name, so an image that is
 // also tagged as something else keeps that tag.
 func (r *Runtime) RemoveImages(ctx context.Context, repository string) error {
-	out, err := execx.Output(exec.CommandContext(ctx, r.bin, "image", "ls", "--filter", "reference="+repository, "--format", "{{.Repository}}:{{.Tag}}"))
+	out, err := execx.Output(r.command(ctx, "image", "ls", "--filter", "reference="+repository, "--format", "{{.Repository}}:{{.Tag}}"))
 	if err != nil {
 		return fmt.Errorf("list images: %w", err)
 	}
@@ -470,6 +507,6 @@ func (r *Runtime) RemoveImages(ctx context.Context, repository string) error {
 	if len(tags) == 0 {
 		return nil
 	}
-	_, err = execx.Output(exec.CommandContext(ctx, r.bin, append([]string{"image", "rm"}, tags...)...))
+	_, err = execx.Output(r.command(ctx, append([]string{"image", "rm"}, tags...)...))
 	return err
 }

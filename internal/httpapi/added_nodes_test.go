@@ -80,7 +80,7 @@ func TestAnAddedNodeIsReadWithItsHostnameRoleStatusAndDockerVersion(t *testing.T
 		"the Admin's session": withSession(s.signedIn()),
 	} {
 		assertJSON(t, "GET an added Node with "+name, s.get("/api/v1/nodes/"+id, cred), http.StatusOK, `{
-			"id": "`+id+`", "role": "build", "hostname": "build-1",
+			"id": "`+id+`", "role": "build", "name": "build-1", "hostname": "build-1",
 			"status": {"level": "ok", "reasons": ["Healthy"]},
 			"host": {
 				"hostname": "build-1", "os": "", "uptime_seconds": 0, "load": [0, 0, 0],
@@ -95,7 +95,7 @@ func TestAnAddedNodeIsReadWithItsHostnameRoleStatusAndDockerVersion(t *testing.T
 	agent.cut()
 	s.nodeInList(id, unreachableNode(id, "build-1"))
 	assertJSON(t, "GET an added Node that can't be reached", s.get("/api/v1/nodes/"+id, withToken(adminToken)), http.StatusOK, `{
-		"id": "`+id+`", "role": "build", "hostname": "build-1",
+		"id": "`+id+`", "role": "build", "name": "build-1", "hostname": "build-1",
 		"status": {"level": "unreachable", "reasons": ["Its Node agent isn't connected"]}
 	}`)
 	if got := s.get("/api/v1/nodes/nope", withToken(adminToken)); got.status != http.StatusNotFound {

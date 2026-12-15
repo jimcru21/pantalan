@@ -77,11 +77,16 @@ type Edges struct {
 	BuildNodeBuilders map[domain.BuildType]service.Builder
 	BuildNodeSocket   string
 	Runtime           Runtime
-	Health            service.HealthChecker
-	Router            service.Router
-	Certificates      service.Certificates // the certificate authorities
-	GitHub            service.GitHub
-	Releases          service.Releases // Pantalan's own, on GitHub
+	// AppNodeDocker is the Docker of added App Node id, which Pantalan
+	// serves, through its Node agent's link, on the unix socket socket in
+	// the directory AppNodeSockets.
+	AppNodeDocker  func(id, socket string) AppNodeDocker
+	AppNodeSockets string
+	Health         service.HealthChecker
+	Router         service.Router
+	Certificates   service.Certificates // the certificate authorities
+	GitHub         service.GitHub
+	Releases       service.Releases // Pantalan's own, on GitHub
 	// UpgradeUnit is the path unit the installer sets up for the root
 	// runner (ADR 0013); without it the Dashboard can't Upgrade.
 	UpgradeUnit string
@@ -111,7 +116,7 @@ type Edges struct {
 	NodeAgents func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler
 	// PrepareNode is the installer's script that Node setup runs on a
 	// server to check it and apply the installer's Docker rules.
-	PrepareNode func(arch string) string
+	PrepareNode func(arch, role string) string
 	// DashboardKey is the Dashboard certificate's key pin, which an added
 	// Node's Node agent trusts; DashboardPort the Dashboard listener's
 	// port, which it connects to unless the Admin says otherwise.
@@ -156,6 +161,16 @@ type Edges struct {
 	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
 }
 
+// AppNodeDocker is an added App Node's Docker: the Runtime its
+// containers run in, what reads their Logs and Usage, and its event
+// stream, which Crashes are heard from.
+type AppNodeDocker struct {
+	Runtime    service.Runtime
+	Containers service.ContainerLogs
+	Usage      service.UsageReader
+	Events     EventStream
+}
+
 // Running is Pantalan, started. The services are for what runs beside
 // the handlers: serve's Dashboard certificate renewal, and tests setting
 // a scene up.
@@ -184,14 +199,32 @@ func (r *Running) Wait() { r.workers.Wait() }
 // cut off and starts the workers, which run until ctx ends.
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
-	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	r := &Running{}
+	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
+	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
+	var eventsMu sync.Mutex
+	appNodeEvents := map[string]EventStream{} // by Node ID
+	runtimes := service.NewRuntimes(nodes, store, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
+		socket := filepath.Join(e.AppNodeSockets, id+".sock")
+		ln, err := listenOwnerOnly(socket)
+		if err != nil {
+			return service.NodeDocker{}, err
+		}
+		r.workers.Go(func() { nodes.ServeDocker(ctx, id, ln, log) })
+		d := e.AppNodeDocker(id, socket)
+		d.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
+		eventsMu.Lock()
+		appNodeEvents[id] = d.Events
+		eventsMu.Unlock()
+		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
+	})
+	usage.UseRuntimes(runtimes)
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
-	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
-	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
@@ -203,8 +236,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		GitHub:        github,
 		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
 		Runtime:       runtime,
+		Runtimes:      runtimes,
 		Health:        e.Health,
 		Router:        e.Router,
+		Nodes:         nodes,
 		Certificates:  certificates,
 		Scheduler:     e.Queue,
 		Projects:      store,
@@ -214,15 +249,47 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Log:           log,
 		After:         e.SettleAfter,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
+	// Each time an added App Node's Node agent connects: it keeps its
+	// Domains in memory only, so it is sent them, and its Certificates are
+	// taken up; and while it is connected, its Docker's events are heard
+	// for Crashes, and its out-of-memory kills watched.
+	nodes.OnConnect(func(linked context.Context, id string) {
+		deployer.Reached(ctx, id)
+		certificates.Reached(ctx, id)
+		if n, err := nodes.Get(linked, id); err != nil || n.Role != domain.NodeRoleApp {
+			return
+		}
+		_, d, err := runtimes.Docker(linked, id)
+		if err != nil {
+			log.Warn("watch an App Node's containers", "node", id, "err", err)
+			return
+		}
+		eventsMu.Lock()
+		events := appNodeEvents[id]
+		eventsMu.Unlock()
+		r.workers.Go(func() {
+			watch, cancel := context.WithCancel(linked)
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)() // or once Pantalan stops
+			var w sync.WaitGroup
+			w.Go(func() { events.Run(watch, e.EventsBackoff) })
+			w.Go(func() { deployer.WatchOutOfMemoryOn(watch, d.Runtime) })
+			w.Go(func() { databases.WatchOutOfMemoryOn(watch, d.Runtime) })
+			w.Wait()
+		})
+	})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
 	// their order and nothing new starts while interrupted ones are
 	// cleaned up. Then the Domains' Certificates (requesting those
 	// missing), the Databases and session pruning; last the workers.
+	if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
+		return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)
+	}
 	if err := deployer.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery: %w", err)
 	}
@@ -247,24 +314,25 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 
-	r := &Running{
-		Deployer:      deployer,
-		Certificates:  certificates,
-		Notifications: notifications,
-		Admins:        admins,
-		Apps:          service.NewAppService(store, store, deployer, certificates, runtime.NodeTotals),
-		Nodes:         nodes,
-	}
+	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
+	r.Apps = service.NewAppService(store, store, deployer, certificates, func(ctx context.Context, node string) (int, int64, error) {
+		_, d, err := runtimes.Docker(ctx, node)
+		if err != nil {
+			return 0, 0, err
+		}
+		return d.Runtime.NodeTotals(ctx)
+	})
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
-		Projects:       service.NewProjectService(store, store, store, runtime),
+		Projects:       service.NewProjectService(store, store, store, store, runtimes),
 		Nodes:          r.Nodes,
 		NodeSetup:      nodeSetup,
 		NodeAgents:     e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
-		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),
+		Runtimes:       runtimes,
+		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:         github,
 		Notifications:  notifications,
 		Usage:          usage,
@@ -287,7 +355,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
 
-	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Hostname: e.Hostname, Log: log, Now: e.Now}
+	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Log: log, Now: e.Now}
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
 		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },

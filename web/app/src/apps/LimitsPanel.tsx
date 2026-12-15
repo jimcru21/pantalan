@@ -14,7 +14,7 @@ const bytes = (mb: string) => (Number(mb) || 0) * 2 ** 20;
  * memory Limit would overcommit the Node.
  */
 export function LimitsPanel({ app, offline }: { app: App; offline: boolean }) {
-  const node = useNodeCapacity().data;
+  const node = useNodeCapacity(app.project_id).data;
   return (
     <GroupPanel
       app={app}

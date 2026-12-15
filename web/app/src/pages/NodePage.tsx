@@ -1,11 +1,19 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
-import { NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
+import { useProjects } from "@/api/projects";
+import { FirstNodeID, NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
 import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
-import { useNodeDetail, useNodeUsageOf, useRemoveNode } from "@/api/nodes";
+import {
+  useNodeDetail,
+  useNodeUsageOf,
+  useRemoveNode,
+  useRenameNode,
+  useSetNodePublicIP,
+} from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
-import { buttonClass, FormAlert } from "@/components/form";
+import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
+import { NameButton } from "@/components/name-button";
 import { ReadError, staleSince } from "@/components/read-error";
 import { Arrive, Loading, Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
@@ -23,13 +31,14 @@ export const nodeRoles: Record<string, string> = {
 const toList = { to: "/nodes", label: "Nodes" };
 
 /**
- * An added Node's page: the hostname it reports, the address the Admin
- * typed beneath, its role, status and Docker version, then its Usage
- * over the Overview's ranges.
+ * An added Node's page: its Node name, which the Admin can rename, the
+ * address the Admin typed beneath, its role, status, an App Node's Public
+ * IP and its Docker version, then its Usage over the Overview's ranges.
  */
 export function NodePage() {
   const { nodeId = "" } = useParams();
   const node = useNodeDetail(nodeId);
+  const rename = useRenameNode(nodeId);
 
   if (isNotFound(node.error)) {
     return (
@@ -50,30 +59,41 @@ export function NodePage() {
       </Page>
     );
   }
-  const title = node.data.hostname || node.data.address || "Node";
+  const title = node.data.name;
   return (
     <Page
       title={title}
-      mono={Boolean(node.data.hostname || node.data.address)}
+      mono
       crumbs={[toList]}
       meta={<About node={node.data} title={title} since={staleSince(node)} />}
       actions={
-        node.data.status.level === StatusSettingUp ? (
-          <Link to="setup" relative="path" className={buttonClass.secondary}>
-            Setup log
-          </Link>
-        ) : (
-          node.data.role !== NodeRoleApp && (
-            <Link to="setup-again" relative="path" className={buttonClass.secondary}>
-              Set up again
+        <>
+          {node.data.status.level === StatusSettingUp ? (
+            <Link to="setup" relative="path" className={buttonClass.secondary}>
+              Setup log
             </Link>
-          )
-        )
+          ) : (
+            node.data.id !== FirstNodeID && (
+              <Link to="setup-again" relative="path" className={buttonClass.secondary}>
+                Set up again
+              </Link>
+            )
+          )}
+          <NameButton
+            key={title}
+            label="Rename"
+            title={`Rename ${title}`}
+            submitLabel="Rename"
+            initial={title}
+            save={rename}
+          />
+        </>
       }
     >
       <ReadError query={node} what="the Node" every="5 s" />
       <Arrive>
         <NodeUsageHistory nodeId={node.data.id} />
+        {node.data.role === NodeRoleApp && <NodeProjects nodeId={node.data.id} />}
         <section
           aria-label="Remove this Node"
           className="rounded-md border border-destructive/30 bg-card shadow-card"
@@ -83,13 +103,45 @@ export function NodePage() {
           </h2>
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-              Builds go back to the App Node, and Pantalan takes its Node agent off the server.
+              {node.data.role === NodeRoleBuild
+                ? "Builds go back to the App Node, and Pantalan takes"
+                : "Pantalan takes"}{" "}
+              its Node agent off the server.
             </p>
             <RemoveNodeButton node={node.data} title={title} />
           </div>
         </section>
       </Arrive>
     </Page>
+  );
+}
+
+/** The Projects on an App Node, each linking to its page. */
+function NodeProjects({ nodeId }: { nodeId: string }) {
+  const projects = useProjects();
+  const on = projects.data?.filter((p) => p.node_id === nodeId);
+  return (
+    <section aria-label="Projects" className="grid gap-2">
+      <h2 className="m-0 text-sm font-semibold">Projects</h2>
+      <ReadError query={projects} what="the Projects" />
+      {on ? (
+        on.length === 0 ? (
+          <p className="m-0 text-meta text-muted-foreground">No Project runs on this Node.</p>
+        ) : (
+          <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">
+            {on.map((p) => (
+              <li key={p.id}>
+                <Link to={`/projects/${encodeURIComponent(p.id)}`} className="font-semibold">
+                  {p.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        !projects.error && <Loading what="the Projects" />
+      )}
+    </section>
   );
 }
 
@@ -135,9 +187,9 @@ function RemoveNodeButton({ node, title }: { node: NodeDetail; title: string }) 
           </h2>
           <div id={descriptionId} className="grid gap-2 text-meta">
             <p className="m-0">
-              From the next Deployment, builds go back to the App Node; a build running on {title}{" "}
-              ends on its own. Pantalan takes its Node agent off the server, and Docker stays. Its
-              Usage is deleted.
+              {node.role === NodeRoleBuild &&
+                `From the next Deployment, builds go back to the App Node; a build running on ${title} ends on its own. `}
+              Pantalan takes its Node agent off the server, and Docker stays. Its Usage is deleted.
             </p>
             {unreachable && (
               <p className="m-0 font-medium">
@@ -178,6 +230,78 @@ function RemoveNodeButton({ node, title }: { node: NodeDetail; title: string }) 
   );
 }
 
+/**
+ * Change Public IP: a dialog setting the IPv4 address an App Node's
+ * Domains point at, empty for the one its Node agent reports. A refusal
+ * shows beside the address, and the dialog stays open.
+ */
+function PublicIPButton({ node, title }: { node: NodeDetail; title: string }) {
+  const save = useSetNodePublicIP(node.id);
+  const input = useRef<HTMLInputElement>(null);
+  const [ip, setIP] = useState("");
+  const { byField, other } = errorsFor(save.error, ["public_ip"] as const);
+
+  const submit = (event: FormEvent, close: () => void) => {
+    event.preventDefault();
+    if (save.isPending) return;
+    save.mutate(ip.trim(), { onSuccess: close, onError: () => input.current?.focus() });
+  };
+
+  return (
+    <Dialog
+      label={
+        <>
+          Change <span className="sr-only">Public IP</span>
+        </>
+      }
+      openerClass={buttonClass.small}
+      width="sm"
+      initialFocus={input}
+      onOpen={() => {
+        setIP(node.public_ip_override ?? "");
+        save.reset();
+      }}
+    >
+      {({ titleId, close }) => (
+        <form onSubmit={(e) => submit(e, close)} noValidate className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Public IP of {title}
+          </h2>
+          {other && <FormAlert>{other}</FormAlert>}
+          <Field
+            label="Public IP"
+            error={byField.public_ip}
+            hint="The IPv4 address its Domains' A records point at. Leave it empty to use the one its Node agent reports."
+          >
+            {(c) => (
+              <input
+                {...c}
+                ref={input}
+                name="public_ip"
+                value={ip}
+                placeholder={node.public_ip_override ? undefined : node.public_ip}
+                onChange={(e) => setIP(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                className={cn(inputClass, "font-mono text-code")}
+              />
+            )}
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
+              {save.isPending && <Spinner />}
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
 // Under the title: the address the Admin typed, then its role, status,
 // Docker version and when Pantalan last upgraded Docker, with why that
 // failed if it did.
@@ -201,6 +325,17 @@ function About({ node, title, since }: { node: NodeDetail; title: string; since?
                 <StatusDot status={node.status} />
               ),
             ],
+            ...(node.role === NodeRoleApp && node.id !== FirstNodeID
+              ? [
+                  [
+                    "Public IP",
+                    <>
+                      <span className="font-mono text-code">{node.public_ip ?? "Unknown"}</span>
+                      <PublicIPButton node={node} title={title} />
+                    </>,
+                  ],
+                ]
+              : []),
             ["Docker", node.docker_version ?? "Unknown"],
             [
               "Docker upgraded",

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,19 @@ const (
 	// upgradeDockerPath is where Pantalan has the Node agent upgrade its
 	// Node's Docker packages.
 	upgradeDockerPath = "/upgrade-docker"
+	// domainsPath is where Pantalan sends an App Node the Domains its
+	// proxy serves; healthPath where it has it check a container's
+	// health; certificatePath where it has it request (POST), read (GET)
+	// and forget (DELETE) a Domain's Certificate.
+	domainsPath     = "/domains"
+	healthPath      = "/health"
+	certificatePath = "/certificate"
+	// trafficPath is where Pantalan takes the Traffic an App Node's proxy
+	// counted.
+	trafficPath = "/traffic"
+	// loopbackPath is where Pantalan connects to a port on the Node's
+	// loopback, as to an admin tool there.
+	loopbackPath = "/loopback"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -177,9 +191,20 @@ func (l *Link) end() {
 // implements CloseWrite, which passes a half-close on to Docker. Ending
 // ctx ends the connection, on the Node too.
 func (l *Link) DialDocker(ctx context.Context) (io.ReadWriteCloser, error) {
+	return l.dial(ctx, "/docker", "the Node's Docker")
+}
+
+// DialLoopback opens a connection to port on the Node's loopback, as
+// DialDocker does to its Docker.
+func (l *Link) DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error) {
+	return l.dial(ctx, loopbackPath+"?"+url.Values{"port": {port}}.Encode(), "port "+port+" on the Node")
+}
+
+// dial opens a connection to what the Node agent connects path to, what.
+func (l *Link) dial(ctx context.Context, path, what string) (io.ReadWriteCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent/docker", pr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+path, pr)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -188,14 +213,14 @@ func (l *Link) DialDocker(ctx context.Context) (io.ReadWriteCloser, error) {
 	if err != nil {
 		cancel()
 		pw.Close()
-		return nil, fmt.Errorf("reach the Node's Docker: %w", err)
+		return nil, fmt.Errorf("reach %s: %w", what, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		resp.Body.Close()
 		cancel()
 		pw.Close()
-		return nil, fmt.Errorf("reach the Node's Docker: %s", strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("reach %s: %s", what, strings.TrimSpace(string(msg)))
 	}
 	s := &stream{w: pw, r: resp.Body, cancel: cancel}
 	context.AfterFunc(ctx, func() { s.Close() })
@@ -287,9 +312,99 @@ func (l *Link) UpgradeDocker(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(body)), nil
 }
 
-// stream is one connection to the Node's Docker, carried by one HTTP/2
-// stream: the request body is what goes to Docker, the response body
-// what comes back.
+// ServeDomains has the App Node's proxy serve table in place of what it
+// served before.
+func (l *Link) ServeDomains(ctx context.Context, table []service.NodeDomain) error {
+	body, err := json.Marshal(table)
+	if err != nil {
+		return err
+	}
+	_, err = l.call(ctx, http.MethodPut, domainsPath, nil, strings.NewReader(string(body)), http.StatusNoContent)
+	return err
+}
+
+// TakeTraffic takes the Traffic the App Node's proxy counted for each
+// App since the last take, which starts it counting again.
+func (l *Link) TakeTraffic(ctx context.Context) (map[string]service.Traffic, error) {
+	body, err := l.call(ctx, http.MethodPost, trafficPath, nil, nil, http.StatusOK)
+	if err != nil {
+		return nil, fmt.Errorf("take the Traffic: %w", err)
+	}
+	var t map[string]service.Traffic
+	if err := json.Unmarshal(body, &t); err != nil {
+		return nil, fmt.Errorf("take the Traffic: %w", err)
+	}
+	return t, nil
+}
+
+// WaitHealthy waits, on the App Node, until upstream answers HTTP.
+func (l *Link) WaitHealthy(ctx context.Context, upstream string) error {
+	_, err := l.call(ctx, http.MethodPost, healthPath, url.Values{"upstream": {upstream}}, nil, http.StatusNoContent)
+	return err
+}
+
+// Obtain has the App Node request hostname's Certificate from authority,
+// and returns when it expires, or the authority's error.
+func (l *Link) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+	body, err := l.call(ctx, http.MethodPost, certificatePath, certificateQuery(hostname, authority), nil, http.StatusOK)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, string(body))
+}
+
+// Held reads when the Certificate the App Node holds for hostname from
+// authority expires; false when it holds none or can't be asked.
+func (l *Link) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+	body, err := l.call(ctx, http.MethodGet, certificatePath, certificateQuery(hostname, authority), nil, http.StatusOK)
+	if err != nil {
+		return time.Time{}, false
+	}
+	expires, err := time.Parse(time.RFC3339Nano, string(body))
+	return expires, err == nil
+}
+
+// Forget has the App Node delete hostname's Certificates and keys.
+func (l *Link) Forget(ctx context.Context, hostname string) error {
+	_, err := l.call(ctx, http.MethodDelete, certificatePath, url.Values{"hostname": {hostname}}, nil, http.StatusNoContent)
+	return err
+}
+
+func certificateQuery(hostname string, authority domain.CertificateAuthority) url.Values {
+	return url.Values{"hostname": {hostname}, "authority": {string(authority)}}
+}
+
+// callLimit is the most call reads of an answer: the Traffic of many
+// Apps is the longest.
+const callLimit = 8 << 20
+
+// call sends method path?query with body to the Node agent and returns
+// its answer, up to callLimit bytes, an error with its text unless its
+// status is want.
+func (l *Link) call(ctx context.Context, method, path string, query url.Values, body io.Reader, want int) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://node-agent"+path+"?"+query.Encode(), body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		// Most likely the link dropped, as it does when Pantalan stops.
+		return nil, fmt.Errorf("reach the Node agent: %w (%w)", err, service.ErrNotConnected)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, callLimit))
+	if err != nil {
+		return nil, fmt.Errorf("read the Node agent's answer: %w", err)
+	}
+	if resp.StatusCode != want {
+		return nil, errors.New(strings.TrimSpace(string(out)))
+	}
+	return out, nil
+}
+
+// stream is one connection to the Node's Docker or loopback, carried by
+// one HTTP/2 stream: the request body is what goes there, the response
+// body what comes back.
 type stream struct {
 	w      *io.PipeWriter
 	r      io.ReadCloser
@@ -299,8 +414,8 @@ type stream struct {
 func (s *stream) Read(p []byte) (int, error)  { return s.r.Read(p) }
 func (s *stream) Write(p []byte) (int, error) { return s.w.Write(p) }
 
-// CloseWrite tells Docker nothing more is coming, as closing a socket's
-// write side does; what Docker still sends can be read.
+// CloseWrite tells the other end nothing more is coming, as closing a
+// socket's write side does; what it still sends can be read.
 func (s *stream) CloseWrite() error { return s.w.Close() }
 
 // Close ends the connection both ways.

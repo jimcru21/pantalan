@@ -9,6 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +26,8 @@ import (
 type NodeService struct {
 	nodes  NodeRepository
 	agents NodeAgentVersion
+	// projects are read for those on an App Node, which can't be removed.
+	projects ProjectRepository
 
 	mu    sync.Mutex
 	links map[string]NodeLink // by Node ID, while its Node agent is connected
@@ -42,6 +47,11 @@ type NodeService struct {
 	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
 	// moved to and from the Build Node's Docker over its link.
 	linkSent, linkReceived atomic.Int64
+	// connected hears of each Node agent that connects; set before any
+	// does.
+	connected func(linked context.Context, id string)
+	// linked ends, by Node ID, the context connected runs with.
+	linked map[string]context.CancelFunc
 }
 
 // pendingSecret is the SHA-256 of a secret setup again wrote to a Node,
@@ -51,11 +61,11 @@ type pendingSecret struct {
 	proved bool
 }
 
-func NewNodeService(nodes NodeRepository, agents NodeAgentVersion) *NodeService {
+func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents NodeAgentVersion) *NodeService {
 	if agents.After == nil {
 		agents.After = time.After
 	}
-	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
+	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}, linked: map[string]context.CancelFunc{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -64,6 +74,19 @@ func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
 
 // Get returns domain.ErrNotFound when there is no Node with ID id.
 func (s *NodeService) Get(ctx context.Context, id string) (domain.Node, error) {
+	return s.nodes.GetNode(ctx, id)
+}
+
+// Rename changes Node id's name and nothing else: nothing is
+// redeployed, restarted or reconnected. The name is trimmed.
+func (s *NodeService) Rename(ctx context.Context, id, name string) (domain.Node, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return domain.Node{}, domain.InvalidField("name", "name is required")
+	}
+	if err := s.nodes.RenameNode(ctx, id, name); err != nil {
+		return domain.Node{}, err
+	}
 	return s.nodes.GetNode(ctx, id)
 }
 
@@ -152,6 +175,37 @@ func (s *NodeService) dropNewSecret(id string) {
 	}
 }
 
+// SetPublicIP sets added App Node id's Public IP to ip, an IPv4 address,
+// in place of the one its Node agent reports; "" goes back to that one.
+// The Node Pantalan is installed on keeps PANTALAN_PUBLIC_IP's.
+func (s *NodeService) SetPublicIP(ctx context.Context, id, ip string) (domain.Node, error) {
+	ip = strings.TrimSpace(ip)
+	if addr, err := netip.ParseAddr(ip); ip != "" && (err != nil || !addr.Is4()) {
+		return domain.Node{}, domain.InvalidField("public_ip", "give an IPv4 address, such as 203.0.113.7, or nothing to use the one its Node agent reports")
+	}
+	n, err := s.nodes.GetNode(ctx, id)
+	switch {
+	case err != nil:
+		return domain.Node{}, err
+	case !n.Added():
+		return domain.Node{}, fmt.Errorf("%w: the Public IP of the Node Pantalan is installed on is set by PANTALAN_PUBLIC_IP", domain.ErrConflict)
+	case n.Role != domain.NodeRoleApp:
+		return domain.Node{}, fmt.Errorf("%w: only an App Node has a Public IP", domain.ErrConflict)
+	}
+	if err := s.nodes.SetNodePublicIP(ctx, id, ip); err != nil {
+		return domain.Node{}, err
+	}
+	n.PublicIPOverride = ip
+	return n, nil
+}
+
+// OnConnect has f run each time a Node agent connects, by its Node's
+// ID, once its link is up, with a context that ends once its link drops
+// or the Node is removed. Call it before any connects.
+func (s *NodeService) OnConnect(f func(linked context.Context, id string)) {
+	s.connected = f
+}
+
 // Connect records that the Node agent of Node id is connected over link,
 // reporting hostname and version, until link is done. A link it had
 // before is closed. One of another version than Pantalan's is sent
@@ -160,16 +214,25 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
 		return err
 	}
+	linked, unlinked := context.WithCancel(context.Background())
 	s.mu.Lock()
 	old := s.links[id]
 	s.links[id] = link
 	s.versionLocked(id, version, link)
+	if stop := s.linked[id]; stop != nil {
+		stop()
+	}
+	s.linked[id] = unlinked
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()
 	}
+	if s.connected != nil {
+		go s.connected(linked, id)
+	}
 	go func() {
 		<-link.Done()
+		unlinked()
 		s.mu.Lock()
 		if s.links[id] == link {
 			delete(s.links, id)
@@ -195,6 +258,34 @@ func (s *NodeService) DialDocker(ctx context.Context, id string) (io.ReadWriteCl
 		return nil, err
 	}
 	return link.DialDocker(ctx)
+}
+
+// DialLoopback opens a connection to upstream, an address on added Node
+// id's loopback, through its Node agent; closing it ends it there too.
+func (s *NodeService) DialLoopback(ctx context.Context, id, upstream string) (net.Conn, error) {
+	_, port, err := net.SplitHostPort(upstream)
+	if err != nil {
+		return nil, err
+	}
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	// The connection outlives ctx, which only dials it.
+	there, err := link.DialLoopback(context.WithoutCancel(ctx), port)
+	if err != nil {
+		return nil, err
+	}
+	here, conn := net.Pipe()
+	go func() {
+		io.Copy(there, conn)
+		there.Close()
+	}()
+	go func() {
+		io.Copy(conn, there)
+		conn.Close()
+	}()
+	return here, nil
 }
 
 // Read is what Node id's Node agent reads of its Node now; see NodeLink.
@@ -244,8 +335,8 @@ func (s *NodeService) link(id string) (NodeLink, error) {
 // its Node agent, if connected, to take itself off the Node. Builds take
 // it into account from the next Deployment; those running end on their
 // own. A Node that can't be reached is removed all the same. Remove
-// refuses the App Node, the Node Pantalan is installed on, and a Node
-// being set up.
+// refuses the Node Pantalan is installed on, a Node being set up, and an
+// App Node any Project is on, naming them.
 func (s *NodeService) Remove(ctx context.Context, id string) error {
 	n, err := s.nodes.GetNode(ctx, id)
 	if err != nil {
@@ -258,11 +349,31 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	_, again := s.pending[id]
 	s.mu.Unlock()
 	if n.State == domain.NodeSettingUp || again {
-		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, nodeName(n))
+		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, n.Name)
+	}
+	projects, err := s.projects.ListProjects(ctx)
+	if err != nil {
+		return err
+	}
+	var on []string
+	for _, p := range projects {
+		if p.NodeID == id {
+			on = append(on, p.Name)
+		}
+	}
+	if len(on) > 0 {
+		return fmt.Errorf("%w: %s runs the Projects %s; delete them first", domain.ErrConflict, n.Name, strings.Join(on, ", "))
 	}
 	if err := s.nodes.DeleteNode(ctx, id); err != nil {
 		return err
 	}
+	// What runs while it is connected lets go of its Docker, which the
+	// Node agent waits for before it takes itself off.
+	s.mu.Lock()
+	if stop := s.linked[id]; stop != nil {
+		stop()
+	}
+	s.mu.Unlock()
 	link, err := s.link(id)
 	if err != nil {
 		return nil // not connected: its Node agent is removed by hand

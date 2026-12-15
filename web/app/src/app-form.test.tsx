@@ -9,6 +9,7 @@ import type {
   CreateAppRequest,
   ErrorResponse,
   GitHubConnection,
+  UpdatedApp,
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, anApp, aProject } from "@/test/fixtures";
@@ -754,6 +755,26 @@ describe("an App's General", () => {
     expect(await screen.findByRole("link", { name: "staging" })).toHaveAttribute(
       "href",
       "/projects/p2",
+    );
+  });
+
+  it("warns to point the Domains' A records at the new App Node after a move to it", async () => {
+    const { user, p } = await openGeneral({
+      ...generalApi(),
+      "GET /api/v1/projects/p2": () => json<Project>(aProject({ id: "p2", name: "staging" })),
+      "PUT /api/v1/apps/app7": async (req) =>
+        json<UpdatedApp>({
+          ...app,
+          ...((await req.json()) as AppSettings),
+          moved_to_public_ip: "203.0.113.20",
+        } as UpdatedApp),
+    });
+
+    await user.selectOptions(await p.findByRole("combobox", { name: "Project" }), "staging");
+    await user.click(p.getByRole("button", { name: "Save General" }));
+
+    expect(await p.findByRole("status")).toHaveTextContent(
+      "Saved. The App now runs on another App Node: point its Domains' DNS A records at 203.0.113.20.",
     );
   });
 

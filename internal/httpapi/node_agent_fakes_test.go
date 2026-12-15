@@ -9,6 +9,8 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +23,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/proxy"
 )
 
 // fakeNodeAgent is an added Node's real Node agent, run in-process on a
@@ -43,9 +46,59 @@ type fakeNodeAgent struct {
 	executable string
 	// packages are the machine's, which Docker's upgrade upgrades.
 	packages *fakePackages
+	// publicIP is the Public IP the agent finds its machine has.
+	publicIP *fakePublicIP
+	// certs are the certificate authorities and files on its machine,
+	// and health the health check of the containers there.
+	certs  *fakeCertificates
+	health *fakeHealth
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
+	// proxy is the proxy its Node agent runs now: each start has its own.
+	proxy *proxy.Proxy
+	// kill stops the Node agent running now; killed has it start again.
+	kill   func()
+	killed chan struct{}
+}
+
+// restartProcess kills the Node agent and starts it again, as systemd
+// does: what it kept in memory is gone, what is on its machine stays.
+func (fa *fakeNodeAgent) restartProcess() {
+	fa.t.Helper()
+	fa.killed <- struct{}{}
+	fa.mu.Lock()
+	kill, before := fa.kill, fa.proxy
+	fa.mu.Unlock()
+	kill()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		fa.mu.Lock()
+		started := fa.proxy != before
+		fa.mu.Unlock()
+		if started {
+			return
+		}
+		if time.Now().After(deadline) {
+			fa.t.Fatal("the Node agent never started again")
+		}
+	}
+}
+
+// proxied is what the agent's proxy answered.
+type proxied struct {
+	status         int
+	location, body string
+}
+
+// request sends GET / for host to the agent's proxy, as a visitor
+// whose DNS points host at its machine does.
+func (fa *fakeNodeAgent) request(host string) proxied {
+	fa.mu.Lock()
+	p := fa.proxy
+	fa.mu.Unlock()
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String()}
 }
 
 // agentOption changes the agent before it starts.
@@ -113,7 +166,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan"), packages: &fakePackages{}}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan"), packages: &fakePackages{}, publicIP: &fakePublicIP{}, certs: newFakeCertificates(s.t), health: &fakeHealth{}, killed: make(chan struct{}, 1)}
 	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
 	restarted := make(chan struct{}, 1)
 	// agent is the Node agent as it starts from its binary, of version
@@ -128,7 +181,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			Trusts:       trusting(dashtls.KeyPin(s.srv.Certificate())),
 			ProcRoot:     proc,
 			DockerSocket: filepath.Join(proc, "no-docker.sock"),
-			Node:         &nodeinfo.AgentReader{Host: fa.host, Docker: fa.docker, Now: s.clock.Now},
+			Node:         &nodeinfo.AgentReader{Host: fa.host, Docker: fa.docker, PublicIP: fa.publicIP, Now: s.clock.Now},
 			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
 				if err == nil {
@@ -148,6 +201,11 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 				return nil
 			},
 		}
+		a.Certificates, a.Health = fa.certs, fa.health
+		fa.mu.Lock()
+		fa.proxy = proxy.New(slog.New(slog.DiscardHandler), a.HasCertificate)
+		a.Proxy = fa.proxy
+		fa.mu.Unlock()
 		for _, opt := range opts {
 			opt(a)
 		}
@@ -165,11 +223,18 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	go func() {
 		defer close(done)
 		for {
-			a.Run(ctx)
+			run, kill := context.WithCancel(ctx)
+			fa.mu.Lock()
+			fa.kill = kill
+			fa.mu.Unlock()
+			a.Run(run)
+			kill()
 			select {
 			case <-restarted:
 				bin, _ := os.ReadFile(fa.executable)
 				a = agent(strings.TrimPrefix(string(bin), binaryOf("")))
+			case <-fa.killed:
+				a = agent(a.Version)
 			default:
 				return
 			}
@@ -320,11 +385,23 @@ func (fa *fakeNodeAgent) dialled() int {
 // as its SHA-256 as Pantalan keeps it.
 func (s *seam) addBuildNode() (id, secret string) {
 	s.t.Helper()
+	return s.addNodeOf(domain.NodeRoleBuild)
+}
+
+// addAppNode stores a ready added App Node, as addBuildNode stores a
+// Build Node.
+func (s *seam) addAppNode() (id, secret string) {
+	s.t.Helper()
+	return s.addNodeOf(domain.NodeRoleApp)
+}
+
+func (s *seam) addNodeOf(role domain.NodeRole) (id, secret string) {
+	s.t.Helper()
 	secret = rand.Text()
 	sum := sha256.Sum256([]byte(secret))
-	n := domain.Node{ID: domain.NewID(), Role: domain.NodeRoleBuild, State: domain.NodeReady}
+	n := domain.Node{ID: domain.NewID(), Role: role, State: domain.NodeReady}
 	if err := s.store.AddNode(s.t.Context(), n, hex.EncodeToString(sum[:])); err != nil {
-		s.t.Fatalf("add a Build Node: %v", err)
+		s.t.Fatalf("add a Node: %v", err)
 	}
 	return n.ID, secret
 }

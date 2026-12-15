@@ -14,10 +14,11 @@ import (
 // the pantalan binary carries (deploy.PrepareNode) on a server other than
 // the one the installer runs on, the way Node setup runs them.
 
-// prepareNode runs deploy.PrepareNode(arch) on n as root, piped into sh.
+// prepareNode runs deploy.PrepareNode(arch, "build") on n as root, piped
+// into sh.
 func prepareNode(t *testing.T, n Node, arch string) Result {
 	t.Helper()
-	r := n.Run(t, Cmd{Script: "sh -s", Stdin: deploy.PrepareNode(arch), Timeout: 10 * time.Minute})
+	r := n.Run(t, Cmd{Script: "sh -s", Stdin: deploy.PrepareNode(arch, "build"), Timeout: 10 * time.Minute})
 	t.Logf("preparing the Node exited %d:\n%s", r.Code, r.Output())
 	return r
 }

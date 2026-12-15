@@ -487,7 +487,11 @@ from the `die`; an `oom` and its `die` within 10 s are one Crash. The
 stops Pantalan makes itself aren't: the services get the runtime through
 `UsageService.ExpectingStops`, which records each `Stop`, `Remove` and
 `RemoveLabelled` while it runs (and 5 s either side), and a `die` of
-that container in it is expected. A Crash makes no Notification.
+that container in it is expected. A Crash that isn't an out-of-memory
+kill (which has its own Notification) makes a `crashed` Notification,
+`<name> in <project> crashed with exit code N`. On an added App Node the
+same is heard from its Docker's event stream, read through its Node
+agent's link while it is connected.
 
 ### Nodes
 
@@ -499,15 +503,26 @@ made the table put it there, so a fresh install and an upgrade both have
 it. It can't be removed: `NodeService.Remove` refuses it with a 409.
 
 - `GET /api/v1/nodes`: every Node, the one Pantalan is installed on
-  first, with its `id`, `role`, the `hostname` it reports, and its
-  `status`, `host` and `host_error` read as `GET /api/v1/node` reads
-  them (wire type `NodeListItem`), so they agree with the Overview.
-- `DELETE /api/v1/nodes/{id}`: 409 for the App Node.
+  first, with its `id`, `role`, its `name` (its Node name), the
+  `hostname` it reports, and its `status`, `host` and `host_error`
+  read as `GET /api/v1/node` reads them (wire type `NodeListItem`), so
+  they agree with the Overview.
+- `PUT /api/v1/nodes/{id}`: renames any Node (`{"name": ...}`), and
+  changes nothing else; 409 on `name` when another Node has it without
+  regard to case, 400 when it is empty once trimmed.
+- `DELETE /api/v1/nodes/{id}`: 409 for the Node Pantalan is installed
+  on, for a Node being set up, and for an App Node a Project is on
+  (ADR 0014).
+- `PUT /api/v1/nodes/{id}/public-ip`: sets an added App Node's Public IP
+  (`{"public_ip": ...}`, an IPv4 address, or empty for the one its Node
+  agent reports), the target of its Domains' DNS A records; 409 for the
+  Node Pantalan is installed on (`PANTALAN_PUBLIC_IP` sets it) and for a
+  Build Node.
 - `GET /api/v1/nodes/new`: Pantalan's SSH public key and the address the
   Node agent connects to unless the Admin changes it (the Public IP and the
   Dashboard port).
-- `POST /api/v1/nodes`: adds a Build Node (202); 409 when there is one
-  already. It signs in with `private_key` when given, else saved key
+- `POST /api/v1/nodes`: adds a Node of `role` `app` or `build` (202);
+  409 for a second Build Node. It signs in with `private_key` when given, else saved key
   `ssh_key_id`, else Pantalan's.
 - `GET /api/v1/ssh-keys`: Pantalan's key (ID `pantalan`) then the saved
   ones (`ssh_keys` table), never with a private key; `POST` saves one
@@ -580,6 +595,53 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
   a Node is ready while it has one. The link drops when the network does,
   and when Pantalan stops. The agent then reconnects by itself, after 1 s
   and up to 30 s between tries.
+
+### App Nodes
+
+A Project lives on one App Node, picked when it is created (`node_id`,
+the Node Pantalan is installed on when absent) and stored on it and on
+each of its Deployments; all its Apps and Databases run there
+([ADR 0014](adr/0014-a-project-lives-on-one-app-node.md)). An App moves
+only by moving to a Project on another App Node, and only without
+Volumes; the update's answer then has `moved_to_public_ip`, which the
+Dashboard shows as where to point its Domains' DNS.
+
+- **Setup.** As a Build Node's, and also refused while ports 80 or 443
+  are in use or its `/etc/docker/daemon.json` turns live-restore off;
+  live-restore is turned on in it otherwise, so its Apps keep running
+  while its Docker is upgraded.
+- **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
+  Usage reader): the first Node's Docker, or an added Node's Docker
+  reached through its Node agent's link (`Link.DialDocker`), made once
+  per Node. `Runtimes.Project` is a Project's. The Deployer, the
+  Databases, the admin tools, Usage and live stats all go through it; a
+  Node whose agent isn't connected fails with `ErrNotConnected`.
+- **Images.** Builds stay where they are (the first Node or the Build
+  Node). For an added App Node the image is then sent: `docker save`
+  on the first Node piped into `docker load` there, logged as `==> sending
+  the image to the App Node <name>`, and removed from the first Node.
+- **Domains.** Each added App Node's Node agent runs a proxy of its own on
+  ports 80 and 443 and gets its Domains' Certificates itself. Pantalan
+  sends it its whole table (`NodeDomain`s: the Domains of the Apps live
+  there, and those of its Projects' Apps not live anywhere, for their
+  Certificates) on each change and each time it connects, since it keeps
+  them in memory only. A moving App stays served on its old Node until
+  it is live on the new one. Health checks run on the Node, where the
+  upstream is on its loopback.
+- **The link's endpoints**, beside `/docker`: `/reading` (host and
+  Docker readings), `/domains` (the table), `/health` (wait for an
+  upstream), `/certificate` (obtain, read, forget one), `/traffic`
+  (take the Traffic counted since the last take, read each minute for
+  the Usage history), `/loopback?port=` (a connection to a port on the
+  Node's loopback, which the admin tools' proxy dials), `/remove`,
+  `/replace` and `/upgrade-docker`.
+- **A dropped link.** A Certificate request cut off by it waits for the
+  Node to connect again rather than failing. Deployments a restart cut
+  off there are failed at startup, and their containers removed once the
+  Node agent is back.
+- **Capacity.** `GET /api/v1/databases/capacity?project_id=` gives the
+  CPUs and memory of the Project's App Node and what its Databases and
+  Apps have committed; 400 on `project_id` for an unknown Project.
 
 ### Builds on the Build Node
 
@@ -770,8 +832,9 @@ network or a read of its volume.
   Deployer follows those labelled `pantalan.app` the same way: each is
   recorded on its App until dismissed or a new Deployment goes live
   (saving Limits keeps it: they apply from the next Deployment).
-- **Usage.** `GET /api/v1/databases/{id}/stats` is the Node overview's
-  containers read narrowed to the Database's running container, found by
+- **Usage.** `GET /api/v1/databases/{id}/stats` (and an App's) is read
+  on the Project's App Node: the Node overview's containers read narrowed
+  to the Database's running container, found by
   its `pantalan.database` label as the containers tab finds an App's, so
   it stays inside that exception: no rule, only data to render.
 
@@ -794,7 +857,9 @@ Admin on the Dashboard, whose API refuses cross-origin requests on every
 state-changing route. Every request needs a live Dashboard session and no
 `Authorization` header. The proxy strips the session cookie and forwards
 the path unchanged (`/pgadmin/<project>/`, `/phpmyadmin/<project>/`) to the
-tool's port, published on the Node's loopback; a request it proxies, a
+tool's port, published on the loopback of the Project's App Node (on an
+added one, dialled through its Node agent's `/loopback`, one connection
+per request); a request it proxies, a
 WebSocket included, ends within a minute of its session ending, as a log
 stream does. While the tool doesn't answer yet, the proxy answers a
 Starting page that reloads every 2 s. `GET /api/v1/databases/{id}/admin-tool`
@@ -892,7 +957,7 @@ uploads and publishes last.
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
-| `internal/nodelink` | Both ends of a Node agent's link: `Endpoint` and `Upgrade` (Pantalan's end, a `Link`) and `Agent` (`pantalan agent`'s end) |
+| `internal/nodelink` | Both ends of a Node agent's link: `Endpoint` and `Upgrade` (Pantalan's end, a `Link`: Docker, readings, Domains, health, Certificates, Traffic, loopback) and `Agent` (`pantalan agent`'s end, with an added App Node's proxy) |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |

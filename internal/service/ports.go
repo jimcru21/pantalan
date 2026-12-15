@@ -93,7 +93,18 @@ type NodeRepository interface {
 	// NodeBySecret returns domain.ErrNotFound when no Node's secret has
 	// the SHA-256 secretSHA256.
 	NodeBySecret(ctx context.Context, secretSHA256 string) (domain.Node, error)
+	// SetNodeHostname records the hostname Node id reports; the first
+	// one it reports names it, unless it was renamed or the name is taken.
 	SetNodeHostname(ctx context.Context, id, hostname string) error
+	// SetNodePublicIP records the Public IP the Admin set for added Node
+	// id, "" for none.
+	SetNodePublicIP(ctx context.Context, id, ip string) error
+	// NameFirstNode names the Node Pantalan is installed on hostname,
+	// unless it has a name already.
+	NameFirstNode(ctx context.Context, hostname string) error
+	// RenameNode answers a *domain.FieldError conflict when another Node
+	// has the name, domain.ErrNotFound when there is no Node id.
+	RenameNode(ctx context.Context, id, name string) error
 	SetNodeState(ctx context.Context, id string, state domain.NodeState) error
 	// SetUpNode records that added Node n, set up again, is ready at its
 	// addresses with a new secret, kept as its SHA-256 in hex.
@@ -157,6 +168,9 @@ type NodeLink interface {
 	// DialDocker opens a connection to the Node's Docker Engine API,
 	// which implements CloseWrite; ending ctx ends it.
 	DialDocker(ctx context.Context) (io.ReadWriteCloser, error)
+	// DialLoopback opens a connection to port on the Node's loopback, as
+	// DialDocker does.
+	DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error)
 	// Read is what the Node agent reads of its Node now.
 	Read(ctx context.Context) (NodeAgentReading, error)
 	// Remove tells the Node agent its Node is removed: it takes itself
@@ -169,6 +183,29 @@ type NodeLink interface {
 	// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
 	// and returns the version Docker reports after.
 	UpgradeDocker(ctx context.Context) (version string, err error)
+	// ServeDomains has an added App Node's proxy serve table, all the
+	// Domains it serves, in place of what it served before.
+	ServeDomains(ctx context.Context, table []NodeDomain) error
+	// TakeTraffic takes what the App Node's proxy counted (TrafficCounter).
+	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
+	// WaitHealthy waits, on the App Node, until upstream answers HTTP, as
+	// HealthChecker.Wait does.
+	WaitHealthy(ctx context.Context, upstream string) error
+	// Certificates are the App Node's own (ADR 0006): requested, held and
+	// forgotten there, so their private keys never cross the link.
+	Certificates
+}
+
+// NodeDomain is one Domain an added App Node serves: it routes to
+// Upstream, or redirects to RedirectTo, or neither while its App isn't
+// live there or it is off; and gets its Certificate from Authority,
+// AuthorityNone when it gets none.
+type NodeDomain struct {
+	Hostname   string
+	AppID      string
+	Upstream   string
+	RedirectTo string
+	Authority  domain.CertificateAuthority
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over
@@ -182,6 +219,9 @@ type NodeAgentReading struct {
 	// CPU is the busy share of all its CPUs (1 is all of them); nil
 	// until the host has two samples.
 	CPU *float64
+	// PublicIP is the Node's Public IP as the first Node's is found, ""
+	// while it is unknown.
+	PublicIP string
 }
 
 type DatabaseRepository interface {
@@ -397,6 +437,13 @@ type Runtime interface {
 	// RemoveImages removes every tag of repository, and so each image
 	// that has no other tag. It succeeds when there is none.
 	RemoveImages(ctx context.Context, repository string) error
+	// SaveImage writes image, a tar archive with its tag, to w; LoadImage
+	// loads the images of such an archive, with their tags.
+	SaveImage(ctx context.Context, image string, w io.Writer) error
+	LoadImage(ctx context.Context, archive io.Reader) error
+	// RemoveImage removes the tag image, and so the image if it has no
+	// other tag.
+	RemoveImage(ctx context.Context, image string) error
 	// EnsureNetwork creates the bridge network name with labels, and
 	// succeeds when it exists already. Its errors read well on their own.
 	EnsureNetwork(ctx context.Context, name string, labels map[string]string) error

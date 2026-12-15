@@ -24,6 +24,9 @@ type LiveMover interface {
 	// Reconnect moves the App's live container from before's Project or
 	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
+	// Move moves the App from before's Project to after's, on another App
+	// Node, deploying its live revision there, and saves the edit (save).
+	Move(ctx context.Context, before, after domain.App, save func() error) error
 	// ChangeVolumes stores a change to the App's Volumes (change, given
 	// the App as it is before). No two changes, nor a change and the
 	// deletion of removed Volumes' files after a go-live, run at once.
@@ -35,13 +38,13 @@ type AppService struct {
 	projects ProjectRepository
 	live     LiveMover
 	certs    *CertificateService
-	// nodeTotals is Runtime.NodeTotals: what the Node has, which no
-	// Limit may exceed.
-	nodeTotals func(ctx context.Context) (cpus int, memory int64, err error)
+	// nodeTotals is Runtime.NodeTotals of App Node nodeID: what it has,
+	// which no Limit may exceed.
+	nodeTotals func(ctx context.Context, nodeID string) (cpus int, memory int64, err error)
 	now        func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, nodeTotals func(context.Context) (int, int64, error)) *AppService {
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
 	return &AppService{apps: apps, projects: projects, live: live, certs: certs, nodeTotals: nodeTotals, now: time.Now}
 }
 
@@ -87,8 +90,15 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	if err := settings.Validate(); err != nil {
 		return domain.App{}, err
 	}
+	// Checked before Reconnect, which would make an unknown Project a network.
+	to, err := s.projects.GetProject(ctx, settings.ProjectID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.App{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", settings.ProjectID))
+	} else if err != nil {
+		return domain.App{}, err
+	}
 	if settings.CPULimit != nil || settings.MemoryLimitMB != nil {
-		cpus, memory, err := s.nodeTotals(ctx)
+		cpus, memory, err := s.nodeTotals(ctx, to.NodeID)
 		if err != nil {
 			return domain.App{}, fmt.Errorf("read the Node's totals: %w", err)
 		}
@@ -96,18 +106,17 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 			return domain.App{}, err
 		}
 	}
-	if before.ProjectID != settings.ProjectID {
-		// Checked before Reconnect, which would make the unknown Project a network.
-		if _, err := s.projects.GetProject(ctx, settings.ProjectID); errors.Is(err, domain.ErrNotFound) {
-			return domain.App{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", settings.ProjectID))
-		} else if err != nil {
-			return domain.App{}, err
-		}
+	from, err := s.projects.GetProject(ctx, before.ProjectID)
+	if err != nil {
+		return domain.App{}, err
 	}
 	save := func() error { return s.apps.UpdateApp(ctx, settings) }
-	if before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name) {
+	switch {
+	case from.NodeID != to.NodeID:
+		err = s.live.Move(ctx, before, settings, save)
+	case before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name):
 		err = s.live.Reconnect(ctx, before, settings, save)
-	} else {
+	default:
 		err = save()
 	}
 	if err != nil {
@@ -142,7 +151,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 		if err := s.apps.AddDomain(ctx, appID, d); err != nil {
 			return err
 		}
-		s.certs.Track(ctx, d)
+		s.certs.Track(ctx, app.ProjectID, d)
 		return nil
 	})
 	if err != nil {
@@ -164,7 +173,7 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
 			return err
 		}
-		return s.certs.Drop(ctx, hostname)
+		return s.certs.Drop(ctx, app.ProjectID, hostname)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
@@ -214,7 +223,7 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		if err := s.apps.UpdateDomain(ctx, appID, d); err != nil {
 			return err
 		}
-		s.certs.Track(ctx, d)
+		s.certs.Track(ctx, app.ProjectID, d)
 		return nil
 	})
 	if err != nil {
@@ -236,7 +245,7 @@ func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname strin
 	if !ok {
 		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
 	}
-	if err := s.certs.Retry(ctx, d); err != nil {
+	if err := s.certs.Retry(ctx, app.ProjectID, d); err != nil {
 		return domain.App{}, err
 	}
 	return s.Get(ctx, appID)

@@ -44,7 +44,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if !ok || n.State != domain.NodeReady || b.onBuildNode == nil {
 		return b.local.Build(ctx, req)
 	}
-	name := nodeName(n)
+	name := n.Name
 	err = b.nodes.awaitConnected(ctx, n.ID, func() {
 		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to connect\n", name)
 	})
@@ -54,7 +54,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		})
 	}
 	if err == nil && !b.nodes.Connected(n.ID) {
-		err = errNotConnected
+		err = ErrNotConnected
 	}
 	if err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
@@ -104,7 +104,7 @@ const buildAgentWait = 30 * time.Second
 
 // awaitConnected waits up to buildAgentWait for Node id's Node agent to
 // connect, having called waiting once if it isn't, unless it is replacing
-// itself. err is errNotConnected when it doesn't, or ctx's when ctx ends
+// itself. err is ErrNotConnected when it doesn't, or ctx's when ctx ends
 // first.
 func (s *NodeService) awaitConnected(ctx context.Context, id string, waiting func()) error {
 	var deadline <-chan time.Time
@@ -124,15 +124,15 @@ func (s *NodeService) awaitConnected(ctx context.Context, id string, waiting fun
 		select {
 		case <-changed: // Connect wakes it, through versionLocked
 		case <-deadline:
-			return errNotConnected
+			return ErrNotConnected
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
 }
 
-// errNotConnected is a Node whose Node agent isn't connected.
-var errNotConnected = errors.New("its Node agent isn't connected")
+// ErrNotConnected is a Node whose Node agent isn't connected.
+var ErrNotConnected = errors.New("its Node agent isn't connected")
 
 // buildNode is the Build Node, whatever its state; ok is false when
 // there is none.
@@ -175,6 +175,20 @@ func (s *NodeService) DialBuildNode(ctx context.Context) (io.ReadWriteCloser, er
 // opened through the Build Node's Node agent; when either end closes it,
 // or ctx ends, both do, so a build stopped here stops there.
 func (s *NodeService) ServeBuildNodeDocker(ctx context.Context, ln net.Listener, log *slog.Logger) {
+	s.serveDocker(ctx, ln, log, s.DialBuildNode, &s.linkSent, &s.linkReceived)
+}
+
+// ServeDocker serves added App Node id's Docker on ln, as
+// ServeBuildNodeDocker serves the Build Node's: its Runtime points the
+// docker CLI at it.
+func (s *NodeService) ServeDocker(ctx context.Context, id string, ln net.Listener, log *slog.Logger) {
+	dial := func(ctx context.Context) (io.ReadWriteCloser, error) { return s.DialDocker(ctx, id) }
+	s.serveDocker(ctx, ln, log, dial, new(atomic.Int64), new(atomic.Int64))
+}
+
+// serveDocker pipes each connection to ln to one dial opens, counting
+// the bytes sent and received.
+func (s *NodeService) serveDocker(ctx context.Context, ln net.Listener, log *slog.Logger, dial func(context.Context) (io.ReadWriteCloser, error), sent, received *atomic.Int64) {
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
 	var conns sync.WaitGroup
@@ -188,22 +202,22 @@ func (s *NodeService) ServeBuildNodeDocker(ctx context.Context, ln net.Listener,
 			defer c.Close()
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			node, err := s.DialBuildNode(ctx)
+			node, err := dial(ctx)
 			if err != nil {
-				log.Warn("a build can't reach the Build Node's Docker", "err", err)
+				log.Warn("can't reach a Node's Docker", "err", err)
 				return
 			}
 			defer node.Close()
 			context.AfterFunc(ctx, func() { c.Close() })
 			go func() {
-				io.Copy(node, counted{c, &s.linkSent})
+				io.Copy(node, counted{c, sent})
 				if cw, ok := node.(interface{ CloseWrite() error }); ok {
 					cw.CloseWrite()
 				} else {
 					node.Close()
 				}
 			}()
-			io.Copy(c, counted{node, &s.linkReceived})
+			io.Copy(c, counted{node, received})
 		})
 	}
 }
@@ -219,13 +233,4 @@ func (c counted) Read(p []byte) (int, error) {
 	k, err := c.r.Read(p)
 	c.n.Add(int64(k))
 	return k, err
-}
-
-// nodeName is the name an added Node is known by: the hostname it
-// reports, or the address it was added by until it has reported one.
-func nodeName(n domain.Node) string {
-	if n.Hostname != "" {
-		return n.Hostname
-	}
-	return n.Address
 }

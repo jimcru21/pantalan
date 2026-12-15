@@ -11,6 +11,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -401,6 +402,76 @@ func TestANodeOfAnotherArchitectureIsRefusedBeforeItsDocker(t *testing.T) {
 		pkg_installed() { echo "not stubbed: pkg_installed $*" >&2; exit 97; }
 		prepare_node arm64`)
 	assertDecision(t, r, 1, "pantalan-install: this server is amd64, and Pantalan's Node is arm64: a Node Pantalan adds must have the same architecture.")
+}
+
+// An App Node's proxy needs ports 80 and 443, and its Apps must keep
+// running through Docker's upgrades: its setup stops, before its Docker is
+// looked at, while either port is in use or its own daemon.json turns
+// live-restore off. A Build Node needs neither.
+func TestAnAppNodeIsRefusedBeforeItsDockerWhileItsPortsAreInUseOrLiveRestoreIsOff(t *testing.T) {
+	const docker = "Docker looked at"
+	for _, c := range []struct {
+		name, role, stubs, daemonJSON string
+		code                          int
+		want                          string
+	}{
+		{name: "free", role: "app", want: docker},
+		{name: "port 80 in use", role: "app", stubs: `port_holder() { [ "$1" != 80 ] || echo nginx; }`, code: 1,
+			want: "pantalan-install: port 80 is in use by nginx, and an App Node's proxy needs it"},
+		{name: "port 443 in use", role: "app", stubs: `port_holder() { [ "$1" != 443 ] || echo caddy; }`, code: 1,
+			want: "pantalan-install: port 443 is in use by caddy, and an App Node's proxy needs it"},
+		{name: "port 80 held by Pantalan's Node agent", role: "app", stubs: `port_holder() { [ "$1" != 80 ] || echo pantalan; }`, want: docker},
+		{name: "a daemon.json without live-restore", role: "app", daemonJSON: "{\"log-driver\": \"local\"}\n", want: docker},
+		{name: "a daemon.json turning live-restore off", role: "app", daemonJSON: "{\"live-restore\":false}\n", code: 1,
+			want: "pantalan-install: /etc/docker/daemon.json turns live-restore off"},
+		{name: "a daemon.json with live-restore", role: "app", daemonJSON: "{\n  \"live-restore\" : true\n}\n", want: docker},
+		{name: "a Build Node", role: "build", stubs: `port_holder() { echo nginx; }`, daemonJSON: "{}\n", want: docker},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{"etc/os-release": "ID=debian\nVERSION_ID=\"12\"\n", "run/systemd/system/.keep": ""}
+			if c.daemonJSON != "" {
+				files["etc/docker/daemon.json"] = c.daemonJSON
+			}
+			r := runSourced(t, files, `
+				dpkg_arch() { echo amd64; }
+				classify_docker() { echo "`+docker+`"; exit 0; }
+				`+c.stubs+`
+				prepare_node amd64 `+c.role)
+			assertDecision(t, r, c.code, c.want)
+			if c.code != 0 && strings.Contains(r.Output(), docker) {
+				t.Errorf("the refused App Node's Docker was looked at:\n%s", r.Output())
+			}
+		})
+	}
+}
+
+// An App Node's Docker gets live-restore turned on in its daemon.json,
+// made when it has none, and Docker reloads it; one that turns it on
+// already is left as it is.
+func TestAnAppNodesDockerGetsLiveRestoreTurnedOn(t *testing.T) {
+	const stubs = `
+		TMP_DIR=$HOST_ROOT LOG_FILE=/dev/null
+		systemctl() { echo "systemctl $*" >>"$HOST_ROOT/ran"; }
+		turn_on_live_restore
+		cat "$HOST_ROOT/etc/docker/daemon.json"
+		cat "$HOST_ROOT/ran" 2>/dev/null || :`
+	r := runSourced(t, nil, stubs)
+	assertDecision(t, r, 0, "\"live-restore\": true", "systemctl reload docker.service")
+
+	r = runSourced(t, map[string]string{"etc/docker/daemon.json": "{\"live-restore\": true, \"log-driver\": \"local\"}\n"}, stubs)
+	if r.Code != 0 || r.Stdout != "{\"live-restore\": true, \"log-driver\": \"local\"}\n" {
+		t.Errorf("with a daemon.json of its own: exit %d, printed %q; want it left as it was and Docker not reloaded", r.Code, r.Output())
+	}
+
+	for _, own := range []string{"{\n  \"log-driver\": \"local\"\n}\n", "{ }\n", ""} {
+		r = runSourced(t, map[string]string{"etc/docker/daemon.json": own}, stubs)
+		config, ran, _ := strings.Cut(r.Stdout, "systemctl")
+		var got map[string]any
+		if err := json.Unmarshal([]byte(config), &got); err != nil || got["live-restore"] != true ||
+			strings.Contains(own, "log-driver") && got["log-driver"] != "local" || ran != " reload docker.service\n" {
+			t.Errorf("with the daemon.json %q: exit %d, printed %q; want it kept, with live-restore on, and Docker reloaded", own, r.Code, r.Output())
+		}
+	}
 }
 
 func TestTheStoredFirewallModeWinsAndNoFirewallSetsItOnce(t *testing.T) {

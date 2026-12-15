@@ -77,6 +77,20 @@ export interface App extends domain.App {
   state: domain.AppState;
   internal_name: string;
   env_names: string[];
+  /**
+   * PublicIP is that of the App Node the App's Project is on, which its
+   * Domains' A records must point at; missing while it is unknown, and
+   * in the list of Apps.
+   */
+  public_ip?: string;
+}
+/**
+ * UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when
+ * the edit moved it to a Project on another App Node, that Node's Public
+ * IP, which its Domains' A records must now point at ("" while unknown).
+ */
+export interface UpdatedApp extends App {
+  moved_to_public_ip?: string;
 }
 /**
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
@@ -260,6 +274,10 @@ export interface GitHubWebhookURLRequest {
  */
 export interface Node {
   /**
+   * Name is the Node name of the Node Pantalan is installed on.
+   */
+  name: string;
+  /**
    * IP is the Node address the request came in on.
    */
   ip: string;
@@ -292,6 +310,10 @@ export interface NodeListItem {
   id: string;
   role: domain.NodeRole;
   /**
+   * Name is its Node name, which names it everywhere.
+   */
+  name: string;
+  /**
    * Hostname is the one the Node reports.
    */
   hostname: string;
@@ -312,8 +334,10 @@ export interface NodeListItem {
    */
   address?: string;
   /**
-   * PublicIP is the Public IP of the Node Pantalan is installed on,
-   * missing while it is unknown and for an added Node.
+   * PublicIP is an App Node's Public IP, which its Domains' A records
+   * point at: for an added one, the one the Admin set, else the one its
+   * Node agent reports. Missing while it is unknown and for the Build
+   * Node.
    */
   public_ip?: string;
 }
@@ -335,12 +359,16 @@ export interface NewBuildNode {
   agent_address: string;
 }
 /**
- * AddBuildNode is POST /api/v1/nodes: the server to add as a Build Node.
- * It answers 202 with the Node, whose setup's log streams at
+ * AddNode is POST /api/v1/nodes: the server to add as a Node of Role. It
+ * answers 202 with the Node, whose setup's log streams at
  * /api/v1/nodes/{id}/setup/stream. POST /api/v1/nodes/{id}/setup takes
- * it too, to set an added Node up again.
+ * it too, to set an added Node up again; that keeps its role.
  */
-export interface AddBuildNode {
+export interface AddNode {
+  /**
+   * Role is "app" or "build". There is at most one Build Node.
+   */
+  role?: domain.NodeRole;
   host: string;
   /**
    * SSHPort is 22 when it is 0.
@@ -361,6 +389,14 @@ export interface AddBuildNode {
    * Pantalan's own.
    */
   ssh_key_id?: string;
+}
+/**
+ * NodeSettings is PUT /api/v1/nodes/{id}: the Node's new Node name,
+ * unique among Nodes without regard to case and not empty, with its
+ * leading and trailing spaces trimmed. It answers 200 with the Node.
+ */
+export interface NodeSettings {
+  name: string;
 }
 /**
  * SaveSSHKey is POST /api/v1/ssh-keys: a private key, with no
@@ -396,6 +432,21 @@ export interface NodeDetail extends NodeListItem {
    */
   docker_upgraded_at?: any /* time.Time */;
   docker_upgrade_error?: string;
+  /**
+   * PublicIPOverride is the Public IP the Admin set for an added App
+   * Node (SetNodePublicIP); missing when its Node agent's is used.
+   */
+  public_ip_override?: string;
+}
+/**
+ * SetNodePublicIP is PUT /api/v1/nodes/{id}/public-ip: the IPv4 address
+ * an added App Node's Domains point at, in place of the one its Node
+ * agent reports; "" goes back to that one. It answers with the
+ * NodeDetail. The Node Pantalan is installed on and the Build Node are
+ * refused with a 409.
+ */
+export interface SetNodePublicIP {
+  public_ip: string;
 }
 /**
  * NodeStatus is the status dot: its level and the reasons for it.
@@ -719,11 +770,19 @@ export interface NotificationWebhookURL {
 // source: projects.go
 
 /**
- * ProjectSettings is the body of POST /api/v1/projects and of
- * PUT /api/v1/projects/{id} (a rename).
+ * ProjectSettings is the body of PUT /api/v1/projects/{id} (a rename).
  */
 export interface ProjectSettings {
   name: string;
+}
+/**
+ * NewProject is the body of POST /api/v1/projects: its name, and the App
+ * Node it runs on, the Node Pantalan is installed on when empty. Only
+ * creation sets the App Node.
+ */
+export interface NewProject {
+  name: string;
+  node_id?: string;
 }
 
 //////////

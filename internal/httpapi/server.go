@@ -32,8 +32,10 @@ type Deps struct {
 	// Databases runs the Projects' Databases.
 	Databases *service.DatabaseService
 	Deployer  *service.Deployer
-	AppLogs   *service.AppLogs
-	GitHub    *service.GitHubService
+	// Runtimes are the App Nodes' Docker, for their containers' stats.
+	Runtimes *service.Runtimes
+	AppLogs  *service.AppLogs
+	GitHub   *service.GitHubService
 	// Notifications are the Admin's Notifications.
 	Notifications *service.NotificationService
 	// Usage answers the Usage history of Apps, Databases and the Node.
@@ -90,7 +92,9 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}/setup/stream", h.streamNodeSetup)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
+	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
+	api.HandleFunc("PUT /api/v1/nodes/{id}/public-ip", h.setNodePublicIP)
 	api.HandleFunc("GET /api/v1/ssh-keys", h.listSSHKeys)
 	api.HandleFunc("POST /api/v1/ssh-keys", h.saveSSHKey)
 	api.HandleFunc("DELETE /api/v1/ssh-keys/{id}", h.deleteSSHKey)

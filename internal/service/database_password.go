@@ -28,10 +28,14 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	if err := s.refuseBusy(id); err != nil {
 		return err
 	}
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return err
+	}
 	// Once the engine has the new password, store it whatever the
 	// request does: the engine and the store must not disagree.
 	ctx = context.WithoutCancel(ctx)
-	code, out, err := s.deps.Runtime.Exec(ctx, databaseContainerName(id), PasswordCommand(db, password))
+	code, out, err := rt.Exec(ctx, databaseContainerName(id), PasswordCommand(db, password))
 	switch {
 	case err != nil:
 		return fmt.Errorf("change the password: %w", err)

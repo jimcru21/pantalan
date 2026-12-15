@@ -17,7 +17,7 @@ import { SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
  * while a Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
-  const node = useNodeCapacity().data;
+  const node = useNodeCapacity(db.project_id).data;
   const change = useChangeSize(db.id);
   const linked = useLinkedApps(db);
   const [picked, setPicked] = useState<string>();
