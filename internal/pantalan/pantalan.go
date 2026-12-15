@@ -350,7 +350,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Runtimes:        runtimes,
 		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:          github,
-		Cloudflare:      service.NewCloudflareService(store, e.Cloudflare),
+		Cloudflare:      service.NewCloudflareService(store, e.Cloudflare, dns),
 		Notifications:   notifications,
 		Usage:           usage,
 		Sessions:        admins,

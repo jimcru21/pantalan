@@ -8,9 +8,12 @@ import (
 
 // CloudflareConnection is the body of every answer of
 // /api/v1/cloudflare-connection: the Connection, null when there is
-// none. Its token is never in it.
+// none, and the hostnames of the Domains whose DNS record Pantalan keeps
+// through it, which removing it leaves to the Admin. Its token is never
+// in it.
 type CloudflareConnection struct {
 	Connection *domain.CloudflareConnection `json:"connection" tstype:"domain.CloudflareConnection | null,required"`
+	Domains    []string                     `json:"domains"`
 }
 
 // CloudflareTokenRequest is the body of PUT /api/v1/cloudflare-connection
@@ -59,7 +62,7 @@ func (h *handler) writeCloudflareConnection(w http.ResponseWriter, c domain.Clou
 		h.writeError(w, err)
 		return
 	}
-	out := CloudflareConnection{}
+	out := CloudflareConnection{Domains: h.deps.Cloudflare.Domains()}
 	if ok {
 		out.Connection = &c
 	}

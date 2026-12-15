@@ -38,7 +38,10 @@ describe("the Cloudflare Connection panel", () => {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
-          json<CloudflareConnection>({ connection: aliceToken(["SSL and Certificates Edit"]) }),
+          json<CloudflareConnection>({
+            connection: aliceToken(["SSL and Certificates Edit"]),
+            domains: [],
+          }),
       },
     });
     const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
@@ -55,12 +58,12 @@ describe("the Cloudflare Connection panel", () => {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
-          json<CloudflareConnection>({ connection: saved }),
+          json<CloudflareConnection>({ connection: saved, domains: [] }),
         "POST /api/v1/cloudflare-connection/check": () =>
           json<Checked>(aliceToken(["Zone Settings Read"])),
         "PUT /api/v1/cloudflare-connection": () => {
           saved = aliceToken(["Zone Settings Read"]);
-          return json<CloudflareConnection>({ connection: saved });
+          return json<CloudflareConnection>({ connection: saved, domains: [] });
         },
       },
     });
@@ -91,7 +94,8 @@ describe("the Cloudflare Connection panel", () => {
     const { user } = renderApp("/settings", {
       api: {
         ...settingsApi,
-        "GET /api/v1/cloudflare-connection": () => json<CloudflareConnection>({ connection: null }),
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection: null, domains: [] }),
         "POST /api/v1/cloudflare-connection/check": () => json<Checked>(aliceToken(["DNS Edit"])),
         "PUT /api/v1/cloudflare-connection": () =>
           json<ErrorResponse>({ error: refusal, field: "token" }, { status: 400 }),
@@ -112,10 +116,13 @@ describe("the Cloudflare Connection panel", () => {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
-          json<CloudflareConnection>({ connection: aliceToken(["SSL and Certificates Edit"]) }),
+          json<CloudflareConnection>({
+            connection: aliceToken(["SSL and Certificates Edit"]),
+            domains: [],
+          }),
         "POST /api/v1/cloudflare-connection/check": () => json<Checked>(aliceToken()),
         "PUT /api/v1/cloudflare-connection": () =>
-          json<CloudflareConnection>({ connection: aliceToken() }),
+          json<CloudflareConnection>({ connection: aliceToken(), domains: [] }),
       },
     });
     const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
@@ -137,10 +144,11 @@ describe("the Cloudflare Connection panel", () => {
     const { user, calls } = renderApp("/settings", {
       api: {
         ...settingsApi,
-        "GET /api/v1/cloudflare-connection": () => json<CloudflareConnection>({ connection }),
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection, domains: [] }),
         "DELETE /api/v1/cloudflare-connection": () => {
           connection = null;
-          return json<CloudflareConnection>({ connection });
+          return json<CloudflareConnection>({ connection, domains: [] });
         },
       },
     });
@@ -155,5 +163,25 @@ describe("the Cloudflare Connection panel", () => {
       await within(panel).findByText("No Cloudflare Connection is set up."),
     ).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("lists the Domains that depend on the Connection when asked to remove it", async () => {
+    const { user } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: aliceToken(),
+            domains: ["blog.example.com", "shop.example.com"],
+          }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    await user.click(await within(panel).findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove the Cloudflare Connection?" });
+
+    const listed = within(within(dialog).getByRole("list")).getAllByRole("listitem");
+    expect(listed.map((li) => li.textContent)).toEqual(["blog.example.com", "shop.example.com"]);
   });
 });

@@ -62,7 +62,8 @@ const liveSession: Api = {
       dashboard_port: "8443",
       stranded_connections: [],
     }),
-  "GET /api/v1/cloudflare-connection": () => json<CloudflareConnection>({ connection: null }),
+  "GET /api/v1/cloudflare-connection": () =>
+    json<CloudflareConnection>({ connection: null, domains: [] }),
 };
 
 // No retries, so an error shows at once instead of after the backoff.

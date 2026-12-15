@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -242,6 +243,44 @@ func describeConflict(records []CloudflareRecord) string {
 		said[i] = fmt.Sprintf("%s %s record pointing at %s", article, r.Type, r.Content)
 	}
 	return strings.Join(said, " and ")
+}
+
+// KeepAll is Keep for every Domain of every App, as when the Cloudflare
+// Connection is set up or its token replaced: a Domain in a zone it no
+// longer sees turns manual.
+//
+// shortcut: it waits on Cloudflare for every Domain in turn; move it to
+// the background if saving a token with many Domains is ever felt slow.
+func (s *DNSService) KeepAll(ctx context.Context) error {
+	apps, err := s.apps.ListApps(ctx)
+	if err != nil {
+		return fmt.Errorf("list apps: %w", err)
+	}
+	for _, app := range apps {
+		for _, d := range app.Domains {
+			s.Keep(ctx, app.ProjectID, d.Hostname)
+		}
+	}
+	return nil
+}
+
+// Forget leaves the DNS record of every Domain to the Admin, touching
+// none, as when the Cloudflare Connection is removed; it stops every
+// retry.
+func (s *DNSService) Forget() {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.records)
+}
+
+// Kept are the hostnames of the Domains whose record Pantalan keeps,
+// managed, failed or in conflict, sorted.
+func (s *DNSService) Kept() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Sorted(maps.Keys(s.records))
 }
 
 // Switch points the record Pantalan keeps of each of the Domains of the

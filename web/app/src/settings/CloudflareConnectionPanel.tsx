@@ -42,7 +42,10 @@ export function CloudflareConnectionPanel() {
   const [replacing, setReplacing] = useState(false);
 
   return (
-    <Panel title="Cloudflare Connection" action={conn && <RemoveButton />}>
+    <Panel
+      title="Cloudflare Connection"
+      action={conn && <RemoveButton domains={current.domains} />}
+    >
       <div className="grid gap-1 border-b px-4 py-3 text-meta text-muted-foreground">
         <p className="m-0">
           An API token for one Cloudflare account. Pantalan keeps the DNS records of the Domains in
@@ -188,8 +191,11 @@ function TokenForm({ replacing, onDone }: { replacing: boolean; onDone: () => vo
   );
 }
 
-/** Removes the Connection after asking; every DNS record stays as it is. */
-function RemoveButton() {
+/**
+ * Removes the Connection after asking, listing the Domains whose DNS
+ * records Pantalan keeps through it; every DNS record stays as it is.
+ */
+function RemoveButton({ domains }: { domains: string[] }) {
   const remove = useRemoveCloudflareConnection();
   return (
     <Dialog
@@ -208,6 +214,16 @@ function RemoveButton() {
             Pantalan stops touching your Cloudflare account. Every DNS record stays as it is, and
             you keep them yourself from then on.
           </p>
+          {domains.length > 0 && (
+            <div className="text-meta">
+              <p className="m-0">Pantalan keeps the DNS records of these Domains:</p>
+              <ul className="my-1 pl-5 font-mono text-code">
+                {domains.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           {remove.error && (
             <FormAlert>Couldn't remove the Connection: {remove.error.message}</FormAlert>
           )}

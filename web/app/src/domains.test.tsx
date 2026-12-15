@@ -451,6 +451,7 @@ describe("a Domain's DNS record", () => {
           zones: [{ id: "z1", name: "example.com" }],
           missing_permissions: [],
         },
+        domains: [],
       }),
   };
 
@@ -966,6 +967,7 @@ describe("a Domain's Certificate authority", () => {
           zones: [{ id: "z1", name: zone }],
           missing_permissions: missing,
         },
+        domains: [],
       }),
   });
   const originCA = (hostname: string) =>

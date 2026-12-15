@@ -14,10 +14,11 @@ import (
 type CloudflareService struct {
 	store      CloudflareConnections
 	cloudflare Cloudflare
+	dns        *DNSService
 }
 
-func NewCloudflareService(store CloudflareConnections, cloudflare Cloudflare) *CloudflareService {
-	return &CloudflareService{store: store, cloudflare: cloudflare}
+func NewCloudflareService(store CloudflareConnections, cloudflare Cloudflare, dns *DNSService) *CloudflareService {
+	return &CloudflareService{store: store, cloudflare: cloudflare, dns: dns}
 }
 
 // Check asks Cloudflare what token can do, and saves nothing.
@@ -30,8 +31,9 @@ func (s *CloudflareService) Check(ctx context.Context, token string) (domain.Clo
 }
 
 // Save checks token and makes it the Cloudflare Connection, replacing
-// the one there was. A token without DNS Edit is refused: it could keep
-// no record.
+// the one there was, then has the DNS records of the Domains already
+// there kept as for an added one (see DNSService.KeepAll). A token
+// without DNS Edit is refused: it could keep no record.
 func (s *CloudflareService) Save(ctx context.Context, token string) (domain.CloudflareConnection, error) {
 	c, err := s.Check(ctx, token)
 	if err != nil {
@@ -40,7 +42,10 @@ func (s *CloudflareService) Save(ctx context.Context, token string) (domain.Clou
 	if slices.Contains(c.MissingPermissions, domain.CloudflareDNSEdit) {
 		return domain.CloudflareConnection{}, domain.InvalidField("token", "The token lacks DNS Edit: give it Zone, DNS, Edit in Cloudflare.")
 	}
-	return c, s.store.SaveCloudflareConnection(ctx, c)
+	if err := s.store.SaveCloudflareConnection(ctx, c); err != nil {
+		return c, err
+	}
+	return c, s.dns.KeepAll(ctx)
 }
 
 // Get answers the Cloudflare Connection, and false when there is none.
@@ -52,7 +57,18 @@ func (s *CloudflareService) Get(ctx context.Context) (domain.CloudflareConnectio
 	return c, err == nil, err
 }
 
-// Remove removes the Cloudflare Connection, if there is one.
+// Remove removes the Cloudflare Connection, if there is one, leaving
+// every DNS record as it is and every Domain's to the Admin.
 func (s *CloudflareService) Remove(ctx context.Context) error {
-	return s.store.DeleteCloudflareConnection(ctx)
+	if err := s.store.DeleteCloudflareConnection(ctx); err != nil {
+		return err
+	}
+	s.dns.Forget()
+	return nil
+}
+
+// Domains are the hostnames of the Domains whose DNS record Pantalan
+// keeps through the Connection, sorted.
+func (s *CloudflareService) Domains() []string {
+	return s.dns.Kept()
 }
