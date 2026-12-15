@@ -2,6 +2,7 @@ import { Link } from "react-router";
 import {
   NotificationBackupFailed,
   NotificationCertificateFailed,
+  NotificationCrashed,
   NotificationDashboardCertificateFailed,
   NotificationDeploymentFailed,
   NotificationNodeSetupFailed,
@@ -34,6 +35,10 @@ const kinds: Record<NotificationKind, Kind> = {
   // An App's kill sets app_id; a Database's doesn't.
   [NotificationOutOfMemory]: {
     title: (s) => (s.app_id ? "App ran out of memory" : "Database ran out of memory"),
+    page: (s) => (s.app_id ? app(s) : database(s)),
+  },
+  [NotificationCrashed]: {
+    title: (s) => (s.app_id ? "App crashed" : "Database crashed"),
     page: (s) => (s.app_id ? app(s) : database(s)),
   },
   [NotificationCertificateFailed]: {

@@ -99,7 +99,7 @@ func (s *seam) watchingOn(node string) {
 	}
 }
 
-func TestACrashOnAnAddedAppNodeIsRecordedAndAnOutOfMemoryKillThereNotifiesAsOnTheFirstNode(t *testing.T) {
+func TestACrashOrAnOutOfMemoryKillOnAnAddedAppNodeIsRecordedAndNotifiesAsOnTheFirstNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
 	s.onNode(node)
@@ -115,15 +115,17 @@ func TestACrashOnAnAddedAppNodeIsRecordedAndAnOutOfMemoryKillThereNotifiesAsOnTh
 	if u := s.usage("/api/v1/apps/"+app+"/usage", "1h"); len(u.Crashes) != 1 || u.Crashes[0].ExitCode == nil || *u.Crashes[0].ExitCode != 1 {
 		t.Errorf("the App's crashes = %+v, want the one node-b's Docker reported, exit code 1", u.Crashes)
 	}
+	if n := s.onlyNotification("after a crash on node-b"); n.Kind != "crashed" || n.Subject.AppID != app {
+		t.Errorf("Notification = %+v, want a crashed of the App web", n)
+	}
 
 	s.watchingOn(node)
 	b.killAppOutOfMemory(app, s.clock.Now())
-	n := s.onlyNotification("after an out-of-memory kill on node-b")
-	if n.Kind != "out_of_memory" || n.Subject.AppID != app || n.Message != "web in on "+node+" was killed for running out of memory" {
-		t.Errorf("Notification = %+v, want an out_of_memory of the App web", n)
+	if ns := s.listNotifications(); len(ns) != 2 || ns[0].Kind != "out_of_memory" || ns[0].Subject.AppID != app || ns[0].Message != "web in on "+node+" was killed for running out of memory" {
+		t.Errorf("Notifications = %+v, want an out_of_memory of the App web", ns)
 	}
 	b.killOutOfMemory(db, s.clock.Now())
-	if ns := s.listNotifications(); len(ns) != 2 || ns[0].Kind != "out_of_memory" || ns[0].Subject.ID != db {
+	if ns := s.listNotifications(); len(ns) != 3 || ns[0].Kind != "out_of_memory" || ns[0].Subject.ID != db {
 		t.Errorf("Notifications = %+v, want the Database's out_of_memory too", ns)
 	}
 	if got := s.get("/api/v1/databases/"+db, withToken(adminToken)); field(t, got, "out_of_memory_at") == nil {

@@ -16,6 +16,10 @@ const (
 	// running out of memory; its subject is the Database, or the App with
 	// AppID set.
 	NotificationOutOfMemory NotificationKind = "out_of_memory"
+	// NotificationCrashed is a Crash of a Database or an App other than an
+	// out-of-memory kill; its subject is the Database, or the App with
+	// AppID set.
+	NotificationCrashed NotificationKind = "crashed"
 	// NotificationCertificateFailed is a Domain's Certificate that can't be
 	// obtained, or is near expiry unrenewed; its subject is the Domain.
 	NotificationCertificateFailed NotificationKind = "certificate_failed"
@@ -44,8 +48,8 @@ type NotificationSubject struct {
 	ProjectID   string `json:"project_id"`
 	ProjectName string `json:"project_name"`
 	// AppID is the App of a Domain, the subject of a failed Certificate,
-	// or the App itself, the subject of an out-of-memory kill; missing for
-	// any other subject.
+	// or the App itself, the subject of an out-of-memory kill or a Crash;
+	// missing for any other subject.
 	AppID string `json:"app_id,omitempty"`
 }
 

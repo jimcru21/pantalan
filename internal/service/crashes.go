@@ -74,6 +74,41 @@ func (u *UsageService) ObserveContainer(ctx context.Context, ev ContainerEvent) 
 	if err := u.deps.Points.AddCrash(ctx, c); err != nil {
 		u.deps.Log.Error("record a crash", "subject", subject, "err", err)
 	}
+	// An out-of-memory kill has its own Notification (WatchOutOfMemory).
+	if ev.Action == "die" && !c.OutOfMemory {
+		u.notifyCrash(ctx, ev, c)
+	}
+}
+
+// notifyCrash records the Notification of c, a Crash of the App or the
+// Database whose container ev is of; an App's sets AppID, so it links
+// to the App.
+func (u *UsageService) notifyCrash(ctx context.Context, ev ContainerEvent, c Crash) {
+	if u.deps.Notifications == nil {
+		return
+	}
+	subject := domain.NotificationSubject{ID: c.Subject}
+	if ev.Attributes[domain.AppLabel] != "" {
+		app, err := u.deps.Apps.GetApp(ctx, c.Subject)
+		if err != nil {
+			return
+		}
+		subject.Name, subject.ProjectID, subject.AppID = app.Name, app.ProjectID, app.ID
+	} else {
+		db, err := u.deps.Databases.GetDatabase(ctx, c.Subject)
+		if err != nil {
+			return
+		}
+		subject.Name, subject.ProjectID = db.Name, db.ProjectID
+	}
+	subject.ProjectName = projectName(ctx, u.deps.Projects, subject.ProjectID)
+	message := subject.Name + " in " + subject.ProjectName + " crashed"
+	if c.ExitCode != nil {
+		message += " with exit code " + strconv.Itoa(*c.ExitCode)
+	}
+	if err := u.deps.Notifications.Notify(ctx, domain.NotificationCrashed, subject, message); err != nil {
+		u.deps.Log.Error("notify of a crash", "subject", c.Subject, "err", err)
+	}
 }
 
 // crashSubject is the App whose live container, or the Database whose

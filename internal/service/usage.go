@@ -154,8 +154,12 @@ type UsageDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Databases   DatabaseRepository
-	Log         *slog.Logger
-	Now         func() time.Time
+	// Projects names a Crash's Project in its Notification, which
+	// Notifications records; nil records none.
+	Projects      ProjectRepository
+	Notifications *NotificationService
+	Log           *slog.Logger
+	Now           func() time.Time
 }
 
 // UsageService records the Usage of Apps and Databases (Run) and answers
