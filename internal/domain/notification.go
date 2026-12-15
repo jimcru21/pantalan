@@ -23,6 +23,11 @@ const (
 	// NotificationCertificateFailed is a Domain's Certificate that can't be
 	// obtained, or is near expiry unrenewed; its subject is the Domain.
 	NotificationCertificateFailed NotificationKind = "certificate_failed"
+	// NotificationDNSRecordFailed is a Domain's DNS record that Pantalan
+	// can't keep pointing at its Public IP, or can't delete once the
+	// Domain is removed; its subject is the Domain, with AppID set unless
+	// it is removed.
+	NotificationDNSRecordFailed NotificationKind = "dns_record_failed"
 	// NotificationDashboardCertificateFailed is the Dashboard certificate
 	// that can't be renewed.
 	NotificationDashboardCertificateFailed NotificationKind = "dashboard_certificate_failed"

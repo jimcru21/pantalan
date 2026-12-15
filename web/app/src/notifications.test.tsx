@@ -218,6 +218,27 @@ describe("the Notifications panel", () => {
         },
       }),
       aNotification({
+        id: "n3a",
+        kind: "dns_record_failed",
+        subject: {
+          id: "shop.example.com",
+          name: "shop.example.com",
+          project_id: "p1",
+          project_name: "shop",
+          app_id: "app-1",
+        },
+      }),
+      aNotification({
+        id: "n3b",
+        kind: "dns_record_failed",
+        subject: {
+          id: "old.example.com",
+          name: "old.example.com",
+          project_id: "",
+          project_name: "",
+        },
+      }),
+      aNotification({
         id: "n4",
         kind: "dashboard_certificate_failed",
         subject: {
@@ -264,6 +285,8 @@ describe("the Notifications panel", () => {
       ["Database crashed", "Open main", "/databases/db-1"],
       ["App crashed", "Open storefront", "/apps/app-1"],
       ["Certificate failed", "Open shop.test", "/apps/app-1"],
+      ["DNS record failed", "Open shop.example.com", "/apps/app-1"],
+      ["DNS record failed", "Open Cloudflare Connection", "/settings"],
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],
       ["Node status worse", "Open build-1", "/nodes/b1"],
@@ -277,7 +300,7 @@ describe("the Notifications panel", () => {
     const kinds = Object.entries(domain)
       .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
       .map(([, kind]) => kind as string);
-    expect(kinds).toHaveLength(9);
+    expect(kinds).toHaveLength(10);
     const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
 
     const cards = within(

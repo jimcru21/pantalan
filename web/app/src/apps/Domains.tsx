@@ -8,6 +8,7 @@ import {
   CertificateFailed,
   CertificateIssued,
   CertificatePending,
+  DNSRecordFailed,
   DNSRecordManaged,
   type Certificate,
   type Domain,
@@ -345,6 +346,8 @@ function DomainRow({
           <span className="text-meta" title="Pantalan keeps its A record in Cloudflare">
             DNS managed
           </span>
+        ) : d.dns_record.status === DNSRecordFailed ? (
+          <span className="text-meta text-destructive">DNS failed</span>
         ) : (
           <span className="text-meta" title="You set its DNS record by hand">
             DNS manual
@@ -378,6 +381,14 @@ function DomainRow({
         />
         <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
         <RemoveDomainButton appId={app.id} hostname={d.hostname} />
+        {d.dns_record.status === DNSRecordFailed && (
+          <span className="basis-full pb-1 text-meta text-destructive">
+            Couldn't keep its DNS record in Cloudflare; Pantalan keeps retrying.{" "}
+            <span className="font-mono text-code [overflow-wrap:anywhere]">
+              {d.dns_record.error}
+            </span>
+          </span>
+        )}
         {d.certificate.status === CertificatePending && (
           <span className="basis-full pb-1 text-meta text-muted-foreground">
             Usually under a minute. This page updates on its own.

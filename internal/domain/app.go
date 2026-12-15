@@ -164,6 +164,9 @@ const (
 	// DNSRecordManaged: Pantalan keeps its A record pointing at the
 	// Public IP of its App Node, through the Cloudflare Connection.
 	DNSRecordManaged DNSRecordStatus = "managed"
+	// DNSRecordFailed: Pantalan keeps its A record, but its last write
+	// failed; it is retried until the record is in sync.
+	DNSRecordFailed DNSRecordStatus = "failed"
 	// DNSRecordManual: the Admin sets its DNS record by hand.
 	DNSRecordManual DNSRecordStatus = "manual"
 )
@@ -171,6 +174,8 @@ const (
 // DNSRecord is how a Domain's DNS record stands.
 type DNSRecord struct {
 	Status DNSRecordStatus `json:"status"`
+	// Error is why the last write failed while Status is failed.
+	Error string `json:"error,omitempty"`
 }
 
 // CertificateStatus is where a Domain's Certificate stands.

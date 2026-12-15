@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -37,21 +38,29 @@ func marked(zone, id, hostname string) fakeRecord {
 // the App's answer got shows it.
 func dnsRecordOf(t *testing.T, got response, hostname string) string {
 	t.Helper()
+	status, _ := dnsRecordErrorOf(t, got, hostname)
+	return status
+}
+
+// dnsRecordErrorOf is dnsRecordOf with the error a failed one shows.
+func dnsRecordErrorOf(t *testing.T, got response, hostname string) (status, reason string) {
+	t.Helper()
 	type app struct {
 		Domains []struct {
 			Hostname  string `json:"hostname"`
 			DNSRecord struct {
 				Status string `json:"status"`
+				Error  string `json:"error"`
 			} `json:"dns_record"`
 		} `json:"domains"`
 	}
 	for _, d := range decode[app](t, got).Domains {
 		if d.Hostname == hostname {
-			return d.DNSRecord.Status
+			return d.DNSRecord.Status, d.DNSRecord.Error
 		}
 	}
 	t.Fatalf("no Domain %s in %s", hostname, got.body)
-	return ""
+	return "", ""
 }
 
 // wantRecords fails unless Cloudflare's zones hold want, oldest first.
@@ -140,7 +149,7 @@ func TestADomainWhoseHostnamePointsElsewhereIsLeftManual(t *testing.T) {
 	}
 }
 
-func TestADomainIsAddedWhileCloudflareFailsAndLeftManual(t *testing.T) {
+func TestADomainIsAddedWhileCloudflareFailsAndShowsFailedWithTheReason(t *testing.T) {
 	s := withCloudflare(t)
 	s.cloudflare.fail("503 Service Unavailable")
 	app := s.createPrivateApp("shop")
@@ -150,8 +159,8 @@ func TestADomainIsAddedWhileCloudflareFailsAndLeftManual(t *testing.T) {
 	if got.status != http.StatusCreated {
 		t.Fatalf("add: %d %s", got.status, got.body)
 	}
-	if st := dnsRecordOf(t, got, "shop.example.com"); st != "manual" {
-		t.Errorf("dns record = %q, want manual", st)
+	if st, reason := dnsRecordErrorOf(t, got, "shop.example.com"); st != "failed" || !strings.Contains(reason, "503 Service Unavailable") {
+		t.Errorf("dns record = %q %q, want failed with Cloudflare's error", st, reason)
 	}
 }
 

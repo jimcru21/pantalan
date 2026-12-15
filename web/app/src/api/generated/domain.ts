@@ -176,6 +176,11 @@ export type DNSRecordStatus = string;
  */
 export const DNSRecordManaged: DNSRecordStatus = "managed";
 /**
+ * DNSRecordFailed: Pantalan keeps its A record, but its last write
+ * failed; it is retried until the record is in sync.
+ */
+export const DNSRecordFailed: DNSRecordStatus = "failed";
+/**
  * DNSRecordManual: the Admin sets its DNS record by hand.
  */
 export const DNSRecordManual: DNSRecordStatus = "manual";
@@ -184,6 +189,10 @@ export const DNSRecordManual: DNSRecordStatus = "manual";
  */
 export interface DNSRecord {
   status: DNSRecordStatus;
+  /**
+   * Error is why the last write failed while Status is failed.
+   */
+  error?: string;
 }
 /**
  * CertificateStatus is where a Domain's Certificate stands.
@@ -710,6 +719,13 @@ export const NotificationCrashed: NotificationKind = "crashed";
  * obtained, or is near expiry unrenewed; its subject is the Domain.
  */
 export const NotificationCertificateFailed: NotificationKind = "certificate_failed";
+/**
+ * NotificationDNSRecordFailed is a Domain's DNS record that Pantalan
+ * can't keep pointing at its Public IP, or can't delete once the
+ * Domain is removed; its subject is the Domain, with AppID set unless
+ * it is removed.
+ */
+export const NotificationDNSRecordFailed: NotificationKind = "dns_record_failed";
 /**
  * NotificationDashboardCertificateFailed is the Dashboard certificate
  * that can't be renewed.

@@ -492,6 +492,24 @@ describe("a Domain's DNS record", () => {
     expect(within(shopRow!).getByText("DNS managed")).toBeVisible();
     expect(within(wwwRow!).getByText("DNS manual")).toBeVisible();
   });
+
+  it("shows on its row as failed, with the reason", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          {
+            ...shop,
+            dns_record: { status: "failed", error: "cloudflare: 503 Service Unavailable" },
+          },
+        ],
+      }),
+    });
+    const row = within(await screen.findByRole("list", { name: "Domains" })).getByRole("listitem");
+
+    expect(within(row).getByText("DNS failed")).toBeVisible();
+    expect(row).toHaveTextContent("cloudflare: 503 Service Unavailable");
+  });
 });
 
 describe("an App's Domain link", () => {

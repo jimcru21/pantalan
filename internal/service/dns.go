@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,18 +25,22 @@ const recoverDNSTimeout = 30 * time.Second
 // marker. Which Domains' records it keeps is held in memory only:
 // Recover rebuilds it at startup from Cloudflare.
 type DNSService struct {
-	apps        AppRepository
-	projects    ProjectRepository
-	connections CloudflareConnections
-	cloudflare  Cloudflare
-	nodes       *NodeService
-	firstNodeIP func() string
-	log         *slog.Logger
+	apps          AppRepository
+	projects      ProjectRepository
+	connections   CloudflareConnections
+	cloudflare    Cloudflare
+	nodes         *NodeService
+	firstNodeIP   func() string
+	notifications *NotificationService
+	after         func(time.Duration) <-chan time.Time
+	log           *slog.Logger
 
 	writing sync.Mutex // one Domain's records changed at a time
 	mu      sync.Mutex
-	// managed is the hostnames of the Domains whose record Pantalan keeps.
-	managed map[string]bool
+	// records is, by hostname, how each record Pantalan keeps stands,
+	// managed or failed; a removed Domain's stays failed until its
+	// record is deleted. A retry runs only while its failed one is here.
+	records map[string]*domain.DNSRecord
 }
 
 type DNSDeps struct {
@@ -47,12 +52,21 @@ type DNSDeps struct {
 	// Node's, "" while unknown.
 	Nodes       *NodeService
 	FirstNodeIP func() string
-	Log         *slog.Logger
+	// Notifications records a Notification for each failed write; nil
+	// records none.
+	Notifications *NotificationService
+	// After times the retries; nil means time.After.
+	After func(time.Duration) <-chan time.Time
+	Log   *slog.Logger
 }
 
 func NewDNSService(deps DNSDeps) *DNSService {
+	if deps.After == nil {
+		deps.After = time.After
+	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
-		nodes: deps.Nodes, firstNodeIP: deps.FirstNodeIP, log: deps.Log, managed: map[string]bool{}}
+		nodes: deps.Nodes, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
+		log: deps.Log, records: map[string]*domain.DNSRecord{}}
 }
 
 // Recover reads, at startup, which Domains' records Pantalan keeps: those
@@ -89,17 +103,27 @@ func (s *DNSService) Recover(ctx context.Context) error {
 // projectID, at its App Node's Public IP when its zone is one the
 // Connection sees: it creates the record, or adopts one already pointing
 // there by marking it. A Domain whose hostname has another A, AAAA or
-// CNAME record is left to the Admin. A failure is logged, and leaves the
-// Domain's record to the Admin.
+// CNAME record is left to the Admin. A failure turns the record failed
+// and is retried (see fail).
 //
-// shortcut: Keep waits on Cloudflare, so adding a Domain does too; make
-// it a background retry with the failed DNS record state.
+// shortcut: the first attempt waits on Cloudflare, so adding a Domain
+// does too; move it to the background if that wait is ever felt.
 func (s *DNSService) Keep(ctx context.Context, projectID, hostname string) {
 	s.writing.Lock()
 	defer s.writing.Unlock()
+	s.keepAfter(ctx, projectID, hostname, 0)
+}
+
+// keepAfter is Keep, retrying a failure delay after the one before, 0
+// for none. Call it with s.writing held.
+func (s *DNSService) keepAfter(ctx context.Context, projectID, hostname string, delay time.Duration) {
 	managed, err := s.keep(ctx, projectID, hostname)
 	if err != nil {
 		s.log.Warn("keep a Domain's DNS record", "hostname", hostname, "err", err)
+		s.fail(hostname, delay, "can't keep its DNS record pointing at its Public IP", err, func(delay time.Duration) {
+			s.keepAfter(context.Background(), projectID, hostname, delay)
+		})
+		return
 	}
 	s.set(hostname, managed)
 }
@@ -141,7 +165,7 @@ func (s *DNSService) keep(ctx context.Context, projectID, hostname string) (bool
 func (s *DNSService) Switch(ctx context.Context, projectID string, domains []domain.Domain) {
 	for _, d := range domains {
 		s.mu.Lock()
-		managed := s.managed[d.Hostname]
+		managed := s.records[d.Hostname] != nil
 		s.mu.Unlock()
 		if managed {
 			s.Keep(ctx, projectID, d.Hostname)
@@ -150,13 +174,73 @@ func (s *DNSService) Switch(ctx context.Context, projectID string, domains []dom
 }
 
 // Drop deletes the marked records of Domain hostname, removed, and no
-// other. A failure is logged.
+// other. A failure is retried (see fail) until hostname is kept again.
 func (s *DNSService) Drop(ctx context.Context, hostname string) {
 	s.writing.Lock()
 	defer s.writing.Unlock()
+	s.dropAfter(ctx, hostname, 0)
+}
+
+// dropAfter is Drop, retrying a failure delay after the one before, 0
+// for none. Call it with s.writing held.
+func (s *DNSService) dropAfter(ctx context.Context, hostname string, delay time.Duration) {
 	s.set(hostname, false)
 	if err := s.drop(ctx, hostname); err != nil {
 		s.log.Warn("delete a removed Domain's DNS record", "hostname", hostname, "err", err)
+		s.fail(hostname, delay, "was removed, but its DNS record can't be deleted", err, func(delay time.Duration) {
+			s.dropAfter(context.Background(), hostname, delay)
+		})
+	}
+}
+
+// fail turns hostname's record failed with err, notifies that hostname
+// what, and has retry run, with its delay, after twice the delay before,
+// from firstRetry up to lastRetry, as Certificates are, unless the
+// record changes meanwhile. Call it with s.writing held.
+func (s *DNSService) fail(hostname string, delay time.Duration, what string, err error, retry func(delay time.Duration)) {
+	delay = min(max(2*delay, firstRetry), lastRetry)
+	r := &domain.DNSRecord{Status: domain.DNSRecordFailed, Error: err.Error()}
+	s.mu.Lock()
+	s.records[hostname] = r
+	s.mu.Unlock()
+	s.notify(hostname, what, err)
+	due := s.after(delay)
+	go func() {
+		<-due
+		s.writing.Lock()
+		defer s.writing.Unlock()
+		s.mu.Lock()
+		current := s.records[hostname] == r
+		s.mu.Unlock()
+		if current {
+			retry(delay)
+		}
+	}()
+}
+
+// notify records the Notification that hostname what; each retry that
+// fails calls it, and the hourly limit keeps that to one an hour.
+func (s *DNSService) notify(hostname, what string, failure error) {
+	if s.notifications == nil {
+		return
+	}
+	ctx := context.Background()
+	subject := domain.NotificationSubject{ID: hostname, Name: hostname}
+	message := fmt.Sprintf("%s %s: %v", hostname, what, failure)
+	apps, err := s.apps.ListApps(ctx)
+	if err != nil {
+		s.log.Error("list apps for a DNS record notification", "hostname", hostname, "err", err)
+	}
+	for _, app := range apps {
+		if slices.ContainsFunc(app.Domains, func(d domain.Domain) bool { return d.Hostname == hostname }) {
+			project := projectName(ctx, s.projects, app.ProjectID)
+			subject.ProjectID, subject.ProjectName, subject.AppID = app.ProjectID, project, app.ID
+			message = fmt.Sprintf("%s of %s in %s %s: %v", hostname, app.Name, project, what, failure)
+			break
+		}
+	}
+	if err := s.notifications.Notify(ctx, domain.NotificationDNSRecordFailed, subject, message); err != nil {
+		s.log.Error("notify of a failed DNS record", "hostname", hostname, "err", err)
 	}
 }
 
@@ -214,9 +298,9 @@ func (s *DNSService) set(hostname string, managed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if managed {
-		s.managed[hostname] = true
+		s.records[hostname] = &domain.DNSRecord{Status: domain.DNSRecordManaged}
 	} else {
-		delete(s.managed, hostname)
+		delete(s.records, hostname)
 	}
 }
 
@@ -226,8 +310,8 @@ func (s *DNSService) fill(app *domain.App) {
 	defer s.mu.Unlock()
 	for i, d := range app.Domains {
 		app.Domains[i].DNSRecord = domain.DNSRecord{Status: domain.DNSRecordManual}
-		if s.managed[d.Hostname] {
-			app.Domains[i].DNSRecord.Status = domain.DNSRecordManaged
+		if r := s.records[d.Hostname]; r != nil {
+			app.Domains[i].DNSRecord = *r
 		}
 	}
 }
