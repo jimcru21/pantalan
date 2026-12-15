@@ -362,6 +362,20 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	return nil
 }
 
+// waitHealthy waits until dep's upstream answers HTTP: on the first Node
+// from here, and on an added App Node by its Node agent, since the
+// upstream is on that Node's loopback.
+func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error {
+	if domain.IsFirstNode(dep.NodeID) {
+		return d.deps.Health.Wait(ctx, dep.Upstream)
+	}
+	link, err := d.deps.Nodes.link(dep.NodeID)
+	if err != nil {
+		return err
+	}
+	return link.WaitHealthy(ctx, dep.Upstream)
+}
+
 // build fetches dep.Ref of dep's repository and builds it into
 // dep.Image as dep's Source says, recording the commit it built.
 func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {

@@ -47,11 +47,10 @@ type NodeService struct {
 	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
 	// moved to and from the Build Node's Docker over its link.
 	linkSent, linkReceived atomic.Int64
-	// connected hear of each Node agent that connects, and whileConnected
-	// run while one is; set before any does.
-	connected      []func(id string)
-	whileConnected []func(ctx context.Context, id string)
-	// linked ends, by Node ID, the context whileConnected run with.
+	// connected hears of each Node agent that connects; set before any
+	// does.
+	connected func(linked context.Context, id string)
+	// linked ends, by Node ID, the context connected runs with.
 	linked map[string]context.CancelFunc
 }
 
@@ -200,6 +199,13 @@ func (s *NodeService) SetPublicIP(ctx context.Context, id, ip string) (domain.No
 	return n, nil
 }
 
+// OnConnect has f run each time a Node agent connects, by its Node's
+// ID, once its link is up, with a context that ends once its link drops
+// or the Node is removed. Call it before any connects.
+func (s *NodeService) OnConnect(f func(linked context.Context, id string)) {
+	s.connected = f
+}
+
 // Connect records that the Node agent of Node id is connected over link,
 // reporting hostname and version, until link is done. A link it had
 // before is closed. One of another version than Pantalan's is sent
@@ -221,11 +227,8 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	if old != nil {
 		old.Close()
 	}
-	for _, f := range s.connected {
-		go f(id)
-	}
-	for _, f := range s.whileConnected {
-		go f(linked, id)
+	if s.connected != nil {
+		go s.connected(linked, id)
 	}
 	go func() {
 		<-link.Done()

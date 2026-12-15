@@ -147,8 +147,9 @@ func (c *CertificateService) Reached(ctx context.Context, node string) {
 	}
 }
 
-// on is App Node node's Certificates, nil while it can't be reached.
-func (c *CertificateService) on(node string) Certificates {
+// certificatesOn is App Node node's Certificates, nil while it can't be
+// reached.
+func (c *CertificateService) certificatesOn(node string) Certificates {
 	if domain.IsFirstNode(node) {
 		return c.certs
 	}
@@ -206,7 +207,7 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 // or waiting for its App Node. Call it with c.mu held.
 func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *certificateRequest, retry bool) {
 	r.cert.Status = domain.CertificatePending
-	certs := c.on(r.node)
+	certs := c.certificatesOn(r.node)
 	if certs == nil {
 		r.waiting = true
 		return
@@ -243,7 +244,7 @@ func (c *CertificateService) Drop(ctx context.Context, projectID, hostname strin
 		node = r.node
 	}
 	delete(c.hosts, hostname)
-	certs := c.on(node)
+	certs := c.certificatesOn(node)
 	if certs == nil {
 		// shortcut: its files stay on an App Node that can't be reached; forget them when it connects if that bites.
 		c.log.Warn("the certificates of a removed domain stay on its App Node, which can't be reached", "domain", hostname, "node", node)
@@ -257,7 +258,7 @@ func (c *CertificateService) Drop(ctx context.Context, projectID, hostname strin
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {
 	c.mu.Lock()
-	certs := c.on(r.node)
+	certs := c.certificatesOn(r.node)
 	c.mu.Unlock()
 	var expires time.Time
 	err := ErrNotConnected
@@ -269,7 +270,7 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	if c.hosts[hostname] != r {
 		return // the Domain changed meanwhile
 	}
-	if err != nil && (errors.Is(err, ErrNotConnected) || c.on(r.node) == nil) {
+	if err != nil && (errors.Is(err, ErrNotConnected) || c.certificatesOn(r.node) == nil) {
 		r.waiting = true // no failure: its App Node is asked again once it connects
 		return
 	}
@@ -354,7 +355,7 @@ func (c *CertificateService) CheckExpiry(ctx context.Context) {
 		}
 		var expires time.Time
 		ok := false
-		if certs := c.on(r.node); certs != nil {
+		if certs := c.certificatesOn(r.node); certs != nil {
 			expires, ok = certs.Held(ctx, hostname, r.authority)
 		}
 		if !ok {
@@ -412,4 +413,39 @@ func (c *CertificateService) fill(app *domain.App) {
 			app.Domains[i].Certificate = domain.Certificate{Status: domain.CertificateNone}
 		}
 	}
+}
+
+// nodeCertificates are added App Node id's Certificates, reached through
+// its Node agent's link while it is connected.
+type nodeCertificates struct {
+	nodes *NodeService
+	id    string
+}
+
+func (c nodeCertificates) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+	link, err := c.nodes.link(c.id)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return link.Obtain(ctx, hostname, authority)
+}
+
+func (c nodeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+	link, err := c.nodes.link(c.id)
+	if err != nil {
+		return time.Time{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Held(ctx, hostname, authority)
+}
+
+func (c nodeCertificates) Forget(ctx context.Context, hostname string) error {
+	link, err := c.nodes.link(c.id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Forget(ctx, hostname)
 }
