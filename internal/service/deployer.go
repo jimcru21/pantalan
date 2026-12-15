@@ -69,6 +69,10 @@ type Deployer struct {
 
 	mu       sync.Mutex
 	appLocks map[string]*sync.Mutex
+	// interrupted are, by added App Node, the containers of Deployments
+	// a restart cut off there, removed once its Node agent connects.
+	// Guarded by mu.
+	interrupted map[string][]string
 	// starting is read-locked while Start records a Deployment and
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
@@ -83,7 +87,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, domainRouting: domainRouting{serving: map[string]liveRoute{}}}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, domainRouting: domainRouting{serving: map[string]liveRoute{}}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and

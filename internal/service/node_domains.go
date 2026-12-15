@@ -163,9 +163,23 @@ func (d *Deployer) nodeDomains(ctx context.Context, node string) ([]NodeDomain, 
 // Reached serves added App Node id's Domains once its Node agent has
 // connected: at the port Docker publishes each live container on now, as
 // Recover does for the first Node's, since the Node may have rebooted.
+// And it removes the containers of Deployments a restart cut off there.
 func (d *Deployer) Reached(ctx context.Context, id string) {
 	if n, err := d.deps.Nodes.Get(ctx, id); err != nil || n.Role != domain.NodeRoleApp {
 		return // a Build Node serves no Domains
+	}
+	d.mu.Lock()
+	leftover := d.interrupted[id]
+	delete(d.interrupted, id)
+	d.mu.Unlock()
+	if len(leftover) > 0 {
+		if rt, err := d.runtimeOn(ctx, id); err != nil {
+			d.deps.Log.Warn("remove interrupted containers", "node", id, "err", err)
+		} else {
+			for _, ctr := range leftover {
+				d.removeContainer(ctx, rt, ctr)
+			}
+		}
 	}
 	d.routing.Lock()
 	defer d.routing.Unlock()

@@ -112,8 +112,14 @@ func (d *Deployer) failInterrupted(ctx context.Context, dep domain.Deployment) e
 		if id == "" {
 			id = containerName(dep.AppID, dep.ID)
 		}
-		// shortcut: no added App Node is connected yet, so one's container is left; remove it once its Node agent connects if that bites.
-		if rt, err := d.runtimeOn(ctx, dep.NodeID); err != nil {
+		// No added App Node is connected yet: one's container goes once its
+		// Node agent connects (Reached).
+		// shortcut: kept in memory only, so a container is left if Pantalan stops again first; sweep the Node's containers on connect if that bites.
+		if rt, err := d.runtimeOn(ctx, dep.NodeID); errors.Is(err, ErrNotConnected) {
+			d.mu.Lock()
+			d.interrupted[dep.NodeID] = append(d.interrupted[dep.NodeID], id)
+			d.mu.Unlock()
+		} else if err != nil {
 			d.deps.Log.Warn("remove container", "container", id, "err", err)
 		} else {
 			d.removeContainer(ctx, rt, id)

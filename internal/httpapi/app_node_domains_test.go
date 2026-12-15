@@ -8,6 +8,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // An added App Node's Node agent runs Pantalan's proxy for the Domains of
@@ -265,5 +268,30 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	}
 	if got := s.servedOverHTTPS("web.example.test"); got != "letsencrypt" {
 		t.Errorf("the first Node serves web.example.test over HTTPS with %q before the App is live on node-b, want letsencrypt", got)
+	}
+}
+
+func TestADeploymentInterruptedOnAnAddedAppNodeHasItsContainerRemovedOnceItsNodeAgentIsBack(t *testing.T) {
+	s := newSeam(t)
+	app, node, agent := s.liveOnAppNode("shop")
+	b := s.appNode(node)
+	live := b.containersOf(app)
+	// A Deployment Pantalan was starting on node-b when it stopped.
+	dep := domain.Deployment{ID: domain.NewID(), AppID: app, Ref: "main", BuildType: domain.BuildDockerfile, Status: domain.DeploymentStarting, NodeID: node, CreatedAt: s.clock.Now()}
+	if err := s.store.SaveDeployment(t.Context(), dep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Start(t.Context(), service.ContainerSpec{Name: "pantalan-" + app + "-" + dep.ID, Image: "pantalan/" + app + ":" + dep.ID, Network: "pantalan-" + s.project(),
+		Labels: map[string]string{domain.AppLabel: app, domain.DeploymentLabel: dep.ID}}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.restart() // node-b's Node agent waits to reconnect
+	agent.reconnect()
+
+	for deadline := time.Now().Add(5 * time.Second); !slices.Equal(b.containersOf(app), live); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("containers on node-b = %v, want only the live %v: the interrupted Deployment's removed", b.containersOf(app), live)
+		}
 	}
 }
