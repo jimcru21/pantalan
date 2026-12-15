@@ -10,11 +10,14 @@ import type {
   App,
   ErrorResponse,
   GitHubConnection,
+  NewProject,
+  NodeListItem,
   ProjectSettings,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDeployment, aDomain, aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
+import { anAppNode } from "@/test/node-fixtures";
 import { openAddChoice, projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -203,7 +206,46 @@ describe("the Projects page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Docs" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/projects/p9");
     const post = calls.find((c) => c.method === "POST");
-    expect(await post?.request.json()).toEqual({ name: "Docs" } satisfies ProjectSettings);
+    expect(await post?.request.json()).toEqual({ name: "Docs" } satisfies NewProject);
+    expect(screen.queryByLabelText("App Node")).not.toBeInTheDocument();
+  });
+
+  it("asks which App Node a new Project runs on once there are several, the first Node first", async () => {
+    const created = aProject({ id: "p9", name: "Docs", node_id: "a1" });
+    const { user, calls } = renderApp("/projects", {
+      api: {
+        ...projectsListApi([]),
+        "POST /api/v1/projects": () => json<Project>(created, { status: 201 }),
+        ...projectPageApi(created),
+        "GET /api/v1/nodes": () =>
+          json<NodeListItem[]>([
+            anAppNode(),
+            anAppNode({ id: "b1", role: "build", name: "build-1" }),
+            anAppNode({ id: "a1", name: "app-1" }),
+            anAppNode({ id: "a2", name: "app-2", status: { level: "setting_up", reasons: [] } }),
+          ]),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "New Project" }));
+    const dialog = screen.getByRole("dialog", { name: "New Project" });
+    const node = await within(dialog).findByLabelText("App Node");
+    expect(
+      within(node)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["node-1", "app-1"]);
+    expect(node).toHaveValue("node");
+    await user.type(within(dialog).getByLabelText("Name"), "Docs");
+    await user.selectOptions(node, "app-1");
+    await user.click(within(dialog).getByRole("button", { name: "Create Project" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Docs" })).toBeInTheDocument();
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toEqual({
+      name: "Docs",
+      node_id: "a1",
+    } satisfies NewProject);
   });
 
   it("shows a name clash beside the name and keeps the dialog open", async () => {
@@ -555,6 +597,19 @@ describe("a Project's page", () => {
     const dialog = screen.getByRole("dialog", { name: "New App" });
     expect(within(dialog).getByRole("button", { name: "Create App" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/projects/p1");
+  });
+
+  it("says which App Node it runs on", async () => {
+    renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(aProject({ node_id: "a1" })),
+        "GET /api/v1/nodes": () =>
+          json<NodeListItem[]>([anAppNode(), anAppNode({ id: "a1", name: "app-1" })]),
+      },
+    });
+
+    expect(await screen.findByText("App Node")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "app-1" })).toHaveAttribute("href", "/nodes/a1");
   });
 
   it("renames the Project", async () => {

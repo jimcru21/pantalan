@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
+import { useProjects } from "@/api/projects";
 import { FirstNodeID, NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
 import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
 import {
@@ -92,6 +93,7 @@ export function NodePage() {
       <ReadError query={node} what="the Node" every="5 s" />
       <Arrive>
         <NodeUsageHistory nodeId={node.data.id} />
+        {node.data.role === NodeRoleApp && <NodeProjects nodeId={node.data.id} />}
         <section
           aria-label="Remove this Node"
           className="rounded-md border border-destructive/30 bg-card shadow-card"
@@ -111,6 +113,35 @@ export function NodePage() {
         </section>
       </Arrive>
     </Page>
+  );
+}
+
+/** The Projects on an App Node, each linking to its page. */
+function NodeProjects({ nodeId }: { nodeId: string }) {
+  const projects = useProjects();
+  const on = projects.data?.filter((p) => p.node_id === nodeId);
+  return (
+    <section aria-label="Projects" className="grid gap-2">
+      <h2 className="m-0 text-sm font-semibold">Projects</h2>
+      <ReadError query={projects} what="the Projects" />
+      {on ? (
+        on.length === 0 ? (
+          <p className="m-0 text-meta text-muted-foreground">No Project runs on this Node.</p>
+        ) : (
+          <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">
+            {on.map((p) => (
+              <li key={p.id}>
+                <Link to={`/projects/${encodeURIComponent(p.id)}`} className="font-semibold">
+                  {p.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        !projects.error && <Loading what="the Projects" />
+      )}
+    </section>
   );
 }
 

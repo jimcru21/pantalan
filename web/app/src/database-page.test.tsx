@@ -12,10 +12,12 @@ import type {
   DatabaseSize,
   ErrorResponse,
   DatabaseStorage,
+  NodeListItem,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDatabase, aProject } from "@/test/fixtures";
 import { json, status, type Api, type FakeEventSource } from "@/test/network";
+import { anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 const db = aDatabase({ id: "db1", name: "main-db", internal_name: "main-db", version: "17" });
@@ -39,6 +41,7 @@ function databasePageApi(
       json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20, cpu: 0.125 }),
     "GET /api/v1/databases/db1/connection": () => json<DatabaseConnection>({ password, url }),
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
+    "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases/capacity": () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 256 * 2 ** 20 }),

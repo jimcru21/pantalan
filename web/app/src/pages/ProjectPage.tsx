@@ -1,4 +1,6 @@
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
+import { FirstNodeID } from "@/api/generated/domain";
+import { useNodes } from "@/api/nodes";
 import { isNotFound, useApps } from "@/api/apps";
 import { useProjectDatabases } from "@/api/databases";
 import { useProject, useRenameProject } from "@/api/projects";
@@ -49,6 +51,7 @@ export function ProjectPage() {
     <Page
       title={p.name}
       crumbs={[toList]}
+      meta={<AppNode nodeId={p.node_id} />}
       actions={
         <>
           {/* With nothing in the Project, Add is in the empty state instead. */}
@@ -83,5 +86,25 @@ export function ProjectPage() {
         !apps.error && <Loading what="Apps and Databases" />
       )}
     </Page>
+  );
+}
+
+/** The App Node a Project runs on, by its Node name, linking to its page. */
+function AppNode({ nodeId }: { nodeId: string }) {
+  const node = useNodes().data?.find((n) => n.id === nodeId);
+  return (
+    <dl className="m-0 flex items-center gap-1.5 text-meta text-muted-foreground">
+      <dt>App Node</dt>
+      <dd className="m-0 font-mono text-code text-foreground">
+        {node ? (
+          // The Overview is the first Node's page.
+          <Link to={node.id === FirstNodeID ? "/" : `/nodes/${encodeURIComponent(node.id)}`}>
+            {node.name}
+          </Link>
+        ) : (
+          "…"
+        )}
+      </dd>
+    </dl>
   );
 }

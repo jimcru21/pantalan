@@ -2,8 +2,9 @@
 // types.
 import { screen } from "@testing-library/react";
 import type { NodeCapacity, Project } from "@/api/generated/domain";
-import type { AppListItem, Database } from "@/api/generated/httpapi";
+import type { AppListItem, Database, NodeListItem } from "@/api/generated/httpapi";
 import { aProject } from "./fixtures";
+import { anAppNode } from "./node-fixtures";
 import { json, type Api } from "./network";
 import { renderApp } from "./render";
 
@@ -13,17 +14,22 @@ export async function openAddChoice(user: ReturnType<typeof renderApp>["user"], 
   await user.click(screen.getByRole("button", { name: choice }));
 }
 
-/** What the Projects page fetches: the Projects and the Apps list. */
+/**
+ * What the Projects page fetches: the Projects, the Apps list and the
+ * Nodes, of which only the Node Pantalan is installed on runs Apps.
+ */
 export function projectsListApi(projects: Project[] = [], apps: AppListItem[] = []): Api {
   return {
     "GET /api/v1/projects": () => json<Project[]>(projects),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
+    "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
   };
 }
 
 /**
- * What a Project's page fetches: the Project, the Apps list and its
- * Databases, and for New Database, a Node with room for every Size.
+ * What a Project's page fetches: the Project, the Apps list, its
+ * Databases and the Nodes, and for New Database, a Node with room for
+ * every Size.
  */
 export function projectPageApi(
   project: Project = aProject(),
@@ -34,6 +40,7 @@ export function projectPageApi(
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases": () => json<Database[]>(databases),
+    "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
     "GET /api/v1/databases/capacity": () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
   };

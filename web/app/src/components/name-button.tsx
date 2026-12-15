@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
@@ -8,7 +8,7 @@ import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/componen
  * A button that opens a dialog asking for a name: New Project, and
  * Rename for a Project or a Node. `save` sends the name; a refusal shows
  * beside the name (a clash) or above it, and the dialog stays open with
- * what was typed. */
+ * what was typed. `children` are more fields, after the name. */
 export function NameButton<T>({
   label,
   title,
@@ -17,6 +17,7 @@ export function NameButton<T>({
   primary,
   save,
   onSaved,
+  children,
 }: {
   label: string;
   title: string;
@@ -25,6 +26,7 @@ export function NameButton<T>({
   primary?: boolean;
   save: UseMutationResult<T, Error, string>;
   onSaved?: (saved: T) => void;
+  children?: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initial);
@@ -72,6 +74,7 @@ export function NameButton<T>({
               />
             )}
           </Field>
+          {children}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={close} className={buttonClass.secondary}>
               Cancel

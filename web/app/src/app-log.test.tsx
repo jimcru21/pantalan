@@ -138,6 +138,7 @@ describe("the App Log", () => {
   it("closes the stream when the Admin leaves the App's page", async () => {
     const { user, stream, api } = await openAppLog();
     api["GET /api/v1/databases"] = () => json([]);
+    api["GET /api/v1/nodes"] = () => json([]);
 
     await user.click(await screen.findByRole("link", { name: "Shop" })); // its Project
     await screen.findByRole("heading", { level: 1, name: "Shop" });
