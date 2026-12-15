@@ -77,11 +77,16 @@ type Edges struct {
 	BuildNodeBuilders map[domain.BuildType]service.Builder
 	BuildNodeSocket   string
 	Runtime           Runtime
-	Health            service.HealthChecker
-	Router            service.Router
-	Certificates      service.Certificates // the certificate authorities
-	GitHub            service.GitHub
-	Releases          service.Releases // Pantalan's own, on GitHub
+	// AppNodeRuntime is the Runtime of added App Node id, whose Docker
+	// Pantalan serves, through its Node agent's link, on the unix socket
+	// socket in the directory AppNodeSockets.
+	AppNodeRuntime func(id, socket string) service.Runtime
+	AppNodeSockets string
+	Health         service.HealthChecker
+	Router         service.Router
+	Certificates   service.Certificates // the certificate authorities
+	GitHub         service.GitHub
+	Releases       service.Releases // Pantalan's own, on GitHub
 	// UpgradeUnit is the path unit the installer sets up for the root
 	// runner (ADR 0013); without it the Dashboard can't Upgrade.
 	UpgradeUnit string
@@ -184,11 +189,21 @@ func (r *Running) Wait() { r.workers.Wait() }
 // cut off and starts the workers, which run until ctx ends.
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
-	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
+	r := &Running{}
+	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
+	runtimes := service.NewRuntimes(nodes, runtime, func(id string) (service.Runtime, error) {
+		socket := filepath.Join(e.AppNodeSockets, id+".sock")
+		ln, err := listenOwnerOnly(socket)
+		if err != nil {
+			return nil, err
+		}
+		r.workers.Go(func() { nodes.ServeDocker(ctx, id, ln, log) })
+		return usage.ExpectingStops(e.AppNodeRuntime(id, socket)), nil
+	})
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
@@ -203,6 +218,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		GitHub:        github,
 		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
 		Runtime:       runtime,
+		Runtimes:      runtimes,
 		Health:        e.Health,
 		Router:        e.Router,
 		Certificates:  certificates,
@@ -250,17 +266,17 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 
-	r := &Running{
-		Deployer:      deployer,
-		Certificates:  certificates,
-		Notifications: notifications,
-		Admins:        admins,
-		Apps:          service.NewAppService(store, store, deployer, certificates, runtime.NodeTotals),
-		Nodes:         nodes,
-	}
+	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
+	r.Apps = service.NewAppService(store, store, deployer, certificates, func(ctx context.Context, node string) (int, int64, error) {
+		_, rt, err := runtimes.On(ctx, node)
+		if err != nil {
+			return 0, 0, err
+		}
+		return rt.NodeTotals(ctx)
+	})
 	deps := httpapi.Deps{
 		Apps:           r.Apps,
-		Projects:       service.NewProjectService(store, store, store, runtime),
+		Projects:       service.NewProjectService(store, store, store, store, runtimes),
 		Nodes:          r.Nodes,
 		NodeSetup:      nodeSetup,
 		NodeAgents:     e.NodeAgents(nodes, ctx.Done()),

@@ -1,7 +1,9 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,18 +16,32 @@ type ProjectService struct {
 	projects  ProjectRepository
 	apps      AppRepository
 	databases DatabaseRepository
-	runtime   Runtime
+	nodes     NodeRepository
+	runtimes  *Runtimes
 	now       func() time.Time
 }
 
-func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, runtime Runtime) *ProjectService {
-	return &ProjectService{projects: projects, apps: apps, databases: databases, runtime: runtime, now: time.Now}
+func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, nodes NodeRepository, runtimes *Runtimes) *ProjectService {
+	return &ProjectService{projects: projects, apps: apps, databases: databases, nodes: nodes, runtimes: runtimes, now: time.Now}
 }
 
-func (s *ProjectService) Create(ctx context.Context, name string) (domain.Project, error) {
-	p := domain.Project{ID: domain.NewID(), Name: name, CreatedAt: s.now().UTC()}
+// Create makes a Project on the ready App Node with ID nodeID, "" being
+// the Node Pantalan is installed on. Its App Node never changes.
+func (s *ProjectService) Create(ctx context.Context, name, nodeID string) (domain.Project, error) {
+	p := domain.Project{ID: domain.NewID(), Name: name, CreatedAt: s.now().UTC(), NodeID: cmp.Or(nodeID, domain.FirstNodeID)}
 	if err := p.Validate(); err != nil {
 		return domain.Project{}, err
+	}
+	n, err := s.nodes.GetNode(ctx, p.NodeID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return domain.Project{}, domain.InvalidField("node_id", fmt.Sprintf("no Node has ID %s", p.NodeID))
+	case err != nil:
+		return domain.Project{}, err
+	case n.Role != domain.NodeRoleApp:
+		return domain.Project{}, domain.InvalidField("node_id", fmt.Sprintf("%s is no App Node", n.Name))
+	case n.State != domain.NodeReady:
+		return domain.Project{}, domain.InvalidField("node_id", fmt.Sprintf("%s isn't ready yet", n.Name))
 	}
 	if err := s.projects.CreateProject(ctx, p); err != nil {
 		return domain.Project{}, err
@@ -66,13 +82,21 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return errProjectHasDatabases
 		}
 	}
+	p, err := s.projects.GetProject(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, rt, err := s.runtimes.On(ctx, p.NodeID)
+	if err != nil {
+		return err
+	}
 	for _, label := range []string{domain.PgAdminLabel, domain.PhpMyAdminLabel} {
-		if err := s.runtime.RemoveLabelled(ctx, label, id); err != nil {
+		if err := rt.RemoveLabelled(ctx, label, id); err != nil {
 			return fmt.Errorf("remove the Project's admin tools: %w", err)
 		}
 	}
 	for _, network := range []string{databasesNetworkName(id), networkName(id)} {
-		if err := s.runtime.RemoveNetwork(ctx, network); err != nil {
+		if err := rt.RemoveNetwork(ctx, network); err != nil {
 			return fmt.Errorf("%w: Docker didn't remove the Project's network: %v", domain.ErrConflict, err)
 		}
 	}

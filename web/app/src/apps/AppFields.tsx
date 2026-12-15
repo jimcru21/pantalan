@@ -121,7 +121,7 @@ export function ProjectField({ values, onChange, errors }: GroupProps) {
     <Field
       label="Project"
       error={errors.project_id}
-      hint="Moving the App, or renaming it, moves its live container to the new network or name at once."
+      hint="Moving the App, or renaming it, moves its live container to the new network or name at once; to a Project on another App Node, it deploys there anew."
     >
       {(c) => (
         <select

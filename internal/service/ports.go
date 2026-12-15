@@ -411,6 +411,10 @@ type Runtime interface {
 	// RemoveImages removes every tag of repository, and so each image
 	// that has no other tag. It succeeds when there is none.
 	RemoveImages(ctx context.Context, repository string) error
+	// SaveImage writes image, a tar archive with its tag, to w; LoadImage
+	// loads the images of such an archive, with their tags.
+	SaveImage(ctx context.Context, image string, w io.Writer) error
+	LoadImage(ctx context.Context, archive io.Reader) error
 	// EnsureNetwork creates the bridge network name with labels, and
 	// succeeds when it exists already. Its errors read well on their own.
 	EnsureNetwork(ctx context.Context, name string, labels map[string]string) error

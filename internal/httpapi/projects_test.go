@@ -41,8 +41,8 @@ func TestAProjectIsCreatedListedReadRenamedAndDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := p["id"].(string)
-	if id == "" || p["name"] != "Shop" || p["created_at"] == nil || len(p) != 3 {
-		t.Errorf("created Project = %s, want {id, name: Shop, created_at}", created.body)
+	if id == "" || p["name"] != "Shop" || p["created_at"] == nil || p["node_id"] != "node" || len(p) != 4 {
+		t.Errorf("created Project = %s, want {id, name: Shop, created_at, node_id: node}", created.body)
 	}
 
 	if got := s.get("/api/v1/projects", session); got.status != http.StatusOK || got.body != "["+created.body[:len(created.body)-1]+"]\n" {

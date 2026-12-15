@@ -9,10 +9,11 @@ import type {
   Database,
   GitHubConnection,
   Node,
+  NodeListItem,
 } from "@/api/generated/httpapi";
 import { aDeployment, anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
-import { aNode } from "./node-fixtures";
+import { aNode, anAppNode } from "./node-fixtures";
 import { renderApp } from "./render";
 
 /** A row of GET /api/v1/apps: anApp, live by default. */
@@ -51,6 +52,7 @@ export function appPageApi(
     [`GET /api/v1/apps/${app.id}/stats`]: () =>
       json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20, cpu: 0.125 }),
     "GET /api/v1/node": () => json<Node>(aNode()),
+    "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
     "GET /api/v1/databases": () => json<Database[]>([]),
     "GET /api/v1/databases/capacity": () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),

@@ -64,8 +64,8 @@ func (d *Deployer) Recover(ctx context.Context) error {
 // memory, and a reboot or Docker upgrade gives containers new ports.
 func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	dep, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil
+	if errors.Is(err, domain.ErrNotFound) || err == nil && !onFirstNode(dep) {
+		return nil // an added App Node's routes aren't Pantalan's to restore
 	}
 	if err != nil {
 		return fmt.Errorf("live deployment for %s: %w", app.ID, err)
@@ -105,7 +105,12 @@ func (d *Deployer) failInterrupted(ctx context.Context, dep domain.Deployment) e
 		if id == "" {
 			id = containerName(dep.AppID, dep.ID)
 		}
-		d.removeContainer(ctx, id)
+		// shortcut: no added App Node is connected yet, so one's container is left; remove it once its Node agent connects if that bites.
+		if rt, err := d.runtimeOn(ctx, dep.NodeID); err != nil {
+			d.deps.Log.Warn("remove container", "container", id, "err", err)
+		} else {
+			d.removeContainer(ctx, rt, id)
+		}
 	}
 	if err := os.RemoveAll(d.buildDir(dep.ID)); err != nil {
 		d.deps.Log.Warn("remove build dir", "deployment", dep.ID, "err", err)

@@ -1,10 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Project } from "@/api/generated/domain";
+import type { NodeListItem } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aDeployment, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { anAppNode, overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -181,6 +182,7 @@ describe("the Overview's App list", () => {
         ...overviewApi(),
         ...appsListApi(apps),
         "GET /api/v1/projects": () => json<Project[]>(many),
+        "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
       },
     });
 

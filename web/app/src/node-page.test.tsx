@@ -9,6 +9,8 @@ import type {
   NodeUsageBucket,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
+import type { Project } from "@/api/generated/domain";
+import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { anAddedNode, anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -51,6 +53,7 @@ const week: NodeUsage = {
 function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": hour }): Api {
   return {
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
+    "GET /api/v1/projects": () => json<Project[]>([]),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
   };
@@ -337,6 +340,26 @@ describe("an added App Node's page", () => {
     expect(await within(dialog).findByText(refusal)).toBeVisible();
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveValue("app-1.example.com");
+  });
+
+  it("lists the Projects on it, each linking to its page", async () => {
+    renderApp("/nodes/a1", {
+      api: {
+        ...nodeApi(a1),
+        "GET /api/v1/projects": () =>
+          json<Project[]>([
+            aProject({ id: "p1", name: "Shop", node_id: "a1" }),
+            aProject({ id: "p2", name: "Blog", node_id: "node" }),
+          ]),
+      },
+    });
+
+    const projects = await screen.findByRole("region", { name: "Projects" });
+    expect(await within(projects).findByRole("link", { name: "Shop" })).toHaveAttribute(
+      "href",
+      "/projects/p1",
+    );
+    expect(within(projects).queryByText("Blog")).not.toBeInTheDocument();
   });
 
   it("says removing it takes its Node agent off the server, and nothing about builds", async () => {

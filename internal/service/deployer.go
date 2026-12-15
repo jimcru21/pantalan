@@ -15,7 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/dustin/go-humanize"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -28,7 +31,10 @@ type DeployerDeps struct {
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
+	// Runtime is the first Node's, and Runtimes every App Node's; nil
+	// runs everything on Runtime.
 	Runtime  Runtime
+	Runtimes *Runtimes
 	Health   HealthChecker
 	Router   Router
 	// Certificates stops HTTPS for a deleted App's Domains and deletes
@@ -165,37 +171,52 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
 	now := d.now().UTC()
 	dep.StartedAt = &now
+	// An App Node that can't be reached fails the Deployment at once.
+	node, rt, err := d.appNode(ctx, app)
+	if err != nil {
+		return err
+	}
+	dep.NodeID = node.ID
+	if node.Added() {
+		fmt.Fprintf(logs, "==> deploying on the App Node %s\n", node.Name)
+	}
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
 	if dep.BuildType == domain.BuildImage {
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
-		digest, err := d.deps.Runtime.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
+		digest, err := rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
 		if err != nil {
 			return fmt.Errorf("pull: %w", err)
 		}
 		dep.Commit = digest
-	} else if err := d.build(ctx, app, dep, logs); err != nil {
-		return err
+	} else {
+		if err := d.build(ctx, app, dep, logs); err != nil {
+			return err
+		}
+		if node.Added() {
+			if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
+				return err
+			}
+		}
 	}
 
-	var err error
-	if dep.Port, err = d.port(ctx, app, dep.Image); err != nil {
+	if dep.Port, err = d.port(ctx, rt, app, dep.Image); err != nil {
 		return err
 	}
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
 	if err := d.transition(ctx, dep, domain.DeploymentStarting); err != nil {
 		return err
 	}
-	network, err := d.ensureNetwork(ctx, app.ProjectID)
+	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
 	if err != nil {
 		return err
 	}
 	// Every container is told its port, unless the App's env vars say.
 	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
 	maps.Copy(env, app.Env)
-	ctr, err := d.deps.Runtime.Start(ctx, ContainerSpec{
+	ctr, err := rt.Start(ctx, ContainerSpec{
 		Name:    containerName(app.ID, dep.ID),
 		Image:   dep.Image,
 		Port:    dep.Port,
@@ -212,26 +233,28 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
 
-	if err := d.healthy(ctx, app.ID, *dep, logs); err != nil {
-		d.removeContainer(ctx, ctr.ID)
+	if err := d.healthy(ctx, rt, app.ID, *dep, logs); err != nil {
+		d.removeContainer(ctx, rt, ctr.ID)
 		return err
 	}
 
 	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
 	hasPrevious := err == nil
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		d.removeContainer(ctx, ctr.ID)
+		d.removeContainer(ctx, rt, ctr.ID)
 		return fmt.Errorf("find live deployment: %w", err)
 	}
 
 	started := app // the App as the container started: its Volumes are what it mounts
-	hostnames, app := d.goLive(ctx, app, ctr.Upstream, previous.Upstream)
+	hostnames, app := d.goLive(ctx, app, *dep, previous)
 	dep.Status = domain.DeploymentLive
 	// The out-of-memory notice was about the container this one replaces.
 	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
 		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
 	}
 	switch {
+	case node.Added():
+		fmt.Fprintf(logs, "==> live on the App Node %s\n", node.Name)
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
 	case slices.ContainsFunc(app.Domains, domain.Domain.Serves):
@@ -249,7 +272,51 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.deps.Apps.SetAppRunState(ctx, app.ID, domain.AppRunning, ""); err != nil {
 		d.deps.Log.Error("record the App running", "app", app.ID, "err", err)
 	}
-	d.dropRemovedVolumes(ctx, started)
+	d.dropRemovedVolumes(ctx, rt, started)
+	return nil
+}
+
+// appNode is the App Node app's Project runs on, and its Runtime.
+func (d *Deployer) appNode(ctx context.Context, app domain.App) (domain.Node, Runtime, error) {
+	if d.deps.Runtimes == nil {
+		return domain.Node{ID: domain.FirstNodeID}, d.deps.Runtime, nil
+	}
+	p, err := d.deps.Projects.GetProject(ctx, app.ProjectID)
+	if err != nil {
+		return domain.Node{}, nil, err
+	}
+	return d.deps.Runtimes.On(ctx, p.NodeID)
+}
+
+// runtimeOn is the Runtime of App Node id, "" being the first Node.
+func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
+	if d.deps.Runtimes == nil {
+		return d.deps.Runtime, nil
+	}
+	_, rt, err := d.deps.Runtimes.On(ctx, id)
+	return rt, err
+}
+
+// sendImage sends image, built into the first Node's Docker, to added App
+// Node node's, through Pantalan and its Node agent's link.
+func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
+	start := time.Now()
+	r, w := io.Pipe()
+	saved := make(chan error, 1)
+	go func() {
+		err := d.deps.Runtime.SaveImage(ctx, image, w)
+		w.CloseWithError(err)
+		saved <- err
+	}()
+	var sent atomic.Int64
+	err := to.LoadImage(ctx, counted{r, &sent})
+	r.CloseWithError(err) // a load that stopped early stops the save
+	if err := errors.Join(<-saved, err); err != nil {
+		return fmt.Errorf("send the image to the App Node %s: %w", node.Name, err)
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
 	return nil
 }
 
@@ -262,26 +329,30 @@ const settlePeriod = 5 * time.Second
 // answer HTTP, so its container need only keep running through
 // settlePeriod. The Domains are read now, as they may have changed while
 // the Deployment built.
-func (d *Deployer) healthy(ctx context.Context, appID string, dep domain.Deployment, logs io.Writer) error {
+func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep domain.Deployment, logs io.Writer) error {
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return fmt.Errorf("read the app's domains: %w", err)
 	}
-	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
+	// shortcut: an added App Node's upstream is on its own loopback, which Pantalan can't probe; its proxy (#335) will.
+	if !onFirstNode(dep) {
+		fmt.Fprintln(logs, "==> skipping the HTTP health check: the App Node serves no Domain yet")
+	} else if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
 		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
 		if err := d.deps.Health.Wait(ctx, dep.Upstream); err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 		}
 		return nil
+	} else {
+		fmt.Fprintln(logs, "==> skipping the HTTP health check: the App has no serving Domain")
 	}
-	fmt.Fprintln(logs, "==> skipping the HTTP health check: the App has no serving Domain")
 	fmt.Fprintf(logs, "==> waiting %s for the container to keep running\n", settlePeriod)
 	select {
 	case <-d.deps.After(settlePeriod):
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	running, err := d.deps.Runtime.Running(ctx, dep.ContainerID)
+	running, err := rt.Running(ctx, dep.ContainerID)
 	if err != nil {
 		return fmt.Errorf("check the container is running: %w", err)
 	}
@@ -353,7 +424,7 @@ const defaultPort = 3000
 // its PORT env var, else the one port its image exposes, else
 // defaultPort. An image exposing several is an error: Pantalan never
 // guesses between them.
-func (d *Deployer) port(ctx context.Context, app domain.App, image string) (int, error) {
+func (d *Deployer) port(ctx context.Context, rt Runtime, app domain.App, image string) (int, error) {
 	if app.Port != 0 {
 		return app.Port, nil
 	}
@@ -364,7 +435,7 @@ func (d *Deployer) port(ctx context.Context, app domain.App, image string) (int,
 		}
 		return p, nil
 	}
-	exposed, err := d.deps.Runtime.ExposedPorts(ctx, image)
+	exposed, err := rt.ExposedPorts(ctx, image)
 	if err != nil {
 		return 0, fmt.Errorf("read the image's exposed ports: %w", err)
 	}
@@ -393,16 +464,8 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	d.starting.Lock()
 	defer d.starting.Unlock()
 
-	deps, err := d.deps.Deployments.ListDeployments(ctx, before.ID)
-	if err != nil {
-		return fmt.Errorf("deployments of %s: %w", before.ID, err)
-	}
-	for _, dep := range deps {
-		switch dep.Status {
-		case domain.DeploymentQueued, domain.DeploymentBuilding, domain.DeploymentStarting:
-			return fmt.Errorf("%w: Deployment %s of %s is %s; wait for the Deployment to finish",
-				domain.ErrConflict, dep.ID, before.Name, dep.Status)
-		}
+	if err := d.notInFlight(ctx, before); err != nil {
+		return err
 	}
 	if err := d.internalNameFree(ctx, after); err != nil {
 		return err
@@ -411,20 +474,88 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("find live deployment: %w", err)
 	}
+	var rt Runtime
+	if live.ID != "" {
+		rt, err = d.runtimeOn(ctx, live.NodeID)
+	} else {
+		_, rt, err = d.appNode(ctx, after)
+	}
+	if err != nil {
+		return err
+	}
 	from := networkName(before.ProjectID)
-	to, err := d.ensureNetwork(ctx, after.ProjectID)
+	to, err := d.ensureNetwork(ctx, rt, after.ProjectID)
 	if err != nil {
 		return domain.ConflictingField("project_id", err.Error())
 	}
-	if err := d.moveContainer(ctx, live.ContainerID, from, to, domain.InternalName(before.Name), domain.InternalName(after.Name)); err != nil {
+	if err := d.moveContainer(ctx, rt, live.ContainerID, from, to, domain.InternalName(before.Name), domain.InternalName(after.Name)); err != nil {
 		return domain.ConflictingField("project_id", err.Error())
 	}
 	if err := save(); err != nil {
-		back := d.moveContainer(context.WithoutCancel(ctx), live.ContainerID, to, from, domain.InternalName(after.Name), domain.InternalName(before.Name))
+		back := d.moveContainer(context.WithoutCancel(ctx), rt, live.ContainerID, to, from, domain.InternalName(after.Name), domain.InternalName(before.Name))
 		if back != nil {
 			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, back))
 		}
 		return err
+	}
+	return nil
+}
+
+// Move moves an App to a Project on another App Node than before's, then
+// saves the edit (save): its live revision, if it has one, is deployed
+// there anew, and its old container keeps serving until the new one is
+// live, then is removed from the Node it ran on.
+//
+// It refuses (domain.ErrConflict), and changes nothing, an App with
+// Volumes, whose files would stay behind, and as Reconnect does, while a
+// Deployment of the App is in flight or another App in after's Project
+// has its Internal name.
+func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func() error) error {
+	d.starting.Lock()
+	defer d.starting.Unlock()
+	d.volumes.Lock() // so no Volume is added while it moves
+	defer d.volumes.Unlock()
+
+	now, err := d.deps.Apps.GetApp(ctx, before.ID)
+	if err != nil {
+		return err
+	}
+	if len(now.Volumes) > 0 {
+		return domain.ConflictingField("project_id", "the App has Volumes, whose files can't move to another App Node; remove them, and deploy, first")
+	}
+	if err := d.notInFlight(ctx, before); err != nil {
+		return err
+	}
+	if err := d.internalNameFree(ctx, after); err != nil {
+		return err
+	}
+	live, err := d.deps.Deployments.LiveDeployment(ctx, before.ID)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("find live deployment: %w", err)
+	}
+	if err := save(); err != nil {
+		return err
+	}
+	if live.ID == "" {
+		return nil
+	}
+	_, err = d.again(ctx, live)
+	return err
+}
+
+// notInFlight refuses (domain.ErrConflict) while a Deployment of app is
+// queued, building or starting.
+func (d *Deployer) notInFlight(ctx context.Context, app domain.App) error {
+	deps, err := d.deps.Deployments.ListDeployments(ctx, app.ID)
+	if err != nil {
+		return fmt.Errorf("deployments of %s: %w", app.ID, err)
+	}
+	for _, dep := range deps {
+		switch dep.Status {
+		case domain.DeploymentQueued, domain.DeploymentBuilding, domain.DeploymentStarting:
+			return fmt.Errorf("%w: Deployment %s of %s is %s; wait for the Deployment to finish",
+				domain.ErrConflict, dep.ID, app.Name, dep.Status)
+		}
 	}
 	return nil
 }
@@ -448,15 +579,15 @@ func (d *Deployer) internalNameFree(ctx context.Context, app domain.App) error {
 // moveContainer takes the container with ID id, if any (""), off network
 // from and onto network to under alias toAlias. A container that can't
 // join is put back on from under fromAlias.
-func (d *Deployer) moveContainer(ctx context.Context, id, from, to, fromAlias, toAlias string) error {
+func (d *Deployer) moveContainer(ctx context.Context, rt Runtime, id, from, to, fromAlias, toAlias string) error {
 	if id == "" {
 		return nil
 	}
-	if err := d.deps.Runtime.Disconnect(ctx, from, id); err != nil {
+	if err := rt.Disconnect(ctx, from, id); err != nil {
 		return err
 	}
-	if err := d.deps.Runtime.Connect(ctx, to, id, toAlias); err != nil {
-		if undo := d.deps.Runtime.Connect(context.WithoutCancel(ctx), from, id, fromAlias); undo != nil {
+	if err := rt.Connect(ctx, to, id, toAlias); err != nil {
+		if undo := rt.Connect(context.WithoutCancel(ctx), from, id, fromAlias); undo != nil {
 			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, undo))
 		}
 		return err
@@ -500,6 +631,12 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	if err != nil {
 		return domain.Deployment{}, err
 	}
+	return d.again(ctx, earlier)
+}
+
+// again queues a new Deployment of the commit (or digest) earlier
+// resolved, from earlier's Source.
+func (d *Deployer) again(ctx context.Context, earlier domain.Deployment) (domain.Deployment, error) {
 	revision, ref := "commit", earlier.Commit
 	if earlier.BuildType == domain.BuildImage {
 		revision, ref = "digest", pinned(earlier.Ref, earlier.Commit)
@@ -638,16 +775,23 @@ func (d *Deployer) notifyOutOfMemory(ctx context.Context, appID string) {
 	}
 }
 
+// retire marks dep superseded and removes its container, on the App
+// Node it ran on.
 func (d *Deployer) retire(ctx context.Context, dep domain.Deployment) {
 	dep.Status = domain.DeploymentSuperseded
 	if err := d.deps.Deployments.SaveDeployment(context.WithoutCancel(ctx), dep); err != nil {
 		d.deps.Log.Error("mark deployment superseded", "deployment", dep.ID, "err", err)
 	}
-	d.removeContainer(ctx, dep.ContainerID)
+	rt, err := d.runtimeOn(ctx, dep.NodeID)
+	if err != nil {
+		d.deps.Log.Warn("remove container", "container", dep.ContainerID, "err", err)
+		return
+	}
+	d.removeContainer(ctx, rt, dep.ContainerID)
 }
 
-func (d *Deployer) removeContainer(ctx context.Context, id string) {
-	if err := d.deps.Runtime.Remove(context.WithoutCancel(ctx), id); err != nil {
+func (d *Deployer) removeContainer(ctx context.Context, rt Runtime, id string) {
+	if err := rt.Remove(context.WithoutCancel(ctx), id); err != nil {
 		d.deps.Log.Warn("remove container", "container", id, "err", err)
 	}
 }
@@ -680,9 +824,9 @@ func containerName(appID, deploymentID string) string {
 
 // ensureNetwork makes the network of the Project with ID projectID,
 // unless it exists, and returns its name.
-func (d *Deployer) ensureNetwork(ctx context.Context, projectID string) (string, error) {
+func (d *Deployer) ensureNetwork(ctx context.Context, rt Runtime, projectID string) (string, error) {
 	name := networkName(projectID)
-	return name, d.deps.Runtime.EnsureNetwork(ctx, name, map[string]string{domain.ProjectLabel: projectID})
+	return name, rt.EnsureNetwork(ctx, name, map[string]string{domain.ProjectLabel: projectID})
 }
 
 // networkName is the Docker network of the Project with ID projectID,

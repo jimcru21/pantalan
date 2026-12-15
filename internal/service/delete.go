@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -50,7 +51,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		d.deps.Router.RemoveRoute(dom.Hostname)
 	}
 	for _, dep := range deps {
-		if dep.Status == domain.DeploymentLive && dep.Upstream != "" {
+		if dep.Status == domain.DeploymentLive && dep.Upstream != "" && onFirstNode(dep) {
 			d.deps.Router.RemoveRoutesTo(dep.Upstream)
 		}
 	}
@@ -60,16 +61,27 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 			return err
 		}
 	}
-	if err := d.deps.Runtime.RemoveLabelled(ctx, domain.AppLabel, app.ID); err != nil {
-		return fmt.Errorf("remove containers of %s: %w", app.ID, err)
+	// On every App Node it ran on: the first Node, which also keeps the
+	// images it built, the one its Project is on, and any it moved from.
+	nodes := []string{domain.FirstNodeID}
+	if p, err := d.deps.Projects.GetProject(ctx, app.ProjectID); err == nil {
+		nodes = append(nodes, p.NodeID)
 	}
-	for _, v := range app.Volumes {
-		if err := d.deps.Runtime.RemoveVolume(ctx, volumeName(app.ID, v.ID)); err != nil {
-			return fmt.Errorf("remove volume %s of %s: %w", v.Path, app.ID, err)
+	for _, dep := range deps {
+		nodes = append(nodes, dep.NodeID)
+	}
+	slices.Sort(nodes)
+	for _, node := range slices.Compact(nodes) {
+		rt, err := d.runtimeOn(ctx, node)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue // a removed Node took what was there with it
 		}
-	}
-	if err := d.deps.Runtime.RemoveImages(ctx, imageRepository(app.ID)); err != nil {
-		return fmt.Errorf("remove images of %s: %w", app.ID, err)
+		if err != nil {
+			return err
+		}
+		if err := d.removeFrom(ctx, rt, app); err != nil {
+			return err
+		}
 	}
 	for _, dep := range deps {
 		if err := os.Remove(d.logPath(dep.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -80,5 +92,21 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		return fmt.Errorf("delete app: %w", err)
 	}
 	d.deps.Log.Info("app deleted", "app", app.ID, "deployments", len(deps))
+	return nil
+}
+
+// removeFrom removes app's containers, Volumes and images from rt.
+func (d *Deployer) removeFrom(ctx context.Context, rt Runtime, app domain.App) error {
+	if err := rt.RemoveLabelled(ctx, domain.AppLabel, app.ID); err != nil {
+		return fmt.Errorf("remove containers of %s: %w", app.ID, err)
+	}
+	for _, v := range app.Volumes {
+		if err := rt.RemoveVolume(ctx, volumeName(app.ID, v.ID)); err != nil {
+			return fmt.Errorf("remove volume %s of %s: %w", v.Path, app.ID, err)
+		}
+	}
+	if err := rt.RemoveImages(ctx, imageRepository(app.ID)); err != nil {
+		return fmt.Errorf("remove images of %s: %w", app.ID, err)
+	}
 	return nil
 }

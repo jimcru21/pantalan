@@ -5,7 +5,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import { retryUnlessAnswered } from "@/api/apps";
 import { request } from "@/api/client";
 import type { Project } from "@/api/generated/domain";
-import type { ProjectSettings } from "@/api/generated/httpapi";
+import type { NewProject, ProjectSettings } from "@/api/generated/httpapi";
 import { projectPaths } from "@/api/paths";
 
 export const projectKeys = {
@@ -57,14 +57,17 @@ function saved(client: QueryClient) {
   };
 }
 
-/** POST /api/v1/projects. Resolves to the new Project. */
-export function useCreateProject() {
+/**
+ * POST /api/v1/projects, on the App Node with ID nodeId, "" for the Node
+ * Pantalan is installed on. Resolves to the new Project.
+ */
+export function useCreateProject(nodeId = "") {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (name: string) =>
       request<Project>(projectPaths.projects, {
         method: "POST",
-        json: { name } satisfies ProjectSettings,
+        json: (nodeId ? { name, node_id: nodeId } : { name }) satisfies NewProject,
       }),
     onSuccess: saved(client),
   });
