@@ -30,7 +30,7 @@ type domainRouting struct {
 // previous live Deployment's upstream (none when it has none), and
 // returns the serving hostnames it routed and the App as it read it. The Domains are read again here, because they may have
 // changed while the Deployment built. A Domain moving to another App
-// Node stops being served by the one before.
+// Node stops being served by the one before, and its DNS record switches.
 func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
 	d.routing.Lock()
 	defer d.routing.Unlock()
@@ -65,6 +65,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 		d.pushDomains(ctx, before.node)
 	}
 	if wasServing && before.node != now.node {
+		d.deps.DNS.Switch(ctx, app.ProjectID, app.Domains)
 		for _, dom := range app.Domains {
 			d.deps.Certificates.track(ctx, now.node, dom) // requested anew on its new App Node
 		}
@@ -128,6 +129,21 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 		d.pushDomains(ctx, projectNode(ctx, d.deps.Projects, after.ProjectID)) // for its Certificates
 	}
 	return nil
+}
+
+// appWithDomain is the App with Domain hostname, and that Domain;
+// domain.ErrNotFound when no App has it.
+func appWithDomain(ctx context.Context, apps AppRepository, hostname string) (domain.App, domain.Domain, error) {
+	list, err := apps.ListApps(ctx)
+	if err != nil {
+		return domain.App{}, domain.Domain{}, fmt.Errorf("list apps: %w", err)
+	}
+	for _, app := range list {
+		if d, ok := domain.FindDomain(app.Domains, hostname); ok {
+			return app, d, nil
+		}
+	}
+	return domain.App{}, domain.Domain{}, fmt.Errorf("domain %s: %w", hostname, domain.ErrNotFound)
 }
 
 // projectNode is the App Node of the Project with ID id, which serves its

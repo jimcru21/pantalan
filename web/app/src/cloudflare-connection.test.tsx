@@ -1,0 +1,187 @@
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { CloudflareConnection as Checked } from "@/api/generated/domain";
+import type {
+  CloudflareConnection,
+  ErrorResponse,
+  NotificationWebhook,
+} from "@/api/generated/httpapi";
+import { json, type ApiCall } from "@/test/network";
+import { renderApp } from "@/test/render";
+
+function aliceToken(missing: string[] = []): Checked {
+  return {
+    account_id: "acc1",
+    account_name: "Alice's Account",
+    zones: [
+      { id: "z1", name: "example.com" },
+      { id: "z2", name: "example.org" },
+    ],
+    missing_permissions: missing,
+  };
+}
+
+// The rest of the Settings page.
+const settingsApi = {
+  "GET /api/v1/notifications/webhook": () => json<NotificationWebhook>({ host: "" }),
+};
+
+const sent = (calls: ApiCall[], method: string, path: string) =>
+  calls
+    .find((c) => c.method === method && c.path === path)
+    ?.request.clone()
+    .json();
+
+describe("the Cloudflare Connection panel", () => {
+  it("shows the saved Connection's account, zones and missing permissions", async () => {
+    renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: aliceToken(["SSL and Certificates Edit"]),
+            domains: [],
+          }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    expect(await within(panel).findByText("Alice's Account")).toBeInTheDocument();
+    expect(within(panel).getByText("example.com")).toBeInTheDocument();
+    expect(within(panel).getByText("example.org")).toBeInTheDocument();
+    expect(within(panel).getByText(/SSL and Certificates Edit/)).toBeInTheDocument();
+  });
+
+  it("checks a pasted token, shows what it sees, and saves it", async () => {
+    let saved: Checked | null = null;
+    const { user, calls } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection: saved, domains: [] }),
+        "POST /api/v1/cloudflare-connection/check": () =>
+          json<Checked>(aliceToken(["Zone Settings Read"])),
+        "PUT /api/v1/cloudflare-connection": () => {
+          saved = aliceToken(["Zone Settings Read"]);
+          return json<CloudflareConnection>({ connection: saved, domains: [] });
+        },
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+    expect(
+      await within(panel).findByText("No Cloudflare Connection is set up."),
+    ).toBeInTheDocument();
+
+    await user.click(within(panel).getByLabelText("API token"));
+    await user.paste("cf-token");
+
+    expect(await within(panel).findByText("example.org")).toBeInTheDocument();
+    expect(within(panel).getByText(/Zone Settings Read/)).toBeInTheDocument();
+    expect(await sent(calls, "POST", "/api/v1/cloudflare-connection/check")).toEqual({
+      token: "cf-token",
+    });
+
+    await user.click(within(panel).getByRole("button", { name: "Save token" }));
+
+    expect(await within(panel).findByRole("button", { name: "Replace token" })).toBeInTheDocument();
+    expect(await sent(calls, "PUT", "/api/v1/cloudflare-connection")).toEqual({
+      token: "cf-token",
+    });
+  });
+
+  it("shows a refused token beside its field", async () => {
+    const refusal = "The token lacks DNS Edit: give it Zone, DNS, Edit in Cloudflare.";
+    const { user } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection: null, domains: [] }),
+        "POST /api/v1/cloudflare-connection/check": () => json<Checked>(aliceToken(["DNS Edit"])),
+        "PUT /api/v1/cloudflare-connection": () =>
+          json<ErrorResponse>({ error: refusal, field: "token" }, { status: 400 }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    await user.click(await within(panel).findByLabelText("API token"));
+    await user.paste("dns-read-only");
+    await user.click(within(panel).getByRole("button", { name: "Save token" }));
+
+    expect(await within(panel).findByText(refusal)).toBeInTheDocument();
+    expect(within(panel).getByLabelText("API token")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("replaces the token", async () => {
+    const { user, calls } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: aliceToken(["SSL and Certificates Edit"]),
+            domains: [],
+          }),
+        "POST /api/v1/cloudflare-connection/check": () => json<Checked>(aliceToken()),
+        "PUT /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection: aliceToken(), domains: [] }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    await user.click(await within(panel).findByRole("button", { name: "Replace token" }));
+    await user.click(within(panel).getByLabelText("New API token"));
+    await user.paste("wider-token");
+    await user.click(within(panel).getByRole("button", { name: "Save token" }));
+
+    expect(await within(panel).findByRole("button", { name: "Replace token" })).toBeInTheDocument();
+    expect(within(panel).queryByText(/SSL and Certificates Edit/)).not.toBeInTheDocument();
+    expect(await sent(calls, "PUT", "/api/v1/cloudflare-connection")).toEqual({
+      token: "wider-token",
+    });
+  });
+
+  it("asks before removing the Connection", async () => {
+    let connection: Checked | null = aliceToken();
+    const { user, calls } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection, domains: [] }),
+        "DELETE /api/v1/cloudflare-connection": () => {
+          connection = null;
+          return json<CloudflareConnection>({ connection, domains: [] });
+        },
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    await user.click(await within(panel).findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove the Cloudflare Connection?" });
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Remove Connection" }));
+
+    expect(
+      await within(panel).findByText("No Cloudflare Connection is set up."),
+    ).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("lists the Domains that depend on the Connection when asked to remove it", async () => {
+    const { user } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: aliceToken(),
+            domains: ["blog.example.com", "shop.example.com"],
+          }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    await user.click(await within(panel).findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove the Cloudflare Connection?" });
+
+    const listed = within(within(dialog).getByRole("list")).getAllByRole("listitem");
+    expect(listed.map((li) => li.textContent)).toEqual(["blog.example.com", "shop.example.com"]);
+  });
+});

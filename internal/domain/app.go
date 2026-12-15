@@ -151,7 +151,47 @@ type Domain struct {
 	// Certificate is how the Domain's Certificate stands. It is read-only
 	// and never stored: the service fills it in on read.
 	Certificate Certificate `json:"certificate"`
-	CreatedAt   time.Time   `json:"created_at"`
+	// DNSRecord is who keeps the Domain's DNS record. It is read-only and
+	// never stored: the service fills it in on read.
+	DNSRecord DNSRecord `json:"dns_record"`
+	// CloudflareSSLMode is, on Cloudflare Origin CA only, the SSL mode of
+	// the Domain's zone in Cloudflare; none when the Cloudflare Connection
+	// doesn't see that zone. It is read-only and never stored:
+	// the service reads it from Cloudflare on read.
+	CloudflareSSLMode CloudflareSSLMode `json:"cloudflare_ssl_mode,omitempty"`
+	// ManualDNSRecord is true when the Admin, adding the Domain, kept
+	// its DNS records rather than have Pantalan replace them: its record
+	// stays theirs, whatever zones the Cloudflare Connection sees.
+	ManualDNSRecord bool      `json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+// DNSRecordStatus is who keeps a Domain's DNS record.
+type DNSRecordStatus string
+
+const (
+	// DNSRecordManaged: Pantalan keeps its A record pointing at the
+	// Public IP of its App Node, through the Cloudflare Connection.
+	DNSRecordManaged DNSRecordStatus = "managed"
+	// DNSRecordFailed: Pantalan keeps its A record, but its last write
+	// failed; it is retried until the record is in sync.
+	DNSRecordFailed DNSRecordStatus = "failed"
+	// DNSRecordConflict: its hostname has records Pantalan would replace
+	// (another A record, a CNAME or an AAAA one), so it keeps none until
+	// the Admin confirms replacing them.
+	DNSRecordConflict DNSRecordStatus = "conflict"
+	// DNSRecordManual: the Admin sets its DNS record by hand.
+	DNSRecordManual DNSRecordStatus = "manual"
+)
+
+// DNSRecord is how a Domain's DNS record stands.
+type DNSRecord struct {
+	Status DNSRecordStatus `json:"status"`
+	// Error is why the last write failed while Status is failed.
+	Error string `json:"error,omitempty"`
+	// Conflict is what the records in conflict point at while Status is
+	// conflict, such as "a CNAME record pointing at shops.example.net".
+	Conflict string `json:"conflict,omitempty"`
 }
 
 // CertificateStatus is where a Domain's Certificate stands.
@@ -190,19 +230,23 @@ const (
 	// AuthorityLetsEncryptStaging runs the real flow, but browsers don't
 	// trust what it issues.
 	AuthorityLetsEncryptStaging CertificateAuthority = "letsencrypt-staging"
+	// AuthorityCloudflareOriginCA is Cloudflare's Origin CA, through the
+	// Cloudflare Connection: only Cloudflare trusts what it signs, so the
+	// Domain is served to browsers through Cloudflare's proxy.
+	AuthorityCloudflareOriginCA CertificateAuthority = "cloudflare-origin-ca"
 )
 
 // ValidateCertificateAuthority refuses an authority Pantalan doesn't know.
 func ValidateCertificateAuthority(a CertificateAuthority) error {
 	switch a {
-	case AuthorityNone, AuthorityLetsEncrypt, AuthorityLetsEncryptStaging:
+	case AuthorityNone, AuthorityLetsEncrypt, AuthorityLetsEncryptStaging, AuthorityCloudflareOriginCA:
 		return nil
 	}
-	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt or letsencrypt-staging", a))
+	return InvalidField("certificate_authority", fmt.Sprintf("unknown certificate_authority %q: use none, letsencrypt, letsencrypt-staging or cloudflare-origin-ca", a))
 }
 
 // GetsCertificate reports whether d is to have a Certificate: it is on,
-// with a Let's Encrypt authority.
+// with an authority other than none.
 func (d Domain) GetsCertificate() bool { return d.Enabled && d.CertificateAuthority != AuthorityNone }
 
 // Serves reports whether d serves its App rather than redirecting.

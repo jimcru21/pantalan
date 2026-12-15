@@ -36,6 +36,8 @@ type Deps struct {
 	Runtimes *service.Runtimes
 	AppLogs  *service.AppLogs
 	GitHub   *service.GitHubService
+	// Cloudflare is the Cloudflare Connection.
+	Cloudflare *service.CloudflareService
 	// Notifications are the Admin's Notifications.
 	Notifications *service.NotificationService
 	// Usage answers the Usage history of Apps, Databases and the Node.
@@ -116,6 +118,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("PATCH /api/v1/apps/{id}/domains/{hostname}", h.updateDomain)
 	api.HandleFunc("DELETE /api/v1/apps/{id}/domains/{hostname}", h.removeDomain)
 	api.HandleFunc("POST /api/v1/apps/{id}/domains/{hostname}/certificate/retry", h.retryCertificate)
+	api.HandleFunc("POST /api/v1/apps/{id}/domains/{hostname}/dns-record/replace", h.replaceDNSRecord)
 	api.HandleFunc("GET /api/v1/apps/{id}/volumes", h.listVolumes)
 	api.HandleFunc("POST /api/v1/apps/{id}/volumes", h.addVolume)
 	api.HandleFunc("PATCH /api/v1/apps/{id}/volumes/{volumeID}", h.updateVolume)
@@ -180,6 +183,10 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("PUT /api/v1/dashboard-domain", h.setDashboardDomain)
 	api.HandleFunc("DELETE /api/v1/dashboard-domain", h.removeDashboardDomain)
 	api.HandleFunc("POST /api/v1/dashboard-domain/certificate/retry", h.retryDashboardCertificate)
+	api.HandleFunc("GET /api/v1/cloudflare-connection", h.cloudflareConnection)
+	api.HandleFunc("PUT /api/v1/cloudflare-connection", h.saveCloudflareConnection)
+	api.HandleFunc("DELETE /api/v1/cloudflare-connection", h.removeCloudflareConnection)
+	api.HandleFunc("POST /api/v1/cloudflare-connection/check", h.checkCloudflareToken)
 	api.HandleFunc("GET /api/v1/node", h.node)
 	api.HandleFunc("GET /api/v1/node/containers", h.nodeContainers)
 	api.HandleFunc("GET /api/v1/node/images", h.nodeImages)

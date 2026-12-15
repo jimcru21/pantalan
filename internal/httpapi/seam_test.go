@@ -106,6 +106,7 @@ type seam struct {
 	docker      *fakeDocker
 	events      *fakeEvents
 	github      *fakeGitHub
+	cloudflare  *fakeCloudflare
 	source      *fakeSource
 	// ssh reaches the servers Pantalan adds as Nodes.
 	ssh *fakeSSH
@@ -223,6 +224,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		publicIP:     &fakePublicIP{},
 		events:       &fakeEvents{},
 		github:       newFakeGitHub(),
+		cloudflare:   newFakeCloudflare(),
 		source:       newFakeSource(),
 		store:        store,
 		dailyTicks:   make(chan time.Time),
@@ -242,6 +244,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
 	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
 	s.docker = &fakeDocker{clock: s.clock}
+	s.cloudflare.now = s.clock.Now
 	// Docker reports each container Pantalan stops or removes as it dies.
 	s.runtime.onDie = func(id string, attrs map[string]string) {
 		s.events.send(dockerEvent("die", id, attrs, s.clock.Now()))
@@ -262,6 +265,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Certificates:      s.certs,
 		GitHub:            s.github,
 		Releases:          s.github,
+		Cloudflare:        s.cloudflare,
 		UpgradeUnit:       upgradeUnit(t, !cfg.noUpgradeUnit),
 		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:            s.hasher,

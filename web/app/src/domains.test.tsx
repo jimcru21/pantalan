@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   App,
   AddDomainRequest,
+  CloudflareConnection,
   ErrorResponse,
   Node,
   UpdateDomainRequest,
@@ -440,6 +441,221 @@ describe("the Hostname field's DNS hint", () => {
   });
 });
 
+describe("a Domain's DNS record", () => {
+  const connection = {
+    "GET /api/v1/cloudflare-connection": () =>
+      json<CloudflareConnection>({
+        connection: {
+          account_id: "acc1",
+          account_name: "Alice's Account",
+          zones: [{ id: "z1", name: "example.com" }],
+          missing_permissions: [],
+        },
+        domains: [],
+      }),
+  };
+
+  it("is kept by Pantalan, the add form says, for a hostname in a zone the Cloudflare Connection sees", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.type(p.getByLabelText("Hostname"), "Blog.Example.com");
+
+    await waitFor(() =>
+      expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+        /Pantalan keeps its DNS A record, in the Cloudflare zone example\.com\./,
+      ),
+    );
+  });
+
+  it("is the Admin's to set, the add form says, for a hostname in no zone the Connection sees", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    await user.type(p.getByLabelText("Hostname"), "shop.notexample.com");
+
+    expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+      /Point its DNS A record at the Public IP of the App Node it runs on\./,
+    );
+  });
+
+  it("shows on each row as managed or manual", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [{ ...shop, dns_record: { status: "managed" } }, www] }),
+    });
+    const domains = within(await screen.findByRole("list", { name: "Domains" }));
+    const [shopRow, wwwRow] = domains.getAllByRole("listitem");
+
+    expect(within(shopRow!).getByText("DNS managed")).toBeVisible();
+    expect(within(wwwRow!).getByText("DNS manual")).toBeVisible();
+  });
+
+  it("shows on its row as failed, with the reason", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          {
+            ...shop,
+            dns_record: { status: "failed", error: "cloudflare: 503 Service Unavailable" },
+          },
+        ],
+      }),
+    });
+    const row = within(await screen.findByRole("list", { name: "Domains" })).getByRole("listitem");
+
+    expect(within(row).getByText("DNS failed")).toBeVisible();
+    expect(row).toHaveTextContent("cloudflare: 503 Service Unavailable");
+  });
+
+  // The API refuses an add with a conflict until it is answered.
+  const conflicting = (added: App) => ({
+    ...appPageApi(app),
+    "POST /api/v1/apps/app7/domains": async (r: Request) =>
+      "replace_dns_record" in (await r.clone().json())
+        ? json<App>(added, { status: 201 })
+        : json<ErrorResponse>(
+            {
+              error: "blog.example.com already has a CNAME record pointing at blogs.example.net.",
+              field: "replace_dns_record",
+            },
+            { status: 409 },
+          ),
+  });
+  const blog = aDomain({ hostname: "blog.example.com", created_at: "2026-11-03T09:00:00Z" });
+  const posts = (calls: ApiCall[]) =>
+    Promise.all(
+      calls
+        .filter((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains")
+        .map((c) => c.request.json()),
+    );
+
+  it.each([
+    ["Replace it", true, "managed"],
+    ["Keep it", false, "manual"],
+  ] as const)(
+    "with a conflict, is asked about when adding, saying what it points at; %s answers",
+    async (answer, replace, status) => {
+      const { user, calls } = renderApp("/apps/app7/domains", {
+        api: conflicting({
+          ...app,
+          domains: [shop, www, { ...blog, dns_record: { status } }],
+        }),
+      });
+      const p = within(await screen.findByRole("region", { name: "Domains" }));
+      await user.type(p.getByLabelText("Hostname"), "blog.example.com");
+      await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "Replace the DNS record of blog.example.com?",
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        /already has a CNAME record pointing at blogs\.example\.net\./,
+      );
+      await user.click(within(dialog).getByRole("button", { name: answer }));
+
+      expect(await p.findByRole("link", { name: "blog.example.com" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(p.queryByRole("alert")).not.toBeInTheDocument();
+      expect(await posts(calls)).toEqual([
+        { hostname: "blog.example.com" },
+        { hostname: "blog.example.com", replace_dns_record: replace },
+      ] satisfies AddDomainRequest[]);
+    },
+  );
+
+  it("with a conflict, is not added when the question is cancelled", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: conflicting({ ...app, domains: [shop, www, blog] }),
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    await user.type(p.getByLabelText("Hostname"), "blog.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await posts(calls)).toHaveLength(1);
+    expect(p.getByLabelText("Hostname")).toHaveValue("blog.example.com");
+  });
+
+  it("shows a conflict on its row, with what it points at, and replaces it on confirm", async () => {
+    const inConflict = {
+      ...shop,
+      dns_record: { status: "conflict", conflict: "an AAAA record pointing at 2001:db8::1" },
+    };
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi({ ...app, domains: [inConflict, www] }),
+        "POST /api/v1/apps/app7/domains/shop.example.com/dns-record/replace": () =>
+          json<App>({ ...app, domains: [{ ...shop, dns_record: { status: "managed" } }, www] }),
+      },
+    });
+    const domains = within(await screen.findByRole("list", { name: "Domains" }));
+    const [shopRow, wwwRow] = domains.getAllByRole("listitem");
+    expect(within(shopRow!).getByText("DNS conflict")).toBeVisible();
+    expect(shopRow).toHaveTextContent("It already has an AAAA record pointing at 2001:db8::1");
+    expect(within(wwwRow!).queryByRole("button", { name: /Replace it/ })).not.toBeInTheDocument();
+
+    await user.click(
+      within(shopRow!).getByRole("button", { name: "Replace it: shop.example.com" }),
+    );
+
+    expect(await within(shopRow!).findByText("DNS managed")).toBeVisible();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+});
+
+describe("a Domain's Cloudflare SSL mode", () => {
+  const originCA = (hostname: string, mode?: string) =>
+    aDomain({
+      hostname,
+      certificate_authority: "cloudflare-origin-ca",
+      ...(mode && { cloudflare_ssl_mode: mode }),
+    });
+  const row = (hostname: string) =>
+    within(screen.getByRole("list", { name: "Domains" }))
+      .getAllByRole("listitem")
+      .find((r) => within(r).queryByRole("link", { name: hostname }))!;
+
+  it("warns on an Origin CA row whose zone isn't on Full (strict), naming the mode", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          originCA("shop.example.com", "flexible"),
+          originCA("www.shop.example.com", "strict"),
+          aDomain({ hostname: "le.shop.example.com" }),
+        ],
+      }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(row("shop.example.com")).toHaveTextContent(
+      "Cloudflare's SSL mode for this zone is Flexible, not Full (strict)",
+    );
+    expect(row("www.shop.example.com")).not.toHaveTextContent(/SSL mode/);
+    expect(row("le.shop.example.com")).not.toHaveTextContent(/SSL mode/);
+  });
+
+  it("says on an Origin CA row when the mode couldn't be checked", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({ ...app, domains: [originCA("shop.example.com", "unchecked")] }),
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(row("shop.example.com")).toHaveTextContent(
+      "Couldn't check Cloudflare's SSL mode for this zone",
+    );
+    expect(row("shop.example.com")).toHaveTextContent("Zone Settings Read");
+  });
+});
+
 describe("an App's Domain link", () => {
   it("in the header, is the oldest Domain over http, with +N for the rest", async () => {
     renderApp("/apps/app7", { api: appPageApi(app, [aDeployment({ app_id: "app7" })]) });
@@ -734,7 +950,86 @@ describe("a Domain's Certificate authority", () => {
       within(authority("shop.example.com"))
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["None", "Let's Encrypt", "Let's Encrypt staging"]);
+    ).toEqual([
+      "None",
+      "Let's Encrypt",
+      "Let's Encrypt staging",
+      "Cloudflare Origin CA: needs a Cloudflare Connection that sees its zone",
+    ]);
+  });
+
+  const connection = (zone: string, missing: string[] = []) => ({
+    "GET /api/v1/cloudflare-connection": () =>
+      json<CloudflareConnection>({
+        connection: {
+          account_id: "acc1",
+          account_name: "Alice's Account",
+          zones: [{ id: "z1", name: zone }],
+          missing_permissions: missing,
+        },
+        domains: [],
+      }),
+  });
+  const originCA = (hostname: string) =>
+    within(authority(hostname)).getByRole("option", { name: /^Cloudflare Origin CA/ });
+
+  it("offers Cloudflare Origin CA in a zone the Cloudflare Connection sees, saying it goes through Cloudflare's proxy", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        ...connection("example.com"),
+        "PATCH /api/v1/apps/app7/domains/shop.example.com": () =>
+          json<App>({
+            ...app,
+            domains: [{ ...shop, certificate_authority: "cloudflare-origin-ca" }, www],
+          }),
+      },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+    await waitFor(() => expect(originCA("shop.example.com")).toBeEnabled());
+
+    await user.selectOptions(authority("shop.example.com"), "Cloudflare Origin CA");
+    expect(
+      screen.getByRole("group", { name: "Unsaved change to shop.example.com" }),
+    ).toHaveTextContent(
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+    );
+    await saveRow(user, "shop.example.com");
+    await saved("shop.example.com");
+    expect(authority("shop.example.com")).toHaveDisplayValue("Cloudflare Origin CA");
+
+    const bodies = await Promise.all(
+      calls.filter((c) => c.method === "PATCH").map((c) => c.request.json()),
+    );
+    expect(bodies).toEqual([
+      { certificate_authority: "cloudflare-origin-ca" },
+    ] satisfies UpdateDomainRequest[]);
+  });
+
+  it("disables Cloudflare Origin CA, saying why, outside a zone the Connection sees", async () => {
+    renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection("example.org") },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    expect(originCA("shop.example.com")).toBeDisabled();
+    expect(originCA("shop.example.com")).toHaveTextContent(
+      "Cloudflare Origin CA: needs a Cloudflare Connection that sees its zone",
+    );
+  });
+
+  it("disables Cloudflare Origin CA, saying why, when the token lacks SSL and Certificates Edit", async () => {
+    renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection("example.com", ["SSL and Certificates Edit"]) },
+    });
+    await screen.findByRole("region", { name: "Domains" });
+
+    await waitFor(() =>
+      expect(originCA("shop.example.com")).toHaveTextContent(
+        "Cloudflare Origin CA: the Cloudflare token lacks SSL and Certificates Edit",
+      ),
+    );
+    expect(originCA("shop.example.com")).toBeDisabled();
   });
 
   it("saves a change on Save, saying what it does", async () => {

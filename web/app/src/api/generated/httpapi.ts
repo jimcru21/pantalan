@@ -105,6 +105,31 @@ export interface AppListItem extends App {
 }
 
 //////////
+// source: cloudflare_connection.go
+
+/**
+ * CloudflareConnection is the body of every answer of
+ * /api/v1/cloudflare-connection: the Connection, null when there is
+ * none, and the hostnames of the Domains that depend on it: those whose
+ * DNS record Pantalan keeps through it, which removing it leaves to the
+ * Admin, and those on Cloudflare Origin CA, whose renewal needs it. Its
+ * token is never in it.
+ */
+export interface CloudflareConnection {
+  connection: domain.CloudflareConnection | null;
+  domains: string[];
+}
+/**
+ * CloudflareTokenRequest is the body of PUT /api/v1/cloudflare-connection
+ * and of POST /api/v1/cloudflare-connection/check: a Cloudflare API
+ * token. POST .../check answers what Cloudflare says the token can do
+ * (a domain.CloudflareConnection), and saves nothing.
+ */
+export interface CloudflareTokenRequest {
+  token: string;
+}
+
+//////////
 // source: dashboard_domain.go
 
 /**
@@ -209,6 +234,13 @@ export interface AddDomainRequest {
   hostname: string;
   redirect_to?: string;
   certificate_authority?: domain.CertificateAuthority;
+  /**
+   * ReplaceDNSRecord answers a conflict: the hostname's records Pantalan
+   * would replace with its A record. Left out, a conflict refuses the
+   * Domain with a 409 on field "replace_dns_record" saying what they
+   * point at; true replaces them, false leaves the record to the Admin.
+   */
+  replace_dns_record?: boolean;
 }
 /**
  * UpdateDomainRequest is the body of PATCH

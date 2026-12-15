@@ -1,20 +1,36 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
-import { pillClass, spinning } from "@/apps/DeploymentStatus";
+import { idle, pillClass, spinning } from "@/apps/DeploymentStatus";
 import {
+  AuthorityCloudflareOriginCA,
   AuthorityLetsEncrypt,
   AuthorityLetsEncryptStaging,
   AuthorityNone,
   CertificateFailed,
   CertificateIssued,
   CertificatePending,
+  CloudflareSSLEdit,
+  DNSRecordConflict,
+  DNSRecordFailed,
+  DNSRecordManaged,
+  SSLModeStrict,
+  SSLModeUnchecked,
   type Certificate,
+  type DNSRecordStatus,
   type Domain,
 } from "@/api/generated/domain";
 import type { AddDomainRequest, App, UpdateDomainRequest } from "@/api/generated/httpapi";
-import { useAddDomain, useRemoveDomain, useRetryCertificate, useUpdateDomain } from "@/api/domains";
+import {
+  useAddDomain,
+  useRemoveDomain,
+  useReplaceDNSRecord,
+  useRetryCertificate,
+  useUpdateDomain,
+} from "@/api/domains";
+import { ApiError } from "@/api/client";
+import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
-import { Dialog } from "@/components/dialog";
+import { Dialog, Modal } from "@/components/dialog";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import {
@@ -121,8 +137,15 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   const [hostname, setHostname] = useState("");
   const [redirectTo, setRedirectTo] = useState("");
   const form = useRef<HTMLFormElement>(null);
-  const { byField, other } = errorsFor(add.error, ["hostname", "redirect_to"]);
+  // An add refused for a DNS record conflict, asking the Admin.
+  const [conflict, setConflict] = useState<{ req: AddDomainRequest; message: string }>();
+  const { byField, other } = errorsFor(add.error, [
+    "hostname",
+    "redirect_to",
+    "replace_dns_record",
+  ]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
+  const zone = zoneOf(useCloudflareConnection().data?.connection?.zones ?? [], hostname);
 
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
   // the Public IP of the App's App Node needs no DNS setup.
@@ -134,7 +157,10 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         setHostname("");
         setRedirectTo("");
       },
-      onError: (err) => focusFieldOf(form.current, err),
+      onError: (err) =>
+        err instanceof ApiError && err.field === "replace_dns_record"
+          ? setConflict({ req: json, message: err.message })
+          : focusFieldOf(form.current, err),
     });
   }
 
@@ -183,13 +209,21 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
             label="Hostname"
             error={byField.hostname}
             hint={
-              <>
-                A bare hostname, such as shop.example.com. Point its DNS{" "}
-                <span className="font-mono">A</span> record at{" "}
-                {ip
-                  ? `${ip}, the Public IP of the App Node it runs on.`
-                  : "the Public IP of the App Node it runs on."}
-              </>
+              zone ? (
+                <>
+                  A bare hostname, such as shop.example.com. Pantalan keeps its DNS{" "}
+                  <span className="font-mono">A</span> record, in the Cloudflare zone{" "}
+                  <span className="font-mono">{zone}</span>.
+                </>
+              ) : (
+                <>
+                  A bare hostname, such as shop.example.com. Point its DNS{" "}
+                  <span className="font-mono">A</span> record at{" "}
+                  {ip
+                    ? `${ip}, the Public IP of the App Node it runs on.`
+                    : "the Public IP of the App Node it runs on."}
+                </>
+              )
             }
           >
             {(c) => (
@@ -256,7 +290,73 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           )}
         </div>
       </form>
+      <ConfirmReplacing
+        conflict={conflict}
+        onClose={() => setConflict(undefined)}
+        onAnswer={(replace) =>
+          conflict && addDomain({ ...conflict.req, replace_dns_record: replace })
+        }
+      />
     </Panel>
+  );
+}
+
+/**
+ * Asks, when adding a Domain whose hostname has DNS records in conflict,
+ * whether Pantalan replaces them with its A record or the Admin keeps
+ * them and sets the record by hand. Cancel adds nothing.
+ */
+function ConfirmReplacing({
+  conflict,
+  onClose,
+  onAnswer,
+}: {
+  conflict?: { req: AddDomainRequest; message: string };
+  onClose: () => void;
+  onAnswer: (replace: boolean) => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <Modal open={!!conflict} onClose={onClose} width="sm" described lazy initialFocus={cancel}>
+      {({ titleId, descriptionId, close }) => (
+        <div className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Replace the DNS record of{" "}
+            <span className="font-mono">{conflict?.req.hostname.trim().toLowerCase()}</span>?
+          </h2>
+          <p id={descriptionId} className="m-0 text-meta">
+            {conflict?.message} Pantalan can replace it with its own{" "}
+            <span className="font-mono">A</span> record at the Public IP of the App Node, or you
+            keep it and set the record by hand.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button ref={cancel} type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                onAnswer(false);
+              }}
+              className={buttonClass.secondary}
+            >
+              Keep it
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                onAnswer(true);
+              }}
+              className={buttonClass.primary}
+            >
+              Replace it
+            </button>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
 
@@ -281,6 +381,8 @@ function DomainRow({
 }) {
   const update = useUpdateDomain(app.id);
   const retry = useRetryCertificate(app.id);
+  const replace = useReplaceDNSRecord(app.id);
+  const originCA = originCAUnavailable(useCloudflareConnection().data?.connection, d.hostname);
   const [draft, setDraft] = useState<UpdateDomainRequest>({});
   const [saved, setSaved] = useState(false);
   const enabled = draft.enabled ?? d.enabled;
@@ -331,6 +433,7 @@ function DomainRow({
           {d.hostname}
         </a>
         {!enabled && <span className="text-meta">Off</span>}
+        <DNSRecordBadge status={d.dns_record.status} />
         <CertificateBadge
           certificate={d.certificate}
           staging={d.certificate_authority === AuthorityLetsEncryptStaging}
@@ -346,6 +449,9 @@ function DomainRow({
           <option value={AuthorityNone}>None</option>
           <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
           <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
+          <option value={AuthorityCloudflareOriginCA} disabled={!!originCA}>
+            {originCA ? `Cloudflare Origin CA: ${originCA}` : "Cloudflare Origin CA"}
+          </option>
         </select>
         <input
           type="checkbox"
@@ -359,6 +465,52 @@ function DomainRow({
         />
         <CopyButton text={d.certificate.expires_at ? urlOf(d) : d.hostname} />
         <RemoveDomainButton appId={app.id} hostname={d.hostname} />
+        {d.dns_record.status === DNSRecordFailed && (
+          <span className="basis-full pb-1 text-meta text-destructive">
+            Couldn't keep its DNS record in Cloudflare; Pantalan keeps retrying.{" "}
+            <span className="font-mono text-code [overflow-wrap:anywhere]">
+              {d.dns_record.error}
+            </span>
+          </span>
+        )}
+        {d.dns_record.status === DNSRecordConflict && (
+          <span className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 pb-1 text-meta">
+            <span>
+              It already has <span className="font-mono text-code">{d.dns_record.conflict}</span>,
+              so Pantalan keeps no DNS record for it.
+            </span>
+            <button
+              type="button"
+              aria-label={`${replace.isPending ? "Replacing" : "Replace it"}: ${d.hostname}`}
+              disabled={replace.isPending}
+              onClick={() => replace.mutate(d.hostname)}
+              className={buttonClass.small}
+            >
+              {replace.isPending && <Spinner />}
+              {replace.isPending ? "Replacing…" : "Replace it"}
+            </button>
+            {replace.error && (
+              <span role="alert" className="basis-full text-destructive">
+                Couldn't replace the DNS record: {replace.error.message}
+              </span>
+            )}
+          </span>
+        )}
+        {d.cloudflare_ssl_mode === SSLModeUnchecked ? (
+          <span className="basis-full pb-1 text-meta text-muted-foreground">
+            Couldn't check Cloudflare's SSL mode for this zone; it needs to be Full (strict). Give
+            the Cloudflare token Zone Settings Read to check it.
+          </span>
+        ) : (
+          d.cloudflare_ssl_mode &&
+          d.cloudflare_ssl_mode !== SSLModeStrict && (
+            <span className="basis-full pb-1 text-meta text-warn">
+              Cloudflare's SSL mode for this zone is{" "}
+              {sslModeNames[d.cloudflare_ssl_mode] ?? d.cloudflare_ssl_mode}, not Full (strict): set
+              it in Cloudflare, or visitors may get a redirect loop or an unverified origin.
+            </span>
+          )
+        )}
         {d.certificate.status === CertificatePending && (
           <span className="basis-full pb-1 text-meta text-muted-foreground">
             Usually under a minute. This page updates on its own.
@@ -489,6 +641,14 @@ function DomainRow({
   );
 }
 
+/** Cloudflare's SSL modes, as its dashboard names them. */
+const sslModeNames: Record<string, string> = {
+  off: "Off",
+  flexible: "Flexible",
+  full: "Full",
+  strict: "Full (strict)",
+};
+
 /** What saving changes does, in a sentence or two, for the Save strip. */
 function effectOf(hostname: string, c: UpdateDomainRequest): string {
   const said: string[] = [];
@@ -502,6 +662,10 @@ function effectOf(hostname: string, c: UpdateDomainRequest): string {
     said.push("It gets a Certificate from Let's Encrypt.");
   if (c.certificate_authority === AuthorityLetsEncryptStaging)
     said.push("It gets a staging Certificate, which browsers don't trust.");
+  if (c.certificate_authority === AuthorityCloudflareOriginCA)
+    said.push(
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+    );
   return said.join(" ");
 }
 
@@ -537,6 +701,29 @@ export function CertificateBadge({
       return <span className={cn(badge, "text-destructive")}>Certificate failed</span>;
     default:
       return null;
+  }
+}
+
+/** Who keeps a Domain's DNS record, as a plain status badge. */
+function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
+  const badge = cn(pillClass, "shrink-0");
+  switch (status) {
+    case DNSRecordManaged:
+      return (
+        <span className={cn(badge, "text-ok")} title="Pantalan keeps its A record in Cloudflare">
+          DNS managed
+        </span>
+      );
+    case DNSRecordFailed:
+      return <span className={cn(badge, "text-destructive")}>DNS failed</span>;
+    case DNSRecordConflict:
+      return <span className={cn(badge, "text-warn")}>DNS conflict</span>;
+    default:
+      return (
+        <span className={cn(badge, idle)} title="You set its DNS record by hand">
+          DNS manual
+        </span>
+      );
   }
 }
 
@@ -743,4 +930,31 @@ function Wires({
       ))}
     </svg>
   );
+}
+
+/**
+ * Why Cloudflare Origin CA can't sign for hostname through the Cloudflare
+ * Connection (connection), or "" when it can.
+ */
+function originCAUnavailable(
+  connection: { zones: { name: string }[]; missing_permissions: string[] } | null | undefined,
+  hostname: string,
+) {
+  if (!zoneOf(connection?.zones ?? [], hostname))
+    return "needs a Cloudflare Connection that sees its zone";
+  if (connection?.missing_permissions.includes(CloudflareSSLEdit))
+    return "the Cloudflare token lacks SSL and Certificates Edit";
+  return "";
+}
+
+/**
+ * The name of the zone hostname is in, of zones: the longest that is a
+ * suffix of it, as Pantalan picks it; "" when none is.
+ */
+function zoneOf(zones: { name: string }[], hostname: string) {
+  const h = hostname.trim().toLowerCase();
+  return zones
+    .map((z) => z.name.toLowerCase())
+    .filter((name) => h === name || h.endsWith(`.${name}`))
+    .reduce((longest, name) => (name.length > longest.length ? name : longest), "");
 }

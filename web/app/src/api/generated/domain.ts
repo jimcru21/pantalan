@@ -159,7 +159,58 @@ export interface Domain {
    * and never stored: the service fills it in on read.
    */
   certificate: Certificate;
+  /**
+   * DNSRecord is who keeps the Domain's DNS record. It is read-only and
+   * never stored: the service fills it in on read.
+   */
+  dns_record: DNSRecord;
+  /**
+   * CloudflareSSLMode is, on Cloudflare Origin CA only, the SSL mode of
+   * the Domain's zone in Cloudflare; none when the Cloudflare Connection
+   * doesn't see that zone. It is read-only and never stored:
+   * the service reads it from Cloudflare on read.
+   */
+  cloudflare_ssl_mode?: CloudflareSSLMode;
   created_at: string /* RFC 3339 */;
+}
+/**
+ * DNSRecordStatus is who keeps a Domain's DNS record.
+ */
+export type DNSRecordStatus = string;
+/**
+ * DNSRecordManaged: Pantalan keeps its A record pointing at the
+ * Public IP of its App Node, through the Cloudflare Connection.
+ */
+export const DNSRecordManaged: DNSRecordStatus = "managed";
+/**
+ * DNSRecordFailed: Pantalan keeps its A record, but its last write
+ * failed; it is retried until the record is in sync.
+ */
+export const DNSRecordFailed: DNSRecordStatus = "failed";
+/**
+ * DNSRecordConflict: its hostname has records Pantalan would replace
+ * (another A record, a CNAME or an AAAA one), so it keeps none until
+ * the Admin confirms replacing them.
+ */
+export const DNSRecordConflict: DNSRecordStatus = "conflict";
+/**
+ * DNSRecordManual: the Admin sets its DNS record by hand.
+ */
+export const DNSRecordManual: DNSRecordStatus = "manual";
+/**
+ * DNSRecord is how a Domain's DNS record stands.
+ */
+export interface DNSRecord {
+  status: DNSRecordStatus;
+  /**
+   * Error is why the last write failed while Status is failed.
+   */
+  error?: string;
+  /**
+   * Conflict is what the records in conflict point at while Status is
+   * conflict, such as "a CNAME record pointing at shops.example.net".
+   */
+  conflict?: string;
 }
 /**
  * CertificateStatus is where a Domain's Certificate stands.
@@ -208,6 +259,79 @@ export const AuthorityLetsEncrypt: CertificateAuthority = "letsencrypt";
  * trust what it issues.
  */
 export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-staging";
+/**
+ * AuthorityCloudflareOriginCA is Cloudflare's Origin CA, through the
+ * Cloudflare Connection: only Cloudflare trusts what it signs, so the
+ * Domain is served to browsers through Cloudflare's proxy.
+ */
+export const AuthorityCloudflareOriginCA: CertificateAuthority = "cloudflare-origin-ca";
+
+//////////
+// source: cloudflare.go
+
+/**
+ * CloudflareConnection is the one Cloudflare account whose DNS records
+ * and Origin CA certificates Pantalan keeps, through an API token, with
+ * what Pantalan learned when it checked the token. The token never
+ * leaves Pantalan's Node (ADR 0015): no API answer carries it.
+ */
+export interface CloudflareConnection {
+  account_id: string;
+  account_name: string;
+  /**
+   * Zones are the zones the token sees: Pantalan keeps the DNS records
+   * of the Domains in them.
+   */
+  zones: CloudflareZone[];
+  /**
+   * MissingPermissions are the Cloudflare permissions Pantalan uses
+   * that the token lacks.
+   */
+  missing_permissions: CloudflarePermission[];
+}
+/**
+ * CloudflareZone is a zone in Cloudflare: a domain and every hostname
+ * under it.
+ */
+export interface CloudflareZone {
+  id: string;
+  name: string;
+}
+/**
+ * CloudflareSSLMode is a zone's SSL mode as Cloudflare's API names it
+ * (off, flexible, full, strict), or SSLModeUnchecked. Anything but
+ * SSLModeStrict is a warning for a Domain on Cloudflare Origin CA: in
+ * flexible, Cloudflare reaches it over plain HTTP and the redirect to
+ * HTTPS loops. Pantalan never changes it.
+ */
+export type CloudflareSSLMode = string;
+/**
+ * SSLModeStrict is "Full (strict)" in Cloudflare's dashboard.
+ */
+export const SSLModeStrict: CloudflareSSLMode = "strict";
+/**
+ * SSLModeUnchecked: the mode couldn't be read, as when the token
+ * lacks Zone Settings Read.
+ */
+export const SSLModeUnchecked: CloudflareSSLMode = "unchecked";
+/**
+ * CloudflarePermission is a permission of a Cloudflare API token that
+ * Pantalan uses, named as Cloudflare's dashboard names it.
+ */
+export type CloudflarePermission = string;
+/**
+ * CloudflareDNSEdit writes the Domains' DNS records. A Cloudflare
+ * Connection needs it.
+ */
+export const CloudflareDNSEdit: CloudflarePermission = "DNS Edit";
+/**
+ * CloudflareSSLEdit gets Cloudflare Origin CA certificates.
+ */
+export const CloudflareSSLEdit: CloudflarePermission = "SSL and Certificates Edit";
+/**
+ * CloudflareZoneSettingsRead reads a zone's SSL mode.
+ */
+export const CloudflareZoneSettingsRead: CloudflarePermission = "Zone Settings Read";
 
 //////////
 // source: database.go
@@ -636,6 +760,13 @@ export const NotificationCrashed: NotificationKind = "crashed";
  * obtained, or is near expiry unrenewed; its subject is the Domain.
  */
 export const NotificationCertificateFailed: NotificationKind = "certificate_failed";
+/**
+ * NotificationDNSRecordFailed is a Domain's DNS record that Pantalan
+ * can't keep pointing at its Public IP, or can't delete once the
+ * Domain is removed; its subject is the Domain, with AppID set unless
+ * it is removed.
+ */
+export const NotificationDNSRecordFailed: NotificationKind = "dns_record_failed";
 /**
  * NotificationDashboardCertificateFailed is the Dashboard certificate
  * that can't be renewed.

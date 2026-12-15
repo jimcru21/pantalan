@@ -171,6 +171,83 @@ func (a *Agent) obtain(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, expires.Format(time.RFC3339Nano))
 }
 
+// request makes and keeps a new key for the Certificate of the hostname
+// in the query from its authority, and answers its CSR. The key stays
+// here: Pantalan has the CSR signed and sends back only the Certificate.
+func (a *Agent) request(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	if a.NoHTTPS != nil {
+		http.Error(w, "the Node isn't serving HTTPS: "+a.NoHTTPS.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	host, authority := r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority"))
+	a.dmu.Lock()
+	if a.certs == nil {
+		a.certs = map[string]hostCertificate{}
+	}
+	c := a.certs[host]
+	c.requested = authority
+	a.certs[host] = c
+	a.dmu.Unlock()
+	csr, err := a.Certificates.Request(r.Context(), host, authority)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	w.Write(csr)
+}
+
+// install keeps the chain in the body, signed for the key of the latest
+// request, as the Certificate of the hostname in the query from its
+// authority, serves it, and answers when it expires.
+func (a *Agent) install(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	host, authority := r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority"))
+	chain, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		http.Error(w, "read the Certificate: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	expires, err := a.Certificates.Install(r.Context(), host, authority, chain)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	a.dmu.Lock()
+	if c, ok := a.certs[host]; ok && c.requested == authority {
+		c.served = authority
+		a.certs[host] = c
+	}
+	a.dmu.Unlock()
+	io.WriteString(w, expires.Format(time.RFC3339Nano))
+}
+
+// discard stops serving the Certificate of the hostname in the query
+// from its authority, deletes it and its keys, and answers its serial
+// number, nothing when none was held.
+func (a *Agent) discard(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	host, authority := r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority"))
+	a.dmu.Lock()
+	if c, ok := a.certs[host]; ok && c.served == authority {
+		c.served = ""
+		a.certs[host] = c
+	}
+	a.dmu.Unlock()
+	serial, err := a.Certificates.Discard(r.Context(), host, authority)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	io.WriteString(w, serial)
+}
+
 // held answers when the Certificate held for the hostname in the query
 // from its authority expires, or 404 when none is held.
 func (a *Agent) held(w http.ResponseWriter, r *http.Request) {

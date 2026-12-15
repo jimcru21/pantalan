@@ -16,6 +16,7 @@ import (
 
 	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/build"
+	"github.com/pantalan/pantalan/internal/cloudflare"
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
@@ -175,6 +176,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Certificates:    authorities,
 		GitHub:          github.New(),
 		Releases:        releases,
+		Cloudflare:      cloudflare.New(),
 		UpgradeUnit:     "/etc/systemd/system/pantalan-upgrade.path",
 		Webhook:         webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:          password.Hasher{},

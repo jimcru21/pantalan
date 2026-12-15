@@ -194,7 +194,9 @@ type NodeLink interface {
 	// HealthChecker.Wait does.
 	WaitHealthy(ctx context.Context, upstream string) error
 	// Certificates are the App Node's own (ADR 0006): requested, held and
-	// forgotten there, so their private keys never cross the link.
+	// forgotten there, so their private keys never cross the link; for
+	// Cloudflare Origin CA, only the CSR made there and the Certificate
+	// signed for it do.
 	Certificates
 }
 
@@ -623,6 +625,51 @@ type GitHub interface {
 	ListBranches(ctx context.Context, token, owner, repo string) ([]domain.GitHubBranch, error)
 }
 
+// ErrCloudflare wraps every error Cloudflare answers with. The message
+// says only the method, the path, the status and Cloudflare's own
+// message: never the token.
+var ErrCloudflare = errors.New("cloudflare")
+
+// Cloudflare is every call Pantalan makes to Cloudflare's API, each with
+// the Cloudflare Connection's token.
+type Cloudflare interface {
+	// CheckToken asks Cloudflare what token can do: its account, the
+	// zones it sees and which of the permissions Pantalan uses it lacks.
+	// It writes nothing. A token Cloudflare refuses is a
+	// domain.InvalidField of "token".
+	CheckToken(ctx context.Context, token string) (domain.CloudflareConnection, error)
+	// Records are hostname's A, AAAA and CNAME records in zone zoneID,
+	// every page of them.
+	Records(ctx context.Context, token, zoneID, hostname string) ([]CloudflareRecord, error)
+	// WriteRecord points hostname's A record at ip, proxied or not,
+	// marked as managed by Pantalan: it overwrites the record with ID id,
+	// or creates one when id is "".
+	WriteRecord(ctx context.Context, token, zoneID, id, hostname, ip string, proxied bool) error
+	// DeleteRecord deletes the record with ID id.
+	DeleteRecord(ctx context.Context, token, zoneID, id string) error
+	// SSLMode reads zone zoneID's SSL mode; nothing writes it.
+	SSLMode(ctx context.Context, token, zoneID string) (domain.CloudflareSSLMode, error)
+	// SignOriginCertificate has Cloudflare sign csr, in PEM, as a
+	// Cloudflare Origin CA certificate for hostname valid for 15 years,
+	// and returns it in PEM.
+	SignOriginCertificate(ctx context.Context, token, hostname string, csr []byte) ([]byte, error)
+	// RevokeOriginCertificate revokes the Cloudflare Origin CA
+	// certificate whose serial number, in decimal, is serial: Cloudflare's
+	// ID for it.
+	RevokeOriginCertificate(ctx context.Context, token, serial string) error
+}
+
+// CloudflareRecord is a DNS record of a hostname in a Cloudflare zone.
+type CloudflareRecord struct {
+	ID      string
+	Type    string // A, AAAA or CNAME
+	Content string // the address or hostname it points at
+	Proxied bool
+	// Managed is true when it carries Pantalan's marker: Pantalan
+	// created or adopted it, and may change or delete it.
+	Managed bool
+}
+
 // Releases tells Pantalan's own Releases.
 type Releases interface {
 	// LatestRelease is the newest Release's tag, like v1.2.3.
@@ -673,6 +720,16 @@ type GitHubConnections interface {
 	// DeleteGitHubConnection returns domain.ErrNotFound when there is no
 	// such Connection.
 	DeleteGitHubConnection(ctx context.Context, id string) error
+}
+
+// CloudflareConnections stores the Cloudflare Connection: one, or none.
+type CloudflareConnections interface {
+	// CloudflareConnection returns domain.ErrNotFound when there is none.
+	CloudflareConnection(ctx context.Context) (domain.CloudflareConnection, error)
+	// SaveCloudflareConnection stores c, replacing the one there was.
+	SaveCloudflareConnection(ctx context.Context, c domain.CloudflareConnection) error
+	// DeleteCloudflareConnection removes the Connection, if there is one.
+	DeleteCloudflareConnection(ctx context.Context) error
 }
 
 // PasswordHasher turns a password into a self-describing hash string and

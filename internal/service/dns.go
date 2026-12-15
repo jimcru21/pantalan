@@ -1,0 +1,537 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// recoverDNSTimeout bounds how long startup waits on Cloudflare to read
+// the Domains' DNS records.
+const recoverDNSTimeout = 30 * time.Second
+
+// DNSService keeps the DNS record of each Domain in a zone the Cloudflare
+// Connection sees: an A record pointing at the Public IP of the Domain's
+// App Node, marked as managed by Pantalan, and proxied through
+// Cloudflare on Cloudflare Origin CA only. It creates or
+// adopts the record when the Domain is added and deletes it when the
+// Domain is removed, and never changes or deletes a record without the
+// marker. Which Domains' records it keeps is held in memory only:
+// Recover rebuilds it at startup from Cloudflare.
+type DNSService struct {
+	apps          AppRepository
+	projects      ProjectRepository
+	connections   CloudflareConnections
+	cloudflare    Cloudflare
+	nodes         *NodeService
+	firstNodeIP   func() string
+	notifications *NotificationService
+	after         func(time.Duration) <-chan time.Time
+	log           *slog.Logger
+
+	writing sync.Mutex // one Domain's records changed at a time
+	mu      sync.Mutex
+	// records is, by hostname, how each record Pantalan keeps stands,
+	// managed or failed; a removed Domain's stays failed until its
+	// record is deleted. A retry runs only while its failed one is here.
+	records map[string]*domain.DNSRecord
+	// sslModes are the zones' SSL modes, by zone ID, as last read.
+	sslModes map[string]sslModeRead
+}
+
+// sslModeRead is a zone's SSL mode and when it was read.
+type sslModeRead struct {
+	mode domain.CloudflareSSLMode
+	at   time.Time
+}
+
+// sslModeFresh is how long a zone's SSL mode is shown before it is read
+// again.
+const sslModeFresh = time.Minute
+
+type DNSDeps struct {
+	Apps        AppRepository
+	Projects    ProjectRepository
+	Connections CloudflareConnections
+	Cloudflare  Cloudflare
+	// Nodes read an added App Node's Public IP; FirstNodeIP is the first
+	// Node's, "" while unknown.
+	Nodes       *NodeService
+	FirstNodeIP func() string
+	// Notifications records a Notification for each failed write; nil
+	// records none.
+	Notifications *NotificationService
+	// After times the retries; nil means time.After.
+	After func(time.Duration) <-chan time.Time
+	Log   *slog.Logger
+}
+
+func NewDNSService(deps DNSDeps) *DNSService {
+	if deps.After == nil {
+		deps.After = time.After
+	}
+	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
+		nodes: deps.Nodes, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
+		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}}
+}
+
+// Recover rebuilds, at startup, how each Domain's DNS record stands, as
+// KeepAll does: records left stale are synced and failed ones retried.
+// A Domain whose App Node's Public IP isn't known yet, such as an added
+// App Node whose Node agent hasn't connected, shows managed while it has
+// a marked A record, and is kept once it connects (Reached). Call it
+// once, before the handlers run.
+func (s *DNSService) Recover(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, recoverDNSTimeout)
+	defer cancel()
+	return s.keepEach(ctx, func(projectID, hostname string) {
+		if s.publicIP(ctx, projectID) != "" {
+			s.Keep(ctx, projectID, hostname)
+		} else if s.marked(ctx, hostname) {
+			s.set(hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
+		}
+	})
+}
+
+// Reached keeps the DNS records of the Domains on added App Node node
+// once its Node agent has connected, its Public IP now known.
+//
+// shortcut: an Origin CA Domain moving to node switches there before its
+// Certificate does (see Switch); check the move here if that bites.
+func (s *DNSService) Reached(ctx context.Context, node string) {
+	err := s.keepEach(ctx, func(projectID, hostname string) {
+		if projectNode(ctx, s.projects, projectID) == node {
+			s.Keep(ctx, projectID, hostname)
+		}
+	})
+	if err != nil {
+		s.log.Error("keep the DNS records of a connected App Node", "node", node, "err", err)
+	}
+}
+
+// marked reports whether Domain hostname has an A record Pantalan marked.
+func (s *DNSService) marked(ctx context.Context, hostname string) bool {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	if !ok || err != nil {
+		return false
+	}
+	records, err := s.cloudflare.Records(ctx, conn.Token, zone.ID, hostname)
+	if err != nil {
+		s.log.Warn("read a Domain's DNS records", "hostname", hostname, "err", err)
+	}
+	return slices.ContainsFunc(records, func(r CloudflareRecord) bool { return r.Managed && r.Type == "A" })
+}
+
+// Keep points the A record of Domain hostname, of the Project with ID
+// projectID, at its App Node's Public IP when its zone is one the
+// Connection sees: it creates the record, or adopts one already pointing
+// there by marking it. A Domain whose hostname has another A, AAAA or
+// CNAME record has a conflict (see Conflict), which it leaves to the
+// Admin. A failure turns the record failed and is retried (see fail).
+//
+// shortcut: the first attempt waits on Cloudflare, so adding a Domain
+// does too; move it to the background if that wait is ever felt.
+func (s *DNSService) Keep(ctx context.Context, projectID, hostname string) {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.keepAfter(ctx, projectID, hostname, 0, false)
+}
+
+// Replace is Keep, the Admin having confirmed that the records of
+// hostname in conflict are replaced: it deletes them first.
+func (s *DNSService) Replace(ctx context.Context, projectID, hostname string) {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.keepAfter(ctx, projectID, hostname, 0, true)
+}
+
+// Conflict says what the records of Domain hostname, of the Project with
+// ID projectID, that Keep would leave to the Admin point at, such as "a
+// CNAME record pointing at shops.example.net"; "" when there are none,
+// or when Cloudflare can't say (Keep then finds out).
+func (s *DNSService) Conflict(ctx context.Context, projectID, hostname string) string {
+	p, _, err := s.plan(ctx, projectID, hostname)
+	if err != nil {
+		s.log.Warn("read a Domain's DNS records", "hostname", hostname, "err", err)
+	}
+	return describeConflict(p.conflicts)
+}
+
+// keepAfter is Keep, or Replace when replace, retrying a failure delay
+// after the one before, 0 for none. Call it with s.writing held.
+func (s *DNSService) keepAfter(ctx context.Context, projectID, hostname string, delay time.Duration, replace bool) {
+	r, err := s.keep(ctx, projectID, hostname, replace)
+	if err != nil {
+		s.log.Warn("keep a Domain's DNS record", "hostname", hostname, "err", err)
+		s.fail(hostname, delay, "can't keep its DNS record pointing at its Public IP", err, func(delay time.Duration) {
+			s.keepAfter(context.Background(), projectID, hostname, delay, replace)
+		})
+		return
+	}
+	s.set(hostname, r)
+}
+
+// keep is how hostname's record stands once kept; nil when it is the
+// Admin's.
+func (s *DNSService) keep(ctx context.Context, projectID, hostname string, replace bool) (*domain.DNSRecord, error) {
+	p, ok, err := s.plan(ctx, projectID, hostname)
+	if !ok || err != nil {
+		return nil, err
+	}
+	if len(p.conflicts) > 0 && !replace {
+		return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(p.conflicts)}, nil
+	}
+	for _, r := range p.conflicts {
+		if err := s.cloudflare.DeleteRecord(ctx, p.conn.Token, p.zone.ID, r.ID); err != nil {
+			return nil, err
+		}
+	}
+	if !p.inSync {
+		if err := s.cloudflare.WriteRecord(ctx, p.conn.Token, p.zone.ID, p.id, hostname, p.ip, p.proxied); err != nil {
+			return nil, err
+		}
+	}
+	return &domain.DNSRecord{Status: domain.DNSRecordManaged}, nil
+}
+
+// dnsPlan is how the records of a Domain stand against the A record
+// Pantalan keeps for it.
+type dnsPlan struct {
+	conn domain.CloudflareConnection
+	zone domain.CloudflareZone
+	ip   string // the Public IP of its App Node
+	// proxied is whether its record goes through Cloudflare's proxy.
+	proxied bool
+	// id is the A record to overwrite, marked or already at ip; "" for a
+	// new one. inSync is true when a marked one is as it should be.
+	id     string
+	inSync bool
+	// conflicts are the records only the Admin may have replaced: another
+	// A record, a CNAME or an AAAA one.
+	conflicts []CloudflareRecord
+}
+
+// plan reads how the records of Domain hostname, of the Project with ID
+// projectID, stand; false when its zone is none the Connection sees.
+func (s *DNSService) plan(ctx context.Context, projectID, hostname string) (dnsPlan, bool, error) {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	if !ok || err != nil {
+		return dnsPlan{}, ok, err
+	}
+	p := dnsPlan{conn: conn, zone: zone, ip: s.publicIP(ctx, projectID)}
+	if p.ip == "" {
+		return dnsPlan{}, true, errors.New("its App Node's Public IP is unknown")
+	}
+	if p.proxied, err = s.proxied(ctx, hostname); err != nil {
+		return dnsPlan{}, true, err
+	}
+	records, err := s.cloudflare.Records(ctx, conn.Token, zone.ID, hostname)
+	if err != nil {
+		return dnsPlan{}, true, err
+	}
+	for _, r := range records {
+		if r.Type != "A" || !r.Managed && r.Content != p.ip {
+			p.conflicts = append(p.conflicts, r)
+			continue
+		}
+		p.id = cmp.Or(p.id, r.ID)
+		p.inSync = p.inSync || r.Managed && r.Content == p.ip && r.Proxied == p.proxied
+	}
+	return p, true, nil
+}
+
+// describeConflict says what records point at, as Conflict does.
+func describeConflict(records []CloudflareRecord) string {
+	said := make([]string, len(records))
+	for i, r := range records {
+		article := "a"
+		if strings.HasPrefix(r.Type, "A") {
+			article = "an"
+		}
+		said[i] = fmt.Sprintf("%s %s record pointing at %s", article, r.Type, r.Content)
+	}
+	return strings.Join(said, " and ")
+}
+
+// KeepAll is Keep for every Domain of every App but those whose record
+// the Admin kept (domain.Domain.ManualDNSRecord), as when the Cloudflare
+// Connection is set up or its token replaced: a Domain in a zone it no
+// longer sees turns manual.
+//
+// shortcut: it waits on Cloudflare for every Domain in turn; move it to
+// the background if saving a token with many Domains is ever felt slow.
+func (s *DNSService) KeepAll(ctx context.Context) error {
+	return s.keepEach(ctx, func(projectID, hostname string) { s.Keep(ctx, projectID, hostname) })
+}
+
+// keepEach has keep called with each Domain of each App, and the ID of
+// its App's Project, but those whose record the Admin kept
+// (domain.Domain.ManualDNSRecord).
+func (s *DNSService) keepEach(ctx context.Context, keep func(projectID, hostname string)) error {
+	apps, err := s.apps.ListApps(ctx)
+	if err != nil {
+		return fmt.Errorf("list apps: %w", err)
+	}
+	for _, app := range apps {
+		for _, d := range app.Domains {
+			if !d.ManualDNSRecord {
+				keep(app.ProjectID, d.Hostname)
+			}
+		}
+	}
+	return nil
+}
+
+// Forget leaves the DNS record of every Domain to the Admin, touching
+// none, as when the Cloudflare Connection is removed; it stops every
+// retry.
+func (s *DNSService) Forget() {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.records)
+}
+
+// Switch points the record Pantalan keeps of each of the Domains of the
+// Project with ID projectID, moved there from another App Node, at the
+// Public IP of its App Node now, as Keep does. A Domain whose record it
+// doesn't keep is left as it is, and one getting a Cloudflare Origin CA
+// Certificate switches only once its new App Node holds it (SwitchDomain):
+// Cloudflare's proxy would fail on a Node without it.
+func (s *DNSService) Switch(ctx context.Context, projectID string, domains []domain.Domain) {
+	for _, d := range domains {
+		if !d.GetsCertificate() || d.CertificateAuthority != domain.AuthorityCloudflareOriginCA {
+			s.SwitchDomain(ctx, projectID, d.Hostname)
+		}
+	}
+}
+
+// SwitchDomain points the record Pantalan keeps of Domain hostname, of the
+// Project with ID projectID, at the Public IP of its App Node now, as
+// Keep does; a record it doesn't keep is left as it is.
+func (s *DNSService) SwitchDomain(ctx context.Context, projectID, hostname string) {
+	if s.manages(hostname) {
+		s.Keep(ctx, projectID, hostname)
+	}
+}
+
+// Drop deletes the marked records of Domain hostname, removed, and no
+// other. A failure is retried (see fail) until hostname is kept again.
+func (s *DNSService) Drop(ctx context.Context, hostname string) {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	s.dropAfter(ctx, hostname, 0)
+}
+
+// dropAfter is Drop, retrying a failure delay after the one before, 0
+// for none. Call it with s.writing held.
+func (s *DNSService) dropAfter(ctx context.Context, hostname string, delay time.Duration) {
+	s.set(hostname, nil)
+	if err := s.drop(ctx, hostname); err != nil {
+		s.log.Warn("delete a removed Domain's DNS record", "hostname", hostname, "err", err)
+		s.fail(hostname, delay, "was removed, but its DNS record can't be deleted", err, func(delay time.Duration) {
+			s.dropAfter(context.Background(), hostname, delay)
+		})
+	}
+}
+
+// fail turns hostname's record failed with err, notifies that hostname
+// what, and has retry run, with its delay, after twice the delay before,
+// from firstRetry up to lastRetry, as Certificates are, unless the
+// record changes meanwhile. Call it with s.writing held.
+func (s *DNSService) fail(hostname string, delay time.Duration, what string, err error, retry func(delay time.Duration)) {
+	delay = min(max(2*delay, firstRetry), lastRetry)
+	r := &domain.DNSRecord{Status: domain.DNSRecordFailed, Error: err.Error()}
+	s.mu.Lock()
+	s.records[hostname] = r
+	s.mu.Unlock()
+	s.notify(hostname, what, err)
+	due := s.after(delay)
+	go func() {
+		<-due
+		s.writing.Lock()
+		defer s.writing.Unlock()
+		s.mu.Lock()
+		current := s.records[hostname] == r
+		s.mu.Unlock()
+		if current {
+			retry(delay)
+		}
+	}()
+}
+
+// notify records the Notification that hostname what; each retry that
+// fails calls it, and the hourly limit keeps that to one an hour.
+func (s *DNSService) notify(hostname, what string, failure error) {
+	if s.notifications == nil {
+		return
+	}
+	ctx := context.Background()
+	subject := domain.NotificationSubject{ID: hostname, Name: hostname}
+	message := fmt.Sprintf("%s %s: %v", hostname, what, failure)
+	if app, _, err := appWithDomain(ctx, s.apps, hostname); err == nil {
+		project := projectName(ctx, s.projects, app.ProjectID)
+		subject.ProjectID, subject.ProjectName, subject.AppID = app.ProjectID, project, app.ID
+		message = fmt.Sprintf("%s of %s in %s %s: %v", hostname, app.Name, project, what, failure)
+	} else if !errors.Is(err, domain.ErrNotFound) {
+		s.log.Error("find the App of a DNS record notification", "hostname", hostname, "err", err)
+	}
+	if err := s.notifications.Notify(ctx, domain.NotificationDNSRecordFailed, subject, message); err != nil {
+		s.log.Error("notify of a failed DNS record", "hostname", hostname, "err", err)
+	}
+}
+
+func (s *DNSService) drop(ctx context.Context, hostname string) error {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	if !ok || err != nil {
+		return err
+	}
+	records, err := s.cloudflare.Records(ctx, conn.Token, zone.ID, hostname)
+	if err != nil {
+		return err
+	}
+	for _, r := range records {
+		if r.Managed {
+			if err := s.cloudflare.DeleteRecord(ctx, conn.Token, zone.ID, r.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// proxied reports whether Domain hostname's record goes through
+// Cloudflare's proxy: it does on Cloudflare Origin CA, whose Certificate
+// only Cloudflare trusts, and on no other authority.
+func (s *DNSService) proxied(ctx context.Context, hostname string) (bool, error) {
+	_, d, err := appWithDomain(ctx, s.apps, hostname)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return d.CertificateAuthority == domain.AuthorityCloudflareOriginCA, err
+}
+
+// CheckOriginCA refuses Cloudflare Origin CA for Domain hostname unless
+// the Cloudflare Connection sees its zone and its token has SSL and
+// Certificates Edit.
+func (s *DNSService) CheckOriginCA(ctx context.Context, hostname string) error {
+	conn, _, ok, err := s.zone(ctx, hostname)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return domain.InvalidField("certificate_authority", fmt.Sprintf("Cloudflare Origin CA needs a Cloudflare Connection that sees the zone of %s", hostname))
+	case slices.Contains(conn.MissingPermissions, domain.CloudflareSSLEdit):
+		return domain.InvalidField("certificate_authority", "Cloudflare Origin CA needs the Cloudflare token to have SSL and Certificates Edit")
+	}
+	return nil
+}
+
+// manages reports whether Pantalan keeps Domain hostname's record,
+// managed, failed or in conflict.
+func (s *DNSService) manages(hostname string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.records[hostname] != nil
+}
+
+// zone is the Cloudflare Connection and the zone of its that hostname is
+// in; false when there is no Connection or it sees no such zone.
+func (s *DNSService) zone(ctx context.Context, hostname string) (domain.CloudflareConnection, domain.CloudflareZone, bool, error) {
+	conn, err := s.connections.CloudflareConnection(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		return conn, domain.CloudflareZone{}, false, nil
+	} else if err != nil {
+		return conn, domain.CloudflareZone{}, false, err
+	}
+	zone, ok := conn.Zone(hostname)
+	return conn, zone, ok, nil
+}
+
+// publicIP is the Public IP of the App Node of the Project with ID id,
+// "" while it is unknown.
+func (s *DNSService) publicIP(ctx context.Context, id string) string {
+	node := projectNode(ctx, s.projects, id)
+	if domain.IsFirstNode(node) {
+		if s.firstNodeIP == nil {
+			return ""
+		}
+		return s.firstNodeIP()
+	}
+	n, err := s.nodes.Get(ctx, node)
+	if err != nil {
+		return ""
+	}
+	_, read := s.nodes.Status(ctx, n)
+	return cmp.Or(n.PublicIPOverride, read.PublicIP)
+}
+
+// set records how hostname's record stands; nil when it is the Admin's.
+func (s *DNSService) set(hostname string, r *domain.DNSRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r != nil {
+		s.records[hostname] = r
+	} else {
+		delete(s.records, hostname)
+	}
+}
+
+// fill sets who keeps each of app's Domains' DNS record, and the SSL
+// mode of the zone of each on Cloudflare Origin CA.
+func (s *DNSService) fill(ctx context.Context, app *domain.App) {
+	s.mu.Lock()
+	for i, d := range app.Domains {
+		app.Domains[i].DNSRecord = domain.DNSRecord{Status: domain.DNSRecordManual}
+		if r := s.records[d.Hostname]; r != nil {
+			app.Domains[i].DNSRecord = *r
+		}
+	}
+	s.mu.Unlock()
+	for i, d := range app.Domains {
+		if d.CertificateAuthority == domain.AuthorityCloudflareOriginCA {
+			app.Domains[i].CloudflareSSLMode = s.sslMode(ctx, d.Hostname)
+		}
+	}
+}
+
+// sslMode is the SSL mode of the zone of Domain hostname, read from
+// Cloudflare at most once per sslModeFresh; SSLModeUnchecked when it
+// can't be read, and "" when the Cloudflare Connection, if any, doesn't
+// see that zone.
+//
+// shortcut: read when an App is read, so a mode changed in Cloudflare
+// shows up to a minute later; read it in the background if that's felt.
+func (s *DNSService) sslMode(ctx context.Context, hostname string) domain.CloudflareSSLMode {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	switch {
+	case err != nil || ok && slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsRead):
+		return domain.SSLModeUnchecked
+	case !ok:
+		return ""
+	}
+	s.mu.Lock()
+	read, cached := s.sslModes[zone.ID]
+	s.mu.Unlock()
+	if cached && time.Since(read.at) < sslModeFresh {
+		return read.mode
+	}
+	mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
+	if err != nil {
+		s.log.Warn("read a zone's SSL mode", "zone", zone.Name, "err", err)
+		mode = domain.SSLModeUnchecked
+	}
+	s.mu.Lock()
+	s.sslModes[zone.ID] = sslModeRead{mode, time.Now()}
+	s.mu.Unlock()
+	return mode
+}

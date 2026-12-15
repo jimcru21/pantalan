@@ -1,4 +1,4 @@
-// Every address under /api/v1/apps, /api/v1/projects, /api/v1/nodes, /api/v1/ssh-keys, /api/v1/databases, /api/v1/github-connections, /api/v1/notifications and /api/v1/dashboard-domain the SPA calls, built in one place with
+// Every address under /api/v1/apps, /api/v1/projects, /api/v1/nodes, /api/v1/ssh-keys, /api/v1/databases, /api/v1/github-connections, /api/v1/notifications, /api/v1/dashboard-domain and /api/v1/cloudflare-connection the SPA calls, built in one place with
 // its IDs escaped. Pages and components take them from here, never
 // building one themselves.
 
@@ -64,6 +64,9 @@ export const appPaths = {
   /** POST: request the Domain's failed Certificate again now. */
   certificateRetry: (appId: string, hostname: string) =>
     `${app(appId)}/domains/${encodeURIComponent(hostname)}/certificate/retry`,
+  /** POST: replace the Domain's DNS records in conflict with Pantalan's A record. */
+  dnsRecordReplace: (appId: string, hostname: string) =>
+    `${app(appId)}/domains/${encodeURIComponent(hostname)}/dns-record/replace`,
   /** GET the App's Volumes with the storage each uses, POST a Volume. */
   volumes: (appId: string) => `${app(appId)}/volumes`,
   /** PATCH or DELETE one Volume of the App. */
@@ -194,4 +197,13 @@ export const dashboardDomainPaths = {
   dashboardDomain,
   /** POST: request its failed Certificate again now. */
   certificateRetry: `${dashboardDomain}/certificate/retry`,
+};
+
+const cloudflareConnection = "/api/v1/cloudflare-connection";
+
+export const cloudflarePaths = {
+  /** GET the Cloudflare Connection, PUT a token to save or replace it, DELETE to remove it. */
+  connection: cloudflareConnection,
+  /** POST a token: what Cloudflare says it can do, saving nothing. */
+  check: `${cloudflareConnection}/check`,
 };

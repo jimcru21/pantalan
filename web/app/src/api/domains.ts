@@ -1,7 +1,8 @@
 // Adding, changing and removing an App's Domains (POST, PATCH and DELETE
 // under /api/v1/apps/{id}/domains). Each answers the App, which goes
 // straight into the cache. A refused hostname fails with an ApiError on
-// field "hostname", a refused redirect target on "redirect_to".
+// field "hostname", a refused redirect target on "redirect_to", and a
+// DNS record conflict, unanswered, on "replace_dns_record".
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { appKeys } from "@/api/apps";
@@ -42,6 +43,13 @@ export function useUpdateDomain(appId: string) {
 export function useRetryCertificate(appId: string) {
   return useAppMutation(appId, (hostname: string) =>
     request<App>(appPaths.certificateRetry(appId, hostname), { method: "POST" }),
+  );
+}
+
+/** Replaces a Domain's DNS records in conflict with Pantalan's A record. */
+export function useReplaceDNSRecord(appId: string) {
+  return useAppMutation(appId, (hostname: string) =>
+    request<App>(appPaths.dnsRecordReplace(appId, hostname), { method: "POST" }),
   );
 }
 

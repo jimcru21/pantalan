@@ -38,14 +38,15 @@ type AppService struct {
 	projects ProjectRepository
 	live     LiveMover
 	certs    *CertificateService
+	dns      *DNSService
 	// nodeTotals is Runtime.NodeTotals of App Node nodeID: what it has,
 	// which no Limit may exceed.
 	nodeTotals func(ctx context.Context, nodeID string) (cpus int, memory int64, err error)
 	now        func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, certs: certs, nodeTotals: nodeTotals, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -130,18 +131,39 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 // App's live Deployment at once (with nothing live, its next go-live
 // serves it); otherwise it redirects to redirectTo, which must be a
 // serving Domain of the App. Its Certificate authority is authority,
-// Let's Encrypt when that is "".
-func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority) (domain.App, error) {
+// Let's Encrypt when that is "". In a zone the Cloudflare Connection
+// sees, its DNS record is then kept (see DNSService.Keep). replaceDNS is
+// the Admin's answer to a conflict there: with none (nil), a conflict
+// refuses the Domain, saying what the records point at; true replaces
+// them (see DNSService.Replace) and false leaves the record to the Admin
+// for good (domain.Domain.ManualDNSRecord).
+func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority, replaceDNS *bool) (domain.App, error) {
 	if authority == "" {
 		authority = domain.AuthorityLetsEncrypt
 	}
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority, CreatedAt: s.now().UTC()}
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority,
+		ManualDNSRecord: replaceDNS != nil && !*replaceDNS, CreatedAt: s.now().UTC()}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
 		return domain.App{}, err
 	}
 	if err := domain.ValidateCertificateAuthority(authority); err != nil {
 		return domain.App{}, err
 	}
+	if authority == domain.AuthorityCloudflareOriginCA {
+		if err := s.dns.CheckOriginCA(ctx, d.Hostname); err != nil {
+			return domain.App{}, err
+		}
+	}
+	if replaceDNS == nil {
+		app, err := s.apps.GetApp(ctx, appID)
+		if err != nil {
+			return domain.App{}, fmt.Errorf("add domain: %w", err)
+		}
+		if c := s.dns.Conflict(ctx, app.ProjectID, d.Hostname); c != "" {
+			return domain.App{}, domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", d.Hostname, c))
+		}
+	}
+	var projectID string
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
@@ -152,17 +174,25 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 			return err
 		}
 		s.certs.Track(ctx, app.ProjectID, d)
+		projectID = app.ProjectID
 		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
+	}
+	switch {
+	case replaceDNS == nil:
+		s.dns.Keep(ctx, projectID, d.Hostname)
+	case *replaceDNS:
+		s.dns.Replace(ctx, projectID, d.Hostname)
 	}
 	return s.Get(ctx, appID)
 }
 
 // RemoveDomain removes hostname, whatever its case, from the Domains of
 // the App with ID appID and returns the App. The hostname stops serving
-// at once, and another App may then add it.
+// at once, and another App may then add it, and its DNS record is
+// deleted when Pantalan kept it.
 // It is refused while another Domain that's on redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
@@ -178,6 +208,7 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
 	}
+	s.dns.Drop(ctx, hostname)
 	return s.Get(ctx, appID)
 }
 
@@ -186,7 +217,10 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 // redirect there, or serve when it is "", and a non-nil enabled turns it
 // on or off, and a non-nil authority sets its Certificate authority. The
 // routes change at once. A Domain that another Domain that's on
-// redirects to can't be made a redirect or turned off.
+// redirects to can't be made a redirect or turned off. Cloudflare Origin
+// CA is refused where the Cloudflare Connection can't sign for it (see
+// DNSService.CheckOriginCA); its Certificate is revoked once the Domain
+// leaves it, and its kept record is proxied only while it is on it.
 func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, redirectTo *string, enabled *bool, authority *domain.CertificateAuthority) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
 	if authority != nil {
@@ -194,10 +228,18 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return domain.App{}, err
 		}
 	}
+	var projectID string
+	var switched bool // to or from Cloudflare Origin CA
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
 		if !ok {
 			return fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+		}
+		wasOrigin := d.CertificateAuthority == domain.AuthorityCloudflareOriginCA
+		if authority != nil && *authority == domain.AuthorityCloudflareOriginCA && !wasOrigin {
+			if err := s.dns.CheckOriginCA(ctx, hostname); err != nil {
+				return err
+			}
 		}
 		if redirectTo != nil {
 			d.RedirectTo = strings.ToLower(*redirectTo)
@@ -224,10 +266,18 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return err
 		}
 		s.certs.Track(ctx, app.ProjectID, d)
+		isOrigin := d.CertificateAuthority == domain.AuthorityCloudflareOriginCA
+		if wasOrigin && !isOrigin {
+			s.certs.Revoke(ctx, app.ProjectID, hostname)
+		}
+		projectID, switched = app.ProjectID, wasOrigin != isOrigin
 		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update domain: %w", err)
+	}
+	if switched && s.dns.manages(hostname) {
+		s.dns.Keep(ctx, projectID, hostname)
 	}
 	return s.Get(ctx, appID)
 }
@@ -248,6 +298,22 @@ func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname strin
 	if err := s.certs.Retry(ctx, app.ProjectID, d); err != nil {
 		return domain.App{}, err
 	}
+	return s.Get(ctx, appID)
+}
+
+// ReplaceDNSRecord replaces the records in conflict of the Domain
+// hostname, whatever its case, of the App with ID appID with the A record
+// Pantalan keeps (see DNSService.Replace), and returns the App.
+func (s *AppService) ReplaceDNSRecord(ctx context.Context, appID, hostname string) (domain.App, error) {
+	app, err := s.apps.GetApp(ctx, appID)
+	if err != nil {
+		return domain.App{}, err
+	}
+	d, ok := domain.FindDomain(app.Domains, strings.ToLower(hostname))
+	if !ok {
+		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+	}
+	s.dns.Replace(ctx, app.ProjectID, d.Hostname)
 	return s.Get(ctx, appID)
 }
 
@@ -285,20 +351,24 @@ func (s *AppService) DismissOutOfMemory(ctx context.Context, id string) error {
 	return s.apps.SetAppOutOfMemory(ctx, id, nil)
 }
 
-// Get returns the App with ID id, with how each Domain's Certificate stands.
+// Get returns the App with ID id, with how each Domain's Certificate
+// and DNS record stand.
 func (s *AppService) Get(ctx context.Context, id string) (domain.App, error) {
 	app, err := s.apps.GetApp(ctx, id)
 	if err == nil {
 		s.certs.fill(&app)
+		s.dns.fill(ctx, &app)
 	}
 	return app, err
 }
 
-// List returns every App, with how each Domain's Certificate stands.
+// List returns every App, with how each Domain's Certificate and DNS
+// record stand.
 func (s *AppService) List(ctx context.Context) ([]domain.App, error) {
 	apps, err := s.apps.ListApps(ctx)
 	for i := range apps {
 		s.certs.fill(&apps[i])
+		s.dns.fill(ctx, &apps[i])
 	}
 	return apps, err
 }
