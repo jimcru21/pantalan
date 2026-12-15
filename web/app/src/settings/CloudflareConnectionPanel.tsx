@@ -216,7 +216,10 @@ function RemoveButton({ domains }: { domains: string[] }) {
           </p>
           {domains.length > 0 && (
             <div className="text-meta">
-              <p className="m-0">Pantalan keeps the DNS records of these Domains:</p>
+              <p className="m-0">
+                These Domains depend on it, for their DNS records or their Cloudflare Origin CA
+                Certificates:
+              </p>
               <ul className="my-1 pl-5 font-mono text-code">
                 {domains.map((d) => (
                   <li key={d}>{d}</li>

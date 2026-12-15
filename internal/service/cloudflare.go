@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -12,13 +13,14 @@ import (
 // CloudflareService checks, saves, replaces and removes the Cloudflare
 // Connection. Its token stays on Pantalan's Node (ADR 0015).
 type CloudflareService struct {
+	apps       AppRepository
 	store      CloudflareConnections
 	cloudflare Cloudflare
 	dns        *DNSService
 }
 
-func NewCloudflareService(store CloudflareConnections, cloudflare Cloudflare, dns *DNSService) *CloudflareService {
-	return &CloudflareService{store: store, cloudflare: cloudflare, dns: dns}
+func NewCloudflareService(apps AppRepository, store CloudflareConnections, cloudflare Cloudflare, dns *DNSService) *CloudflareService {
+	return &CloudflareService{apps: apps, store: store, cloudflare: cloudflare, dns: dns}
 }
 
 // Check asks Cloudflare what token can do, and saves nothing.
@@ -67,8 +69,22 @@ func (s *CloudflareService) Remove(ctx context.Context) error {
 	return nil
 }
 
-// Domains are the hostnames of the Domains whose DNS record Pantalan
-// keeps through the Connection, sorted.
-func (s *CloudflareService) Domains() []string {
-	return s.dns.Kept()
+// Dependents are the hostnames, sorted, of the Domains that depend on
+// the Connection: those whose DNS record Pantalan keeps through it, and
+// those on Cloudflare Origin CA, whose renewal needs it.
+func (s *CloudflareService) Dependents(ctx context.Context) ([]string, error) {
+	apps, err := s.apps.ListApps(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list apps: %w", err)
+	}
+	hostnames := []string{}
+	for _, app := range apps {
+		for _, d := range app.Domains {
+			if s.dns.manages(d.Hostname) || d.CertificateAuthority == domain.AuthorityCloudflareOriginCA {
+				hostnames = append(hostnames, d.Hostname)
+			}
+		}
+	}
+	slices.Sort(hostnames)
+	return hostnames, nil
 }

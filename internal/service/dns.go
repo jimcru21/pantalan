@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -300,14 +299,6 @@ func (s *DNSService) Forget() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.records)
-}
-
-// Kept are the hostnames of the Domains whose record Pantalan keeps,
-// managed, failed or in conflict, sorted.
-func (s *DNSService) Kept() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Sorted(maps.Keys(s.records))
 }
 
 // Switch points the record Pantalan keeps of each of the Domains of the
