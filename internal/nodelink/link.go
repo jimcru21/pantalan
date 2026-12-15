@@ -392,7 +392,8 @@ func (l *Link) call(ctx context.Context, method, path string, query url.Values, 
 	}
 	resp, err := l.cc.RoundTrip(req)
 	if err != nil {
-		return nil, fmt.Errorf("reach the Node agent: %w", err)
+		// Most likely the link dropped, as it does when Pantalan stops.
+		return nil, fmt.Errorf("reach the Node agent: %w (%w)", err, service.ErrNotConnected)
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 4096))

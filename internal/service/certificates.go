@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -278,7 +279,7 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	if c.hosts[hostname] != r {
 		return // the Domain changed meanwhile
 	}
-	if err != nil && c.on(r.node) == nil {
+	if err != nil && (errors.Is(err, ErrNotConnected) || c.on(r.node) == nil) {
 		r.waiting = true // no failure: its App Node is asked again once it connects
 		return
 	}
