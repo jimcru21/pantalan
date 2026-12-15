@@ -194,9 +194,10 @@ type NodeLink interface {
 	// HealthChecker.Wait does.
 	WaitHealthy(ctx context.Context, upstream string) error
 	// Certificates are the App Node's own (ADR 0006): requested, held and
-	// forgotten there, so their private keys never cross the link. They
-	// get no Cloudflare Origin CA Certificates yet.
-	IssuedCertificates
+	// forgotten there, so their private keys never cross the link; for
+	// Cloudflare Origin CA, only the CSR made there and the Certificate
+	// signed for it do.
+	Certificates
 }
 
 // NodeDomain is one Domain an added App Node serves: it routes to

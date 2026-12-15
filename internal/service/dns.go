@@ -166,15 +166,23 @@ func (s *DNSService) keep(ctx context.Context, projectID, hostname string) (bool
 // Switch points the record Pantalan keeps of each of the Domains of the
 // Project with ID projectID, moved there from another App Node, at the
 // Public IP of its App Node now, as Keep does. A Domain whose record it
-// doesn't keep is left as it is.
+// doesn't keep is left as it is, and one getting a Cloudflare Origin CA
+// Certificate switches only once its new App Node holds it (Switched):
+// Cloudflare's proxy would fail on a Node without it.
 func (s *DNSService) Switch(ctx context.Context, projectID string, domains []domain.Domain) {
 	for _, d := range domains {
-		s.mu.Lock()
-		managed := s.records[d.Hostname] != nil
-		s.mu.Unlock()
-		if managed {
-			s.Keep(ctx, projectID, d.Hostname)
+		if !d.GetsCertificate() || d.CertificateAuthority != domain.AuthorityCloudflareOriginCA {
+			s.Switched(ctx, projectID, d.Hostname)
 		}
+	}
+}
+
+// Switched points the record Pantalan keeps of Domain hostname, of the
+// Project with ID projectID, at the Public IP of its App Node now, as
+// Keep does; a record it doesn't keep is left as it is.
+func (s *DNSService) Switched(ctx context.Context, projectID, hostname string) {
+	if s.manages(hostname) {
+		s.Keep(ctx, projectID, hostname)
 	}
 }
 

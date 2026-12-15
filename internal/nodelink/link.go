@@ -8,6 +8,7 @@
 package nodelink
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,10 +51,13 @@ const (
 	// domainsPath is where Pantalan sends an App Node the Domains its
 	// proxy serves; healthPath where it has it check a container's
 	// health; certificatePath where it has it request (POST), read (GET)
-	// and forget (DELETE) a Domain's Certificate.
+	// and forget (DELETE) a Domain's Certificate; signedPath where it has
+	// it make a key and CSR (POST), install what Pantalan had signed for
+	// it (PUT) and discard it (DELETE), for Cloudflare Origin CA.
 	domainsPath     = "/domains"
 	healthPath      = "/health"
 	certificatePath = "/certificate"
+	signedPath      = "/signed-certificate"
 	// trafficPath is where Pantalan takes the Traffic an App Node's proxy
 	// counted.
 	trafficPath = "/traffic"
@@ -362,6 +366,31 @@ func (l *Link) Held(ctx context.Context, hostname string, authority domain.Certi
 	}
 	expires, err := time.Parse(time.RFC3339Nano, string(body))
 	return expires, err == nil
+}
+
+// Request has the App Node make and keep a new key for hostname's
+// Certificate from authority, and returns its CSR, in PEM: the key stays
+// there.
+func (l *Link) Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
+	return l.call(ctx, http.MethodPost, signedPath, certificateQuery(hostname, authority), nil, http.StatusOK)
+}
+
+// Install has the App Node keep chain, in PEM, signed for the key of its
+// latest Request for hostname, as its Certificate from authority, and
+// returns when it expires.
+func (l *Link) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
+	body, err := l.call(ctx, http.MethodPut, signedPath, certificateQuery(hostname, authority), bytes.NewReader(chain), http.StatusOK)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, string(body))
+}
+
+// Discard has the App Node delete hostname's Certificate from authority
+// and its keys, and returns its serial number; "" when it held none.
+func (l *Link) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
+	body, err := l.call(ctx, http.MethodDelete, signedPath, certificateQuery(hostname, authority), nil, http.StatusOK)
+	return string(body), err
 }
 
 // Forget has the App Node delete hostname's Certificates and keys.
