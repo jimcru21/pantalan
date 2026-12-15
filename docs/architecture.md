@@ -539,10 +539,13 @@ the background: sign in, check root or passwordless sudo, the installer's
 rules (`deploy.PrepareNode`, piped to `sh -s`), copy the running binary,
 write `/etc/pantalan/agent.conf`, install and start
 `pantalan-agent.service`, wait for the link, run a test build (see Builds
-on the Build Node), mark it `ready`. A failed
+on the Build Node), mark it `ready`. The copy fails once it has sent
+nothing for 60 s, as a network that drops large packets stalls it for
+good; a step cut off closes the whole SSH connection, never only its
+session, since a stuck write holds the connection's lock. A failed
 step is logged as `==> Setup failed while <step>: <reason>`, the Node
-agent's files it wrote are removed over the same session, and the Node is
-deleted. The log is `$PANTALAN_DATA_DIR/node-setups/<id>.log`. A Node left
+agent's files it wrote are removed (signing in again if the connection
+was closed), and the Node is deleted. The log is `$PANTALAN_DATA_DIR/node-setups/<id>.log`. A Node left
 `setting-up` by a stop is deleted at startup.
 
 The Dashboard's Nodes page, in the sidebar, lists them with their role,

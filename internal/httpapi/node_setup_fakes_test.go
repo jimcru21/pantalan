@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -72,6 +73,9 @@ type fakeServer struct {
 	// dockerRefusal, when set, is the installer's refusal of the
 	// server's Docker; failing names a command that fails.
 	dockerRefusal, failing string
+	// stopsReceiving has the network drop Pantalan's binary on its way:
+	// its copy is left half-written and never ends.
+	stopsReceiving bool
 	// listening are the processes listening on its TCP ports, by port.
 	listening map[int]string
 
@@ -148,13 +152,14 @@ func (f *fakeSSH) Dial(_ context.Context, addr, user string, key []byte) (servic
 }
 
 type fakeSession struct {
-	f    *fakeSSH
-	srv  *fakeServer
-	user fakeUser
+	f      *fakeSSH
+	srv    *fakeServer
+	user   fakeUser
+	closed atomic.Bool
 }
 
 func (c *fakeSession) HostKey() string { return c.srv.hostKey }
-func (c *fakeSession) Close() error    { return nil }
+func (c *fakeSession) Close() error    { c.closed.Store(true); return nil }
 
 // The files setup writes on a server.
 const (
@@ -163,11 +168,22 @@ const (
 	agentUnit   = "/etc/systemd/system/pantalan-agent.service"
 )
 
-func (c *fakeSession) Run(_ context.Context, cmd string, stdin io.Reader, out io.Writer) error {
+func (c *fakeSession) Run(ctx context.Context, cmd string, stdin io.Reader, out io.Writer) error {
+	if c.closed.Load() {
+		return errors.New("ssh: the connection is closed")
+	}
 	srv := c.srv
 	srv.mu.Lock()
 	srv.commands = append(srv.commands, cmd)
 	srv.mu.Unlock()
+	if srv.stopsReceiving && strings.Contains(cmd, "cat > "+agentBinary) {
+		srv.mu.Lock()
+		srv.files[agentBinary] = "" // half-written
+		srv.mu.Unlock()
+		<-ctx.Done()
+		c.Close() // as the SSH port does once ctx ends
+		return ctx.Err()
+	}
 	in := ""
 	if stdin != nil {
 		b, err := io.ReadAll(stdin)

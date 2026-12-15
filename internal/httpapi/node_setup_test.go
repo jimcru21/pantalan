@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/dashtls"
 )
@@ -297,6 +298,33 @@ func TestASetupThatFailsAfterInstallingTheNodeAgentRemovesItsFilesButNotDocker(t
 		if strings.Contains(cmd, "docker") || strings.Contains(cmd, "apt") || strings.Contains(cmd, "ufw") || strings.Contains(cmd, "useradd") {
 			t.Errorf("setup ran %q, want Docker, the firewall and the users left alone", cmd)
 		}
+	}
+}
+
+func TestASetupWhoseServerStopsReceivingPantalansBinaryFailsAndRemovesWhatItAdded(t *testing.T) {
+	s := newSeam(t)
+	srv := s.ssh.server("10.0.0.5:22", "build-1", s.publicKey())
+	srv.stopsReceiving = true
+	got := s.addNode("10.0.0.5", "root")
+	id, _ := field(t, got, "id").(string)
+	es := s.stream("/api/v1/nodes/"+id+"/setup/stream", withToken(adminToken))
+	textUntil(t, es, "==> Copying Pantalan's binary")
+
+	s.clock.waitForTimer(t)
+	s.clock.advance(time.Minute)
+
+	log, _, done := logText(t, es)
+	if done != "failed" {
+		t.Fatalf("setup ended %q, want failed; its log:\n%s", done, log)
+	}
+	why := "the server stopped receiving data for 60 seconds: check the network between Pantalan and 10.0.0.5, such as a firewall or an MTU that drops large packets"
+	inOrder(t, log, "==> Setup failed while copying Pantalan's binary: "+why, "==> Removing what setup added")
+	s.wantNoAddedNode()
+	if paths := srv.paths(); len(paths) != 0 {
+		t.Errorf("the server was left with %v, want the half-written binary removed", paths)
+	}
+	if ns := s.listNotifications(); len(ns) != 1 || !strings.Contains(ns[0].Message, why) {
+		t.Errorf("Notifications = %+v, want one that setup failed, saying why", ns)
 	}
 }
 
