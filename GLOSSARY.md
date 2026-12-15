@@ -89,7 +89,7 @@ What lets a **Domain** or the **Dashboard Domain** be served over HTTPS. Pantala
 _Avoid_: SSL, cert, TLS cert
 
 **Certificate authority**:
-Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), or none, which leaves the Domain on plain HTTP.
+Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), Cloudflare Origin CA (trusted only by Cloudflare, so the Domain is served to browsers through Cloudflare's proxy), or none, which leaves the Domain on plain HTTP. Cloudflare Origin CA needs a **Cloudflare Connection** that sees the Domain's zone.
 _Avoid_: Issuer, provider, SSL mode
 
 **Source**:
@@ -150,6 +150,10 @@ _Avoid_: API key, password
 Pantalan's read access to the repositories of one GitHub account or organization, set up once by the Admin. Any App, in any Project, whose repository belongs to that account deploys through it.
 _Avoid_: GitHub App, integration, Git provider
 
+**Cloudflare Connection**:
+Pantalan's access to the DNS zones of one Cloudflare account, set up once by the **Admin**. For every **Domain** in a zone it sees, Pantalan keeps the DNS record pointing at the **Public IP** of the Domain's **App Node**, from when the Domain is added until it is removed. A Domain in a zone it doesn't see keeps the DNS record the Admin sets by hand. It does not cover the **Dashboard Domain**. Removing it leaves every DNS record as it is, and Pantalan stops keeping them.
+_Avoid_: Cloudflare integration, DNS provider, Cloudflare account
+
 **Dashboard**:
 The browser interface to Pantalan, reached after the Admin signs in.
 _Avoid_: Panel, console, UI
@@ -165,7 +169,7 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 ### Notifications
 
 **Notification**:
-A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or an automatic **Upgrade** fails. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
+A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Domain**'s DNS record can't be kept pointing at its **Public IP** through the **Cloudflare Connection**, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or an automatic **Upgrade** fails. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
 **Notification Webhook**:
