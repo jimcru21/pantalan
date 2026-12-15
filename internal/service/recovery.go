@@ -70,7 +70,7 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return fmt.Errorf("live deployment for %s: %w", app.ID, err)
 	}
-	if !onFirstNode(dep) {
+	if !domain.IsFirstNode(dep.NodeID) {
 		// Served once its Node agent connects (Reached), which none has yet.
 		d.routing.Lock()
 		defer d.routing.Unlock()

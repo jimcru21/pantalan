@@ -57,7 +57,7 @@ func (r *Runtimes) On(ctx context.Context, id string) (domain.Node, Runtime, err
 // added App Node whose Node agent isn't connected fails at once, naming
 // the Node (ErrNotConnected); one that is gone is domain.ErrNotFound.
 func (r *Runtimes) Docker(ctx context.Context, id string) (domain.Node, NodeDocker, error) {
-	if id == "" {
+	if domain.IsFirstNode(id) {
 		id = domain.FirstNodeID
 	}
 	n, err := r.nodes.Get(ctx, id)
@@ -80,10 +80,4 @@ func (r *Runtimes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 		r.made[id] = d
 	}
 	return n, d, nil
-}
-
-// onFirstNode reports whether dep ran on the Node Pantalan is installed
-// on: its upstream is on this Node's loopback.
-func onFirstNode(dep domain.Deployment) bool {
-	return dep.NodeID == "" || dep.NodeID == domain.FirstNodeID
 }

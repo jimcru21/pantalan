@@ -17,6 +17,10 @@ const (
 // its Usage and Notifications already have.
 const FirstNodeID = "node"
 
+// IsFirstNode reports whether the Node with ID id is the one Pantalan is
+// installed on; "" is too, the Node of a Deployment that hasn't run yet.
+func IsFirstNode(id string) bool { return id == "" || id == FirstNodeID }
+
 // NodeState is how far an added Node's setup has got.
 type NodeState string
 
@@ -81,4 +85,4 @@ type SSHKey struct {
 
 // Added reports whether n is a Node the Admin added, not the one
 // Pantalan is installed on.
-func (n Node) Added() bool { return n.ID != FirstNodeID }
+func (n Node) Added() bool { return !IsFirstNode(n.ID) }

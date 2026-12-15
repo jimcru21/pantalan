@@ -55,7 +55,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		d.pushDomains(ctx, live.node)
 	}
 	for _, dep := range deps {
-		if dep.Status == domain.DeploymentLive && dep.Upstream != "" && onFirstNode(dep) {
+		if dep.Status == domain.DeploymentLive && dep.Upstream != "" && domain.IsFirstNode(dep.NodeID) {
 			d.deps.Router.RemoveRoutesTo(dep.Upstream)
 		}
 	}

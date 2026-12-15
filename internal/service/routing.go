@@ -34,18 +34,18 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	} else {
 		d.deps.Log.Warn("read app domains at go-live", "app", app.ID, "err", err)
 	}
-	if previous.Upstream != "" && onFirstNode(previous) && (!onFirstNode(dep) || previous.Upstream != dep.Upstream) {
+	if previous.Upstream != "" && domain.IsFirstNode(previous.NodeID) && (!domain.IsFirstNode(dep.NodeID) || previous.Upstream != dep.Upstream) {
 		d.deps.Router.RemoveRoutesTo(previous.Upstream)
 	}
 	before, wasServing := d.serving[app.ID]
 	now := liveRoute{node: dep.NodeID, upstream: dep.Upstream}
-	if wasServing && before.onFirst() && !now.onFirst() {
+	if wasServing && domain.IsFirstNode(before.node) && !domain.IsFirstNode(now.node) {
 		for _, dom := range app.Domains {
 			d.deps.Router.RemoveRoute(dom.Hostname)
 		}
 	}
 	var hostnames []string
-	if now.onFirst() {
+	if domain.IsFirstNode(now.node) {
 		hostnames = d.serve(app, dep.Upstream)
 	} else {
 		d.serving[app.ID] = now
@@ -56,7 +56,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 			}
 		}
 	}
-	if wasServing && !before.onFirst() && before.node != now.node {
+	if wasServing && !domain.IsFirstNode(before.node) && before.node != now.node {
 		d.pushDomains(ctx, before.node)
 	}
 	if wasServing && before.node != now.node {
@@ -115,7 +115,7 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 		}
 	}
 	switch live, ok := d.serving[appID]; {
-	case ok && live.onFirst():
+	case ok && domain.IsFirstNode(live.node):
 		d.serve(after, live.upstream)
 	case ok:
 		d.pushDomains(ctx, live.node)

@@ -159,7 +159,7 @@ func (c *CertificateService) nodeOf(ctx context.Context, projectID string) strin
 
 // on is App Node node's Certificates, nil while it can't be reached.
 func (c *CertificateService) on(node string) Certificates {
-	if node == domain.FirstNodeID {
+	if domain.IsFirstNode(node) {
 		return c.certs
 	}
 	if !c.nodes.Connected(node) {
@@ -201,7 +201,7 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 		return
 	}
 	c.hosts[d.Hostname] = r
-	if c.noHTTPS != nil && node == domain.FirstNodeID {
+	if c.noHTTPS != nil && domain.IsFirstNode(node) {
 		r.cert = domain.Certificate{Status: domain.CertificateFailed, Error: fmt.Sprintf("Pantalan isn't serving HTTPS: %v", c.noHTTPS)}
 		return
 	}
@@ -392,7 +392,7 @@ func issued(expires time.Time) domain.Certificate {
 func (c *CertificateService) Lookup(hostname string) (authority domain.CertificateAuthority, issued bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r, ok := c.hosts[hostname]; ok && r.node == domain.FirstNodeID && r.served != domain.AuthorityNone {
+	if r, ok := c.hosts[hostname]; ok && domain.IsFirstNode(r.node) && r.served != domain.AuthorityNone {
 		return r.served, true
 	}
 	return domain.AuthorityNone, false
@@ -405,7 +405,7 @@ func (c *CertificateService) Lookup(hostname string) (authority domain.Certifica
 func (c *CertificateService) Requested(hostname string) domain.CertificateAuthority {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r, ok := c.hosts[hostname]; ok && r.node == domain.FirstNodeID {
+	if r, ok := c.hosts[hostname]; ok && domain.IsFirstNode(r.node) {
 		return r.authority
 	}
 	return domain.AuthorityNone

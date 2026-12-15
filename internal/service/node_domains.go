@@ -100,14 +100,11 @@ type liveRoute struct {
 	node, upstream string
 }
 
-// onFirst reports whether the route is the first Node's proxy's.
-func (l liveRoute) onFirst() bool { return l.node == "" || l.node == domain.FirstNodeID }
-
 // pushDomains sends added App Node node's proxy every Domain it serves.
 // One that isn't connected gets them when it connects (Reached). The
 // caller holds routing.
 func (d *Deployer) pushDomains(ctx context.Context, node string) {
-	if (liveRoute{node: node}).onFirst() || d.deps.Nodes == nil || !d.deps.Nodes.Connected(node) {
+	if domain.IsFirstNode(node) || d.deps.Nodes == nil || !d.deps.Nodes.Connected(node) {
 		return
 	}
 	table, err := d.nodeDomains(ctx, node)
@@ -222,7 +219,7 @@ func (d *Deployer) refreshUpstream(ctx context.Context, appID, node string) erro
 // from here, and on an added App Node by its Node agent, since the
 // upstream is on that Node's loopback.
 func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error {
-	if onFirstNode(dep) {
+	if domain.IsFirstNode(dep.NodeID) {
 		return d.deps.Health.Wait(ctx, dep.Upstream)
 	}
 	if d.deps.Nodes == nil {
