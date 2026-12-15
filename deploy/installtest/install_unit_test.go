@@ -11,6 +11,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -405,7 +406,7 @@ func TestANodeOfAnotherArchitectureIsRefusedBeforeItsDocker(t *testing.T) {
 
 // An App Node's proxy needs ports 80 and 443, and its Apps must keep
 // running through Docker's upgrades: its setup stops, before its Docker is
-// looked at, while either port is in use or its own daemon.json leaves
+// looked at, while either port is in use or its own daemon.json turns
 // live-restore off. A Build Node needs neither.
 func TestAnAppNodeIsRefusedBeforeItsDockerWhileItsPortsAreInUseOrLiveRestoreIsOff(t *testing.T) {
 	const docker = "Docker looked at"
@@ -420,8 +421,9 @@ func TestAnAppNodeIsRefusedBeforeItsDockerWhileItsPortsAreInUseOrLiveRestoreIsOf
 		{name: "port 443 in use", role: "app", stubs: `port_holder() { [ "$1" != 443 ] || echo caddy; }`, code: 1,
 			want: "pantalan-install: port 443 is in use by caddy, and an App Node's proxy needs it"},
 		{name: "port 80 held by Pantalan's Node agent", role: "app", stubs: `port_holder() { [ "$1" != 80 ] || echo pantalan; }`, want: docker},
-		{name: "a daemon.json without live-restore", role: "app", daemonJSON: "{\"log-driver\": \"local\"}\n", code: 1,
-			want: "pantalan-install: /etc/docker/daemon.json doesn't turn on live-restore"},
+		{name: "a daemon.json without live-restore", role: "app", daemonJSON: "{\"log-driver\": \"local\"}\n", want: docker},
+		{name: "a daemon.json turning live-restore off", role: "app", daemonJSON: "{\"live-restore\":false}\n", code: 1,
+			want: "pantalan-install: /etc/docker/daemon.json turns live-restore off"},
 		{name: "a daemon.json with live-restore", role: "app", daemonJSON: "{\n  \"live-restore\" : true\n}\n", want: docker},
 		{name: "a Build Node", role: "build", stubs: `port_holder() { echo nginx; }`, daemonJSON: "{}\n", want: docker},
 	} {
@@ -443,9 +445,10 @@ func TestAnAppNodeIsRefusedBeforeItsDockerWhileItsPortsAreInUseOrLiveRestoreIsOf
 	}
 }
 
-// An App Node whose Docker has no daemon.json gets one turning
-// live-restore on, and Docker reloads it; one it has is left as it is.
-func TestAnAppNodesDockerGetsLiveRestoreUnlessItHasADaemonJSON(t *testing.T) {
+// An App Node's Docker gets live-restore turned on in its daemon.json,
+// made when it has none, and Docker reloads it; one that turns it on
+// already is left as it is.
+func TestAnAppNodesDockerGetsLiveRestoreTurnedOn(t *testing.T) {
 	const stubs = `
 		TMP_DIR=$HOST_ROOT LOG_FILE=/dev/null
 		systemctl() { echo "systemctl $*" >>"$HOST_ROOT/ran"; }
@@ -458,6 +461,16 @@ func TestAnAppNodesDockerGetsLiveRestoreUnlessItHasADaemonJSON(t *testing.T) {
 	r = runSourced(t, map[string]string{"etc/docker/daemon.json": "{\"live-restore\": true, \"log-driver\": \"local\"}\n"}, stubs)
 	if r.Code != 0 || r.Stdout != "{\"live-restore\": true, \"log-driver\": \"local\"}\n" {
 		t.Errorf("with a daemon.json of its own: exit %d, printed %q; want it left as it was and Docker not reloaded", r.Code, r.Output())
+	}
+
+	for _, own := range []string{"{\n  \"log-driver\": \"local\"\n}\n", "{ }\n", ""} {
+		r = runSourced(t, map[string]string{"etc/docker/daemon.json": own}, stubs)
+		config, ran, _ := strings.Cut(r.Stdout, "systemctl")
+		var got map[string]any
+		if err := json.Unmarshal([]byte(config), &got); err != nil || got["live-restore"] != true ||
+			strings.Contains(own, "log-driver") && got["log-driver"] != "local" || ran != " reload docker.service\n" {
+			t.Errorf("with the daemon.json %q: exit %d, printed %q; want it kept, with live-restore on, and Docker reloaded", own, r.Code, r.Output())
+		}
 	}
 }
 

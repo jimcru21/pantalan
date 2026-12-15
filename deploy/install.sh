@@ -1583,7 +1583,7 @@ print_purged() {
 # prepare_node [ARCH] [ROLE]: refuses the server as preflight would (and
 # unless it is ARCH, when given), then installs Docker CE if it has none,
 # and starts it. An App Node (ROLE app) is also refused while ports 80 or
-# 443 are in use or its daemon.json leaves live-restore off, and its
+# 443 are in use or its daemon.json turns live-restore off, and its
 # Docker gets live-restore. Its output goes to the caller only: nothing is
 # logged on the server.
 prepare_node() {
@@ -1613,21 +1613,29 @@ prepare_node() {
 }
 
 # check_live_restore: an App Node's Apps must keep running while Docker is
-# upgraded. Its daemon.json is the operator's: one that leaves live-restore
-# off is refused, never changed.
+# upgraded. A daemon.json whose operator turned live-restore off is
+# refused, never overruled.
 check_live_restore() {
-	[ -e "$HOST_ROOT/etc/docker/daemon.json" ] || return 0
-	docker_daemon_config | grep -Eq '"live-restore"[[:space:]]*:[[:space:]]*true' ||
-		die "/etc/docker/daemon.json doesn't turn on live-restore, which an App Node needs so its Apps keep running while Docker is upgraded. Add \"live-restore\": true to it, then set the Node up again."
+	! docker_daemon_config | grep -Eq '"live-restore"[[:space:]]*:[[:space:]]*false' ||
+		die "/etc/docker/daemon.json turns live-restore off, which an App Node needs so its Apps keep running while Docker is upgraded. Set \"live-restore\": true in it, then set the Node up again."
 }
 
-# turn_on_live_restore gives a Docker with no daemon.json one that turns
-# live-restore on, and has Docker reload it; a daemon.json it has is left
-# as it is (check_live_restore).
+# turn_on_live_restore turns live-restore on in Docker's daemon.json, made
+# when it has none or an empty one, and has Docker reload it; one that
+# names live-restore already is left as it is (check_live_restore).
 turn_on_live_restore() {
-	[ ! -e "$HOST_ROOT/etc/docker/daemon.json" ] || return 0
-	mkdir -p "$HOST_ROOT/etc/docker"
-	printf '{\n  "live-restore": true\n}\n' >"$HOST_ROOT/etc/docker/daemon.json"
+	tolr_file="$HOST_ROOT/etc/docker/daemon.json"
+	case $(docker_daemon_config | tr -d ' \t\r\n') in
+	'' | '{}')
+		mkdir -p "$HOST_ROOT/etc/docker"
+		printf '{\n  "live-restore": true\n}\n' >"$tolr_file"
+		;;
+	*'"live-restore"'*) return 0 ;;
+	*)
+		# The key goes first in the object, so the comma after it is right.
+		sed -i '0,/{/s//{\n  "live-restore": true,/' "$tolr_file"
+		;;
+	esac
 	quietly systemctl reload docker.service
 }
 
