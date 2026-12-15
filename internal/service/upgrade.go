@@ -510,7 +510,8 @@ func (s *UpgradeService) ReadAutomaticUpgrade(ctx context.Context) {
 		msg += " at " + r.Step
 	}
 	subject := domain.NotificationSubject{ID: "upgrade", Name: "Upgrades"}
-	if err := s.notifications.Notify(ctx, domain.NotificationUpgradeFailed, subject, msg+": "+r.Error); err != nil {
+	// Its marker is gone: a stop now must not lose the Notification.
+	if err := s.notifications.Notify(context.WithoutCancel(ctx), domain.NotificationUpgradeFailed, subject, msg+": "+r.Error); err != nil {
 		s.log.Error("automatic Upgrade: notify its failure", "err", err)
 	}
 }
