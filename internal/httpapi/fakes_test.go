@@ -1223,6 +1223,13 @@ func (r *fakeRouter) RemoveRoutesTo(upstream string) {
 	}
 }
 
+// ServeDashboard writes the Dashboard's route as "dashboard".
+func (r *fakeRouter) ServeDashboard(host string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes[host] = "dashboard"
+}
+
 // table is a copy of the routes, host to upstream.
 func (r *fakeRouter) table() map[string]string {
 	r.mu.Lock()
@@ -1386,7 +1393,8 @@ type fakeGitHub struct {
 	installations map[int64]service.GitHubInstallation
 	failure       string                              // non-empty: every call fails with it
 	tokens        int                                 // minted so far
-	webhooks      map[int64]string                    // each App's webhook, set with TLS verification skipped
+	webhooks      map[int64]string                    // each App's webhook
+	verifies      map[int64]bool                      // whether each App's webhook verifies TLS
 	repos         map[int64][]domain.GitHubRepository // by installation ID
 	branches      map[string][]string                 // by "owner/repo", lowercase
 	used          []string                            // the tokens lists were asked with
@@ -1395,7 +1403,7 @@ type fakeGitHub struct {
 }
 
 func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}, webhooks: map[int64]string{},
+	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}, webhooks: map[int64]string{}, verifies: map[int64]bool{},
 		repos: map[int64][]domain.GitHubRepository{}, branches: map[string][]string{}}
 }
 
@@ -1427,7 +1435,14 @@ func (g *fakeGitHub) webhook(appID int64) string {
 	return g.webhooks[appID]
 }
 
-func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url string) error {
+// verified reports whether the App's webhook verifies TLS.
+func (g *fakeGitHub) verified(appID int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.verifies[appID]
+}
+
+func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url string, verifyTLS bool) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.failure != "" {
@@ -1437,6 +1452,7 @@ func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url 
 		return fmt.Errorf("%w: PATCH /app/hook/config: 401 Unauthorized", service.ErrGitHub)
 	}
 	g.webhooks[appID] = url
+	g.verifies[appID] = verifyTLS
 	return nil
 }
 

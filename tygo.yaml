@@ -28,6 +28,7 @@ packages:
     include_files:
       - app_settings.go
       - app_types.go
+      - dashboard_domain.go
       - databases.go
       - domains.go
       - env.go

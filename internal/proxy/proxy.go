@@ -18,6 +18,10 @@ import (
 )
 
 type Proxy struct {
+	// Dashboard is the Dashboard's handler, which the Dashboard Domain is
+	// served over HTTPS. Set it before serving.
+	Dashboard http.Handler
+
 	log    *slog.Logger
 	https  func(host string) bool
 	mu     sync.RWMutex
@@ -28,12 +32,14 @@ type Proxy struct {
 }
 
 // route either proxies to upstream, counting the Traffic of app, or,
-// when redirect is set, answers a 308 to that host.
+// when redirect is set, answers a 308 to that host, or, when dashboard is
+// set, serves the Dashboard.
 type route struct {
-	app      string
-	upstream string
-	proxy    *httputil.ReverseProxy
-	redirect string
+	app       string
+	upstream  string
+	proxy     *httputil.ReverseProxy
+	redirect  string
+	dashboard bool
 }
 
 // New asks https, at each request, whether a lowercased host has a
@@ -73,7 +79,16 @@ func (p *Proxy) SetRedirect(host, target string) {
 	p.routes[strings.ToLower(host)] = route{redirect: target}
 }
 
-// RemoveRoute removes host's route, whether it proxies or redirects.
+// ServeDashboard serves the Dashboard at host over HTTPS; plain HTTP
+// there only ever gets a 308 to HTTPS, with a Certificate or without.
+func (p *Proxy) ServeDashboard(host string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.routes[strings.ToLower(host)] = route{dashboard: true}
+}
+
+// RemoveRoute removes host's route, whether it proxies, redirects or
+// serves the Dashboard.
 func (p *Proxy) RemoveRoute(host string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -86,7 +101,7 @@ func (p *Proxy) RemoveRoutesTo(upstream string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for host, r := range p.routes {
-		if r.redirect == "" && r.upstream == upstream {
+		if r.proxy != nil && r.upstream == upstream {
 			delete(p.routes, host)
 		}
 	}
@@ -103,6 +118,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.mu.RUnlock()
 	if !ok {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
+		return
+	}
+	if rt.dashboard && p.Dashboard != nil {
+		if r.TLS == nil { // never a Dashboard page over plain HTTP
+			http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+			return
+		}
+		p.Dashboard.ServeHTTP(w, r)
 		return
 	}
 	if rt.redirect != "" {
@@ -133,7 +156,7 @@ func (p *Proxy) TakeTraffic() map[string]service.Traffic {
 	out := map[string]service.Traffic{}
 	p.mu.RLock()
 	for _, rt := range p.routes {
-		if rt.redirect == "" {
+		if rt.proxy != nil {
 			out[rt.app] = service.Traffic{}
 		}
 	}

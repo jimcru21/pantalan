@@ -81,6 +81,43 @@ The app proxy is unaffected: it stays on port 80, and a request there for an
 unknown host (including the Node's bare IP) gets a 404, never a redirect to
 the Dashboard.
 
+## Dashboard Domain
+
+To reach the Dashboard at a hostname of your own with a certificate
+browsers trust, set a Dashboard Domain in **Settings**:
+
+1. Point the hostname's DNS A record at the Public IP of the Node Pantalan
+   is installed on (the panel shows it). Ports 80 and 443 must be open.
+2. Enter the hostname under **Dashboard Domain** and save. It applies at
+   once, with no restart.
+
+The app proxy then serves the Dashboard, `/api/v1`, `/webhooks/github` and
+`/healthz` at `https://<hostname>`, with the same sign-in and Admin Token.
+Its Certificate always comes from Let's Encrypt; the panel shows its status
+and expiry, and a failed one is retried as a Domain's is (Retry now, or on
+its own after 5 minutes, doubling up to an hour), with a Notification at
+most once an hour. Plain `http://<hostname>` only ever gets a 308 to
+`https://`, even before the Certificate is issued; until then the HTTPS
+handshake fails. There is one Dashboard Domain at most, and it can't be a
+hostname an App has as a Domain, nor the other way round.
+
+The Dashboard listener is unchanged: the Dashboard stays at
+`https://<node-ip>:8443` with the Dashboard certificate, and added Nodes'
+Node agents keep connecting there. The admin tools on `:8444` serve the
+Dashboard Domain's Certificate when opened from it.
+
+A GitHub Connection whose webhook URL is on the Dashboard Domain, once its
+Certificate is issued, has GitHub verify TLS. Pantalan never moves a
+Connection's webhook URL: after creating one at the Node's address, open
+**GitHub Connections** on the Dashboard Domain and choose **Send pushes
+here**.
+
+Changing or removing the Dashboard Domain stops serving the old hostname at
+once and deletes its Certificate files. If you are browsing on it, the
+Dashboard asks first. The panel lists the GitHub Connections still sending
+pushes to a hostname that is no longer the Dashboard Domain: move each with
+**Send pushes here**.
+
 ## Nodes
 
 The Nodes page lists every server Pantalan manages: the one it is installed
@@ -366,7 +403,7 @@ keeps them in `/etc/pantalan/pantalan.env`; after editing it, run
 | `PANTALAN_DASHBOARD_ADDR` | `:8443` | HTTPS: Dashboard, API, webhooks, `/healthz` |
 | `PANTALAN_ADMIN_TOOLS_ADDR` | `:8444` | HTTPS: the Databases' admin tools (pgAdmin, phpMyAdmin), on their own origin so a tool can't act on the Dashboard. Only the signed-in Admin's Dashboard session gets in (the Admin Token is refused). If it can't be bound, Pantalan logs it and the tools stay off |
 | `PANTALAN_PROXY_ADDR` | `:80` | Public app traffic |
-| `PANTALAN_PROXY_TLS_ADDR` | `:443` | Public app traffic over HTTPS (TLS 1.2 or later), for Domains with a Certificate. If it can't be bound, Pantalan logs it and serves HTTP only |
+| `PANTALAN_PROXY_TLS_ADDR` | `:443` | Public app traffic over HTTPS (TLS 1.2 or later), for Domains with a Certificate, and the Dashboard Domain. If it can't be bound, Pantalan logs it and serves HTTP only |
 | `PANTALAN_DATA_DIR` | `/var/lib/pantalan` | The database (`pantalan.db`), build checkouts, logs, `tls/`, the Domains' Certificates in `certs/` |
 | `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | HMAC secret of webhooks added to repos by hand. Pushes from a GitHub Connection's App are checked against that Connection's own secret, so a Node that only deploys through Connections leaves this empty |
 | `PANTALAN_WORKERS` | `2` | Concurrent deployments |

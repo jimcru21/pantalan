@@ -214,6 +214,23 @@ none is sent to HTTPS. `serve` binds it before the Certificates start.
   request, so this starts as the Certificate is issued, with no redeploy.
   No HSTS: a staging Certificate, or going back to none, would lock
   browsers out.
+- The Dashboard Domain (`service.DashboardDomainService`, a single-row
+  `dashboard_domain` table) is one more hostname on the first Node's
+  proxy: `Router.ServeDashboard` routes it to the Dashboard's handler
+  (`proxy.Proxy.Dashboard`, the Dashboard listener's), over HTTPS only;
+  plain HTTP there always gets a 308, Certificate or not.
+  `CertificateService` tracks it as a Let's Encrypt Domain on the first
+  Node (`TrackDashboard`), so `Lookup`, `Requested` and so `HostPolicy`
+  know it, with the same retries, expiry check and Notifications. SQLite
+  triggers keep it and the Apps' Domains apart, case aside. Changing or
+  removing it drops the old hostname's route and Certificate files, and
+  keeps the old hostname in `former_dashboard_domains`, so the Dashboard
+  can list the GitHub Connections still sending pushes there. A GitHub
+  Connection's webhook verifies TLS (`insecure_ssl: "0"`) only when its
+  URL's host is the Dashboard Domain with a Certificate served
+  (`CertificateService.DashboardServed`). The admin tools' listener serves
+  the Dashboard Domain's Certificate for that SNI, the Dashboard certificate
+  for any other. The Dashboard listener itself is unchanged.
 
 - `dashtls.RedirectPlainHTTP` peeks at each connection's first byte: a TLS
   handshake (`0x16`) goes on to `http.Server.ServeTLS`, anything else is
@@ -969,7 +986,7 @@ uploads and publishes last.
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
-| `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic |
+| `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic; serves the Dashboard at the Dashboard Domain |
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
 | `internal/queue` | In-process job queue |
 | `internal/execx` | Shared helpers for running external commands |
