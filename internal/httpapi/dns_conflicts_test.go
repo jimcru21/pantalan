@@ -99,6 +99,27 @@ func TestDecliningAddsTheDomainAsManualAndTouchesNoRecord(t *testing.T) {
 	}
 }
 
+func TestADeclinedDomainStaysManualWhenTheTokenIsReplacedAndAfterARestart(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.record(conflicting[1])
+	app := s.createPrivateApp("shop")
+	if got := s.addDomainAnswering(app, "shop.example.com", "false"); got.status != http.StatusCreated {
+		t.Fatalf("add, keeping its record: %d %s", got.status, got.body)
+	}
+
+	if got := s.saveCloudflareToken("cf-token"); got.status != http.StatusOK {
+		t.Fatalf("replace the token: %d %s", got.status, got.body)
+	}
+	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "manual" {
+		t.Errorf("dns record once the token is replaced = %q, want manual", st)
+	}
+	s.restart()
+	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "manual" {
+		t.Errorf("dns record after a restart = %q, want manual", st)
+	}
+	s.wantRecords(conflicting[1])
+}
+
 // dnsConflictOf is what the conflict of the App's Domain hostname points
 // at, as the App's answer got shows it; "" with no conflict.
 func dnsConflictOf(t *testing.T, got response, hostname string) string {

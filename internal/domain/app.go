@@ -158,7 +158,11 @@ type Domain struct {
 	// the Domain's zone in Cloudflare. It is read-only and never stored:
 	// the service reads it from Cloudflare on read.
 	CloudflareSSLMode CloudflareSSLMode `json:"cloudflare_ssl_mode,omitempty"`
-	CreatedAt         time.Time         `json:"created_at"`
+	// ManualDNSRecord is true when the Admin, adding the Domain, kept
+	// its DNS records rather than have Pantalan replace them: its record
+	// stays theirs, whatever zones the Cloudflare Connection sees.
+	ManualDNSRecord bool      `json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // DNSRecordStatus is who keeps a Domain's DNS record.

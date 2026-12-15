@@ -245,7 +245,8 @@ func describeConflict(records []CloudflareRecord) string {
 	return strings.Join(said, " and ")
 }
 
-// KeepAll is Keep for every Domain of every App, as when the Cloudflare
+// KeepAll is Keep for every Domain of every App but those whose record
+// the Admin kept (domain.Domain.ManualDNSRecord), as when the Cloudflare
 // Connection is set up or its token replaced: a Domain in a zone it no
 // longer sees turns manual.
 //
@@ -258,7 +259,9 @@ func (s *DNSService) KeepAll(ctx context.Context) error {
 	}
 	for _, app := range apps {
 		for _, d := range app.Domains {
-			s.Keep(ctx, app.ProjectID, d.Hostname)
+			if !d.ManualDNSRecord {
+				s.Keep(ctx, app.ProjectID, d.Hostname)
+			}
 		}
 	}
 	return nil
