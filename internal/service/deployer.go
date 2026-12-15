@@ -753,7 +753,12 @@ func (d *Deployer) notifyFailed(ctx context.Context, dep domain.Deployment) {
 // ctx ends.
 // shortcut: a kill while Pantalan isn't watching (it is down, or Docker's event stream broke) is missed; replay docker events --since if that bites.
 func (d *Deployer) WatchOutOfMemory(ctx context.Context) {
-	watchOutOfMemory(ctx, d.deps.Runtime, d.deps.Log, d.deps.After, domain.AppLabel, d.deps.Apps.SetAppOutOfMemory, func(id string) {
+	d.WatchOutOfMemoryOn(ctx, d.deps.Runtime)
+}
+
+// WatchOutOfMemoryOn is WatchOutOfMemory on an App Node's Runtime rt.
+func (d *Deployer) WatchOutOfMemoryOn(ctx context.Context, rt Runtime) {
+	watchOutOfMemory(ctx, rt, d.deps.Log, d.deps.After, domain.AppLabel, d.deps.Apps.SetAppOutOfMemory, func(id string) {
 		d.notifyOutOfMemory(ctx, id)
 	})
 }

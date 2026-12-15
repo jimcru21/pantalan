@@ -80,10 +80,14 @@ type seam struct {
 	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks, releaseTicks chan time.Time
 
 	runtime *fakeRuntime
-	// appNodes are the added App Nodes' Docker, by Node ID (appNode).
-	appNodes   map[string]*fakeRuntime
-	appNodesMu sync.Mutex
-	builder    *fakeBuilder
+	// appNodes are the added App Nodes' Docker, by Node ID (appNode), and
+	// appNodeAPIs and appNodeEvents what reads it for their containers'
+	// Usage and Crashes (appNodeDocker, appNodeEventsOf).
+	appNodes      map[string]*fakeRuntime
+	appNodeAPIs   map[string]*fakeDocker
+	appNodeEvents map[string]*fakeEvents
+	appNodesMu    sync.Mutex
+	builder       *fakeBuilder
 	// nodeBuilder builds on the Build Node, through the socket Pantalan
 	// serves its Docker on.
 	nodeBuilder *fakeBuilder
@@ -300,12 +304,12 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		HashAfter:          s.hashWait.After,
 	}
 	s.edges.AppNodeSockets = shortDir(t)
-	s.edges.AppNodeRuntime = func(id, socket string) service.Runtime {
+	s.edges.AppNodeDocker = func(id, socket string) pantalan.AppNodeDocker {
 		r := s.appNode(id)
 		r.mu.Lock()
 		r.via = socket
 		r.mu.Unlock()
-		return r
+		return pantalan.AppNodeDocker{Runtime: r, Containers: r, Usage: nodeinfo.UsageReader{Docker: s.appNodeDocker(id)}, Events: s.appNodeEventsOf(id)}
 	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
@@ -335,9 +339,46 @@ func (s *seam) appNode(id string) *fakeRuntime {
 	r, ok := s.appNodes[id]
 	if !ok {
 		r = newFakeRuntime()
+		// Its Docker reports each container Pantalan stops or removes as
+		// it dies, as the first Node's does.
+		r.onDie = func(ctr string, attrs map[string]string) {
+			s.appNodeEventsOf(id).send(dockerEvent("die", ctr, attrs, s.clock.Now()))
+		}
 		s.appNodes[id] = r
 	}
 	return r
+}
+
+// appNodeDocker is the Engine API of the added App Node with ID id, as
+// its containers' Usage is read from.
+func (s *seam) appNodeDocker(id string) *fakeDocker {
+	s.appNodesMu.Lock()
+	defer s.appNodesMu.Unlock()
+	if s.appNodeAPIs == nil {
+		s.appNodeAPIs = map[string]*fakeDocker{}
+	}
+	d, ok := s.appNodeAPIs[id]
+	if !ok {
+		d = &fakeDocker{clock: s.clock}
+		s.appNodeAPIs[id] = d
+	}
+	return d
+}
+
+// appNodeEventsOf is the event stream of the added App Node with ID id's
+// Docker.
+func (s *seam) appNodeEventsOf(id string) *fakeEvents {
+	s.appNodesMu.Lock()
+	defer s.appNodesMu.Unlock()
+	if s.appNodeEvents == nil {
+		s.appNodeEvents = map[string]*fakeEvents{}
+	}
+	e, ok := s.appNodeEvents[id]
+	if !ok {
+		e = &fakeEvents{}
+		s.appNodeEvents[id] = e
+	}
+	return e
 }
 
 // start starts Pantalan on s.edges and serves its handlers. It returns

@@ -40,8 +40,6 @@ type DatabaseDeps struct {
 	// Database runs on its Project's.
 	Runtime  Runtime
 	Runtimes *Runtimes
-	// Containers reads the Database Log.
-	Containers ContainerLogs
 	// AdminTools is told of each Database created, deleted or given a
 	// new password, so its Project's admin tool lists it as it is.
 	AdminTools *AdminToolService
@@ -136,12 +134,19 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 // runtimeOf is the Runtime of the App Node db's Project runs on; one
 // whose Node agent isn't connected fails at once (ErrNotConnected).
 func (s *DatabaseService) runtimeOf(ctx context.Context, db domain.Database) (Runtime, error) {
+	d, err := s.dockerOf(ctx, db)
+	return d.Runtime, err
+}
+
+// dockerOf is the Docker of the App Node db's Project runs on, as
+// runtimeOf.
+func (s *DatabaseService) dockerOf(ctx context.Context, db domain.Database) (NodeDocker, error) {
 	p, err := s.deps.Projects.GetProject(ctx, db.ProjectID)
 	if err != nil {
-		return nil, err
+		return NodeDocker{}, err
 	}
-	_, rt, err := s.deps.Runtimes.On(ctx, p.NodeID)
-	return rt, err
+	_, d, err := s.deps.Runtimes.Docker(ctx, p.NodeID)
+	return d, err
 }
 
 // Recover watches again every Database that was starting when Pantalan
@@ -385,7 +390,12 @@ const outOfMemoryRetry = 10 * time.Second
 // container, which Docker then restarts, as its notice, until ctx ends.
 // shortcut: a kill while Pantalan isn't watching (it is down, or Docker's event stream broke) is missed; replay docker events --since if that bites.
 func (s *DatabaseService) WatchOutOfMemory(ctx context.Context) {
-	watchOutOfMemory(ctx, s.deps.Runtime, s.deps.Log, s.deps.After, domain.DatabaseLabel, s.deps.Databases.SetDatabaseOutOfMemory, func(id string) {
+	s.WatchOutOfMemoryOn(ctx, s.deps.Runtime)
+}
+
+// WatchOutOfMemoryOn is WatchOutOfMemory on an App Node's Runtime rt.
+func (s *DatabaseService) WatchOutOfMemoryOn(ctx context.Context, rt Runtime) {
+	watchOutOfMemory(ctx, rt, s.deps.Log, s.deps.After, domain.DatabaseLabel, s.deps.Databases.SetDatabaseOutOfMemory, func(id string) {
 		if db, err := s.deps.Databases.GetDatabase(ctx, id); err == nil {
 			s.notify(domain.NotificationOutOfMemory, db, "was killed for running out of memory")
 		}
@@ -453,14 +463,19 @@ var ErrDatabaseNotRunning = fmt.Errorf("%w: the Database isn't running", domain.
 // and everything its container wrote is sent, ctx's error when ctx ends,
 // or send's error.
 func (s *DatabaseService) FollowLog(ctx context.Context, id string, since time.Time, send func(LogLine) error) error {
-	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return err
+	}
+	node, err := s.dockerOf(ctx, db)
+	if err != nil {
 		return err
 	}
 	start := LogStart{Tail: AppLogTail, Since: since}
 	for {
 		// Following from a time starts with the line sent last: skip it.
 		sent := start.Since
-		err := s.deps.Containers.FollowLogs(ctx, databaseContainerName(id), start, func(l LogLine) error {
+		err := node.Containers.FollowLogs(ctx, databaseContainerName(id), start, func(l LogLine) error {
 			if !sent.IsZero() && !l.Time.After(sent) {
 				return nil
 			}

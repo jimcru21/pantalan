@@ -114,6 +114,16 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// takeTraffic answers the Traffic the proxy counted for each App since
+// the last take, and starts it counting again.
+func (a *Agent) takeTraffic(w http.ResponseWriter, _ *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(a.Proxy.TakeTraffic())
+}
+
 // checkHealth waits until the upstream in the query answers HTTP on the
 // Node: it is on the Node's loopback, which Pantalan can't reach.
 func (a *Agent) checkHealth(w http.ResponseWriter, r *http.Request) {

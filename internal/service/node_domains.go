@@ -20,6 +20,13 @@ func (s *NodeService) OnConnect(f func(id string)) {
 	s.connected = append(s.connected, f)
 }
 
+// WhileConnected has f run each time a Node agent connects, by its
+// Node's ID, with a context that ends once its link drops or the Node
+// is removed. Call it before any connects.
+func (s *NodeService) WhileConnected(f func(ctx context.Context, id string)) {
+	s.whileConnected = append(s.whileConnected, f)
+}
+
 // ServeDomains has added App Node id's proxy serve table; see NodeLink.
 func (s *NodeService) ServeDomains(ctx context.Context, id string, table []NodeDomain) error {
 	link, err := s.link(id)
@@ -29,6 +36,18 @@ func (s *NodeService) ServeDomains(ctx context.Context, id string, table []NodeD
 	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
 	defer cancel()
 	return link.ServeDomains(ctx, table)
+}
+
+// TakeTraffic takes the Traffic added App Node id's proxy counted; see
+// NodeLink.
+func (s *NodeService) TakeTraffic(ctx context.Context, id string) (map[string]Traffic, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.TakeTraffic(ctx)
 }
 
 // WaitHealthy waits, on added App Node id, until upstream answers HTTP.
