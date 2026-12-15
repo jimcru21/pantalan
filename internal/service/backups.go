@@ -32,39 +32,44 @@ var (
 // a time per Database. While it runs, Stop, Restart and Delete
 // are refused.
 func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup, error) {
-	db, b, err := s.startBackup(ctx, id, domain.BackupManual)
+	db, b, rt, err := s.startBackup(ctx, id, domain.BackupManual)
 	if err != nil {
 		return domain.Backup{}, err
 	}
-	go s.takeBackup(db, b)
+	go s.takeBackup(rt, db, b)
 	return b, nil
 }
 
 // startBackup records a running Backup of kind of the running Database
-// with ID id and makes it the Database's activity; the caller takes it.
-func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (domain.Database, domain.Backup, error) {
+// with ID id and makes it the Database's activity; the caller takes it
+// on rt, the Runtime of its App Node, which must be reachable.
+func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (domain.Database, domain.Backup, Runtime, error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
 	switch {
 	case err != nil:
-		return domain.Database{}, domain.Backup{}, err
+		return domain.Database{}, domain.Backup{}, nil, err
 	case db.State != domain.DatabaseRunning:
-		return domain.Database{}, domain.Backup{}, errNotUp
+		return domain.Database{}, domain.Backup{}, nil, errNotUp
 	}
 	if err := s.refuseBusy(id); err != nil {
-		return domain.Database{}, domain.Backup{}, err
+		return domain.Database{}, domain.Backup{}, nil, err
+	}
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return domain.Database{}, domain.Backup{}, nil, err
 	}
 	if err := s.deps.Upgrades.begin(workBackup); err != nil {
-		return domain.Database{}, domain.Backup{}, err
+		return domain.Database{}, domain.Backup{}, nil, err
 	}
 	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
 	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
 		s.deps.Upgrades.end(workBackup)
-		return domain.Database{}, domain.Backup{}, fmt.Errorf("create backup: %w", err)
+		return domain.Database{}, domain.Backup{}, nil, fmt.Errorf("create backup: %w", err)
 	}
 	s.setActivity(id, domain.DatabaseBackingUp)
-	return db, b, nil
+	return db, b, rt, nil
 }
 
 // SetBackupSchedule switches the Database's daily Backup on or off and
@@ -182,11 +187,12 @@ func (s *DatabaseService) runningScheduledBackups(ctx context.Context) ([]domain
 	return running, nil
 }
 
-// takeBackup takes Backup b of db and records how it ended.
-func (s *DatabaseService) takeBackup(db domain.Database, b domain.Backup) {
+// takeBackup takes Backup b of db, which runs on rt, and records how it
+// ended.
+func (s *DatabaseService) takeBackup(rt Runtime, db domain.Database, b domain.Backup) {
 	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
-	size, reason := s.writeBackup(ctx, db, b)
+	size, reason := s.writeBackup(ctx, rt, db, b)
 	// Let go of the Database first, so a Backup listed as ended no longer
 	// holds it.
 	s.setActivity(db.ID, "")
@@ -226,10 +232,11 @@ func (s *DatabaseService) notify(kind domain.NotificationKind, db domain.Databas
 	}
 }
 
-// writeBackup streams the engine's dump of db out of its container into
-// a temporary file, and renames it to b's file only once the dump exited
+// writeBackup streams the engine's dump of db out of its container on
+// rt, through its App Node's link for an added one, into a temporary
+// file, and renames it to b's file only once the dump exited
 // 0 and passed its check. It returns the file's size, or why it failed.
-func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b domain.Backup) (int64, string) {
+func (s *DatabaseService) writeBackup(ctx context.Context, rt Runtime, db domain.Database, b domain.Backup) (int64, string) {
 	final := s.backupPath(db, b)
 	if err := os.MkdirAll(filepath.Dir(final), 0o750); err != nil {
 		return 0, fmt.Sprintf("make the backup folder: %v", err)
@@ -250,7 +257,7 @@ func (s *DatabaseService) writeBackup(ctx context.Context, db domain.Database, b
 		gz = gzip.NewWriter(f)
 		out = io.MultiWriter(gz, check)
 	}
-	code, stderr, err := s.deps.Runtime.ExecStream(ctx, databaseContainerName(db.ID), BackupCommand(db), nil, out)
+	code, stderr, err := rt.ExecStream(ctx, databaseContainerName(db.ID), BackupCommand(db), nil, out)
 	if err == nil && gz != nil {
 		err = gz.Close()
 	}

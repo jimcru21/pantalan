@@ -46,7 +46,7 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		if !listed.DailyBackups || listed.State == domain.DatabaseStarting || !s.dueSince(ctx, listed.ID, since) {
 			continue
 		}
-		db, b, err := s.startBackup(ctx, listed.ID, domain.BackupScheduled)
+		db, b, rt, err := s.startBackup(ctx, listed.ID, domain.BackupScheduled)
 		switch {
 		case errors.Is(err, errNotUp):
 			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: it isn't running")
@@ -60,7 +60,7 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: "+err.Error())
 			continue
 		}
-		s.takeBackup(db, b)
+		s.takeBackup(rt, db, b)
 		s.prune(ctx, db)
 	}
 }

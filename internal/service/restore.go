@@ -36,6 +36,10 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
+	rt, err := s.runtimeOf(ctx, db)
+	if err != nil {
+		return domain.Database{}, err
+	}
 	if err := s.deps.Upgrades.begin(workRestore); err != nil {
 		return domain.Database{}, err
 	}
@@ -52,7 +56,7 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 		return domain.Database{}, err
 	}
 	s.setActivity(id, domain.DatabaseRestoring)
-	go s.restore(db, from, before)
+	go s.restore(rt, db, from, before)
 	return withActivity(db, s.activity(db.ID)), nil
 }
 
@@ -68,17 +72,17 @@ func (s *DatabaseService) DismissRestoreError(ctx context.Context, id string) er
 	return s.deps.Databases.SetDatabaseRestoreError(ctx, id, "")
 }
 
-// restore takes Backup before of db, then, if it is done, loads Backup
-// from into db, and records how both ended.
-func (s *DatabaseService) restore(db domain.Database, from, before domain.Backup) {
+// restore takes Backup before of db, which runs on rt, then, if it is
+// done, loads Backup from into db, and records how both ended.
+func (s *DatabaseService) restore(rt Runtime, db domain.Database, from, before domain.Backup) {
 	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
-	size, reason := s.writeBackup(ctx, db, before)
+	size, reason := s.writeBackup(ctx, rt, db, before)
 	s.finishBackup(db, before, size, reason)
 	if reason != "" {
 		reason = `The restore didn't start: its "Before restore" Backup failed, so the data is as it was.`
 	} else {
-		reason = s.load(ctx, db, from, before)
+		reason = s.load(ctx, rt, db, from, before)
 	}
 	// Record first: a restore is seen to end when the activity goes.
 	if err := s.deps.Databases.SetDatabaseRestoreError(context.Background(), db.ID, reason); err != nil {
@@ -91,7 +95,7 @@ func (s *DatabaseService) restore(db domain.Database, from, before domain.Backup
 
 // load feeds Backup from's file to db's restore command, and returns why
 // it failed, naming Backup before to get back with, or "".
-func (s *DatabaseService) load(ctx context.Context, db domain.Database, from, before domain.Backup) string {
+func (s *DatabaseService) load(ctx context.Context, rt Runtime, db domain.Database, from, before domain.Backup) string {
 	engine := engineOf(db.Engine)
 	why := func() string {
 		f, err := os.Open(s.backupPath(db, from))
@@ -107,7 +111,7 @@ func (s *DatabaseService) load(ctx context.Context, db domain.Database, from, be
 			}
 			in = gz
 		}
-		code, stderr, err := s.deps.Runtime.ExecStream(ctx, databaseContainerName(db.ID), RestoreCommand(db), in, io.Discard)
+		code, stderr, err := rt.ExecStream(ctx, databaseContainerName(db.ID), RestoreCommand(db), in, io.Discard)
 		return execFailure(ctx, "restore", code, stderr, err)
 	}()
 	if why == "" {
