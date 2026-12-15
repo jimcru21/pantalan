@@ -47,7 +47,8 @@ type AppLogCursor struct {
 type AppLogDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
-	Containers  ContainerLogs
+	// Runtimes read the Log of a container on the App Node it runs on.
+	Runtimes *Runtimes
 	// After waits before following a restarted container again; nil
 	// means time.After.
 	After func(time.Duration) <-chan time.Time
@@ -94,6 +95,11 @@ func (s *AppLogs) Follow(ctx context.Context, appID string, after AppLogCursor, 
 		return ErrReplaced
 	}
 
+	_, node, err := s.deps.Runtimes.Docker(ctx, dep.NodeID)
+	if err != nil {
+		return err
+	}
+
 	start := LogStart{Tail: AppLogTail}
 	if after.Deployment != "" {
 		start = LogStart{Since: after.Time}
@@ -102,7 +108,7 @@ func (s *AppLogs) Follow(ctx context.Context, appID string, after AppLogCursor, 
 		// Following from a time starts with the line sent last, at that
 		// time: skip it, and anything else already sent.
 		sent := start.Since
-		err := s.deps.Containers.FollowLogs(ctx, dep.ContainerID, start, func(l LogLine) error {
+		err := node.Containers.FollowLogs(ctx, dep.ContainerID, start, func(l LogLine) error {
 			if !sent.IsZero() && !l.Time.After(sent) {
 				return nil
 			}

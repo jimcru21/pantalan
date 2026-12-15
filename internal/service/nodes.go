@@ -46,8 +46,12 @@ type NodeService struct {
 	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
 	// moved to and from the Build Node's Docker over its link.
 	linkSent, linkReceived atomic.Int64
-	// connected hear of each Node agent that connects; set before any does.
-	connected []func(id string)
+	// connected hear of each Node agent that connects, and whileConnected
+	// run while one is; set before any does.
+	connected      []func(id string)
+	whileConnected []func(ctx context.Context, id string)
+	// linked ends, by Node ID, the context whileConnected run with.
+	linked map[string]context.CancelFunc
 }
 
 // pendingSecret is the SHA-256 of a secret setup again wrote to a Node,
@@ -61,7 +65,7 @@ func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents Nod
 	if agents.After == nil {
 		agents.After = time.After
 	}
-	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}}
+	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}, linked: map[string]context.CancelFunc{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -203,10 +207,15 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
 		return err
 	}
+	linked, unlinked := context.WithCancel(context.Background())
 	s.mu.Lock()
 	old := s.links[id]
 	s.links[id] = link
 	s.versionLocked(id, version, link)
+	if stop := s.linked[id]; stop != nil {
+		stop()
+	}
+	s.linked[id] = unlinked
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()
@@ -214,8 +223,12 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	for _, f := range s.connected {
 		go f(id)
 	}
+	for _, f := range s.whileConnected {
+		go f(linked, id)
+	}
 	go func() {
 		<-link.Done()
+		unlinked()
 		s.mu.Lock()
 		if s.links[id] == link {
 			delete(s.links, id)
@@ -322,6 +335,13 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if err := s.nodes.DeleteNode(ctx, id); err != nil {
 		return err
 	}
+	// What runs while it is connected lets go of its Docker, which the
+	// Node agent waits for before it takes itself off.
+	s.mu.Lock()
+	if stop := s.linked[id]; stop != nil {
+		stop()
+	}
+	s.mu.Unlock()
 	link, err := s.link(id)
 	if err != nil {
 		return nil // not connected: its Node agent is removed by hand

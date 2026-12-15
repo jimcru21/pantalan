@@ -8,50 +8,67 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// Runtimes are the App Nodes' Runtimes: the first Node's own, and each
-// added App Node's, its Docker reached through its Node agent's link.
+// NodeDocker is an App Node's Docker as the services use it: the
+// Runtime its containers run in, and what reads their Logs and Usage.
+type NodeDocker struct {
+	Runtime    Runtime
+	Containers ContainerLogs
+	// Usage reads its containers' Usage (ReadContainers); the Node's own
+	// comes from elsewhere.
+	Usage UsageReader
+}
+
+// Runtimes are the App Nodes' Docker: the first Node's own, and each
+// added App Node's, reached through its Node agent's link.
 type Runtimes struct {
 	nodes *NodeService
-	local Runtime
-	added func(id string) (Runtime, error)
+	local NodeDocker
+	added func(id string) (NodeDocker, error)
 
 	mu   sync.Mutex
-	made map[string]Runtime // by Node ID
+	made map[string]NodeDocker // by Node ID
 }
 
-// NewRuntimes picks between local, the first Node's Runtime, and those
+// NewRuntimes picks between local, the first Node's Docker, and those
 // added makes, once per added App Node.
-func NewRuntimes(nodes *NodeService, local Runtime, added func(id string) (Runtime, error)) *Runtimes {
-	return &Runtimes{nodes: nodes, local: local, added: added, made: map[string]Runtime{}}
+func NewRuntimes(nodes *NodeService, local NodeDocker, added func(id string) (NodeDocker, error)) *Runtimes {
+	return &Runtimes{nodes: nodes, local: local, added: added, made: map[string]NodeDocker{}}
 }
 
-// On is App Node id, "" being the first Node, and its Runtime. An added
-// App Node whose Node agent isn't connected fails at once, naming the
-// Node (ErrNotConnected); one that is gone is domain.ErrNotFound.
+// On is App Node id, "" being the first Node, and its Runtime; see
+// Docker.
 func (r *Runtimes) On(ctx context.Context, id string) (domain.Node, Runtime, error) {
+	n, d, err := r.Docker(ctx, id)
+	return n, d.Runtime, err
+}
+
+// Docker is App Node id, "" being the first Node, and its Docker. An
+// added App Node whose Node agent isn't connected fails at once, naming
+// the Node (ErrNotConnected); one that is gone is domain.ErrNotFound.
+func (r *Runtimes) Docker(ctx context.Context, id string) (domain.Node, NodeDocker, error) {
 	if id == "" {
 		id = domain.FirstNodeID
 	}
 	n, err := r.nodes.Get(ctx, id)
 	if err != nil {
-		return domain.Node{}, nil, err
+		return domain.Node{}, NodeDocker{}, err
 	}
 	if !n.Added() {
 		return n, r.local, nil
 	}
 	if !r.nodes.Connected(id) {
-		return domain.Node{}, nil, fmt.Errorf("the App Node %s can't be reached: %w", n.Name, ErrNotConnected)
+		return domain.Node{}, NodeDocker{}, fmt.Errorf("the App Node %s can't be reached: %w", n.Name, ErrNotConnected)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	rt, ok := r.made[id]
+	d, ok := r.made[id]
 	if !ok {
-		if rt, err = r.added(id); err != nil {
-			return domain.Node{}, nil, fmt.Errorf("reach the App Node %s's Docker: %w", n.Name, err)
+		if d, err = r.added(id); err != nil {
+			return domain.Node{}, NodeDocker{}, fmt.Errorf("reach the App Node %s's Docker: %w", n.Name, err)
 		}
-		r.made[id] = rt
+		r.made[id] = d
 	}
-	return n, rt, nil
+	return n, d, nil
 }
 
 // onFirstNode reports whether dep ran on the Node Pantalan is installed

@@ -77,10 +77,10 @@ type Edges struct {
 	BuildNodeBuilders map[domain.BuildType]service.Builder
 	BuildNodeSocket   string
 	Runtime           Runtime
-	// AppNodeRuntime is the Runtime of added App Node id, whose Docker
-	// Pantalan serves, through its Node agent's link, on the unix socket
-	// socket in the directory AppNodeSockets.
-	AppNodeRuntime func(id, socket string) service.Runtime
+	// AppNodeDocker is the Docker of added App Node id, which Pantalan
+	// serves, through its Node agent's link, on the unix socket socket in
+	// the directory AppNodeSockets.
+	AppNodeDocker  func(id, socket string) AppNodeDocker
 	AppNodeSockets string
 	Health         service.HealthChecker
 	Router         service.Router
@@ -161,6 +161,16 @@ type Edges struct {
 	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
 }
 
+// AppNodeDocker is an added App Node's Docker: the Runtime its
+// containers run in, what reads their Logs and Usage, and its event
+// stream, which Crashes are heard from.
+type AppNodeDocker struct {
+	Runtime    service.Runtime
+	Containers service.ContainerLogs
+	Usage      service.UsageReader
+	Events     EventStream
+}
+
 // Running is Pantalan, started. The services are for what runs beside
 // the handlers: serve's Dashboard certificate renewal, and tests setting
 // a scene up.
@@ -191,19 +201,27 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	r := &Running{}
 	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Runtime: e.Runtime, Log: log, Now: e.Now})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
-	runtimes := service.NewRuntimes(nodes, runtime, func(id string) (service.Runtime, error) {
+	var eventsMu sync.Mutex
+	appNodeEvents := map[string]EventStream{} // by Node ID
+	runtimes := service.NewRuntimes(nodes, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
-			return nil, err
+			return service.NodeDocker{}, err
 		}
 		r.workers.Go(func() { nodes.ServeDocker(ctx, id, ln, log) })
-		return usage.ExpectingStops(e.AppNodeRuntime(id, socket)), nil
+		d := e.AppNodeDocker(id, socket)
+		d.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
+		eventsMu.Lock()
+		appNodeEvents[id] = d.Events
+		eventsMu.Unlock()
+		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
 	})
+	usage.ReadOn(runtimes)
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
@@ -238,8 +256,33 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		certificates.Reached(ctx, id)
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
+	// While an added App Node's Node agent is connected, its Docker's
+	// events are heard for Crashes, and its out-of-memory kills watched.
+	nodes.WhileConnected(func(linked context.Context, id string) {
+		if n, err := nodes.Get(linked, id); err != nil || n.Role != domain.NodeRoleApp {
+			return
+		}
+		_, d, err := runtimes.Docker(linked, id)
+		if err != nil {
+			log.Warn("watch an App Node's containers", "node", id, "err", err)
+			return
+		}
+		eventsMu.Lock()
+		events := appNodeEvents[id]
+		eventsMu.Unlock()
+		r.workers.Go(func() {
+			watch, cancel := context.WithCancel(linked)
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)() // or once Pantalan stops
+			var w sync.WaitGroup
+			w.Go(func() { events.Run(watch, e.EventsBackoff) })
+			w.Go(func() { deployer.WatchOutOfMemoryOn(watch, d.Runtime) })
+			w.Go(func() { databases.WatchOutOfMemoryOn(watch, d.Runtime) })
+			w.Wait()
+		})
+	})
 
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
@@ -290,7 +333,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DashboardPort:  e.DashboardPort,
 		Databases:      databases,
 		Deployer:       deployer,
-		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Containers: e.Containers}),
+		AppLogs:        service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
 		GitHub:         github,
 		Notifications:  notifications,
 		Usage:          usage,

@@ -54,6 +54,9 @@ const (
 	domainsPath     = "/domains"
 	healthPath      = "/health"
 	certificatePath = "/certificate"
+	// trafficPath is where Pantalan takes the Traffic an App Node's proxy
+	// counted.
+	trafficPath = "/traffic"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -304,6 +307,29 @@ func (l *Link) ServeDomains(ctx context.Context, table []service.NodeDomain) err
 	}
 	_, err = l.call(ctx, http.MethodPut, domainsPath, nil, strings.NewReader(string(body)), http.StatusNoContent)
 	return err
+}
+
+// TakeTraffic takes the Traffic the App Node's proxy counted for each
+// App since the last take, which starts it counting again.
+func (l *Link) TakeTraffic(ctx context.Context) (map[string]service.Traffic, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+trafficPath, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		return nil, fmt.Errorf("take the Traffic: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return nil, fmt.Errorf("take the Traffic: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	var t map[string]service.Traffic
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&t); err != nil {
+		return nil, fmt.Errorf("take the Traffic: %w", err)
+	}
+	return t, nil
 }
 
 // WaitHealthy waits, on the App Node, until upstream answers HTTP.
