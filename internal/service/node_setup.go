@@ -466,7 +466,7 @@ func (r *setupRun) run(ctx context.Context) error {
 				}
 			}
 			r.added = append(r.added, agentConfig)
-			return r.writeConf(ctx, fmt.Appendf(nil, "server=%s\nsecret=%s\ndashboard-key=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey()))
+			return r.writeConf(ctx, fmt.Appendf(nil, "server=%s\nsecret=%s\ndashboard-key=%s\nrole=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey(), r.node.Role))
 		}},
 		{"Installing and starting the Node agent", func(ctx context.Context) error {
 			r.added = append(r.added, agentUnit)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 
@@ -124,6 +125,7 @@ func (h *handler) updateApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := UpdatedApp{App: appOf(app, state)}
+	out.PublicIP = h.publicIPOf(r.Context(), app.ProjectID)
 	if app.ProjectID != before.ProjectID {
 		out.MovedToPublicIP = h.movedToPublicIP(r.Context(), before.ProjectID, app.ProjectID)
 	}
@@ -141,7 +143,17 @@ func (h *handler) movedToPublicIP(ctx context.Context, from, to string) string {
 	if err != nil || after.NodeID == before.NodeID {
 		return ""
 	}
-	n, err := h.deps.Nodes.Get(ctx, after.NodeID)
+	return h.publicIPOf(ctx, to)
+}
+
+// publicIPOf is the Public IP of the App Node of the Project with ID id,
+// "" while it is unknown.
+func (h *handler) publicIPOf(ctx context.Context, id string) string {
+	p, err := h.deps.Projects.Get(ctx, id)
+	if err != nil {
+		return ""
+	}
+	n, err := h.deps.Nodes.Get(ctx, cmp.Or(p.NodeID, domain.FirstNodeID))
 	if err != nil {
 		return ""
 	}

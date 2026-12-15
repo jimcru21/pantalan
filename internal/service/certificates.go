@@ -50,6 +50,7 @@ type CertificateService struct {
 	projects      ProjectRepository
 	notifications *NotificationService
 	certs         Certificates
+	nodes         *NodeService
 	log           *slog.Logger
 	now           func() time.Time
 	after         func(time.Duration) <-chan time.Time
@@ -64,6 +65,8 @@ type CertificateService struct {
 // certificateRequest is one Domain's Certificate from one authority.
 // Guarded by CertificateService.mu.
 type certificateRequest struct {
+	// node is the App Node that requests and serves it.
+	node      string
 	authority domain.CertificateAuthority
 	// cert is how it stands; its ExpiresAt is the served Certificate's.
 	cert  domain.Certificate
@@ -72,18 +75,25 @@ type certificateRequest struct {
 	// serves: authority once it is issued, the previous authority while
 	// a switch waits for it, AuthorityNone for none.
 	served domain.CertificateAuthority
+	// waiting is a pending request waiting for its added App Node's Node
+	// agent to connect (Reached).
+	waiting bool
 }
 
 type CertificateDeps struct {
-	Apps         AppRepository
+	Apps AppRepository
+	// Certificates are the first Node's; Nodes reach an added App Node's,
+	// through its Node agent. Nil Nodes has the first Node serve them all.
 	Certificates Certificates
+	Nodes        *NodeService
 	Log          *slog.Logger
 	// Now and After are the clock retries and expiry are timed by; nil
 	// means time.Now and time.After.
 	Now   func() time.Time
 	After func(time.Duration) <-chan time.Time
-	// NoHTTPS is why the HTTPS listener isn't up, nil when it is: without
-	// it, every Let's Encrypt Domain is failed and none is requested.
+	// NoHTTPS is why the first Node's HTTPS listener isn't up, nil when
+	// it is: without it, every Let's Encrypt Domain the first Node serves
+	// is failed and none is requested.
 	NoHTTPS error
 	// Projects names a Domain's Project in its Notifications.
 	Projects ProjectRepository
@@ -93,7 +103,7 @@ type CertificateDeps struct {
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, nodes: deps.Nodes, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -112,20 +122,66 @@ func (c *CertificateService) Recover(ctx context.Context) error {
 		return fmt.Errorf("list apps: %w", err)
 	}
 	for _, app := range apps {
+		node := c.nodeOf(ctx, app.ProjectID)
 		for _, d := range app.Domains {
-			c.Track(ctx, d)
+			c.track(ctx, node, d)
 		}
 	}
 	return nil
 }
 
-// Track takes up d as it is stored now. A Domain that's on with a Let's
-// Encrypt authority is issued when its Certificate is held, however near
-// its expiry (the daily CheckExpiry judges that), or else requested in
-// the background; Track never waits for that. A failed one is requested
-// again at once, its retries starting over. Any other Domain gets no
-// Certificate. Without HTTPS, every Domain that would get one is failed.
-func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
+// Reached takes up the Certificates of added App Node node once its Node
+// agent has connected: those waiting for it are read, and requested if
+// it holds none.
+func (c *CertificateService) Reached(ctx context.Context, node string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for hostname, r := range c.hosts {
+		if r.node != node || !r.waiting {
+			continue
+		}
+		r.waiting = false
+		c.takeUp(ctx, hostname, r, false)
+	}
+}
+
+// nodeOf is the App Node of the Project with ID projectID, which serves
+// its Apps' Domains; the first Node when it can't be read.
+func (c *CertificateService) nodeOf(ctx context.Context, projectID string) string {
+	if c.nodes != nil && c.projects != nil {
+		if p, err := c.projects.GetProject(ctx, projectID); err == nil && p.NodeID != "" {
+			return p.NodeID
+		}
+	}
+	return domain.FirstNodeID
+}
+
+// on is App Node node's Certificates, nil while it can't be reached.
+func (c *CertificateService) on(node string) Certificates {
+	if node == domain.FirstNodeID {
+		return c.certs
+	}
+	if !c.nodes.Connected(node) {
+		return nil
+	}
+	return nodeCertificates{nodes: c.nodes, id: node}
+}
+
+// Track takes up d, a Domain of an App in the Project with ID projectID,
+// as it is stored now, on that Project's App Node. A Domain that's on
+// with a Let's Encrypt authority is issued when its Certificate is held,
+// however near its expiry (the daily CheckExpiry judges that), or else
+// requested in the background; Track never waits for that. A failed one
+// is requested again at once, its retries starting over, as is one whose
+// App moved to another App Node. Any other Domain gets no Certificate.
+// Without HTTPS, every Domain that would get one is failed. On an added
+// App Node that can't be reached, it is pending until its Node agent
+// connects.
+func (c *CertificateService) Track(ctx context.Context, projectID string, d domain.Domain) {
+	c.track(ctx, c.nodeOf(ctx, projectID), d)
+}
+
+func (c *CertificateService) track(ctx context.Context, node string, d domain.Domain) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !d.GetsCertificate() {
@@ -136,60 +192,95 @@ func (c *CertificateService) Track(ctx context.Context, d domain.Domain) {
 		delete(c.hosts, d.Hostname)
 		return
 	}
-	r := &certificateRequest{authority: d.CertificateAuthority, served: domain.AuthorityNone}
+	r := &certificateRequest{node: node, authority: d.CertificateAuthority, served: domain.AuthorityNone}
 	previous, tracked := c.hosts[d.Hostname]
+	tracked = tracked && previous.node == node
 	retry := tracked && previous.authority == r.authority
 	if retry && previous.cert.Status != domain.CertificateFailed {
 		return
 	}
 	c.hosts[d.Hostname] = r
-	if c.noHTTPS != nil {
+	if c.noHTTPS != nil && node == domain.FirstNodeID {
 		r.cert = domain.Certificate{Status: domain.CertificateFailed, Error: fmt.Sprintf("Pantalan isn't serving HTTPS: %v", c.noHTTPS)}
 		return
 	}
 	if tracked { // a switch or a retry: HTTPS keeps working meanwhile
 		r.served, r.cert.ExpiresAt = previous.served, previous.cert.ExpiresAt
 	}
-	// A retry asks again even with one held: that one is near expiry.
-	if expires, ok := c.certs.Held(ctx, d.Hostname, r.authority); ok && !retry {
+	c.takeUp(ctx, d.Hostname, r, retry)
+}
+
+// takeUp has r issued when its Certificate is held, unless this is a
+// retry (that one is near expiry), or else requested in the background,
+// or waiting for its App Node. Call it with c.mu held.
+func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *certificateRequest, retry bool) {
+	r.cert.Status = domain.CertificatePending
+	certs := c.on(r.node)
+	if certs == nil {
+		r.waiting = true
+		return
+	}
+	if expires, ok := certs.Held(ctx, hostname, r.authority); ok && !retry {
 		r.cert, r.served = issued(expires), r.authority
 		return
 	}
-	r.cert.Status = domain.CertificatePending
-	go c.obtain(context.WithoutCancel(ctx), d.Hostname, r)
+	go c.obtain(context.WithoutCancel(ctx), hostname, r)
 }
 
 // Retry requests d's failed Certificate again at once, its retries
-// starting over. It is refused for a Domain that's off or on none.
-func (c *CertificateService) Retry(ctx context.Context, d domain.Domain) error {
+// starting over; d is a Domain of an App in the Project with ID
+// projectID. It is refused for a Domain that's off or on none.
+func (c *CertificateService) Retry(ctx context.Context, projectID string, d domain.Domain) error {
 	switch {
 	case !d.Enabled:
 		return domain.ConflictingField("enabled", "the Domain is off: turn it on to get its Certificate")
 	case !d.GetsCertificate():
 		return domain.ConflictingField("certificate_authority", "the Domain gets no Certificate: pick a Let's Encrypt authority")
 	}
-	c.Track(ctx, d)
+	c.Track(ctx, projectID, d)
 	return nil
 }
 
-// Drop stops HTTPS for hostname, a Domain removed, and deletes its
-// Certificates from every authority.
-func (c *CertificateService) Drop(ctx context.Context, hostname string) error {
+// Drop stops HTTPS for hostname, a Domain removed of an App in the
+// Project with ID projectID, and deletes its Certificates from every
+// authority on the App Node that serves it.
+func (c *CertificateService) Drop(ctx context.Context, projectID, hostname string) error {
+	node := c.nodeOf(ctx, projectID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if r, ok := c.hosts[hostname]; ok {
+		node = r.node
+	}
 	delete(c.hosts, hostname)
-	if err := c.certs.Forget(ctx, hostname); err != nil {
+	certs := c.on(node)
+	if certs == nil {
+		// shortcut: its files stay on an App Node that can't be reached; forget them when it connects if that bites.
+		c.log.Warn("the certificates of a removed domain stay on its App Node, which can't be reached", "domain", hostname, "node", node)
+		return nil
+	}
+	if err := certs.Forget(ctx, hostname); err != nil {
 		return fmt.Errorf("delete the certificates of %s: %w", hostname, err)
 	}
 	return nil
 }
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {
-	expires, err := c.certs.Obtain(ctx, hostname, r.authority)
+	c.mu.Lock()
+	certs := c.on(r.node)
+	c.mu.Unlock()
+	var expires time.Time
+	err := ErrNotConnected
+	if certs != nil {
+		expires, err = certs.Obtain(ctx, hostname, r.authority)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.hosts[hostname] != r {
 		return // the Domain changed meanwhile
+	}
+	if err != nil && c.on(r.node) == nil {
+		r.waiting = true // no failure: its App Node is asked again once it connects
+		return
 	}
 	if err != nil {
 		c.log.Warn("certificate request failed", "domain", hostname, "authority", r.authority, "err", err)
@@ -270,7 +361,11 @@ func (c *CertificateService) CheckExpiry(ctx context.Context) {
 		if r.cert.Status != domain.CertificateIssued {
 			continue
 		}
-		expires, ok := c.certs.Held(ctx, hostname, r.authority)
+		var expires time.Time
+		ok := false
+		if certs := c.on(r.node); certs != nil {
+			expires, ok = certs.Held(ctx, hostname, r.authority)
+		}
 		if !ok {
 			expires = *r.cert.ExpiresAt
 		}
@@ -287,27 +382,29 @@ func issued(expires time.Time) domain.Certificate {
 	return domain.Certificate{Status: domain.CertificateIssued, ExpiresAt: &expires}
 }
 
-// Lookup is the authority whose issued Certificate the HTTPS listener
-// serves for hostname, and false when it serves none: hostname is
-// unknown, off or on none, or its Certificate isn't issued yet. While a
+// Lookup is the authority whose issued Certificate the first Node's
+// HTTPS listener serves for hostname, and false when it serves none:
+// hostname is unknown, another App Node's, off or on none, or its
+// Certificate isn't issued yet. While a
 // Domain switches authority, that is the previous authority's until the
 // new one's is issued, and its own while one near expiry is renewed.
 func (c *CertificateService) Lookup(hostname string) (authority domain.CertificateAuthority, issued bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r, ok := c.hosts[hostname]; ok && r.served != domain.AuthorityNone {
+	if r, ok := c.hosts[hostname]; ok && r.node == domain.FirstNodeID && r.served != domain.AuthorityNone {
 		return r.served, true
 	}
 	return domain.AuthorityNone, false
 }
 
-// Requested is the authority hostname gets its Certificate from,
-// AuthorityNone when it is to get none (it is unknown, off or on none):
-// only that authority may request it and answer its challenge.
+// Requested is the authority hostname gets its Certificate from on the
+// first Node, AuthorityNone when it is to get none there (it is unknown,
+// another App Node's, off or on none): only that authority may request
+// it and answer its challenge.
 func (c *CertificateService) Requested(hostname string) domain.CertificateAuthority {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r, ok := c.hosts[hostname]; ok {
+	if r, ok := c.hosts[hostname]; ok && r.node == domain.FirstNodeID {
 		return r.authority
 	}
 	return domain.AuthorityNone

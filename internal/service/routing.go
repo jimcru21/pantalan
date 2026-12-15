@@ -15,17 +15,18 @@ type domainRouting struct {
 	// change and when the App is deleted. So a go-live never routes a
 	// Domain that was just removed.
 	routing sync.Mutex
-	// serving is, by App ID, the upstream the App's Domains route to:
-	// its live Deployment's. Guarded by routing.
-	serving map[string]string
+	// serving is, by App ID, where the App's Domains route to: its live
+	// Deployment's upstream, on its App Node. Guarded by routing.
+	serving map[string]liveRoute
 }
 
-// goLive routes each of the App's Domains that's on to dep's upstream
-// and stops routing anything to the previous live Deployment's upstream
-// (none when it has none), and returns the hostnames it routed and the
-// App as it read it. The Domains are read again here, because they may
-// have changed while the Deployment built. Only the first Node's
-// upstreams are routed: another's are on its own loopback.
+// goLive routes each of the App's Domains that's on to dep's upstream,
+// by the proxy of dep's App Node, and stops routing anything to the
+// previous live Deployment's upstream (none when it has none), and
+// returns the hostnames the first Node's proxy routed and the App as it
+// read it. The Domains are read again here, because they may have
+// changed while the Deployment built. A Domain moving to another App
+// Node stops being served by the one before.
 func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
 	d.routing.Lock()
 	defer d.routing.Unlock()
@@ -37,25 +38,32 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	if previous.Upstream != "" && onFirstNode(previous) && (!onFirstNode(dep) || previous.Upstream != dep.Upstream) {
 		d.deps.Router.RemoveRoutesTo(previous.Upstream)
 	}
-	if !onFirstNode(dep) {
-		// shortcut: an added App Node's Domains are served by no one until it runs a proxy of its own (#335).
-		if _, ok := d.serving[app.ID]; ok {
-			delete(d.serving, app.ID)
-			for _, dom := range app.Domains {
-				d.deps.Router.RemoveRoute(dom.Hostname)
-			}
+	before, wasServing := d.serving[app.ID]
+	now := liveRoute{node: dep.NodeID, upstream: dep.Upstream}
+	if wasServing && before.onFirst() && !now.onFirst() {
+		for _, dom := range app.Domains {
+			d.deps.Router.RemoveRoute(dom.Hostname)
 		}
-		return nil, app
 	}
-	return d.serve(app, dep.Upstream), app
+	var hostnames []string
+	if now.onFirst() {
+		hostnames = d.serve(app, dep.Upstream)
+	} else {
+		d.serving[app.ID] = now
+		d.pushDomains(ctx, now.node)
+	}
+	if wasServing && !before.onFirst() && before.node != now.node {
+		d.pushDomains(ctx, before.node)
+	}
+	return hostnames, app
 }
 
-// serve routes each of app's serving Domains that's on to upstream and
-// each redirect that's on to its target, and remembers that it serves
-// app, then returns the serving hostnames it routed. A Domain that's off
-// gets no route. The caller holds routing.
+// serve has the first Node's proxy route each of app's serving Domains
+// that's on to upstream and each redirect that's on to its target, and
+// remembers that it serves app, then returns the serving hostnames it
+// routed. A Domain that's off gets no route. The caller holds routing.
 func (d *Deployer) serve(app domain.App, upstream string) (hostnames []string) {
-	d.serving[app.ID] = upstream
+	d.serving[app.ID] = liveRoute{node: domain.FirstNodeID, upstream: upstream}
 	for _, dom := range app.Domains {
 		if !dom.Enabled {
 			continue
@@ -97,8 +105,22 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 			d.deps.Router.RemoveRoute(dom.Hostname)
 		}
 	}
-	if upstream, ok := d.serving[appID]; ok {
-		d.serve(after, upstream)
+	switch live, ok := d.serving[appID]; {
+	case ok && live.onFirst():
+		d.serve(after, live.upstream)
+	case ok:
+		d.pushDomains(ctx, live.node)
+	case d.deps.Nodes != nil:
+		d.pushDomains(ctx, d.projectNode(ctx, after.ProjectID)) // for its Certificates
 	}
 	return nil
+}
+
+// projectNode is the App Node of the Project with ID id, the first Node
+// when it can't be read.
+func (d *Deployer) projectNode(ctx context.Context, id string) string {
+	if p, err := d.deps.Projects.GetProject(ctx, id); err == nil && p.NodeID != "" {
+		return p.NodeID
+	}
+	return domain.FirstNodeID
 }

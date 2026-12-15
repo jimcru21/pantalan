@@ -14,6 +14,10 @@ type App struct {
 	State        domain.AppState `json:"state" tstype:"domain.AppState"`
 	InternalName string          `json:"internal_name"`
 	EnvNames     []string        `json:"env_names"`
+	// PublicIP is that of the App Node the App's Project is on, which its
+	// Domains' A records must point at; missing while it is unknown, and
+	// in the list of Apps.
+	PublicIP string `json:"public_ip,omitempty"`
 }
 
 func appOf(a domain.App, state domain.AppState) App {

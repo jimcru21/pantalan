@@ -206,7 +206,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Now: e.Now})
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
-	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
@@ -221,6 +221,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Runtimes:      runtimes,
 		Health:        e.Health,
 		Router:        e.Router,
+		Nodes:         nodes,
 		Certificates:  certificates,
 		Scheduler:     e.Queue,
 		Projects:      store,
@@ -229,6 +230,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DataDir:       e.DataDir,
 		Log:           log,
 		After:         e.SettleAfter,
+	})
+	// An added App Node's Node agent keeps its Domains in memory only: it
+	// is sent them, and its Certificates taken up, each time it connects.
+	nodes.OnConnect(func(id string) {
+		deployer.Reached(ctx, id)
+		certificates.Reached(ctx, id)
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtime: runtime, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Containers: e.Containers, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})

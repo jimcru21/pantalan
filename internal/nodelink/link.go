@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,13 @@ const (
 	// upgradeDockerPath is where Pantalan has the Node agent upgrade its
 	// Node's Docker packages.
 	upgradeDockerPath = "/upgrade-docker"
+	// domainsPath is where Pantalan sends an App Node the Domains its
+	// proxy serves; healthPath where it has it check a container's
+	// health; certificatePath where it has it request (POST), read (GET)
+	// and forget (DELETE) a Domain's Certificate.
+	domainsPath     = "/domains"
+	healthPath      = "/health"
+	certificatePath = "/certificate"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -285,6 +293,76 @@ func (l *Link) UpgradeDocker(ctx context.Context) (string, error) {
 		return "", errors.New(strings.TrimSpace(string(body)))
 	}
 	return strings.TrimSpace(string(body)), nil
+}
+
+// ServeDomains has the App Node's proxy serve table in place of what it
+// served before.
+func (l *Link) ServeDomains(ctx context.Context, table []service.NodeDomain) error {
+	body, err := json.Marshal(table)
+	if err != nil {
+		return err
+	}
+	_, err = l.call(ctx, http.MethodPut, domainsPath, nil, strings.NewReader(string(body)), http.StatusNoContent)
+	return err
+}
+
+// WaitHealthy waits, on the App Node, until upstream answers HTTP.
+func (l *Link) WaitHealthy(ctx context.Context, upstream string) error {
+	_, err := l.call(ctx, http.MethodPost, healthPath, url.Values{"upstream": {upstream}}, nil, http.StatusNoContent)
+	return err
+}
+
+// Obtain has the App Node request hostname's Certificate from authority,
+// and returns when it expires, or the authority's error.
+func (l *Link) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+	body, err := l.call(ctx, http.MethodPost, certificatePath, certificateQuery(hostname, authority), nil, http.StatusOK)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, string(body))
+}
+
+// Held reads when the Certificate the App Node holds for hostname from
+// authority expires; false when it holds none or can't be asked.
+func (l *Link) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+	body, err := l.call(ctx, http.MethodGet, certificatePath, certificateQuery(hostname, authority), nil, http.StatusOK)
+	if err != nil {
+		return time.Time{}, false
+	}
+	expires, err := time.Parse(time.RFC3339Nano, string(body))
+	return expires, err == nil
+}
+
+// Forget has the App Node delete hostname's Certificates and keys.
+func (l *Link) Forget(ctx context.Context, hostname string) error {
+	_, err := l.call(ctx, http.MethodDelete, certificatePath, url.Values{"hostname": {hostname}}, nil, http.StatusNoContent)
+	return err
+}
+
+func certificateQuery(hostname string, authority domain.CertificateAuthority) url.Values {
+	return url.Values{"hostname": {hostname}, "authority": {string(authority)}}
+}
+
+// call sends method path?query with body to the Node agent and returns
+// its answer, an error with its text unless its status is want.
+func (l *Link) call(ctx context.Context, method, path string, query url.Values, body io.Reader, want int) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, "http://node-agent"+path+"?"+query.Encode(), body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := l.cc.RoundTrip(req)
+	if err != nil {
+		return nil, fmt.Errorf("reach the Node agent: %w", err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return nil, fmt.Errorf("read the Node agent's answer: %w", err)
+	}
+	if resp.StatusCode != want {
+		return nil, errors.New(strings.TrimSpace(string(out)))
+	}
+	return out, nil
 }
 
 // stream is one connection to the Node's Docker, carried by one HTTP/2

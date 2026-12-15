@@ -62,18 +62,32 @@ type Agent struct {
 	// UpgradeDocker upgrades Docker's packages on the Node; nil means
 	// UpgradeDockerScript run as root.
 	UpgradeDocker func(ctx context.Context) error
-	Log           *slog.Logger
+	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
+	// routes them as Pantalan says, Certificates gets theirs and keeps
+	// them on the Node (ADR 0006), and Health checks a container before
+	// it goes live. Nil on a Build Node, which serves none. NoHTTPS is
+	// why the Node's HTTPS listener isn't up, nil when it is.
+	Proxy        service.Router
+	Certificates service.Certificates
+	Health       service.HealthChecker
+	NoHTTPS      error
+	Log          *slog.Logger
 
 	mu       sync.Mutex
 	removing bool           // once Pantalan has removed the Node
 	replaced string         // the binary it swapped in, once it has
 	streams  sync.WaitGroup // connections to the Node's Docker
+	domains
 }
 
-// RemoveScript stops the Node agent and removes its service, its binary
-// and its file, as root; it leaves Docker. The docs give it for removing
-// a Node agent Pantalan couldn't reach.
-const RemoveScript = "systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload"
+// DataDir is where an App Node's Node agent keeps its Domains'
+// Certificates and keys.
+const DataDir = "/var/lib/pantalan-agent"
+
+// RemoveScript stops the Node agent and removes its service, its binary,
+// its file and its Certificates and keys, as root; it leaves Docker. The
+// docs give it for removing a Node agent Pantalan couldn't reach.
+const RemoveScript = "systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rm -rf " + DataDir + "; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload"
 
 // NodeReader reads the Node agent's Node.
 type NodeReader interface {
@@ -216,6 +230,11 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
+	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
+	mux.HandleFunc("POST "+healthPath, a.checkHealth)
+	mux.HandleFunc("POST "+certificatePath, a.obtain)
+	mux.HandleFunc("GET "+certificatePath, a.held)
+	mux.HandleFunc("DELETE "+certificatePath, a.forget)
 	return mux
 }
 

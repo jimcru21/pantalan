@@ -46,6 +46,8 @@ type NodeService struct {
 	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
 	// moved to and from the Build Node's Docker over its link.
 	linkSent, linkReceived atomic.Int64
+	// connected hear of each Node agent that connects; set before any does.
+	connected []func(id string)
 }
 
 // pendingSecret is the SHA-256 of a secret setup again wrote to a Node,
@@ -208,6 +210,9 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	s.mu.Unlock()
 	if old != nil {
 		old.Close()
+	}
+	for _, f := range s.connected {
+		go f(id)
 	}
 	go func() {
 		<-link.Done()

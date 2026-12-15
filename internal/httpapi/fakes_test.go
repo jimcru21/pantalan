@@ -1262,6 +1262,11 @@ func (f *fakeCertificates) Obtain(ctx context.Context, hostname string, authorit
 		}
 		return a.expires, a.err
 	case <-ctx.Done():
+		f.mu.Lock()
+		if f.waiting[key] == answer {
+			delete(f.waiting, key) // a request that ended waits no more
+		}
+		f.mu.Unlock()
 		return time.Time{}, ctx.Err()
 	case <-f.closed:
 		return time.Time{}, errors.New("test over")

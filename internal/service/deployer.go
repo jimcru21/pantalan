@@ -36,7 +36,10 @@ type DeployerDeps struct {
 	Runtime  Runtime
 	Runtimes *Runtimes
 	Health   HealthChecker
-	Router   Router
+	// Router is the first Node's proxy; Nodes reach an added App Node's,
+	// and run its health checks; nil serves everything on the first Node.
+	Router Router
+	Nodes  *NodeService
 	// Certificates stops HTTPS for a deleted App's Domains and deletes
 	// their Certificates.
 	Certificates *CertificateService
@@ -80,7 +83,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, domainRouting: domainRouting{serving: map[string]string{}}}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, domainRouting: domainRouting{serving: map[string]liveRoute{}}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -334,12 +337,9 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	if err != nil {
 		return fmt.Errorf("read the app's domains: %w", err)
 	}
-	// shortcut: an added App Node's upstream is on its own loopback, which Pantalan can't probe; its proxy (#335) will.
-	if !onFirstNode(dep) {
-		fmt.Fprintln(logs, "==> skipping the HTTP health check: the App Node serves no Domain yet")
-	} else if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
+	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
 		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
-		if err := d.deps.Health.Wait(ctx, dep.Upstream); err != nil {
+		if err := d.waitHealthy(ctx, dep); err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 		}
 		return nil

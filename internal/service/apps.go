@@ -113,7 +113,11 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	save := func() error { return s.apps.UpdateApp(ctx, settings) }
 	switch {
 	case from.NodeID != to.NodeID:
-		err = s.live.Move(ctx, before, settings, save)
+		if err = s.live.Move(ctx, before, settings, save); err == nil {
+			for _, d := range before.Domains {
+				s.certs.Track(ctx, settings.ProjectID, d) // requested anew on its new App Node
+			}
+		}
 	case before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name):
 		err = s.live.Reconnect(ctx, before, settings, save)
 	default:
@@ -151,7 +155,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 		if err := s.apps.AddDomain(ctx, appID, d); err != nil {
 			return err
 		}
-		s.certs.Track(ctx, d)
+		s.certs.Track(ctx, app.ProjectID, d)
 		return nil
 	})
 	if err != nil {
@@ -173,7 +177,7 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
 			return err
 		}
-		return s.certs.Drop(ctx, hostname)
+		return s.certs.Drop(ctx, app.ProjectID, hostname)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
@@ -223,7 +227,7 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		if err := s.apps.UpdateDomain(ctx, appID, d); err != nil {
 			return err
 		}
-		s.certs.Track(ctx, d)
+		s.certs.Track(ctx, app.ProjectID, d)
 		return nil
 	})
 	if err != nil {
@@ -245,7 +249,7 @@ func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname strin
 	if !ok {
 		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
 	}
-	if err := s.certs.Retry(ctx, d); err != nil {
+	if err := s.certs.Retry(ctx, app.ProjectID, d); err != nil {
 		return domain.App{}, err
 	}
 	return s.Get(ctx, appID)
