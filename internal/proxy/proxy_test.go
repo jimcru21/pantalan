@@ -167,6 +167,58 @@ func TestAnAppSeesHTTPSAsTheForwardedSchemeOfARequestOverHTTPS(t *testing.T) {
 	}
 }
 
+// forwardedFor is the X-Forwarded-For an App sees for a request from
+// source (host:port), sent with CF-Connecting-IP cf unless cf is empty.
+func forwardedFor(t *testing.T, source, cf string) string {
+	t.Helper()
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, r.Header.Get("X-Forwarded-For"))
+	}))
+	defer backend.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil)
+	req.RemoteAddr = source
+	if cf != "" {
+		req.Header.Set("CF-Connecting-IP", cf)
+	}
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func TestAnAppSeesCFConnectingIPAsTheClientIPOfARequestFromCloudflare(t *testing.T) {
+	for source, want := range map[string]string{
+		"173.245.48.7:443":        "203.0.113.9",
+		"[2606:4700::6810:1]:443": "2001:db8::9",
+	} {
+		cf := want
+		if got := forwardedFor(t, source, cf); got != want {
+			t.Errorf("from Cloudflare's %s, the App saw X-Forwarded-For %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestCFConnectingIPFromOutsideCloudflareIsIgnored(t *testing.T) {
+	for source, want := range map[string]string{
+		"198.51.100.4:5000":  "198.51.100.4",
+		"[2001:db8::4]:5000": "2001:db8::4",
+	} {
+		if got := forwardedFor(t, source, "203.0.113.9"); got != want {
+			t.Errorf("from %s with a CF-Connecting-IP, the App saw X-Forwarded-For %q, want the source %q", source, got, want)
+		}
+	}
+}
+
+func TestARequestFromCloudflareWithoutCFConnectingIPIsUnchanged(t *testing.T) {
+	if got := forwardedFor(t, "173.245.48.7:443", ""); got != "173.245.48.7" {
+		t.Errorf("the App saw X-Forwarded-For %q, want the source 173.245.48.7", got)
+	}
+}
+
 func TestRemoveRoutesToRemovesEveryHostOfThatUpstreamOnly(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
