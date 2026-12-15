@@ -541,27 +541,49 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 	return db
 }
 
-// Capacity returns the Node's CPUs and memory, and the memory the Sizes
-// of all Databases and the memory Limits of all Apps add up to.
-func (s *DatabaseService) Capacity(ctx context.Context) (domain.NodeCapacity, error) {
+// Capacity returns the CPUs and memory of the App Node the Project with
+// ID projectID runs on, and the memory the Sizes of its Databases and the
+// memory Limits of its Apps add up to.
+func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domain.NodeCapacity, error) {
 	var c domain.NodeCapacity
-	var err error
-	if c.CPUs, c.Memory, err = s.deps.Runtime.NodeTotals(ctx); err != nil {
+	p, err := s.deps.Projects.GetProject(ctx, projectID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return c, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", projectID))
+	} else if err != nil {
+		return c, err
+	}
+	_, rt, err := s.deps.Runtimes.On(ctx, p.NodeID)
+	if err != nil {
+		return c, err
+	}
+	if c.CPUs, c.Memory, err = rt.NodeTotals(ctx); err != nil {
 		return c, fmt.Errorf("read the Node's totals: %w", err)
+	}
+	projects, err := s.deps.Projects.ListProjects(ctx)
+	if err != nil {
+		return c, err
+	}
+	onNode := map[string]bool{}
+	for _, q := range projects {
+		onNode[q.ID] = q.NodeID == p.NodeID
 	}
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
 		return c, err
 	}
 	for _, db := range dbs {
-		c.CommittedMemory += domain.DatabaseSizes[db.Size].Memory
+		if onNode[db.ProjectID] {
+			c.CommittedMemory += domain.DatabaseSizes[db.Size].Memory
+		}
 	}
 	apps, err := s.deps.Apps.ListApps(ctx)
 	if err != nil {
 		return c, err
 	}
 	for _, app := range apps {
-		c.CommittedMemory += memoryLimit(app)
+		if onNode[app.ProjectID] {
+			c.CommittedMemory += memoryLimit(app)
+		}
 	}
 	return c, nil
 }

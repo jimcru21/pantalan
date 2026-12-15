@@ -159,7 +159,11 @@ describe("New Database", () => {
     ["memory, at a Size's exact limit", { cpus: 8, memory: 512 * MiB }, ["Small", "Medium"]],
   ])("makes the Sizes larger than the Node's %s unavailable", async (_, node, available) => {
     const { dialog } = await openNewDatabase({
-      "GET /api/v1/databases/capacity": () => json<NodeCapacity>({ ...node, committed_memory: 0 }),
+      // The capacity of the Project's own App Node.
+      "GET /api/v1/databases/capacity": (req) =>
+        new URL(req.url).searchParams.get("project_id") === "p1"
+          ? json<NodeCapacity>({ ...node, committed_memory: 0 })
+          : json({ error: "no project_id" }, { status: 400 }),
     });
     const group = within(within(dialog).getByRole("group", { name: "Size" }));
 

@@ -114,7 +114,7 @@ func (h *handler) getDatabase(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) databaseCapacity(w http.ResponseWriter, r *http.Request) {
-	c, err := h.deps.Databases.Capacity(r.Context())
+	c, err := h.deps.Databases.Capacity(r.Context(), r.URL.Query().Get("project_id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
