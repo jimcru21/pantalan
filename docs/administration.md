@@ -5,9 +5,19 @@ service reads.
 
 ## Admin account
 
-The Admin is the one account that signs in to the Dashboard. Its password is
-always generated (26 base32 characters) and printed once; you can't choose
-one. Run these on the server:
+The Admin is the one account that signs in to the Dashboard. `admin create`
+generates its first password (26 base32 characters) and prints it once.
+After that there are two ways to replace it:
+
+- A **Password change**, in the Dashboard's Settings: give the current
+  password and a new one of your own choosing (15 to 256 characters, any
+  kind). It signs out every other Dashboard session and keeps yours. A
+  wrong current password counts as a failed sign-in.
+- A **Password reset**, on the server, for a lost password: `admin
+  reset-password` prints a new generated password, needs no current one,
+  and signs out every session.
+
+Run these on the server:
 
 ```sh
 sudo pantalan admin create --username alice   # prints the password; refuses if an Admin exists

@@ -158,11 +158,7 @@ func (s *AdminService) ChangePassword(ctx context.Context, token, current, next 
 		return err
 	}
 	// The Password change has no username of its own: it is the Admin's.
-	admin, err := s.creds.GetAdmin(ctx)
-	if err != nil {
-		return s.signInError(err)
-	}
-	checked, release, err := s.checkPassword(ctx, admin.Username, current)
+	checked, release, err := s.checkPassword(ctx, nil, current)
 	if err != nil {
 		return wrongCurrentPassword(err)
 	}
@@ -221,7 +217,7 @@ func (s *AdminService) AdminExists(ctx context.Context) (bool, error) {
 // racing at the end of a wait can't both be checked: the second sees the
 // first's failure and waits.
 func (s *AdminService) SignIn(ctx context.Context, username, password string) (string, error) {
-	hash, release, err := s.checkPassword(ctx, username, password)
+	hash, release, err := s.checkPassword(ctx, &username, password)
 	if err != nil {
 		return "", err
 	}
@@ -241,10 +237,12 @@ func (s *AdminService) SignIn(ctx context.Context, username, password string) (s
 // share. It refuses the attempt unchecked and uncounted while the back-off
 // runs, counts it as a failure before checking it, takes a hash slot, and
 // checks an unknown username against the dummy hash so it takes as long.
+// A nil username is the Admin's own (a Password change names none). A
+// correct password clears the failure count, whatever fails after it.
 // It returns the stored hash the password verified against and, still
 // held, the hash slot's release func. It fails with ErrNoAdmin,
 // ErrBadCredentials or a *RetryLaterError as SignIn does, the slot freed.
-func (s *AdminService) checkPassword(ctx context.Context, username, password string) (string, func(), error) {
+func (s *AdminService) checkPassword(ctx context.Context, username *string, password string) (string, func(), error) {
 	// Refuse throttled attempts before they queue for a hash slot.
 	admin, err := s.creds.GetAdmin(ctx)
 	if err == nil {
@@ -257,7 +255,10 @@ func (s *AdminService) checkPassword(ctx context.Context, username, password str
 	if err != nil {
 		return "", nil, err
 	}
-	hash, err := s.verify(ctx, username, password)
+	hash, err := s.countAndVerify(ctx, username, password)
+	if err == nil {
+		err = s.creds.ClearFailures(ctx)
+	}
 	if err != nil {
 		release()
 		return "", nil, err
@@ -265,14 +266,15 @@ func (s *AdminService) checkPassword(ctx context.Context, username, password str
 	return hash, release, nil
 }
 
-// verify is checkPassword once it holds its hash slot.
-func (s *AdminService) verify(ctx context.Context, username, password string) (string, error) {
+// countAndVerify is checkPassword once it holds its hash slot: it counts
+// the attempt as a failure, then checks the password.
+func (s *AdminService) countAndVerify(ctx context.Context, username *string, password string) (string, error) {
 	admin, err := s.creds.ReserveAttempt(ctx, s.now().UTC(), s.admit)
 	if err != nil {
 		return "", s.signInError(err)
 	}
 	hash := admin.PasswordHash
-	known := domain.SameUsername(username, admin.Username)
+	known := username == nil || domain.SameUsername(*username, admin.Username)
 	if !known {
 		if hash, err = s.dummy(); err != nil {
 			return "", err
@@ -384,10 +386,17 @@ func (s *AdminService) Authenticate(ctx context.Context, token string) error {
 
 // CheckSession is Authenticate without counting as activity: an open
 // stream re-checks its session with it, and a stream must not keep its
-// session alive. It fails with ErrNoSession once the session has ended.
-func (s *AdminService) CheckSession(ctx context.Context, token string) error {
-	_, _, err := s.liveSession(ctx, token)
-	return err
+// session alive. It returns the Admin's username, and fails with
+// ErrNoSession once the session has ended.
+func (s *AdminService) CheckSession(ctx context.Context, token string) (username string, err error) {
+	if _, _, err := s.liveSession(ctx, token); err != nil {
+		return "", err
+	}
+	admin, err := s.creds.GetAdmin(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", ErrNoSession
+	}
+	return admin.Username, err
 }
 
 // liveSession returns the live session token names and the time it was

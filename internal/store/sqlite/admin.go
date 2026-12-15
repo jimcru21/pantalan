@@ -64,6 +64,12 @@ func (s *Store) ChangePassword(ctx context.Context, checked, hash string, at tim
 	})
 }
 
+// ClearFailures clears the failure count.
+func (s *Store) ClearFailures(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE admin SET failed_logins = 0, last_failed_at = NULL WHERE id = 1`)
+	return err
+}
+
 // ReserveAttempt reads the Admin and counts the failure under one write
 // lock, so no other attempt can be counted in between.
 func (s *Store) ReserveAttempt(ctx context.Context, at time.Time, admit func(domain.Admin) error) (domain.Admin, error) {

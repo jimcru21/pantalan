@@ -266,14 +266,17 @@ func TestTheSessionEndpointsRefuseCrossOriginRequests(t *testing.T) {
 // session ended (signed out elsewhere, expired, admin reset-password)
 // while it isn't otherwise talking to the server.
 
-func TestTheSessionCheckIs204WhileTheSessionIsLive(t *testing.T) {
+// The check also names the Admin, so the Password panel can tell a
+// password manager whose password it is changing.
+func TestTheSessionCheckNamesTheAdminWhileTheSessionIsLive(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()
 
 	got := s.get("/api/v1/sessions/current", withSession(session))
 
-	if got.status != http.StatusNoContent || got.body != "" {
-		t.Errorf("GET /api/v1/sessions/current = %d %q, want 204 and no body", got.status, got.body)
+	var body httpapi.CurrentSession
+	if err := json.Unmarshal([]byte(got.body), &body); got.status != http.StatusOK || err != nil || body.Username != "alice" {
+		t.Errorf("GET /api/v1/sessions/current = %d %q, want 200 naming alice", got.status, got.body)
 	}
 	if got.header.Get("Set-Cookie") != "" {
 		t.Errorf("Set-Cookie = %q, want the cookie left alone", got.header.Get("Set-Cookie"))
@@ -311,8 +314,8 @@ func TestTheSessionCheckDoesNotKeepTheSessionAlive(t *testing.T) {
 	// A page checks every half minute for an hour, and does nothing else.
 	for range 119 {
 		s.clock.advance(30 * time.Second)
-		if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusNoContent {
-			t.Fatalf("GET /api/v1/sessions/current at %v = %d, want 204 within the hour", s.clock.Now(), got.status)
+		if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusOK {
+			t.Fatalf("GET /api/v1/sessions/current at %v = %d, want 200 within the hour", s.clock.Now(), got.status)
 		}
 	}
 	s.clock.advance(30 * time.Second)
