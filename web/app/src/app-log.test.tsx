@@ -55,6 +55,21 @@ describe("the App Log", () => {
     expect(stream.readyState).toBe(stream.OPEN);
   });
 
+  it("keeps only the last 256 KiB on screen, with the omission line", async () => {
+    const { log, stream } = await openAppLog();
+    const line = (i: number) => `GET /item/${String(i).padStart(6, "0")} 200\n`; // 21 bytes
+    const lines = Array.from({ length: 15_000 }, (_, i) => line(i)).join(""); // 315 kB
+
+    print(stream, lines);
+
+    expect(within(log).getByText("Earlier output omitted")).toBeInTheDocument();
+    const shown = log.textContent ?? "";
+    expect(shown.length).toBeLessThanOrEqual(256 * 1024 + "Earlier output omitted".length);
+    expect(shown).not.toContain(line(0));
+    expect(shown).toContain(line(14_999));
+    expect(shown).toMatch(/omitted\s*GET \/item\/\d{6} 200\n/); // from a line's start
+  });
+
   it("says when a new Deployment replaced the container, and follows the new one when asked", async () => {
     const { user, log, stream, eventSources } = await openAppLog();
     print(stream, "serving v1\n");

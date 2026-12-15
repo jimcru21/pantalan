@@ -17,9 +17,6 @@ import (
 )
 
 const (
-	// logReplay is how much of a Deployment Log a first connect replays:
-	// its last 1 MiB, so a noisy build can't freeze the browser.
-	logReplay = 1 << 20
 	// logPoll is how often a stream looks for new output while its
 	// Deployment runs.
 	logPoll = 250 * time.Millisecond
@@ -103,7 +100,7 @@ func (h *handler) closeLog(f *os.File) {
 // Server-Sent Events. Each chunk is a "message" event of whole lines
 // whose id is the byte offset in the log after it, so a reconnect's
 // Last-Event-ID resumes exactly where the last one stopped. A first
-// connect replays the last logReplay bytes, preceded by an "omitted"
+// connect replays the last LogReplay bytes, preceded by an "omitted"
 // event (data: how many bytes it left out) when it skipped any. The
 // stream follows the log while the Deployment runs, then sends "done"
 // (data: the final status) and ends; if the Deployment is deleted on the
@@ -234,7 +231,7 @@ type logTail struct {
 }
 
 // start places the tail at resume, or, for a first connect (resume < 0),
-// at the start of the first line of the log's last logReplay bytes. It
+// at the start of the first line of the log's last LogReplay bytes. It
 // returns how many bytes that leaves out.
 func (t *logTail) start(resume int64) (omitted int64, err error) {
 	info, err := t.f.Stat()
@@ -245,8 +242,8 @@ func (t *logTail) start(resume int64) (omitted int64, err error) {
 	switch {
 	case resume >= 0:
 		t.offset = min(resume, size)
-	case size > logReplay:
-		t.offset = size - logReplay
+	case size > LogReplay:
+		t.offset = size - LogReplay
 		head := make([]byte, logChunk)
 		n, err := t.f.ReadAt(head, t.offset)
 		if err != nil && err != io.EOF {

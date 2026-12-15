@@ -16,17 +16,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { StreamDone, StreamOmitted } from "@/api/generated/httpapi";
+import { LogReplay, StreamDone, StreamOmitted } from "@/api/generated/httpapi";
 import { sessionState } from "@/api/sessions";
 
-/**
- * How much text a log keeps: 1 MiB, the server's first replay. Older
- * output is dropped from the top, a whole line at a time.
- */
-export const maxLogText = 1 << 20;
-
 export type LogStream = {
-  /** The output so far: at most maxLogText, starting at a line's start. */
+  /** The output so far: at most LogReplay, starting at a line's start. */
   text: string;
   /** Earlier output isn't in `text`: the server skipped it, or it was dropped here. */
   omitted: boolean;
@@ -162,12 +156,13 @@ export function onRefused(source: EventSource, refused: () => void): void {
   });
 }
 
-// Appends text, dropping whole lines from the top past maxLogText.
+// Appends text, dropping whole lines from the top past LogReplay, the
+// server's first replay.
 function append(log: LogStream, text: string): Partial<LogStream> {
   const all = log.text + text;
-  if (all.length <= maxLogText) return { text: all };
-  const cut = all.indexOf("\n", all.length - maxLogText - 1);
-  return { text: all.slice(cut < 0 ? all.length - maxLogText : cut + 1), omitted: true };
+  if (all.length <= LogReplay) return { text: all };
+  const cut = all.indexOf("\n", all.length - LogReplay - 1);
+  return { text: all.slice(cut < 0 ? all.length - LogReplay : cut + 1), omitted: true };
 }
 
 const StreamsContext = createContext<Streams | null>(null);
