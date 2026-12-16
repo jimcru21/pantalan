@@ -187,6 +187,8 @@ type Running struct {
 
 	handler, adminTools http.Handler
 	workers             sync.WaitGroup
+	mu                  sync.Mutex
+	stopping            bool // Wait has begun: no worker starts
 }
 
 // Handler serves the Dashboard and its API.
@@ -196,7 +198,25 @@ func (r *Running) Handler() http.Handler { return r.handler }
 func (r *Running) AdminToolsHandler() http.Handler { return r.adminTools }
 
 // Wait returns once every worker has stopped, after ctx ends.
-func (r *Running) Wait() { r.workers.Wait() }
+func (r *Running) Wait() {
+	r.mu.Lock()
+	r.stopping = true
+	r.mu.Unlock()
+	r.workers.Wait()
+}
+
+// spawn starts f as a worker, unless Wait has begun: a Node agent can
+// connect while Pantalan stops, and a WaitGroup must not grow from zero
+// during its Wait. It reports whether f started.
+func (r *Running) spawn(f func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopping {
+		return false
+	}
+	r.workers.Go(f)
+	return true
+}
 
 // Start builds the services and handlers from e, recovers what a stop
 // cut off and starts the workers, which run until ctx ends.
@@ -217,7 +237,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		if err != nil {
 			return service.NodeDocker{}, err
 		}
-		r.workers.Go(func() { nodes.ServeDocker(ctx, id, ln, log) })
+		if !r.spawn(func() { nodes.ServeDocker(ctx, id, ln, log) }) {
+			ln.Close()
+			return service.NodeDocker{}, ctx.Err()
+		}
 		d := e.AppNodeDocker(id, socket)
 		d.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 		eventsMu.Lock()
@@ -268,7 +291,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	nodes.OnConnect(func(linked context.Context, id string) {
 		deployer.Reached(ctx, id)
 		certificates.Reached(ctx, id)
-		r.workers.Go(func() { dns.Reached(ctx, id) }) // it waits on Cloudflare
+		r.spawn(func() { dns.Reached(ctx, id) }) // it waits on Cloudflare
 		if n, err := nodes.Get(linked, id); err != nil || n.Role != domain.NodeRoleApp {
 			return
 		}
@@ -280,7 +303,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Lock()
 		events := appNodeEvents[id]
 		eventsMu.Unlock()
-		r.workers.Go(func() {
+		r.spawn(func() {
 			watch, cancel := context.WithCancel(linked)
 			defer cancel()
 			defer context.AfterFunc(ctx, cancel)() // or once Pantalan stops
