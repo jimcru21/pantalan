@@ -7,6 +7,12 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- An App Node that is connected but doesn't answer no longer stalls
+  HTTPS and plain HTTP for every App on this Node and the Dashboard
+  Domain, for up to 10 seconds at a time.
+
 ## [0.6.0] - 2026-12-15
 
 Projects can run on more than one server, App Nodes, and the Dashboard
