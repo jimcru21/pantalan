@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { MaxUploadLimitMB, MinUploadLimitMB, type Project } from "@/api/generated/domain";
-import { useSetUploadLimit } from "@/api/projects";
+import { useSaveProjectSettings } from "@/api/projects";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
@@ -10,15 +10,27 @@ import { Spinner } from "@/components/spinner";
  * it. A refusal shows beside the limit, and the dialog stays open.
  */
 export function UploadLimitButton({ project }: { project: Project }) {
-  const save = useSetUploadLimit(project.id, project.name);
+  const save = useSaveProjectSettings(project.id);
   const input = useRef<HTMLInputElement>(null);
   const [limit, setLimit] = useState(String(project.upload_limit_mb));
+  // A decimal can't be sent (the API takes whole MB), so it is refused here.
+  const [notWhole, setNotWhole] = useState(false);
   const { byField, other } = errorsFor(save.error, ["upload_limit_mb"] as const);
 
   const submit = (event: FormEvent, close: () => void) => {
     event.preventDefault();
     if (save.isPending) return;
-    save.mutate(Number(limit), { onSuccess: close, onError: () => input.current?.focus() });
+    const mb = Number(limit);
+    setNotWhole(!Number.isInteger(mb));
+    if (!Number.isInteger(mb)) {
+      save.reset();
+      input.current?.focus();
+      return;
+    }
+    save.mutate(
+      { name: project.name, upload_limit_mb: mb },
+      { onSuccess: close, onError: () => input.current?.focus() },
+    );
   };
 
   return (
@@ -29,6 +41,7 @@ export function UploadLimitButton({ project }: { project: Project }) {
       initialFocus={input}
       onOpen={() => {
         setLimit(String(project.upload_limit_mb));
+        setNotWhole(false);
         save.reset();
       }}
     >
@@ -41,7 +54,11 @@ export function UploadLimitButton({ project }: { project: Project }) {
           <Field
             label="Upload limit (MB)"
             hint={`The largest file phpMyAdmin takes. From ${MinUploadLimitMB} to ${MaxUploadLimitMB} MB.`}
-            error={byField.upload_limit_mb}
+            error={
+              notWhole
+                ? `the Upload limit must be from ${MinUploadLimitMB} to ${MaxUploadLimitMB} MB`
+                : byField.upload_limit_mb
+            }
           >
             {(c) => (
               <input
@@ -51,6 +68,7 @@ export function UploadLimitButton({ project }: { project: Project }) {
                 type="number"
                 min={MinUploadLimitMB}
                 max={MaxUploadLimitMB}
+                step={1}
                 value={limit}
                 onChange={(e) => setLimit(e.target.value)}
                 className={inputClass}

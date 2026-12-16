@@ -717,6 +717,27 @@ describe("a Project's page", () => {
     expect(dialog).toHaveAttribute("open");
   });
 
+  it("shows a decimal Upload limit's error beside it without sending it", async () => {
+    const { user, calls } = renderApp("/projects/p1", {
+      api: projectPageApi(shop, [], [aDatabase({ engine: EngineMariaDB })]),
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Upload limit: 512 MB" }));
+    const dialog = screen.getByRole("dialog", { name: "Upload limit of Shop" });
+    const limit = within(dialog).getByLabelText("Upload limit (MB)");
+    expect(limit).toHaveAttribute("step", "1");
+    await user.clear(limit);
+    await user.type(limit, "100.5");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(
+      await within(dialog).findByText("the Upload limit must be from 2 to 10240 MB"),
+    ).toBeInTheDocument();
+    expect(limit).toHaveAttribute("aria-invalid", "true");
+    expect(dialog).toHaveAttribute("open");
+    expect(calls.filter((c) => c.method === "PUT")).toEqual([]);
+  });
+
   it("deletes the Project and returns to the Projects list", async () => {
     let projects = [shop, blog];
     const { user, calls } = renderApp("/projects/p1", {

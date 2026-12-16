@@ -60,7 +60,7 @@ func TestPgAdminListsTheProjectsDatabasesAndConnectsToEachWithNoPassword(t *test
 	}
 	wg.Wait()
 
-	spec := service.PgAdminContainer(project, dbs)
+	spec := service.PgAdminContainer(domain.Project{ID: project}, dbs)
 	t.Cleanup(func() { _ = r.Remove(cleanup, spec.Name) })
 	ctr, err := r.Start(t.Context(), spec)
 	if err != nil {
