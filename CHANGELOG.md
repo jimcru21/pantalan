@@ -12,6 +12,10 @@ a minor release may break the API.
 - An App Node that is connected but doesn't answer no longer stalls
   HTTPS and plain HTTP for every App on this Node and the Dashboard
   Domain, for up to 10 seconds at a time.
+- A Domain whose App Node doesn't answer when asked which Certificate it
+  holds now stays pending and is asked again, instead of getting a new
+  Certificate requested, and with Cloudflare Origin CA signed, that it
+  may not need.
 
 ## [0.6.0] - 2026-12-15
 
