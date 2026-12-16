@@ -19,8 +19,8 @@ import (
 const recoverDNSTimeout = 30 * time.Second
 
 // DNSService keeps the DNS record of each Domain in a zone the Cloudflare
-// Connection sees: an A record pointing at the Public IP of the Domain's
-// App Node, marked as managed by Pantalan, and proxied through
+// Connection sees: an A record pointing at the Public IP of the App Node
+// serving the Domain (Serving), marked as managed by Pantalan, and proxied through
 // Cloudflare on Cloudflare Origin CA only. It creates or
 // adopts the record when the Domain is added and deletes it when the
 // Domain is removed, and never changes or deletes a record without the
@@ -32,6 +32,7 @@ type DNSService struct {
 	connections   CloudflareConnections
 	cloudflare    Cloudflare
 	nodes         *NodeService
+	serving       *Serving
 	firstNodeIP   func() string
 	notifications *NotificationService
 	after         func(time.Duration) <-chan time.Time
@@ -66,6 +67,9 @@ type DNSDeps struct {
 	// Node's, "" while unknown.
 	Nodes       *NodeService
 	FirstNodeIP func() string
+	// Serving says which App Node serves a Domain; nil has each served
+	// on its Project's App Node.
+	Serving *Serving
 	// Notifications records a Notification for each failed write; nil
 	// records none.
 	Notifications *NotificationService
@@ -78,8 +82,11 @@ func NewDNSService(deps DNSDeps) *DNSService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
+	if deps.Serving == nil {
+		deps.Serving = NewServing(deps.Projects)
+	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
-		nodes: deps.Nodes, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
+		nodes: deps.Nodes, serving: deps.Serving, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
 		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}}
 }
 
@@ -88,28 +95,29 @@ func NewDNSService(deps DNSDeps) *DNSService {
 // A Domain whose App Node's Public IP isn't known yet, such as an added
 // App Node whose Node agent hasn't connected, shows managed while it has
 // a marked A record, and is kept once it connects (Reached). Call it
-// once, before the handlers run.
+// once, after Serving is rebuilt and before the handlers run.
 func (s *DNSService) Recover(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, recoverDNSTimeout)
 	defer cancel()
-	return s.keepEach(ctx, func(projectID, hostname string) {
-		if s.publicIP(ctx, projectID) != "" {
-			s.Keep(ctx, projectID, hostname)
+	return s.keepEach(ctx, func(app domain.App, hostname string) {
+		if s.publicIP(ctx, s.serving.Node(ctx, app)) != "" {
+			s.Keep(ctx, hostname)
 		} else if s.marked(ctx, hostname) {
 			s.set(hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
 		}
 	})
 }
 
-// Reached keeps the DNS records of the Domains on added App Node node
-// once its Node agent has connected, its Public IP now known.
+// Reached keeps the DNS records of the Domains served on added App Node
+// node once its Node agent has connected, its Public IP now known.
 //
-// shortcut: an Origin CA Domain moving to node switches there before its
-// Certificate does (see Switch); check the move here if that bites.
+// shortcut: an Origin CA Domain whose App went live on node switches
+// there before its Certificate does (see Switch); check the move here if
+// that bites.
 func (s *DNSService) Reached(ctx context.Context, node string) {
-	err := s.keepEach(ctx, func(projectID, hostname string) {
-		if projectNode(ctx, s.projects, projectID) == node {
-			s.Keep(ctx, projectID, hostname)
+	err := s.keepEach(ctx, func(app domain.App, hostname string) {
+		if s.serving.Node(ctx, app) == node {
+			s.Keep(ctx, hostname)
 		}
 	})
 	if err != nil {
@@ -130,8 +138,8 @@ func (s *DNSService) marked(ctx context.Context, hostname string) bool {
 	return slices.ContainsFunc(records, func(r CloudflareRecord) bool { return r.Managed && r.Type == "A" })
 }
 
-// Keep points the A record of Domain hostname, of the Project with ID
-// projectID, at its App Node's Public IP when its zone is one the
+// Keep points the A record of Domain hostname at the Public IP of the App
+// Node serving it when its zone is one the
 // Connection sees: it creates the record, or adopts one already pointing
 // there by marking it. A Domain whose hostname has another A, AAAA or
 // CNAME record has a conflict (see Conflict), which it leaves to the
@@ -139,26 +147,26 @@ func (s *DNSService) marked(ctx context.Context, hostname string) bool {
 //
 // shortcut: the first attempt waits on Cloudflare, so adding a Domain
 // does too; move it to the background if that wait is ever felt.
-func (s *DNSService) Keep(ctx context.Context, projectID, hostname string) {
+func (s *DNSService) Keep(ctx context.Context, hostname string) {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	s.keepAfter(ctx, projectID, hostname, 0, false)
+	s.keepAfter(ctx, hostname, 0, false)
 }
 
 // Replace is Keep, the Admin having confirmed that the records of
 // hostname in conflict are replaced: it deletes them first.
-func (s *DNSService) Replace(ctx context.Context, projectID, hostname string) {
+func (s *DNSService) Replace(ctx context.Context, hostname string) {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	s.keepAfter(ctx, projectID, hostname, 0, true)
+	s.keepAfter(ctx, hostname, 0, true)
 }
 
-// Conflict says what the records of Domain hostname, of the Project with
-// ID projectID, that Keep would leave to the Admin point at, such as "a
+// Conflict says what the records of Domain hostname, of app, that Keep
+// would leave to the Admin point at, such as "a
 // CNAME record pointing at shops.example.net"; "" when there are none,
 // or when Cloudflare can't say (Keep then finds out).
-func (s *DNSService) Conflict(ctx context.Context, projectID, hostname string) string {
-	p, _, err := s.plan(ctx, projectID, hostname)
+func (s *DNSService) Conflict(ctx context.Context, app domain.App, hostname string) string {
+	p, _, err := s.plan(ctx, s.serving.Node(ctx, app), hostname)
 	if err != nil {
 		s.log.Warn("read a Domain's DNS records", "hostname", hostname, "err", err)
 	}
@@ -166,13 +174,14 @@ func (s *DNSService) Conflict(ctx context.Context, projectID, hostname string) s
 }
 
 // keepAfter is Keep, or Replace when replace, retrying a failure delay
-// after the one before, 0 for none. Call it with s.writing held.
-func (s *DNSService) keepAfter(ctx context.Context, projectID, hostname string, delay time.Duration, replace bool) {
-	r, err := s.keep(ctx, projectID, hostname, replace)
+// after the one before, 0 for none; a retry points it at the App Node
+// serving it then. Call it with s.writing held.
+func (s *DNSService) keepAfter(ctx context.Context, hostname string, delay time.Duration, replace bool) {
+	r, err := s.keep(ctx, hostname, replace)
 	if err != nil {
 		s.log.Warn("keep a Domain's DNS record", "hostname", hostname, "err", err)
 		s.fail(hostname, delay, "can't keep its DNS record pointing at its Public IP", err, func(delay time.Duration) {
-			s.keepAfter(context.Background(), projectID, hostname, delay, replace)
+			s.keepAfter(context.Background(), hostname, delay, replace)
 		})
 		return
 	}
@@ -180,9 +189,15 @@ func (s *DNSService) keepAfter(ctx context.Context, projectID, hostname string, 
 }
 
 // keep is how hostname's record stands once kept; nil when it is the
-// Admin's.
-func (s *DNSService) keep(ctx context.Context, projectID, hostname string, replace bool) (*domain.DNSRecord, error) {
-	p, ok, err := s.plan(ctx, projectID, hostname)
+// Admin's, as is that of a Domain no App has.
+func (s *DNSService) keep(ctx context.Context, hostname string, replace bool) (*domain.DNSRecord, error) {
+	app, _, err := appWithDomain(ctx, s.apps, hostname)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	p, ok, err := s.plan(ctx, s.serving.Node(ctx, app), hostname)
 	if !ok || err != nil {
 		return nil, err
 	}
@@ -219,14 +234,14 @@ type dnsPlan struct {
 	conflicts []CloudflareRecord
 }
 
-// plan reads how the records of Domain hostname, of the Project with ID
-// projectID, stand; false when its zone is none the Connection sees.
-func (s *DNSService) plan(ctx context.Context, projectID, hostname string) (dnsPlan, bool, error) {
+// plan reads how the records of Domain hostname, served on App Node
+// node, stand; false when its zone is none the Connection sees.
+func (s *DNSService) plan(ctx context.Context, node, hostname string) (dnsPlan, bool, error) {
 	conn, zone, ok, err := s.zone(ctx, hostname)
 	if !ok || err != nil {
 		return dnsPlan{}, ok, err
 	}
-	p := dnsPlan{conn: conn, zone: zone, ip: s.publicIP(ctx, projectID)}
+	p := dnsPlan{conn: conn, zone: zone, ip: s.publicIP(ctx, node)}
 	if p.ip == "" {
 		return dnsPlan{}, true, errors.New("its App Node's Public IP is unknown")
 	}
@@ -269,13 +284,13 @@ func describeConflict(records []CloudflareRecord) string {
 // shortcut: it waits on Cloudflare for every Domain in turn; move it to
 // the background if saving a token with many Domains is ever felt slow.
 func (s *DNSService) KeepAll(ctx context.Context) error {
-	return s.keepEach(ctx, func(projectID, hostname string) { s.Keep(ctx, projectID, hostname) })
+	return s.keepEach(ctx, func(_ domain.App, hostname string) { s.Keep(ctx, hostname) })
 }
 
-// keepEach has keep called with each Domain of each App, and the ID of
-// its App's Project, but those whose record the Admin kept
+// keepEach has keep called with each Domain of each App, and its App,
+// but those whose record the Admin kept
 // (domain.Domain.ManualDNSRecord).
-func (s *DNSService) keepEach(ctx context.Context, keep func(projectID, hostname string)) error {
+func (s *DNSService) keepEach(ctx context.Context, keep func(app domain.App, hostname string)) error {
 	apps, err := s.apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
@@ -283,7 +298,7 @@ func (s *DNSService) keepEach(ctx context.Context, keep func(projectID, hostname
 	for _, app := range apps {
 		for _, d := range app.Domains {
 			if !d.ManualDNSRecord {
-				keep(app.ProjectID, d.Hostname)
+				keep(app, d.Hostname)
 			}
 		}
 	}
@@ -301,26 +316,25 @@ func (s *DNSService) Forget() {
 	clear(s.records)
 }
 
-// Switch points the record Pantalan keeps of each of the Domains of the
-// Project with ID projectID, moved there from another App Node, at the
-// Public IP of its App Node now, as Keep does. A Domain whose record it
+// Switch points the record Pantalan keeps of each of domains, now served
+// on another App Node, at the Public IP of that App Node, as Keep does. A Domain whose record it
 // doesn't keep is left as it is, and one getting a Cloudflare Origin CA
 // Certificate switches only once its new App Node holds it (SwitchDomain):
 // Cloudflare's proxy would fail on a Node without it.
-func (s *DNSService) Switch(ctx context.Context, projectID string, domains []domain.Domain) {
+func (s *DNSService) Switch(ctx context.Context, domains []domain.Domain) {
 	for _, d := range domains {
 		if !d.GetsCertificate() || d.CertificateAuthority != domain.AuthorityCloudflareOriginCA {
-			s.SwitchDomain(ctx, projectID, d.Hostname)
+			s.SwitchDomain(ctx, d.Hostname)
 		}
 	}
 }
 
-// SwitchDomain points the record Pantalan keeps of Domain hostname, of the
-// Project with ID projectID, at the Public IP of its App Node now, as
-// Keep does; a record it doesn't keep is left as it is.
-func (s *DNSService) SwitchDomain(ctx context.Context, projectID, hostname string) {
+// SwitchDomain points the record Pantalan keeps of Domain hostname at the
+// Public IP of the App Node serving it now, as Keep does; a record it
+// doesn't keep is left as it is.
+func (s *DNSService) SwitchDomain(ctx context.Context, hostname string) {
 	if s.manages(hostname) {
-		s.Keep(ctx, projectID, hostname)
+		s.Keep(ctx, hostname)
 	}
 }
 
@@ -457,10 +471,8 @@ func (s *DNSService) zone(ctx context.Context, hostname string) (domain.Cloudfla
 	return conn, zone, ok, nil
 }
 
-// publicIP is the Public IP of the App Node of the Project with ID id,
-// "" while it is unknown.
-func (s *DNSService) publicIP(ctx context.Context, id string) string {
-	node := projectNode(ctx, s.projects, id)
+// publicIP is the Public IP of App Node node, "" while it is unknown.
+func (s *DNSService) publicIP(ctx context.Context, node string) string {
 	if domain.IsFirstNode(node) {
 		if s.firstNodeIP == nil {
 			return ""

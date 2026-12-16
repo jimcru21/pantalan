@@ -176,7 +176,8 @@ the queue starts, so a restart never leaves a deployment stuck:
   (`Runtime.Upstream`, i.e. `docker port`), saved if it changed, and its
   route restored. If Docker can't say, the stored upstream is kept.
   That rebuilds where each App's Domains are served (`Serving`, see
-  App Nodes), which `CertificateService.Recover` then follows.
+  App Nodes), which `CertificateService.Recover` and then
+  `DNSService.Recover` follow.
 
 Only then does `serve` ensure the TLS certificate, prune expired sessions
 and start the daily maintenance tick, and last start the Node sampler, the
@@ -661,17 +662,26 @@ Dashboard shows as where to point its Domains' DNS.
   upstream is on its loopback.
 - **Where a Domain is served.** `service.Serving` answers it for every
   App: the App Node its App is live on (a stopped App still counts), or
-  its Project's App Node when nothing is live. Routes and Certificates
-  both follow it; Certificates never work it out from the Project. So
-  an App moved to a Project on another App Node keeps its routes and
-  HTTPS on its old Node until a Deployment is live on the new one,
+  its Project's App Node when nothing is live. Routes, Certificates and
+  managed DNS records all follow it; neither Certificates nor DNS
+  records work it out from the Project. So an App moved to a Project on
+  another App Node keeps its routes, HTTPS and DNS records on its old
+  Node until a Deployment is live on the new one,
   whatever the Admin edits and however often Pantalan restarts
   meanwhile; if that Deployment fails, the old Node keeps serving it,
   and moving the App back leaves it there. At go-live the answer changes
   first, then each Domain's Certificate is requested on the new Node
-  (the old one stays served until it is issued). An App moved with
-  nothing live gets its Certificates on the new Project's App Node at
-  once. The answer is kept in memory, rebuilt by `Deployer.Recover` at
+  (the old one stays served until it is issued), and each managed DNS
+  record switches to the new Node's Public IP, but a Domain on
+  Cloudflare Origin CA's only once the new Node holds its Certificate,
+  since Cloudflare's proxy would fail on a Node without it. Anything
+  else that writes a managed record meanwhile (a Domain added or its
+  conflicting records replaced, the Cloudflare Connection saved, a
+  restart, the new Node's Node agent connecting) points it at the Node
+  serving the Domain, as does a failed write's retry, read when the
+  retry runs. An App moved with nothing live gets its Certificates and
+  DNS records on the new Project's App Node at once. The Public IP the
+  API shows for an App is still its Project's App Node's. The answer is kept in memory, rebuilt by `Deployer.Recover` at
   startup before Certificates are taken up, and reading it never waits
   for a route change, an App Node or Cloudflare.
 - **The link's endpoints**, beside `/docker`: `/reading` (host and
@@ -999,7 +1009,7 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served, which the Deployer keeps and Certificates follow), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served, which the Deployer keeps and Certificates and `DNSService` follow), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |

@@ -560,7 +560,7 @@ func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func
 		return err
 	}
 	if live.ID == "" {
-		d.deps.DNS.Switch(ctx, after.ProjectID, now.Domains)
+		d.deps.DNS.Switch(ctx, now.Domains)
 		for _, dom := range now.Domains {
 			d.deps.Certificates.Track(ctx, after, dom) // requested anew on its new App Node
 		}

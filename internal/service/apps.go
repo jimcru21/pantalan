@@ -159,11 +159,10 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 		if err != nil {
 			return domain.App{}, fmt.Errorf("add domain: %w", err)
 		}
-		if c := s.dns.Conflict(ctx, app.ProjectID, d.Hostname); c != "" {
+		if c := s.dns.Conflict(ctx, app, d.Hostname); c != "" {
 			return domain.App{}, domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", d.Hostname, c))
 		}
 	}
-	var projectID string
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
@@ -174,7 +173,6 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 			return err
 		}
 		s.certs.Track(ctx, app, d)
-		projectID = app.ProjectID
 		return nil
 	})
 	if err != nil {
@@ -182,9 +180,9 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 	}
 	switch {
 	case replaceDNS == nil:
-		s.dns.Keep(ctx, projectID, d.Hostname)
+		s.dns.Keep(ctx, d.Hostname)
 	case *replaceDNS:
-		s.dns.Replace(ctx, projectID, d.Hostname)
+		s.dns.Replace(ctx, d.Hostname)
 	}
 	return s.Get(ctx, appID)
 }
@@ -228,7 +226,6 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return domain.App{}, err
 		}
 	}
-	var projectID string
 	var switched bool // to or from Cloudflare Origin CA
 	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
@@ -270,14 +267,14 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		if wasOrigin && !isOrigin {
 			s.certs.Revoke(ctx, app, hostname)
 		}
-		projectID, switched = app.ProjectID, wasOrigin != isOrigin
+		switched = wasOrigin != isOrigin
 		return nil
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update domain: %w", err)
 	}
 	if switched && s.dns.manages(hostname) {
-		s.dns.Keep(ctx, projectID, hostname)
+		s.dns.Keep(ctx, hostname)
 	}
 	return s.Get(ctx, appID)
 }
@@ -313,7 +310,7 @@ func (s *AppService) ReplaceDNSRecord(ctx context.Context, appID, hostname strin
 	if !ok {
 		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
 	}
-	s.dns.Replace(ctx, app.ProjectID, d.Hostname)
+	s.dns.Replace(ctx, d.Hostname)
 	return s.Get(ctx, appID)
 }
 
