@@ -46,6 +46,9 @@ type DNSService struct {
 	records map[string]*domain.DNSRecord
 	// sslModes are the zones' SSL modes, by zone ID, as last read.
 	sslModes map[string]sslModeRead
+	// turns is, by hostname, the last turn taken at changing its record
+	// (turn), closed once it is over.
+	turns map[string]chan struct{}
 }
 
 // sslModeRead is a zone's SSL mode and when it was read.
@@ -87,7 +90,7 @@ func NewDNSService(deps DNSDeps) *DNSService {
 	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		nodes: deps.Nodes, serving: deps.Serving, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
-		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}}
+		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{}}
 }
 
 // Recover rebuilds, at startup, how each Domain's DNS record stands, as
@@ -313,6 +316,70 @@ func (s *DNSService) Forget() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.records)
+}
+
+// Changed returns the change of the records of an App's Domains, changed
+// from before to after, that its caller runs once it lets go of
+// Serving's changing: a removed Domain's record is deleted, and one added
+// is kept, or, with replace, has the records in conflict replaced, unless
+// the Admin keeps it; one switching to or from Cloudflare Origin CA is
+// kept proxied accordingly. Call it with Serving's changing held: each
+// hostname's turn is taken then, so the records of one change in the
+// order of the changes, as when a hostname is removed then added again.
+func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run func(context.Context)) {
+	type job struct {
+		hostname string
+		do       func(context.Context, string)
+		turn     func(func())
+	}
+	var jobs []job
+	add := func(hostname string, do func(context.Context, string)) {
+		jobs = append(jobs, job{hostname, do, s.turn(hostname)})
+	}
+	for _, b := range before {
+		if _, ok := domain.FindDomain(after, b.Hostname); !ok {
+			add(b.Hostname, s.Drop)
+		}
+	}
+	for _, a := range after {
+		b, had := domain.FindDomain(before, a.Hostname)
+		switch {
+		case !had && a.ManualDNSRecord:
+		case !had && replace:
+			add(a.Hostname, s.Replace)
+		case !had:
+			add(a.Hostname, s.Keep)
+		case isOriginCA(a) != isOriginCA(b) && s.manages(a.Hostname):
+			add(a.Hostname, s.Keep)
+		}
+	}
+	return func(ctx context.Context) {
+		for _, j := range jobs {
+			j.turn(func() { j.do(ctx, j.hostname) })
+		}
+	}
+}
+
+// turn takes hostname's turn at changing its record, behind those taken
+// before, and returns run, which does work in it once they are over.
+// Every turn taken must be run.
+func (s *DNSService) turn(hostname string) (run func(work func())) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	before, mine := s.turns[hostname], make(chan struct{})
+	s.turns[hostname] = mine
+	return func(work func()) {
+		if before != nil {
+			<-before
+		}
+		work()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		close(mine)
+		if s.turns[hostname] == mine {
+			delete(s.turns, hostname)
+		}
+	}
 }
 
 // Switch points the record Pantalan keeps of each of domains, now served

@@ -86,43 +86,30 @@ func (s *Serving) Node(ctx context.Context, app domain.App) string {
 // anything. No two changes run at once. With nothing live, the next
 // go-live routes the Domains the App has then.
 func (s *Serving) ChangeDomains(ctx context.Context, appID string, replaceDNS bool, change func(before domain.App) error) error {
-	before, after, err := s.changeDomains(ctx, appID, change)
+	changeDNS, err := s.changeDomains(ctx, appID, replaceDNS, change)
 	if err != nil {
 		return err
 	}
-	for _, b := range before.Domains {
-		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
-			s.dns.Drop(ctx, b.Hostname)
-		}
-	}
-	for _, a := range after.Domains {
-		b, had := domain.FindDomain(before.Domains, a.Hostname)
-		switch {
-		case !had && a.ManualDNSRecord:
-		case !had && replaceDNS:
-			s.dns.Replace(ctx, a.Hostname)
-		case !had:
-			s.dns.Keep(ctx, a.Hostname)
-		case isOriginCA(a) != isOriginCA(b) && s.dns.manages(a.Hostname):
-			s.dns.Keep(ctx, a.Hostname)
-		}
-	}
+	changeDNS(ctx)
 	return nil
 }
 
-// changeDomains is ChangeDomains up to the DNS records, which wait on
-// Cloudflare outside changing.
-func (s *Serving) changeDomains(ctx context.Context, appID string, change func(before domain.App) error) (before, after domain.App, err error) {
+// changeDomains is ChangeDomains up to the DNS records, which it returns
+// the change of: that waits on Cloudflare outside changing, ordered
+// under it (DNSService.Changed).
+func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bool, change func(before domain.App) error) (changeDNS func(context.Context), err error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	if before, err = s.deps.Apps.GetApp(ctx, appID); err != nil {
-		return before, after, err
+	before, err := s.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return nil, err
 	}
 	if err := change(before); err != nil {
-		return before, after, err
+		return nil, err
 	}
-	if after, err = s.deps.Apps.GetApp(ctx, appID); err != nil {
-		return before, after, fmt.Errorf("read the app's domains: %w", err)
+	after, err := s.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return nil, fmt.Errorf("read the app's domains: %w", err)
 	}
 	for _, dom := range before.Domains {
 		if a, ok := domain.FindDomain(after.Domains, dom.Hostname); !ok || !a.Enabled {
@@ -137,7 +124,7 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, change func(b
 	for _, b := range before.Domains {
 		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
 			if err := s.certs.Drop(ctx, after, b.Hostname); err != nil {
-				return before, after, err
+				return nil, err
 			}
 		}
 	}
@@ -151,7 +138,7 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, change func(b
 			s.certs.Revoke(ctx, after, a.Hostname)
 		}
 	}
-	return before, after, nil
+	return s.dns.Changed(before.Domains, after.Domains, replaceDNS), nil
 }
 
 // isOriginCA says whether d's Certificate authority is Cloudflare Origin
