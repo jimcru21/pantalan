@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"slices"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -33,6 +34,62 @@ type fakeCloudflare struct {
 	signed, revoked []string
 	// sslModes are the zones' SSL modes by zone ID; strict when unset.
 	sslModes map[string]string
+	// stuck, while not nil, has the calls named in stuckCalls wait until
+	// it is closed (stick); asked is how many have since it was set.
+	stuck      chan struct{}
+	stuckCalls []string
+	asked      int
+}
+
+// stick has the calls named, such as "Records", wait until release or
+// until their context ends, as when Cloudflare is slow to answer.
+func (c *fakeCloudflare) stick(calls ...string) (release func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stuck := make(chan struct{})
+	c.stuck, c.stuckCalls, c.asked = stuck, calls, 0
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.stuck == stuck {
+			close(stuck)
+			c.stuck = nil
+		}
+	}
+}
+
+// answering waits while call is stuck, until it is released or ctx ends.
+func (c *fakeCloudflare) answering(ctx context.Context, call string) error {
+	c.mu.Lock()
+	stuck := c.stuck
+	if stuck == nil || !slices.Contains(c.stuckCalls, call) {
+		c.mu.Unlock()
+		return nil
+	}
+	c.asked++
+	c.mu.Unlock()
+	select {
+	case <-stuck:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// waitAsked waits up to 5s until a stuck call waits for its release.
+func (c *fakeCloudflare) waitAsked(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		c.mu.Lock()
+		asked := c.asked
+		c.mu.Unlock()
+		if asked > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing asked Cloudflare within 5s")
+		}
+	}
 }
 
 func newFakeCloudflare() *fakeCloudflare {
@@ -87,7 +144,10 @@ func (c *fakeCloudflare) recordsNow() []fakeRecord {
 	return slices.Clone(c.records)
 }
 
-func (c *fakeCloudflare) Records(_ context.Context, _, zoneID, hostname string) ([]service.CloudflareRecord, error) {
+func (c *fakeCloudflare) Records(ctx context.Context, _, zoneID, hostname string) ([]service.CloudflareRecord, error) {
+	if err := c.answering(ctx, "Records"); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.failure != "" {
@@ -123,7 +183,10 @@ func (c *fakeCloudflare) WriteRecord(_ context.Context, _, zoneID, id, hostname,
 	return nil
 }
 
-func (c *fakeCloudflare) SignOriginCertificate(_ context.Context, _, hostname string, csr []byte) ([]byte, error) {
+func (c *fakeCloudflare) SignOriginCertificate(ctx context.Context, _, hostname string, csr []byte) ([]byte, error) {
+	if err := c.answering(ctx, "SignOriginCertificate"); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.failure != "" {

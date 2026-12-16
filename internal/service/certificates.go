@@ -117,6 +117,9 @@ type certificateRequest struct {
 	// askPending is a retry of asking its App Node whether it holds it
 	// being due (askAgain): there is at most one.
 	askPending bool
+	// gone is closed once this is no longer its Domain's request (replace),
+	// ending its work on its App Node.
+	gone chan struct{}
 	// from is the App Node the Domain moved from, "" when none: once
 	// this Certificate is issued, its DNS record switches here and from's
 	// Cloudflare Origin CA Certificate is revoked (moved).
@@ -270,17 +273,17 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 		// Domain turned off after its Certificate was loaded may still
 		// renew until the next restart, as autocert renews whatever it has
 		// loaded and can't be told to stop.
-		delete(c.hosts, d.Hostname)
+		c.replace(d.Hostname, nil)
 		return
 	}
-	r := &certificateRequest{node: node, authority: d.CertificateAuthority, served: domain.AuthorityNone}
+	r := &certificateRequest{node: node, authority: d.CertificateAuthority, served: domain.AuthorityNone, gone: make(chan struct{})}
 	previous, tracked := c.hosts[d.Hostname]
 	tracked = tracked && previous.node == node
 	retry := tracked && previous.authority == r.authority
 	if retry && previous.cert.Status != domain.CertificateFailed {
 		return
 	}
-	c.hosts[d.Hostname] = r
+	c.replace(d.Hostname, r)
 	if c.noHTTPS != nil && domain.IsFirstNode(node) {
 		r.cert = domain.Certificate{Status: domain.CertificateFailed, Error: fmt.Sprintf("Pantalan isn't serving HTTPS: %v", c.noHTTPS)}
 		return
@@ -295,6 +298,19 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 		r.from = previous.node
 	}
 	c.takeUp(ctx, d.Hostname, r, retry)
+}
+
+// replace has r be hostname's request, nil for none, ending the work of
+// the one before. Call it with c.mu held.
+func (c *CertificateService) replace(hostname string, r *certificateRequest) {
+	if previous, ok := c.hosts[hostname]; ok && previous != r {
+		close(previous.gone)
+	}
+	if r == nil {
+		delete(c.hosts, hostname)
+	} else {
+		c.hosts[hostname] = r
+	}
 }
 
 // takeUp has r issued when its Certificate is held, unless this is a
@@ -387,7 +403,7 @@ func (c *CertificateService) drop(ctx context.Context, node, hostname string) er
 			from = c.certificatesOn(r.from)
 		}
 	}
-	delete(c.hosts, hostname)
+	c.replace(hostname, nil)
 	certs := c.certificatesOn(node)
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
@@ -453,10 +469,31 @@ func (c *CertificateService) revoke(ctx context.Context, certs Certificates, hos
 	}()
 }
 
-// signOrigin gets hostname a Cloudflare Origin CA Certificate on certs:
-// its key and CSR are made there, and Cloudflare signs the CSR through
-// the Cloudflare Connection, whose token stays here (ADR 0015).
-func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates, hostname string) (time.Time, error) {
+// signOrigin gets hostname a Cloudflare Origin CA Certificate on certs,
+// for r, in hostname's queue: its key and CSR are made there, and
+// Cloudflare signs the CSR through the Cloudflare Connection, whose token
+// stays here (ADR 0015). It stops once r is no longer hostname's request,
+// unless the Certificate is signed: that one is installed, for the
+// removal queued behind it to revoke.
+func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates, hostname string, r *certificateRequest) (time.Time, error) {
+	c.mu.Lock()
+	start, done := c.queue(hostname)
+	c.mu.Unlock()
+	start()
+	defer done()
+	installCtx := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-r.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
 	conn, err := c.connections.CloudflareConnection(ctx)
 	if errors.Is(err, domain.ErrNotFound) {
 		return time.Time{}, errors.New("there is no Cloudflare Connection to sign it: set one up again in Settings")
@@ -471,7 +508,7 @@ func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates,
 	if err != nil {
 		return time.Time{}, err
 	}
-	return certs.Install(ctx, hostname, domain.AuthorityCloudflareOriginCA, chain)
+	return certs.Install(installCtx, hostname, domain.AuthorityCloudflareOriginCA, chain)
 }
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {
@@ -483,8 +520,9 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	switch {
 	case certs == nil:
 	case r.authority == domain.AuthorityCloudflareOriginCA:
-		expires, err = c.signOrigin(ctx, certs, hostname)
+		expires, err = c.signOrigin(ctx, certs, hostname, r)
 	default:
+		// shortcut: not queued, as autocert can't be stopped and may take minutes, so a removal can delete the files of a request still running; queue it once Obtain stops on ctx.
 		expires, err = certs.Obtain(ctx, hostname, r.authority)
 	}
 	c.mu.Lock()
@@ -818,6 +856,8 @@ func (c nodeCertificates) Install(ctx context.Context, hostname string, authorit
 	if err != nil {
 		return time.Time{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
 	return link.Install(ctx, hostname, authority, chain)
 }
 
