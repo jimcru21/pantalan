@@ -166,10 +166,20 @@ func isOriginCA(d domain.Domain) bool {
 // returns the serving hostnames it routed and the App as it read it. The
 // Domains are read again here, because they may have changed while the
 // Deployment built. A Domain moving to another App Node stops being
-// served by the one before, then its Certificates and DNS records follow
-// (see follow). dep becomes where the App is live before any of that
+// served by the one before, then its DNS records and Certificates follow
+// (see switchTo). dep becomes where the App is live before any of that
 // starts, as the stored live Deployment isn't updated yet.
 func (s *Serving) WentLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
+	hostnames, app, moved := s.wentLive(ctx, app, dep, previous)
+	if moved {
+		s.switchTo(ctx, app)
+	}
+	return hostnames, app
+}
+
+// wentLive is WentLive up to switchTo, which waits on Cloudflare outside
+// changing; moved says whether the App Node serving app changed.
+func (s *Serving) wentLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) (hostnames []string, _ domain.App, moved bool) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	if current, err := s.deps.Apps.GetApp(ctx, app.ID); err == nil {
@@ -187,7 +197,6 @@ func (s *Serving) WentLive(ctx context.Context, app domain.App, dep, previous do
 			s.deps.Router.RemoveRoute(dom.Hostname)
 		}
 	}
-	var hostnames []string
 	if domain.IsFirstNode(now.node) {
 		hostnames = s.serve(app, dep.Upstream)
 	} else {
@@ -202,29 +211,34 @@ func (s *Serving) WentLive(ctx context.Context, app domain.App, dep, previous do
 	if wasServing && !domain.IsFirstNode(before.node) && before.node != now.node {
 		s.pushDomains(ctx, before.node)
 	}
-	if wasServing && before.node != now.node {
-		s.follow(ctx, app)
-	}
-	return hostnames, app
+	return hostnames, app, wasServing && before.node != now.node
 }
 
-// Moved has the Certificates and DNS records of app, moved to another
+// Moved has the DNS records and Certificates of app, moved to another
 // App Node's Project with nothing live and saved, follow it there (see
-// follow).
+// switchTo).
 func (s *Serving) Moved(ctx context.Context, app domain.App) {
-	s.changing.Lock()
-	defer s.changing.Unlock()
-	s.follow(ctx, app)
+	s.switchTo(ctx, app)
 }
 
-// follow has app's DNS records, then its Certificates, follow it to the
+// switchTo has app's DNS records, then its Certificates, follow it to the
 // App Node serving it now: each managed record switches (one on
 // Cloudflare Origin CA once that Node holds its Certificate), and each
-// Certificate is requested anew there. The caller holds changing.
-func (s *Serving) follow(ctx context.Context, app domain.App) {
+// Certificate is requested anew there. The records wait on Cloudflare
+// without changing; the Certificates are taken up under it, of the
+// Domains the App has then, so one removed meanwhile gets none. The
+// caller doesn't hold changing.
+func (s *Serving) switchTo(ctx context.Context, app domain.App) {
 	s.dns.Switch(ctx, app.Domains)
-	for _, dom := range app.Domains {
-		s.certs.Track(ctx, app, dom)
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	current, err := s.deps.Apps.GetApp(ctx, app.ID)
+	if err != nil {
+		s.deps.Log.Warn("read app domains to take up their certificates", "app", app.ID, "err", err)
+		return
+	}
+	for _, dom := range current.Domains {
+		s.certs.Track(ctx, current, dom)
 	}
 }
 

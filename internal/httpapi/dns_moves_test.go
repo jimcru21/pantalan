@@ -181,6 +181,26 @@ func TestAMovingAppsRecordsStayAtItsOldAppNodeUntilItIsLiveOnTheNewOne(t *testin
 	})
 }
 
+func TestAnAppGoingLiveOnAnotherAppNodeDoesntHoldUpDomainChangesWhileCloudflareAnswers(t *testing.T) {
+	s := withCloudflare(t)
+	here := s.createPrivateApp("here")
+	s.mustAddDomain(here, "here.example.com")
+	s.dnsMidMove(false)
+	release := s.cloudflare.stick("Records")
+	defer release()
+	live := s.runQueuedInBackground() // its record switches to node-b
+	s.cloudflare.waitAsked(t)
+
+	turnedOff := inBackground(func() response { return s.setEnabled(here, "here.example.com", false) })
+
+	if r := waitFor(t, turnedOff); r.status != http.StatusOK {
+		t.Fatalf("turn here.example.com off = %d %q, want 200", r.status, r.body)
+	}
+	release()
+	<-live
+	s.waitPointing(map[string]string{"shop.example.com": nodeBIP, "here.example.com": publicIP})
+}
+
 func TestAnAppMovedBetweenTwoAddedAppNodesKeepsItsRecordAtTheFirstUntilLiveOnTheOther(t *testing.T) {
 	const shop, nodeCIP = "shop.example.com", "198.51.100.30"
 	s := withCloudflare(t)
