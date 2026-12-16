@@ -7,6 +7,18 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-16
+
+The DNS page lists only the DNS records Pantalan keeps in Cloudflare.
+Upgrade from 0.7.1 with Upgrade on the Settings page's Upgrades panel.
+
+### Fixed
+
+- The DNS page no longer lists Domains set by hand: their records are not
+  Pantalan's to keep, and with no Cloudflare Connection every row was one.
+  They still show on their App's Domains tab, and the page's A record IPs
+  and zones still count them.
+
 ## [0.7.1] - 2026-12-16
 
 The App Log of an App with long log lines opens in under a second.
@@ -432,7 +444,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/jimcru21/pantalan/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/jimcru21/pantalan/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/jimcru21/pantalan/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jimcru21/pantalan/compare/v0.5.0...v0.6.0
