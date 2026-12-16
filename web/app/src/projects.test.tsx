@@ -2,6 +2,8 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   BuildImage,
+  EngineMariaDB,
+  EnginePostgreSQL,
   type Deployment,
   type DeploymentStatus,
   type Project,
@@ -15,7 +17,7 @@ import type {
   ProjectSettings,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDeployment, aDomain, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, aDomain, aProject } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { openAddChoice, projectPageApi, projectsListApi } from "@/test/project-fixtures";
@@ -639,6 +641,80 @@ describe("a Project's page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Store" })).toBeInTheDocument();
     expect(sent).toEqual({ name: "Store", upload_limit_mb: 100 } satisfies ProjectSettings);
     expect(dialog).not.toHaveAttribute("open");
+  });
+
+  it("shows its Upload limit while it has a MariaDB Database", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [], [aDatabase({ engine: EngineMariaDB })]),
+    });
+    expect(await screen.findByRole("button", { name: "Upload limit: 512 MB" })).toBeInTheDocument();
+  });
+
+  it("offers no Upload limit without a MariaDB Database", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [], [aDatabase({ engine: EnginePostgreSQL })]),
+    });
+    expect(await screen.findAllByText("main-db")).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /Upload limit/ })).not.toBeInTheDocument();
+  });
+
+  it("sets the Project's Upload limit, keeping its name", async () => {
+    let current = shop;
+    let sent: unknown;
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, [], [aDatabase({ engine: EngineMariaDB })]),
+        "GET /api/v1/projects/p1": () => json<Project>(current),
+        "PUT /api/v1/projects/p1": async (req) => {
+          sent = await req.json();
+          current = { ...shop, upload_limit_mb: (sent as ProjectSettings).upload_limit_mb };
+          return json<Project>(current);
+        },
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Upload limit: 512 MB" }));
+    const dialog = screen.getByRole("dialog", { name: "Upload limit of Shop" });
+    const limit = within(dialog).getByLabelText("Upload limit (MB)");
+    expect(limit).toHaveValue(512);
+    expect(limit).toHaveAccessibleDescription(/From 2 to 10240 MB/);
+    expect(dialog).toHaveTextContent("Saving closes this Project's phpMyAdmin if it is open.");
+    await user.clear(limit);
+    await user.type(limit, "1024");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Upload limit: 1024 MB" }),
+    ).toBeInTheDocument();
+    expect(sent).toEqual({ name: "Shop", upload_limit_mb: 1024 } satisfies ProjectSettings);
+    expect(dialog).not.toHaveAttribute("open");
+  });
+
+  it("shows a refused Upload limit beside it and keeps the dialog open", async () => {
+    const { user } = renderApp("/projects/p1", {
+      api: {
+        ...projectPageApi(shop, [], [aDatabase({ engine: EngineMariaDB })]),
+        "PUT /api/v1/projects/p1": () =>
+          json<ErrorResponse>(
+            { error: "the Upload limit must be from 2 to 10240 MB", field: "upload_limit_mb" },
+            { status: 400 },
+          ),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Upload limit: 512 MB" }));
+    const dialog = screen.getByRole("dialog", { name: "Upload limit of Shop" });
+    const limit = within(dialog).getByLabelText("Upload limit (MB)");
+    await user.clear(limit);
+    await user.type(limit, "1");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(
+      await within(dialog).findByText("the Upload limit must be from 2 to 10240 MB"),
+    ).toBeInTheDocument();
+    expect(limit).toHaveAttribute("aria-invalid", "true");
+    expect(limit).toHaveValue(1);
+    expect(dialog).toHaveAttribute("open");
   });
 
   it("deletes the Project and returns to the Projects list", async () => {
