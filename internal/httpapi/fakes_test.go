@@ -1253,9 +1253,11 @@ type fakeCertificates struct {
 	waiting map[string]chan certificateAnswer // by hostname and authority: the request waiting
 	closed  chan struct{}                     // closed when the test ends, ending every request
 	// stuck, while not nil, has every call but Obtain wait until it is
-	// closed (stick); asked is how many have since it was set.
-	stuck chan struct{}
-	asked int
+	// closed (stick); asked is how many have since it was set. timedOut
+	// has them fail at once instead (timeOut).
+	stuck    chan struct{}
+	asked    int
+	timedOut bool
 }
 
 type certificateAnswer struct {
@@ -1299,14 +1301,14 @@ func (f *fakeCertificates) Obtain(ctx context.Context, hostname string, authorit
 	}
 }
 
-func (f *fakeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
-	if f.answering(ctx) != nil {
-		return time.Time{}, false
+func (f *fakeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
+	if err := f.answering(ctx); err != nil {
+		return time.Time{}, false, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	expires, ok := f.files[certificateKey(hostname, authority)]
-	return expires, ok
+	return expires, ok, nil
 }
 
 func (f *fakeCertificates) Forget(ctx context.Context, hostname string) error {
@@ -1385,10 +1387,31 @@ func (f *fakeCertificates) stick() (release func()) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if f.stuck == stuck {
-			close(stuck)
-			f.stuck = nil
+			if !f.timedOut {
+				close(stuck)
+			}
+			f.stuck, f.timedOut = nil, false
 		}
 	}
+}
+
+// timeOut has every call waiting while it is stuck, and every one after
+// until it is released, fail at once, as when Pantalan gives up waiting
+// for an App Node: it couldn't be asked.
+func (f *fakeCertificates) timeOut() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stuck != nil && !f.timedOut {
+		f.timedOut = true
+		close(f.stuck)
+	}
+}
+
+// timesAsked is how many calls were made since it was stuck.
+func (f *fakeCertificates) timesAsked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.asked
 }
 
 // answering waits while it is stuck, until it is released or ctx ends.
@@ -1404,6 +1427,11 @@ func (f *fakeCertificates) answering(ctx context.Context) error {
 	}
 	select {
 	case <-stuck:
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.timedOut && f.stuck == stuck {
+			return errors.New("the Node doesn't answer")
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

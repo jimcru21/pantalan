@@ -142,8 +142,8 @@ func (noCertificates) Obtain(context.Context, string, domain.CertificateAuthorit
 	return time.Time{}, errors.New("no certificate authority here")
 }
 
-func (noCertificates) Held(context.Context, string, domain.CertificateAuthority) (time.Time, bool) {
-	return time.Time{}, false
+func (noCertificates) Held(context.Context, string, domain.CertificateAuthority) (time.Time, bool, error) {
+	return time.Time{}, false, nil
 }
 
 func (noCertificates) Forget(context.Context, string) error { return nil }

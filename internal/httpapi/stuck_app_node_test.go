@@ -157,7 +157,7 @@ func TestCertificateLookupsOnTheFirstNodeDontWaitOnAnAppNodeThatDoesntAnswer(t *
 		if r := waitFor(t, got); r.status != http.StatusOK {
 			t.Fatalf("remove the Domain = %d %q, want 200", r.status, r.body)
 		}
-		if _, held := agent.certs.Held(t.Context(), "shop.example.test", "letsencrypt"); held {
+		if _, held, _ := agent.certs.Held(t.Context(), "shop.example.test", "letsencrypt"); held {
 			t.Error("node-b still holds the removed Domain's Certificate")
 		}
 	})
@@ -261,7 +261,7 @@ func TestAHostnameRemovedWhileItsAppNodeIsStuckThenAddedToAnotherAppGetsItsNewCe
 	}
 	agent.certs.issue(t, "shop.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(other, "shop.example.test", "issued")
-	if _, held := agent.certs.Held(t.Context(), "shop.example.test", "letsencrypt"); !held {
+	if _, held, _ := agent.certs.Held(t.Context(), "shop.example.test", "letsencrypt"); !held {
 		t.Error("node-b holds no Certificate for shop.example.test: the removal deleted the new one")
 	}
 }

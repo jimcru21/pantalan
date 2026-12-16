@@ -43,10 +43,10 @@ func TestAnOriginCADomainOnAnAddedAppNodeGetsItsCertificateFromACSRMadeThere(t *
 		t.Errorf("Cloudflare signed %q, want one for shop.example.com", signed)
 	}
 	// node-b installed it for the key it made its CSR with.
-	if _, ok := agent.certs.Held(t.Context(), "shop.example.com", originCA); !ok {
+	if _, ok, _ := agent.certs.Held(t.Context(), "shop.example.com", originCA); !ok {
 		t.Error("node-b holds no Origin CA Certificate for shop.example.com")
 	}
-	if _, ok := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
+	if _, ok, _ := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("the first Node holds node-b's Origin CA Certificate")
 	}
 	agent.waitServes("shop.example.com", http.StatusPermanentRedirect) // to HTTPS
@@ -70,7 +70,7 @@ func TestAnOriginCACertificateOnAnAddedAppNodeRenewsThereFrom30DaysBeforeExpiry(
 			t.Fatalf("certificate 29 days before expiry = %v, want renewed, expiring %s", cert, renewed)
 		}
 	}
-	if expires, ok := agent.certs.Held(t.Context(), "shop.example.com", originCA); !ok || !expires.Equal(renewed.Truncate(time.Second)) {
+	if expires, ok, _ := agent.certs.Held(t.Context(), "shop.example.com", originCA); !ok || !expires.Equal(renewed.Truncate(time.Second)) {
 		t.Errorf("node-b holds a Certificate expiring %s (%t), want the renewed one, expiring %s", expires, ok, renewed)
 	}
 }
@@ -84,7 +84,7 @@ func TestRemovingAnOriginCADomainOnAnAddedAppNodeRevokesItsCertificateThere(t *t
 	}
 
 	s.waitForRevoked("1")
-	if _, ok := agent.certs.Held(t.Context(), "shop.example.com", originCA); ok {
+	if _, ok, _ := agent.certs.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("node-b still holds the revoked Certificate")
 	}
 }
@@ -104,7 +104,7 @@ func TestMovingAnOriginCADomainSwitchesItsRecordOnceTheNewNodeHoldsItsCertificat
 	if signed, _ := s.cloudflare.originCertificates(); len(signed) != 2 {
 		t.Errorf("Cloudflare signed %q, want a second Certificate, node-b's", signed)
 	}
-	if _, ok := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
+	if _, ok, _ := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("the first Node still holds its revoked Certificate")
 	}
 }

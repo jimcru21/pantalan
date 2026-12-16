@@ -99,7 +99,7 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 		c := a.certs[d.Hostname]
 		c.requested = d.Authority
 		if c.served == "" {
-			if _, ok := a.Certificates.Held(r.Context(), d.Hostname, d.Authority); ok {
+			if _, ok, _ := a.Certificates.Held(r.Context(), d.Hostname, d.Authority); ok {
 				c.served = d.Authority
 			}
 		}
@@ -254,7 +254,11 @@ func (a *Agent) held(w http.ResponseWriter, r *http.Request) {
 	if !a.servesDomains(w) {
 		return
 	}
-	expires, ok := a.Certificates.Held(r.Context(), r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority")))
+	expires, ok, err := a.Certificates.Held(r.Context(), r.URL.Query().Get("hostname"), domain.CertificateAuthority(r.URL.Query().Get("authority")))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if !ok {
 		http.Error(w, "no Certificate is held", http.StatusNotFound)
 		return

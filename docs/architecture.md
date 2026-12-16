@@ -714,6 +714,19 @@ Dashboard shows as where to point its Domains' DNS.
   Node to connect again rather than failing. Deployments a restart cut
   off there are failed at startup, and their containers removed once the
   Node agent is back.
+- **An App Node that can't be asked.** Asked which Certificate it holds
+  for a Domain, an App Node holds one, holds none (its Node agent answers
+  404), or couldn't be asked: not connected, or no answer within 10
+  seconds. That last may still hold one, so its Domain's Certificate
+  stays pending, with no failure, no Notification and nothing requested
+  or signed. It is asked again after the delays a failed request waits
+  (5 minutes doubling to an hour) and at once when its Node agent
+  connects; then a Certificate it holds is served, and one it doesn't is
+  requested. Removing, turning off or changing the Domain stops that.
+  The daily expiry check keeps the last known expiry of a Certificate
+  whose App Node couldn't be asked, and leaves that App Node's other
+  Domains for the next day's check, so it waits once, not once per
+  Domain, while other App Nodes' Domains are still checked.
 - **Capacity.** `GET /api/v1/databases/capacity?project_id=` gives the
   CPUs and memory of the Project's App Node and what its Databases and
   Apps have committed; 400 on `project_id` for an unknown Project.
