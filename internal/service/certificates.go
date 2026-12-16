@@ -396,28 +396,29 @@ func (c *CertificateService) Drop(ctx context.Context, app domain.App, hostname 
 // drop is Drop for a Domain served on App Node node.
 func (c *CertificateService) drop(ctx context.Context, node, hostname string) error {
 	c.mu.Lock()
-	var from Certificates
+	from := "" // removed mid-move: the App Node it moved from
 	if r, ok := c.hosts[hostname]; ok {
-		node = r.node
-		if r.from != "" { // removed mid-move
-			from = c.certificatesOn(r.from)
-		}
+		node, from = r.node, r.from
 	}
 	c.replace(hostname, nil)
 	certs := c.certificatesOn(node)
+	var fromCerts Certificates
+	if from != "" {
+		fromCerts = c.certificatesOn(from)
+	}
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
 	start()
 	defer done()
-	if from != nil {
-		c.revoke(ctx, from, hostname)
+	if from != "" {
+		c.revoke(ctx, fromCerts, from, hostname)
 	}
 	if certs == nil {
 		// shortcut: its files stay on an App Node that can't be reached; forget them when it connects if that bites.
 		c.log.Warn("the certificates of a removed domain stay on its App Node, which can't be reached", "domain", hostname, "node", node)
 		return nil
 	}
-	c.revoke(ctx, certs, hostname)
+	c.revoke(ctx, certs, node, hostname)
 	if err := certs.Forget(ctx, hostname); err != nil {
 		return fmt.Errorf("delete the certificates of %s: %w", hostname, err)
 	}
@@ -434,22 +435,30 @@ func (c *CertificateService) Revoke(ctx context.Context, app domain.App, hostnam
 	if r, ok := c.hosts[hostname]; ok {
 		node = r.node
 	}
+	c.mu.Unlock()
+	c.revokeOn(ctx, node, hostname)
+}
+
+// revokeOn is revoke on App Node node, in hostname's queue.
+func (c *CertificateService) revokeOn(ctx context.Context, node, hostname string) {
+	c.mu.Lock()
 	certs := c.certificatesOn(node)
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
 	start()
 	defer done()
-	if certs != nil {
-		c.revoke(ctx, certs, hostname)
-	} else {
-		c.log.Warn("the Origin CA certificate of a domain stays unrevoked on its App Node, which can't be reached", "domain", hostname, "node", node)
-	}
+	c.revoke(ctx, certs, node, hostname)
 }
 
 // revoke deletes hostname's Cloudflare Origin CA Certificate from certs,
-// if they hold one, and has Cloudflare revoke it in the background. Call
-// it in hostname's queue, without c.mu.
-func (c *CertificateService) revoke(ctx context.Context, certs Certificates, hostname string) {
+// App Node node's, if they hold one, and has Cloudflare revoke it in the
+// background; with certs nil, as while node can't be reached, it stays
+// unrevoked, with a warning. Call it in hostname's queue, without c.mu.
+func (c *CertificateService) revoke(ctx context.Context, certs Certificates, node, hostname string) {
+	if certs == nil {
+		c.log.Warn("an Origin CA certificate stays unrevoked on an App Node that can't be reached", "domain", hostname, "node", node)
+		return
+	}
 	serial, err := certs.Discard(ctx, hostname, domain.AuthorityCloudflareOriginCA)
 	if err != nil || serial == "" {
 		if err != nil {
@@ -590,17 +599,7 @@ func (c *CertificateService) servesOn(node, hostname string) bool {
 // and from's Cloudflare Origin CA Certificate, if any, is revoked.
 func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
 	c.dns.SwitchDomain(ctx, hostname)
-	c.mu.Lock()
-	certs := c.certificatesOn(from)
-	start, done := c.queue(hostname)
-	c.mu.Unlock()
-	start()
-	defer done()
-	if certs != nil {
-		c.revoke(ctx, certs, hostname)
-	} else {
-		c.log.Warn("the Origin CA certificate of a moved domain stays unrevoked on its old App Node, which can't be reached", "domain", hostname, "node", from)
-	}
+	c.revokeOn(ctx, from, hostname)
 }
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
