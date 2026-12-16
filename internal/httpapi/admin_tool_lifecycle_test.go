@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -99,17 +100,50 @@ func TestOpenPhpMyAdminLogsInToEachMariaDBDatabaseAsItsOwnUserNeverAsRoot(t *tes
 	}
 }
 
-func TestPhpMyAdminTakesA512MBUploadWithPHPMemoryBelowItsContainerCap(t *testing.T) {
+// saveProjectSettings PUTs the Project's name and Upload limit.
+func (s *seam) saveProjectSettings(name string, uploadLimitMB int) {
+	s.t.Helper()
+	body := fmt.Sprintf(`{"name":%q,"upload_limit_mb":%d}`, name, uploadLimitMB)
+	if got := s.do(http.MethodPut, "/api/v1/projects/"+s.project(), body, withToken(adminToken)); got.status != http.StatusOK {
+		s.t.Fatalf("PUT the Project's settings = %d %q, want 200", got.status, got.body)
+	}
+}
+
+func TestPhpMyAdminTakesTheProjectsUploadLimitWithPHPMemoryBelowItsContainerCap(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabaseFrom(mariaDBBody(s.project(), "shop"))
+	s.saveProjectSettings("default", 1024)
+	s.openedTool(phpMyAdminPath(s.project()), session)
+
+	pma, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project())
+	if pma.env["UPLOAD_LIMIT"] != "1024M" || pma.env["MEMORY_LIMIT"] != "192M" || pma.memory != 256<<20 {
+		t.Errorf("phpMyAdmin started with UPLOAD_LIMIT %q, MEMORY_LIMIT %q, %d bytes; want 1024M, 192M under a 256 MiB cap",
+			pma.env["UPLOAD_LIMIT"], pma.env["MEMORY_LIMIT"], pma.memory)
+	}
+}
+
+func TestChangingTheUploadLimitRemovesThePhpMyAdminARenameLeavesRunning(t *testing.T) {
 	s := newSeam(t)
 	session := withSession(s.signedIn())
 	s.pgAdminAnswers()
 	s.runningDatabaseFrom(mariaDBBody(s.project(), "shop"))
 	s.openedTool(phpMyAdminPath(s.project()), session)
+	first, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project())
 
-	pma, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project())
-	if pma.env["UPLOAD_LIMIT"] != "512M" || pma.env["MEMORY_LIMIT"] != "192M" || pma.memory != 256<<20 {
-		t.Errorf("phpMyAdmin started with UPLOAD_LIMIT %q, MEMORY_LIMIT %q, %d bytes; want 512M, 192M under a 256 MiB cap",
-			pma.env["UPLOAD_LIMIT"], pma.env["MEMORY_LIMIT"], pma.memory)
+	s.saveProjectSettings("renamed", 512)
+	if c, ok := s.runtime.labelled("pantalan.phpmyadmin", s.project()); !ok || c.id != first.id {
+		t.Error("a rename that kept the Upload limit removed or replaced phpMyAdmin")
+	}
+
+	s.saveProjectSettings("renamed", 2048)
+	if _, ok := s.runtime.labelled("pantalan.phpmyadmin", s.project()); ok {
+		t.Error("phpMyAdmin is still there after the Upload limit changed")
+	}
+	s.openedTool(phpMyAdminPath(s.project()), session)
+	if pma, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project()); pma.env["UPLOAD_LIMIT"] != "2048M" {
+		t.Errorf("phpMyAdmin opened after the change has UPLOAD_LIMIT %q, want 2048M", pma.env["UPLOAD_LIMIT"])
 	}
 }
 

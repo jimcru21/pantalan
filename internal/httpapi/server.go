@@ -105,7 +105,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/projects", h.listProjects)
 	api.HandleFunc("POST /api/v1/projects", h.createProject)
 	api.HandleFunc("GET /api/v1/projects/{id}", h.getProject)
-	api.HandleFunc("PUT /api/v1/projects/{id}", h.renameProject)
+	api.HandleFunc("PUT /api/v1/projects/{id}", h.saveProjectSettings)
 	api.HandleFunc("DELETE /api/v1/projects/{id}", h.deleteProject)
 	api.HandleFunc("GET /api/v1/apps", h.listApps)
 	api.HandleFunc("POST /api/v1/apps", h.createApp)
