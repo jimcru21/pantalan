@@ -253,8 +253,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.PublicIP != nil {
 		firstNodeIP = e.PublicIP.IP
 	}
-	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, FirstNodeIP: firstNodeIP, Notifications: notifications, After: e.After, Log: log})
-	serving := service.NewServing(store) // where each App's Domains are served: the Deployer keeps it, Certificates follow it
+	serving := service.NewServing(store) // where each App's Domains are served: the Deployer keeps it, Certificates and DNS records follow it
+	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, Serving: serving, FirstNodeIP: firstNodeIP, Notifications: notifications, After: e.After, Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Trusted: certificates.DashboardServed, Now: e.Now})
 	if e.CertificatesMade != nil {

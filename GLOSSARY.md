@@ -35,7 +35,7 @@ Pantalan, on the **Node** it is installed on, moving to a newer **Release**: whe
 _Avoid_: Update, self-update, auto-update
 
 **Public IP**:
-The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A Domain's DNS A record points at the Public IP of the App Node its App's **Project** runs on.
+The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A Domain's DNS A record points at the Public IP of the App Node serving it: the one its App's **Project** runs on, except while a moved App is not yet live there, when it is the App Node it was live on.
 _Avoid_: Node IP, server IP, external IP
 
 ### Apps

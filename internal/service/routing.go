@@ -65,7 +65,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 		d.pushDomains(ctx, before.node)
 	}
 	if wasServing && before.node != now.node {
-		d.deps.DNS.Switch(ctx, app.ProjectID, app.Domains)
+		d.deps.DNS.Switch(ctx, app.Domains)
 		for _, dom := range app.Domains {
 			d.deps.Certificates.Track(ctx, app, dom) // requested anew on its new App Node
 		}

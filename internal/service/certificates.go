@@ -522,11 +522,7 @@ func (c *CertificateService) issue(ctx context.Context, hostname string, r *cert
 // its new App Node holds its Certificate: its DNS record switches there,
 // and from's Cloudflare Origin CA Certificate, if any, is revoked.
 func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
-	if app, _, err := appWithDomain(ctx, c.apps, hostname); err == nil {
-		c.dns.SwitchDomain(ctx, app.ProjectID, hostname)
-	} else if !errors.Is(err, domain.ErrNotFound) {
-		c.log.Error("find the App of a moved domain", "domain", hostname, "err", err)
-	}
+	c.dns.SwitchDomain(ctx, hostname)
 	c.mu.Lock()
 	certs := c.certificatesOn(from)
 	start, done := c.queue(hostname)
