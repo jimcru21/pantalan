@@ -46,8 +46,9 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	// Stop serving first: each Domain's route and HTTPS, and any other
 	// route to the live container.
 	d.routing.Lock()
-	live, wasServing := d.serving[app.ID]
-	delete(d.serving, app.ID)
+	node := d.serving.Node(ctx, app) // where its Certificates are
+	live, wasServing := d.serving.route(app.ID)
+	d.serving.set(app.ID, liveRoute{})
 	for _, dom := range app.Domains {
 		d.deps.Router.RemoveRoute(dom.Hostname)
 	}
@@ -61,7 +62,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	}
 	d.routing.Unlock()
 	for _, dom := range app.Domains {
-		if err := d.deps.Certificates.Drop(ctx, app.ProjectID, dom.Hostname); err != nil {
+		if err := d.deps.Certificates.drop(ctx, node, dom.Hostname); err != nil {
 			return err
 		}
 		d.deps.DNS.Drop(ctx, dom.Hostname)

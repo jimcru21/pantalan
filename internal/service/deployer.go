@@ -40,6 +40,9 @@ type DeployerDeps struct {
 	// and run its health checks; nil serves everything on the first Node.
 	Router Router
 	Nodes  *NodeService
+	// Serving is where each App's Domains are served, which the Deployer
+	// keeps; nil keeps its own.
+	Serving *Serving
 	// Certificates stops HTTPS for a deleted App's Domains and deletes
 	// their Certificates.
 	Certificates *CertificateService
@@ -90,7 +93,10 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, domainRouting: domainRouting{serving: map[string]liveRoute{}}}
+	if deps.Serving == nil {
+		deps.Serving = NewServing(deps.Projects)
+	}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, domainRouting: domainRouting{serving: deps.Serving}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -556,7 +562,7 @@ func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func
 	if live.ID == "" {
 		d.deps.DNS.Switch(ctx, after.ProjectID, now.Domains)
 		for _, dom := range now.Domains {
-			d.deps.Certificates.Track(ctx, after.ProjectID, dom) // requested anew on its new App Node
+			d.deps.Certificates.Track(ctx, after, dom) // requested anew on its new App Node
 		}
 		return nil
 	}

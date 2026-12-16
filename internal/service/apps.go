@@ -173,7 +173,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 		if err := s.apps.AddDomain(ctx, appID, d); err != nil {
 			return err
 		}
-		s.certs.Track(ctx, app.ProjectID, d)
+		s.certs.Track(ctx, app, d)
 		projectID = app.ProjectID
 		return nil
 	})
@@ -203,7 +203,7 @@ func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (
 		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
 			return err
 		}
-		return s.certs.Drop(ctx, app.ProjectID, hostname)
+		return s.certs.Drop(ctx, app, hostname)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
@@ -265,10 +265,10 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 		if err := s.apps.UpdateDomain(ctx, appID, d); err != nil {
 			return err
 		}
-		s.certs.Track(ctx, app.ProjectID, d)
+		s.certs.Track(ctx, app, d)
 		isOrigin := d.CertificateAuthority == domain.AuthorityCloudflareOriginCA
 		if wasOrigin && !isOrigin {
-			s.certs.Revoke(ctx, app.ProjectID, hostname)
+			s.certs.Revoke(ctx, app, hostname)
 		}
 		projectID, switched = app.ProjectID, wasOrigin != isOrigin
 		return nil
@@ -295,7 +295,7 @@ func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname strin
 	if !ok {
 		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
 	}
-	if err := s.certs.Retry(ctx, app.ProjectID, d); err != nil {
+	if err := s.certs.Retry(ctx, app, d); err != nil {
 		return domain.App{}, err
 	}
 	return s.Get(ctx, appID)
