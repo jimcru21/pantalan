@@ -1,7 +1,12 @@
 import { Link } from "react-router";
 import { useApps } from "@/api/apps";
 import { useCloudflareConnection } from "@/api/cloudflare";
-import { DNSRecordConflict, DNSRecordFailed, type Domain } from "@/api/generated/domain";
+import {
+  DNSRecordConflict,
+  DNSRecordFailed,
+  DNSRecordManual,
+  type Domain,
+} from "@/api/generated/domain";
 import { useNodes } from "@/api/nodes";
 import { useProjects } from "@/api/projects";
 import { DNSRecordBadge, zoneOf } from "@/apps/Domains";
@@ -15,7 +20,7 @@ const needsAttention = (d: Domain) =>
   d.dns_record.status === DNSRecordConflict || d.dns_record.status === DNSRecordFailed;
 
 /**
- * Every Domain's DNS record, across the Apps: who keeps it and the
+ * Every DNS record Pantalan keeps through Cloudflare, across the Apps: the
  * Cloudflare zone it is in, those needing attention (a conflict, or a write
  * that failed) first, then by hostname. Each Domain links to its App's
  * Domains tab, where it is changed. Beside them: the Public IPs A records
@@ -28,17 +33,19 @@ export function DNSPage() {
   const zones = cf?.zones ?? [];
   const projects = useProjects().data;
   const nodes = useNodes().data;
-  const rows = (query.data ?? [])
+  const all = (query.data ?? [])
     .flatMap((app) => app.domains.map((domain) => ({ app, domain })))
     .sort(
       (a, b) =>
         Number(needsAttention(b.domain)) - Number(needsAttention(a.domain)) ||
         a.domain.hostname.localeCompare(b.domain.hostname),
     );
+  // The table lists only the DNS records Pantalan keeps through Cloudflare.
+  const rows = all.filter((r) => r.domain.dns_record.status !== DNSRecordManual);
   // The Public IPs of the App Nodes the Apps run on; the Apps list leaves them out.
   const ips = [
     ...new Set(
-      rows.map(
+      all.map(
         ({ app }) =>
           nodes?.find((n) => n.id === projects?.find((p) => p.id === app.project_id)?.node_id)
             ?.public_ip,
@@ -47,7 +54,7 @@ export function DNSPage() {
   ].filter((ip): ip is string => !!ip);
   const counts = zones.map((z) => ({
     zone: z.name,
-    domains: rows.filter((r) => zoneOf(zones, r.domain.hostname) === z.name).length,
+    domains: all.filter((r) => zoneOf(zones, r.domain.hostname) === z.name).length,
   }));
 
   return (
@@ -72,7 +79,9 @@ export function DNSPage() {
         <div className="grid items-start gap-5 min-[72rem]:grid-cols-[minmax(0,1fr)_19rem]">
           {rows.length === 0 ? (
             <p className="m-0 text-muted-foreground">
-              No Domains yet. An App's Domains tab adds one.
+              {all.length === 0
+                ? "No Domains yet. An App's Domains tab adds one."
+                : "No DNS record kept through Cloudflare. Every Domain's is set by hand."}
             </p>
           ) : (
             <Table label="DNS records" head={["Domain", "App", "Zone", "DNS record"]} stack>
