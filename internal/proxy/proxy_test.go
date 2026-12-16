@@ -167,27 +167,70 @@ func TestAnAppSeesHTTPSAsTheForwardedSchemeOfARequestOverHTTPS(t *testing.T) {
 	}
 }
 
-// forwardedFor is the X-Forwarded-For an App sees for a request from
-// source (host:port), sent with CF-Connecting-IP cf unless cf is empty.
-func forwardedFor(t *testing.T, source, cf string) string {
+// headersSeen is the headers an App sees for a request from source
+// (host:port) sent with the headers sent.
+func headersSeen(t *testing.T, source string, sent map[string]string) http.Header {
 	t.Helper()
+	var seen http.Header
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, r.Header.Get("X-Forwarded-For"))
+		seen = r.Header
 	}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
 	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
 	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil)
 	req.RemoteAddr = source
-	if cf != "" {
-		req.Header.Set("CF-Connecting-IP", cf)
+	for k, v := range sent {
+		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	return rec.Body.String()
+	return seen
+}
+
+// forwardedFor is the X-Forwarded-For an App sees for a request from
+// source (host:port), sent with CF-Connecting-IP cf unless cf is empty.
+func forwardedFor(t *testing.T, source, cf string) string {
+	t.Helper()
+	sent := map[string]string{}
+	if cf != "" {
+		sent["CF-Connecting-IP"] = cf
+	}
+	return headersSeen(t, source, sent).Get("X-Forwarded-For")
+}
+
+// forged is the client-IP headers a client can send to pass as 6.6.6.6.
+var forged = map[string]string{
+	"CF-Connecting-IP": "6.6.6.6",
+	"True-Client-IP":   "6.6.6.6",
+	"X-Real-IP":        "6.6.6.6",
+}
+
+func TestClientIPHeadersFromOutsideCloudflareNeverReachTheApp(t *testing.T) {
+	seen := headersSeen(t, "198.51.100.4:5000", forged)
+	for h := range forged {
+		if v, ok := seen[http.CanonicalHeaderKey(h)]; ok {
+			t.Errorf("from outside Cloudflare, the App saw %s %q, want none", h, v)
+		}
+	}
+}
+
+func TestFromCloudflareOnlyCFConnectingIPAndTrueClientIPReachTheApp(t *testing.T) {
+	seen := headersSeen(t, "173.245.48.7:443", forged)
+	for _, h := range []string{"CF-Connecting-IP", "True-Client-IP"} {
+		if got := seen.Get(h); got != "6.6.6.6" {
+			t.Errorf("from Cloudflare, the App saw %s %q, want 6.6.6.6", h, got)
+		}
+	}
+	if got := seen.Get("X-Forwarded-For"); got != "6.6.6.6" {
+		t.Errorf("from Cloudflare, the App saw X-Forwarded-For %q, want 6.6.6.6", got)
+	}
+	if v, ok := seen["X-Real-Ip"]; ok {
+		t.Errorf("from Cloudflare, the App saw X-Real-IP %q, want none", v)
+	}
 }
 
 func TestAnAppSeesCFConnectingIPAsTheClientIPOfARequestFromCloudflare(t *testing.T) {
