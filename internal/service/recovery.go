@@ -72,9 +72,7 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	}
 	if !domain.IsFirstNode(dep.NodeID) {
 		// Served once its Node agent connects (Reached), which none has yet.
-		d.routing.Lock()
-		defer d.routing.Unlock()
-		d.serving[app.ID] = liveRoute{node: dep.NodeID, upstream: dep.Upstream}
+		d.deps.Serving.Restore(app, dep)
 		return nil
 	}
 	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
@@ -90,9 +88,7 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 			return fmt.Errorf("save deployment: %w", err)
 		}
 	}
-	d.routing.Lock()
-	defer d.routing.Unlock()
-	d.serve(app, dep.Upstream)
+	d.deps.Serving.Restore(app, dep)
 	return nil
 }
 

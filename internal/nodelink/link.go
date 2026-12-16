@@ -358,14 +358,20 @@ func (l *Link) Obtain(ctx context.Context, hostname string, authority domain.Cer
 }
 
 // Held reads when the Certificate the App Node holds for hostname from
-// authority expires; false when it holds none or can't be asked.
-func (l *Link) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+// authority expires; false when it holds none (the Node agent answers
+// 404), an error when it can't be asked.
+func (l *Link) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
 	body, err := l.call(ctx, http.MethodGet, certificatePath, certificateQuery(hostname, authority), nil, http.StatusOK)
-	if err != nil {
-		return time.Time{}, false
+	if refused := (refusal{}); errors.As(err, &refused) && refused.status == http.StatusNotFound {
+		return time.Time{}, false, nil
+	} else if err != nil {
+		return time.Time{}, false, err
 	}
 	expires, err := time.Parse(time.RFC3339Nano, string(body))
-	return expires, err == nil
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read the Node agent's answer: %w", err)
+	}
+	return expires, true, nil
 }
 
 // Request has the App Node make and keep a new key for hostname's
@@ -426,10 +432,19 @@ func (l *Link) call(ctx context.Context, method, path string, query url.Values, 
 		return nil, fmt.Errorf("read the Node agent's answer: %w", err)
 	}
 	if resp.StatusCode != want {
-		return nil, errors.New(strings.TrimSpace(string(out)))
+		return nil, refusal{status: resp.StatusCode, text: strings.TrimSpace(string(out))}
 	}
 	return out, nil
 }
+
+// refusal is the Node agent's answer with a status other than the one
+// wanted: its text says why.
+type refusal struct {
+	status int
+	text   string
+}
+
+func (r refusal) Error() string { return r.text }
 
 // stream is one connection to the Node's Docker or loopback, carried by
 // one HTTP/2 stream: the request body is what goes there, the response

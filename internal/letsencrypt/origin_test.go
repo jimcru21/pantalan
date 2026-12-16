@@ -66,7 +66,7 @@ func TestAnOriginCACertificateIsSignedForAKeyThatStaysInItsOwnDirectoryAndIsServ
 	if err != nil || !got.Equal(expires) {
 		t.Fatalf("install = %v, %v, want expires %v", got, err, expires)
 	}
-	if held, ok := a.Held(t.Context(), "shop.example.com", originCA); !ok || !held.Equal(expires) {
+	if held, ok, _ := a.Held(t.Context(), "shop.example.com", originCA); !ok || !held.Equal(expires) {
 		t.Errorf("held = %v, %t, want %v", held, ok, expires)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "cloudflare-origin-ca", "shop.example.com")); err != nil {
@@ -81,7 +81,7 @@ func TestAnOriginCACertificateIsSignedForAKeyThatStaysInItsOwnDirectoryAndIsServ
 	if err != nil || serial != "1234" {
 		t.Errorf("discard = %q, %v, want serial 1234", serial, err)
 	}
-	if _, ok := a.Held(t.Context(), "shop.example.com", originCA); ok {
+	if _, ok, _ := a.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("a discarded Certificate is still held")
 	}
 	if _, err := a.GetCertificate(&tls.ClientHelloInfo{ServerName: "shop.example.com"}); err == nil {
@@ -105,7 +105,7 @@ func TestACertificateSignedForAnotherKeyIsRefused(t *testing.T) {
 	if _, err := a.Install(t.Context(), "shop.example.com", originCA, sign(t, old, 1, time.Now().AddDate(15, 0, 0))); err == nil {
 		t.Error("installed a Certificate for the key of an older request")
 	}
-	if _, ok := a.Held(t.Context(), "shop.example.com", originCA); ok {
+	if _, ok, _ := a.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("a refused Certificate is held")
 	}
 }
@@ -123,7 +123,7 @@ func TestForgetDeletesTheOriginCACertificateToo(t *testing.T) {
 	if err := a.Forget(t.Context(), "shop.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.Held(t.Context(), "shop.example.com", originCA); ok {
+	if _, ok, _ := a.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("a forgotten Certificate is held")
 	}
 	if _, err := a.GetCertificate(&tls.ClientHelloInfo{ServerName: "shop.example.com"}); err == nil {

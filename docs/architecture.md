@@ -132,15 +132,17 @@ up to `PANTALAN_WORKERS` at a time.
 
 Adding, changing or removing a Domain (`AppService.AddDomain`,
 `UpdateDomain`, `RemoveDomain`) re-routes at once through
-`Deployer.ChangeDomains`: each serving Domain the App has then serves the
+`Serving.ChangeDomains` (see App Nodes): each serving Domain the App has then serves the
 live Deployment, each redirect answers a 308 to its target (a serving
 Domain of the same App, so redirects never chain; over `https://` when
 the target has a Certificate, else `http://`), and one removed or
 turned off gets no route, so the proxy answers it 404 like an unknown host.
 A Domain that's off stays in the store, so its hostname stays the App's.
-Go-live, recovery and that change hold the same lock, and read the Domains
-under it, so a Deployment that was building during the change goes live on
-the Domains the App has at go-live. An App with no Domain is private: it is
+Go-live, recovery and that change hold the same lock in `Serving`, and
+read the Domains under it, so a Deployment that was building during the
+change goes live on the Domains the App has at go-live. The checks that
+refuse an edit (a DNS conflict, an unusable Origin CA, a redirect target)
+run before it is stored. An App with no Domain is private: it is
 routed nowhere.
 
 An App's Volumes (`AppService.AddVolume`, `UpdateVolume`, `RemoveVolume`)
@@ -175,6 +177,9 @@ the queue starts, so a restart never leaves a deployment stuck:
 - Each **live** deployment's upstream is re-read from Docker
   (`Runtime.Upstream`, i.e. `docker port`), saved if it changed, and its
   route restored. If Docker can't say, the stored upstream is kept.
+  That rebuilds where each App's Domains are served (`Serving`, see
+  App Nodes), which `CertificateService.Recover` and then
+  `DNSService.Recover` follow.
 
 Only then does `serve` ensure the TLS certificate, prune expired sessions
 and start the daily maintenance tick, and last start the Node sampler, the
@@ -212,6 +217,14 @@ none is sent to HTTPS. `serve` binds it before the Certificates start.
 - Once a Domain's Certificate is issued, plain HTTP on it gets a 308 to
   `https://` on the same host, path and query. The proxy asks `CertificateService.Lookup` at each
   request, so this starts as the Certificate is issued, with no redeploy.
+  Lookups never wait on an App Node: the lock they take guards only what
+  is in memory, and is never held while an App Node, the disk or
+  Cloudflare is asked. Work on one hostname's files runs in order, work on
+  others doesn't wait for it, and an answer counts only if the Domain
+  hasn't changed meanwhile. So an App Node that is connected but doesn't
+  answer delays only its own Domains, and removing a Domain, turning it
+  off or leaving an authority stops HTTPS at once, its files deleted
+  after.
   No HSTS: a staging Certificate, or going back to none, would lock
   browsers out.
 - The Dashboard Domain (`service.DashboardDomainService`, a single-row
@@ -655,9 +668,41 @@ Dashboard shows as where to point its Domains' DNS.
   sends it its whole table (`NodeDomain`s: the Domains of the Apps live
   there, and those of its Projects' Apps not live anywhere, for their
   Certificates) on each change and each time it connects, since it keeps
-  them in memory only. A moving App stays served on its old Node until
-  it is live on the new one. Health checks run on the Node, where the
+  them in memory only. Health checks run on the Node, where the
   upstream is on its loopback.
+- **Where a Domain is served.** `service.Serving` is the module that
+  answers it, and updates what follows when it changes. Callers say
+  what happened to an App: its Domains changed (`ChangeDomains`, from
+  `AppService`), it went live (`WentLive`), it moved with nothing live
+  (`Moved`) or it was deleted (`Deleted`, all three from the
+  Deployer). `Serving` then updates the routes, the Certificates
+  (`CertificateService`) and the managed DNS records (`DNSService`),
+  in that order; those two modules keep their own jobs and only ask
+  `Serving.Node` where a Domain is. The composition package wires them
+  to it (`Serving.Follow`). The answer for every
+  App: the App Node its App is live on (a stopped App still counts), or
+  its Project's App Node when nothing is live. Routes, Certificates and
+  managed DNS records all follow it; neither Certificates nor DNS
+  records work it out from the Project. So an App moved to a Project on
+  another App Node keeps its routes, HTTPS and DNS records on its old
+  Node until a Deployment is live on the new one,
+  whatever the Admin edits and however often Pantalan restarts
+  meanwhile; if that Deployment fails, the old Node keeps serving it,
+  and moving the App back leaves it there. At go-live the answer changes
+  first, then each Domain's Certificate is requested on the new Node
+  (the old one stays served until it is issued), and each managed DNS
+  record switches to the new Node's Public IP, but a Domain on
+  Cloudflare Origin CA's only once the new Node holds its Certificate,
+  since Cloudflare's proxy would fail on a Node without it. Anything
+  else that writes a managed record meanwhile (a Domain added or its
+  conflicting records replaced, the Cloudflare Connection saved, a
+  restart, the new Node's Node agent connecting) points it at the Node
+  serving the Domain, as does a failed write's retry, read when the
+  retry runs. An App moved with nothing live gets its Certificates and
+  DNS records on the new Project's App Node at once (`Serving.Moved`). The Public IP the
+  API shows for an App is still its Project's App Node's. The answer is kept in memory, rebuilt by `Deployer.Recover` (`Serving.Restore`) at
+  startup before Certificates are taken up, and reading it never waits
+  for a route change, an App Node or Cloudflare.
 - **The link's endpoints**, beside `/docker`: `/reading` (host and
   Docker readings), `/domains` (the table), `/health` (wait for an
   upstream), `/certificate` (obtain, read, forget one), `/traffic`
@@ -669,6 +714,19 @@ Dashboard shows as where to point its Domains' DNS.
   Node to connect again rather than failing. Deployments a restart cut
   off there are failed at startup, and their containers removed once the
   Node agent is back.
+- **An App Node that can't be asked.** Asked which Certificate it holds
+  for a Domain, an App Node holds one, holds none (its Node agent answers
+  404), or couldn't be asked: not connected, or no answer within 10
+  seconds. That last may still hold one, so its Domain's Certificate
+  stays pending, with no failure, no Notification and nothing requested
+  or signed. It is asked again after the delays a failed request waits
+  (5 minutes doubling to an hour) and at once when its Node agent
+  connects; then a Certificate it holds is served, and one it doesn't is
+  requested. Removing, turning off or changing the Domain stops that.
+  The daily expiry check keeps the last known expiry of a Certificate
+  whose App Node couldn't be asked, and leaves that App Node's other
+  Domains for the next day's check, so it waits once, not once per
+  Domain, while other App Nodes' Domains are still checked.
 - **Capacity.** `GET /api/v1/databases/capacity?project_id=` gives the
   CPUs and memory of the Project's App Node and what its Databases and
   Apps have committed; 400 on `project_id` for an unknown Project.
@@ -983,7 +1041,7 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the route, containers, images and Deployment Logs, so it needs the runtime, the router and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |

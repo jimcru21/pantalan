@@ -44,27 +44,9 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	}
 
 	// Stop serving first: each Domain's route and HTTPS, and any other
-	// route to the live container.
-	d.routing.Lock()
-	live, wasServing := d.serving[app.ID]
-	delete(d.serving, app.ID)
-	for _, dom := range app.Domains {
-		d.deps.Router.RemoveRoute(dom.Hostname)
-	}
-	if wasServing {
-		d.pushDomains(ctx, live.node)
-	}
-	for _, dep := range deps {
-		if dep.Status == domain.DeploymentLive && dep.Upstream != "" && domain.IsFirstNode(dep.NodeID) {
-			d.deps.Router.RemoveRoutesTo(dep.Upstream)
-		}
-	}
-	d.routing.Unlock()
-	for _, dom := range app.Domains {
-		if err := d.deps.Certificates.Drop(ctx, app.ProjectID, dom.Hostname); err != nil {
-			return err
-		}
-		d.deps.DNS.Drop(ctx, dom.Hostname)
+	// route to the live container; then its Certificates and DNS records.
+	if err := d.deps.Serving.Deleted(ctx, app, deps); err != nil {
+		return err
 	}
 	// On every App Node it ran on: the first Node, which also keeps the
 	// images it built, the one its Project is on, and any it moved from.

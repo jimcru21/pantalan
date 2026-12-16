@@ -7,6 +7,23 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- An App Node that is connected but doesn't answer no longer stalls
+  HTTPS and plain HTTP for every App on this Node and the Dashboard
+  Domain, for up to 10 seconds at a time.
+- A Domain whose App Node doesn't answer when asked which Certificate it
+  holds now stays pending and is asked again, instead of getting a new
+  Certificate requested, and with Cloudflare Origin CA signed, that it
+  may not need.
+- Editing an App's Domains, or restarting Pantalan, while the App moves
+  to a Project on another App Node no longer loses its Domains' HTTPS:
+  they stay served, over HTTPS too, on the App Node the App is live on
+  until it is live on the new one.
+- A moving App's DNS records no longer point at its new App Node before
+  the App is live there, and one on Cloudflare Origin CA switches only
+  once the new App Node holds its Certificate.
+
 ## [0.6.0] - 2026-12-15
 
 Projects can run on more than one server, App Nodes, and the Dashboard

@@ -43,6 +43,32 @@ func (s *seam) originDomain(hostname string) string {
 	return app
 }
 
+func TestAnOriginCADomainRemovedWhileItsCertificateIsSignedKeepsNoCertificate(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	release := s.cloudflare.stick("SignOriginCertificate")
+	defer release()
+	if got := s.addDomainOn(app, "shop.example.com", originCA); got.status != http.StatusCreated {
+		t.Fatalf("add shop.example.com on %s = %d %s, want 201", originCA, got.status, got.body)
+	}
+	s.cloudflare.waitAsked(t)
+
+	removed := inBackground(func() response { return s.removeDomain(app, "shop.example.com") })
+	time.Sleep(10 * time.Millisecond)
+	release()
+
+	if r := waitFor(t, removed); r.status != http.StatusOK {
+		t.Fatalf("remove shop.example.com = %d %q, want 200", r.status, r.body)
+	}
+	time.Sleep(10 * time.Millisecond) // for a signing that were to go on
+	if _, held, _ := s.certs.Held(t.Context(), "shop.example.com", originCA); held {
+		t.Error("the first Node holds an Origin CA Certificate for the removed shop.example.com")
+	}
+	if signed, revoked := s.cloudflare.originCertificates(); len(signed) != len(revoked) {
+		t.Errorf("Cloudflare signed %q and revoked %q, want every Certificate signed revoked", signed, revoked)
+	}
+}
+
 // waitForRevoked waits for Cloudflare to have revoked the Origin CA
 // certificates with serials want, and no other.
 func (s *seam) waitForRevoked(want ...string) {

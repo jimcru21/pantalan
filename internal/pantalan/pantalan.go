@@ -253,8 +253,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.PublicIP != nil {
 		firstNodeIP = e.PublicIP.IP
 	}
-	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, FirstNodeIP: firstNodeIP, Notifications: notifications, After: e.After, Log: log})
-	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
+	serving := service.NewServing(service.ServingDeps{Apps: store, Projects: store, Router: e.Router, Nodes: nodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
+	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, Serving: serving, FirstNodeIP: firstNodeIP, Notifications: notifications, After: e.After, Log: log})
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
+	serving.Follow(certificates, dns)
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Trusted: certificates.DashboardServed, Now: e.Now})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
@@ -269,10 +271,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Runtime:       runtime,
 		Runtimes:      runtimes,
 		Health:        e.Health,
-		Router:        e.Router,
 		Nodes:         nodes,
-		Certificates:  certificates,
-		DNS:           dns,
+		Serving:       serving,
 		Scheduler:     e.Queue,
 		Projects:      store,
 		Notifications: notifications,
@@ -318,7 +318,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
 	// their order and nothing new starts while interrupted ones are
-	// cleaned up. Then the Domains' Certificates (requesting those
+	// cleaned up; that rebuilds where each App's Domains are served
+	// (Serving), which they follow. Then the Domains' Certificates (requesting those
 	// missing) and DNS records, the Databases and session pruning; last the workers.
 	if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
 		return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)
@@ -355,7 +356,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
-	r.Apps = service.NewAppService(store, store, deployer, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
+	r.Apps = service.NewAppService(store, store, deployer, serving, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
 		_, d, err := runtimes.Docker(ctx, node)
 		if err != nil {
 			return 0, 0, err

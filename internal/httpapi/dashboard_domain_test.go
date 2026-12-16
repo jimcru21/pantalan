@@ -118,7 +118,7 @@ func TestChangingOrRemovingTheDashboardDomainStopsServingTheOldHostnameAndDelete
 	if routes := s.router.table(); routes["old.test"] != "" || routes["new.test"] != "dashboard" {
 		t.Errorf("routes after the change = %v, want only new.test, to the Dashboard", routes)
 	}
-	if _, held := s.certs.Held(t.Context(), "old.test", domain.AuthorityLetsEncrypt); held {
+	if _, held, _ := s.certs.Held(t.Context(), "old.test", domain.AuthorityLetsEncrypt); held {
 		t.Error("the old hostname's Certificate is still held")
 	}
 	s.certs.issue(t, "new.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
@@ -131,7 +131,7 @@ func TestChangingOrRemovingTheDashboardDomainStopsServingTheOldHostnameAndDelete
 	if routes := s.router.table(); len(routes) != 0 {
 		t.Errorf("routes after removing it = %v, want none", routes)
 	}
-	if _, held := s.certs.Held(t.Context(), "new.test", domain.AuthorityLetsEncrypt); held {
+	if _, held, _ := s.certs.Held(t.Context(), "new.test", domain.AuthorityLetsEncrypt); held {
 		t.Error("the removed hostname's Certificate is still held")
 	}
 }
