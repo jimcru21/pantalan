@@ -76,6 +76,7 @@ type CertificateService struct {
 	cloudflare    Cloudflare
 	dns           *DNSService
 	nodes         *NodeService
+	serving       *Serving
 	log           *slog.Logger
 	now           func() time.Time
 	after         func(time.Duration) <-chan time.Time
@@ -127,8 +128,10 @@ type CertificateDeps struct {
 	// it is: without it, every Let's Encrypt Domain the first Node serves
 	// is failed and none is requested.
 	NoHTTPS error
-	// Projects say which App Node serves a Domain, and name its Project
-	// in its Notifications; nil has the first Node serve them all.
+	// Serving says which App Node serves a Domain; nil has each served
+	// on its Project's App Node.
+	Serving *Serving
+	// Projects name a Domain's Project in its Notifications.
 	Projects ProjectRepository
 	// Notifications records a Notification for each failed Certificate
 	// request; nil records none.
@@ -143,7 +146,10 @@ type CertificateDeps struct {
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}}
+	if c.serving == nil {
+		c.serving = NewServing(deps.Projects)
+	}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -153,16 +159,16 @@ func NewCertificateService(deps CertificateDeps) *CertificateService {
 	return c
 }
 
-// Recover takes up every Domain's Certificate at startup: one held is
-// issued, and one missing is requested. Call it once, before the
-// listeners run.
+// Recover takes up every Domain's Certificate at startup, on the App
+// Node serving it: one held is issued, and one missing is requested. Call
+// it once, after Serving is rebuilt and before the listeners run.
 func (c *CertificateService) Recover(ctx context.Context) error {
 	apps, err := c.apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
 	}
 	for _, app := range apps {
-		node := projectNode(ctx, c.projects, app.ProjectID)
+		node := c.serving.Node(ctx, app)
 		for _, d := range app.Domains {
 			c.track(ctx, node, d)
 		}
@@ -197,18 +203,19 @@ func (c *CertificateService) certificatesOn(node string) Certificates {
 	return nodeCertificates{nodes: c.nodes, id: node}
 }
 
-// Track takes up d, a Domain of an App in the Project with ID projectID,
-// as it is stored now, on that Project's App Node. A Domain that's on
+// Track takes up d, a Domain of app, as it is stored now, on the App
+// Node serving app (Serving). A Domain that's on
 // with an authority other than none is issued when its Certificate is held,
 // however near its expiry (the daily CheckExpiry judges that), or else
 // requested in the background; Track never waits for that. A failed one
 // is requested again at once, its retries starting over, as is one whose
-// App moved to another App Node. Any other Domain gets no Certificate.
+// App is now served on another App Node. Any other Domain gets no
+// Certificate.
 // Without HTTPS, every Domain that would get one is failed. On an added
 // App Node that can't be reached, it is pending until its Node agent
 // connects.
-func (c *CertificateService) Track(ctx context.Context, projectID string, d domain.Domain) {
-	c.track(ctx, projectNode(ctx, c.projects, projectID), d)
+func (c *CertificateService) Track(ctx context.Context, app domain.App, d domain.Domain) {
+	c.track(ctx, c.serving.Node(ctx, app), d)
 }
 
 func (c *CertificateService) track(ctx context.Context, node string, d domain.Domain) {
@@ -261,24 +268,27 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 }
 
 // Retry requests d's failed Certificate again at once, its retries
-// starting over; d is a Domain of an App in the Project with ID
-// projectID. It is refused for a Domain that's off or on none.
-func (c *CertificateService) Retry(ctx context.Context, projectID string, d domain.Domain) error {
+// starting over; d is a Domain of app. It is refused for a Domain that's
+// off or on none.
+func (c *CertificateService) Retry(ctx context.Context, app domain.App, d domain.Domain) error {
 	switch {
 	case !d.Enabled:
 		return domain.ConflictingField("enabled", "the Domain is off: turn it on to get its Certificate")
 	case !d.GetsCertificate():
 		return domain.ConflictingField("certificate_authority", "the Domain gets no Certificate: pick a Certificate authority")
 	}
-	c.Track(ctx, projectID, d)
+	c.Track(ctx, app, d)
 	return nil
 }
 
-// Drop stops HTTPS for hostname, a Domain removed of an App in the
-// Project with ID projectID, and deletes its Certificates from every
-// authority on the App Node that serves it.
-func (c *CertificateService) Drop(ctx context.Context, projectID, hostname string) error {
-	node := projectNode(ctx, c.projects, projectID)
+// Drop stops HTTPS for hostname, a Domain removed of app, and deletes
+// its Certificates from every authority on the App Node that holds them.
+func (c *CertificateService) Drop(ctx context.Context, app domain.App, hostname string) error {
+	return c.drop(ctx, c.serving.Node(ctx, app), hostname)
+}
+
+// drop is Drop for a Domain served on App Node node.
+func (c *CertificateService) drop(ctx context.Context, node, hostname string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r, ok := c.hosts[hostname]; ok {
@@ -304,11 +314,11 @@ func (c *CertificateService) Drop(ctx context.Context, projectID, hostname strin
 }
 
 // Revoke deletes the Cloudflare Origin CA Certificate of hostname, a
-// Domain of an App in the Project with ID projectID that has left that
-// authority, from its App Node, and has Cloudflare revoke it in the
-// background. A failure is logged, and blocks nothing.
-func (c *CertificateService) Revoke(ctx context.Context, projectID, hostname string) {
-	node := projectNode(ctx, c.projects, projectID)
+// Domain of app that has left that authority, from its App Node, and has
+// Cloudflare revoke it in the background. A failure is logged, and blocks
+// nothing.
+func (c *CertificateService) Revoke(ctx context.Context, app domain.App, hostname string) {
+	node := c.serving.Node(ctx, app)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if r, ok := c.hosts[hostname]; ok {
@@ -587,7 +597,7 @@ func (c *CertificateService) DropDashboard(ctx context.Context, hostname string)
 		c.dashboard = ""
 	}
 	c.mu.Unlock()
-	return c.Drop(ctx, "", hostname)
+	return c.drop(ctx, domain.FirstNodeID, hostname)
 }
 
 // DashboardCertificate is how the Certificate of hostname, the Dashboard
