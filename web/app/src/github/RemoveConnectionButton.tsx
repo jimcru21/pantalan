@@ -3,7 +3,6 @@ import type { GitHubConnection } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import { buttonClass, FormAlert } from "@/components/form";
-import { cn } from "@/lib/utils";
 
 /**
  * A Connection's Remove: a dialog with a fixed confirmation, allowed even
@@ -54,7 +53,7 @@ export function RemoveConnectionButton({
               type="button"
               onClick={() => confirm(close)}
               disabled={remove.isPending}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Connection"}

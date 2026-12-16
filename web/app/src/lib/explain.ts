@@ -50,6 +50,19 @@ const certificateErrors: [RegExp, string][] = [
   ],
 ];
 
+const releaseCheckErrors: [RegExp, string][] = [
+  [/rate limit/i, "GitHub's API rate limit was reached. Check again later."],
+  [
+    /no such host|server misbehaving|lookup|dial tcp|timeout|connection refused|network is unreachable/i,
+    "Pantalan couldn't reach GitHub: check the Node's DNS and outbound network.",
+  ],
+];
+
+/** A failed check for a newer Release in plain words; undefined for one not known here. */
+export function explainReleaseCheckError(error: string | undefined): string | undefined {
+  return error ? releaseCheckErrors.find(([re]) => re.test(error))?.[1] : undefined;
+}
+
 /** A failed Certificate's error in plain words; undefined for one not known here. */
 export function explainCertificateError(error: string | undefined): string | undefined {
   return error ? certificateErrors.find(([re]) => re.test(error))?.[1] : undefined;

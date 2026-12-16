@@ -4,5 +4,9 @@ const base = "https://github.com/jimcru21/pantalan/blob/main/docs/";
 export const docs = {
   firewall: `${base}installation.md#firewall`,
   adminAccount: `${base}administration.md#admin-account`,
+  dashboardDomain: `${base}administration.md#dashboard-domain`,
+  upgrades: `${base}administration.md#upgrades`,
+  // Cloudflare's own page for making an API token; the docs have no Cloudflare section.
+  cloudflareTokens: "https://dash.cloudflare.com/profile/api-tokens",
   buildNode: `${base}installation.md#add-a-build-node`,
 };

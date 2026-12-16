@@ -6,7 +6,6 @@ import { forgetProject, useDeleteProject } from "@/api/projects";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import { buttonClass, FormAlert } from "@/components/form";
-import { cn } from "@/lib/utils";
 
 /**
  * The Project page's Delete: a dialog to confirm. Success lands on the
@@ -55,11 +54,7 @@ export function DeleteProjectButton({ project }: { project: Project }) {
             <button type="button" onClick={close} className={buttonClass.secondary}>
               Cancel
             </button>
-            <button
-              type="submit"
-              disabled={del.isPending}
-              className={cn(buttonClass.primary, "bg-destructive")}
-            >
+            <button type="submit" disabled={del.isPending} className={buttonClass.dangerConfirm}>
               {del.isPending && <Spinner />}
               {del.isPending ? "Deleting…" : "Delete Project"}
             </button>

@@ -175,7 +175,7 @@ export function Shell() {
           {upgrade && (
             <RailTip collapsed={collapsed} tip={`Pantalan ${version}`}>
               <Link
-                to="/settings"
+                to="/settings#upgrades"
                 aria-label={`Pantalan ${version}`}
                 className={cn(navItem, "relative text-xs text-sidebar-foreground/70")}
               >

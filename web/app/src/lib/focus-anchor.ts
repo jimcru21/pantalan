@@ -3,12 +3,13 @@ import { useLocation } from "react-router";
 
 /**
  * On a page opened at an anchor (#source), scrolls to the element with
- * that ID and focuses its first field, once it has one.
+ * that ID and focuses its first field, once it has one. `ready`: false
+ * while what comes above the anchor still loads and would push it down.
  */
-export function useFocusAnchor() {
+export function useFocusAnchor(ready = true) {
   const { hash, key } = useLocation();
   useEffect(() => {
-    const panel = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    const panel = hash && ready ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
     if (!panel) return;
     panel.scrollIntoView?.({ block: "start" });
     const focusFirst = () => {
@@ -21,5 +22,5 @@ export function useFocusAnchor() {
     const watch = new MutationObserver(() => focusFirst() && watch.disconnect());
     watch.observe(panel, { childList: true, subtree: true });
     return () => watch.disconnect();
-  }, [hash, key]);
+  }, [hash, key, ready]);
 }

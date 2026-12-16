@@ -1,22 +1,71 @@
-import { NotificationWebhookPanel } from "@/notifications/NotificationWebhookPanel";
+import type { ReactNode } from "react";
+import { useCloudflareConnection } from "@/api/cloudflare";
+import { useDashboardDomain } from "@/api/dashboard-domain";
+import { useUpgrade } from "@/api/upgrade";
+import { Release } from "@/components/release";
+import { useFocusAnchor } from "@/lib/focus-anchor";
 import { CloudflareConnectionPanel } from "@/settings/CloudflareConnectionPanel";
 import { DashboardDomainPanel } from "@/settings/DashboardDomainPanel";
 import { PasswordPanel } from "@/settings/PasswordPanel";
 import { UpgradesPanel } from "@/settings/UpgradesPanel";
-import { Page } from "@/shell/Page";
+import { MetaReserve, Page } from "@/shell/Page";
 
 /**
- * The Dashboard's settings: the Admin's Password first, then Upgrades, the
- * Dashboard Domain, the Cloudflare Connection and the Notification Webhook.
+ * The Dashboard's settings, one row each: Upgrades, the Dashboard Domain,
+ * the Cloudflare Connection and the Admin's Password. The header says what
+ * is set now. Each row is an anchor (#upgrades, #dashboard-domain,
+ * #cloudflare, #password) that Notifications link to.
  */
 export function SettingsPage() {
+  // Scrolls to an anchor once the rows above it are read and have their height.
+  const reads = [useUpgrade(), useDashboardDomain(), useCloudflareConnection()];
+  useFocusAnchor(reads.every((q) => !q.isPending));
   return (
-    <Page title="Settings">
-      <PasswordPanel />
-      <UpgradesPanel />
-      <DashboardDomainPanel />
-      <CloudflareConnectionPanel />
-      <NotificationWebhookPanel />
+    <Page title="Settings" meta={<Summary />}>
+      <div className="grid max-w-[60.5rem] divide-y">
+        <UpgradesPanel />
+        <DashboardDomainPanel />
+        <CloudflareConnectionPanel />
+        <PasswordPanel />
+      </div>
     </Page>
+  );
+}
+
+/** The Release, the Dashboard Domain and the Cloudflare account, as read so far. */
+function Summary() {
+  const upgrade = useUpgrade().data;
+  const domain = useDashboardDomain().data;
+  const cloudflare = useCloudflareConnection().data;
+  const facts: [string, ReactNode][] = [];
+  if (upgrade)
+    facts.push([
+      "Release",
+      <>
+        <Release name={upgrade.running} />
+        {upgrade.newer && (
+          <>
+            , <Release name={upgrade.latest} /> available
+          </>
+        )}
+      </>,
+    ]);
+  if (domain)
+    facts.push([
+      "Dashboard Domain",
+      domain.hostname ? <span className="font-mono text-code">{domain.hostname}</span> : "None",
+    ]);
+  if (cloudflare)
+    facts.push(["Cloudflare", cloudflare.connection?.account_name ?? "Not connected"]);
+  if (!facts.length) return <MetaReserve />;
+  return (
+    <dl className="m-0 flex min-h-5 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground">
+      {facts.map(([term, value]) => (
+        <div key={term} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+          <dt className="whitespace-nowrap">{term}</dt>
+          <dd className="m-0 min-w-0 text-foreground [overflow-wrap:anywhere]">{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

@@ -18,43 +18,54 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { Time } from "@/components/time";
+import { docs } from "@/lib/docs";
 import { explainCertificateError } from "@/lib/explain";
 import { cn } from "@/lib/utils";
+import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 /**
  * The Dashboard Domain: the one public hostname the Dashboard is served
- * at over HTTPS, with a Let's Encrypt Certificate. Sets, changes and
- * removes it, with its Certificate's status and the DNS record it needs.
- * Changing or removing the hostname the browser is on asks first: the
- * page stops answering there.
+ * at over HTTPS, with a Let's Encrypt Certificate. Shows it with its
+ * Certificate's status, then sets it, or changes or removes it. Changing or
+ * removing a set hostname always asks first: it stops serving the
+ * Dashboard at once, and GitHub Connections sending pushes to it get none.
  */
 export function DashboardDomainPanel() {
-  const current = useDashboardDomain().data;
+  const query = useDashboardDomain();
+  const current = query.data;
   const save = useSetDashboardDomain();
   const remove = useRemoveDashboardDomain();
+  const [editing, setEditing] = useState(false);
   const [hostname, setHostname] = useState("");
   // The change waiting for the Admin's yes: a hostname, or null to remove.
   const [asking, setAsking] = useState<string | null | undefined>(undefined);
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(save.error, ["hostname"]);
-  const browsingOnIt = !!current?.hostname && window.location.hostname === current.hostname;
+  const set = !!current?.hostname;
 
   function apply(next: string | null) {
     if (next === null) remove.mutate();
     else
       save.mutate(
         { hostname: next },
-        { onSuccess: () => setHostname(""), onError: (err) => focusFieldOf(form.current, err) },
+        {
+          onSuccess: () => {
+            setHostname("");
+            setEditing(false);
+          },
+          onError: (err) => focusFieldOf(form.current, err),
+        },
       );
   }
 
   function change(next: string | null) {
     save.reset();
     remove.reset();
-    if (browsingOnIt) setAsking(next);
+    const wanted = next?.trim().toLowerCase();
+    // An empty or unchanged hostname goes straight to the server's check.
+    if (set && (next === null || (wanted && wanted !== current?.hostname))) setAsking(next);
     else apply(next);
   }
 
@@ -63,79 +74,125 @@ export function DashboardDomainPanel() {
     change(hostname);
   }
 
+  function cancel() {
+    save.reset();
+    setHostname("");
+    setEditing(false);
+  }
+
   return (
-    <Panel
+    <SettingsSection
+      id="dashboard-domain"
       title="Dashboard Domain"
-      action={
-        current?.hostname && (
-          <button
-            type="button"
-            disabled={remove.isPending}
-            onClick={() => change(null)}
-            className={buttonClass.secondary}
-          >
-            {remove.isPending && <Spinner className="mr-2" />}
-            Remove
-          </button>
-        )
-      }
-    >
-      <div className="grid gap-1 border-b px-4 py-3 text-meta text-muted-foreground">
-        <p className="m-0">
+      description={
+        <p>
           A public hostname for the Dashboard, served over HTTPS with a Let's Encrypt Certificate.
           The Dashboard stays reachable at this Node's address too.
         </p>
-        {current && <CurrentDomain d={current} />}
-        {remove.error && (
-          <p role="alert" className="m-0 text-destructive">
-            Couldn't remove the Dashboard Domain: {remove.error.message}
-          </p>
-        )}
-      </div>
-      <form ref={form} noValidate onSubmit={submit} className="grid gap-3 px-4 py-3">
-        {other && <FormAlert>{other}</FormAlert>}
-        <Field
-          label={current?.hostname ? "New hostname" : "Hostname"}
-          error={byField.hostname}
-          hint={
-            current?.public_ip
-              ? `Point its DNS A record at ${current.public_ip}, this Node's Public IP, before you save.`
-              : "Point its DNS at this Node's Public IP before you save."
-          }
-        >
-          {(c) => (
-            <input
-              {...c}
-              name="hostname"
-              value={hostname}
-              onChange={(e) => setHostname(e.target.value)}
-              placeholder="pantalan.example.com"
-              autoComplete="off"
-              spellCheck={false}
-              className={cn(inputClass, "font-mono")}
-            />
+      }
+      learn={{ href: docs.dashboardDomain, label: "How the Dashboard Domain works" }}
+      api="/api/v1/dashboard-domain"
+    >
+      {!current ? (
+        <Reading query={query} what="the Dashboard Domain" />
+      ) : (
+        <>
+          <div className="grid gap-3 px-4 py-3 text-meta">
+            <CurrentDomain d={current} />
+            {current.stranded_connections.length > 0 && <Stranded d={current} />}
+            {(save.isSuccess || remove.isSuccess) && !editing && (
+              <p role="status" className="m-0 text-muted-foreground">
+                {remove.isSuccess ? "Dashboard Domain removed." : "Dashboard Domain set."}
+              </p>
+            )}
+            {remove.error && (
+              <p role="alert" className="m-0 text-destructive">
+                Couldn't remove the Dashboard Domain: {remove.error.message}
+              </p>
+            )}
+            {set && !editing && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    save.reset();
+                    remove.reset();
+                    setEditing(true);
+                  }}
+                  className={buttonClass.secondary}
+                >
+                  Change hostname
+                </button>
+                <button
+                  type="button"
+                  disabled={remove.isPending}
+                  onClick={() => change(null)}
+                  aria-label="Remove Dashboard Domain"
+                  className={cn(buttonClass.danger, "ms-auto")}
+                >
+                  {remove.isPending && <Spinner />}
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+          {(!set || editing) && (
+            <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
+              {other && <FormAlert>{other}</FormAlert>}
+              <Field
+                label={set ? "New hostname" : "Hostname"}
+                error={byField.hostname}
+                hint={
+                  current.public_ip ? (
+                    <>
+                      Point its DNS A record at{" "}
+                      <span className="font-mono text-code">{current.public_ip}</span>, this Node's
+                      Public IP, before you save.
+                    </>
+                  ) : (
+                    "Point its DNS at this Node's Public IP before you save."
+                  )
+                }
+              >
+                {(c) => (
+                  <input
+                    {...c}
+                    name="hostname"
+                    value={hostname}
+                    onChange={(e) => setHostname(e.target.value)}
+                    placeholder="pantalan.example.com"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoFocus={editing}
+                    className={cn(inputClass, "font-mono")}
+                  />
+                )}
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
+                  {save.isPending && <Spinner />}
+                  {set ? "Change" : "Set"}
+                </button>
+                {editing && (
+                  <button type="button" onClick={cancel} className={buttonClass.secondary}>
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
           )}
-        </Field>
-        <div>
-          <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
-            {save.isPending && <Spinner />}
-            {current?.hostname ? "Change" : "Set"}
-          </button>
-        </div>
-      </form>
-      {current && current.stranded_connections.length > 0 && <Stranded d={current} />}
-      {current && (
-        <ConfirmLeaving
-          d={current}
-          next={asking}
-          onClose={() => setAsking(undefined)}
-          onConfirm={(next) => {
-            setAsking(undefined);
-            apply(next);
-          }}
-        />
+          <ConfirmChange
+            d={current}
+            next={asking}
+            onClose={() => setAsking(undefined)}
+            onConfirm={(next) => {
+              setAsking(undefined);
+              apply(next);
+            }}
+          />
+        </>
       )}
-    </Panel>
+    </SettingsSection>
   );
 }
 
@@ -191,7 +248,7 @@ function CurrentDomain({ d }: { d: DashboardDomain }) {
 /** The GitHub Connections whose pushes still go to a hostname the Dashboard Domain had. */
 function Stranded({ d }: { d: DashboardDomain }) {
   return (
-    <div role="alert" className="mx-4 mb-3 rounded-sm bg-destructive-soft px-3 py-2.5 text-meta">
+    <div className="rounded-sm bg-destructive-soft px-3 py-2.5">
       <p className="m-0 text-destructive">
         These GitHub Connections send their pushes to a hostname that is no longer the Dashboard
         Domain, so they get none until moved:
@@ -199,7 +256,8 @@ function Stranded({ d }: { d: DashboardDomain }) {
       <ul className="my-1 pl-5">
         {d.stranded_connections.map((c) => (
           <li key={c.id}>
-            {c.account_name} <span className="font-mono text-code">{c.webhook_url}</span>
+            {c.account_name}{" "}
+            <span className="font-mono text-code [overflow-wrap:anywhere]">{c.webhook_url}</span>
           </li>
         ))}
       </ul>
@@ -212,11 +270,12 @@ function Stranded({ d }: { d: DashboardDomain }) {
 }
 
 /**
- * Asks before changing or removing the hostname the browser is on, which
- * stops answering at once. `next` is the new hostname, null to remove,
- * undefined while nothing is asked.
+ * Asks before changing or removing the Dashboard Domain, which stops
+ * serving the Dashboard at once: says where it stays reachable, and when
+ * the browser is on it, that this page stops answering. `next` is the new
+ * hostname, null to remove, undefined while nothing is asked.
  */
-function ConfirmLeaving({
+function ConfirmChange({
   d,
   next,
   onClose,
@@ -231,7 +290,9 @@ function ConfirmLeaving({
   const address = d.public_ip
     ? `https://${d.public_ip.includes(":") ? `[${d.public_ip}]` : d.public_ip}:${d.dashboard_port}`
     : `this Node's address on port ${d.dashboard_port}`;
-  const elsewhere = next ? `${address} or https://${next.trim().toLowerCase()}` : address;
+  const moved = next ? `https://${next.trim().toLowerCase()}` : undefined;
+  const browsingOnIt = window.location.hostname === d.hostname;
+  const mono = (s: string) => <span className="font-mono text-code">{s}</span>;
   return (
     <Modal
       open={next !== undefined}
@@ -246,10 +307,23 @@ function ConfirmLeaving({
           <h2 id={titleId} className="m-0 text-base font-semibold">
             {next === null ? `Remove ${d.hostname}?` : `Move the Dashboard off ${d.hostname}?`}
           </h2>
-          <p id={descriptionId} className="m-0 text-meta">
-            You're using the Dashboard at {d.hostname}, which stops answering at once. Open the
-            Dashboard at {elsewhere} afterwards.
-          </p>
+          <div id={descriptionId} className="grid gap-2 text-meta">
+            <p className="m-0">
+              {browsingOnIt
+                ? "You're using the Dashboard at "
+                : "The Dashboard stops answering at "}
+              {mono(d.hostname)}
+              {browsingOnIt
+                ? ", which stops answering at once. Open the Dashboard at "
+                : " at once. It stays at "}
+              {mono(address)}
+              {moved && <> or {mono(moved)}</>}
+              {browsingOnIt ? " afterwards." : "."}
+            </p>
+            <p className="m-0">
+              GitHub Connections that send their pushes to {mono(d.hostname)} get none until moved.
+            </p>
+          </div>
           <div className="flex justify-end gap-2">
             <button ref={cancel} type="button" onClick={close} className={buttonClass.secondary}>
               Cancel
@@ -257,7 +331,7 @@ function ConfirmLeaving({
             <button
               type="button"
               onClick={() => onConfirm(next ?? null)}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {next === null ? "Remove" : "Change"}
             </button>

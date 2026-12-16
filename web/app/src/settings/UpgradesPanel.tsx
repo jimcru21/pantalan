@@ -10,10 +10,13 @@ import {
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
-import { Facts, Panel } from "@/components/panel";
+import { Facts } from "@/components/panel";
 import { Release } from "@/components/release";
 import { Spinner } from "@/components/spinner";
 import { Time } from "@/components/time";
+import { docs } from "@/lib/docs";
+import { explainReleaseCheckError } from "@/lib/explain";
+import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 const releases = "https://github.com/jimcru21/pantalan/releases";
 // The one manual run of the installer that sets up the root runner's units.
@@ -24,28 +27,23 @@ const installCommand = `curl -fL --max-time 120 -o install.sh ${releases}/latest
  * last Upgrade, and Upgrade to the newest Release.
  */
 export function UpgradesPanel() {
-  const upgrade = useUpgrade().data;
+  const query = useUpgrade();
+  const upgrade = query.data;
   const check = useCheckReleases();
   const last = upgrade?.last_upgrade;
+  const canCheck = upgrade?.cant_upgrade_reason !== CantUpgradeDevel;
+  const canUpgrade = upgrade?.can_upgrade && upgrade.newer && upgrade.state === UpgradeIdle;
   return (
-    <Panel
+    <SettingsSection
+      id="upgrades"
       title="Upgrades"
-      action={
-        upgrade &&
-        upgrade.cant_upgrade_reason !== CantUpgradeDevel && (
-          <button
-            type="button"
-            disabled={check.isPending}
-            onClick={() => check.mutate()}
-            className={buttonClass.secondary}
-          >
-            {check.isPending && <Spinner className="mr-2" />}
-            Check now
-          </button>
-        )
-      }
+      description={<p>The Release this Node runs, and the newest one published on GitHub.</p>}
+      learn={{ href: docs.upgrades, label: "How Upgrades work" }}
+      api="/api/v1/upgrade"
     >
-      {upgrade && (
+      {!upgrade ? (
+        <Reading query={query} what="the Upgrades" />
+      ) : (
         <>
           <Facts
             facts={[
@@ -65,29 +63,48 @@ export function UpgradesPanel() {
                 ? [["Last checked", <Time at={upgrade.checked_at} />] as [string, ReactNode]]
                 : []),
               ...(last
-                ? [["Last Upgrade", <Time at={last.ended_at} />] as [string, ReactNode]]
+                ? [
+                    [
+                      "Last Upgrade",
+                      <>
+                        <Release name={last.from} /> to <Release name={last.to || "?"} />,{" "}
+                        {last.ok ? "" : "failed "}
+                        <Time at={last.ended_at} />
+                      </>,
+                    ] as [string, ReactNode],
+                  ]
                 : []),
             ]}
           />
-          {last && (
+          {last && !last.ok && (
             <div className="grid gap-2 border-t px-4 py-3 text-meta">
-              <p className={last.ok ? "m-0" : "m-0 text-destructive [overflow-wrap:anywhere]"}>
-                <Release name={last.from} /> to <Release name={last.to || "?"} />
-                {last.ok
-                  ? ", done"
-                  : ` failed${last.step ? ` at ${last.step}` : ""}: ${last.error}`}
+              <p className="m-0 font-medium text-destructive">
+                The Upgrade to <Release name={last.to || "?"} /> failed
+                {last.step ? ` at ${last.step}` : ""}. Nothing was rolled back.
               </p>
-              {!last.ok && last.log && (
-                <pre className="m-0 max-h-60 overflow-auto rounded-sm border bg-background px-3 py-2 font-mono text-code whitespace-pre-wrap">
-                  {last.log}
-                </pre>
+              <p className="m-0 font-mono text-code text-destructive [overflow-wrap:anywhere]">
+                {last.error}
+              </p>
+              {last.log && (
+                <>
+                  <p className="m-0 text-muted-foreground">The end of the installer's output:</p>
+                  <pre className="m-0 max-h-60 overflow-auto rounded-sm border bg-background px-3 py-2 font-mono text-code whitespace-pre-wrap">
+                    {last.log}
+                  </pre>
+                </>
               )}
             </div>
           )}
           {upgrade.check_error && (
-            <p className="m-0 border-t px-4 py-3 text-meta text-destructive [overflow-wrap:anywhere]">
-              Couldn't check: {upgrade.check_error}
-            </p>
+            <div className="grid gap-1 border-t px-4 py-3 text-meta text-destructive">
+              <p className="m-0 font-medium">
+                {explainReleaseCheckError(upgrade.check_error) ??
+                  "Couldn't check for a newer Release."}
+              </p>
+              <p className="m-0 font-mono text-code [overflow-wrap:anywhere]">
+                {upgrade.check_error}
+              </p>
+            </div>
           )}
           {upgrade.cant_upgrade_reason === CantUpgradeDevel && (
             <p className="m-0 border-t px-4 py-3 text-meta text-muted-foreground">
@@ -107,22 +124,52 @@ export function UpgradesPanel() {
               </div>
             </div>
           )}
-          {upgrade.can_upgrade && <AutomaticUpgrades automatic={upgrade.automatic} />}
-          {upgrade.can_upgrade && upgrade.newer && upgrade.state === UpgradeIdle && (
-            <div className="border-t px-4 py-3">
-              <UpgradeButton
-                upgrade={upgrade}
-                label={
-                  last && !last.ok && last.to === upgrade.latest
-                    ? "Upgrade again"
-                    : `Upgrade to ${upgrade.latest}`
-                }
-              />
+          {(canUpgrade || canCheck) && (
+            <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
+              {canUpgrade && (
+                <UpgradeButton
+                  upgrade={upgrade}
+                  label={
+                    last && !last.ok && last.to === upgrade.latest
+                      ? "Upgrade again"
+                      : `Upgrade to ${upgrade.latest}`
+                  }
+                />
+              )}
+              {canCheck && (
+                <button
+                  type="button"
+                  disabled={check.isPending}
+                  onClick={() => check.mutate()}
+                  className={buttonClass.secondary}
+                >
+                  {check.isPending && <Spinner />}
+                  Check now
+                </button>
+              )}
+              {check.isSuccess && !upgrade.check_error && (
+                <p role="status" className="m-0 text-meta text-muted-foreground">
+                  Checked just now:{" "}
+                  {upgrade.newer ? (
+                    <>
+                      <Release name={upgrade.latest} /> is available.
+                    </>
+                  ) : (
+                    "up to date."
+                  )}
+                </p>
+              )}
+              {check.error && (
+                <p role="alert" className="m-0 text-meta text-destructive">
+                  Couldn't check: {check.error.message}
+                </p>
+              )}
             </div>
           )}
+          {upgrade.can_upgrade && <AutomaticUpgrades automatic={upgrade.automatic} />}
         </>
       )}
-    </Panel>
+    </SettingsSection>
   );
 }
 
@@ -168,8 +215,9 @@ function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) 
           </h2>
           <div id={descriptionId} className="grid gap-2 text-meta">
             <p className="m-0">
-              Pantalan runs {upgrade.latest}'s installer as root. The Dashboard restarts and reloads
-              on its own. Nothing is rolled back if it fails.
+              Pantalan runs <Release name={upgrade.latest} />
+              's installer as root. The Dashboard restarts and reloads on its own. Nothing is rolled
+              back if it fails.
             </p>
             <p className="m-0">
               Read{" "}
@@ -179,7 +227,8 @@ function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) 
                 rel="noreferrer"
                 className="text-primary"
               >
-                {upgrade.latest}'s changelog
+                <Release name={upgrade.latest} />
+                's changelog
               </a>{" "}
               first, and any "Upgrading from" steps in it.
             </p>

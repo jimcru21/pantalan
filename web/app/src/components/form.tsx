@@ -24,6 +24,8 @@ export const buttonClass = {
   /** For what takes something down or away (Stop, Delete): red, so it never reads as Restart or Rename. */
   danger: `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-destructive/40 bg-card px-3.5 py-2 font-medium text-destructive no-underline enabled:hover:bg-destructive-soft disabled:cursor-default disabled:opacity-60 ${focusRing}`,
   dangerSmall: `inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border border-destructive/40 bg-card px-2.5 py-1 text-meta font-medium text-destructive no-underline enabled:hover:bg-destructive-soft disabled:cursor-default disabled:opacity-60 ${focusRing}`,
+  /** The confirm button of a dialog that stops or deletes: solid red, its last step. The opener is `danger`. */
+  dangerConfirm: `inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm border border-transparent bg-destructive px-3.5 py-2 font-semibold text-primary-foreground no-underline transition-[filter] duration-(--duration-hover) enabled:hover:brightness-110 disabled:cursor-default disabled:opacity-70 ${focusRing}`,
   small: `inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-sm border bg-card px-2.5 py-1 text-meta font-medium text-foreground no-underline enabled:hover:bg-secondary disabled:cursor-default disabled:opacity-60 ${focusRing}`,
   icon: `grid size-8 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-default disabled:opacity-60 ${focusRing}`,
 };

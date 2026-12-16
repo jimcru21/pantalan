@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   useCheckCloudflareToken,
   useCloudflareConnection,
@@ -21,9 +21,11 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { Facts, Panel } from "@/components/panel";
+import { Facts } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
+import { docs } from "@/lib/docs";
 import { cn } from "@/lib/utils";
+import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 // What a token lacking each permission keeps Pantalan from doing.
 const lacking: Record<CloudflarePermission, string> = {
@@ -38,47 +40,82 @@ const lacking: Record<CloudflarePermission, string> = {
  * sees. A pasted token is checked at once; the token is never shown back.
  */
 export function CloudflareConnectionPanel() {
-  const current = useCloudflareConnection().data;
+  const query = useCloudflareConnection();
+  const current = query.data;
   const conn = current?.connection;
   const [replacing, setReplacing] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   return (
-    <Panel
+    <SettingsSection
+      id="cloudflare"
       title="Cloudflare Connection"
-      action={conn && <RemoveButton domains={current.domains} />}
+      description={
+        <>
+          <p>
+            An API token for one Cloudflare account. Pantalan keeps the DNS records of the Domains
+            in the zones the token sees, and touches no other record.
+          </p>
+          <p>
+            The token needs {CloudflareDNSEdit}. With {CloudflareSSLEdit}, Domains can use
+            Cloudflare Origin CA; with {CloudflareZoneSettingsRead}, Pantalan checks a zone's SSL
+            mode.
+          </p>
+        </>
+      }
+      learn={{ href: docs.cloudflareTokens, label: "Make a token in Cloudflare" }}
+      api="/api/v1/cloudflare-connection"
     >
-      <div className="grid gap-1 border-b px-4 py-3 text-meta text-muted-foreground">
-        <p className="m-0">
-          An API token for one Cloudflare account. Pantalan keeps the DNS records of the Domains in
-          the zones the token sees, and touches no other record. The token needs DNS Edit.
-        </p>
-        {current && !conn && (
-          <p className="m-0 text-foreground">No Cloudflare Connection is set up.</p>
-        )}
-      </div>
-      {conn && <TokenFacts token={conn} />}
-      {conn && !replacing ? (
-        <div className="px-4 py-3">
-          <button
-            type="button"
-            onClick={() => setReplacing(true)}
-            className={buttonClass.secondary}
-          >
-            Replace token
-          </button>
-        </div>
+      {!current ? (
+        <Reading query={query} what="the Cloudflare Connection" />
       ) : (
-        current && <TokenForm replacing={!!conn} onDone={() => setReplacing(false)} />
+        <>
+          {conn ? (
+            <TokenFacts token={conn} domains={current.domains} />
+          ) : (
+            <p className="m-0 px-4 pt-3 text-meta">No Cloudflare Connection is set up.</p>
+          )}
+          {conn && !replacing ? (
+            <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSaved(false);
+                  setReplacing(true);
+                }}
+                className={buttonClass.secondary}
+              >
+                Replace token
+              </button>
+              {saved && (
+                <p role="status" className="m-0 text-meta text-muted-foreground">
+                  Token saved.
+                </p>
+              )}
+              <RemoveButton domains={current.domains} />
+            </div>
+          ) : (
+            <TokenForm
+              replacing={!!conn}
+              onDone={(ok) => {
+                setSaved(ok);
+                setReplacing(false);
+              }}
+            />
+          )}
+        </>
       )}
-    </Panel>
+    </SettingsSection>
   );
 }
 
-/** What Cloudflare said a token can do: its account, zones and missing permissions. */
-function TokenFacts({ token }: { token: CloudflareConnection }) {
+/**
+ * What Cloudflare said a token can do: its account, zones and missing
+ * permissions; and for the saved one, the Domains that depend on it.
+ */
+function TokenFacts({ token, domains }: { token: CloudflareConnection; domains?: string[] }) {
   return (
     <Facts
-      className="border-b"
       facts={[
         ["Account", token.account_name],
         [
@@ -93,6 +130,22 @@ function TokenFacts({ token }: { token: CloudflareConnection }) {
             "None: the token sees no zone."
           ),
         ],
+        ...(domains
+          ? [
+              [
+                "Domains",
+                domains.length ? (
+                  <ul className="m-0 list-none p-0 font-mono text-code">
+                    {domains.map((d) => (
+                      <li key={d}>{d}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  "None yet"
+                ),
+              ] as [string, ReactNode],
+            ]
+          : []),
         [
           "Missing permissions",
           token.missing_permissions.length ? (
@@ -111,7 +164,13 @@ function TokenFacts({ token }: { token: CloudflareConnection }) {
 }
 
 /** Pastes a token, which is checked at once, and saves it. */
-function TokenForm({ replacing, onDone }: { replacing: boolean; onDone: () => void }) {
+function TokenForm({
+  replacing,
+  onDone,
+}: {
+  replacing: boolean;
+  onDone: (saved: boolean) => void;
+}) {
   const check = useCheckCloudflareToken();
   const save = useSaveCloudflareConnection();
   const [token, setToken] = useState("");
@@ -126,7 +185,7 @@ function TokenForm({ replacing, onDone }: { replacing: boolean; onDone: () => vo
         onSuccess: () => {
           setToken("");
           check.reset();
-          onDone();
+          onDone(true);
         },
         onError: (err) => focusFieldOf(form.current, err),
       },
@@ -134,7 +193,12 @@ function TokenForm({ replacing, onDone }: { replacing: boolean; onDone: () => vo
   }
 
   return (
-    <form ref={form} noValidate onSubmit={submit} className="grid gap-3 px-4 py-3">
+    <form
+      ref={form}
+      noValidate
+      onSubmit={submit}
+      className={cn("grid gap-3 px-4 py-3", replacing && "border-t")}
+    >
       {other && <FormAlert>{other}</FormAlert>}
       <Field
         label={replacing ? "New API token" : "API token"}
@@ -183,7 +247,7 @@ function TokenForm({ replacing, onDone }: { replacing: boolean; onDone: () => vo
           Save token
         </button>
         {replacing && (
-          <button type="button" onClick={onDone} className={buttonClass.secondary}>
+          <button type="button" onClick={() => onDone(false)} className={buttonClass.secondary}>
             Cancel
           </button>
         )}
@@ -201,7 +265,8 @@ function RemoveButton({ domains }: { domains: string[] }) {
   return (
     <Dialog
       label="Remove"
-      openerClass={buttonClass.dangerSmall}
+      openerLabel="Remove Cloudflare Connection"
+      openerClass={cn(buttonClass.danger, "ms-auto")}
       width="md"
       described
       onOpen={() => remove.reset()}
@@ -239,7 +304,7 @@ function RemoveButton({ domains }: { domains: string[] }) {
               type="button"
               onClick={() => remove.mutate(undefined, { onSuccess: close })}
               disabled={remove.isPending}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Connection"}

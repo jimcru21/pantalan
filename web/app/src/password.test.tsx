@@ -33,9 +33,9 @@ async function openPanel(api: Api = {}) {
 }
 
 describe("the Password panel", () => {
-  it("is first on the Settings page", async () => {
+  it("is last on the Settings page", async () => {
     await openPanel();
-    expect(screen.getAllByRole("region")[0]).toHaveAccessibleName("Password");
+    expect(screen.getAllByRole("region").at(-1)).toHaveAccessibleName("Password");
   });
 
   it("changes the password, then clears its fields and says every other session was signed out", async () => {
@@ -86,6 +86,18 @@ describe("the Password panel", () => {
       "The new passwords don't match.",
     );
     expect(changes(calls)).toHaveLength(0);
+  });
+
+  it("says the new passwords differ on leaving the second field", async () => {
+    const { user, panel } = await openPanel();
+    await user.type(within(panel).getByLabelText("New password"), "correct horse battery staple");
+    await user.type(within(panel).getByLabelText("New password again"), "correct horse");
+    await user.tab();
+
+    const again = within(panel).getByLabelText("New password again");
+    expect(again).toHaveAccessibleDescription("The new passwords don't match.");
+    await user.type(again, " battery staple");
+    expect(again).not.toHaveAccessibleDescription("The new passwords don't match.");
   });
 
   it("shows the server's error beside its field", async () => {

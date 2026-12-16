@@ -6,7 +6,6 @@ import type { App } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
 import { Spinner } from "@/components/spinner";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
-import { cn } from "@/lib/utils";
 
 /**
  * The App page's Delete: a modal dialog that says what deleting removes
@@ -106,7 +105,7 @@ export function DeleteAppButton({ app, deployments }: { app: App; deployments?: 
             <button
               type="submit"
               disabled={!matches || del.isPending}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}
               {del.isPending ? "Deleting…" : "Delete App"}

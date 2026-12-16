@@ -279,7 +279,7 @@ function AppStateButtons({
               </button>
               <button
                 type="button"
-                className={cn(buttonClass.primary, "bg-destructive")}
+                className={buttonClass.dangerConfirm}
                 onClick={() => {
                   close();
                   action.mutate("stop");
