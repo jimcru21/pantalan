@@ -7,6 +7,17 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
+The App Log of an App with long log lines opens in under a second.
+Upgrade from 0.7.0 with Upgrade on the Settings page's Upgrades panel.
+
+### Fixed
+
+- Opening an App whose log has long lines no longer takes about 6 s to
+  show its App Log: a log stream now renders once an animation frame
+  instead of once a line, so the last 200 lines show in one go.
+
 ## [0.7.0] - 2026-12-16
 
 Pantalan keeps Domains' DNS records in Cloudflare, and can get their
@@ -421,7 +432,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/jimcru21/pantalan/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/jimcru21/pantalan/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jimcru21/pantalan/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jimcru21/pantalan/compare/v0.4.1...v0.5.0
