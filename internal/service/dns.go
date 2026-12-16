@@ -109,14 +109,13 @@ func (s *DNSService) Recover(ctx context.Context) error {
 }
 
 // Reached keeps the DNS records of the Domains served on added App Node
-// node once its Node agent has connected, its Public IP now known.
-//
-// shortcut: an Origin CA Domain whose App went live on node switches
-// there before its Certificate does (see Switch); check the move here if
-// that bites.
+// node once its Node agent has connected, its Public IP now known. One
+// that waits for its Certificate (see Switch) is kept only once node
+// holds it; until then, its Certificate being issued there switches it.
 func (s *DNSService) Reached(ctx context.Context, node string) {
 	err := s.keepEach(ctx, func(app domain.App, hostname string) {
-		if s.serving.Node(ctx, app) == node {
+		d, _ := domain.FindDomain(app.Domains, hostname)
+		if s.serving.Node(ctx, app) == node && (!waitsForCertificate(d) || s.serving.certs.servesOn(node, hostname)) {
 			s.Keep(ctx, hostname)
 		}
 	})
@@ -323,10 +322,17 @@ func (s *DNSService) Forget() {
 // Cloudflare's proxy would fail on a Node without it.
 func (s *DNSService) Switch(ctx context.Context, domains []domain.Domain) {
 	for _, d := range domains {
-		if !d.GetsCertificate() || d.CertificateAuthority != domain.AuthorityCloudflareOriginCA {
+		if !waitsForCertificate(d) {
 			s.SwitchDomain(ctx, d.Hostname)
 		}
 	}
+}
+
+// waitsForCertificate reports whether d's record switches to a new App
+// Node only once that Node holds its Certificate: one on Cloudflare
+// Origin CA does.
+func waitsForCertificate(d domain.Domain) bool {
+	return d.GetsCertificate() && isOriginCA(d)
 }
 
 // SwitchDomain points the record Pantalan keeps of Domain hostname at the

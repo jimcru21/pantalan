@@ -138,5 +138,42 @@ func TestAnOriginCADomainWhoseNewNodeCantGetItsCertificateKeepsItsRecordAtTheOld
 	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Proxied: true, Managed: true})
 }
 
+func TestAnOriginCADomainsRecordSwitchesOnlyOnceTheAppNodeItWentLiveOnHoldsItsCertificate(t *testing.T) {
+	const shop, newIP = "shop.example.com", "198.51.100.21"
+	for _, c := range []struct {
+		name  string
+		apart func(s *seam, agent *fakeNodeAgent)
+	}{
+		{"its Node agent connecting again", func(_ *seam, agent *fakeNodeAgent) { agent.cut() }},
+		{"a restart, then its Node agent connecting", func(s *seam, _ *fakeNodeAgent) { s.restart() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := withCloudflare(t)
+			app := s.originDomain(shop)
+			if _, status, failure := s.deployed(app); status != "live" {
+				t.Fatalf("the Deployment = %s %q, want live", status, failure)
+			}
+			node, _, agent := s.readyAppNode("node-b")
+			agent.publicIP.set(nodeBIP)
+			s.backendOn(node)
+			s.otherLiveOn(node)
+			if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", node), "shop"); got.status != http.StatusOK {
+				t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
+			}
+			answer := cantBeAsked(agent)
+			s.runQueued() // live on node-b, which can't say whether it holds shop's Certificate
+
+			c.apart(s, agent)
+			agent.publicIP.set(newIP)
+			s.reconnected(node, agent)
+
+			s.waitPointing(map[string]string{shop: publicIP, "other.example.com": newIP})
+			answer()
+			s.clock.advance(firstRetryDelay)
+			s.waitPointing(map[string]string{shop: newIP, "other.example.com": newIP})
+		})
+	}
+}
+
 // firstRetryDelay is when a failed Certificate request is first retried.
 const firstRetryDelay = 5 * time.Minute

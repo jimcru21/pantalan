@@ -509,13 +509,27 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 }
 
 // issue has r served, its Certificate expiring at expires, and finishes
-// the move it is part of in the background. Call it with c.mu held.
+// the move it is part of in the background: one on Cloudflare Origin CA
+// has its record switch to r's App Node, which it may have waited for
+// (DNSService.Reached), even when the move was forgotten at a restart.
+// Call it with c.mu held.
 func (c *CertificateService) issue(ctx context.Context, hostname string, r *certificateRequest, expires time.Time) {
 	r.cert, r.served = issued(expires), r.authority
-	if r.from != "" {
+	switch {
+	case r.from != "":
 		go c.moved(context.WithoutCancel(ctx), hostname, r.from)
 		r.from = ""
+	case r.authority == domain.AuthorityCloudflareOriginCA:
+		go c.dns.SwitchDomain(context.WithoutCancel(ctx), hostname)
 	}
+}
+
+// servesOn reports whether App Node node serves hostname's Certificate.
+func (c *CertificateService) servesOn(node, hostname string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.hosts[hostname]
+	return ok && r.node == node && r.served == r.authority
 }
 
 // moved finishes the move of Domain hostname from App Node from, now that
