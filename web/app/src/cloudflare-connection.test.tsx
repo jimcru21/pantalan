@@ -49,7 +49,7 @@ describe("the Cloudflare Connection panel", () => {
     expect(await within(panel).findByText("Alice's Account")).toBeInTheDocument();
     expect(within(panel).getByText("example.com")).toBeInTheDocument();
     expect(within(panel).getByText("example.org")).toBeInTheDocument();
-    expect(within(panel).getByText(/SSL and Certificates Edit/)).toBeInTheDocument();
+    expect(within(panel).getByText(/SSL and Certificates Edit: /)).toBeInTheDocument();
   });
 
   it("checks a pasted token, shows what it sees, and saves it", async () => {
@@ -76,7 +76,7 @@ describe("the Cloudflare Connection panel", () => {
     await user.paste("cf-token");
 
     expect(await within(panel).findByText("example.org")).toBeInTheDocument();
-    expect(within(panel).getByText(/Zone Settings Read/)).toBeInTheDocument();
+    expect(within(panel).getByText(/Zone Settings Read: /)).toBeInTheDocument();
     expect(await sent(calls, "POST", "/api/v1/cloudflare-connection/check")).toEqual({
       token: "cf-token",
     });
@@ -133,7 +133,7 @@ describe("the Cloudflare Connection panel", () => {
     await user.click(within(panel).getByRole("button", { name: "Save token" }));
 
     expect(await within(panel).findByRole("button", { name: "Replace token" })).toBeInTheDocument();
-    expect(within(panel).queryByText(/SSL and Certificates Edit/)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/SSL and Certificates Edit: /)).not.toBeInTheDocument();
     expect(await sent(calls, "PUT", "/api/v1/cloudflare-connection")).toEqual({
       token: "wider-token",
     });
@@ -154,7 +154,9 @@ describe("the Cloudflare Connection panel", () => {
     });
     const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
 
-    await user.click(await within(panel).findByRole("button", { name: "Remove" }));
+    await user.click(
+      await within(panel).findByRole("button", { name: "Remove Cloudflare Connection" }),
+    );
     const dialog = await screen.findByRole("dialog", { name: "Remove the Cloudflare Connection?" });
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Remove Connection" }));
@@ -178,7 +180,9 @@ describe("the Cloudflare Connection panel", () => {
     });
     const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
 
-    await user.click(await within(panel).findByRole("button", { name: "Remove" }));
+    await user.click(
+      await within(panel).findByRole("button", { name: "Remove Cloudflare Connection" }),
+    );
     const dialog = await screen.findByRole("dialog", { name: "Remove the Cloudflare Connection?" });
 
     const listed = within(within(dialog).getByRole("list")).getAllByRole("listitem");

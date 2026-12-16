@@ -3,11 +3,12 @@ import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { formatAge } from "@/lib/format";
 import { NotificationLink } from "@/notifications/NotificationLink";
+import { NotificationWebhookPanel } from "@/notifications/NotificationWebhookPanel";
 import { Page } from "@/shell/Page";
 
 /**
- * The Notifications, newest first. Opening the page marks the ones it
- * shows seen.
+ * The Notifications, newest first, then the Notification Webhook that also
+ * sends them. Opening the page marks the ones it shows seen.
  */
 export function NotificationsPage() {
   const query = useShownNotifications();
@@ -37,6 +38,9 @@ export function NotificationsPage() {
           ))}
         </ul>
       )}
+      <div className="max-w-2xl">
+        <NotificationWebhookPanel />
+      </div>
     </Page>
   );
 }

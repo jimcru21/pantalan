@@ -37,6 +37,7 @@ export function Dialog({
   label,
   openerClass,
   openerTitle,
+  openerLabel,
   openerDisabled,
   onOpen,
   ...modal
@@ -44,6 +45,8 @@ export function Dialog({
   label: ReactNode;
   openerClass: string;
   openerTitle?: string;
+  /** The opener's accessible name, when its visible label alone is ambiguous (two "Remove"s). */
+  openerLabel?: string;
   openerDisabled?: boolean;
   onOpen?: () => void;
 } & Omit<ModalProps, "open" | "onClose">) {
@@ -60,6 +63,7 @@ export function Dialog({
           setOpen(true);
         }}
         title={openerTitle}
+        aria-label={openerLabel}
         disabled={openerDisabled}
         className={openerClass}
       >

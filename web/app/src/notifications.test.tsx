@@ -286,11 +286,11 @@ describe("the Notifications panel", () => {
       ["App crashed", "Open storefront", "/apps/app-1"],
       ["Certificate failed", "Open shop.test", "/apps/app-1"],
       ["DNS record failed", "Open shop.example.com", "/apps/app-1"],
-      ["DNS record failed", "Open Cloudflare Connection", "/settings"],
+      ["DNS record failed", "Open Cloudflare Connection", "/settings#cloudflare"],
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],
       ["Node status worse", "Open build-1", "/nodes/b1"],
-      ["Automatic Upgrade failed", "Open Upgrades", "/settings"],
+      ["Automatic Upgrade failed", "Open Upgrades", "/settings#upgrades"],
     ]);
   });
 
@@ -588,29 +588,24 @@ describe("the Notifications page", () => {
 
 describe("the Notification Webhook form", () => {
   function renderPage(api: Api) {
-    return renderApp("/settings", { api: { ...notificationsApi([]), ...api } });
+    return renderApp("/notifications", { api: { ...notificationsApi([]), ...api } });
   }
+  const sending = (host: string) =>
+    screen.findByText((_, el) => el?.textContent === `Sending each Notification to ${host}.`);
 
-  it("is on the Settings page, reached from the sidebar", async () => {
-    const { user } = renderApp("/notifications", { api: notificationsApi([]) });
+  it("is on the Notifications page, under the Notifications", async () => {
+    renderPage(webhookApi());
 
     expect(await screen.findByText("No Notifications yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Notification Webhook" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("link", { name: "Settings" }));
-
-    expect(await screen.findByRole("heading", { name: "Settings", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("region", { name: "Notification Webhook" })).toBeInTheDocument();
   });
 
   it("shows the saved webhook's host, never its URL", async () => {
-    renderPage(webhookApi("discord.com"));
+    const { user } = renderPage(webhookApi("discord.com"));
 
-    const form = await screen.findByRole("region", { name: "Notification Webhook" });
-    expect(
-      await within(form).findByText("Sending each Notification to discord.com."),
-    ).toBeInTheDocument();
-    expect(within(form).getByLabelText("Webhook URL")).toHaveValue("");
+    expect(await sending("discord.com")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Change URL" }));
+    expect(screen.getByLabelText("New webhook URL")).toHaveValue("");
   });
 
   it("saves a URL, then shows its host", async () => {
@@ -620,10 +615,7 @@ describe("the Notification Webhook form", () => {
     await user.type(screen.getByLabelText("Webhook URL"), "https://hooks.slack.com/services/T/B/x");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(
-      await screen.findByText("Sending each Notification to hooks.slack.com."),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText("Webhook URL")).toHaveValue("");
+    expect(await sending("hooks.slack.com")).toBeInTheDocument();
     const put = calls.find((c) => c.method === "PUT");
     expect(await put!.request.json()).toEqual({ url: "https://hooks.slack.com/services/T/B/x" });
   });
@@ -642,14 +634,30 @@ describe("the Notification Webhook form", () => {
     expect(input).toHaveValue("ftp://x");
   });
 
-  it("turns the webhook off when saved empty", async () => {
-    const { user } = renderPage(webhookApi("discord.com"));
-    await screen.findByText("Sending each Notification to discord.com.");
+  it("won't save an empty URL over a set one", async () => {
+    const { user, calls } = renderPage(webhookApi("discord.com"));
+    await user.click(await screen.findByRole("button", { name: "Change URL" }));
 
     await user.click(screen.getByRole("button", { name: "Save" }));
 
+    expect(screen.getByLabelText("New webhook URL")).toHaveAttribute("aria-invalid", "true");
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+  });
+
+  it("turns the webhook off after asking", async () => {
+    const { user, calls } = renderPage(webhookApi("discord.com"));
+    await sending("discord.com");
+
+    await user.click(screen.getByRole("button", { name: "Turn off" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Turn off the Notification Webhook?",
+    });
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Turn off" }));
+
     expect(await screen.findByText("No Notification Webhook is set.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send test message" })).toBeDisabled();
+    const put = calls.find((c) => c.method === "PUT");
+    expect(await put!.request.json()).toEqual({ url: "" });
   });
 
   it("says when the test message was sent", async () => {
@@ -658,7 +666,7 @@ describe("the Notification Webhook form", () => {
       "POST /api/v1/notifications/webhook/test": () => status(204),
     });
 
-    await screen.findByText("Sending each Notification to discord.com.");
+    await sending("discord.com");
     await user.click(screen.getByRole("button", { name: "Send test message" }));
 
     expect(await screen.findByRole("status")).toHaveTextContent("Test message sent.");
@@ -678,7 +686,7 @@ describe("the Notification Webhook form", () => {
         ),
     });
 
-    await screen.findByText("Sending each Notification to discord.com.");
+    await sending("discord.com");
     await user.click(screen.getByRole("button", { name: "Send test message" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(

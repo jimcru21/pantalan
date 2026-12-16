@@ -48,7 +48,7 @@ const kinds: Record<NotificationKind, Kind> = {
     page: (s) =>
       s.app_id
         ? { to: `/apps/${encodeURIComponent(s.app_id)}`, name: s.name }
-        : { to: "/settings", name: "Dashboard Domain" },
+        : { to: "/settings#dashboard-domain", name: "Dashboard Domain" },
   },
   // A removed Domain's has no app_id: Settings shows the Cloudflare Connection.
   [NotificationDNSRecordFailed]: {
@@ -56,7 +56,7 @@ const kinds: Record<NotificationKind, Kind> = {
     page: (s) =>
       s.app_id
         ? { to: `/apps/${encodeURIComponent(s.app_id)}`, name: s.name }
-        : { to: "/settings", name: "Cloudflare Connection" },
+        : { to: "/settings#cloudflare", name: "Cloudflare Connection" },
   },
   [NotificationDashboardCertificateFailed]: {
     title: "Dashboard certificate failed",
@@ -76,7 +76,7 @@ const kinds: Record<NotificationKind, Kind> = {
   // Settings' Upgrades panel shows how it failed.
   [NotificationUpgradeFailed]: {
     title: "Automatic Upgrade failed",
-    page: () => ({ to: "/settings", name: "Upgrades" }),
+    page: () => ({ to: "/settings#upgrades", name: "Upgrades" }),
   },
 };
 

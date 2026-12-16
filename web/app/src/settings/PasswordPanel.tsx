@@ -9,8 +9,9 @@ import {
   FormAlert,
   inputClass,
 } from "@/components/form";
-import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
+import { docs } from "@/lib/docs";
+import { SettingsSection } from "@/settings/SettingsSection";
 import { formatWait, useCountdown } from "@/use-countdown";
 
 const empty = { currentPassword: "", newPassword: "", repeat: "" };
@@ -59,14 +60,30 @@ export function PasswordPanel() {
         name={name}
         type="password"
         value={values[name]}
-        onChange={(e) => setValues((v) => ({ ...v, [name]: e.target.value }))}
+        onChange={(e) => {
+          const next = { ...values, [name]: e.target.value };
+          setValues(next);
+          // Once flagged, the mismatch clears as soon as the two agree.
+          if (mismatch && next.newPassword === next.repeat) setMismatch(false);
+        }}
+        // Says so on leaving the second field, not only on submit.
+        onBlur={
+          name === "repeat"
+            ? () => setMismatch(!!values.repeat && values.repeat !== values.newPassword)
+            : undefined
+        }
         autoComplete={autoComplete}
         className={inputClass}
       />
     );
 
   return (
-    <Panel title="Password">
+    <SettingsSection
+      id="password"
+      title="Password"
+      description={<p>The Admin's password for signing in to the Dashboard.</p>}
+      learn={{ href: docs.adminAccount, label: "Lost it? Reset it on the server" }}
+    >
       <form ref={form} noValidate onSubmit={submit} className="grid gap-3 px-4 py-3">
         {refused
           ? waitLeft > 0 && (
@@ -119,6 +136,6 @@ export function PasswordPanel() {
           )}
         </div>
       </form>
-    </Panel>
+    </SettingsSection>
   );
 }

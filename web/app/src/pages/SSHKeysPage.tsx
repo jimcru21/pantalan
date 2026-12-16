@@ -192,7 +192,7 @@ function DeleteKeyButton({ sshKey }: { sshKey: SSHKey }) {
               type="button"
               disabled={remove.isPending}
               onClick={() => remove.mutate(undefined, { onSuccess: close })}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {remove.isPending && <Spinner />}
               {remove.isPending ? "Deleting…" : "Delete key"}

@@ -218,7 +218,7 @@ function RemoveNodeButton({ node, title }: { node: NodeDetail; title: string }) 
                   },
                 })
               }
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Node"}

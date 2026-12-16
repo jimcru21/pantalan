@@ -38,7 +38,7 @@ describe("the running Release in the sidebar", () => {
 
     const version = await screen.findByRole("link", { name: "Pantalan v1.2.0" });
     expect(version).toHaveTextContent("v1.2.0");
-    expect(version).toHaveAttribute("href", "/settings");
+    expect(version).toHaveAttribute("href", "/settings#upgrades");
   });
 
   it("stays reachable on the collapsed sidebar", async () => {
@@ -47,7 +47,7 @@ describe("the running Release in the sidebar", () => {
 
     expect(screen.getByRole("link", { name: "Pantalan v1.2.0" })).toHaveAttribute(
       "href",
-      "/settings",
+      "/settings#upgrades",
     );
   });
 
@@ -66,7 +66,7 @@ describe("a newer Release in the sidebar", () => {
 
     const version = await screen.findByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" });
     expect(version).toHaveTextContent("v1.3.0 available");
-    expect(version).toHaveAttribute("href", "/settings");
+    expect(version).toHaveAttribute("href", "/settings#upgrades");
   });
 
   it("shows a dot when collapsed", async () => {
@@ -123,8 +123,11 @@ describe("the Upgrades panel", () => {
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     expect(
-      await within(panel).findByText(
-        "Couldn't check: github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
+      await within(panel).findByText("GitHub's API rate limit was reached. Check again later."),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByText(
+        "github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
       ),
     ).toBeInTheDocument();
     expect(panel).toHaveTextContent("Last checked2h ago");
@@ -141,7 +144,9 @@ describe("the Upgrades panel", () => {
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     await user.click(await within(panel).findByRole("button", { name: "Check now" }));
 
-    expect(await within(panel).findByText(/available/)).toBeInTheDocument();
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "Checked just now: v1.3.0 is available.",
+    );
     expect(panel).toHaveTextContent("Newestv1.3.0 available");
     expect(
       await screen.findByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" }),
@@ -154,7 +159,6 @@ describe("the Upgrades panel", () => {
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     expect(await within(panel).findByText("v1.2.0")).toBeInTheDocument();
     expect(within(panel).queryByText(/can't be Upgraded/)).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Notification Webhook" })).toBeInTheDocument();
   });
 
   it("says a development build can't be Upgraded", async () => {
@@ -289,8 +293,7 @@ describe("Upgrading from the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    await waitFor(() => expect(panel).toHaveTextContent("v1.1.0 to v1.2.0, done"));
-    expect(panel).toHaveTextContent("Last Upgrade2h ago");
+    await waitFor(() => expect(panel).toHaveTextContent("Last Upgradev1.1.0 to v1.2.0, 2h ago"));
   });
 
   it("shows where the last Upgrade failed and offers Upgrade again", async () => {
@@ -313,7 +316,7 @@ describe("Upgrading from the Upgrades panel", () => {
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     await waitFor(() =>
       expect(panel).toHaveTextContent(
-        "v1.2.0 to v1.3.0 failed at Migrating the database: exit status 1",
+        "The Upgrade to v1.3.0 failed at Migrating the database. Nothing was rolled back.exit status 1",
       ),
     );
     expect(within(panel).getByText("pantalan: migrate: disk full")).toBeInTheDocument();

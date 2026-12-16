@@ -693,7 +693,7 @@ export function CertificateBadge({
     case CertificateIssued:
       return (
         <span className={cn(badge, staging ? "text-warn" : "text-ok")}>
-          HTTPS until {formatUTCDate(certificate.expires_at!)}
+          HTTPS{certificate.expires_at && ` until ${formatUTCDate(certificate.expires_at)}`}
           {staging && ", untrusted by browsers"}
         </span>
       );
@@ -788,7 +788,7 @@ function RemoveDomainButton({ appId, hostname }: { appId: string; hostname: stri
               type="button"
               disabled={remove.isPending}
               onClick={() => remove.mutate(hostname, { onSuccess: close })}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Domain"}

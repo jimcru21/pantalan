@@ -283,7 +283,7 @@ function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
               type="button"
               disabled={del.isPending}
               onClick={() => del.mutate(backup.id, { onSuccess: close })}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}
               Delete Backup
@@ -369,7 +369,7 @@ function RestoreBackupButton({ db, backup }: { db: Database; backup: Backup }) {
             <button
               type="submit"
               disabled={!matches || restore.isPending}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {restore.isPending && <Spinner />}
               Restore Backup

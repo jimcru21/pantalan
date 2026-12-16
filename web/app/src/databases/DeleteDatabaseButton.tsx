@@ -6,7 +6,6 @@ import type { Database } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
-import { cn } from "@/lib/utils";
 
 /**
  * The Database page's Delete, disabled while a Backup runs: a modal
@@ -93,7 +92,7 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
             <button
               type="submit"
               disabled={!matches || del.isPending}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}
               {del.isPending ? "Deleting…" : "Delete Database"}

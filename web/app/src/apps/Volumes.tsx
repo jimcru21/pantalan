@@ -238,7 +238,7 @@ function RemoveVolumeButton({ appId, volume }: { appId: string; volume: Volume }
               type="button"
               disabled={remove.isPending}
               onClick={() => remove.mutate(volume.id, { onSuccess: close })}
-              className={cn(buttonClass.primary, "bg-destructive")}
+              className={buttonClass.dangerConfirm}
             >
               {remove.isPending && <Spinner />}
               {remove.isPending ? "Removing…" : "Remove Volume"}

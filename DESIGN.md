@@ -120,6 +120,12 @@ components:
     padding: "8px 14px"
   button-danger-hover:
     backgroundColor: "{colors.flare-red-soft}"
+  button-danger-confirm:
+    backgroundColor: "{colors.flare-red}"
+    textColor: "{colors.beacon-ink}"
+    typography: "{typography.heading}"
+    rounded: "{rounded.sm}"
+    padding: "8px 14px"
   button-small:
     backgroundColor: "{colors.deck}"
     textColor: "{colors.lamplight}"
@@ -187,7 +193,7 @@ Don't:
 Do:
 - Do say a state with the status badge and the glossary's word, large in the page header and plain in rows.
 - Do start every page with the `Page` header band, and put its two or three live facts in the meta line.
-- Do use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule.
+- Do use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule. When it opens a dialog, the dialog's confirm is the solid danger-confirm button (`buttonClass.dangerConfirm`): outlined opens, solid commits.
 - Do set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.
 - Do keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).
 - Do keep the sidebar and the logs Pier Navy in both themes, and colour log text only with the `--log-*` tokens.
