@@ -74,9 +74,8 @@ func serveDomains(ctx context.Context, a *nodelink.Agent) {
 		addr string
 		srv  *http.Server
 	}{
-		{":80", &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}},
-		{":443", &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second,
-			TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: authorities.GetCertificate, NextProtos: letsencrypt.NextProtos}}},
+		{":80", httpServer(router, nil)},
+		{":443", httpServer(router, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: authorities.GetCertificate, NextProtos: letsencrypt.NextProtos})},
 	} {
 		ln, err := net.Listen("tcp", s.addr)
 		if err != nil {

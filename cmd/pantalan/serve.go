@@ -280,14 +280,12 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		srv   *http.Server
 		serve func(*http.Server, net.Listener) error
 	}{
-		{"dashboard", cfg.DashboardAddr, &http.Server{Handler: dashboard, ReadHeaderTimeout: 10 * time.Second, TLSConfig: dashboardTLS()}, serveDashboardTLS},
-		{"admin-tools", cfg.AdminToolsAddr, &http.Server{Handler: instrument(running.AdminToolsHandler()), ReadHeaderTimeout: 10 * time.Second, TLSConfig: adminToolsTLS}, serveDashboardTLS},
-		{"proxy", cfg.ProxyAddr, &http.Server{Handler: router, ReadHeaderTimeout: 10 * time.Second}, (*http.Server).Serve},
-		{"proxy-https", cfg.ProxyTLSAddr, &http.Server{
-			Handler:           router,
-			ReadHeaderTimeout: 10 * time.Second,
-			TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: authorities.GetCertificate, NextProtos: letsencrypt.NextProtos},
-		}, func(srv *http.Server, ln net.Listener) error { return srv.ServeTLS(ln, "", "") }},
+		{"dashboard", cfg.DashboardAddr, httpServer(dashboard, dashboardTLS()), serveDashboardTLS},
+		{"admin-tools", cfg.AdminToolsAddr, httpServer(instrument(running.AdminToolsHandler()), adminToolsTLS), serveDashboardTLS},
+		{"proxy", cfg.ProxyAddr, httpServer(router, nil), (*http.Server).Serve},
+		{"proxy-https", cfg.ProxyTLSAddr, httpServer(router,
+			&tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: authorities.GetCertificate, NextProtos: letsencrypt.NextProtos},
+		), func(srv *http.Server, ln net.Listener) error { return srv.ServeTLS(ln, "", "") }},
 	}
 	listeners := make([]net.Listener, len(servers))
 	for i, s := range servers {
@@ -346,6 +344,16 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 // version is sent. /proc/self/exe is the running one even once an
 // upgrade has replaced the file: a Node agent sent it runs Pantalan's
 // version.
+// idleTimeout closes a keep-alive connection waiting for its next request.
+var idleTimeout = 2 * time.Minute
+
+// httpServer is every server Pantalan listens with. No ReadTimeout or
+// WriteTimeout: a long upload, download, stream or WebSocket isn't idle
+// and must not be cut.
+func httpServer(h http.Handler, tlsConfig *tls.Config) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: idleTimeout, TLSConfig: tlsConfig}
+}
+
 func openOwnBinary() (io.ReadCloser, error) {
 	return os.Open("/proc/self/exe")
 }
