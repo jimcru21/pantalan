@@ -24,7 +24,10 @@ export function NameButton<T>({
   submitLabel: string;
   initial?: string;
   primary?: boolean;
-  save: UseMutationResult<T, Error, string>;
+  // Only what it uses, so a caller can send the name inside a larger body.
+  save: Pick<UseMutationResult<T, Error, string>, "error" | "isPending" | "reset"> & {
+    mutate: (name: string, opts: { onSuccess: (saved: T) => void; onError: () => void }) => void;
+  };
   onSaved?: (saved: T) => void;
   children?: ReactNode;
 }) {

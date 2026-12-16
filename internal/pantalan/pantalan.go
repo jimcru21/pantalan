@@ -281,7 +281,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Log:           log,
 		After:         e.SettleAfter,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
@@ -365,7 +365,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	deps := httpapi.Deps{
 		Apps:            r.Apps,
-		Projects:        service.NewProjectService(store, store, store, store, runtimes),
+		Projects:        service.NewProjectService(store, store, store, store, runtimes, adminTools),
 		Nodes:           r.Nodes,
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),

@@ -36,6 +36,8 @@ const (
 
 type AdminToolDeps struct {
 	Databases DatabaseRepository
+	// Projects give phpMyAdmin its Project's Upload limit.
+	Projects ProjectRepository
 	// Runtimes run each Project's tools on its App Node, and Nodes reach
 	// those on an added one.
 	Runtimes *Runtimes
@@ -85,7 +87,7 @@ type adminTool struct {
 // adminToolKind is one engine's admin tool.
 type adminToolKind struct {
 	name, engineName, segment, label string
-	container                        func(projectID string, dbs []domain.Database) ContainerSpec
+	container                        func(p domain.Project, dbs []domain.Database) ContainerSpec
 }
 
 func adminToolOf(engine domain.Engine) adminToolKind {
@@ -156,6 +158,10 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 	}
 	rt := d.Runtime
 	t.node = node
+	p, err := s.deps.Projects.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
 	name := kind.containerName(projectID)
 	running, err := rt.Running(ctx, name)
 	if ctx.Err() != nil {
@@ -171,7 +177,7 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 	// It exists but is stopped (idle): start it again as it was.
 	resume := err == nil && !t.stale
 	t.starting, t.stale = true, false
-	go s.start(context.WithoutCancel(ctx), rt, key, dbs, t, resume)
+	go s.start(context.WithoutCancel(ctx), rt, key, p, dbs, t, resume)
 	return nil, ErrToolStarting
 }
 
@@ -294,8 +300,8 @@ func (s *AdminToolService) stopIdle(ctx context.Context) {
 }
 
 // start starts the tool again when resume, or else (or when that fails)
-// replaces whatever is left of it with a new one listing dbs.
-func (s *AdminToolService) start(ctx context.Context, rt Runtime, key toolKey, dbs []domain.Database, t *adminTool, resume bool) {
+// replaces whatever is left of it with a new one for p listing dbs.
+func (s *AdminToolService) start(ctx context.Context, rt Runtime, key toolKey, p domain.Project, dbs []domain.Database, t *adminTool, resume bool) {
 	kind := adminToolOf(key.engine)
 	name := kind.containerName(key.project)
 	var c Container
@@ -311,7 +317,7 @@ func (s *AdminToolService) start(ctx context.Context, rt Runtime, key toolKey, d
 			err = rt.EnsureNetwork(ctx, databasesNetworkName(key.project), map[string]string{domain.ProjectLabel: key.project})
 		}
 		if err == nil {
-			c, err = rt.Start(ctx, kind.container(key.project, dbs))
+			c, err = rt.Start(ctx, kind.container(p, dbs))
 		}
 	}
 	if err != nil {
@@ -342,10 +348,10 @@ func AdminToolPath(engine domain.Engine, projectID string) string {
 // then runs that entrypoint.
 const pgAdminStart = `printf '%s' "$PANTALAN_SERVERS" > /tmp/servers.json && printf '%s\n' "$PANTALAN_PGPASS" > /tmp/pgpass && unset PANTALAN_SERVERS PANTALAN_PGPASS && exec /entrypoint.sh`
 
-// PgAdminContainer is how the Project's pgAdmin runs: in desktop mode,
+// PgAdminContainer is how Project p's pgAdmin runs: in desktop mode,
 // so with no login and no master password, listing dbs, each reached at
 // its Internal name as its own user with the password from a pgpass file.
-func PgAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
+func PgAdminContainer(p domain.Project, dbs []domain.Database) ContainerSpec {
 	type server struct {
 		Name, Group, Host, MaintenanceDB, Username string
 		Port                                       int
@@ -361,11 +367,11 @@ func PgAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
 	}
 	list, _ := json.Marshal(map[string]any{"Servers": servers})
 	return ContainerSpec{
-		Name:       adminToolOf(domain.EnginePostgreSQL).containerName(projectID),
+		Name:       adminToolOf(domain.EnginePostgreSQL).containerName(p.ID),
 		Image:      PgAdminImage,
 		Port:       adminToolPort,
-		Labels:     map[string]string{domain.PgAdminLabel: projectID},
-		Network:    databasesNetworkName(projectID),
+		Labels:     map[string]string{domain.PgAdminLabel: p.ID},
+		Network:    databasesNetworkName(p.ID),
 		Alias:      "pgadmin",
 		Memory:     pgAdminMemory,
 		Entrypoint: "/bin/sh",
@@ -382,7 +388,7 @@ func PgAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
 			"PGADMIN_DISABLE_POSTFIX":                 "1",
 			"PGADMIN_SERVER_JSON_FILE":                "/tmp/servers.json",
 			"PGPASS_FILE":                             "/tmp/pgpass",
-			"SCRIPT_NAME":                             strings.TrimSuffix(AdminToolPath(domain.EnginePostgreSQL, projectID), "/"),
+			"SCRIPT_NAME":                             strings.TrimSuffix(AdminToolPath(domain.EnginePostgreSQL, p.ID), "/"),
 		},
 	}
 }
@@ -392,29 +398,36 @@ func PgAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
 // runs the image's entrypoint.
 const phpMyAdminStart = `printf '%s' "$PANTALAN_CONFIG" > /etc/phpmyadmin/config.user.inc.php && printf 'Alias %s /var/www/html\n' "$PANTALAN_PATH" > /etc/apache2/conf-enabled/pantalan.conf && unset PANTALAN_CONFIG PANTALAN_PATH && exec /docker-entrypoint.sh apache2-foreground`
 
-// PhpMyAdminContainer is how the Project's phpMyAdmin runs: logged in to
+// PhpMyAdminContainer is how Project p's phpMyAdmin runs: logged in to
 // each of dbs (config authentication, so with no login page) as its own
-// user, reached at its Internal name. It is never given the root
-// password, and may reach no other server.
-func PhpMyAdminContainer(projectID string, dbs []domain.Database) ContainerSpec {
+// user, reached at its Internal name, taking uploads up to p's Upload
+// limit. It is never given the root password, and may reach no other
+// server.
+func PhpMyAdminContainer(p domain.Project, dbs []domain.Database) ContainerSpec {
 	config := "<?php\n$cfg['AllowArbitraryServer'] = false;\n$cfg['Servers'] = [];\n"
 	for i, db := range dbs {
 		config += fmt.Sprintf("$cfg['Servers'][%d] = ['host' => %s, 'port' => '3306', 'verbose' => %s, 'auth_type' => 'config', 'user' => %s, 'password' => %s, 'AllowNoPassword' => false];\n",
 			i+1, phpString(domain.InternalName(db.Name)), phpString(db.Name), phpString(db.Username), phpString(db.Password))
 	}
 	return ContainerSpec{
-		Name:       adminToolOf(domain.EngineMariaDB).containerName(projectID),
+		Name:       adminToolOf(domain.EngineMariaDB).containerName(p.ID),
 		Image:      PhpMyAdminImage,
 		Port:       adminToolPort,
-		Labels:     map[string]string{domain.PhpMyAdminLabel: projectID},
-		Network:    databasesNetworkName(projectID),
+		Labels:     map[string]string{domain.PhpMyAdminLabel: p.ID},
+		Network:    databasesNetworkName(p.ID),
 		Alias:      "phpmyadmin",
 		Memory:     phpMyAdminMemory,
 		Entrypoint: "/bin/sh",
 		Args:       []string{"-c", phpMyAdminStart},
 		Env: map[string]string{
 			"PANTALAN_CONFIG": config,
-			"PANTALAN_PATH":   strings.TrimSuffix(AdminToolPath(domain.EngineMariaDB, projectID), "/"),
+			"PANTALAN_PATH":   strings.TrimSuffix(AdminToolPath(domain.EngineMariaDB, p.ID), "/"),
+			// The image maps UPLOAD_LIMIT to upload_max_filesize and
+			// post_max_size. PHP's memory limit stays under the container's
+			// cap, so a large import fails with an error instead of being
+			// killed.
+			"UPLOAD_LIMIT": fmt.Sprintf("%dM", p.UploadLimitMB),
+			"MEMORY_LIMIT": "192M",
 		},
 	}
 }

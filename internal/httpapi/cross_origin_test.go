@@ -106,7 +106,7 @@ func TestTheAdminToolsPortCannotCreateUpdateOrDeleteWithTheSession(t *testing.T)
 
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, "/api/v1/projects", `{"name":"Evil"}`},
-		{http.MethodPut, "/api/v1/projects/" + id, `{"name":"Evil"}`},
+		{http.MethodPut, "/api/v1/projects/" + id, `{"name":"Evil","upload_limit_mb":512}`},
 		{http.MethodDelete, "/api/v1/projects/" + id, ""},
 	} {
 		if got := s.do(tc.method, tc.path, tc.body, session, s.adminToolOrigin()); got.status != http.StatusForbidden {
@@ -127,7 +127,7 @@ func TestTheDashboardsOwnOriginCreatesUpdatesAndDeletesWithTheSession(t *testing
 		t.Fatalf("POST /api/v1/projects from the Dashboard = %d %q, want 201", created.status, created.body)
 	}
 	id := field(t, created, "id").(string)
-	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Store"}`, session, s.dashboardOrigin()); got.status != http.StatusOK {
+	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Store","upload_limit_mb":512}`, session, s.dashboardOrigin()); got.status != http.StatusOK {
 		t.Errorf("PUT /api/v1/projects/%s from the Dashboard = %d %q, want 200", id, got.status, got.body)
 	}
 	if got := s.do(http.MethodDelete, "/api/v1/projects/"+id, "", session, s.dashboardOrigin()); got.status != http.StatusNoContent {
@@ -144,7 +144,7 @@ func TestTheAdminTokenCreatesUpdatesAndDeletesFromAnyOrigin(t *testing.T) {
 		t.Fatalf("POST /api/v1/projects with the Admin Token from another origin = %d %q, want 201", created.status, created.body)
 	}
 	id := field(t, created, "id").(string)
-	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Store"}`, token, s.adminToolOrigin()); got.status != http.StatusOK {
+	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Store","upload_limit_mb":512}`, token, s.adminToolOrigin()); got.status != http.StatusOK {
 		t.Errorf("PUT /api/v1/projects/%s with the Admin Token from another origin = %d %q, want 200", id, got.status, got.body)
 	}
 	if got := s.do(http.MethodDelete, "/api/v1/projects/"+id, "", token, s.adminToolOrigin()); got.status != http.StatusNoContent {

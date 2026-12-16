@@ -10,25 +10,27 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// ProjectService creates, renames and deletes Projects. A Project with
-// Apps or Databases can't be deleted.
+// ProjectService creates, deletes and saves the settings of Projects. A
+// Project with Apps or Databases can't be deleted.
 type ProjectService struct {
 	projects  ProjectRepository
 	apps      AppRepository
 	databases DatabaseRepository
 	nodes     NodeRepository
 	runtimes  *Runtimes
-	now       func() time.Time
+	// adminTools is told of each Upload limit change.
+	adminTools *AdminToolService
+	now        func() time.Time
 }
 
-func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, nodes NodeRepository, runtimes *Runtimes) *ProjectService {
-	return &ProjectService{projects: projects, apps: apps, databases: databases, nodes: nodes, runtimes: runtimes, now: time.Now}
+func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, nodes NodeRepository, runtimes *Runtimes, adminTools *AdminToolService) *ProjectService {
+	return &ProjectService{projects: projects, apps: apps, databases: databases, nodes: nodes, runtimes: runtimes, adminTools: adminTools, now: time.Now}
 }
 
 // Create makes a Project on the ready App Node with ID nodeID, "" being
 // the Node Pantalan is installed on. Its App Node never changes.
 func (s *ProjectService) Create(ctx context.Context, name, nodeID string) (domain.Project, error) {
-	p := domain.Project{ID: domain.NewID(), Name: name, CreatedAt: s.now().UTC(), NodeID: cmp.Or(nodeID, domain.FirstNodeID)}
+	p := domain.Project{ID: domain.NewID(), Name: name, CreatedAt: s.now().UTC(), NodeID: cmp.Or(nodeID, domain.FirstNodeID), UploadLimitMB: domain.DefaultUploadLimitMB}
 	if err := p.Validate(); err != nil {
 		return domain.Project{}, err
 	}
@@ -49,13 +51,19 @@ func (s *ProjectService) Create(ctx context.Context, name, nodeID string) (domai
 	return p, nil
 }
 
-// Rename changes the Project's name and nothing else.
-func (s *ProjectService) Rename(ctx context.Context, id, name string) (domain.Project, error) {
-	if err := (domain.Project{Name: name}).Validate(); err != nil {
+// SaveSettings saves the Project's name and Upload limit. A changed
+// Upload limit removes the Project's phpMyAdmin, so the next Open starts
+// one that takes it.
+func (s *ProjectService) SaveSettings(ctx context.Context, id, name string, uploadLimitMB int) (domain.Project, error) {
+	if err := (domain.Project{Name: name, UploadLimitMB: uploadLimitMB}).Validate(); err != nil {
 		return domain.Project{}, err
 	}
-	if err := s.projects.RenameProject(ctx, id, name); err != nil {
+	limitChanged, err := s.projects.SaveProjectSettings(ctx, id, name, uploadLimitMB)
+	if err != nil {
 		return domain.Project{}, err
+	}
+	if limitChanged {
+		s.adminTools.Changed(ctx, id, domain.EngineMariaDB)
 	}
 	return s.projects.GetProject(ctx, id)
 }

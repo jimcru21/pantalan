@@ -41,8 +41,8 @@ func TestAProjectIsCreatedListedReadRenamedAndDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := p["id"].(string)
-	if id == "" || p["name"] != "Shop" || p["created_at"] == nil || p["node_id"] != "node" || len(p) != 4 {
-		t.Errorf("created Project = %s, want {id, name: Shop, created_at, node_id: node}", created.body)
+	if id == "" || p["name"] != "Shop" || p["created_at"] == nil || p["node_id"] != "node" || p["upload_limit_mb"] != 512.0 || len(p) != 5 {
+		t.Errorf("created Project = %s, want {id, name: Shop, created_at, node_id: node, upload_limit_mb: 512}", created.body)
 	}
 
 	if got := s.get("/api/v1/projects", session); got.status != http.StatusOK || got.body != "["+created.body[:len(created.body)-1]+"]\n" {
@@ -52,7 +52,7 @@ func TestAProjectIsCreatedListedReadRenamedAndDeleted(t *testing.T) {
 		t.Errorf("GET /api/v1/projects/%s = %d %q, want %q", id, got.status, got.body, created.body)
 	}
 
-	renamed := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Store"}`, session)
+	renamed := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Store","upload_limit_mb":512}`, session)
 	if renamed.status != http.StatusOK || field(t, renamed, "name") != "Store" || field(t, renamed, "id") != id ||
 		field(t, renamed, "created_at") != p["created_at"] {
 		t.Errorf("PUT rename = %d %q, want 200 with the same Project named Store", renamed.status, renamed.body)
@@ -79,9 +79,9 @@ func TestProjectNamesAreRequiredAndUniqueWithoutRegardToCase(t *testing.T) {
 		status                   int
 	}{
 		{"create a clash", http.MethodPost, "/api/v1/projects", `{"name":"SHOP"}`, http.StatusConflict},
-		{"rename into a clash", http.MethodPut, "/api/v1/projects/" + other, `{"name":"shop"}`, http.StatusConflict},
+		{"rename into a clash", http.MethodPut, "/api/v1/projects/" + other, `{"name":"shop","upload_limit_mb":512}`, http.StatusConflict},
 		{"create with no name", http.MethodPost, "/api/v1/projects", `{"name":"  "}`, http.StatusBadRequest},
-		{"rename to no name", http.MethodPut, "/api/v1/projects/" + other, `{"name":""}`, http.StatusBadRequest},
+		{"rename to no name", http.MethodPut, "/api/v1/projects/" + other, `{"name":"","upload_limit_mb":512}`, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := s.do(tc.method, tc.path, tc.body, withToken(adminToken))
@@ -95,10 +95,35 @@ func TestProjectNamesAreRequiredAndUniqueWithoutRegardToCase(t *testing.T) {
 	}
 }
 
+func TestAProjectsUploadLimitIsSetWithItsNameAndRefusedOutsideItsRange(t *testing.T) {
+	s := newSeam(t)
+	id := s.createProject("Shop")
+	path := "/api/v1/projects/" + id
+
+	for _, body := range []string{`{"name":"Shop"}`, `{"name":"Shop","upload_limit_mb":1}`, `{"name":"Shop","upload_limit_mb":10241}`} {
+		if got := s.do(http.MethodPut, path, body, withToken(adminToken)); got.status != http.StatusBadRequest || field(t, got, "field") != "upload_limit_mb" {
+			t.Errorf("PUT %s = %d %q, want 400 about upload_limit_mb", body, got.status, got.body)
+		}
+	}
+	if got := s.get(path, withToken(adminToken)); field(t, got, "upload_limit_mb") != 512.0 {
+		t.Errorf("Project after the refused PUTs = %q, want its Upload limit still 512", got.body)
+	}
+
+	for _, limit := range []float64{2, 10240, 100} {
+		body := fmt.Sprintf(`{"name":"Shop","upload_limit_mb":%v}`, limit)
+		if got := s.do(http.MethodPut, path, body, withToken(adminToken)); got.status != http.StatusOK || field(t, got, "upload_limit_mb") != limit {
+			t.Errorf("PUT %s = %d %q, want 200 with the limit", body, got.status, got.body)
+		}
+	}
+	if got := s.get(path, withToken(adminToken)); field(t, got, "upload_limit_mb") != 100.0 {
+		t.Errorf("GET the Project = %q, want upload_limit_mb 100", got.body)
+	}
+}
+
 func TestAnUnknownProjectIDIsNotFound(t *testing.T) {
 	s := newSeam(t)
 	for _, tc := range []struct{ method, body string }{
-		{http.MethodGet, ""}, {http.MethodPut, `{"name":"x"}`}, {http.MethodDelete, ""},
+		{http.MethodGet, ""}, {http.MethodPut, `{"name":"x","upload_limit_mb":512}`}, {http.MethodDelete, ""},
 	} {
 		if got := s.do(tc.method, "/api/v1/projects/nosuch", tc.body, withToken(adminToken)); got.status != http.StatusNotFound {
 			t.Errorf("%s /api/v1/projects/nosuch = %d %q, want 404", tc.method, got.status, got.body)
