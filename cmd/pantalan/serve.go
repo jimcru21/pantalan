@@ -339,11 +339,6 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	return err
 }
 
-// openOwnBinary opens the running pantalan binary, which Node setup
-// copies to the Node as its Node agent and a Node agent of another
-// version is sent. /proc/self/exe is the running one even once an
-// upgrade has replaced the file: a Node agent sent it runs Pantalan's
-// version.
 // idleTimeout closes a keep-alive connection waiting for its next request.
 var idleTimeout = 2 * time.Minute
 
@@ -354,6 +349,11 @@ func httpServer(h http.Handler, tlsConfig *tls.Config) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: idleTimeout, TLSConfig: tlsConfig}
 }
 
+// openOwnBinary opens the running pantalan binary, which Node setup
+// copies to the Node as its Node agent and a Node agent of another
+// version is sent. /proc/self/exe is the running one even once an
+// upgrade has replaced the file: a Node agent sent it runs Pantalan's
+// version.
 func openOwnBinary() (io.ReadCloser, error) {
 	return os.Open("/proc/self/exe")
 }
