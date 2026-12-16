@@ -180,3 +180,34 @@ func TestAMovingAppsRecordsStayAtItsOldAppNodeUntilItIsLiveOnTheNewOne(t *testin
 		s.wantRecords()
 	})
 }
+
+func TestAnAppMovedBetweenTwoAddedAppNodesKeepsItsRecordAtTheFirstUntilLiveOnTheOther(t *testing.T) {
+	const shop, nodeCIP = "shop.example.com", "198.51.100.30"
+	s := withCloudflare(t)
+	nodeB, _, b := s.readyAppNode("node-b")
+	b.publicIP.set(nodeBIP)
+	s.onNode(nodeB)
+	s.backendOn(nodeB)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, shop)
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+	nodeC, _, c := s.readyAppNode("node-c")
+	c.publicIP.set(nodeCIP)
+	s.backendOn(nodeC)
+	if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", nodeC), "shop"); got.status != http.StatusOK {
+		t.Fatalf("PUT a move to node-c = %d %q", got.status, got.body)
+	}
+
+	s.restart()
+	s.reconnected(nodeB, b)
+	s.reconnected(nodeC, c)
+	if got := s.saveCloudflareToken("cf-token"); got.status != http.StatusOK {
+		t.Fatalf("save the Connection again: %d %s", got.status, got.body)
+	}
+
+	s.waitPointing(map[string]string{shop: nodeBIP})
+	s.runQueued()
+	s.waitPointing(map[string]string{shop: nodeCIP})
+}
