@@ -52,6 +52,8 @@ type Entry = {
   listeners: Set<() => void>;
   keepRunning: boolean;
   events: string[];
+  /** The animation frame that will tell listeners of the latest change, if one is due. */
+  frame: number;
 };
 
 /** The open streams, by URL. */
@@ -104,6 +106,7 @@ class Streams {
       listeners: new Set(),
       keepRunning,
       events,
+      frame: 0,
     };
     this.entries.set(url, entry);
     this.listen(url, entry);
@@ -116,7 +119,12 @@ class Streams {
     const update = (change: Partial<LogStream>) => {
       if (entry.source !== source) return; // restarted since
       entry.snapshot = { ...entry.snapshot, ...change };
-      entry.listeners.forEach((l) => l());
+      // One render a frame however many lines arrive: a render a line lays
+      // the whole log out again each time, seconds for a backlog of long lines.
+      entry.frame ||= requestAnimationFrame(() => {
+        entry.frame = 0;
+        entry.listeners.forEach((l) => l());
+      });
       // Nobody is looking and nothing more will come: let it go.
       if (entry.listeners.size === 0 && entry.snapshot.state !== "open") this.drop(url, entry);
     };
