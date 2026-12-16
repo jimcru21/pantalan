@@ -128,8 +128,6 @@ func newHarness(t *testing.T) *harness {
 		runtime: &fakeRuntime{containers: map[string]fakeContainer{}},
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
-	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Log: slog.New(slog.DiscardHandler)})
-	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, Log: slog.New(slog.DiscardHandler)})
 	h.wire()
 	h.apps = service.NewAppService(h.store, h.store, h.deployer, h.serving, h.certs, h.dns, func(ctx context.Context, _ string) (int, int64, error) { return h.runtime.NodeTotals(ctx) })
 	return h
@@ -168,6 +166,8 @@ func (h *harness) wire() {
 		builder = h.builder
 	}
 	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, Router: h.router, Log: slog.New(slog.DiscardHandler)})
+	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
+	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.serving.Follow(h.certs, h.dns)
 	h.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        h.store,

@@ -70,8 +70,7 @@ type DNSDeps struct {
 	// Node's, "" while unknown.
 	Nodes       *NodeService
 	FirstNodeIP func() string
-	// Serving says which App Node serves a Domain; nil has each served
-	// on its Project's App Node.
+	// Serving says which App Node serves a Domain.
 	Serving *Serving
 	// Notifications records a Notification for each failed write; nil
 	// records none.
@@ -84,9 +83,6 @@ type DNSDeps struct {
 func NewDNSService(deps DNSDeps) *DNSService {
 	if deps.After == nil {
 		deps.After = time.After
-	}
-	if deps.Serving == nil {
-		deps.Serving = NewServing(ServingDeps{Projects: deps.Projects})
 	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		nodes: deps.Nodes, serving: deps.Serving, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
