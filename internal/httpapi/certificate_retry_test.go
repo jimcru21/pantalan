@@ -75,6 +75,22 @@ func TestAFailedCertificateIsRetriedAfterFiveMinutesThenTwiceAsLongUpToAnHourFor
 	}
 }
 
+// The retry a stopped Pantalan had scheduled doesn't run: the one started
+// since requests the Certificate at its start, and only then.
+func TestACertificateRetryScheduledBeforeARestartDoesntRunAfterIt(t *testing.T) {
+	s := newSeam(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.test")
+	s.failAndWait(app, "shop.test", "letsencrypt")
+
+	s.restart()
+
+	s.certs.issue(t, "shop.test", "letsencrypt", time.Date(2026, 4, 2, 3, 4, 5, 0, time.UTC))
+	s.waitForCertificate(app, "shop.test", "issued")
+	s.clock.advance(5 * time.Minute)
+	s.wantNoRequest("shop.test", "once the retry scheduled before the restart was due")
+}
+
 func TestRetryNowRequestsAFailedCertificateAtOnceAndStartsTheDelaysOver(t *testing.T) {
 	s := newSeam(t)
 	app := s.createPrivateApp("shop")

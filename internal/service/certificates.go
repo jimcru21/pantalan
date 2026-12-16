@@ -54,6 +54,17 @@ const (
 	lastRetry  = time.Hour
 )
 
+// stopped reports whether stopping, closed when Pantalan stops, is: a
+// retry due after that doesn't run. nil never closes.
+func stopped(stopping <-chan struct{}) bool {
+	select {
+	case <-stopping:
+		return true
+	default:
+		return false
+	}
+}
+
 // originRenewal is how long before it expires a Cloudflare Origin CA
 // Certificate is renewed: no autocert does that, so Pantalan does, as
 // autocert does Let's Encrypt's.
@@ -81,6 +92,7 @@ type CertificateService struct {
 	log           *slog.Logger
 	now           func() time.Time
 	after         func(time.Duration) <-chan time.Time
+	stopping      <-chan struct{}
 
 	noHTTPS error
 
@@ -137,6 +149,8 @@ type CertificateDeps struct {
 	// means time.Now and time.After.
 	Now   func() time.Time
 	After func(time.Duration) <-chan time.Time
+	// Stopping closes when Pantalan stops; no retry runs after it.
+	Stopping <-chan struct{}
 	// NoHTTPS is why the first Node's HTTPS listener isn't up, nil when
 	// it is: without it, every Let's Encrypt Domain the first Node serves
 	// is failed and none is requested.
@@ -158,7 +172,7 @@ type CertificateDeps struct {
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, stopping: deps.Stopping, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -356,7 +370,13 @@ func (c *CertificateService) askAgain(hostname string, r *certificateRequest, re
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	due := c.after(r.delay)
 	go func() {
-		<-due
+		select {
+		case <-due:
+		case <-c.stopping:
+		}
+		if stopped(c.stopping) {
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		r.askPending = false
@@ -622,7 +642,13 @@ func (c *CertificateService) fail(hostname string, r *certificateRequest, expire
 	r.cert = domain.Certificate{Status: domain.CertificateFailed, ExpiresAt: expires, Error: err.Error(), NextRetryAt: &next}
 	due := c.after(r.delay)
 	go func() {
-		<-due
+		select {
+		case <-due:
+		case <-c.stopping:
+		}
+		if stopped(c.stopping) {
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.hosts[hostname] != r {

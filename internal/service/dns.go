@@ -36,6 +36,7 @@ type DNSService struct {
 	firstNodeIP   func() string
 	notifications *NotificationService
 	after         func(time.Duration) <-chan time.Time
+	stopping      <-chan struct{}
 	log           *slog.Logger
 
 	writing sync.Mutex // one Domain's records changed at a time
@@ -77,7 +78,9 @@ type DNSDeps struct {
 	Notifications *NotificationService
 	// After times the retries; nil means time.After.
 	After func(time.Duration) <-chan time.Time
-	Log   *slog.Logger
+	// Stopping closes when Pantalan stops; no retry runs after it.
+	Stopping <-chan struct{}
+	Log      *slog.Logger
 }
 
 func NewDNSService(deps DNSDeps) *DNSService {
@@ -86,7 +89,7 @@ func NewDNSService(deps DNSDeps) *DNSService {
 	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		nodes: deps.Nodes, serving: deps.Serving, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
-		log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{}}
+		stopping: deps.Stopping, log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{}}
 }
 
 // Recover rebuilds, at startup, how each Domain's DNS record stands, as
@@ -440,7 +443,13 @@ func (s *DNSService) fail(hostname string, delay time.Duration, what string, err
 	s.notify(hostname, what, err)
 	due := s.after(delay)
 	go func() {
-		<-due
+		select {
+		case <-due:
+		case <-s.stopping:
+		}
+		if stopped(s.stopping) {
+			return
+		}
 		s.writing.Lock()
 		defer s.writing.Unlock()
 		s.mu.Lock()

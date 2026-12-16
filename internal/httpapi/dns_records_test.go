@@ -245,6 +245,30 @@ func TestAFailedDNSRecordStaysFailedAfterARestartAndIsRetried(t *testing.T) {
 	s.waitForRecords(marked("z1", "rec1", "shop.example.com"))
 }
 
+// The retry a stopped Pantalan had scheduled doesn't run: only the one
+// started since retries, so the record is created once.
+func TestADNSRetryScheduledBeforeARestartDoesntRunAfterIt(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.fail("503 Service Unavailable")
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+
+	s.restart()
+
+	s.cloudflare.fail("")
+	release := s.cloudflare.stick("Records") // holds each retry until both have asked
+	s.clock.advance(5 * time.Minute)
+	s.cloudflare.waitAsked(t)
+	time.Sleep(10 * time.Millisecond) // a second retry's moment to ask
+	if n := s.cloudflare.timesAsked(); n != 1 {
+		t.Errorf("retries reading the records = %d, want 1", n)
+	}
+	release()
+	s.waitForRecords(marked("z1", "rec1", "shop.example.com"))
+	time.Sleep(10 * time.Millisecond)
+	s.wantRecords(marked("z1", "rec1", "shop.example.com"))
+}
+
 func TestARecordLeftAtAnOldPublicIPIsSyncedAtStartup(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.createPrivateApp("shop")
