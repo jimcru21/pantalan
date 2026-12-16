@@ -2,9 +2,11 @@ package httpapi
 
 import "net/http"
 
-// ProjectSettings is the body of PUT /api/v1/projects/{id} (a rename).
+// ProjectSettings is the body of PUT /api/v1/projects/{id}: the
+// Project's name and Upload limit, both required.
 type ProjectSettings struct {
-	Name string `json:"name"`
+	Name          string `json:"name"`
+	UploadLimitMB int    `json:"upload_limit_mb"`
 }
 
 // NewProject is the body of POST /api/v1/projects: its name, and the App
@@ -47,13 +49,13 @@ func (h *handler) getProject(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, p)
 }
 
-func (h *handler) renameProject(w http.ResponseWriter, r *http.Request) {
+func (h *handler) saveProjectSettings(w http.ResponseWriter, r *http.Request) {
 	var req ProjectSettings
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	p, err := h.deps.Projects.Rename(r.Context(), r.PathValue("id"), req.Name)
+	p, err := h.deps.Projects.SaveSettings(r.Context(), r.PathValue("id"), req.Name, req.UploadLimitMB)
 	if err != nil {
 		h.writeError(w, err)
 		return

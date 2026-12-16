@@ -74,9 +74,10 @@ type ProjectRepository interface {
 	// CreateProject returns a domain.ErrConflict about the name when
 	// another Project has it, whatever its case.
 	CreateProject(ctx context.Context, p domain.Project) error
-	// RenameProject returns domain.ErrNotFound when there is no such
-	// Project, and a domain.ErrConflict as CreateProject does.
-	RenameProject(ctx context.Context, id, name string) error
+	// SaveProjectSettings sets the Project's name and Upload limit. It
+	// returns domain.ErrNotFound when there is no such Project, and a
+	// domain.ErrConflict as CreateProject does.
+	SaveProjectSettings(ctx context.Context, id, name string, uploadLimitMB int) error
 	// DeleteProject returns domain.ErrNotFound when there is no such
 	// Project, and domain.ErrConflict while it still has Apps.
 	DeleteProject(ctx context.Context, id string) error

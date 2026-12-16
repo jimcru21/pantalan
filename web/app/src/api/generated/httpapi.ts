@@ -828,10 +828,12 @@ export interface NotificationWebhookURL {
 // source: projects.go
 
 /**
- * ProjectSettings is the body of PUT /api/v1/projects/{id} (a rename).
+ * ProjectSettings is the body of PUT /api/v1/projects/{id}: the
+ * Project's name and Upload limit, both required.
  */
 export interface ProjectSettings {
   name: string;
+  upload_limit_mb: number /* int */;
 }
 /**
  * NewProject is the body of POST /api/v1/projects: its name, and the App

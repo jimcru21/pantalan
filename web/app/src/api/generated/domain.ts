@@ -839,7 +839,27 @@ export interface Project {
    * never changed.
    */
   node_id: string;
+  /**
+   * UploadLimitMB is its Upload limit: the largest file, in MB, the
+   * Admin can upload to its phpMyAdmin.
+   */
+  upload_limit_mb: number /* int */;
 }
+/**
+ * The Upload limit a Project starts with, and the range the Admin may
+ * set it in, in MB.
+ */
+export const DefaultUploadLimitMB = 512;
+/**
+ * The Upload limit a Project starts with, and the range the Admin may
+ * set it in, in MB.
+ */
+export const MinUploadLimitMB = 2;
+/**
+ * The Upload limit a Project starts with, and the range the Admin may
+ * set it in, in MB.
+ */
+export const MaxUploadLimitMB = 10240;
 
 //////////
 // source: upgrade.go

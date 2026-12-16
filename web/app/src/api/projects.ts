@@ -73,14 +73,17 @@ export function useCreateProject(nodeId = "") {
   });
 }
 
-/** PUT /api/v1/projects/{id}: renames the Project, and changes nothing else. */
-export function useRenameProject(projectId: string) {
+/**
+ * PUT /api/v1/projects/{id}: renames the Project, sending its current
+ * Upload limit, uploadLimitMB, along so that it is kept.
+ */
+export function useRenameProject(projectId: string, uploadLimitMB: number) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (name: string) =>
       request<Project>(projectPaths.project(projectId), {
         method: "PUT",
-        json: { name } satisfies ProjectSettings,
+        json: { name, upload_limit_mb: uploadLimitMB } satisfies ProjectSettings,
       }),
     onSuccess: saved(client),
   });

@@ -157,7 +157,7 @@ func TestPhpMyAdminOpensLoggedInToEachMariaDBDatabaseAsItsOwnUser(t *testing.T) 
 	}
 	wg.Wait()
 
-	spec := service.PhpMyAdminContainer(project, dbs)
+	spec := service.PhpMyAdminContainer(domain.Project{ID: project, UploadLimitMB: 100}, dbs)
 	t.Cleanup(func() { _ = r.RemoveLabelled(cleanup, domain.PhpMyAdminLabel, project) })
 	ctr, err := r.Start(t.Context(), spec)
 	if err != nil {
@@ -197,8 +197,8 @@ func TestPhpMyAdminOpensLoggedInToEachMariaDBDatabaseAsItsOwnUser(t *testing.T) 
 		}
 	}
 	wantLoggedIn(ctr.Upstream)
-	if code, page := get(ctr.Upstream, "index.php?route=/server/import&server=1"); code != http.StatusOK || !strings.Contains(page, "Max: 512MiB") {
-		t.Errorf("Import page = %d, want it to show the Upload limit \"Max: 512MiB\": %.2000s", code, page)
+	if code, page := get(ctr.Upstream, "index.php?route=/server/import&server=1"); code != http.StatusOK || !strings.Contains(page, "Max: 100MiB") {
+		t.Errorf("Import page = %d, want it to show the Upload limit \"Max: 100MiB\": %.2000s", code, page)
 	}
 
 	// Stopped when idle, then started again as it was.

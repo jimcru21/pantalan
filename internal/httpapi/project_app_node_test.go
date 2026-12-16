@@ -283,7 +283,7 @@ func TestAProjectIsCreatedOnlyOnAReadyAppNode(t *testing.T) {
 	}
 	// Its App Node is never changed.
 	id := s.createProjectOn("Docs", app)
-	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Manuals","node_id":"node"}`, withToken(adminToken)); got.status != http.StatusBadRequest {
+	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Manuals","upload_limit_mb":512,"node_id":"node"}`, withToken(adminToken)); got.status != http.StatusBadRequest {
 		t.Errorf("PUT a rename with another node_id = %d %q, want 400", got.status, got.body)
 	}
 	if got := s.get("/api/v1/projects/"+id, withToken(adminToken)); field(t, got, "node_id") != app {

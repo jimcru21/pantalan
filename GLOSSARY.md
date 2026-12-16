@@ -60,6 +60,10 @@ _Avoid_: DB service, database app, template
 One of a fixed list of capacities for a **Database**, from Small to 2XLarge, that sets how much CPU and memory it may use and how many connections it accepts. The **Admin** picks it at creation and can change it later, which restarts the Database.
 _Avoid_: Plan, tier, performance preset
 
+**Upload limit**:
+The largest file the **Admin** can upload to a **Project**'s phpMyAdmin, such as a dump to import into one of its MariaDB **Databases**. Each Project has its own, 512 MB until the Admin changes it; a change closes the Project's phpMyAdmin if it is open.
+_Avoid_: Import limit, max upload size
+
 **Limits**:
 The CPU and memory an **App** may use while it runs, each set by the **Admin** or left empty for no limit. A change takes effect on the App's next **Deployment**; building the App is not limited.
 _Avoid_: Size (for an App), resources, quota

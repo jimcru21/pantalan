@@ -20,7 +20,8 @@ export function ProjectPage() {
   const project = useProject(projectId);
   const apps = useApps();
   const databases = useProjectDatabases(projectId);
-  const rename = useRenameProject(projectId);
+  // Renaming is offered only once the Project, and so its Upload limit, is read.
+  const rename = useRenameProject(projectId, project.data?.upload_limit_mb ?? 0);
 
   if (isNotFound(project.error)) {
     return (

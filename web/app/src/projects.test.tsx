@@ -612,16 +612,17 @@ describe("a Project's page", () => {
     expect(await screen.findByRole("link", { name: "app-1" })).toHaveAttribute("href", "/nodes/a1");
   });
 
-  it("renames the Project", async () => {
-    let current = shop;
+  it("renames the Project, keeping its Upload limit", async () => {
+    const kept = { ...shop, upload_limit_mb: 100 };
+    let current = kept;
     let sent: unknown;
     const { user } = renderApp("/projects/p1", {
       api: {
-        ...projectPageApi(shop, []),
+        ...projectPageApi(kept, []),
         "GET /api/v1/projects/p1": () => json<Project>(current),
         "PUT /api/v1/projects/p1": async (req) => {
           sent = await req.json();
-          current = { ...shop, name: (sent as ProjectSettings).name };
+          current = { ...kept, name: (sent as ProjectSettings).name };
           return json<Project>(current);
         },
       },
@@ -636,7 +637,7 @@ describe("a Project's page", () => {
     await user.click(within(dialog).getByRole("button", { name: "Rename" }));
 
     expect(await screen.findByRole("heading", { level: 1, name: "Store" })).toBeInTheDocument();
-    expect(sent).toEqual({ name: "Store" } satisfies ProjectSettings);
+    expect(sent).toEqual({ name: "Store", upload_limit_mb: 100 } satisfies ProjectSettings);
     expect(dialog).not.toHaveAttribute("open");
   });
 

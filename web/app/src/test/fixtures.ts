@@ -89,6 +89,7 @@ export function aProject(fields: Partial<Project> = {}): Project {
     name: "Shop",
     created_at: "2026-11-01T08:00:00Z",
     node_id: "node",
+    upload_limit_mb: 512,
     ...fields,
   };
 }
