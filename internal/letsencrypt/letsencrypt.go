@@ -151,23 +151,25 @@ func explain(ctx context.Context, client *acme.Client, err error) error {
 }
 
 // Held reads when the Certificate autocert keeps for hostname from
-// authority expires.
-func (a *Authorities) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+// authority expires; an error when its file can't be read.
+func (a *Authorities) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
 	var cache autocert.Cache = a.origin
 	if m, ok := a.managers[authority]; ok {
 		cache = m.Cache
 	} else if authority != domain.AuthorityCloudflareOriginCA {
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
 	data, err := cache.Get(ctx, hostname)
-	if err != nil {
-		return time.Time{}, false
+	if errors.Is(err, autocert.ErrCacheMiss) {
+		return time.Time{}, false, nil
+	} else if err != nil {
+		return time.Time{}, false, err
 	}
 	leaf, ok := leafOf(data)
 	if !ok {
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
-	return leaf.NotAfter, true
+	return leaf.NotAfter, true, nil
 }
 
 // leafOf is the first Certificate of data, a private key then a chain,

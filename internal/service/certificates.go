@@ -20,8 +20,9 @@ type Certificates interface {
 	// It may take minutes.
 	Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, err error)
 	// Held returns when the Certificate held for hostname from authority
-	// expires, and false when none is held.
-	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, ok bool)
+	// expires, and false when none is held; an error when it couldn't be
+	// asked, as when its App Node doesn't answer.
+	Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, held bool, err error)
 	// Forget deletes the Certificates and private keys held for hostname,
 	// from every authority.
 	Forget(ctx context.Context, hostname string) error
@@ -307,17 +308,43 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
 	start()
-	expires, ok := certs.Held(ctx, hostname, r.authority)
+	expires, ok, err := certs.Held(ctx, hostname, r.authority)
 	done()
 	c.mu.Lock()
 	if c.hosts[hostname] != r {
 		return // the Domain changed meanwhile
+	}
+	if err != nil {
+		c.askAgain(hostname, r, retry, err)
+		return
 	}
 	if ok && !retry {
 		c.issue(ctx, hostname, r, expires)
 		return
 	}
 	go c.obtain(context.WithoutCancel(ctx), hostname, r)
+}
+
+// askAgain has r, whose App Node couldn't be asked whether it holds its
+// Certificate (err), wait pending, with no failure and nothing requested:
+// it may hold one. Its App Node is asked again after the delay a failed
+// request would wait, and at once when its Node agent connects (Reached).
+// Call it with c.mu held.
+func (c *CertificateService) askAgain(hostname string, r *certificateRequest, retry bool, err error) {
+	c.log.Warn("ask an App Node for a certificate", "domain", hostname, "node", r.node, "err", err)
+	r.waiting = true
+	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
+	due := c.after(r.delay)
+	go func() {
+		<-due
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.hosts[hostname] != r || !r.waiting {
+			return // changed, or asked again meanwhile
+		}
+		r.waiting = false
+		c.takeUp(context.Background(), hostname, r, retry)
+	}()
 }
 
 // Retry requests d's failed Certificate again at once, its retries
@@ -587,18 +614,24 @@ func (c *CertificateService) CheckExpiry(ctx context.Context) {
 		}
 	}
 	c.mu.Unlock()
+	// Once an App Node can't be asked, its other Domains are left for the
+	// next check: it costs one wait, not one per Domain.
+	unanswered := map[string]bool{}
 	for _, hostname := range hostnames {
-		c.checkExpiry(ctx, hostname)
+		if node, asked := c.checkExpiry(ctx, hostname, unanswered); !asked {
+			unanswered[node] = true
+		}
 	}
 }
 
-// checkExpiry is CheckExpiry for hostname.
-func (c *CertificateService) checkExpiry(ctx context.Context, hostname string) {
+// checkExpiry is CheckExpiry for hostname, unless its App Node is one of
+// unanswered; false when its App Node couldn't be asked.
+func (c *CertificateService) checkExpiry(ctx context.Context, hostname string, unanswered map[string]bool) (node string, asked bool) {
 	c.mu.Lock()
 	r, ok := c.hosts[hostname]
-	if !ok || r.cert.Status != domain.CertificateIssued {
+	if !ok || r.cert.Status != domain.CertificateIssued || unanswered[r.node] {
 		c.mu.Unlock()
-		return
+		return "", true
 	}
 	certs := c.certificatesOn(r.node)
 	start, done := c.queue(hostname)
@@ -606,28 +639,33 @@ func (c *CertificateService) checkExpiry(ctx context.Context, hostname string) {
 	start()
 	var expires time.Time
 	held := false
+	var err error
 	if certs != nil {
-		expires, held = certs.Held(ctx, hostname, r.authority)
+		expires, held, err = certs.Held(ctx, hostname, r.authority)
 	}
 	done()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.hosts[hostname] != r || r.cert.Status != domain.CertificateIssued {
-		return // the Domain changed meanwhile
+	if err != nil {
+		c.log.Warn("ask an App Node for a certificate's expiry", "domain", hostname, "node", r.node, "err", err)
 	}
-	if !held {
+	if c.hosts[hostname] != r || r.cert.Status != domain.CertificateIssued {
+		return r.node, err == nil // the Domain changed meanwhile
+	}
+	if !held { // none held, or its App Node couldn't be asked: the last known expiry stands
 		expires = *r.cert.ExpiresAt
 	}
 	if r.authority == domain.AuthorityCloudflareOriginCA && expires.Sub(c.now()) <= originRenewal {
 		r.cert = issued(expires) // while it renews, as Let's Encrypt's does
 		go c.obtain(context.WithoutCancel(ctx), hostname, r)
-		return
+		return r.node, err == nil
 	}
 	if expires.Sub(c.now()) <= nearExpiry {
 		c.failNearExpiry(hostname, r, expires, nil)
 	} else {
 		r.cert = issued(expires)
 	}
+	return r.node, err == nil
 }
 
 func issued(expires time.Time) domain.Certificate {
@@ -734,10 +772,10 @@ func (c nodeCertificates) Obtain(ctx context.Context, hostname string, authority
 	return link.Obtain(ctx, hostname, authority)
 }
 
-func (c nodeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+func (c nodeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
 	link, err := c.nodes.link(c.id)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
 	defer cancel()
