@@ -7,8 +7,66 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Pantalan keeps Domains' DNS records in Cloudflare, and can get their
+Certificates from Cloudflare Origin CA, through a Cloudflare Connection.
+A DNS page shows every Domain's DNS record, and the Settings page is
+rebuilt. Upgrade from 0.6.0 with Upgrade on the Settings page's
+Upgrades panel.
+
+### Upgrading from 0.6.0
+
+- Nothing to do on this Node: the upgrade adds a table and a column. The
+  database is snapshotted to `pantalan.db.bak-<schema version>` first.
+- An App that reads the visitor's IP from `X-Real-IP` must read
+  `X-Forwarded-For` instead: the proxy no longer passes `X-Real-IP` on.
+- [Rolling back](docs/installation.md#rolling-back) to 0.6.0 leaves the
+  DNS records and Origin CA Certificates Pantalan made in Cloudflare as
+  they are.
+
+### Added
+
+- **Cloudflare Connection.** Save a Cloudflare API token in Settings,
+  checked on save, and Pantalan keeps each Domain's DNS A record at its
+  App Node's Public IP in the zones the token sees: it creates the
+  record, adopts one already pointing there, and asks before replacing
+  records that point elsewhere (`replace_dns_record`, or a 409). A
+  failed DNS write is retried and makes a Notification if it keeps
+  failing. Moving an App to another App Node switches its records once
+  it is live there. Saving the Connection picks up existing Domains, and
+  Settings warns when a zone's SSL mode isn't Full (strict)
+  (`/api/v1/cloudflare-connection`).
+- **Cloudflare Origin CA.** A Domain can get its Certificate from
+  Cloudflare Origin CA (`cloudflare-origin-ca`), renewed 30 days before
+  it expires and revoked when no longer used. On an App Node the private
+  key never leaves the App Node.
+- **DNS page.** A new DNS page lists every Domain's DNS record, those in
+  conflict or failing first, beside the Public IPs and Cloudflare zones
+  they point at. An App's Domains tab groups its Domains by who keeps
+  their DNS record, and with a Cloudflare Connection the hostname is
+  typed as a subdomain of a picked zone.
+- Behind Cloudflare, an App sees the visitor's IP in `X-Forwarded-For`,
+  from `CF-Connecting-IP` on requests from Cloudflare's IP ranges.
+
+### Changed
+
+- **Settings page.** Each setting shows what is set now first, with
+  Change and Remove; removing or turning one off always asks first, and
+  a setting that can't be read says so instead of showing an empty form.
+  Removing or changing the Dashboard Domain names the GitHub Connections
+  whose pushes would stop arriving. The Notification Webhook moves to the
+  Notifications page.
+- Log views load and keep the last 256 KiB instead of 1 MiB.
+- Connections to the proxy and the Dashboard idle for 2 minutes after
+  their last request are closed. Downloads, event streams and WebSockets
+  in progress aren't cut.
+
 ### Fixed
 
+- The proxy no longer passes on `CF-Connecting-IP` or `True-Client-IP`
+  sent by anyone but Cloudflare, so a visitor reaching the server's IP
+  directly can no longer forge their IP to an App.
 - An App Node that is connected but doesn't answer no longer stalls
   HTTPS and plain HTTP for every App on this Node and the Dashboard
   Domain, for up to 10 seconds at a time.
@@ -363,7 +421,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/jimcru21/pantalan/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jimcru21/pantalan/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jimcru21/pantalan/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/jimcru21/pantalan/compare/v0.4.0...v0.4.1
