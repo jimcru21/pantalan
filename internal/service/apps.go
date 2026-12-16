@@ -10,17 +10,12 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// LiveMover moves what an App has live along with an edit: its routes
-// when its Domains change, and its container when its network or
-// Internal name does; and it keeps an edit of its Volumes apart from a
-// go-live deleting removed Volumes' files. Deployer provides it, since
-// go-live routes the Domains, starts the container and mounts the
-// Volumes.
+// LiveMover moves what an App has live along with an edit: its
+// container when its network or Internal name does; and it keeps an
+// edit of its Volumes apart from a go-live deleting removed Volumes'
+// files. Deployer provides it, since go-live starts the container and
+// mounts the Volumes.
 type LiveMover interface {
-	// ChangeDomains stores a change to the App's Domains (change, given
-	// the App as it is before), then serves its live Deployment at the
-	// Domains it has now.
-	ChangeDomains(ctx context.Context, appID string, change func(before domain.App) error) error
 	// Reconnect moves the App's live container from before's Project or
 	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
@@ -37,16 +32,19 @@ type AppService struct {
 	apps     AppRepository
 	projects ProjectRepository
 	live     LiveMover
-	certs    *CertificateService
-	dns      *DNSService
+	// domains has a Domain edit's route, Certificate and DNS record
+	// follow it.
+	domains *Serving
+	certs   *CertificateService
+	dns     *DNSService
 	// nodeTotals is Runtime.NodeTotals of App Node nodeID: what it has,
 	// which no Limit may exceed.
 	nodeTotals func(ctx context.Context, nodeID string) (cpus int, memory int64, err error)
 	now        func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, domains *Serving, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, domains: domains, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -163,26 +161,16 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 			return domain.App{}, domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", d.Hostname, c))
 		}
 	}
-	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
+	err := s.domains.ChangeDomains(ctx, appID, replaceDNS != nil && *replaceDNS, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
 			}
 		}
-		if err := s.apps.AddDomain(ctx, appID, d); err != nil {
-			return err
-		}
-		s.certs.Track(ctx, app, d)
-		return nil
+		return s.apps.AddDomain(ctx, appID, d)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("add domain: %w", err)
-	}
-	switch {
-	case replaceDNS == nil:
-		s.dns.Keep(ctx, d.Hostname)
-	case *replaceDNS:
-		s.dns.Replace(ctx, d.Hostname)
 	}
 	return s.Get(ctx, appID)
 }
@@ -194,19 +182,15 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 // It is refused while another Domain that's on redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
-	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
+	err := s.domains.ChangeDomains(ctx, appID, false, func(app domain.App) error {
 		if err := domain.RefuseIfRedirectTarget(app.Domains, hostname, "hostname"); err != nil {
 			return err
 		}
-		if err := s.apps.RemoveDomain(ctx, appID, hostname); err != nil {
-			return err
-		}
-		return s.certs.Drop(ctx, app, hostname)
+		return s.apps.RemoveDomain(ctx, appID, hostname)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("remove domain: %w", err)
 	}
-	s.dns.Drop(ctx, hostname)
 	return s.Get(ctx, appID)
 }
 
@@ -226,8 +210,7 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return domain.App{}, err
 		}
 	}
-	var switched bool // to or from Cloudflare Origin CA
-	err := s.live.ChangeDomains(ctx, appID, func(app domain.App) error {
+	err := s.domains.ChangeDomains(ctx, appID, false, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
 		if !ok {
 			return fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
@@ -259,22 +242,10 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 				return err
 			}
 		}
-		if err := s.apps.UpdateDomain(ctx, appID, d); err != nil {
-			return err
-		}
-		s.certs.Track(ctx, app, d)
-		isOrigin := d.CertificateAuthority == domain.AuthorityCloudflareOriginCA
-		if wasOrigin && !isOrigin {
-			s.certs.Revoke(ctx, app, hostname)
-		}
-		switched = wasOrigin != isOrigin
-		return nil
+		return s.apps.UpdateDomain(ctx, appID, d)
 	})
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update domain: %w", err)
-	}
-	if switched && s.dns.manages(hostname) {
-		s.dns.Keep(ctx, hostname)
 	}
 	return s.Get(ctx, appID)
 }

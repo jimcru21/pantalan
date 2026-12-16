@@ -36,19 +36,12 @@ type DeployerDeps struct {
 	Runtime  Runtime
 	Runtimes *Runtimes
 	Health   HealthChecker
-	// Router is the first Node's proxy; Nodes reach an added App Node's,
-	// and run its health checks; nil serves everything on the first Node.
-	Router Router
-	Nodes  *NodeService
-	// Serving is where each App's Domains are served, which the Deployer
-	// keeps; nil keeps its own.
-	Serving *Serving
-	// Certificates stops HTTPS for a deleted App's Domains and deletes
-	// their Certificates.
-	Certificates *CertificateService
-	// DNS deletes a deleted App's Domains' DNS records Pantalan kept, and
-	// switches a moved App's to its new App Node.
-	DNS       *DNSService
+	// Nodes reach an added App Node and run its health checks; nil runs
+	// everything on the first Node.
+	Nodes *NodeService
+	// Serving is where each App's Domains are served: the Deployer tells
+	// it when an App goes live, moves with nothing live or is deleted.
+	Serving   *Serving
 	Scheduler Scheduler
 	// Projects names an App's Project in the Notification of its failed
 	// Deployment.
@@ -86,17 +79,13 @@ type Deployer struct {
 	// volumes is held while an App's Volumes change, and while removed
 	// Volumes' files are deleted after a go-live.
 	volumes sync.Mutex
-	domainRouting
 }
 
 func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	if deps.Serving == nil {
-		deps.Serving = NewServing(deps.Projects)
-	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, domainRouting: domainRouting{serving: deps.Serving}}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -262,7 +251,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 
 	started := app // the App as the container started: its Volumes are what it mounts
-	hostnames, app := d.goLive(ctx, app, *dep, previous)
+	hostnames, app := d.deps.Serving.WentLive(ctx, app, *dep, previous)
 	dep.Status = domain.DeploymentLive
 	// The out-of-memory notice was about the container this one replaces.
 	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
@@ -560,10 +549,9 @@ func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func
 		return err
 	}
 	if live.ID == "" {
-		d.deps.DNS.Switch(ctx, now.Domains)
-		for _, dom := range now.Domains {
-			d.deps.Certificates.Track(ctx, after, dom) // requested anew on its new App Node
-		}
+		moved := now
+		moved.ProjectID = after.ProjectID
+		d.deps.Serving.Moved(ctx, moved)
 		return nil
 	}
 	// Its DNS records and Certificates move along with its routes, once
