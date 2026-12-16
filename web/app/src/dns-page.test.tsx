@@ -27,7 +27,7 @@ const blog = anAppListItem({
 });
 
 describe("the DNS page", () => {
-  it("is in the sidebar and lists every Domain's DNS record, those needing attention first, beside where they point", async () => {
+  it("is in the sidebar and lists the DNS records kept through Cloudflare, those needing attention first, beside where they point", async () => {
     const { user } = renderApp("/", {
       api: {
         ...overviewApi(),
@@ -59,9 +59,9 @@ describe("the DNS page", () => {
           .getAllByRole("cell")
           .map((c) => c.textContent),
       );
+    // beta.other.net is set by hand, so it is left out.
     expect(rows).toEqual([
       ["blog.example.com", "Blog", "example.com", "DNS conflict"],
-      ["beta.other.net", "Shop", "None", "DNS manual"],
       ["shop.example.com", "Shop", "example.com", "DNS managed"],
     ]);
     expect(screen.getByRole("link", { name: "blog.example.com" })).toHaveAttribute(
