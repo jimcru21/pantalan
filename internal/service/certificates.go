@@ -114,6 +114,9 @@ type certificateRequest struct {
 	// waiting is a pending request waiting for its added App Node's Node
 	// agent to connect (Reached).
 	waiting bool
+	// askPending is a retry of asking its App Node whether it holds it
+	// being due (askAgain): there is at most one.
+	askPending bool
 	// from is the App Node the Domain moved from, "" when none: once
 	// this Certificate is issued, its DNS record switches here and from's
 	// Cloudflare Origin CA Certificate is revoked (moved).
@@ -318,6 +321,7 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 		c.askAgain(hostname, r, retry, err)
 		return
 	}
+	r.delay = 0 // it answered: the delays start over
 	if ok && !retry {
 		c.issue(ctx, hostname, r, expires)
 		return
@@ -328,17 +332,22 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 // askAgain has r, whose App Node couldn't be asked whether it holds its
 // Certificate (err), wait pending, with no failure and nothing requested:
 // it may hold one. Its App Node is asked again after the delay a failed
-// request would wait, and at once when its Node agent connects (Reached).
-// Call it with c.mu held.
+// request would wait, unless such a retry is already due, and at once
+// when its Node agent connects (Reached). Call it with c.mu held.
 func (c *CertificateService) askAgain(hostname string, r *certificateRequest, retry bool, err error) {
 	c.log.Warn("ask an App Node for a certificate", "domain", hostname, "node", r.node, "err", err)
 	r.waiting = true
+	if r.askPending {
+		return
+	}
+	r.askPending = true
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	due := c.after(r.delay)
 	go func() {
 		<-due
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		r.askPending = false
 		if c.hosts[hostname] != r || !r.waiting {
 			return // changed, or asked again meanwhile
 		}
@@ -514,7 +523,7 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 // (DNSService.Reached), even when the move was forgotten at a restart.
 // Call it with c.mu held.
 func (c *CertificateService) issue(ctx context.Context, hostname string, r *certificateRequest, expires time.Time) {
-	r.cert, r.served = issued(expires), r.authority
+	r.cert, r.served, r.delay = issued(expires), r.authority, 0
 	switch {
 	case r.from != "":
 		go c.moved(context.WithoutCancel(ctx), hostname, r.from)
