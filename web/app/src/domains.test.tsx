@@ -52,9 +52,7 @@ describe("an App's Domains tab", () => {
     renderApp("/apps/app7/domains", { api: appPageApi(app) });
 
     const panel = await screen.findByRole("region", { name: "Domains" });
-    const rows = within(within(panel).getByRole("list", { name: "Domains" })).getAllByRole(
-      "listitem",
-    );
+    const rows = within(panel).getAllByRole("listitem");
     expect(rows.map((r) => within(r).getByRole("link").textContent)).toEqual([
       "shop.example.com",
       "www.shop.example.com",
@@ -70,7 +68,7 @@ describe("an App's Domains tab", () => {
     const panel = await screen.findByRole("region", { name: "Domains" });
     expect(panel).toHaveTextContent(/private/i);
     expect(panel).toHaveTextContent("shop-internal");
-    expect(within(panel).queryByRole("list", { name: "Domains" })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("list")).not.toBeInTheDocument();
   });
 
   it("adds a Domain", async () => {
@@ -146,7 +144,7 @@ describe("an App's Domains tab", () => {
 
       expect(await screen.findByRole("link", { name: "Domains 1" })).toBeInTheDocument();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-      const list = within(screen.getByRole("list", { name: "Domains" }));
+      const list = within(screen.getByRole("region", { name: "Domains" }));
       expect(list.queryByRole("link", { name: "shop.example.com" })).not.toBeInTheDocument();
       expect(deletes(calls).map((c) => c.path)).toEqual([
         "/api/v1/apps/app7/domains/shop.example.com",
@@ -167,7 +165,7 @@ describe("an App's Domains tab", () => {
       expect(dialog).not.toHaveAttribute("open");
 
       expect(deletes(calls)).toEqual([]);
-      const list = within(screen.getByRole("list", { name: "Domains" }));
+      const list = within(screen.getByRole("region", { name: "Domains" }));
       expect(list.getByRole("link", { name: "shop.example.com" })).toBeInTheDocument();
     });
 
@@ -217,7 +215,7 @@ describe("an App's redirects", () => {
   });
   const withRedirect = { ...app, domains: [shop, www, old] };
   const choice = (hostname: string) =>
-    within(screen.getByRole("list", { name: "Domains" })).getByRole("combobox", {
+    within(screen.getByRole("region", { name: "Domains" })).getByRole("combobox", {
       name: `${hostname}: serve or redirect`,
     });
   const optionsOf = (select: HTMLElement) =>
@@ -455,39 +453,80 @@ describe("a Domain's DNS record", () => {
       }),
   };
 
-  it("is kept by Pantalan, the add form says, for a hostname in a zone the Cloudflare Connection sees", async () => {
-    const { user } = renderApp("/apps/app7/domains", {
-      api: { ...appPageApi(app), ...connection },
+  it("is kept by Pantalan, the add form says, for a subdomain of the zone picked after it", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        ...connection,
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const zone = await p.findByRole("combobox", { name: "Cloudflare zone" });
+    expect(zone).toHaveValue("example.com");
 
-    await user.type(p.getByLabelText("Hostname"), "Blog.Example.com");
+    await user.type(p.getByLabelText("Hostname"), "blog");
 
-    await waitFor(() =>
-      expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
-        /Pantalan keeps its DNS A record, in the Cloudflare zone example\.com\./,
-      ),
+    expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
+      /Pantalan keeps its DNS A record in the Cloudflare zone example\.com\./,
     );
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
+      hostname: "blog.example.com",
+    } satisfies AddDomainRequest);
   });
 
-  it("is the Admin's to set, the add form says, for a hostname in no zone the Connection sees", async () => {
+  it("is the Admin's to set, the add form says, for another domain typed whole", async () => {
     const { user } = renderApp("/apps/app7/domains", {
       api: { ...appPageApi(app), ...connection },
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const zone = await p.findByRole("combobox", { name: "Cloudflare zone" });
 
+    await user.click(zone);
+    await user.click(p.getByRole("option", { name: "Another domain" }));
     await user.type(p.getByLabelText("Hostname"), "shop.notexample.com");
 
+    expect(p.getByLabelText("Hostname")).toHaveValue("shop.notexample.com");
     expect(p.getByLabelText("Hostname")).toHaveAccessibleDescription(
       /Point its DNS A record at the Public IP of the App Node it runs on\./,
     );
+  });
+
+  it("groups the Domains by who keeps their DNS record, those needing attention first", async () => {
+    renderApp("/apps/app7/domains", {
+      api: appPageApi({
+        ...app,
+        domains: [
+          { ...shop, dns_record: { status: "managed" } },
+          { ...www, dns_record: { status: "failed", error: "cloudflare: 503" } },
+          aDomain({ hostname: "old.shop.example.com" }),
+        ],
+      }),
+    });
+    const panel = await screen.findByRole("region", { name: "Domains" });
+
+    const groups = within(panel).getAllByRole("region");
+    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Needs attention",
+      "Managed in Cloudflare",
+      "Set by hand",
+    ]);
+    const hosts = (g: HTMLElement) =>
+      within(g)
+        .getAllByRole("listitem")
+        .map((r) => within(r).getByRole("link").textContent);
+    expect(hosts(groups[0]!)).toEqual(["www.shop.example.com"]);
+    expect(hosts(groups[1]!)).toEqual(["shop.example.com"]);
+    expect(hosts(groups[2]!)).toEqual(["old.shop.example.com"]);
   });
 
   it("shows on each row as managed or manual", async () => {
     renderApp("/apps/app7/domains", {
       api: appPageApi({ ...app, domains: [{ ...shop, dns_record: { status: "managed" } }, www] }),
     });
-    const domains = within(await screen.findByRole("list", { name: "Domains" }));
+    const domains = within(await screen.findByRole("region", { name: "Domains" }));
     const [shopRow, wwwRow] = domains.getAllByRole("listitem");
 
     expect(within(shopRow!).getByText("DNS managed")).toBeVisible();
@@ -506,7 +545,9 @@ describe("a Domain's DNS record", () => {
         ],
       }),
     });
-    const row = within(await screen.findByRole("list", { name: "Domains" })).getByRole("listitem");
+    const row = within(await screen.findByRole("region", { name: "Domains" })).getByRole(
+      "listitem",
+    );
 
     expect(within(row).getByText("DNS failed")).toBeVisible();
     expect(row).toHaveTextContent("cloudflare: 503 Service Unavailable");
@@ -596,7 +637,7 @@ describe("a Domain's DNS record", () => {
           json<App>({ ...app, domains: [{ ...shop, dns_record: { status: "managed" } }, www] }),
       },
     });
-    const domains = within(await screen.findByRole("list", { name: "Domains" }));
+    const domains = within(await screen.findByRole("region", { name: "Domains" }));
     const [shopRow, wwwRow] = domains.getAllByRole("listitem");
     expect(within(shopRow!).getByText("DNS conflict")).toBeVisible();
     expect(shopRow).toHaveTextContent("It already has an AAAA record pointing at 2001:db8::1");
@@ -606,7 +647,9 @@ describe("a Domain's DNS record", () => {
       within(shopRow!).getByRole("button", { name: "Replace it: shop.example.com" }),
     );
 
-    expect(await within(shopRow!).findByText("DNS managed")).toBeVisible();
+    // Replaced, it moves to the Domains managed in Cloudflare.
+    const managed = within(await domains.findByRole("region", { name: "Managed in Cloudflare" }));
+    expect(managed.getByRole("listitem")).toHaveTextContent("DNS managed");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 });
@@ -619,7 +662,7 @@ describe("a Domain's Cloudflare SSL mode", () => {
       ...(mode && { cloudflare_ssl_mode: mode }),
     });
   const row = (hostname: string) =>
-    within(screen.getByRole("list", { name: "Domains" }))
+    within(screen.getByRole("region", { name: "Domains" }))
       .getAllByRole("listitem")
       .find((r) => within(r).queryByRole("link", { name: hostname }))!;
 
@@ -708,7 +751,7 @@ describe("a Domain with a Certificate", () => {
     const { user } = renderApp("/apps/app7/domains", { api: appPageApi(securedApp) });
 
     const [secureRow, pendingRow] = within(
-      await screen.findByRole("list", { name: "Domains" }),
+      await screen.findByRole("region", { name: "Domains" }),
     ).getAllByRole("listitem") as [HTMLElement, HTMLElement];
     for (const link of within(secureRow).getAllByRole("link", { hidden: true })) {
       expect(link).toHaveAttribute("href", "https://shop.example.com");
@@ -737,7 +780,7 @@ describe("a Domain with a Certificate", () => {
       }),
     });
 
-    const rows = within(await screen.findByRole("list", { name: "Domains" })).getAllByRole(
+    const rows = within(await screen.findByRole("region", { name: "Domains" })).getAllByRole(
       "listitem",
     );
     for (const [row, hostname] of [
@@ -777,7 +820,7 @@ describe("a Domain with a Certificate", () => {
 
 describe("turning a Domain off and on", () => {
   const toggle = (hostname: string) =>
-    within(screen.getByRole("list", { name: "Domains" })).getByRole("switch", {
+    within(screen.getByRole("region", { name: "Domains" })).getByRole("switch", {
       name: `${hostname} is on`,
     });
 
@@ -934,7 +977,7 @@ describe("turning a Domain off and on", () => {
 
 describe("a Domain's Certificate authority", () => {
   const authority = (hostname: string) =>
-    within(screen.getByRole("list", { name: "Domains" })).getByRole("combobox", {
+    within(screen.getByRole("region", { name: "Domains" })).getByRole("combobox", {
       name: `${hostname}: Certificate authority`,
     });
 
@@ -1088,7 +1131,7 @@ describe("a Domain's Certificate authority", () => {
 
 describe("a Domain's Certificate status", () => {
   const row = (hostname: string) =>
-    within(screen.getByRole("list", { name: "Domains" }))
+    within(screen.getByRole("region", { name: "Domains" }))
       .getAllByRole("listitem")
       .find((r) => within(r).queryByRole("link", { name: hostname }))!;
 

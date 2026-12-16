@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
 import { idle, pillClass, spinning } from "@/apps/DeploymentStatus";
 import {
@@ -30,6 +30,7 @@ import {
 import { ApiError } from "@/api/client";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
+import { Pick } from "@/components/pick";
 import { Dialog, Modal } from "@/components/dialog";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
@@ -40,6 +41,7 @@ import {
   focusFieldOf,
   FormAlert,
   inputClass,
+  type FieldControl,
 } from "@/components/form";
 import { formatUTCDate } from "@/lib/format";
 import { explainCertificateError } from "@/lib/explain";
@@ -124,11 +126,13 @@ const tone: Record<Route, { dot: string; wire: string; dash?: string }> = {
 };
 
 /**
- * An App's Domains: a map of where each one goes, then the Domains oldest
- * first, each with an on/off toggle, serving (to the App's port) or
- * redirecting to one of the App's serving Domains, with its Certificate
- * authority and how its Certificate stands, Copy and Remove, and a form to add one. A change waits for its row's Save, which says what it does. With no Domain, it
- * says the App is private. When the Node's Public IP is known, it offers a
+ * An App's Domains: a map of where each one goes, then the Domains grouped
+ * by who keeps their DNS record (those needing attention, those managed in
+ * Cloudflare, those set by hand), oldest first in each. Each has an on/off
+ * toggle, serves (to the App's port) or redirects to one of the App's
+ * serving Domains, with its Certificate authority and how its Certificate
+ * stands, Copy and Remove; a form adds one. A change waits for its row's
+ * Save, which says what it does. With no Domain, it says the App is private. When the Node's Public IP is known, it offers a
  * test domain at it. port is the App's, or the one its live Deployment
  * detected; unknown until then.
  */
@@ -171,30 +175,56 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
 
   const columns = "grid gap-2 sm:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,15rem)] sm:items-center";
 
+  // The Domains by who keeps their DNS record, those needing attention first.
+  const groups = [
+    {
+      title: "Needs attention",
+      domains: app.domains.filter(
+        (d) => d.dns_record.status === DNSRecordConflict || d.dns_record.status === DNSRecordFailed,
+      ),
+      note: "Pantalan couldn't keep these DNS records in Cloudflare. Each row says why.",
+    },
+    {
+      title: "Managed in Cloudflare",
+      domains: app.domains.filter((d) => d.dns_record.status === DNSRecordManaged),
+      note: `Pantalan keeps their A records pointing at ${ip ? `${ip}, ` : ""}the Public IP of the App Node.`,
+    },
+    {
+      title: "Set by hand",
+      domains: app.domains.filter(
+        (d) =>
+          ![DNSRecordManaged, DNSRecordConflict, DNSRecordFailed].includes(d.dns_record.status),
+      ),
+      note: `Point their A records at ${ip ? `${ip}, ` : ""}the Public IP of the App Node.`,
+    },
+  ].filter((g) => g.domains.length > 0);
+
   return (
     <Panel title="Domains">
       {app.domains.length > 0 ? (
-        <div className="grid gap-4 p-4">
-          {/* One Domain serving says nothing the row doesn't. */}
-          {(app.domains.length > 1 || app.domains.some((d) => d.redirect_to)) && (
-            <RouteMap app={app} port={port} />
-          )}
-          <div aria-hidden className={cn(columns, "hidden text-meta font-semibold sm:grid")}>
-            <span>Domain</span>
-            <span className="col-start-3">Goes to</span>
-          </div>
-          <ul aria-label="Domains" className="m-0 grid list-none gap-2 p-0">
-            {app.domains.map((d) => (
-              <DomainRow
-                key={d.hostname}
-                app={app}
-                domain={d}
-                port={port}
-                targets={serving.filter((h) => h !== d.hostname)}
-                columns={columns}
-              />
-            ))}
-          </ul>
+        <div className="grid gap-7 p-4">
+          <RouteMap app={app} port={port} />
+          {groups.map((g) => (
+            <section key={g.title} aria-label={g.title} className="grid gap-1.5">
+              <div className="flex items-baseline gap-2">
+                <h3 className="m-0 text-sm font-semibold">{g.title}</h3>
+                <span className="text-meta text-muted-foreground">{g.domains.length}</span>
+              </div>
+              <p className="m-0 text-meta text-muted-foreground">{g.note}</p>
+              <ul aria-label={g.title} className="m-0 mt-1.5 grid list-none gap-2 p-0">
+                {g.domains.map((d) => (
+                  <DomainRow
+                    key={d.hostname}
+                    app={app}
+                    domain={d}
+                    port={port}
+                    targets={serving.filter((h) => h !== d.hostname)}
+                    columns={columns}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       ) : (
         <p className="m-0 px-4 py-3 text-muted-foreground">
@@ -202,12 +232,14 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           <span className="font-mono text-code text-foreground">{app.internal_name}</span>.
         </p>
       )}
-      <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3">
+      <form ref={form} noValidate onSubmit={submit} className="grid gap-3 border-t px-4 py-3.5">
         {other && <FormAlert>{other}</FormAlert>}
         <div className={cn(columns, "sm:items-start")}>
-          <Field
-            label="Hostname"
+          <HostnameField
+            hostname={hostname}
+            onChange={setHostname}
             error={byField.hostname}
+            inputClassName="h-10"
             hint={
               zone ? (
                 <>
@@ -225,37 +257,16 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                 </>
               )
             }
-          >
-            {(c) => (
-              <input
-                {...c}
-                name="hostname"
-                value={hostname}
-                onChange={(e) => setHostname(e.target.value)}
-                placeholder="shop.example.com"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className={cn(inputClass, "h-12 border-dashed bg-transparent px-4 font-mono")}
-              />
-            )}
-          </Field>
-          <ArrowRight
-            aria-hidden
-            className="mt-10.5 hidden size-5 text-muted-foreground sm:block"
           />
-          <Field
-            label="Serve or redirect"
-            error={byField.redirect_to}
-            hint="A redirect answers with a 308 to the same path on a Domain that serves the App."
-          >
+          <ArrowRight aria-hidden className="mt-8.5 hidden size-5 text-muted-foreground sm:block" />
+          <Field label="Serve or redirect" error={byField.redirect_to}>
             {(c) => (
               <select
                 {...c}
                 name="redirect_to"
                 value={redirectTo}
                 onChange={(e) => setRedirectTo(e.target.value)}
-                className={cn(inputClass, "h-12 bg-secondary")}
+                className={cn(inputClass, "h-10 bg-secondary")}
               >
                 <option value="">Serve the App</option>
                 {serving.map((h) => (
@@ -298,6 +309,103 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         }
       />
     </Panel>
+  );
+}
+
+// The zone picker's option for a hostname in no zone the Cloudflare Connection sees.
+const anotherDomain = "Another domain";
+
+/**
+ * The hostname of a Domain to add. When the Cloudflare Connection sees
+ * zones, it is a subdomain and then one of those zones, picked by search,
+ * so Pantalan keeps its DNS record; "Another domain" takes a whole
+ * hostname, whose DNS record is set by hand. hint is for that one.
+ */
+function HostnameField({
+  label = "Hostname",
+  hostname,
+  onChange,
+  error,
+  hint,
+  inputClassName,
+}: {
+  label?: string;
+  hostname: string;
+  onChange: (hostname: string) => void;
+  error?: string;
+  hint: ReactNode;
+  inputClassName?: string;
+}) {
+  const zones = (useCloudflareConnection().data?.connection?.zones ?? []).map((z) => z.name);
+  const zoneId = useId();
+  // Unset until the Admin picks one: the first zone; "" is another domain.
+  const [picked, setPicked] = useState<string>();
+  const zone = picked ?? zones[0] ?? "";
+  const sub = hostname.endsWith(`.${zone}`) ? hostname.slice(0, -zone.length - 1) : "";
+  const input = cn(inputClass, inputClassName, "border-dashed bg-transparent px-4 font-mono");
+  const plain = (c: FieldControl, placeholder: string) => (
+    <input
+      {...c}
+      name="hostname"
+      value={zone ? sub : hostname}
+      onChange={(e) => {
+        const v = e.target.value;
+        onChange(zone && v ? `${v}.${zone}` : zone ? "" : v);
+      }}
+      placeholder={placeholder}
+      autoComplete="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      className={input}
+    />
+  );
+  return (
+    <Field
+      label={label}
+      error={error}
+      hint={
+        zone ? (
+          <>
+            Pantalan keeps its DNS <span className="font-mono">A</span> record in the Cloudflare
+            zone <span className="font-mono">{zone}</span>.
+          </>
+        ) : (
+          hint
+        )
+      }
+    >
+      {(c) =>
+        zones.length === 0 ? (
+          plain(c, "shop.example.com")
+        ) : (
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,14rem)] items-center gap-1.5">
+            {plain(c, zone ? "shop" : "shop.example.com")}
+            <span aria-hidden className="font-mono text-muted-foreground">
+              {zone && "."}
+            </span>
+            <div>
+              <label htmlFor={zoneId} className="sr-only">
+                Cloudflare zone
+              </label>
+              <Pick
+                control={{ id: zoneId }}
+                name="zone"
+                value={zone || anotherDomain}
+                options={[...zones, anotherDomain]}
+                listLabel="Cloudflare zones"
+                className={cn(inputClassName, "font-mono")}
+                onPick={(z) => {
+                  const next = z === anotherDomain ? "" : z;
+                  setPicked(next);
+                  // A subdomain typed carries over to the new zone; another domain keeps the hostname.
+                  if (next) onChange(zone && sub ? `${sub}.${next}` : "");
+                }}
+              />
+            </div>
+          </div>
+        )
+      }
+    </Field>
   );
 }
 
@@ -705,7 +813,7 @@ export function CertificateBadge({
 }
 
 /** Who keeps a Domain's DNS record, as a plain status badge. */
-function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
+export function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
   const badge = cn(pillClass, "shrink-0");
   switch (status) {
     case DNSRecordManaged:
@@ -853,7 +961,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
           ])}
         />
         <div
-          className="relative h-fit w-60 shrink-0 rounded-lg border bg-card shadow-card"
+          className="relative h-fit w-72 shrink-0 rounded-lg border bg-card shadow-card"
           style={{ marginTop: nodeTop }}
         >
           <div className="flex h-13 items-center gap-3 border-b px-4 font-semibold">
@@ -861,6 +969,14 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
               <Box className="size-4" />
             </span>
             <span className="truncate">{app.name}</span>
+            {app.public_ip && (
+              <span
+                title="The Public IP of its App Node, where DNS A records point"
+                className="ml-auto font-mono text-2xs font-normal text-muted-foreground"
+              >
+                {app.public_ip}
+              </span>
+            )}
           </div>
           <div className="flex h-12 items-center gap-3 px-4">
             <Port port={port} />
@@ -869,6 +985,23 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Who keeps a Domain's DNS record, as the map marks it beside the hostname. */
+function DNSMark({ status }: { status: DNSRecordStatus }) {
+  const [word, tone] =
+    status === DNSRecordManaged
+      ? ["Cloudflare", "text-muted-foreground"]
+      : status === DNSRecordConflict
+        ? ["DNS conflict", "text-warn"]
+        : status === DNSRecordFailed
+          ? ["DNS failed", "text-destructive"]
+          : ["DNS by hand", "text-muted-foreground"];
+  return (
+    <span className={cn("rounded-sm bg-foreground/8 px-1.5 py-0.5 font-sans text-2xs", tone)}>
+      {word}
+    </span>
   );
 }
 
@@ -887,6 +1020,7 @@ function Pills({ domains, top }: { domains: Domain[]; top: number }) {
             >
               <span className={cn("size-2 rounded-full", tone[route].dot)} />
               {d.hostname}
+              <DNSMark status={d.dns_record.status} />
             </span>
             <span className={cn("h-0 min-w-2 flex-1 border-t-[1.5px]", tone[route].wire)} />
           </div>
@@ -951,7 +1085,7 @@ function originCAUnavailable(
  * The name of the zone hostname is in, of zones: the longest that is a
  * suffix of it, as Pantalan picks it; "" when none is.
  */
-function zoneOf(zones: { name: string }[], hostname: string) {
+export function zoneOf(zones: { name: string }[], hostname: string) {
   const h = hostname.trim().toLowerCase();
   return zones
     .map((z) => z.name.toLowerCase())

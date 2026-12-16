@@ -12,6 +12,9 @@ import {
   type CloudflareConnection,
   type CloudflarePermission,
 } from "@/api/generated/domain";
+import { ChevronRight } from "lucide-react";
+import { pillClass } from "@/apps/DeploymentStatus";
+import { zoneOf } from "@/apps/Domains";
 import { Dialog } from "@/components/dialog";
 import {
   buttonClass,
@@ -27,6 +30,13 @@ import { docs } from "@/lib/docs";
 import { cn } from "@/lib/utils";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
+// What a token needs, each with what it lets Pantalan do.
+const permissions = [
+  [CloudflareDNSEdit, "Keeps the DNS records of Domains. Required."],
+  [CloudflareSSLEdit, "Lets Domains use Cloudflare Origin CA."],
+  [CloudflareZoneSettingsRead, "Checks a zone's SSL mode."],
+] as const;
+
 // What a token lacking each permission keeps Pantalan from doing.
 const lacking: Record<CloudflarePermission, string> = {
   [CloudflareDNSEdit]: "Pantalan can't keep DNS records, so the token can't be saved.",
@@ -37,7 +47,10 @@ const lacking: Record<CloudflarePermission, string> = {
 /**
  * The Cloudflare Connection: one Cloudflare account's API token, with
  * which Pantalan keeps the DNS records of the Domains in the zones it
- * sees. A pasted token is checked at once; the token is never shown back.
+ * sees. Set up, it lists those zones, each opening to its Domains, then
+ * the token's account and missing permissions; not set up, the steps to
+ * make and paste a token. A pasted token is checked at once; the token is
+ * never shown back.
  */
 export function CloudflareConnectionPanel() {
   const query = useCloudflareConnection();
@@ -46,36 +59,78 @@ export function CloudflareConnectionPanel() {
   const [replacing, setReplacing] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  // Each zone the token sees, with the Domains in it.
+  const zones = (conn?.zones ?? []).map((z) => ({
+    name: z.name,
+    domains: (current?.domains ?? []).filter((d) => zoneOf(conn?.zones ?? [], d) === z.name),
+  }));
+
   return (
     <SettingsSection
       id="cloudflare"
       title="Cloudflare Connection"
       description={
-        <>
-          <p>
-            An API token for one Cloudflare account. Pantalan keeps the DNS records of the Domains
-            in the zones the token sees, and touches no other record.
-          </p>
-          <p>
-            The token needs {CloudflareDNSEdit}. With {CloudflareSSLEdit}, Domains can use
-            Cloudflare Origin CA; with {CloudflareZoneSettingsRead}, Pantalan checks a zone's SSL
-            mode.
-          </p>
-        </>
+        <p>
+          An API token for one Cloudflare account. Pantalan keeps the DNS records of the Domains in
+          the zones the token sees, and touches no other record.
+        </p>
       }
-      learn={{ href: docs.cloudflareTokens, label: "Make a token in Cloudflare" }}
       api="/api/v1/cloudflare-connection"
     >
       {!current ? (
         <Reading query={query} what="the Cloudflare Connection" />
-      ) : (
+      ) : conn ? (
         <>
-          {conn ? (
-            <TokenFacts token={conn} domains={current.domains} />
+          <div>
+            {zones.map((z) => (
+              <details key={z.name} className="group border-t border-hairline first:border-t-0">
+                <summary className="flex cursor-pointer list-none items-baseline gap-2.5 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    aria-hidden
+                    className="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-(--duration-hover) group-open:rotate-90 motion-reduce:transition-none"
+                  />
+                  <span className="font-mono text-code">{z.name}</span>
+                  <span className="text-meta text-muted-foreground">
+                    {z.domains.length === 1 ? "1 Domain" : `${z.domains.length} Domains`}
+                  </span>
+                </summary>
+                <ul className="m-0 grid list-none gap-1 pt-0 pr-4 pb-3 pl-10">
+                  {z.domains.length ? (
+                    z.domains.map((d) => (
+                      <li key={d} className="font-mono text-code">
+                        {d}
+                      </li>
+                    ))
+                  ) : (
+                    <li className="text-meta text-muted-foreground">No Domain in this zone yet.</li>
+                  )}
+                </ul>
+              </details>
+            ))}
+            {zones.length === 0 && (
+              <p className="m-0 px-4 py-3 text-meta text-muted-foreground">
+                None: the token sees no zone.
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t px-4 py-3">
+            <span className="text-meta font-semibold">Token</span>
+            <span className="text-meta">{conn.account_name}</span>
+            {conn.missing_permissions.length > 0 && (
+              <span className={cn(pillClass, "text-warn")}>
+                Missing {conn.missing_permissions.join(", ")}
+              </span>
+            )}
+          </div>
+          {replacing ? (
+            <TokenForm
+              replacing
+              onDone={(ok) => {
+                setSaved(ok);
+                setReplacing(false);
+              }}
+            />
           ) : (
-            <p className="m-0 px-4 pt-3 text-meta">No Cloudflare Connection is set up.</p>
-          )}
-          {conn && !replacing ? (
             <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
               <button
                 type="button"
@@ -94,15 +149,35 @@ export function CloudflareConnectionPanel() {
               )}
               <RemoveButton domains={current.domains} />
             </div>
-          ) : (
-            <TokenForm
-              replacing={!!conn}
-              onDone={(ok) => {
-                setSaved(ok);
-                setReplacing(false);
-              }}
-            />
           )}
+        </>
+      ) : (
+        <>
+          <ol className="m-0 grid gap-3.5 py-3.5 pr-4 pl-9">
+            <li className="pl-1 marker:font-semibold marker:text-muted-foreground">
+              <a
+                href={docs.cloudflareTokens}
+                target="_blank"
+                rel="noreferrer"
+                className="text-primary"
+              >
+                Make an API token in Cloudflare
+              </a>{" "}
+              with these permissions:
+              <ul className="m-0 mt-1.5 grid list-none gap-1 p-0 text-meta">
+                {permissions.map(([p, does]) => (
+                  <li key={p}>
+                    <span className="font-medium">{p}</span>
+                    <span className="text-muted-foreground">: {does}</span>
+                  </li>
+                ))}
+              </ul>
+            </li>
+            <li className="pl-1 marker:font-semibold marker:text-muted-foreground">
+              Paste it below. Pantalan checks it with Cloudflare at once.
+            </li>
+          </ol>
+          <TokenForm replacing={false} onDone={setSaved} />
         </>
       )}
     </SettingsSection>
