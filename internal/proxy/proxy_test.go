@@ -218,7 +218,7 @@ func TestClientIPHeadersFromOutsideCloudflareNeverReachTheApp(t *testing.T) {
 	}
 }
 
-func TestFromCloudflareOnlyCFConnectingIPAndTrueClientIPReachTheApp(t *testing.T) {
+func TestFromCloudflareTheAppSeesCFConnectingIPButNoXRealIP(t *testing.T) {
 	seen := headersSeen(t, "173.245.48.7:443", forged)
 	for _, h := range []string{"CF-Connecting-IP", "True-Client-IP"} {
 		if got := seen.Get(h); got != "6.6.6.6" {
@@ -228,7 +228,7 @@ func TestFromCloudflareOnlyCFConnectingIPAndTrueClientIPReachTheApp(t *testing.T
 	if got := seen.Get("X-Forwarded-For"); got != "6.6.6.6" {
 		t.Errorf("from Cloudflare, the App saw X-Forwarded-For %q, want 6.6.6.6", got)
 	}
-	if v, ok := seen["X-Real-Ip"]; ok {
+	if v, ok := seen[http.CanonicalHeaderKey("X-Real-IP")]; ok {
 		t.Errorf("from Cloudflare, the App saw X-Real-IP %q, want none", v)
 	}
 }
