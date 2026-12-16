@@ -26,20 +26,30 @@ var cloudflare = func() []netip.Prefix {
 
 // forwardCloudflareClient makes CF-Connecting-IP the client IP in
 // X-Forwarded-For, but only on a request from Cloudflare: from anywhere
-// else the header could be forged. Call it after SetXForwarded.
+// else it and True-Client-IP could be forged, so the App never sees them.
+// X-Real-IP is never set by Cloudflare or the proxy, so it is always
+// dropped. Call it after SetXForwarded.
 func forwardCloudflareClient(r *httputil.ProxyRequest) {
-	client, err := netip.ParseAddr(r.In.Header.Get("CF-Connecting-IP"))
-	if err != nil {
+	r.Out.Header.Del("X-Real-IP")
+	if !fromCloudflare(r.In.RemoteAddr) {
+		r.Out.Header.Del("CF-Connecting-IP")
+		r.Out.Header.Del("True-Client-IP")
 		return
 	}
-	source, err := netip.ParseAddrPort(r.In.RemoteAddr)
+	if client, err := netip.ParseAddr(r.In.Header.Get("CF-Connecting-IP")); err == nil {
+		r.Out.Header.Set("X-Forwarded-For", client.String())
+	}
+}
+
+func fromCloudflare(remoteAddr string) bool {
+	source, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
-		return
+		return false
 	}
 	for _, p := range cloudflare {
 		if p.Contains(source.Addr().Unmap()) { // Unmap: IPv4 on a dual-stack listener
-			r.Out.Header.Set("X-Forwarded-For", client.String())
-			return
+			return true
 		}
 	}
+	return false
 }

@@ -79,22 +79,18 @@ test("Open pgAdmin lands in pgAdmin, logged in to the Database", async ({
     const opened = context.waitForEvent("page");
     await page.getByRole("link", { name: "Open pgAdmin" }).click();
     const tool = await opened;
-    // The Starting page, on the second port, until pgAdmin answers.
-    await expect(tool).toHaveTitle(/Starting pgAdmin/);
-    expect(new URL(tool.url()).port).not.toBe(new URL(page.url()).port);
     // Starting pgAdmin's container changes this host's network too, and
-    // Chromium shows an error page (no title) for the reload it dropped,
+    // Chromium shows an error page (no title) for a load it dropped,
     // which an Admin's browser elsewhere never sees: load it again.
-    await expect
-      .poll(
-        async () => {
-          const title = await tool.title();
-          if (title === "") await tool.reload().catch(() => {});
-          return title;
-        },
-        { timeout: 5 * 60_000, intervals: [2_000] },
-      )
-      .toMatch(/pgAdmin 4/);
+    const title = async () => {
+      const t = await tool.title();
+      if (t === "") await tool.reload().catch(() => {});
+      return t;
+    };
+    // The Starting page, on the second port, until pgAdmin answers.
+    await expect.poll(title, { timeout: 30_000, intervals: [1_000] }).toMatch(/Starting pgAdmin/);
+    expect(new URL(tool.url()).port).not.toBe(new URL(page.url()).port);
+    await expect.poll(title, { timeout: 5 * 60_000, intervals: [2_000] }).toMatch(/pgAdmin 4/);
 
     // No login screen, and the Database connects with no password asked.
     const explorer = tool.getByRole("tabpanel", { name: "Object Explorer" });
