@@ -21,8 +21,8 @@ type domainRouting struct {
 	// Domain that was just removed.
 	routing sync.Mutex
 	// serving is, by App ID, where the App's Domains route to: its live
-	// Deployment's upstream, on its App Node. Guarded by routing.
-	serving map[string]liveRoute
+	// Deployment's upstream, on its App Node. Changed with routing held.
+	serving *Serving
 }
 
 // goLive routes each of the App's Domains that's on to dep's upstream,
@@ -42,7 +42,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	if previous.Upstream != "" && domain.IsFirstNode(previous.NodeID) && (!domain.IsFirstNode(dep.NodeID) || previous.Upstream != dep.Upstream) {
 		d.deps.Router.RemoveRoutesTo(previous.Upstream)
 	}
-	before, wasServing := d.serving[app.ID]
+	before, wasServing := d.serving.route(app.ID)
 	now := liveRoute{node: dep.NodeID, upstream: dep.Upstream}
 	if wasServing && domain.IsFirstNode(before.node) && !domain.IsFirstNode(now.node) {
 		for _, dom := range app.Domains {
@@ -53,7 +53,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	if domain.IsFirstNode(now.node) {
 		hostnames = d.serve(app, dep.Upstream)
 	} else {
-		d.serving[app.ID] = now
+		d.serving.set(app.ID, now)
 		d.pushDomains(ctx, now.node)
 		for _, dom := range app.Domains {
 			if dom.Enabled && dom.Serves() {
@@ -67,7 +67,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 	if wasServing && before.node != now.node {
 		d.deps.DNS.Switch(ctx, app.ProjectID, app.Domains)
 		for _, dom := range app.Domains {
-			d.deps.Certificates.track(ctx, now.node, dom) // requested anew on its new App Node
+			d.deps.Certificates.Track(ctx, app, dom) // requested anew on its new App Node
 		}
 	}
 	return hostnames, app
@@ -78,7 +78,7 @@ func (d *Deployer) goLive(ctx context.Context, app domain.App, dep, previous dom
 // remembers that it serves app, then returns the serving hostnames it
 // routed. A Domain that's off gets no route. The caller holds routing.
 func (d *Deployer) serve(app domain.App, upstream string) (hostnames []string) {
-	d.serving[app.ID] = liveRoute{node: domain.FirstNodeID, upstream: upstream}
+	d.serving.set(app.ID, liveRoute{node: domain.FirstNodeID, upstream: upstream})
 	for _, dom := range app.Domains {
 		if !dom.Enabled {
 			continue
@@ -120,13 +120,10 @@ func (d *Deployer) ChangeDomains(ctx context.Context, appID string, change func(
 			d.deps.Router.RemoveRoute(dom.Hostname)
 		}
 	}
-	switch live, ok := d.serving[appID]; {
-	case ok && domain.IsFirstNode(live.node):
+	if live, ok := d.serving.route(appID); ok && domain.IsFirstNode(live.node) {
 		d.serve(after, live.upstream)
-	case ok:
-		d.pushDomains(ctx, live.node)
-	default:
-		d.pushDomains(ctx, projectNode(ctx, d.deps.Projects, after.ProjectID)) // for its Certificates
+	} else {
+		d.pushDomains(ctx, d.serving.Node(ctx, after)) // with nothing live, for its Certificates
 	}
 	return nil
 }
@@ -206,7 +203,7 @@ func (d *Deployer) nodeDomains(ctx context.Context, node string) ([]NodeDomain, 
 	}
 	table := []NodeDomain{}
 	for _, app := range apps {
-		live, ok := d.serving[app.ID]
+		live, ok := d.serving.route(app.ID)
 		if ok && live.node != node || !ok && on[app.ProjectID] != node {
 			continue
 		}
@@ -251,10 +248,7 @@ func (d *Deployer) Reached(ctx context.Context, id string) {
 	}
 	d.routing.Lock()
 	defer d.routing.Unlock()
-	for appID, live := range d.serving {
-		if live.node != id {
-			continue
-		}
+	for _, appID := range d.serving.liveOn(id) {
 		if err := d.refreshUpstream(ctx, appID, id); err != nil {
 			d.deps.Log.Warn("look up upstream, keeping the stored one", "app", appID, "err", err)
 		}
@@ -282,6 +276,6 @@ func (d *Deployer) refreshUpstream(ctx context.Context, appID, node string) erro
 	if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
 		return fmt.Errorf("save deployment: %w", err)
 	}
-	d.serving[appID] = liveRoute{node: node, upstream: upstream}
+	d.serving.set(appID, liveRoute{node: node, upstream: upstream})
 	return nil
 }

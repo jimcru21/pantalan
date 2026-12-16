@@ -254,7 +254,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		firstNodeIP = e.PublicIP.IP
 	}
 	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, FirstNodeIP: firstNodeIP, Notifications: notifications, After: e.After, Log: log})
-	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
+	serving := service.NewServing(store) // where each App's Domains are served: the Deployer keeps it, Certificates follow it
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, Certificates: e.Certificates, Nodes: nodes, Log: log, Now: e.Now, After: e.After, NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Trusted: certificates.DashboardServed, Now: e.Now})
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
@@ -271,6 +272,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Health:        e.Health,
 		Router:        e.Router,
 		Nodes:         nodes,
+		Serving:       serving,
 		Certificates:  certificates,
 		DNS:           dns,
 		Scheduler:     e.Queue,
@@ -318,7 +320,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// Startup order (spec #35): re-queue, refresh upstreams and restore
 	// routes first, before the queue runs, so re-queued deployments keep
 	// their order and nothing new starts while interrupted ones are
-	// cleaned up. Then the Domains' Certificates (requesting those
+	// cleaned up; that rebuilds where each App's Domains are served
+	// (Serving), which they follow. Then the Domains' Certificates (requesting those
 	// missing) and DNS records, the Databases and session pruning; last the workers.
 	if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
 		return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)

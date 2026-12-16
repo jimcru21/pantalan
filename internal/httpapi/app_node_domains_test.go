@@ -248,26 +248,229 @@ func TestAnAppMovedToAnAddedAppNodeIsServedThereAndGetsItsCertificateThere(t *te
 	}
 }
 
-func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *testing.T) {
-	s := newSeam(t)
-	node, _, _ := s.readyAppNode("node-b")
+// midMove has an App web, live on the first Node with its Certificate
+// issued there, moved to a Project on a new App Node node-b, where its
+// Deployment is queued; it returns the App, node-b, its agent, and the
+// Project the App was in.
+func (s *seam) midMove() (app, node string, agent *fakeNodeAgent, home string) {
+	s.t.Helper()
+	node, _, agent = s.readyAppNode("node-b")
 	s.backendOn(node)
-	app := s.createApp("web")
+	app = s.createApp("web")
 	s.deployed(app)
-	s.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.certs.issue(s.t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(app, "web.example.test", "issued")
-	target := s.createProjectOn("Elsewhere", node)
+	home = s.project()
+	if got := s.editApp(app, "web", s.createProjectOn("Elsewhere", node), "web"); got.status != http.StatusOK {
+		s.t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
+	}
+	return app, node, agent, home
+}
 
-	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK {
+// wantServedOnFirstNode waits until the first Node routes hostname and
+// serves it over HTTPS with authority's Certificate.
+func (s *seam) wantServedOnFirstNode(hostname, authority string) {
+	s.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		_, routed := s.router.table()[hostname]
+		got := s.servedOverHTTPS(hostname)
+		if routed && got == authority {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("the first Node routes %s: %t, serves it over HTTPS with %q; want routed, with %s", hostname, routed, got, authority)
+		}
+	}
+}
+
+// reconnected lets agent, App Node node's, connect again after a
+// restart, and waits until it has.
+func (s *seam) reconnected(node string, agent *fakeNodeAgent) {
+	s.t.Helper()
+	agent.reconnect()
+	s.nodeInList(node, `{"id":"`+node+`","status":{"level":"ok","reasons":["Healthy"]}}`)
+}
+
+// liveOnNodeB has the Deployment queued on node-b go live, and checks
+// that the App's Certificate is then requested and served there, and its
+// HTTPS leaves the first Node.
+func (s *seam) liveOnNodeB(app string, agent *fakeNodeAgent) {
+	s.t.Helper()
+	s.runQueued()
+	agent.certs.issue(s.t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.waitForCertificate(app, "web.example.test", "issued")
+	agent.waitServes("web.example.test", http.StatusPermanentRedirect)
+	if _, routed := s.router.table()["web.example.test"]; routed || s.servedOverHTTPS("web.example.test") != "" {
+		s.t.Errorf("the first Node still routes or serves web.example.test over HTTPS once the App is live on node-b")
+	}
+}
+
+// A moved App's Domains are served, over HTTPS too, on the App Node it is
+// live on until it is live on the new one, whatever the Admin does
+// meanwhile and however often Pantalan restarts.
+func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *testing.T) {
+	const host = "web.example.test"
+	t.Run("as it is", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, agent, _ := s.midMove()
+		s.wantServedOnFirstNode(host, "letsencrypt")
+		s.liveOnNodeB(app, agent)
+	})
+	t.Run("a Domain saved unchanged", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, agent, _ := s.midMove()
+		if got := s.setAuthority(app, host, "letsencrypt"); got.status != http.StatusOK {
+			t.Fatalf("save the Domain = %d %q", got.status, got.body)
+		}
+		s.wantServedOnFirstNode(host, "letsencrypt")
+		if agent.certs.requested(host) {
+			t.Error("node-b was asked for the Certificate before the App is live there")
+		}
+		s.liveOnNodeB(app, agent)
+	})
+	t.Run("a Domain turned off and on", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, agent, _ := s.midMove()
+		s.setEnabled(app, host, false)
+		if got := s.setEnabled(app, host, true); got.status != http.StatusOK {
+			t.Fatalf("turn the Domain on = %d %q", got.status, got.body)
+		}
+		s.wantServedOnFirstNode(host, "letsencrypt")
+		s.liveOnNodeB(app, agent)
+	})
+	t.Run("a Domain added", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, agent, _ := s.midMove()
+		s.mustAddDomain(app, "www.web.example.test")
+		s.certs.issue(t, "www.web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+		s.wantServedOnFirstNode("www.web.example.test", "letsencrypt")
+		if agent.certs.requested("www.web.example.test") {
+			t.Error("node-b was asked for the added Domain's Certificate before the App is live there")
+		}
+	})
+	t.Run("a switch of Certificate authority", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, _, _ := s.midMove()
+		if got := s.setAuthority(app, host, "letsencrypt-staging"); got.status != http.StatusOK {
+			t.Fatalf("switch to staging = %d %q", got.status, got.body)
+		}
+		s.wantServedOnFirstNode(host, "letsencrypt") // until staging's is issued
+		s.certs.issue(t, host, "letsencrypt-staging", s.clock.Now().Add(90*24*time.Hour))
+		s.wantServedOnFirstNode(host, "letsencrypt-staging")
+	})
+	t.Run("a retry", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, _, _ := s.midMove()
+		s.mustAddDomain(app, "www.web.example.test")
+		s.failAndWait(app, "www.web.example.test", "letsencrypt")
+		if got := s.retryCertificate(app, "www.web.example.test"); got.status != http.StatusOK {
+			t.Fatalf("retry = %d %q", got.status, got.body)
+		}
+		s.certs.issue(t, "www.web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+		s.wantServedOnFirstNode("www.web.example.test", "letsencrypt")
+	})
+	t.Run("a Domain removed", func(t *testing.T) {
+		s := newSeam(t)
+		app, _, _, _ := s.midMove()
+		if got := s.removeDomain(app, host); got.status != http.StatusOK {
+			t.Fatalf("remove the Domain = %d %q", got.status, got.body)
+		}
+		if _, routed := s.router.table()[host]; routed || s.servedOverHTTPS(host) != "" {
+			t.Error("the first Node still routes or serves the removed Domain over HTTPS")
+		}
+		if s.heldBy(host, "letsencrypt") {
+			t.Error("the first Node still holds the removed Domain's Certificate")
+		}
+	})
+	t.Run("a restart", func(t *testing.T) {
+		s := newSeam(t)
+		app, node, agent, _ := s.midMove()
+		s.restart()
+		s.reconnected(node, agent)
+		s.wantServedOnFirstNode(host, "letsencrypt")
+		s.liveOnNodeB(app, agent)
+	})
+	t.Run("a failed Deployment then a restart", func(t *testing.T) {
+		s := newSeam(t)
+		app, node, agent, _ := s.midMove()
+		s.builder.fail("the build broke")
+		s.runQueued()
+		s.restart()
+		s.reconnected(node, agent)
+		s.wantServedOnFirstNode(host, "letsencrypt")
+		s.builder.fail("")
+		s.deploy(app, "")
+		s.liveOnNodeB(app, agent)
+	})
+	t.Run("a move back after a failed move", func(t *testing.T) {
+		s := newSeam(t)
+		app, node, agent, home := s.midMove()
+		s.builder.fail("the build broke")
+		s.runQueued()
+		s.restart()
+		s.reconnected(node, agent)
+		if got := s.editApp(app, "web", home, "web"); got.status != http.StatusOK {
+			t.Fatalf("PUT a move back = %d %q", got.status, got.body)
+		}
+		s.runQueued()
+		s.wantServedOnFirstNode(host, "letsencrypt")
+	})
+	t.Run("the App deleted", func(t *testing.T) {
+		s := newSeam(t)
+		app, node, agent, _ := s.midMove()
+		s.builder.fail("the build broke")
+		s.runQueued()
+		s.restart()
+		s.reconnected(node, agent)
+		if got := s.do(http.MethodDelete, "/api/v1/apps/"+app, "", withToken(adminToken)); got.status != http.StatusNoContent {
+			t.Fatalf("DELETE the App = %d %q, want 204", got.status, got.body)
+		}
+		if s.heldBy(host, "letsencrypt") {
+			t.Error("the first Node still holds the deleted App's Certificate")
+		}
+	})
+}
+
+func TestAnAppMovedBetweenTwoAddedAppNodesStaysServedOnTheFirstUntilLiveOnTheOther(t *testing.T) {
+	const host = "shop.example.test"
+	s := newSeam(t)
+	app, nodeB, b := s.liveOnAppNode("shop")
+	b.certs.issue(t, host, "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.waitForCertificate(app, host, "issued")
+	nodeC, _, c := s.readyAppNode("node-c")
+	s.backendOn(nodeC)
+	if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", nodeC), "shop"); got.status != http.StatusOK {
+		t.Fatalf("PUT a move to node-c = %d %q", got.status, got.body)
+	}
+
+	s.setAuthority(app, host, "letsencrypt") // saved unchanged
+	s.restart()
+	s.reconnected(nodeB, b)
+	s.reconnected(nodeC, c)
+
+	b.waitServes(host, http.StatusPermanentRedirect)
+	if c.certs.requested(host) {
+		t.Error("node-c was asked for the Certificate before the App is live there")
+	}
+	s.runQueued()
+	c.certs.issue(t, host, "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.waitForCertificate(app, host, "issued")
+	c.waitServes(host, http.StatusPermanentRedirect)
+	b.waitServes(host, http.StatusNotFound)
+}
+
+func TestAnAppMovedWithNothingLiveGetsItsCertificatesOnItsNewAppNodeAtOnce(t *testing.T) {
+	s := newSeam(t)
+	node, _, agent := s.readyAppNode("node-b")
+	app := s.createApp("web")
+	if got := s.editApp(app, "web", s.createProjectOn("Elsewhere", node), "web"); got.status != http.StatusOK {
 		t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
 	}
 
-	// Its Deployment on node-b is queued: the first Node serves it still.
-	if _, routed := s.router.table()["web.example.test"]; !routed {
-		t.Errorf("the first Node stopped routing web.example.test before the App is live on node-b: %v", s.router.table())
-	}
-	if got := s.servedOverHTTPS("web.example.test"); got != "letsencrypt" {
-		t.Errorf("the first Node serves web.example.test over HTTPS with %q before the App is live on node-b, want letsencrypt", got)
+	agent.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.waitForCertificate(app, "web.example.test", "issued")
+	if s.servedOverHTTPS("web.example.test") != "" {
+		t.Error("the first Node serves web.example.test over HTTPS, want it on node-b")
 	}
 }
 

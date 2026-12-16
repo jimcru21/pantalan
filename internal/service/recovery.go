@@ -74,7 +74,7 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 		// Served once its Node agent connects (Reached), which none has yet.
 		d.routing.Lock()
 		defer d.routing.Unlock()
-		d.serving[app.ID] = liveRoute{node: dep.NodeID, upstream: dep.Upstream}
+		d.serving.set(app.ID, liveRoute{node: dep.NodeID, upstream: dep.Upstream})
 		return nil
 	}
 	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
