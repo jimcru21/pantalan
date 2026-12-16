@@ -27,6 +27,7 @@ import {
 } from "@/pages/DatabasePage";
 import { NodeSetupPage, SetUpAgainPage } from "@/pages/AddBuildNodePage";
 import { DeploymentPage } from "@/pages/DeploymentPage";
+import { DNSPage } from "@/pages/DNSPage";
 import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
 import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
 import { NodePage } from "@/pages/NodePage";
@@ -54,6 +55,7 @@ const routes = [
       { path: "nodes/:nodeId/setup", element: <NodeSetupPage /> },
       { path: "nodes/:nodeId/setup-again", element: <SetUpAgainPage /> },
       { path: "ssh-keys", element: <SSHKeysPage /> },
+      { path: "dns", element: <DNSPage /> },
       { path: "projects", element: <ProjectsPage /> },
       { path: "projects/:projectId", element: <ProjectPage /> },
       {

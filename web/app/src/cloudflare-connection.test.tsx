@@ -49,7 +49,45 @@ describe("the Cloudflare Connection panel", () => {
     expect(await within(panel).findByText("Alice's Account")).toBeInTheDocument();
     expect(within(panel).getByText("example.com")).toBeInTheDocument();
     expect(within(panel).getByText("example.org")).toBeInTheDocument();
-    expect(within(panel).getByText(/SSL and Certificates Edit: /)).toBeInTheDocument();
+    expect(within(panel).getByText("Missing SSL and Certificates Edit")).toBeInTheDocument();
+  });
+
+  it("lists each zone, opening to the Domains in it", async () => {
+    const { user } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: aliceToken(),
+            domains: ["blog.example.com", "shop.example.com"],
+          }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    const com = (await within(panel).findByText("example.com")).closest("details")!;
+    const org = within(panel).getByText("example.org").closest("details")!;
+    expect(com).toHaveTextContent("2 Domains");
+    expect(org).toHaveTextContent("0 Domains");
+    await user.click(within(com).getByText("example.com"));
+    expect(com).toHaveAttribute("open");
+    expect(within(com).getByText("blog.example.com")).toBeVisible();
+    expect(within(org).getByText("No Domain in this zone yet.")).toBeInTheDocument();
+  });
+
+  it("says how to make a token, and what it needs, when none is set up", async () => {
+    renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({ connection: null, domains: [] }),
+      },
+    });
+    const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
+
+    await within(panel).findByLabelText("API token");
+    const steps = within(within(panel).getAllByRole("list")[0]!).getAllByRole("listitem");
+    expect(steps[0]).toHaveTextContent("DNS Edit: Keeps the DNS records of Domains. Required.");
   });
 
   it("checks a pasted token, shows what it sees, and saves it", async () => {
@@ -69,7 +107,7 @@ describe("the Cloudflare Connection panel", () => {
     });
     const panel = await screen.findByRole("region", { name: "Cloudflare Connection" });
     expect(
-      await within(panel).findByText("No Cloudflare Connection is set up."),
+      await within(panel).findByRole("link", { name: "Make an API token in Cloudflare" }),
     ).toBeInTheDocument();
 
     await user.click(within(panel).getByLabelText("API token"));
@@ -133,7 +171,7 @@ describe("the Cloudflare Connection panel", () => {
     await user.click(within(panel).getByRole("button", { name: "Save token" }));
 
     expect(await within(panel).findByRole("button", { name: "Replace token" })).toBeInTheDocument();
-    expect(within(panel).queryByText(/SSL and Certificates Edit: /)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/^Missing /)).not.toBeInTheDocument();
     expect(await sent(calls, "PUT", "/api/v1/cloudflare-connection")).toEqual({
       token: "wider-token",
     });
@@ -162,7 +200,7 @@ describe("the Cloudflare Connection panel", () => {
     await user.click(within(dialog).getByRole("button", { name: "Remove Connection" }));
 
     expect(
-      await within(panel).findByText("No Cloudflare Connection is set up."),
+      await within(panel).findByRole("link", { name: "Make an API token in Cloudflare" }),
     ).toBeInTheDocument();
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
   });

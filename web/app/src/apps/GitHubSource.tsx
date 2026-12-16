@@ -1,9 +1,8 @@
-import { useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { GitHubConnection } from "@/api/generated/httpapi";
 import { githubRepoOf, useGitHubBranches, useGitHubRepositories } from "@/api/github";
-import { buttonClass, Field, FormAlert, inputClass, type FieldControl } from "@/components/form";
-import { cn } from "@/lib/utils";
+import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
+import { Pick } from "@/components/pick";
 
 const linkClass = "font-medium text-primary hover:underline";
 
@@ -85,6 +84,7 @@ export function GitHubSource({
           <Pick
             control={c}
             name="repo_url"
+            listLabel="Repositories"
             value={repo?.full_name ?? fullName ?? ""}
             options={repos.data?.map((r) => r.full_name) ?? []}
             onPick={(name) => {
@@ -114,6 +114,7 @@ export function GitHubSource({
           <Pick
             control={c}
             name="branch"
+            listLabel="Branches"
             value={branch}
             options={branches.data?.map((b) => b.name) ?? []}
             onPick={(name) => onChange({ branch: name })}
@@ -121,128 +122,5 @@ export function GitHubSource({
         )}
       </Field>
     </>
-  );
-}
-
-/**
- * A searchable, pick-only combobox: typing filters the options, an exact
- * match or a chosen option picks it, and leaving it shows the picked value
- * again. The list is drawn inside the form, not as a native <datalist>,
- * whose popup the browser misplaces over a modal <dialog> and can't style.
- */
-function Pick({
-  control,
-  name,
-  value,
-  options,
-  onPick,
-}: {
-  control: FieldControl;
-  name: string;
-  value: string;
-  options: string[];
-  onPick: (option: string) => void;
-}) {
-  const listId = useId();
-  const list = useRef<HTMLUListElement>(null);
-  const [query, setQuery] = useState(value);
-  const [shown, setShown] = useState(value);
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(-1);
-  if (value !== shown) {
-    // A new pick (or a new repo's default branch) replaces what was typed.
-    setShown(value);
-    setQuery(value);
-  }
-  // Untouched, it offers every option; typed into, the ones containing it.
-  const typed = query === value ? "" : query.trim().toLowerCase();
-  const matches = options.filter((o) => o.toLowerCase().includes(typed));
-
-  const choose = (o: string) => {
-    setQuery(o);
-    setOpen(false);
-    onPick(o);
-  };
-  const move = (by: number) => {
-    const next = matches.length ? (active + by + matches.length) % matches.length : -1;
-    setOpen(true);
-    setActive(next);
-    list.current?.children[next]?.scrollIntoView?.({ block: "nearest" });
-  };
-
-  return (
-    <div className="relative">
-      <input
-        {...control}
-        name={name}
-        role="combobox"
-        aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
-        className={inputClass}
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        value={query}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setOpen(true);
-          setActive(-1);
-          const hit = options.find((o) => o.toLowerCase() === e.target.value.trim().toLowerCase());
-          if (hit !== undefined) onPick(hit);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") move(1);
-          else if (e.key === "ArrowUp") move(-1);
-          else if (e.key === "Enter" && open && matches[active] !== undefined)
-            choose(matches[active]);
-          else if (e.key === "Escape" && open) setOpen(false);
-          else return;
-          // Keeps Enter from submitting the form and Escape from closing the dialog.
-          e.preventDefault();
-        }}
-        onBlur={() => {
-          setOpen(false);
-          setActive(-1);
-          setQuery(value);
-        }}
-      />
-      <ul
-        ref={list}
-        id={listId}
-        role="listbox"
-        aria-label={name === "branch" ? "Branches" : "Repositories"}
-        hidden={!open || options.length === 0}
-        className="absolute inset-x-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-sm border bg-popover p-1 text-popover-foreground shadow-dialog"
-      >
-        {matches.map((o, i) => (
-          <li
-            key={o}
-            id={`${listId}-${i}`}
-            role="option"
-            aria-selected={o === value}
-            // Keeps focus in the input, so its blur doesn't close the list first.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => choose(o)}
-            onMouseMove={() => setActive(i)}
-            className={cn(
-              "cursor-pointer truncate rounded-sm px-2.5 py-1.5",
-              i === active && "bg-accent text-accent-foreground",
-              o === value && "font-semibold",
-            )}
-          >
-            {o}
-          </li>
-        ))}
-        {matches.length === 0 && (
-          <li className="px-2.5 py-1.5 text-meta text-muted-foreground">
-            No match for “{query.trim()}”
-          </li>
-        )}
-      </ul>
-    </div>
   );
 }
