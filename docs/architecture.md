@@ -214,6 +214,14 @@ none is sent to HTTPS. `serve` binds it before the Certificates start.
 - Once a Domain's Certificate is issued, plain HTTP on it gets a 308 to
   `https://` on the same host, path and query. The proxy asks `CertificateService.Lookup` at each
   request, so this starts as the Certificate is issued, with no redeploy.
+  Lookups never wait on an App Node: the lock they take guards only what
+  is in memory, and is never held while an App Node, the disk or
+  Cloudflare is asked. Work on one hostname's files runs in order, work on
+  others doesn't wait for it, and an answer counts only if the Domain
+  hasn't changed meanwhile. So an App Node that is connected but doesn't
+  answer delays only its own Domains, and removing a Domain, turning it
+  off or leaving an authority stops HTTPS at once, its files deleted
+  after.
   No HSTS: a staging Certificate, or going back to none, would lock
   browsers out.
 - The Dashboard Domain (`service.DashboardDomainService`, a single-row

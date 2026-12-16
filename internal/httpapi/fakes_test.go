@@ -1252,6 +1252,10 @@ type fakeCertificates struct {
 	keys    map[string][]byte                 // by hostname and authority: the latest request's key, in PEM
 	waiting map[string]chan certificateAnswer // by hostname and authority: the request waiting
 	closed  chan struct{}                     // closed when the test ends, ending every request
+	// stuck, while not nil, has every call but Obtain wait until it is
+	// closed (stick); asked is how many have since it was set.
+	stuck chan struct{}
+	asked int
 }
 
 type certificateAnswer struct {
@@ -1295,14 +1299,20 @@ func (f *fakeCertificates) Obtain(ctx context.Context, hostname string, authorit
 	}
 }
 
-func (f *fakeCertificates) Held(_ context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+func (f *fakeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool) {
+	if f.answering(ctx) != nil {
+		return time.Time{}, false
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	expires, ok := f.files[certificateKey(hostname, authority)]
 	return expires, ok
 }
 
-func (f *fakeCertificates) Forget(_ context.Context, hostname string) error {
+func (f *fakeCertificates) Forget(ctx context.Context, hostname string) error {
+	if err := f.answering(ctx); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, authority := range []domain.CertificateAuthority{domain.AuthorityLetsEncrypt, domain.AuthorityLetsEncryptStaging, domain.AuthorityCloudflareOriginCA} {
@@ -1312,7 +1322,10 @@ func (f *fakeCertificates) Forget(_ context.Context, hostname string) error {
 	return nil
 }
 
-func (f *fakeCertificates) Request(_ context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
+func (f *fakeCertificates) Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
+	if err := f.answering(ctx); err != nil {
+		return nil, err
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -1331,7 +1344,10 @@ func (f *fakeCertificates) Request(_ context.Context, hostname string, authority
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), nil
 }
 
-func (f *fakeCertificates) Install(_ context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
+func (f *fakeCertificates) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
+	if err := f.answering(ctx); err != nil {
+		return time.Time{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := certificateKey(hostname, authority)
@@ -1343,7 +1359,10 @@ func (f *fakeCertificates) Install(_ context.Context, hostname string, authority
 	return cert.Leaf.NotAfter, nil
 }
 
-func (f *fakeCertificates) Discard(_ context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
+func (f *fakeCertificates) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
+	if err := f.answering(ctx); err != nil {
+		return "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := certificateKey(hostname, authority)
@@ -1352,6 +1371,61 @@ func (f *fakeCertificates) Discard(_ context.Context, hostname string, authority
 	delete(f.serials, key)
 	delete(f.keys, key)
 	return serial, nil
+}
+
+// stick has every call but Obtain wait until release, as on a Node that
+// is connected but doesn't answer about its Certificates. The test
+// releases it well before the 10s Pantalan waits for an App Node.
+func (f *fakeCertificates) stick() (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stuck := make(chan struct{})
+	f.stuck, f.asked = stuck, 0
+	return func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.stuck == stuck {
+			close(stuck)
+			f.stuck = nil
+		}
+	}
+}
+
+// answering waits while it is stuck, until it is released or ctx ends.
+func (f *fakeCertificates) answering(ctx context.Context) error {
+	f.mu.Lock()
+	stuck := f.stuck
+	if stuck != nil {
+		f.asked++
+	}
+	f.mu.Unlock()
+	if stuck == nil {
+		return nil
+	}
+	select {
+	case <-stuck:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-f.closed:
+		return errors.New("test over")
+	}
+}
+
+// waitAsked waits up to 5s until a call waits for it to be released.
+func (f *fakeCertificates) waitAsked(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		asked := f.asked
+		f.mu.Unlock()
+		if asked > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("nothing asked about a Certificate within 5s")
+		}
+	}
 }
 
 // issue answers the request for hostname's Certificate from authority with
