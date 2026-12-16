@@ -99,6 +99,20 @@ func TestOpenPhpMyAdminLogsInToEachMariaDBDatabaseAsItsOwnUserNeverAsRoot(t *tes
 	}
 }
 
+func TestPhpMyAdminTakesA512MBUploadWithPHPMemoryBelowItsContainerCap(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabaseFrom(mariaDBBody(s.project(), "shop"))
+	s.openedTool(phpMyAdminPath(s.project()), session)
+
+	pma, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project())
+	if pma.env["UPLOAD_LIMIT"] != "512M" || pma.env["MEMORY_LIMIT"] != "192M" || pma.memory != 256<<20 {
+		t.Errorf("phpMyAdmin started with UPLOAD_LIMIT %q, MEMORY_LIMIT %q, %d bytes; want 512M, 192M under a 256 MiB cap",
+			pma.env["UPLOAD_LIMIT"], pma.env["MEMORY_LIMIT"], pma.memory)
+	}
+}
+
 func TestAnAdminToolReflectsADatabaseOfItsEngineCreatedRekeyedOrDeleted(t *testing.T) {
 	s := newSeam(t)
 	session := withSession(s.signedIn())

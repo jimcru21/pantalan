@@ -197,6 +197,9 @@ func TestPhpMyAdminOpensLoggedInToEachMariaDBDatabaseAsItsOwnUser(t *testing.T) 
 		}
 	}
 	wantLoggedIn(ctr.Upstream)
+	if code, page := get(ctr.Upstream, "index.php?route=/server/import&server=1"); code != http.StatusOK || !strings.Contains(page, "Max: 512MiB") {
+		t.Errorf("Import page = %d, want it to show the Upload limit \"Max: 512MiB\": %.2000s", code, page)
+	}
 
 	// Stopped when idle, then started again as it was.
 	if err := r.Stop(t.Context(), spec.Name); err != nil {
