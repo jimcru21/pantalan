@@ -60,6 +60,13 @@ export function stubFetch(api: Api, defaults: Api = {}): ApiCall[] {
   return calls;
 }
 
+// The animation frames the app asked for: streams render once a frame.
+const frames: FrameRequestCallback[] = [];
+
+function runFrames(): void {
+  for (const frame of frames.splice(0)) frame(performance.now());
+}
+
 /**
  * A stand-in EventSource the test drives: find the stream the app opened
  * with FakeEventSource.latest(url) and push events into it.
@@ -79,6 +86,7 @@ export class FakeEventSource extends EventTarget {
   onopen: ((ev: Event) => unknown) | null = null;
   onmessage: ((ev: MessageEvent) => unknown) | null = null;
   onerror: ((ev: Event) => unknown) | null = null;
+  private holdFrames = false;
 
   constructor(url: string | URL, init?: EventSourceInit) {
     super();
@@ -110,6 +118,23 @@ export class FakeEventSource extends EventTarget {
     this.fire(new MessageEvent(type, { data, lastEventId: id, origin: new URL(this.url).origin }));
   }
 
+  /**
+   * The server sent these messages in one go: each its own task, as the
+   * browser dispatches them, and the next animation frame after the last.
+   */
+  async burst(data: string[]): Promise<void> {
+    this.holdFrames = true;
+    try {
+      for (const d of data) {
+        this.emit(d);
+        await Promise.resolve();
+      }
+    } finally {
+      this.holdFrames = false;
+    }
+    runFrames();
+  }
+
   /** The connection dropped; `closed` is a failure the browser won't retry (e.g. a 401). */
   fail({ closed = false }: { closed?: boolean } = {}): void {
     this.readyState = closed ? this.CLOSED : this.CONNECTING;
@@ -121,11 +146,21 @@ export class FakeEventSource extends EventTarget {
     this.dispatchEvent(event);
     const handler = { open: this.onopen, message: this.onmessage, error: this.onerror }[event.type];
     handler?.call(this, event as MessageEvent);
+    // A browser would show it before the test looks.
+    if (!this.holdFrames) runFrames();
   }
 }
 
 export function stubEventSource(): typeof FakeEventSource {
   FakeEventSource.instances = [];
+  frames.length = 0;
   vi.stubGlobal("EventSource", FakeEventSource);
+  // Run on the next event, or else on the browser's next frame, as for an
+  // update after the session check or another component's frame.
+  const nextFrame = window.requestAnimationFrame.bind(window);
+  vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => {
+    frames.push(frame);
+    return nextFrame(runFrames);
+  });
   return FakeEventSource;
 }
