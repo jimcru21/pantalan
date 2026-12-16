@@ -54,14 +54,19 @@ const (
 	lastRetry  = time.Hour
 )
 
-// stopped reports whether stopping, closed when Pantalan stops, is: a
-// retry due after that doesn't run. nil never closes.
-func stopped(stopping <-chan struct{}) bool {
+// fires waits for a retry's timer, due, and reports whether it fired
+// before Pantalan stopped (stopping closed; nil never closes): a retry
+// due after the stop doesn't run.
+func fires(due <-chan time.Time, stopping <-chan struct{}) bool {
+	select {
+	case <-due:
+	case <-stopping:
+	}
 	select {
 	case <-stopping:
-		return true
+		return false // both may have been ready, and select picks either
 	default:
-		return false
+		return true
 	}
 }
 
@@ -370,11 +375,7 @@ func (c *CertificateService) askAgain(hostname string, r *certificateRequest, re
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	due := c.after(r.delay)
 	go func() {
-		select {
-		case <-due:
-		case <-c.stopping:
-		}
-		if stopped(c.stopping) {
+		if !fires(due, c.stopping) {
 			return
 		}
 		c.mu.Lock()
@@ -642,11 +643,7 @@ func (c *CertificateService) fail(hostname string, r *certificateRequest, expire
 	r.cert = domain.Certificate{Status: domain.CertificateFailed, ExpiresAt: expires, Error: err.Error(), NextRetryAt: &next}
 	due := c.after(r.delay)
 	go func() {
-		select {
-		case <-due:
-		case <-c.stopping:
-		}
-		if stopped(c.stopping) {
+		if !fires(due, c.stopping) {
 			return
 		}
 		c.mu.Lock()

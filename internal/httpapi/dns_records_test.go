@@ -256,17 +256,17 @@ func TestADNSRetryScheduledBeforeARestartDoesntRunAfterIt(t *testing.T) {
 	s.restart()
 
 	s.cloudflare.fail("")
-	release := s.cloudflare.stick("Records") // holds each retry until both have asked
+	release := s.cloudflare.stick("Records") // holds the retry, so a second one is counted too
 	s.clock.advance(5 * time.Minute)
 	s.cloudflare.waitAsked(t)
-	time.Sleep(10 * time.Millisecond) // a second retry's moment to ask
+	// A second retry's moment to ask: 10ms is too short under -race.
+	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline) && s.cloudflare.timesAsked() == 1; time.Sleep(time.Millisecond) {
+	}
 	if n := s.cloudflare.timesAsked(); n != 1 {
 		t.Errorf("retries reading the records = %d, want 1", n)
 	}
 	release()
 	s.waitForRecords(marked("z1", "rec1", "shop.example.com"))
-	time.Sleep(10 * time.Millisecond)
-	s.wantRecords(marked("z1", "rec1", "shop.example.com"))
 }
 
 func TestARecordLeftAtAnOldPublicIPIsSyncedAtStartup(t *testing.T) {

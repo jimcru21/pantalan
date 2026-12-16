@@ -443,11 +443,7 @@ func (s *DNSService) fail(hostname string, delay time.Duration, what string, err
 	s.notify(hostname, what, err)
 	due := s.after(delay)
 	go func() {
-		select {
-		case <-due:
-		case <-s.stopping:
-		}
-		if stopped(s.stopping) {
+		if !fires(due, s.stopping) {
 			return
 		}
 		s.writing.Lock()
