@@ -112,6 +112,58 @@ func TestADomainWhoseAppNodeCantBeAskedStaysPendingUntilItAnswers(t *testing.T) 
 	})
 }
 
+// settledAsks waits until agent was asked about its Certificates at
+// least n times since it was stuck, gives what follows a moment, and
+// returns how many times it was.
+func settledAsks(t *testing.T, agent *fakeNodeAgent, n int) int {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); agent.certs.timesAsked() < n; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("node-b was asked %d times about its Certificates within 5s, want %d", agent.certs.timesAsked(), n)
+		}
+	}
+	time.Sleep(10 * time.Millisecond)
+	return agent.certs.timesAsked()
+}
+
+func TestAnAppNodeThatCantBeAskedIsAskedAgainOnceAtATime(t *testing.T) {
+	const host = "www.shop.example.test"
+
+	t.Run("its Node agent connecting doesn't add a second retry", func(t *testing.T) {
+		s, app, agent := withAppNodeToStick(t)
+		defer cantBeAsked(agent)()
+		s.mustAddDomain(app, host)
+		agent.cut()
+		agent.reconnect()
+		settledAsks(t, agent, 2)
+		s.clock.advance(firstRetryDelay)
+		asked := settledAsks(t, agent, 3)
+
+		s.clock.advance(firstRetryDelay) // when a second retry, set on connecting, would be due
+
+		time.Sleep(10 * time.Millisecond)
+		if got := agent.certs.timesAsked(); got != asked {
+			t.Errorf("node-b was asked %d more times 10 minutes in, want none before the next retry, 15 minutes in", got-asked)
+		}
+	})
+
+	t.Run("once it answers, a failed request waits the first retry delay", func(t *testing.T) {
+		s, app, agent := withAppNodeToStick(t)
+		answer := cantBeAsked(agent)
+		s.mustAddDomain(app, host)
+		s.clock.waitForTimer(t)
+		s.clock.advance(firstRetryDelay) // asked again, in vain: next in 10 minutes
+		settledAsks(t, agent, 2)
+		s.clock.waitForTimer(t)
+
+		answer()
+		s.clock.advance(2 * firstRetryDelay)
+		agent.certs.fail(t, host, "letsencrypt", "DNS problem: NXDOMAIN")
+
+		s.wantNextRetry(s.waitForCertificate(app, host, "failed"), firstRetryDelay)
+	})
+}
+
 func TestTheDailyCheckWaitsOnceForAnAppNodeThatCantBeAskedAndKeepsWhatItKnew(t *testing.T) {
 	s, app, agent := withAppNodeToStick(t)
 	s.mustAddDomain(app, "www.shop.example.test")

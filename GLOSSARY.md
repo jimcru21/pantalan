@@ -84,6 +84,10 @@ _Avoid_: Disk, mount, persistent storage, bind mount
 A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
 _Avoid_: Host, URL, route
 
+**Serving**:
+Where a **Domain** is served: the **App Node** its **App** is live on, or, while nothing is live, the one its **Project** is on. The Domain's route, **Certificate** and DNS record all follow it, so while an App moves to a Project on another App Node, its Domains stay on the one it is live on until it is live on the new one.
+_Avoid_: Home node, current node, target node
+
 **Certificate**:
 What lets a **Domain** or the **Dashboard Domain** be served over HTTPS. Pantalan gets it from the Domain's **Certificate authority**, or from Let's Encrypt for the Dashboard Domain, and renews it before it expires; each Certificate covers exactly one of them.
 _Avoid_: SSL, cert, TLS cert

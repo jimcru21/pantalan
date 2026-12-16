@@ -114,6 +114,12 @@ type certificateRequest struct {
 	// waiting is a pending request waiting for its added App Node's Node
 	// agent to connect (Reached).
 	waiting bool
+	// askPending is a retry of asking its App Node whether it holds it
+	// being due (askAgain): there is at most one.
+	askPending bool
+	// gone is closed once this is no longer its Domain's request (replace),
+	// ending its work on its App Node.
+	gone chan struct{}
 	// from is the App Node the Domain moved from, "" when none: once
 	// this Certificate is issued, its DNS record switches here and from's
 	// Cloudflare Origin CA Certificate is revoked (moved).
@@ -135,8 +141,7 @@ type CertificateDeps struct {
 	// it is: without it, every Let's Encrypt Domain the first Node serves
 	// is failed and none is requested.
 	NoHTTPS error
-	// Serving says which App Node serves a Domain; nil has each served
-	// on its Project's App Node.
+	// Serving says which App Node serves a Domain.
 	Serving *Serving
 	// Projects name a Domain's Project in its Notifications.
 	Projects ProjectRepository
@@ -154,9 +159,6 @@ type CertificateDeps struct {
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
 	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
-	if c.serving == nil {
-		c.serving = NewServing(ServingDeps{Projects: deps.Projects})
-	}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -267,17 +269,17 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 		// Domain turned off after its Certificate was loaded may still
 		// renew until the next restart, as autocert renews whatever it has
 		// loaded and can't be told to stop.
-		delete(c.hosts, d.Hostname)
+		c.replace(d.Hostname, nil)
 		return
 	}
-	r := &certificateRequest{node: node, authority: d.CertificateAuthority, served: domain.AuthorityNone}
+	r := &certificateRequest{node: node, authority: d.CertificateAuthority, served: domain.AuthorityNone, gone: make(chan struct{})}
 	previous, tracked := c.hosts[d.Hostname]
 	tracked = tracked && previous.node == node
 	retry := tracked && previous.authority == r.authority
 	if retry && previous.cert.Status != domain.CertificateFailed {
 		return
 	}
-	c.hosts[d.Hostname] = r
+	c.replace(d.Hostname, r)
 	if c.noHTTPS != nil && domain.IsFirstNode(node) {
 		r.cert = domain.Certificate{Status: domain.CertificateFailed, Error: fmt.Sprintf("Pantalan isn't serving HTTPS: %v", c.noHTTPS)}
 		return
@@ -292,6 +294,19 @@ func (c *CertificateService) track(ctx context.Context, node string, d domain.Do
 		r.from = previous.node
 	}
 	c.takeUp(ctx, d.Hostname, r, retry)
+}
+
+// replace has r be hostname's request, nil for none, ending the work of
+// the one before. Call it with c.mu held.
+func (c *CertificateService) replace(hostname string, r *certificateRequest) {
+	if previous, ok := c.hosts[hostname]; ok && previous != r {
+		close(previous.gone)
+	}
+	if r == nil {
+		delete(c.hosts, hostname)
+	} else {
+		c.hosts[hostname] = r
+	}
 }
 
 // takeUp has r issued when its Certificate is held, unless this is a
@@ -318,6 +333,7 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 		c.askAgain(hostname, r, retry, err)
 		return
 	}
+	r.delay = 0 // it answered: the delays start over
 	if ok && !retry {
 		c.issue(ctx, hostname, r, expires)
 		return
@@ -328,17 +344,22 @@ func (c *CertificateService) takeUp(ctx context.Context, hostname string, r *cer
 // askAgain has r, whose App Node couldn't be asked whether it holds its
 // Certificate (err), wait pending, with no failure and nothing requested:
 // it may hold one. Its App Node is asked again after the delay a failed
-// request would wait, and at once when its Node agent connects (Reached).
-// Call it with c.mu held.
+// request would wait, unless such a retry is already due, and at once
+// when its Node agent connects (Reached). Call it with c.mu held.
 func (c *CertificateService) askAgain(hostname string, r *certificateRequest, retry bool, err error) {
 	c.log.Warn("ask an App Node for a certificate", "domain", hostname, "node", r.node, "err", err)
 	r.waiting = true
+	if r.askPending {
+		return
+	}
+	r.askPending = true
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	due := c.after(r.delay)
 	go func() {
 		<-due
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		r.askPending = false
 		if c.hosts[hostname] != r || !r.waiting {
 			return // changed, or asked again meanwhile
 		}
@@ -371,28 +392,29 @@ func (c *CertificateService) Drop(ctx context.Context, app domain.App, hostname 
 // drop is Drop for a Domain served on App Node node.
 func (c *CertificateService) drop(ctx context.Context, node, hostname string) error {
 	c.mu.Lock()
-	var from Certificates
+	from := "" // removed mid-move: the App Node it moved from
 	if r, ok := c.hosts[hostname]; ok {
-		node = r.node
-		if r.from != "" { // removed mid-move
-			from = c.certificatesOn(r.from)
-		}
+		node, from = r.node, r.from
 	}
-	delete(c.hosts, hostname)
+	c.replace(hostname, nil)
 	certs := c.certificatesOn(node)
+	var fromCerts Certificates
+	if from != "" {
+		fromCerts = c.certificatesOn(from)
+	}
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
 	start()
 	defer done()
-	if from != nil {
-		c.revoke(ctx, from, hostname)
+	if from != "" {
+		c.revoke(ctx, fromCerts, from, hostname)
 	}
 	if certs == nil {
 		// shortcut: its files stay on an App Node that can't be reached; forget them when it connects if that bites.
 		c.log.Warn("the certificates of a removed domain stay on its App Node, which can't be reached", "domain", hostname, "node", node)
 		return nil
 	}
-	c.revoke(ctx, certs, hostname)
+	c.revoke(ctx, certs, node, hostname)
 	if err := certs.Forget(ctx, hostname); err != nil {
 		return fmt.Errorf("delete the certificates of %s: %w", hostname, err)
 	}
@@ -409,22 +431,30 @@ func (c *CertificateService) Revoke(ctx context.Context, app domain.App, hostnam
 	if r, ok := c.hosts[hostname]; ok {
 		node = r.node
 	}
+	c.mu.Unlock()
+	c.revokeOn(ctx, node, hostname)
+}
+
+// revokeOn is revoke on App Node node, in hostname's queue.
+func (c *CertificateService) revokeOn(ctx context.Context, node, hostname string) {
+	c.mu.Lock()
 	certs := c.certificatesOn(node)
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
 	start()
 	defer done()
-	if certs != nil {
-		c.revoke(ctx, certs, hostname)
-	} else {
-		c.log.Warn("the Origin CA certificate of a domain stays unrevoked on its App Node, which can't be reached", "domain", hostname, "node", node)
-	}
+	c.revoke(ctx, certs, node, hostname)
 }
 
 // revoke deletes hostname's Cloudflare Origin CA Certificate from certs,
-// if they hold one, and has Cloudflare revoke it in the background. Call
-// it in hostname's queue, without c.mu.
-func (c *CertificateService) revoke(ctx context.Context, certs Certificates, hostname string) {
+// App Node node's, if they hold one, and has Cloudflare revoke it in the
+// background; with certs nil, as while node can't be reached, it stays
+// unrevoked, with a warning. Call it in hostname's queue, without c.mu.
+func (c *CertificateService) revoke(ctx context.Context, certs Certificates, node, hostname string) {
+	if certs == nil {
+		c.log.Warn("an Origin CA certificate stays unrevoked on an App Node that can't be reached", "domain", hostname, "node", node)
+		return
+	}
 	serial, err := certs.Discard(ctx, hostname, domain.AuthorityCloudflareOriginCA)
 	if err != nil || serial == "" {
 		if err != nil {
@@ -444,10 +474,31 @@ func (c *CertificateService) revoke(ctx context.Context, certs Certificates, hos
 	}()
 }
 
-// signOrigin gets hostname a Cloudflare Origin CA Certificate on certs:
-// its key and CSR are made there, and Cloudflare signs the CSR through
-// the Cloudflare Connection, whose token stays here (ADR 0015).
-func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates, hostname string) (time.Time, error) {
+// signOrigin gets hostname a Cloudflare Origin CA Certificate on certs,
+// for r, in hostname's queue: its key and CSR are made there, and
+// Cloudflare signs the CSR through the Cloudflare Connection, whose token
+// stays here (ADR 0015). It stops once r is no longer hostname's request,
+// unless the Certificate is signed: that one is installed, for the
+// removal queued behind it to revoke.
+func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates, hostname string, r *certificateRequest) (time.Time, error) {
+	c.mu.Lock()
+	start, done := c.queue(hostname)
+	c.mu.Unlock()
+	start()
+	defer done()
+	installCtx := context.WithoutCancel(ctx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-r.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
 	conn, err := c.connections.CloudflareConnection(ctx)
 	if errors.Is(err, domain.ErrNotFound) {
 		return time.Time{}, errors.New("there is no Cloudflare Connection to sign it: set one up again in Settings")
@@ -462,7 +513,7 @@ func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates,
 	if err != nil {
 		return time.Time{}, err
 	}
-	return certs.Install(ctx, hostname, domain.AuthorityCloudflareOriginCA, chain)
+	return certs.Install(installCtx, hostname, domain.AuthorityCloudflareOriginCA, chain)
 }
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {
@@ -474,8 +525,9 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 	switch {
 	case certs == nil:
 	case r.authority == domain.AuthorityCloudflareOriginCA:
-		expires, err = c.signOrigin(ctx, certs, hostname)
+		expires, err = c.signOrigin(ctx, certs, hostname, r)
 	default:
+		// shortcut: not queued, as autocert can't be stopped and may take minutes, so a removal can delete the files of a request still running; queue it once Obtain stops on ctx.
 		expires, err = certs.Obtain(ctx, hostname, r.authority)
 	}
 	c.mu.Lock()
@@ -509,13 +561,27 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 }
 
 // issue has r served, its Certificate expiring at expires, and finishes
-// the move it is part of in the background. Call it with c.mu held.
+// the move it is part of in the background: one on Cloudflare Origin CA
+// has its record switch to r's App Node, which it may have waited for
+// (DNSService.Reached), even when the move was forgotten at a restart.
+// Call it with c.mu held.
 func (c *CertificateService) issue(ctx context.Context, hostname string, r *certificateRequest, expires time.Time) {
-	r.cert, r.served = issued(expires), r.authority
-	if r.from != "" {
+	r.cert, r.served, r.delay = issued(expires), r.authority, 0
+	switch {
+	case r.from != "":
 		go c.moved(context.WithoutCancel(ctx), hostname, r.from)
 		r.from = ""
+	case r.authority == domain.AuthorityCloudflareOriginCA:
+		go c.dns.SwitchDomain(context.WithoutCancel(ctx), hostname)
 	}
+}
+
+// servesOn reports whether App Node node serves hostname's Certificate.
+func (c *CertificateService) servesOn(node, hostname string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r, ok := c.hosts[hostname]
+	return ok && r.node == node && r.served == r.authority
 }
 
 // moved finishes the move of Domain hostname from App Node from, now that
@@ -523,22 +589,12 @@ func (c *CertificateService) issue(ctx context.Context, hostname string, r *cert
 // and from's Cloudflare Origin CA Certificate, if any, is revoked.
 func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
 	c.dns.SwitchDomain(ctx, hostname)
-	c.mu.Lock()
-	certs := c.certificatesOn(from)
-	start, done := c.queue(hostname)
-	c.mu.Unlock()
-	start()
-	defer done()
-	if certs != nil {
-		c.revoke(ctx, certs, hostname)
-	} else {
-		c.log.Warn("the Origin CA certificate of a moved domain stays unrevoked on its old App Node, which can't be reached", "domain", hostname, "node", from)
-	}
+	c.revokeOn(ctx, from, hostname)
 }
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
 // has not been renewed, the last renewal failing with cause when known.
-// Call it with c.mu held.
+// Call it with c.mu held; it lets go of it while it notifies (fail).
 func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time, cause error) {
 	c.log.Warn("certificate near expiry is not renewed", "domain", hostname, "authority", r.authority, "expires", expires)
 	r.served = r.authority
@@ -549,13 +605,21 @@ func (c *CertificateService) failNearExpiry(hostname string, r *certificateReque
 	c.fail(hostname, r, issued(expires).ExpiresAt, err)
 }
 
-// fail turns r failed with err, still serving the Certificate expiring
-// at expires if any, and schedules its next retry. Call it with c.mu held.
+// fail notifies of err, then, unless r was replaced meanwhile, turns it
+// failed with err, still serving the Certificate expiring at expires if
+// any, and schedules its next retry. Call it with c.mu held; it lets go
+// of it while it notifies, which reads the database, so the Notification
+// is there once r shows failed.
 func (c *CertificateService) fail(hostname string, r *certificateRequest, expires *time.Time, err error) {
+	c.mu.Unlock()
+	c.notify(hostname, err)
+	c.mu.Lock()
+	if c.hosts[hostname] != r {
+		return // removed, off, on none, or retried meanwhile
+	}
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	next := c.now().Add(r.delay).UTC()
 	r.cert = domain.Certificate{Status: domain.CertificateFailed, ExpiresAt: expires, Error: err.Error(), NextRetryAt: &next}
-	c.notify(hostname, err)
 	due := c.after(r.delay)
 	go func() {
 		<-due
@@ -571,13 +635,16 @@ func (c *CertificateService) fail(hostname string, r *certificateRequest, expire
 
 // notify records the Notification of hostname's failed Certificate; each
 // retry that fails calls it, and the hourly limit keeps that to one an
-// hour.
+// hour. Call it without c.mu.
 func (c *CertificateService) notify(hostname string, failure error) {
 	if c.notifications == nil {
 		return
 	}
 	ctx := context.Background()
-	if hostname == c.dashboard {
+	c.mu.Lock()
+	dashboard := hostname == c.dashboard
+	c.mu.Unlock()
+	if dashboard {
 		subject := domain.NotificationSubject{ID: hostname, Name: hostname}
 		if err := c.notifications.Notify(ctx, domain.NotificationCertificateFailed, subject, fmt.Sprintf("The Dashboard Domain %s can't get its Certificate: %v", hostname, failure)); err != nil {
 			c.log.Error("notify of a failed certificate", "domain", hostname, "err", err)
@@ -795,6 +862,8 @@ func (c nodeCertificates) Install(ctx context.Context, hostname string, authorit
 	if err != nil {
 		return time.Time{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
 	return link.Install(ctx, hostname, authority, chain)
 }
 

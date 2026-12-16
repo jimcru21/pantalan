@@ -32,9 +32,9 @@ type AppService struct {
 	apps     AppRepository
 	projects ProjectRepository
 	live     LiveMover
-	// domains has a Domain edit's route, Certificate and DNS record
+	// serving has a Domain edit's route, Certificate and DNS record
 	// follow it.
-	domains *Serving
+	serving *Serving
 	certs   *CertificateService
 	dns     *DNSService
 	// nodeTotals is Runtime.NodeTotals of App Node nodeID: what it has,
@@ -43,8 +43,8 @@ type AppService struct {
 	now        func() time.Time
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, domains *Serving, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, domains: domains, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, serving *Serving, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
+	return &AppService{apps: apps, projects: projects, live: live, serving: serving, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -161,7 +161,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 			return domain.App{}, domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", d.Hostname, c))
 		}
 	}
-	err := s.domains.ChangeDomains(ctx, appID, replaceDNS != nil && *replaceDNS, func(app domain.App) error {
+	err := s.serving.ChangeDomains(ctx, appID, replaceDNS != nil && *replaceDNS, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
@@ -182,7 +182,7 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 // It is refused while another Domain that's on redirects to it.
 func (s *AppService) RemoveDomain(ctx context.Context, appID, hostname string) (domain.App, error) {
 	hostname = strings.ToLower(hostname)
-	err := s.domains.ChangeDomains(ctx, appID, false, func(app domain.App) error {
+	err := s.serving.ChangeDomains(ctx, appID, false, func(app domain.App) error {
 		if err := domain.RefuseIfRedirectTarget(app.Domains, hostname, "hostname"); err != nil {
 			return err
 		}
@@ -210,7 +210,7 @@ func (s *AppService) UpdateDomain(ctx context.Context, appID, hostname string, r
 			return domain.App{}, err
 		}
 	}
-	err := s.domains.ChangeDomains(ctx, appID, false, func(app domain.App) error {
+	err := s.serving.ChangeDomains(ctx, appID, false, func(app domain.App) error {
 		d, ok := domain.FindDomain(app.Domains, hostname)
 		if !ok {
 			return fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
