@@ -530,12 +530,6 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 		// shortcut: not queued, as autocert can't be stopped and may take minutes, so a removal can delete the files of a request still running; queue it once Obtain stops on ctx.
 		expires, err = certs.Obtain(ctx, hostname, r.authority)
 	}
-	var failed error
-	defer func() {
-		if failed != nil {
-			c.notify(hostname, failed)
-		}
-	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.hosts[hostname] != r {
@@ -552,14 +546,14 @@ func (c *CertificateService) obtain(ctx context.Context, hostname string, r *cer
 			// It stays issued, and the daily CheckExpiry tries again, as
 			// autocert would.
 		case renewing:
-			failed = c.failNearExpiry(hostname, r, *r.cert.ExpiresAt, err)
+			c.failNearExpiry(hostname, r, *r.cert.ExpiresAt, err)
 		default:
-			failed = c.fail(hostname, r, r.cert.ExpiresAt, err)
+			c.fail(hostname, r, r.cert.ExpiresAt, err)
 		}
 		return
 	}
 	if expires.Sub(c.now()) <= nearExpiry {
-		failed = c.failNearExpiry(hostname, r, expires, nil)
+		c.failNearExpiry(hostname, r, expires, nil)
 		return
 	}
 	c.log.Info("certificate issued", "domain", hostname, "authority", r.authority, "expires", expires)
@@ -600,23 +594,29 @@ func (c *CertificateService) moved(ctx context.Context, hostname, from string) {
 
 // failNearExpiry turns r failed: its Certificate, expiring at expires,
 // has not been renewed, the last renewal failing with cause when known.
-// It returns the failure to notify of, as fail does. Call it with c.mu
-// held.
-func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time, cause error) error {
+// Call it with c.mu held; it lets go of it while it notifies (fail).
+func (c *CertificateService) failNearExpiry(hostname string, r *certificateRequest, expires time.Time, cause error) {
 	c.log.Warn("certificate near expiry is not renewed", "domain", hostname, "authority", r.authority, "expires", expires)
 	r.served = r.authority
 	err := fmt.Errorf("the Certificate expires %s and renewing it keeps failing", expires.UTC().Format(time.RFC3339))
 	if cause != nil {
 		err = fmt.Errorf("%w: %w", err, cause)
 	}
-	return c.fail(hostname, r, issued(expires).ExpiresAt, err)
+	c.fail(hostname, r, issued(expires).ExpiresAt, err)
 }
 
-// fail turns r failed with err, still serving the Certificate expiring
-// at expires if any, and schedules its next retry. It returns err, for
-// the caller to notify of once it lets go of c.mu (notify reads the
-// database). Call it with c.mu held.
-func (c *CertificateService) fail(hostname string, r *certificateRequest, expires *time.Time, err error) error {
+// fail notifies of err, then, unless r was replaced meanwhile, turns it
+// failed with err, still serving the Certificate expiring at expires if
+// any, and schedules its next retry. Call it with c.mu held; it lets go
+// of it while it notifies, which reads the database, so the Notification
+// is there once r shows failed.
+func (c *CertificateService) fail(hostname string, r *certificateRequest, expires *time.Time, err error) {
+	c.mu.Unlock()
+	c.notify(hostname, err)
+	c.mu.Lock()
+	if c.hosts[hostname] != r {
+		return // removed, off, on none, or retried meanwhile
+	}
 	r.delay = min(max(2*r.delay, firstRetry), lastRetry)
 	next := c.now().Add(r.delay).UTC()
 	r.cert = domain.Certificate{Status: domain.CertificateFailed, ExpiresAt: expires, Error: err.Error(), NextRetryAt: &next}
@@ -631,7 +631,6 @@ func (c *CertificateService) fail(hostname string, r *certificateRequest, expire
 		r.cert = domain.Certificate{Status: domain.CertificatePending, ExpiresAt: r.cert.ExpiresAt}
 		go c.obtain(context.Background(), hostname, r)
 	}()
-	return err
 }
 
 // notify records the Notification of hostname's failed Certificate; each
@@ -712,12 +711,6 @@ func (c *CertificateService) checkExpiry(ctx context.Context, hostname string, u
 		expires, held, err = certs.Held(ctx, hostname, r.authority)
 	}
 	done()
-	var failed error
-	defer func() {
-		if failed != nil {
-			c.notify(hostname, failed)
-		}
-	}()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -735,7 +728,7 @@ func (c *CertificateService) checkExpiry(ctx context.Context, hostname string, u
 		return r.node, err == nil
 	}
 	if expires.Sub(c.now()) <= nearExpiry {
-		failed = c.failNearExpiry(hostname, r, expires, nil)
+		c.failNearExpiry(hostname, r, expires, nil)
 	} else {
 		r.cert = issued(expires)
 	}
