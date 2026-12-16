@@ -74,31 +74,15 @@ export function useCreateProject(nodeId = "") {
 }
 
 /**
- * PUT /api/v1/projects/{id}: renames the Project, sending its current
- * Upload limit, uploadLimitMB, along so that it is kept.
+ * PUT /api/v1/projects/{id}: saves the Project's name and Upload limit,
+ * both required, so a change to one sends the other's current value. A
+ * refused limit fails with an ApiError whose `field` is "upload_limit_mb".
  */
-export function useRenameProject(projectId: string, uploadLimitMB: number) {
-  return useSaveSettings(projectId, (name: string) => ({ name, upload_limit_mb: uploadLimitMB }));
-}
-
-/**
- * PUT /api/v1/projects/{id}: sets the Project's Upload limit, in MB,
- * sending its current name along so that it is kept. A refused limit
- * fails with an ApiError whose `field` is "upload_limit_mb".
- */
-export function useSetUploadLimit(projectId: string, name: string) {
-  return useSaveSettings(projectId, (uploadLimitMB: number) => ({
-    name,
-    upload_limit_mb: uploadLimitMB,
-  }));
-}
-
-// PUT replaces both settings, so each change sends the other's current value.
-function useSaveSettings<V>(projectId: string, settings: (value: V) => ProjectSettings) {
+export function useSaveProjectSettings(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (value: V) =>
-      request<Project>(projectPaths.project(projectId), { method: "PUT", json: settings(value) }),
+    mutationFn: (settings: ProjectSettings) =>
+      request<Project>(projectPaths.project(projectId), { method: "PUT", json: settings }),
     onSuccess: saved(client),
   });
 }

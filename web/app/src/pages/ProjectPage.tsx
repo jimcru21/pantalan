@@ -3,7 +3,7 @@ import { EngineMariaDB, FirstNodeID } from "@/api/generated/domain";
 import { useNodes } from "@/api/nodes";
 import { isNotFound, useApps } from "@/api/apps";
 import { useProjectDatabases } from "@/api/databases";
-import { useProject, useRenameProject } from "@/api/projects";
+import { useProject, useSaveProjectSettings } from "@/api/projects";
 import { AppCards } from "@/apps/AppCards";
 import { ReadError } from "@/components/read-error";
 import { Arrive, Loading } from "@/components/spinner";
@@ -21,8 +21,7 @@ export function ProjectPage() {
   const project = useProject(projectId);
   const apps = useApps();
   const databases = useProjectDatabases(projectId);
-  // Renaming is offered only once the Project, and so its Upload limit, is read.
-  const rename = useRenameProject(projectId, project.data?.upload_limit_mb ?? 0);
+  const settings = useSaveProjectSettings(projectId);
 
   if (isNotFound(project.error)) {
     return (
@@ -64,7 +63,11 @@ export function ProjectPage() {
             title={`Rename ${p.name}`}
             submitLabel="Rename"
             initial={p.name}
-            save={rename}
+            save={{
+              ...settings,
+              mutate: (name, opts) =>
+                settings.mutate({ name, upload_limit_mb: p.upload_limit_mb }, opts),
+            }}
           />
           {/* The Upload limit is phpMyAdmin's, so only a MariaDB Database makes it matter. */}
           {dbs?.some((d) => d.engine === EngineMariaDB) && <UploadLimitButton project={p} />}

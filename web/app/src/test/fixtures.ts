@@ -1,6 +1,11 @@
 // API fixtures, typed by the types generated from the Go structs: a field
 // renamed in Go breaks these at the type check, not at runtime.
-import type { Deployment, Domain, Project } from "@/api/generated/domain";
+import {
+  DefaultUploadLimitMB,
+  type Deployment,
+  type Domain,
+  type Project,
+} from "@/api/generated/domain";
 import type { App, Database, GitHubConnection, LoginInfo, Upgrade } from "@/api/generated/httpapi";
 
 export function aLoginInfo(fields: Partial<LoginInfo> = {}): LoginInfo {
@@ -89,7 +94,7 @@ export function aProject(fields: Partial<Project> = {}): Project {
     name: "Shop",
     created_at: "2026-11-01T08:00:00Z",
     node_id: "node",
-    upload_limit_mb: 512,
+    upload_limit_mb: DefaultUploadLimitMB,
     ...fields,
   };
 }
