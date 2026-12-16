@@ -20,15 +20,30 @@ func (s *Store) CreateProject(ctx context.Context, p domain.Project) error {
 	return err
 }
 
-func (s *Store) SaveProjectSettings(ctx context.Context, id, name string, uploadLimitMB int) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE projects SET name = ?, upload_limit_mb = ? WHERE id = ?`, name, uploadLimitMB, id)
-	if isUniqueViolation(err) {
-		return projectNameTaken(name)
+// SaveProjectSettings reads the old Upload limit and writes the new one
+// in one transaction, so a concurrent save can't slip between them.
+func (s *Store) SaveProjectSettings(ctx context.Context, id, name string, uploadLimitMB int) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil) // BEGIN IMMEDIATE (see dsn)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var before int
+	err = tx.QueryRowContext(ctx, `SELECT upload_limit_mb FROM projects WHERE id = ?`, id).Scan(&before)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, projectNotFound(id)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return touchedRow(res, projectNotFound(id))
+	_, err = tx.ExecContext(ctx, `UPDATE projects SET name = ?, upload_limit_mb = ? WHERE id = ?`, name, uploadLimitMB, id)
+	if isUniqueViolation(err) {
+		return false, projectNameTaken(name)
+	}
+	if err != nil {
+		return false, err
+	}
+	return before != uploadLimitMB, tx.Commit()
 }
 
 // DeleteProject relies on the foreign keys of apps.project_id and

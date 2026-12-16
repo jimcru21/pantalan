@@ -147,6 +147,28 @@ func TestChangingTheUploadLimitRemovesThePhpMyAdminARenameLeavesRunning(t *testi
 	}
 }
 
+func TestPhpMyAdminNeverKeepsAnUploadLimitASaveUnderWayOverwrote(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabaseFrom(mariaDBBody(s.project(), "shop"))
+
+	// While a rename keeping 512 is under way, another Admin sets 100 and
+	// opens phpMyAdmin.
+	other := func() {
+		s.saveProjectSettings("default", 100)
+		s.openedTool(phpMyAdminPath(s.project()), session)
+	}
+	s.deploymentReads.afterProjectRead.Store(&other)
+	s.saveProjectSettings("renamed", 512)
+
+	limit := field(t, s.get("/api/v1/projects/"+s.project(), withToken(adminToken)), "upload_limit_mb")
+	s.openedTool(phpMyAdminPath(s.project()), session)
+	if pma, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project()); pma.env["UPLOAD_LIMIT"] != fmt.Sprintf("%vM", limit) {
+		t.Errorf("phpMyAdmin has UPLOAD_LIMIT %q, but the Project's Upload limit is %v", pma.env["UPLOAD_LIMIT"], limit)
+	}
+}
+
 func TestAnAdminToolReflectsADatabaseOfItsEngineCreatedRekeyedOrDeleted(t *testing.T) {
 	s := newSeam(t)
 	session := withSession(s.signedIn())

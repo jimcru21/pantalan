@@ -10,8 +10,8 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// ProjectService creates, deletes and saves the settings of Projects. A Project with
-// Apps or Databases can't be deleted.
+// ProjectService creates, deletes and saves the settings of Projects. A
+// Project with Apps or Databases can't be deleted.
 type ProjectService struct {
 	projects  ProjectRepository
 	apps      AppRepository
@@ -58,14 +58,11 @@ func (s *ProjectService) SaveSettings(ctx context.Context, id, name string, uplo
 	if err := (domain.Project{Name: name, UploadLimitMB: uploadLimitMB}).Validate(); err != nil {
 		return domain.Project{}, err
 	}
-	before, err := s.projects.GetProject(ctx, id)
+	limitChanged, err := s.projects.SaveProjectSettings(ctx, id, name, uploadLimitMB)
 	if err != nil {
 		return domain.Project{}, err
 	}
-	if err := s.projects.SaveProjectSettings(ctx, id, name, uploadLimitMB); err != nil {
-		return domain.Project{}, err
-	}
-	if uploadLimitMB != before.UploadLimitMB {
+	if limitChanged {
 		s.adminTools.Changed(ctx, id, domain.EngineMariaDB)
 	}
 	return s.projects.GetProject(ctx, id)
