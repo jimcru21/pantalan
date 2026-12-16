@@ -7,6 +7,24 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Upgrading from 0.7.2
+
+- Nothing to do on this Node: the upgrade adds a column, and every
+  Project starts with an Upload limit of 512 MB. The database is
+  snapshotted to `pantalan.db.bak-<schema version>` first.
+- API clients must change: `PUT /api/v1/projects/{id}` requires both
+  `name` and `upload_limit_mb`, so a rename sends the Project's
+  current Upload limit along.
+
+### Added
+
+- **Upload limit.** Each Project has an Upload limit, the largest file
+  its phpMyAdmin takes, such as a dump to import: 512 MB until you
+  change it, from 2 to 10240 MB, from the Upload limit button on the
+  Project's page while it has a MariaDB Database. Saving a new limit
+  closes the Project's phpMyAdmin if it is open. See
+  [Databases' admin tools](docs/administration.md#databases-admin-tools).
+
 ## [0.7.2] - 2026-12-16
 
 The DNS page lists only the DNS records Pantalan keeps in Cloudflare.
