@@ -83,7 +83,7 @@ func NewDNSService(deps DNSDeps) *DNSService {
 		deps.After = time.After
 	}
 	if deps.Serving == nil {
-		deps.Serving = NewServing(deps.Projects)
+		deps.Serving = NewServing(ServingDeps{Projects: deps.Projects})
 	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		nodes: deps.Nodes, serving: deps.Serving, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,

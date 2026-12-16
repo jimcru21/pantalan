@@ -154,7 +154,7 @@ type CertificateDeps struct {
 func NewCertificateService(deps CertificateDeps) *CertificateService {
 	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
 	if c.serving == nil {
-		c.serving = NewServing(deps.Projects)
+		c.serving = NewServing(ServingDeps{Projects: deps.Projects})
 	}
 	if c.now == nil {
 		c.now = time.Now
