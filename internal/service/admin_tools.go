@@ -415,6 +415,12 @@ func PhpMyAdminContainer(projectID string, dbs []domain.Database) ContainerSpec 
 		Env: map[string]string{
 			"PANTALAN_CONFIG": config,
 			"PANTALAN_PATH":   strings.TrimSuffix(AdminToolPath(domain.EngineMariaDB, projectID), "/"),
+			// The image maps UPLOAD_LIMIT to upload_max_filesize and
+			// post_max_size. PHP's memory limit stays under the container's
+			// cap, so a large import fails with an error instead of being
+			// killed.
+			"UPLOAD_LIMIT": "512M",
+			"MEMORY_LIMIT": "192M",
 		},
 	}
 }
