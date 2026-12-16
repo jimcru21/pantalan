@@ -936,7 +936,12 @@ first Open, removed whenever a Database of its engine in the Project is
 created, deleted or given a new password (the next Open creates it
 afresh), stopped after 30 minutes without a request (`RunIdleStop`, which
 counts a tool left running from before Pantalan started as used at its
-start), and started again on the next Open.
+start), and started again on the next Open. phpMyAdmin also starts with
+the Project's Upload limit (`UPLOAD_LIMIT`, which the image maps to PHP's
+`upload_max_filesize` and `post_max_size`) and `MEMORY_LIMIT=192M`,
+below its 256 MiB container cap so a large import fails with an error
+instead of being killed; `ProjectService.SaveSettings` removes it through
+the same `Changed` hook when the Upload limit changes.
 
 The tools are served on the Dashboard's second HTTPS listener,
 `PANTALAN_ADMIN_TOOLS_ADDR` (`:8444`), by `httpapi.NewAdminToolsHandler`:
