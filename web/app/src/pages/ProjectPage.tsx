@@ -1,5 +1,5 @@
 import { Link, useParams } from "react-router";
-import { FirstNodeID } from "@/api/generated/domain";
+import { EngineMariaDB, FirstNodeID } from "@/api/generated/domain";
 import { useNodes } from "@/api/nodes";
 import { isNotFound, useApps } from "@/api/apps";
 import { useProjectDatabases } from "@/api/databases";
@@ -10,11 +10,12 @@ import { Arrive, Loading } from "@/components/spinner";
 import { AddMenu } from "@/projects/AddMenu";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { NameButton } from "@/components/name-button";
+import { UploadLimitButton } from "@/projects/UploadLimitButton";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 const toList = { to: "/projects", label: "Projects" };
 
-/** One Project: its Apps and Databases, Add, Rename and Delete. */
+/** One Project: its Apps and Databases, Add, Rename, its Upload limit and Delete. */
 export function ProjectPage() {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
@@ -65,6 +66,8 @@ export function ProjectPage() {
             initial={p.name}
             save={rename}
           />
+          {/* The Upload limit is phpMyAdmin's, so only a MariaDB Database makes it matter. */}
+          {dbs?.some((d) => d.engine === EngineMariaDB) && <UploadLimitButton project={p} />}
           <DeleteProjectButton project={p} />
         </>
       }
