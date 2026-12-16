@@ -76,6 +76,13 @@ func (c *fakeCloudflare) answering(ctx context.Context, call string) error {
 	}
 }
 
+// timesAsked is how many stuck calls have waited since stick.
+func (c *fakeCloudflare) timesAsked() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.asked
+}
+
 // waitAsked waits up to 5s until a stuck call waits for its release.
 func (c *fakeCloudflare) waitAsked(t *testing.T) {
 	t.Helper()
