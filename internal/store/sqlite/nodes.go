@@ -10,18 +10,18 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const nodeColumns = `id, role, name, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, docker_upgraded_at, docker_upgrade_error, public_ip_override`
+const nodeColumns = `id, role, name, hostname, state, address, agent_address, ssh_port, ssh_user, docker_version, refreshed_at, refresh_error, public_ip_override`
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
-	var refreshedAt string // the docker_upgraded_at column, named before the Node refresh
+	var refreshedAt string
 	if err := row.Scan(&n.ID, &n.Role, &n.Name, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &refreshedAt, &n.RefreshError, &n.PublicIPOverride); err != nil {
 		return n, err
 	}
 	if refreshedAt != "" {
 		at, err := parseTime(refreshedAt)
 		if err != nil {
-			return n, fmt.Errorf("node %s docker_upgraded_at: %w", n.ID, err)
+			return n, fmt.Errorf("node %s refreshed_at: %w", n.ID, err)
 		}
 		n.RefreshedAt = &at
 	}
@@ -127,7 +127,7 @@ func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 strin
 // version Docker then reported, kept only when it worked, and why it
 // failed, "" when it didn't.
 func (s *Store) SetNodeRefresh(ctx context.Context, id string, at time.Time, version, refreshErr string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET docker_upgraded_at = ?, docker_upgrade_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND id != 'node'`,
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET refreshed_at = ?, refresh_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND id != 'node'`,
 		formatTime(at), refreshErr, refreshErr, version, id)
 	return err
 }

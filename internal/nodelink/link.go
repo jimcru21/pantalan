@@ -294,9 +294,10 @@ func (l *Link) Replace(ctx context.Context, binary io.Reader, size int64, sum st
 	return nil
 }
 
-// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
-// and returns the version Docker reports after.
-func (l *Link) UpgradeDocker(ctx context.Context) (string, error) {
+// Refresh has the Node agent do its part of a Node refresh, upgrading
+// its Node's Docker packages, and returns the version Docker reports
+// after.
+func (l *Link) Refresh(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+upgradeDockerPath, nil)
 	if err != nil {
 		return "", err
