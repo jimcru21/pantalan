@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/pantalan/pantalan/internal/execx"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -40,7 +39,7 @@ func (d Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
 	}
 	build := exec.CommandContext(ctx, "docker", args...)
 	build.Env = append(env, s.env...)
-	return execx.Stream(build, req.Logs)
+	return streamBuild(build, req.Logs)
 }
 
 // dockerPaths are the Dockerfile and the build context, relative to the checkout.

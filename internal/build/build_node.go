@@ -1,8 +1,10 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/execx"
 )
 
 // The Docker context on the Build Node's socket, and the buildx builder
@@ -214,6 +217,28 @@ func output(image string) []string {
 		return []string{"--output", "type=registry,registry.insecure=true"}
 	}
 	return []string{"--load"}
+}
+
+// streamBuild runs build with its output to logs. When BuildKit says the
+// push to the registry failed, the error says it was the push.
+func streamBuild(build *exec.Cmd, logs io.Writer) error {
+	var tail lastBytes
+	err := execx.Stream(build, io.MultiWriter(logs, &tail))
+	if err != nil && bytes.Contains(tail, []byte("failed to push")) {
+		return fmt.Errorf("push the image to the Build Node's registry: %w", err)
+	}
+	return err
+}
+
+// lastBytes keeps the last 4 KiB written to it, where BuildKit's error is.
+type lastBytes []byte
+
+func (t *lastBytes) Write(p []byte) (int, error) {
+	*t = append(*t, p...)
+	if len(*t) > 4096 {
+		*t = (*t)[len(*t)-4096:]
+	}
+	return len(p), nil
 }
 
 // dockerCLI runs docker with args and returns its output, trimmed.

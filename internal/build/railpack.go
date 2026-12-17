@@ -75,7 +75,7 @@ func (r Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 	buildEnv = append(buildEnv, s.env...)
 	build := exec.CommandContext(ctx, "docker", append(args, req.Dir)...)
 	build.Env = buildEnv
-	return execx.Stream(build, req.Logs)
+	return streamBuild(build, req.Logs)
 }
 
 // frontendFor is the frontend image of the Railpack version that wrote

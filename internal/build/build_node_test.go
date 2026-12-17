@@ -237,3 +237,31 @@ func TestARailpackBuildOnTheBuildNodeKeepsItsSecretsAndPreparesOnTheAppNode(t *t
 		t.Errorf("the build's secret source = %q, want the App's value", env[1])
 	}
 }
+
+func TestAFailedPushToTheBuildNodesRegistrySaysItWasThePush(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const push = "push the image to the Build Node's registry: "
+	for name, b := range map[string]service.Builder{
+		"dockerfile": Dockerfile{On: &BuildNode{Socket: buildNodeSocket}},
+		"railpack":   Railpack{On: &BuildNode{Socket: buildNodeSocket}},
+	} {
+		for output, wantPush := range map[string]bool{
+			"ERROR: failed to build: failed to solve: failed to push " + Registry + "/pantalan/app:1: connection refused": true,
+			"ERROR: failed to build: failed to solve: process \"/bin/sh -c make\" did not complete successfully":          false,
+		} {
+			t.Run(name, func(t *testing.T) {
+				fakeTools(t, "0.46.0")
+				t.Setenv("FAKE_BUILD_ERROR", output)
+
+				err := b.Build(t.Context(), service.BuildRequest{Dir: src, Image: Registry + "/pantalan/app:1", Logs: &bytes.Buffer{}})
+
+				if err == nil || strings.HasPrefix(err.Error(), push) != wantPush {
+					t.Errorf("Build after %q = %v, want an error that starts %q: %v", output, err, push, wantPush)
+				}
+			})
+		}
+	}
+}

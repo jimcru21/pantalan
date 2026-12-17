@@ -787,7 +787,8 @@ Build Node <name>'s registry`, Docker's pull progress, and `==> pulling
 the image from the Build Node <name>'s registry took <duration>: <n>`:
 the bytes the relay received while it ran (pulls run one at a time, so
 they are its own), only the layers Pantalan's Node lacked. A failed push
-fails the build with BuildKit's message; a failed pull fails it with
+(BuildKit's error says `failed to push`) fails the build with `push the
+image to the Build Node's registry: ...`; a failed pull fails it with
 `pull the image from the Build Node <name>'s registry: ...`; neither
 falls back to `--load`. The pull runs inside the build's gate, and a
 Build Node removed while it builds takes no new connection, so that
