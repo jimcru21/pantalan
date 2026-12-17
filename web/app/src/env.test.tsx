@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AppEnv, Database, DatabaseConnection, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi, openEnv } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
-import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -124,8 +124,8 @@ describe("the env editor", () => {
 
     const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
     expect(within(list).getAllByRole("listitem")).toEqual([
-      expect.toHaveTextContent(/^api\s*shop-api:3000$/),
-      expect.toHaveTextContent(/^worker\s*shop-worker:8080$/),
+      expect.toHaveTextContent(/^api\s*Internal\s*shop-api:3000(\s*Public.*)?$/),
+      expect.toHaveTextContent(/^worker\s*Internal\s*shop-worker:8080(\s*Public.*)?$/),
     ]);
   });
 
@@ -157,10 +157,10 @@ describe("the env editor", () => {
 
     const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
     expect(within(list).getAllByRole("listitem")).toEqual([
-      expect.toHaveTextContent(/^a-set\s*set:3000$/),
-      expect.toHaveTextContent(/^b-detected\s*detected:5173$/),
-      expect.toHaveTextContent(/^c-failed-early\s*failed$/),
-      expect.toHaveTextContent(/^d-never-deployed\s*fresh$/),
+      expect.toHaveTextContent(/^a-set\s*Internal\s*set:3000(\s*Public.*)?$/),
+      expect.toHaveTextContent(/^b-detected\s*Internal\s*detected:5173(\s*Public.*)?$/),
+      expect.toHaveTextContent(/^c-failed-early\s*Internal\s*failed(\s*Public.*)?$/),
+      expect.toHaveTextContent(/^d-never-deployed\s*Internal\s*fresh(\s*Public.*)?$/),
     ]);
   });
 
@@ -188,7 +188,7 @@ describe("the env editor", () => {
     });
 
     const list = await within(dialog).findByRole("list", { name: "Apps in this Project" });
-    expect(list).toHaveTextContent(/^api\s*shop-api:8080$/);
+    expect(list).toHaveTextContent(/^api\s*Internal\s*shop-api:8080(\s*Public.*)?$/);
   });
 
   it("lists them without waiting for the env vars to load", async () => {
@@ -200,7 +200,7 @@ describe("the env editor", () => {
     const d = within(dialog);
 
     const list = await d.findByRole("list", { name: "Apps in this Project" });
-    expect(list).toHaveTextContent(/^api\s*shop-api:8080$/);
+    expect(list).toHaveTextContent(/^api\s*Internal\s*shop-api:8080(\s*Public.*)?$/);
     expect(d.queryByLabelText("Env vars")).not.toBeInTheDocument();
   });
 
@@ -219,6 +219,53 @@ describe("the env editor", () => {
 
     expect(await navigator.clipboard.readText()).toBe("shop-api:3000");
     expect(await showValues(dialog, user)).toHaveValue(envText);
+  });
+
+  it("gives each App's public URL from its oldest serving Domain that's on, and copies it", async () => {
+    const certified = { status: "issued", expires_at: "2027-03-01T00:00:00Z" };
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi().api,
+      ...appsListApi([
+        anAppListItem(app),
+        anAppListItem({
+          id: "a1",
+          name: "a-https",
+          internal_name: "web",
+          port: 3000,
+          domains: [
+            aDomain({ hostname: "old.example.com", redirect_to: "shop.example.com" }),
+            aDomain({ hostname: "off.example.com", enabled: false }),
+            aDomain({ hostname: "shop.example.com", certificate: certified }),
+            aDomain({ hostname: "www.example.com", certificate: certified }),
+          ],
+        }),
+        anAppListItem({ id: "a2", name: "b-http", internal_name: "api", port: 3000 }),
+        anAppListItem({
+          id: "a3",
+          name: "c-off",
+          internal_name: "off",
+          domains: [aDomain({ enabled: false })],
+        }),
+        anAppListItem({ id: "a4", name: "d-private", internal_name: "worker", domains: [] }),
+      ]),
+    });
+    const d = within(dialog);
+
+    const list = await d.findByRole("list", { name: "Apps in this Project" });
+    expect(within(list).getAllByRole("listitem")).toEqual([
+      expect.toHaveTextContent(
+        /^a-https\s*Internal\s*web:3000\s*Public\s*https:\/\/shop\.example\.com$/,
+      ),
+      expect.toHaveTextContent(
+        /^b-http\s*Internal\s*api:3000\s*Public\s*http:\/\/hello\.example\.com$/,
+      ),
+      expect.toHaveTextContent(/^c-off\s*Internal\s*off:8080$/),
+      expect.toHaveTextContent(/^d-private\s*Internal\s*worker:8080$/),
+    ]);
+
+    await user.click(d.getByRole("button", { name: "Copy https://shop.example.com" }));
+    expect(await navigator.clipboard.readText()).toBe("https://shop.example.com");
   });
 
   it("lists the Databases of its Project by name, any status, with the password hidden", async () => {

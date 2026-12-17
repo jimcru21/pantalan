@@ -100,7 +100,8 @@ export function DomainLink({
 
 // The proxy sends plain HTTP on a Domain with a Certificate to HTTPS: one
 // is served, whatever the status, while it has an expiry.
-const urlOf = (d: Domain) => `${d.certificate.expires_at ? "https" : "http"}://${d.hostname}`;
+export const urlOf = (d: Domain) =>
+  `${d.certificate.expires_at ? "https" : "http"}://${d.hostname}`;
 
 type Route = "serve" | "redirect" | "off";
 const routeOf = (d: Domain): Route => (!d.enabled ? "off" : d.redirect_to ? "redirect" : "serve");
