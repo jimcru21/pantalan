@@ -125,7 +125,7 @@ The URL, password included, that an **App** puts in its env vars to reach a **Da
 _Avoid_: Connection string, DSN, database connection
 
 **Deployment**:
-One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed or superseded. One still building an hour after it started building fails. Rolling back is a new Deployment of an earlier Deployment's revision.
+One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed, cancelled or superseded. One still building an hour after it started building fails. The Admin can cancel one while it is queued or building; the App's live Deployment, if any, goes on serving. Rolling back is a new Deployment of an earlier Deployment's revision.
 _Avoid_: Release, build, rollout
 
 **Deployment Log**:
