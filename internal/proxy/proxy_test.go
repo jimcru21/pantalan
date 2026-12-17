@@ -1,13 +1,21 @@
 package proxy_test
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/service"
@@ -365,5 +373,156 @@ func TestAnUnreachableAppCountsAsA5xx(t *testing.T) {
 	}
 	if got := p.TakeTraffic()["app1"]; got.Requests != 1 || got.Errors != 1 {
 		t.Errorf("Traffic = %+v, want 1 request, a 5xx", got)
+	}
+}
+
+// newConns is an App answering 1 KB after 2 ms, and the count of
+// connections the proxy has opened to it.
+func newConns(t *testing.T) (upstream string, opened *atomic.Int64) {
+	t.Helper()
+	opened = &atomic.Int64{}
+	app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(2 * time.Millisecond)
+		w.Write(make([]byte, 1024))
+	}))
+	app.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	app.Start()
+	t.Cleanup(app.Close)
+	return strings.TrimPrefix(app.URL, "http://"), opened
+}
+
+func TestConcurrentRequestsReuseConnectionsToTheAppAcrossARouteReplacement(t *testing.T) {
+	upstream, opened := newConns(t)
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	const clients, rounds = 20, 10
+	for round := range rounds {
+		// Each round, a new Deployment to the same upstream replaces the route.
+		p.SetRoute("app.example.test", "app1", upstream)
+		var wg sync.WaitGroup
+		for range clients {
+			wg.Go(func() {
+				rec := httptest.NewRecorder()
+				p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil))
+				if rec.Code != http.StatusOK {
+					t.Errorf("round %d: status = %d, want 200", round, rec.Code)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	if got := opened.Load(); got > 2*clients {
+		t.Errorf("%d clients × %d rounds opened %d connections to the App, want at most %d", clients, rounds, got, 2*clients)
+	}
+}
+
+func TestTheVisitorsAcceptEncodingReachesTheAppUnchanged(t *testing.T) {
+	for sent, want := range map[string]string{"": "", "br, zstd": "br, zstd", "identity": "identity"} {
+		headers := map[string]string{}
+		if sent != "" {
+			headers["Accept-Encoding"] = sent
+		}
+		if got := headersSeen(t, "198.51.100.4:5000", headers).Values("Accept-Encoding"); strings.Join(got, ", ") != want {
+			t.Errorf("a visitor sending Accept-Encoding %q: the App saw %q, want %q", sent, got, want)
+		}
+	}
+}
+
+func TestAnAppsCompressedResponseReachesTheVisitorUnchanged(t *testing.T) {
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte(strings.Repeat("the app ", 100)))
+	zw.Close()
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(gz.Len()))
+		w.Write(gz.Bytes())
+	}))
+	defer app.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+
+	rec := httptest.NewRecorder() // a visitor sending no Accept-Encoding
+	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil))
+	if !bytes.Equal(rec.Body.Bytes(), gz.Bytes()) {
+		t.Errorf("the visitor got %d bytes, want the App's %d gzip bytes", rec.Body.Len(), gz.Len())
+	}
+	if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Errorf("Content-Encoding = %q, want gzip", got)
+	}
+	if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(gz.Len()) {
+		t.Errorf("Content-Length = %q, want %d", got, gz.Len())
+	}
+}
+
+func TestAStreamReachesTheVisitorAsTheAppFlushesIt(t *testing.T) {
+	read := make(chan struct{})
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "first ")
+		w.(http.Flusher).Flush()
+		select {
+		case <-read: // the visitor has the first part before the App sends the rest
+		case <-time.After(5 * time.Second):
+		}
+		io.WriteString(w, "last")
+	}))
+	defer app.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	front := httptest.NewServer(p)
+	defer front.Close()
+
+	req, _ := http.NewRequest(http.MethodGet, front.URL+"/events", nil)
+	req.Host = "app.example.test"
+	resp, err := front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	first := make([]byte, len("first "))
+	if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "first " {
+		t.Fatalf("first part = %q, %v, want %q before the App sends the rest", first, err, "first ")
+	}
+	close(read)
+	if rest, err := io.ReadAll(resp.Body); err != nil || string(rest) != "last" {
+		t.Errorf("rest = %q, %v, want %q", rest, err, "last")
+	}
+}
+
+func TestAWebSocketPassesThroughBothWays(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		io.Copy(conn, rw) // echo
+	}))
+	defer app.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	front := httptest.NewServer(p)
+	defer front.Close()
+
+	conn, err := net.Dial("tcp", front.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	io.WriteString(conn, "GET /socket HTTP/1.1\r\nHost: app.example.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	r := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(r, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade through the proxy = %v, %v, want 101", resp, err)
+	}
+	io.WriteString(conn, "ping")
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(r, got); err != nil || string(got) != "ping" {
+		t.Errorf("echo = %q, %v, want %q", got, err, "ping")
 	}
 }
