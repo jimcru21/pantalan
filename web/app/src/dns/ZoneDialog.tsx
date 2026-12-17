@@ -298,12 +298,7 @@ function ZoneBody({
                       <Td>
                         {d && (
                           <span className="inline-flex items-center gap-2">
-                            <Link
-                              to={`/apps/${d.app.id}/domains`}
-                              className="font-medium text-primary hover:underline"
-                            >
-                              {d.app.name}
-                            </Link>
+                            <Link to={`/apps/${d.app.id}/domains`}>{d.app.name}</Link>
                             <DNSRecordBadge status={d.domain.dns_record.status} />
                           </span>
                         )}

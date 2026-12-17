@@ -30,7 +30,7 @@ const byHostname = (a: AppDomain, b: AppDomain) =>
   a.domain.hostname.localeCompare(b.domain.hostname);
 
 // A link in a row, tall enough to hit.
-const rowLink = "inline-flex min-h-6 items-center font-medium text-primary hover:underline";
+const rowLink = "link inline-flex min-h-6 items-center";
 
 /**
  * DNS across the Apps, through the Cloudflare Connection: the Domains
@@ -152,12 +152,7 @@ export function DNSPage() {
               {zones.length === 0 ? (
                 <p className="m-0 px-4 py-3 text-meta text-muted-foreground">
                   The Cloudflare Connection sees no Zone.{" "}
-                  <Link
-                    to="/settings#cloudflare"
-                    className="font-medium text-primary hover:underline"
-                  >
-                    Check its token
-                  </Link>
+                  <Link to="/settings#cloudflare">Check its token</Link>
                 </p>
               ) : zoneRows.length === 0 ? (
                 <p className="m-0 px-4 py-3 text-meta text-muted-foreground">
