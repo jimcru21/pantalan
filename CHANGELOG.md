@@ -7,6 +7,23 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-17
+
+The Overview shows how much memory and CPU Pantalan itself uses, and a
+Domain on Cloudflare Origin CA puts its Zone on Full (strict) without a
+trip to Cloudflare's dashboard. Upgrade from 0.9.0 with Upgrade on the
+Settings page's Upgrades panel.
+
+### Upgrading from 0.9.0
+
+- Nothing to do on this Node's database: the upgrade changes no tables.
+- Replace the Cloudflare Connection's token on the Settings page with
+  one that has Zone Settings Edit in place of Zone Settings Read. Until
+  then the token shows the permission as missing, and a Domain on
+  Cloudflare Origin CA warns about its Zone's SSL mode as before.
+  Saving the new token puts every Zone holding such a Domain on Full
+  (strict).
+
 ### Added
 
 - The Overview's Memory tile shows how much memory Pantalan itself uses:
@@ -558,7 +575,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/jimcru21/pantalan/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/jimcru21/pantalan/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/jimcru21/pantalan/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/jimcru21/pantalan/compare/v0.7.1...v0.7.2
