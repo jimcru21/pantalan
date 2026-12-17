@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/service"
@@ -21,7 +22,64 @@ const buildNodeSocket = "/var/lib/pantalan/build-node/docker.sock"
 // builder named apart from it, whose builds land on the App Node.
 var pointsAtTheBuildNode = []string{
 	"BUILDX_BUILDER= context update pantalan-build-node-docker --docker host=unix://" + buildNodeSocket,
-	"BUILDX_BUILDER= buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container pantalan-build-node-docker",
+	createsTheBuilder,
+}
+
+// createsTheBuilder makes the Build Node's builder on the BuildKit image
+// pinned in Pantalan's code, so it moves only with Upgrades.
+const createsTheBuilder = "BUILDX_BUILDER= buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container --driver-opt image=" + buildkitImage + " pantalan-build-node-docker"
+
+// readsTheBuildersImage asks the Build Node's Docker which image
+// BuildKit's container runs.
+const readsTheBuildersImage = "BUILDX_BUILDER= --context pantalan-build-node-docker container inspect --format {{.Config.Image}} buildx_buildkit_pantalan-build-node0"
+
+func TestBuildKitIsPinnedByDigest(t *testing.T) {
+	if !strings.HasPrefix(buildkitImage, "moby/buildkit:v") || !strings.Contains(buildkitImage, "@sha256:") {
+		t.Errorf("buildkitImage = %q, want moby/buildkit at a version, pinned by digest", buildkitImage)
+	}
+}
+
+func TestABuilderOnAnotherBuildKitImageIsReplacedKeepingItsState(t *testing.T) {
+	dir := fakeTools(t, "dev")
+	t.Setenv("FAKE_CONTAINER_IMAGE", "moby/buildkit:buildx-stable-1")
+	b := &BuildNode{Socket: buildNodeSocket}
+
+	stale, err := b.Stale(t.Context())
+	if err != nil || !stale {
+		t.Fatalf("Stale = %v, %v; want true: BuildKit runs another image than its pin", stale, err)
+	}
+	if err := b.Replace(t.Context()); err != nil {
+		t.Fatalf("Replace: %v", err)
+	}
+
+	want := append(slices.Clone(pointsAtTheBuildNode), readsTheBuildersImage, readsTheBuildersImage,
+		"BUILDX_BUILDER= buildx rm --keep-state pantalan-build-node", createsTheBuilder)
+	if got := lines(t, filepath.Join(dir, "docker.calls")); !slices.Equal(got, want) {
+		t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestABuilderOnThePinnedImageOrNotYetRunningIsLeftAlone(t *testing.T) {
+	for desc, image := range map[string]string{"on the pinned image": buildkitImage, "not yet running": ""} {
+		t.Run(desc, func(t *testing.T) {
+			dir := fakeTools(t, "dev")
+			t.Setenv("FAKE_CONTAINER_IMAGE", image)
+			b := &BuildNode{Socket: buildNodeSocket}
+
+			stale, err := b.Stale(t.Context())
+			if err != nil || stale {
+				t.Fatalf("Stale = %v, %v; want false", stale, err)
+			}
+			if err := b.Replace(t.Context()); err != nil {
+				t.Fatalf("Replace: %v", err)
+			}
+
+			want := append(slices.Clone(pointsAtTheBuildNode), readsTheBuildersImage, readsTheBuildersImage)
+			if got := lines(t, filepath.Join(dir, "docker.calls")); !slices.Equal(got, want) {
+				t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
 }
 
 func TestDockerfileBuildsOnTheBuildNodeLoadTheirImageThroughItsBuilder(t *testing.T) {

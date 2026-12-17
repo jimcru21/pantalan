@@ -91,7 +91,9 @@ type seam struct {
 	// nodeBuilder builds on the Build Node, through the socket Pantalan
 	// serves its Docker on.
 	nodeBuilder *fakeBuilder
-	router      *fakeRouter
+	// pinned are the Build Node's containers pinned in Pantalan's code.
+	pinned *fakePinned
+	router *fakeRouter
 	// proxy is the real proxy, in memory, when the seam runs on it
 	// (withProxy) instead of router.
 	proxy  *proxy.Proxy
@@ -246,6 +248,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.builder = &fakeBuilder{docker: s.runtime}
 	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
 	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
+	s.pinned = &fakePinned{}
 	s.docker = &fakeDocker{clock: s.clock}
 	s.cloudflare.now = s.clock.Now
 	// Docker reports each container Pantalan stops or removes as it dies.
@@ -262,6 +265,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Builders:          map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
 		BuildNodeBuilders: map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
 		BuildNodeSocket:   buildNodeSocket,
+		PinnedContainers:  s.pinned,
 		Runtime:           s.runtime,
 		Health:            s.health,
 		Router:            s.router,

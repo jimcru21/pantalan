@@ -8,3 +8,4 @@
 /web/dist/*
 !/web/dist/.gitkeep
 /web/app/tsconfig.tsbuildinfo
+/pantalan

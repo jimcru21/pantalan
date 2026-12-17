@@ -361,6 +361,16 @@ type Builder interface {
 	Build(ctx context.Context, req BuildRequest) error
 }
 
+// PinnedContainers are the containers Pantalan keeps on the Build Node
+// on images pinned in its code, BuildKit's among them.
+type PinnedContainers interface {
+	// Stale says whether one of them runs another image than its pin.
+	Stale(ctx context.Context) (bool, error)
+	// Replace puts each that does on its pin, keeping its state. Nothing
+	// may build on the Build Node meanwhile.
+	Replace(ctx context.Context) error
+}
+
 type ContainerSpec struct {
 	Name  string
 	Image string
