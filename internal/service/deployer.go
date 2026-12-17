@@ -399,11 +399,8 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, dep.BuildType)
 	req := BuildRequest{
-		Dir: dir, Image: dep.Image, Logs: logs,
+		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
-	}
-	if dep.BuildType == domain.BuildRailpack {
-		req.Env = app.Env // only Railpack's build sees the App's env vars
 	}
 	if err := builder.Build(ctx, req); err != nil {
 		return fmt.Errorf("build: %w", err)
