@@ -39,7 +39,12 @@ const Registry = "127.0.0.1:5000"
 const registryContainer = "pantalan-registry"
 
 // zotConfig turns GC on and deletes every tag 24 hours after its push:
-// an image is only kept until the App Node has pulled it.
+// an image is only kept until the App Node has pulled it. A keepTags
+// rule with no patterns matches every tag, and a tag it doesn't keep is
+// deleted at zot's next GC run (gcInterval, an hour by default);
+// retention's delay applies only to untagged manifests and referrers,
+// and the blobs they leave go gcDelay (an hour) after. Checked against
+// zot v2.1.24's pkg/retention and pkg/cli/server.
 const zotConfig = `{
 	"distSpecVersion": "1.1.1",
 	"storage": {
@@ -128,7 +133,15 @@ func (c pinnedContainer) stale(ctx context.Context) (bool, error) {
 		}
 		return false, err
 	}
-	return out != c.image, nil
+	return !onPin(out, c.image), nil
+}
+
+// onPin says whether image, as Docker reports a container's, is pin: the
+// same digest, however the name is written (docker.io/ before it, or no
+// tag).
+func onPin(image, pin string) bool {
+	_, digest, _ := strings.Cut(pin, "@")
+	return strings.HasSuffix(image, "@"+digest)
 }
 
 // replaceBuilder removes the builder, keeping BuildKit's state volume,
@@ -221,6 +234,7 @@ func output(image string) []string {
 
 // streamBuild runs build with its output to logs. When BuildKit says the
 // push to the registry failed, the error says it was the push.
+// shortcut: spots the push by "failed to push" in the last 4 KiB of buildx's output, as buildx gives no sturdier signal (its exit code is 1 for any failure); switch to --metadata-file or BuildKit's progress JSON if buildx rewords it.
 func streamBuild(build *exec.Cmd, logs io.Writer) error {
 	var tail lastBytes
 	err := execx.Stream(build, io.MultiWriter(logs, &tail))
