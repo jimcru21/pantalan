@@ -220,6 +220,11 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	if cfg.registryRelay == "" {
+		// Relayed on a port picked at each start, so a restart never
+		// finds the last one's still taken.
+		cfg.registry, cfg.registryRelay = fakeRegistry(t), "127.0.0.1:0"
+	}
 	storeDir := t.TempDir()
 	store, err := sqlite.Open(t.Context(), storeDir)
 	if err != nil {

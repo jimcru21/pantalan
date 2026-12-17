@@ -767,10 +767,25 @@ through fails. As a build there ends, it logs `==> the build on the Build
 Node <name> moved <n> to it and <n> from it`: the bytes
 `ServeBuildNodeDocker` piped over the link while it ran, marked `(shared with
 other builds on the Build Node at the time)` when another build there
-overlapped it, since connections aren't tied to a build. The
-Deployer and its steps around the build are unchanged, so rollbacks,
-redeploys and `PANTALAN_WORKERS` behave as before; an Image is pulled on
-the App Node as before.
+overlapped it, since connections aren't tied to a build. The build
+pushes its image to the Build Node's registry as
+`127.0.0.1:5000/pantalan/<app>:<deployment>`, never `--load`, and
+Pantalan's Node then pulls that reference through the relay (see The
+registry) with `Runtime.Pull`, which tags it `pantalan/<app>:<deployment>`
+and removes the registry's tag, logging `==> pulling the image from the
+Build Node <name>'s registry`, Docker's pull progress, and `==> pulling
+the image from the Build Node <name>'s registry took <duration>: <n>`:
+the bytes the relay received while it ran (pulls run one at a time, so
+they are its own), only the layers Pantalan's Node lacked. A failed push
+fails the build with BuildKit's message; a failed pull fails it with
+`pull the image from the Build Node <name>'s registry: ...`; neither
+falls back to `--load`. The pull runs inside the build's gate, and a
+Build Node removed while it builds takes no new connection, so that
+Deployment fails at its pull. The Deployer and its steps after the
+build are unchanged, so rollbacks, redeploys, deleting an App and
+`PANTALAN_WORKERS` behave as before, and an App on another App Node gets
+the pulled image from Pantalan's Node by save and load; an Image is
+pulled on the App Node as before.
 
 - **The socket.** Pantalan serves the Build Node's Docker on
   `$PANTALAN_DATA_DIR/build-node/docker.sock` (directory `0700`, socket
@@ -783,10 +798,14 @@ the App Node as before.
   named apart from the context: buildx lists every context as a `docker`
   builder of the same name, which would build and keep the image on the
   Build Node. The builds are the App Node's own commands with
-  `BUILDX_BUILDER=pantalan-build-node`, plus `--load` for Dockerfile
-  builds (Railpack's has it). BuildKit runs in a container buildx makes on
-  the Build Node (`buildx_buildkit_pantalan-build-node0`) and keeps its
-  cache, pruned by its own default limits.
+  `BUILDX_BUILDER=pantalan-build-node`, `--output
+  type=registry,registry.insecure=true` in place of `--load`: an image
+  named in a registry is pushed there over plain HTTP. Setup's test build
+  names none, so it is still loaded. BuildKit runs in a container buildx
+  makes on the Build Node (`buildx_buildkit_pantalan-build-node0`), on
+  the host's network (`--driver-opt network=host`) so it reaches the
+  registry on the Build Node's loopback, and keeps its cache, pruned by
+  its own default limits.
 - **The registry** (ADR 0019). A zot container, `pantalan-registry`,
   on `ghcr.io/project-zot/zot:<version>@sha256:<digest>` pinned in
   `build.BuildNode`, created through the Build Node's Docker with
@@ -796,8 +815,9 @@ the App Node as before.
   on and one retention policy deleting every tag 24 hours after its push.
   Pantalan listens on `127.0.0.1:5000` on its own Node too and pipes each
   connection to a `Link.DialLoopback` stream to port 5000 on the Build
-  Node, so a registry name is the same on both Nodes. Builds don't use it
-  yet.
+  Node, so a registry name is the same on both Nodes: builds on the Build
+  Node push to it and Pantalan's Node pulls from it, and Docker pulls
+  from a loopback registry over plain HTTP with no `daemon.json` change.
 - **Pinned containers.** The builder is created with
   `--driver-opt image=moby/buildkit:<version>@sha256:<digest>`, pinned in
   `build.BuildNode`, so BuildKit moves only with Upgrades, as the
@@ -816,8 +836,9 @@ the App Node as before.
   replacement fails the build.
 - **What crosses the link** is what buildx sends: the checkout as the
   build context, a Railpack plan and its frontend's name, build secrets,
-  the progress output (streamed into the Deployment Log as it comes) and
-  the finished image, in full each time (no registry; buildx #626). The
+  the progress output (streamed into the Deployment Log as it comes);
+  the image crosses afterwards, as the pull from the registry, which
+  moves only the layers Pantalan's Node lacks. The
   git fetch, its GitHub token and `railpack prepare` stay on the App
   Node; the Build Node needs neither git nor Railpack.
 - **Stopping.** Killing `docker` (the build's context ends) closes its
@@ -1123,7 +1144,7 @@ uploads and publishes last.
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA); and the `Releases` port, Pantalan's own latest Release, asked without a credential. Its errors say only the method, path, status and GitHub's message |
-| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, on the BuildKit image pinned there, and keeps the pinned zot registry there; `BuildNode` replaces either when it differs |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, pushing to the registry the image is named in, on the BuildKit image pinned there, and keeps the pinned zot registry there; `BuildNode` replaces either when it differs |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic; serves the Dashboard at the Dashboard Domain |

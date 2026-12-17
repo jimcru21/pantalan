@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // The Docker context on the Build Node's socket, and the buildx builder
@@ -50,9 +52,9 @@ const zotConfig = `{
 // BuildNode is where builds run once a Build Node is ready: a buildx
 // builder of the docker-container driver on the Build Node's Docker,
 // which Pantalan serves on the unix socket Socket. BuildKit runs there in
-// a container of buildx's, on the image pinned in buildkitImage, and
-// keeps its cache while the builder keeps its name; each build loads its
-// image into the App Node's Docker.
+// a container of buildx's, on the image pinned in buildkitImage and the
+// Build Node's network, and keeps its cache while the builder keeps its
+// name; each build hands its image over as output says.
 type BuildNode struct {
 	Socket string
 
@@ -194,11 +196,24 @@ func (b *BuildNode) make(ctx context.Context) error {
 	return nil
 }
 
-// createBuilder creates the builder on the pinned BuildKit. With --node,
-// a builder that exists is updated, not refused.
+// createBuilder creates the builder on the pinned BuildKit, on the
+// Build Node's network so it reaches the registry on its loopback. With
+// --node, a builder that exists is updated, not refused.
 func createBuilder(ctx context.Context) error {
-	_, err := dockerCLI(ctx, "buildx", "create", "--name", buildNodeBuilder, "--node", buildNodeBuilder+"0", "--driver", "docker-container", "--driver-opt", "image="+buildkitImage, buildNodeContext)
+	_, err := dockerCLI(ctx, "buildx", "create", "--name", buildNodeBuilder, "--node", buildNodeBuilder+"0", "--driver", "docker-container",
+		"--driver-opt", "image="+buildkitImage, "--driver-opt", "network=host", buildNodeContext)
 	return err
+}
+
+// output are the arguments that hand over the image of a build on the
+// Build Node: pushed, over plain HTTP, to the registry image is named in
+// (ADR 0019), or, naming none as the setup's test build does, loaded
+// into the App Node's Docker (#282).
+func output(image string) []string {
+	if domain.ImageRegistry(image) != "" {
+		return []string{"--output", "type=registry,registry.insecure=true"}
+	}
+	return []string{"--load"}
 }
 
 // dockerCLI runs docker with args and returns its output, trimmed.

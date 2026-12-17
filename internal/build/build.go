@@ -36,9 +36,7 @@ func (d Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
 		if env, err = d.On.env(ctx); err != nil {
 			return err
 		}
-		// buildx's docker-container builder keeps the image to itself
-		// unless told to load it (#282).
-		args = slices.Insert(args, len(args)-1, "--load")
+		args = slices.Insert(args, len(args)-1, output(req.Image)...)
 	}
 	build := exec.CommandContext(ctx, "docker", args...)
 	build.Env = append(env, s.env...)

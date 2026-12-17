@@ -15,7 +15,8 @@ import (
 
 // A build on the Build Node runs the same commands through a buildx
 // builder on the Build Node's Docker, which Pantalan serves on a unix
-// socket, and loads its image back into the App Node's Docker (#282).
+// socket, and pushes its image to the Build Node's registry, which
+// Pantalan's Node pulls it from (ADR 0019).
 
 const buildNodeSocket = "/var/lib/pantalan/build-node/docker.sock"
 
@@ -28,8 +29,9 @@ var pointsAtTheBuildNode = []string{
 }
 
 // createsTheBuilder makes the Build Node's builder on the BuildKit image
-// pinned in Pantalan's code, so it moves only with Upgrades.
-const createsTheBuilder = "BUILDX_BUILDER= buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container --driver-opt image=" + buildkitImage + " pantalan-build-node-docker"
+// pinned in Pantalan's code, so it moves only with Upgrades, on the
+// Build Node's network, where its registry listens on the loopback.
+const createsTheBuilder = "BUILDX_BUILDER= buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container --driver-opt image=" + buildkitImage + " --driver-opt network=host pantalan-build-node-docker"
 
 // readsTheBuildersImage asks the Build Node's Docker which image
 // BuildKit's container runs.
@@ -159,7 +161,35 @@ func TestABuilderOnThePinnedImageOrNotYetRunningIsLeftAlone(t *testing.T) {
 	}
 }
 
-func TestDockerfileBuildsOnTheBuildNodeLoadTheirImageThroughItsBuilder(t *testing.T) {
+// pushes is how a build on the Build Node hands its image over: pushed
+// to the registry its name is in, over plain HTTP, never loaded.
+const pushes = "--output type=registry,registry.insecure=true"
+
+func TestDockerfileBuildsOnTheBuildNodePushTheirImageToItsRegistryThroughItsBuilder(t *testing.T) {
+	dir := fakeTools(t, "dev")
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b := Dockerfile{On: &BuildNode{Socket: buildNodeSocket}}
+
+	for _, image := range []string{Registry + "/pantalan/app:1", Registry + "/pantalan/app:2"} {
+		if err := b.Build(t.Context(), service.BuildRequest{Dir: src, Image: image, Logs: &bytes.Buffer{}}); err != nil {
+			t.Fatalf("Build %s: %v", image, err)
+		}
+	}
+
+	want := append(slices.Clone(pointsAtTheBuildNode),
+		"BUILDX_BUILDER=pantalan-build-node build --file "+src+"/Dockerfile --build-arg PANTALAN_ENV_HASH="+sha256Empty+" --tag "+Registry+"/pantalan/app:1 "+pushes+" "+src,
+		"BUILDX_BUILDER=pantalan-build-node build --file "+src+"/Dockerfile --build-arg PANTALAN_ENV_HASH="+sha256Empty+" --tag "+Registry+"/pantalan/app:2 "+pushes+" "+src)
+	if got := lines(t, filepath.Join(dir, "docker.calls")); !slices.Equal(got, want) {
+		t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// The setup's test build names no registry: its image is loaded into the
+// App Node's Docker, as before the registry.
+func TestTheSetupsTestBuildOnTheBuildNodeLoadsItsImageThroughItsBuilder(t *testing.T) {
 	dir := fakeTools(t, "dev")
 	src := t.TempDir()
 	if err := os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
@@ -186,7 +216,7 @@ func TestARailpackBuildOnTheBuildNodeKeepsItsSecretsAndPreparesOnTheAppNode(t *t
 	var logs bytes.Buffer
 	b := Railpack{On: &BuildNode{Socket: buildNodeSocket}}
 
-	if err := b.Build(t.Context(), service.BuildRequest{Dir: "/src", Image: "app:1", Logs: &logs, Env: map[string]string{"API_KEY": "s3cret"}}); err != nil {
+	if err := b.Build(t.Context(), service.BuildRequest{Dir: "/src", Image: Registry + "/pantalan/app:1", Logs: &logs, Env: map[string]string{"API_KEY": "s3cret"}}); err != nil {
 		t.Fatalf("Build: %v\n%s", err, logs.String())
 	}
 
@@ -196,6 +226,9 @@ func TestARailpackBuildOnTheBuildNodeKeepsItsSecretsAndPreparesOnTheAppNode(t *t
 	calls := lines(t, filepath.Join(dir, "docker.calls"))
 	if !slices.Equal(calls[:2], pointsAtTheBuildNode) || len(calls) != 3 || !bytes.HasPrefix([]byte(calls[2]), []byte("BUILDX_BUILDER=pantalan-build-node buildx build ")) {
 		t.Errorf("docker calls = %q, want the builder made, then the build through it", calls)
+	}
+	if !strings.HasSuffix(calls[2], " --tag "+Registry+"/pantalan/app:1 "+pushes+" /src") || strings.Contains(calls[2], "--load") {
+		t.Errorf("the build = %q, want it pushed to the Build Node's registry, never loaded", calls[2])
 	}
 	if env := lines(t, filepath.Join(dir, "docker.env")); env[1] != "s3cret" {
 		t.Errorf("the build's secret source = %q, want the App's value", env[1])
