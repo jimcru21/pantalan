@@ -26,7 +26,10 @@ type Stdio struct {
 // Node's real paths and the real clock; tests point the paths at fixtures
 // in a temp dir and take over the timers.
 type World struct {
-	ProcRoot     string // usually /proc
+	ProcRoot string // usually /proc
+	// CgroupRoot is the cgroup v2 filesystem, usually /sys/fs/cgroup, where
+	// the Node sampler reads Pantalan's own cgroup.
+	CgroupRoot   string
 	DockerSocket string // the Docker Engine API unix socket
 	// Statfs reports the Node's disk space; nil means syscall.Statfs.
 	Statfs func(path string, buf *syscall.Statfs_t) error
@@ -61,6 +64,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Environ(), Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, World{
 		ProcRoot:     "/proc",
+		CgroupRoot:   "/sys/fs/cgroup",
 		DockerSocket: "/var/run/docker.sock",
 		Statfs:       syscall.Statfs,
 		Clock:        time.Now,

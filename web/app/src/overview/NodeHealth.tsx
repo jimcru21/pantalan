@@ -25,7 +25,7 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
             [
               // Each as tall as its tile on a phone, where they stack.
               ["CPU", "max-sm:min-h-[7.625rem]"],
-              ["Memory", "max-sm:min-h-[8.875rem]"],
+              ["Memory", "max-sm:min-h-[10.125rem]"],
               ["Disks", "max-sm:min-h-[6.5rem]"],
               ["Containers", "max-sm:min-h-[5.375rem]"],
             ] as const
@@ -45,10 +45,21 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
             <Tile label="Memory">
               <Value>{formatPercent(share(host.memory.used, host.memory.total))}</Value>
               <Sub>{formatBytesOf(host.memory.used, host.memory.total)}</Sub>
+              <Sub>Pantalan {host.pantalan ? formatBytes(host.pantalan.memory_used) : "–"}</Sub>
               {host.memory.swap_used > 0 && (
                 <Sub>Swap {formatBytesOf(host.memory.swap_used, host.memory.swap_total)}</Sub>
               )}
-              <Sparkline label="Memory, last 10 minutes" values={host.memory.history} />
+              <Sparkline
+                label="Memory, last 10 minutes"
+                values={host.memory.history}
+                part={
+                  host.pantalan && {
+                    label: "Pantalan",
+                    values: host.pantalan.memory_history.map((b) => share(b, host.memory.total)),
+                    tips: host.pantalan.memory_history.map(formatBytes),
+                  }
+                }
+              />
             </Tile>
             {host.disks.map((disk) => (
               <Disk key={disk.path} disk={disk} />
@@ -116,7 +127,7 @@ function Disk({ disk }: { disk: DiskTile }) {
 
 // One figure, under a divider.
 // `reserve`: its height on a phone, while the reading loads; beside the
-// others, as tall as a tile with a sparkline.
+// others, as tall as the Memory tile.
 function Tile({
   label,
   reserve,
@@ -134,7 +145,7 @@ function Tile({
       aria-label={reserve ? undefined : label}
       className={cn(
         "-ml-px grid min-w-0 content-start gap-1 border-l border-hairline px-4 py-3",
-        reserve ? ["sm:min-h-[8.875rem]", reserve] : arrive,
+        reserve ? ["sm:min-h-[10.125rem]", reserve] : arrive,
       )}
     >
       <span className="text-xs text-muted-foreground" aria-hidden={!reserve}>

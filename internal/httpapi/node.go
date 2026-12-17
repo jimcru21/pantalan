@@ -133,7 +133,16 @@ func (n nodeRead) hostInfo() (_ *NodeHostInfo, hostErr string) {
 		SwapUsed:  mem.SwapUsed(),
 		History:   []float64{},
 	}
+	if snap.PantalanErr != nil {
+		host.PantalanError = snap.PantalanErr.Error()
+	}
+	if latest.HasPantalan {
+		host.Pantalan = &PantalanTile{MemoryUsed: latest.Pantalan.MemoryUsed, MemoryHistory: []uint64{}}
+	}
 	for _, s := range snap.History {
+		if s.HasPantalan && host.Pantalan != nil {
+			host.Pantalan.MemoryHistory = append(host.Pantalan.MemoryHistory, s.Pantalan.MemoryUsed)
+		}
 		if s.HasCPU {
 			host.CPU.History = append(host.CPU.History, s.CPUPercent/100)
 		}

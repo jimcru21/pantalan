@@ -23,6 +23,10 @@ type Sample struct {
 	// with, and when the counters didn't move.
 	CPUPercent float64
 	HasCPU     bool
+	// Pantalan is Pantalan's own cgroup; HasPantalan is false when it
+	// wasn't read.
+	Pantalan    Cgroup
+	HasPantalan bool
 }
 
 // Snapshot is the sampler's state: the newest sample and the ring.
@@ -33,6 +37,9 @@ type Snapshot struct {
 	// Err is why the latest read failed, if it did. History then still
 	// holds the earlier samples.
 	Err error
+	// PantalanErr is why Pantalan's own cgroup couldn't be read in the
+	// latest sample, if it couldn't. It doesn't make Err.
+	PantalanErr error
 }
 
 // Latest is the newest sample, if any.
@@ -54,6 +61,7 @@ type Sampler struct {
 	ring    []Sample // oldest first, at most HistoryLen
 	prevCPU CPUTimes
 	err     error
+	cgErr   error // Pantalan's cgroup's, apart from the host's
 }
 
 func NewSampler(host Host, log *slog.Logger, now func() time.Time) *Sampler {
@@ -84,9 +92,22 @@ func (s *Sampler) Run(ctx context.Context, ticks <-chan time.Time) {
 
 func (s *Sampler) sample() {
 	r, err := s.host.Read()
+	var cg Cgroup
+	var cgErr error
+	readCgroup := s.host.CgroupRoot != ""
+	if readCgroup {
+		cg, cgErr = s.host.ReadCgroup()
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Logged once per failure, as the host's are.
+	if cgErr != nil && (s.cgErr == nil || s.cgErr.Error() != cgErr.Error()) {
+		s.log.Warn("read Pantalan's cgroup", "err", cgErr)
+	} else if cgErr == nil && s.cgErr != nil {
+		s.log.Info("read Pantalan's cgroup recovered")
+	}
+	s.cgErr = cgErr
 	if err != nil {
 		// Logged once per failure, not on every tick of a lasting one.
 		if s.err == nil || s.err.Error() != err.Error() {
@@ -99,7 +120,7 @@ func (s *Sampler) sample() {
 		s.log.Info("read host recovered")
 		s.err = nil
 	}
-	smp := Sample{Reading: r, At: s.now()}
+	smp := Sample{Reading: r, At: s.now(), Pantalan: cg, HasPantalan: readCgroup && cgErr == nil}
 	if len(s.ring) > 0 && r.CPU.Total > s.prevCPU.Total && r.CPU.Busy >= s.prevCPU.Busy {
 		smp.CPUPercent = 100 * float64(r.CPU.Busy-s.prevCPU.Busy) / float64(r.CPU.Total-s.prevCPU.Total)
 		smp.HasCPU = true
@@ -115,5 +136,5 @@ func (s *Sampler) sample() {
 func (s *Sampler) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Snapshot{History: append([]Sample(nil), s.ring...), Err: s.err}
+	return Snapshot{History: append([]Sample(nil), s.ring...), Err: s.err, PantalanErr: s.cgErr}
 }
