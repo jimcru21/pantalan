@@ -27,7 +27,16 @@ type Sample struct {
 	// wasn't read.
 	Pantalan    Cgroup
 	HasPantalan bool
+	// PantalanCPUPercent is Pantalan's cgroup's share of all CPUs since
+	// the previous sample, 0–100, the same unit as CPUPercent.
+	// HasPantalanCPU is false without two cgroup reads to compare.
+	PantalanCPUPercent float64
+	HasPantalanCPU     bool
 }
+
+// userHZ is the clock ticks a second /proc/stat counts in: USER_HZ,
+// which Linux fixes at 100 for userspace.
+const userHZ = 100
 
 // Snapshot is the sampler's state: the newest sample and the ring.
 type Snapshot struct {
@@ -60,6 +69,7 @@ type Sampler struct {
 	mu      sync.Mutex
 	ring    []Sample // oldest first, at most HistoryLen
 	prevCPU CPUTimes
+	prevCg  *Cgroup // the previous sample's, nil when it had none
 	err     error
 	cgErr   error // Pantalan's cgroup's, apart from the host's
 }
@@ -125,7 +135,15 @@ func (s *Sampler) sample() {
 		smp.CPUPercent = 100 * float64(r.CPU.Busy-s.prevCPU.Busy) / float64(r.CPU.Total-s.prevCPU.Total)
 		smp.HasCPU = true
 	}
-	s.prevCPU = r.CPU
+	if smp.HasPantalan && s.prevCg != nil && r.CPU.Total > s.prevCPU.Total && cg.CPUUsec >= s.prevCg.CPUUsec {
+		usec := float64(r.CPU.Total-s.prevCPU.Total) * 1e6 / userHZ
+		smp.PantalanCPUPercent = 100 * float64(cg.CPUUsec-s.prevCg.CPUUsec) / usec
+		smp.HasPantalanCPU = true
+	}
+	s.prevCPU, s.prevCg = r.CPU, nil
+	if smp.HasPantalan {
+		s.prevCg = &cg
+	}
 	if len(s.ring) == HistoryLen {
 		s.ring = append(s.ring[:0], s.ring[1:]...)
 	}

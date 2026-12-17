@@ -41,7 +41,9 @@ type hostState struct {
 	// Pantalan's cgroup, as cgroup v2 has it, in bytes: memory.current
 	// and memory.stat's inactive_file. NoCgroup leaves the cgroup out.
 	CgroupMemory, CgroupInactiveFile uint64
-	NoCgroup                         bool
+	// CgroupCPU is cpu.stat's usage_usec, in microseconds.
+	CgroupCPU uint64
+	NoCgroup  bool
 }
 
 // fakeProc is the Node's host as the sampler sees it: a fixture /proc
@@ -142,6 +144,7 @@ func (fp *fakeProc) write() {
 	cgroupFiles := map[string]string{
 		cgroup + "memory.current": fmt.Sprintf("%d\n", h.CgroupMemory),
 		cgroup + "memory.stat":    fmt.Sprintf("anon 1024\nfile 4096\ninactive_anon 0\nactive_file 2048\ninactive_file %d\nslab 512\n", h.CgroupInactiveFile),
+		cgroup + "cpu.stat":       fmt.Sprintf("usage_usec %d\nuser_usec %d\nsystem_usec %d\nnr_periods 0\n", h.CgroupCPU, h.CgroupCPU/2, h.CgroupCPU-h.CgroupCPU/2),
 	}
 	if h.NoCgroup {
 		if err := os.RemoveAll(filepath.Join(fp.root, cgroup)); err != nil {
@@ -495,6 +498,31 @@ func TestTheNodeEndpointGivesPantalansMemoryFromItsCgroup(t *testing.T) {
 	}
 }
 
+func TestTheNodeEndpointGivesPantalansCPUAsAShareOfAllCPUsFromTheSecondSample(t *testing.T) {
+	fp := newFakeProc(t)
+	fp.set(func(h *hostState) { h.CPUBusy, h.CPUIdle, h.CgroupCPU = 1000, 9000, 5_000_000 })
+	_, b := serveOverview(t, fp)
+
+	// One sample has no CPU delta yet, as the Node's hasn't.
+	if p := b.node().Host.Pantalan; p == nil || p.CPURatio != nil || len(p.CPUHistory) != 0 {
+		t.Fatalf("pantalan after one sample = %s, want no CPU and no CPU history", asJSON(p))
+	}
+
+	// 1000 ticks of all CPUs are 10 s at the kernel's 100 ticks a second;
+	// Pantalan's cgroup used 0.14 s of them.
+	fp.set(func(h *hostState) { h.CPUBusy, h.CPUIdle, h.CgroupCPU = 1300, 9700, 5_140_000 })
+	fp.sample(b)
+	if p := b.node().Host.Pantalan; p == nil || !ratioIs(p.CPURatio, 0.014) || !sameSeries(p.CPUHistory, []float64{0.014}) {
+		t.Fatalf("pantalan after two samples = %s, want CPU 0.014 and a history of it", asJSON(p))
+	}
+
+	fp.set(func(h *hostState) { h.CPUBusy, h.CPUIdle, h.CgroupCPU = 1600, 10400, 5_640_000 })
+	fp.sample(b)
+	if p := b.node().Host.Pantalan; p == nil || !ratioIs(p.CPURatio, 0.05) || !sameSeries(p.CPUHistory, []float64{0.014, 0.05}) {
+		t.Errorf("pantalan after three samples = %s, want CPU 0.05 and a history of 0.014 and 0.05", asJSON(p))
+	}
+}
+
 func TestAnUnreadableCgroupGivesAPantalanErrorAndKeepsTheNodesFigures(t *testing.T) {
 	fp := newFakeProc(t)
 	_, b := serveOverview(t, fp)
@@ -502,6 +530,7 @@ func TestAnUnreadableCgroupGivesAPantalanErrorAndKeepsTheNodesFigures(t *testing
 	fp.set(func(h *hostState) {
 		h.NoCgroup = true
 		h.MemTotal, h.MemAvailable = 8<<20, 2<<20 // KiB: 6 of 8 GiB used
+		h.CPUBusy, h.CPUIdle = h.CPUBusy+100, h.CPUIdle+900
 	})
 	fp.sample(b)
 
@@ -509,8 +538,8 @@ func TestAnUnreadableCgroupGivesAPantalanErrorAndKeepsTheNodesFigures(t *testing
 	if n.Host.Pantalan != nil || n.Host.PantalanError == "" {
 		t.Errorf("pantalan = %s with error %q, want none and an error", asJSON(n.Host.Pantalan), n.Host.PantalanError)
 	}
-	if n.HostError != "" || n.Host.Memory.Used != 6<<30 || n.Status.Level != httpapi.StatusOK {
-		t.Errorf("host_error = %q, memory = %s, status = %s, want none, 6 GiB used and ok", n.HostError, asJSON(n.Host.Memory), asJSON(n.Status))
+	if n.HostError != "" || n.Host.Memory.Used != 6<<30 || !ratioIs(n.Host.CPU.Ratio, 0.1) || n.Status.Level != httpapi.StatusOK {
+		t.Errorf("host_error = %q, memory = %s, cpu = %s, status = %s, want none, 6 GiB used, CPU 0.1 and ok", n.HostError, asJSON(n.Host.Memory), asJSON(n.Host.CPU), asJSON(n.Status))
 	}
 
 	// It comes back on the next good read.

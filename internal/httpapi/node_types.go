@@ -189,6 +189,12 @@ type PantalanTile struct {
 	// MemoryHistory is MemoryUsed of each sample in the ring that read
 	// it, oldest first.
 	MemoryHistory []uint64 `json:"memory_history"`
+	// CPURatio is its share of all CPUs since the previous sample, 0..1,
+	// as CPUTile's Ratio; missing until two samples have read it.
+	CPURatio *float64 `json:"cpu_ratio,omitempty"`
+	// CPUHistory is CPURatio of each sample in the ring that has one,
+	// oldest first.
+	CPUHistory []float64 `json:"cpu_history"`
 }
 
 // CPUTile is the busy share of all CPUs.

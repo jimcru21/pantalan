@@ -571,6 +571,16 @@ export interface PantalanTile {
    * it, oldest first.
    */
   memory_history: number /* uint64 */[];
+  /**
+   * CPURatio is its share of all CPUs since the previous sample, 0..1,
+   * as CPUTile's Ratio; missing until two samples have read it.
+   */
+  cpu_ratio?: number /* float64 */;
+  /**
+   * CPUHistory is CPURatio of each sample in the ring that has one,
+   * oldest first.
+   */
+  cpu_history: number /* float64 */[];
 }
 /**
  * CPUTile is the busy share of all CPUs.
