@@ -13,14 +13,15 @@ import (
 
 // fakeTools puts fake railpack and docker commands first on PATH. Each
 // writes its arguments, one per line, to <tool>.args in the returned
-// directory, and the API_KEY and PANTALAN_BUILD_SECRET_0 it was given,
-// one per line, to <tool>.env; each call is a line of <tool>.calls, its
+// directory, and the API_KEY, PANTALAN_BUILD_SECRET_0,
+// PANTALAN_BUILD_SECRET_1 and PATH it was given, one per line, to
+// <tool>.env; each call is a line of <tool>.calls, its
 // BUILDX_BUILDER and arguments; railpack also
 // writes a build plan and an info file saying it is version.
 func fakeTools(t *testing.T, version string) string {
 	dir := t.TempDir()
 	record := `printf '%s\n' "$@" >"$FAKE_DIR/$(basename "$0").args"
-printf '%s\n%s\n' "$API_KEY" "$PANTALAN_BUILD_SECRET_0" >"$FAKE_DIR/$(basename "$0").env"
+printf '%s\n%s\n%s\n%s\n' "$API_KEY" "$PANTALAN_BUILD_SECRET_0" "$PANTALAN_BUILD_SECRET_1" "$PATH" >"$FAKE_DIR/$(basename "$0").env"
 printf 'BUILDX_BUILDER=%s %s\n' "$BUILDX_BUILDER" "$*" >>"$FAKE_DIR/$(basename "$0").calls"
 `
 	railpack := "#!/bin/sh\n" + record + `while [ $# -gt 0 ]; do

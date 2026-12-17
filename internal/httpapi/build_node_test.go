@@ -116,6 +116,24 @@ func TestARailpackBuildOnTheBuildNodeGetsTheAppsEnvVarsAndTheGitHubTokenStaysOnT
 	}
 }
 
+func TestADockerfileBuildOnTheBuildNodeGetsTheAppsEnvVarsAndID(t *testing.T) {
+	s := newSeam(t)
+	s.readyBuildNode("build-1")
+	app := s.createApp("shop")
+	if got := s.do(http.MethodPut, "/api/v1/apps/"+app+"/env", envBody(t, "API_KEY=s3cret\n"), withToken(adminToken)); got.status != http.StatusOK {
+		t.Fatalf("PUT env = %d %q", got.status, got.body)
+	}
+
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+
+	reqs := s.nodeBuilder.requests()
+	if len(reqs) != 1 || !maps.Equal(reqs[0].Env, map[string]string{"API_KEY": "s3cret"}) || reqs[0].AppID != app {
+		t.Fatalf("builds on the Build Node = %+v, want one with App %s's ID and env vars", reqs, app)
+	}
+}
+
 func TestAnImageAppDeploysAsBeforeWithABuildNode(t *testing.T) {
 	s := newSeam(t)
 	_, docker, _ := s.readyBuildNode("build-1")

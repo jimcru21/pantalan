@@ -263,9 +263,15 @@ export function BuildTypeField({ values, onChange, errors }: GroupProps) {
         label="Build type"
         error={errors.build_type}
         hint={
-          values.build_type === BuildRailpack
-            ? "Builds from the repository root. The build sees the App's env vars, as build secrets."
-            : undefined
+          values.build_type === BuildRailpack ? (
+            "Builds from the repository root. The build sees the App's env vars, as build secrets."
+          ) : (
+            <>
+              The build sees the App's env vars as build secrets. Read one with{" "}
+              <code>RUN --mount=type=secret,id=NAME,env=NAME</code>, after{" "}
+              <code>ARG PANTALAN_ENV_HASH</code> so a changed value rebuilds that step.
+            </>
+          )
         }
       >
         {(c) => (

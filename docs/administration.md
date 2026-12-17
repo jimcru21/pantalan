@@ -181,8 +181,8 @@ Deployments it rebuilds and rolls back to included; until then, and with
 none, builds run on this Node as before. An App whose Source is an Image
 is pulled on this Node as before. Pantalan still fetches the repository
 and runs `railpack prepare` here, so a GitHub Connection's token never
-leaves this Node; the checkout, a Railpack build's secrets (the App's env
-vars) and the build's output cross the Node agent's link, and the
+leaves this Node; the checkout, the build's secrets (the App's env vars)
+and the build's output cross the Node agent's link, and the
 Deployment Log reads as before, starting with `==> building on the Build
 Node <its hostname>`.
 
