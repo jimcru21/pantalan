@@ -60,7 +60,9 @@ func TestANodeThatCantBeReachedIsRemovedAndItsSecretIsRefusedFromThenOn(t *testi
 	}
 }
 
-func TestABuildRunningOnTheBuildNodeWhenItIsRemovedEndsOnItsOwn(t *testing.T) {
+// The build ends there, but the removed Build Node's Node agent takes no
+// new connection, so its image can't be pulled from its registry.
+func TestABuildRunningOnTheBuildNodeWhenItIsRemovedEndsOnItsOwnAndItsImageIsNotPulled(t *testing.T) {
 	s := newSeam(t)
 	id, docker, agent := s.readyBuildNode("build-1")
 	held := s.nodeBuilder.hold()
@@ -81,8 +83,8 @@ func TestABuildRunningOnTheBuildNodeWhenItIsRemovedEndsOnItsOwn(t *testing.T) {
 	held.finish()
 	<-done
 
-	if got := s.deploymentStatus(app, dep); got != "live" {
-		t.Errorf("the Deployment that was building on the removed Build Node is %s, want live", got)
+	if got, log := s.deploymentStatus(app, dep), s.plainLog(app, dep); got != "failed" || !strings.Contains(log, "==> deployment failed: build: pull the image from the Build Node build-1's registry") {
+		t.Errorf("the Deployment that was building on the removed Build Node is %s, want failed as its pull failed:\n%s", got, log)
 	}
 	agent.wantRemoved()
 }

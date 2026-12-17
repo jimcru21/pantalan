@@ -33,6 +33,11 @@ a minor release may break the API.
   Time queued doesn't count.
 - Every build's Deployment Log says how long it took, on this Node as
   well as on the Build Node.
+- A build on the Build Node pushes its image to a registry there, and
+  this Node pulls it through the Node agent's link, so only the layers
+  it lacks cross: unchanged base layers no longer do on every
+  Deployment (ADR 0019). The Deployment Log says how long the pull took
+  and what it moved. A failed push or pull fails the Deployment.
 
 ## [0.10.0] - 2026-12-17
 

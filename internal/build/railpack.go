@@ -62,16 +62,20 @@ func (r Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 		"--build-arg", "BUILDKIT_SYNTAX=" + frontend,
 		"--build-arg", "secrets-hash=" + s.hash,
 		"--build-arg", "cache-key=" + req.AppID}, s.args...)
+	args = append(args, "--tag", req.Image)
 	buildEnv := os.Environ()
 	if r.On != nil {
 		if buildEnv, err = r.On.env(ctx); err != nil {
 			return err
 		}
+		args = append(args, output(req.Image)...)
+	} else {
+		args = append(args, "--load")
 	}
 	buildEnv = append(buildEnv, s.env...)
-	build := exec.CommandContext(ctx, "docker", append(args, "--tag", req.Image, "--load", req.Dir)...)
+	build := exec.CommandContext(ctx, "docker", append(args, req.Dir)...)
 	build.Env = buildEnv
-	return execx.Stream(build, req.Logs)
+	return streamBuild(build, req.Logs)
 }
 
 // frontendFor is the frontend image of the Railpack version that wrote

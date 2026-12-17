@@ -21,7 +21,7 @@ import (
 // container inspect answers that the container runs
 // $FAKE_CONTAINER_IMAGE ($FAKE_REGISTRY_IMAGE for the registry's), or,
 // when that is empty, that there is none; container cp copies its file
-// to registry.config.
+// to registry.config. A build fails, writing $FAKE_BUILD_ERROR, when set.
 func fakeTools(t *testing.T, version string) string {
 	dir := t.TempDir()
 	record := `printf '%s\n' "$@" >"$FAKE_DIR/$(basename "$0").args"
@@ -47,6 +47,8 @@ done
 }
 
 const fakeInspect = `case "$*" in
+*"build --file"*)
+	[ -z "$FAKE_BUILD_ERROR" ] || { echo "$FAKE_BUILD_ERROR" >&2; exit 1; } ;;
 *"container inspect"*pantalan-registry)
 	[ -n "$FAKE_REGISTRY_IMAGE" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
 	echo "$FAKE_REGISTRY_IMAGE" ;;

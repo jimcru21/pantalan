@@ -122,7 +122,10 @@ func TestWithABuildNodeAnAppOnAnAddedAppNodeIsBuiltThereAndItsImageSentToTheAppN
 	if images := s.appNode(node).images(); !slices.Contains(images, "pantalan/"+app+":"+id) {
 		t.Errorf("images on node-b = %v, want the built one", images)
 	}
-	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", "==> sending the image to the App Node node-b")
+	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", pullingFromTheRegistry, "==> sending the image to the App Node node-b")
+	if images := s.runtime.images(); len(images) != 0 {
+		t.Errorf("images on the first Node = %v, want none once sent", images)
+	}
 }
 
 func TestAppsInAProjectOnAnAddedAppNodeJoinItsNetworkThereUnderTheirInternalNames(t *testing.T) {

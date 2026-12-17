@@ -85,7 +85,9 @@ type Edges struct {
 	// BuildNodeRegistry is the Build Node's registry's address on its
 	// loopback, which Pantalan relays through its Node agent's link on
 	// BuildNodeRegistryRelay, an address on its own Node's loopback (ADR
-	// 0019); "" relays none.
+	// 0019); "" relays none. Builds on the Build Node push to, and
+	// Pantalan's Node pulls from, the relay's address, so it must be the
+	// registry's on the Build Node too.
 	BuildNodeRegistry, BuildNodeRegistryRelay string
 	Runtime                                   Runtime
 	// AppNodeDocker is the Docker of added App Node id, which Pantalan
@@ -273,12 +275,29 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		e.CertificatesMade(certificates)
 	}
 	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
+	// Listened on first: builds on the Build Node name images by the
+	// address it got.
+	var buildNodeRegistry net.Listener
+	registry := ""
+	if e.BuildNodeRegistryRelay != "" {
+		var err error
+		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
+			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
+		}
+		registry = buildNodeRegistry.Addr().String()
+	}
+	started := false
+	defer func() {
+		if !started && buildNodeRegistry != nil {
+			buildNodeRegistry.Close()
+		}
+	}()
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, registry, runtime),
 		Runtime:       runtime,
 		Runtimes:      runtimes,
 		Health:        e.Health,
@@ -366,16 +385,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			return nil, fmt.Errorf("serve the Build Node's Docker: %w", err)
 		}
 	}
-	var buildNodeRegistry net.Listener
-	if e.BuildNodeRegistryRelay != "" {
-		var err error
-		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
-			if buildNodeDocker != nil {
-				buildNodeDocker.Close()
-			}
-			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
-		}
-	}
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
 	r.Apps = service.NewAppService(store, store, deployer, serving, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
@@ -444,6 +453,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if buildNodeRegistry != nil {
 		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
 	}
+	started = true
 	return r, nil
 }
 

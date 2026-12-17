@@ -48,8 +48,8 @@ func TestWithAReadyBuildNodeADockerfileBuildRunsOnItAndItsImageGoesLiveOnTheAppN
 	if want := "build " + reqs[0].Image + "\n"; docker.received() != want {
 		t.Errorf("the Build Node's Docker got %q, want %q", docker.received(), want)
 	}
-	if !strings.HasPrefix(reqs[0].Image, "pantalan/"+app+":") {
-		t.Errorf("the build's image = %q, want the tag used today, pantalan/%s:<deployment>", reqs[0].Image, app)
+	if !strings.HasSuffix(reqs[0].Image, "/pantalan/"+app+":"+id) {
+		t.Errorf("the build's image = %q, want pantalan/%s:%s in the Build Node's registry", reqs[0].Image, app, id)
 	}
 	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", "#5 [2/3] RUN make", "==> using port")
 }

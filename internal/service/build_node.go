@@ -22,11 +22,13 @@ import (
 // the App Node, through local. A ready Build Node whose Node agent doesn't
 // connect within buildAgentWait fails the build: it never falls back to
 // the App Node. Before each build there, the Build Node's pinned
-// containers, when set, are put back on their pins.
-func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) map[domain.BuildType]Builder {
+// containers, when set, are put back on their pins. A build there pushes
+// its image to the Build Node's registry, at registry, and rt, the
+// Runtime of Pantalan's Node, pulls it from there (ADR 0019).
+func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, registry string, rt Runtime) map[domain.BuildType]Builder {
 	out := map[domain.BuildType]Builder{}
 	for t, b := range local {
-		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t]}
+		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], registry: registry, rt: rt}
 	}
 	return out
 }
@@ -35,6 +37,8 @@ func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) 
 type whereBuilt struct {
 	nodes              *NodeService
 	local, onBuildNode Builder
+	registry           string
+	rt                 Runtime
 }
 
 func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
@@ -74,8 +78,30 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	defer done()
 	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
 	end := b.nodes.measure()
-	defer func() { fmt.Fprintf(req.Logs, "==> the build on the Build Node %s moved %s\n", name, end()) }()
-	return b.onBuildNode.Build(ctx, req)
+	pushed := req
+	pushed.Image = b.registry + "/" + req.Image
+	err = b.onBuildNode.Build(ctx, pushed)
+	fmt.Fprintf(req.Logs, "==> the build on the Build Node %s moved %s\n", name, end())
+	if err != nil {
+		return err
+	}
+	return b.nodes.pullBuilt(ctx, b.rt, name, pushed.Image, req.Image, req.Logs)
+}
+
+// pullBuilt pulls ref, which a build on the Build Node name pushed to its
+// registry, into rt as image, logging how long that took and what
+// crossed the Node agent's link: only the layers rt lacked. Pulls from
+// the registry run one at a time, as rt pulls, so the bytes are the
+// pull's own.
+func (s *NodeService) pullBuilt(ctx context.Context, rt Runtime, name, ref, image string, logs io.Writer) error {
+	fmt.Fprintf(logs, "==> pulling the image from the Build Node %s's registry\n", name)
+	start, received := time.Now(), s.registryReceived.Load()
+	if _, err := rt.Pull(ctx, ref, RegistryLogin{}, image, logs); err != nil {
+		return fmt.Errorf("pull the image from the Build Node %s's registry: %w", name, err)
+	}
+	fmt.Fprintf(logs, "==> pulling the image from the Build Node %s's registry took %s: %s\n", name,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(s.registryReceived.Load()-received)))
+	return nil
 }
 
 // measure starts measuring a build on the Build Node. end says the
@@ -209,7 +235,7 @@ func (s *NodeService) ServeBuildNodeRegistry(ctx context.Context, ln net.Listene
 		}
 		return link.DialLoopback(ctx, port)
 	}
-	s.serveDocker(ctx, ln, log, dial, new(atomic.Int64), new(atomic.Int64))
+	s.serveDocker(ctx, ln, log, dial, new(atomic.Int64), &s.registryReceived)
 }
 
 // ServeDocker serves added App Node id's Docker on ln, as

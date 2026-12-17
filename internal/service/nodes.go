@@ -53,6 +53,9 @@ type NodeService struct {
 	// linkSent and linkReceived are the bytes ServeBuildNodeDocker has
 	// moved to and from the Build Node's Docker over its link.
 	linkSent, linkReceived atomic.Int64
+	// registryReceived are the bytes ServeBuildNodeRegistry has moved
+	// from the Build Node's registry over its link.
+	registryReceived atomic.Int64
 	// connected hears of each Node agent that connects; set before any
 	// does.
 	connected func(linked context.Context, id string)

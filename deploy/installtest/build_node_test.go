@@ -8,13 +8,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dustin/go-humanize"
 )
 
 // A build on a Build Node, end to end: an App Node adds a bare server as
 // its Build Node, then deploys an App from a Dockerfile. The build runs
-// in BuildKit on the Build Node and the image comes back to the App Node,
-// which runs it. The Build Node's registry answers on the App Node's
-// loopback, relayed through the Node agent's link. BuildKit put on
+// in BuildKit on the Build Node and pushes its image to the Build Node's
+// registry, which answers on the App Node's loopback, relayed through
+// the Node agent's link; the App Node pulls it from there and runs it. A
+// second Deployment of the same App pulls fewer bytes. BuildKit put on
 // another image than Pantalan's pin is replaced before the next build,
 // which still hits BuildKit's cache.
 
@@ -68,6 +71,14 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 		if out := sh(t, a, "docker run --rm --entrypoint cat "+got.Image+" /built"); out != "built" {
 			t.Errorf("the image on the App Node has /built = %q, want built", out)
 		}
+		first := pulled(t, log)
+		if tags := sh(t, a, "docker image ls --format '{{.Repository}}' | grep -c '^127.0.0.1:5000/' || true"); tags != "0" {
+			t.Errorf("the App Node keeps %s images under the registry's name, want none: only pantalan/<app>:<deployment>", tags)
+		}
+		// Whether BuildKit warns about PANTALAN_ENV_HASH, which this
+		// Dockerfile doesn't declare: if so, the Dockerfile hint must say
+		// the warning is harmless (#432).
+		t.Logf("BuildKit mentions the unused PANTALAN_ENV_HASH in the log: %v", strings.Contains(log, "PANTALAN_ENV_HASH"))
 		if names := sh(t, b, "docker ps --format '{{.Names}}' | sort; docker image ls -q 'pantalan/*'"); names != "buildx_buildkit_pantalan-build-node0\npantalan-registry" {
 			t.Errorf("on the Build Node: %q, want only BuildKit's and the registry's containers running and no App image", names)
 		}
@@ -96,7 +107,25 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 		if image := sh(t, b, "docker inspect --format '{{.Config.Image}}' buildx_buildkit_pantalan-build-node0"); !strings.Contains(image, "@sha256:") {
 			t.Errorf("BuildKit on the Build Node runs %q, want Pantalan's pin", image)
 		}
+		if second := pulled(t, log); second >= first {
+			t.Errorf("the second pull moved %d B, the first %d B; want fewer, the App Node having the layers", second, first)
+		}
 	})
+}
+
+// pulled is how many bytes log says the pull from the Build Node's
+// registry moved.
+func pulled(t *testing.T, log string) uint64 {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^==> pulling the image from the Build Node \S+'s registry took \S+: (.+)$`).FindStringSubmatch(log)
+	if m == nil {
+		t.Fatal("the Deployment Log doesn't say what the pull from the Build Node's registry moved")
+	}
+	n, err := humanize.ParseBytes(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func mustJSON(t *testing.T, body string, v any) {
