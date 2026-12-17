@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -145,7 +146,9 @@ func (d *Dashboard) serveIndex(w http.ResponseWriter) {
 // asset serves one of the SPA's content-hashed files. Its name changes
 // whenever its content does, so it is cached for a year as immutable. A
 // missing one is a 404, not a page: a stale index.html must not get HTML
-// for its script.
+// for its script. A file with a brotli copy beside it (name.br, which
+// `make web` writes for JS and CSS) is sent as that copy to a request
+// that accepts br.
 func (d *Dashboard) asset(w http.ResponseWriter, r *http.Request, name string) {
 	f, err := d.files.Open(name)
 	if err != nil || !fs.ValidPath(name) {
@@ -160,7 +163,36 @@ func (d *Dashboard) asset(w http.ResponseWriter, r *http.Request, name string) {
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if br, err := d.files.Open(name + ".br"); err == nil {
+		defer br.Close()
+		w.Header().Set("Vary", "Accept-Encoding")
+		if compressed, ok := br.(io.ReadSeeker); ok && acceptsBrotli(r) {
+			w.Header().Set("Content-Encoding", "br")
+			content = compressed
+		}
+	}
+	// name, not the copy's: ServeContent takes the Content-Type from it.
 	http.ServeContent(w, r, name, time.Time{}, content)
+}
+
+// acceptsBrotli reports whether r's Accept-Encoding names br with a
+// weight above zero. A "*" doesn't count: the original is always safe.
+func acceptsBrotli(r *http.Request) bool {
+	for _, v := range r.Header.Values("Accept-Encoding") {
+		for coding := range strings.SplitSeq(v, ",") {
+			name, params, _ := strings.Cut(coding, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "br") {
+				continue
+			}
+			q, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(params)), "q=")
+			if !ok {
+				return true
+			}
+			weight, err := strconv.ParseFloat(q, 64)
+			return err == nil && weight > 0
+		}
+	}
+	return false
 }
 
 func notFound(w http.ResponseWriter, r *http.Request) {
