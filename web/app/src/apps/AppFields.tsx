@@ -210,10 +210,7 @@ export function SourceFields(p: GroupProps & { initial: Values }) {
           hint={
             <>
               The git URL to clone, e.g. https://github.com/you/app.git. Private GitHub repos need a{" "}
-              <Link to="/github-connections" className="font-medium text-primary hover:underline">
-                GitHub Connection
-              </Link>
-              .
+              <Link to="/github-connections">GitHub Connection</Link>.
             </>
           }
         >

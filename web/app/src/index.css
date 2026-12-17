@@ -227,6 +227,22 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* A text link: beacon-blue and underlined, since colour alone doesn't
+     set a link apart inside a sentence. It's every link without classes;
+     a link that needs classes of its own adds "link" to keep the look.
+     Buttons, nav items and card titles style themselves. */
+  a:where(:not([class])),
+  .link {
+    font-weight: 500;
+    color: var(--primary);
+    text-decoration-line: underline;
+    text-decoration-color: color-mix(in oklab, currentColor 40%, transparent);
+    text-underline-offset: 2px;
+  }
+  a:where(:not([class])):hover,
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
   /* A link's keyboard focus: the same solid ring as a button's (focusRing). */
   a:focus-visible {
     @apply outline-2 outline-offset-2 outline-ring outline-solid;

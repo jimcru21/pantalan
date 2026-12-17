@@ -155,12 +155,7 @@ export function CloudflareConnectionPanel() {
         <>
           <ol className="m-0 grid gap-3.5 py-3.5 pr-4 pl-9">
             <li className="pl-1 marker:font-semibold marker:text-muted-foreground">
-              <a
-                href={docs.cloudflareTokens}
-                target="_blank"
-                rel="noreferrer"
-                className="text-primary"
-              >
+              <a href={docs.cloudflareTokens} target="_blank" rel="noreferrer">
                 Make an API token in Cloudflare
               </a>{" "}
               with these permissions:

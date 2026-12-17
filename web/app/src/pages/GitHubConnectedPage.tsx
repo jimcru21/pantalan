@@ -29,9 +29,7 @@ export function GitHubConnectedPage() {
         {connect.error && (
           <>
             <Alert>Couldn't save the GitHub Connection: {connect.error.message}</Alert>
-            <Link to="/github-connections" className="font-medium text-primary hover:underline">
-              Back to GitHub Connections
-            </Link>
+            <Link to="/github-connections">Back to GitHub Connections</Link>
           </>
         )}
         {conn && (

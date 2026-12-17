@@ -131,7 +131,10 @@ function NodeProjects({ nodeId }: { nodeId: string }) {
           <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0">
             {on.map((p) => (
               <li key={p.id}>
-                <Link to={`/projects/${encodeURIComponent(p.id)}`} className="font-semibold">
+                <Link
+                  to={`/projects/${encodeURIComponent(p.id)}`}
+                  className="font-semibold hover:underline"
+                >
                   {p.name}
                 </Link>
               </li>

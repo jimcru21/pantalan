@@ -285,12 +285,7 @@ function NodeForm({
             <>
               Keys are kept on the{" "}
               {/* A new tab, so the form keeps what is typed; the keys refetch on return. */}
-              <Link
-                to="/ssh-keys"
-                target="_blank"
-                rel="noopener"
-                className="text-primary hover:underline"
-              >
+              <Link to="/ssh-keys" target="_blank" rel="noopener">
                 SSH keys
               </Link>{" "}
               page.

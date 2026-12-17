@@ -38,7 +38,7 @@ export function SettingsSection({
           {description}
           {learn && (
             <p>
-              <a href={learn.href} target="_blank" rel="noreferrer" className="text-primary">
+              <a href={learn.href} target="_blank" rel="noreferrer">
                 {learn.label}
               </a>
             </p>

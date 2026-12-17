@@ -84,7 +84,7 @@ export function DomainLink({
         href={urlOf(first)}
         target="_blank"
         rel="noreferrer"
-        className={cn("inline-flex min-w-0 items-center gap-1 max-sm:min-h-6", className)}
+        className={cn("link inline-flex min-w-0 items-center gap-1 max-sm:min-h-6", className)}
       >
         <span className="truncate font-mono text-code">{first.hostname}</span>
         {icon && <ExternalLink aria-hidden className="size-3.5 shrink-0" />}
@@ -632,12 +632,7 @@ function DomainRow({
                 {explainCertificateError(d.certificate.error)?.includes("port 80") && (
                   <>
                     {" "}
-                    <a
-                      href={docs.firewall}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-primary"
-                    >
+                    <a href={docs.firewall} target="_blank" rel="noreferrer">
                       Learn more
                     </a>
                   </>
