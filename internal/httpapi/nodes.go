@@ -31,12 +31,7 @@ func (h *handler) listNodes(w http.ResponseWriter, r *http.Request) {
 // getNode reads one Node as the Nodes list has it, with its Docker
 // version.
 func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
-	n, err := h.deps.Nodes.Get(r.Context(), r.PathValue("id"))
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeNode(w, r, n)
+	h.writeNode(w, r, http.StatusOK)
 }
 
 // setNodePublicIP sets an added App Node's Public IP, and answers with
@@ -47,18 +42,36 @@ func (h *handler) setNodePublicIP(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	n, err := h.deps.Nodes.SetPublicIP(r.Context(), r.PathValue("id"), req.PublicIP)
+	if _, err := h.deps.Nodes.SetPublicIP(r.Context(), r.PathValue("id"), req.PublicIP); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeNode(w, r, http.StatusOK)
+}
+
+// refreshNode starts a Node refresh of the Build Node and answers 202
+// with the Node, before it ends; 409, saying why, for any other Node, or
+// one not ready or whose Node agent isn't connected.
+func (h *handler) refreshNode(w http.ResponseWriter, r *http.Request) {
+	if err := h.deps.Nodes.Refresh(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeNode(w, r, http.StatusAccepted)
+}
+
+// writeNode answers with Node {id} as GET /api/v1/nodes/{id} does.
+func (h *handler) writeNode(w http.ResponseWriter, r *http.Request, status int) {
+	id := r.PathValue("id")
+	refreshing := h.deps.Nodes.Refreshing(id) // first: a refresh records its outcome before it ends
+	n, err := h.deps.Nodes.Get(r.Context(), id)
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	h.writeNode(w, r, n)
-}
-
-func (h *handler) writeNode(w http.ResponseWriter, r *http.Request, n domain.Node) {
 	item, dockerVersion := h.nodeItem(r.Context(), n)
-	h.writeJSON(w, http.StatusOK, NodeDetail{NodeListItem: item, DockerVersion: cmp.Or(dockerVersion, n.DockerVersion), SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress,
-		DockerUpgradedAt: n.DockerUpgradedAt, DockerUpgradeError: n.DockerUpgradeError, PublicIPOverride: n.PublicIPOverride})
+	h.writeJSON(w, status, NodeDetail{NodeListItem: item, DockerVersion: cmp.Or(dockerVersion, n.DockerVersion), SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress,
+		RefreshedAt: n.RefreshedAt, RefreshError: n.RefreshError, Refreshing: refreshing, PublicIPOverride: n.PublicIPOverride})
 }
 
 // nodeItem is n with its status, current host reading and Docker

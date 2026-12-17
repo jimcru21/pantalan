@@ -77,7 +77,7 @@ type seam struct {
 	// tick). usageTicks record the Usage of the minute each names (see
 	// usageMinute).
 	// releaseTicks run the daily check for a newer Release.
-	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks, releaseTicks chan time.Time
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, refreshTicks, releaseTicks chan time.Time
 
 	runtime *fakeRuntime
 	// appNodes are the added App Nodes' Docker, by Node ID (appNode), and
@@ -252,7 +252,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		idleTicks:    make(chan time.Time),
 		nodeTicks:    make(chan time.Time),
 		usageTicks:   make(chan time.Time),
-		upgradeTicks: make(chan time.Time),
+		refreshTicks: make(chan time.Time),
 		releaseTicks: make(chan time.Time),
 		stop:         func() {},
 		cancel:       func() {},
@@ -318,19 +318,19 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
 		},
-		DashboardKey:       func() string { return dashtls.KeyPin(s.srv.Certificate()) },
-		DashboardPort:      "8443",
-		DailyTicks:         s.dailyTicks,
-		BackupTicks:        s.backupTicks,
-		IdleTicks:          s.idleTicks,
-		NodeTicks:          s.nodeTicks,
-		UsageTicks:         s.usageTicks,
-		DockerUpgradeTicks: s.upgradeTicks,
-		ReleaseTicks:       s.releaseTicks,
-		After:              s.clock.After,
-		SettleAfter:        s.settleAfter,
-		BuildLimit:         cfg.buildLimit,
-		HashAfter:          s.hashWait.After,
+		DashboardKey:  func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort: "8443",
+		DailyTicks:    s.dailyTicks,
+		BackupTicks:   s.backupTicks,
+		IdleTicks:     s.idleTicks,
+		NodeTicks:     s.nodeTicks,
+		UsageTicks:    s.usageTicks,
+		RefreshTicks:  s.refreshTicks,
+		ReleaseTicks:  s.releaseTicks,
+		After:         s.clock.After,
+		SettleAfter:   s.settleAfter,
+		BuildLimit:    cfg.buildLimit,
+		HashAfter:     s.hashWait.After,
 	}
 	s.edges.AppNodeSockets = shortDir(t)
 	s.edges.AppNodeDocker = func(id, socket string) pantalan.AppNodeDocker {

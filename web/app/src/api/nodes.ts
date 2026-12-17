@@ -142,3 +142,16 @@ export function useSetNodePublicIP(nodeId: string) {
     },
   });
 }
+
+/**
+ * POST /api/v1/nodes/{id}/refresh: starts a Node refresh of the Build
+ * Node and resolves to it, refreshing, before it ends. A refusal fails
+ * with an ApiError saying why.
+ */
+export function useRefreshNode(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => request<NodeDetail>(nodePaths.refresh(nodeId), { method: "POST" }),
+    onSuccess: (node) => client.setQueryData(["nodes", nodeId], node),
+  });
+}
