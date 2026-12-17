@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { DiskTile, Node } from "@/api/generated/httpapi";
-import { formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
+import { formatBytes, formatBytesOf, formatPercent, formatPercentTenths } from "@/lib/format";
 import { arrive, Pending } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { Sparkline } from "./Sparkline";
@@ -24,8 +24,8 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
           (
             [
               // Each as tall as its tile on a phone, where they stack.
-              ["CPU", "max-sm:min-h-[7.625rem]"],
-              ["Memory", "max-sm:min-h-[8.875rem]"],
+              ["CPU", "max-sm:min-h-[8.875rem]"],
+              ["Memory", "max-sm:min-h-[10.125rem]"],
               ["Disks", "max-sm:min-h-[6.5rem]"],
               ["Containers", "max-sm:min-h-[5.375rem]"],
             ] as const
@@ -40,15 +40,43 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
           <>
             <Tile label="CPU">
               <Value>{host.cpu.ratio === undefined ? "–" : formatPercent(host.cpu.ratio)}</Value>
-              <Sparkline label="CPU, last 10 minutes" values={host.cpu.history} />
+              <Sub>
+                Pantalan{" "}
+                {host.pantalan?.cpu_ratio === undefined
+                  ? "–"
+                  : formatPercentTenths(host.pantalan.cpu_ratio)}
+              </Sub>
+              <Sparkline
+                label="CPU, last 10 minutes"
+                values={host.cpu.history}
+                pantalan={
+                  host.pantalan && {
+                    values: host.pantalan.cpu_history,
+                    // Pantalan is a small share: tenths, as the Containers tab gives a container's.
+                    tips: keepGaps(host.pantalan.cpu_history, formatPercentTenths),
+                  }
+                }
+              />
             </Tile>
             <Tile label="Memory">
               <Value>{formatPercent(share(host.memory.used, host.memory.total))}</Value>
               <Sub>{formatBytesOf(host.memory.used, host.memory.total)}</Sub>
+              <Sub>Pantalan {host.pantalan ? formatBytes(host.pantalan.memory_used) : "–"}</Sub>
               {host.memory.swap_used > 0 && (
                 <Sub>Swap {formatBytesOf(host.memory.swap_used, host.memory.swap_total)}</Sub>
               )}
-              <Sparkline label="Memory, last 10 minutes" values={host.memory.history} />
+              <Sparkline
+                label="Memory, last 10 minutes"
+                values={host.memory.history}
+                pantalan={
+                  host.pantalan && {
+                    values: keepGaps(host.pantalan.memory_history, (b) =>
+                      share(b, host.memory.total),
+                    ),
+                    tips: keepGaps(host.pantalan.memory_history, formatBytes),
+                  }
+                }
+              />
             </Tile>
             {host.disks.map((disk) => (
               <Disk key={disk.path} disk={disk} />
@@ -116,7 +144,7 @@ function Disk({ disk }: { disk: DiskTile }) {
 
 // One figure, under a divider.
 // `reserve`: its height on a phone, while the reading loads; beside the
-// others, as tall as a tile with a sparkline.
+// others, as tall as the Memory tile.
 function Tile({
   label,
   reserve,
@@ -134,7 +162,7 @@ function Tile({
       aria-label={reserve ? undefined : label}
       className={cn(
         "-ml-px grid min-w-0 content-start gap-1 border-l border-hairline px-4 py-3",
-        reserve ? ["sm:min-h-[8.875rem]", reserve] : arrive,
+        reserve ? ["sm:min-h-[10.125rem]", reserve] : arrive,
       )}
     >
       <span className="text-xs text-muted-foreground" aria-hidden={!reserve}>
@@ -157,6 +185,11 @@ function Sub({ bad, children }: { bad?: boolean; children: ReactNode }) {
       {children}
     </span>
   );
+}
+
+// f of each entry of a history, its gaps (null) kept.
+function keepGaps<T>(history: (number | null)[], f: (v: number) => T): (T | null)[] {
+  return history.map((v) => (v === null ? null : f(v)));
 }
 
 // part as a share of whole, 0 when whole is.

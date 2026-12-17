@@ -20,6 +20,10 @@ import (
 // Host reads the Node's host: /proc under ProcRoot, and statfs.
 type Host struct {
 	ProcRoot string // usually /proc
+	// CgroupRoot is the cgroup v2 filesystem, usually /sys/fs/cgroup,
+	// where Pantalan's own cgroup is read (ReadCgroup); "" reads none, as
+	// on the Node agent.
+	CgroupRoot string
 	// Statfs is syscall.Statfs, or a fake in tests.
 	Statfs func(path string, buf *syscall.Statfs_t) error
 }

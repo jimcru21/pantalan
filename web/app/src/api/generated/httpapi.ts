@@ -548,6 +548,40 @@ export interface NodeHostInfo {
    * filesystem, /; just / while Docker's is unknown.
    */
   disks: DiskTile[];
+  /**
+   * Pantalan is Pantalan's own share of the Node, missing while it
+   * can't be read; PantalanError then says why. It is missing on an
+   * added Node's.
+   */
+  pantalan?: PantalanTile;
+  pantalan_error?: string;
+}
+/**
+ * PantalanTile is the cgroup Pantalan runs in (normally
+ * pantalan.service), so the programs it starts count too.
+ */
+export interface PantalanTile {
+  /**
+   * MemoryUsed is its memory less inactive file, as a container's on the
+   * Containers tab, in bytes.
+   */
+  memory_used: number /* uint64 */;
+  /**
+   * MemoryHistory is MemoryUsed of each sample in the ring, oldest
+   * first, entry for entry with MemoryTile's History; null for a sample
+   * that couldn't read it.
+   */
+  memory_history: (number /* uint64 */ | null)[];
+  /**
+   * CPURatio is its share of all CPUs since the previous sample, 0..1,
+   * as CPUTile's Ratio; missing until two samples have read it.
+   */
+  cpu_ratio?: number /* float64 */;
+  /**
+   * CPUHistory is CPURatio of the same samples as CPUTile's History,
+   * entry for entry; null for a sample without one.
+   */
+  cpu_history: (number /* float64 */ | null)[];
 }
 /**
  * CPUTile is the busy share of all CPUs.

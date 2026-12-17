@@ -7,6 +7,21 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- The Overview's Memory tile shows how much memory Pantalan itself uses:
+  the cgroup it runs in, so the programs it starts count too, less the
+  file cache the kernel can take back. Its sparkline draws Pantalan's
+  last 10 minutes as a quieter second line, and hovering it shows both
+  values. `GET /api/v1/node` gives it as `host.pantalan`, or
+  `host.pantalan_error` when the cgroup can't be read.
+- The Overview's CPU tile shows how much CPU Pantalan itself uses, as a
+  share of all of the Node's CPUs, from the same cgroup, with its own
+  quieter line on the sparkline and both values on hover.
+  `GET /api/v1/node` gives it as `host.pantalan.cpu_ratio` and
+  `cpu_history`. A Deployment's build runs in Docker, so its heavy work
+  shows in the Node's figures, not Pantalan's.
+
 ## [0.9.0] - 2026-12-17
 
 Change any DNS record of a Zone from the DNS page or the API, and a

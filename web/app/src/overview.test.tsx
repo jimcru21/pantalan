@@ -21,6 +21,7 @@ import {
   anImage,
   aNodeWithDockerDown,
   dockerUnreachable,
+  MiB,
   overviewApi,
 } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -115,6 +116,7 @@ describe("the Node overview", () => {
   it("shows the value at the hovered point of a sparkline", async () => {
     const node = aNode();
     node.host!.cpu.history = [0.1, 0.42, 0.87];
+    node.host!.pantalan = undefined; // the Node's line alone
     renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
 
     const cpu = await screen.findByRole("group", { name: "CPU" });
@@ -134,15 +136,122 @@ describe("the Node overview", () => {
     expect(document.querySelectorAll("style")).toHaveLength(0);
   });
 
+  it("shows both the Node's value and Pantalan's at the hovered point of the Memory sparkline", async () => {
+    const node = aNode();
+    node.host!.memory.history = [0.7, 0.75];
+    node.host!.pantalan = {
+      memory_used: 182 * MiB,
+      memory_history: [150 * MiB, 182 * MiB],
+      cpu_history: [],
+    };
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const memory = await screen.findByRole("group", { name: "Memory" });
+    await waitFor(() => expect(memory.querySelector("svg.recharts-surface")).not.toBeNull());
+    const chart = memory.querySelector<SVGSVGElement>("svg.recharts-surface")!;
+    // Two lines: the Node's and Pantalan's.
+    await waitFor(() => expect(chart.querySelectorAll(".recharts-line-curve")).toHaveLength(2));
+
+    const width = Number(chart.getAttribute("width"));
+    hover(chart, width);
+    const tip = (await within(memory).findByText("Node 75%")).parentElement!;
+    expect(tip).toHaveTextContent("Pantalan 182.0 MiB");
+    hover(chart, width * (118 / 119));
+    const before = (await within(memory).findByText("Node 70%")).parentElement!;
+    expect(before).toHaveTextContent("Pantalan 150.0 MiB");
+  });
+
+  it("keeps Pantalan's values beside the Node's across a gap in Pantalan's readings", async () => {
+    const node = aNode();
+    node.host!.memory.history = [0.6, 0.65, 0.7, 0.72, 0.75];
+    node.host!.pantalan = {
+      memory_used: 182 * MiB,
+      // Its cgroup couldn't be read in the middle sample.
+      memory_history: [140 * MiB, 150 * MiB, null, 180 * MiB, 182 * MiB],
+      cpu_history: [],
+    };
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const memory = await screen.findByRole("group", { name: "Memory" });
+    await waitFor(() => expect(memory.querySelector("svg.recharts-surface")).not.toBeNull());
+    const chart = memory.querySelector<SVGSVGElement>("svg.recharts-surface")!;
+    await waitFor(() => expect(chart.querySelectorAll(".recharts-line-curve")).toHaveLength(2));
+    // Pantalan's line breaks at the gap: two pieces.
+    const pantalan = chart.querySelectorAll(".recharts-line-curve")[1]!;
+    expect(pantalan.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+
+    const width = Number(chart.getAttribute("width"));
+    const at = (slot: number) => {
+      hover(chart, width * (slot / 119));
+    };
+    at(119);
+    expect((await within(memory).findByText("Node 75%")).parentElement!).toHaveTextContent(
+      "Pantalan 182.0 MiB",
+    );
+    at(117);
+    expect((await within(memory).findByText("Node 70%")).parentElement!).toHaveTextContent(
+      "Pantalan –",
+    );
+    at(116);
+    expect((await within(memory).findByText("Node 65%")).parentElement!).toHaveTextContent(
+      "Pantalan 150.0 MiB",
+    );
+  });
+
+  it("shows both the Node's value and Pantalan's at the hovered point of the CPU sparkline", async () => {
+    const node = aNode();
+    node.host!.cpu.history = [0.1, 0.42, 0.87];
+    node.host!.pantalan!.cpu_history = [0.012, 0.014, 0.021];
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const cpu = await screen.findByRole("group", { name: "CPU" });
+    await waitFor(() => expect(cpu.querySelector("svg.recharts-surface")).not.toBeNull());
+    const chart = cpu.querySelector<SVGSVGElement>("svg.recharts-surface")!;
+    // Two lines: the Node's and Pantalan's.
+    await waitFor(() => expect(chart.querySelectorAll(".recharts-line-curve")).toHaveLength(2));
+
+    const width = Number(chart.getAttribute("width"));
+    hover(chart, width);
+    const tip = (await within(cpu).findByText("Node 87%")).parentElement!;
+    expect(tip).toHaveTextContent("Pantalan 2.1%");
+    hover(chart, width * (118 / 119));
+    const before = (await within(cpu).findByText("Node 42%")).parentElement!;
+    expect(before).toHaveTextContent("Pantalan 1.4%");
+  });
+
+  it("shows Pantalan – in the CPU tile before Pantalan's second sample", async () => {
+    const node = aNode();
+    node.host!.pantalan = { ...node.host!.pantalan!, cpu_ratio: undefined, cpu_history: [] };
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const band = await screen.findByRole("region", { name: "Node health" });
+    expect(await within(band).findByRole("group", { name: "CPU" })).toHaveTextContent("Pantalan –");
+  });
+
+  it("shows Pantalan – in the CPU and Memory tiles when Pantalan's cgroup can't be read", async () => {
+    const node = aNode();
+    node.host!.pantalan = undefined;
+    node.host!.pantalan_error = "read Pantalan's cgroup: no cgroup v2 entry in /proc/self/cgroup";
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const band = await screen.findByRole("region", { name: "Node health" });
+    expect(await within(band).findByRole("group", { name: "Memory" })).toHaveTextContent(
+      "Pantalan –",
+    );
+    expect(within(band).getByRole("group", { name: "CPU" })).toHaveTextContent("Pantalan –");
+  });
+
   it("shows the Node's health in its panel", async () => {
     renderApp("/", { api: overviewApi() });
 
     const band = await screen.findByRole("region", { name: "Node health" });
     const tile = (name: string) => within(band).getByRole("group", { name });
     expect(await within(band).findByRole("group", { name: "CPU" })).toHaveTextContent("30%");
+    expect(tile("CPU")).toHaveTextContent("Pantalan 1.4%");
     expect(tile("Memory")).toHaveTextContent("75%");
     expect(tile("Memory")).toHaveTextContent("6.0 of 8.0 GiB");
     expect(tile("Memory")).not.toHaveTextContent("Swap");
+    expect(tile("Memory")).toHaveTextContent("Pantalan 182.0 MiB");
     expect(tile("Disk /var/lib/docker")).toHaveTextContent("25.0 GiB free");
     expect(tile("Disk /var/lib/docker")).toHaveTextContent("of 100.0 GiB");
     expect(within(tile("Disk /var/lib/docker")).getByRole("meter")).toHaveAttribute(

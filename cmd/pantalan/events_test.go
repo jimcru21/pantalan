@@ -158,7 +158,7 @@ func serveWithEvents(t *testing.T) (*browser, *fakeEngine, *fakeBackoff) {
 	backoff := newFakeBackoff()
 	world.EventsBackoff = backoff.after
 	fe := newFakeEngine(t, world.DockerSocket)
-	_, b := serveNodeOverview(t, fp, world)
+	_, b := serveNodeOverview(t, world)
 	fe.waitForStreams(t, 1)
 	return b, fe, backoff
 }

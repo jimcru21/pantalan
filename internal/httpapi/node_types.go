@@ -173,6 +173,29 @@ type NodeHostInfo struct {
 	// Disks are Docker's root dir and, when it is on another
 	// filesystem, /; just / while Docker's is unknown.
 	Disks []DiskTile `json:"disks"`
+	// Pantalan is Pantalan's own share of the Node, missing while it
+	// can't be read; PantalanError then says why. It is missing on an
+	// added Node's.
+	Pantalan      *PantalanTile `json:"pantalan,omitempty"`
+	PantalanError string        `json:"pantalan_error,omitempty"`
+}
+
+// PantalanTile is the cgroup Pantalan runs in (normally
+// pantalan.service), so the programs it starts count too.
+type PantalanTile struct {
+	// MemoryUsed is its memory less inactive file, as a container's on the
+	// Containers tab, in bytes.
+	MemoryUsed uint64 `json:"memory_used"`
+	// MemoryHistory is MemoryUsed of each sample in the ring, oldest
+	// first, entry for entry with MemoryTile's History; null for a sample
+	// that couldn't read it.
+	MemoryHistory []*uint64 `json:"memory_history" tstype:"(number /* uint64 */ | null)[]"`
+	// CPURatio is its share of all CPUs since the previous sample, 0..1,
+	// as CPUTile's Ratio; missing until two samples have read it.
+	CPURatio *float64 `json:"cpu_ratio,omitempty"`
+	// CPUHistory is CPURatio of the same samples as CPUTile's History,
+	// entry for entry; null for a sample without one.
+	CPUHistory []*float64 `json:"cpu_history" tstype:"(number /* float64 */ | null)[]"`
 }
 
 // CPUTile is the busy share of all CPUs.
