@@ -25,15 +25,7 @@ export type PantalanSeries = { values: (number | null)[]; tips: (string | null)[
  * shows its shape instead of lying flat on a 0–100% scale. `pantalan`
  * is drawn under it on the same scale, and the tooltip then names both.
  */
-export function Sparkline({
-  label,
-  values,
-  pantalan,
-}: {
-  label: string;
-  values: number[];
-  pantalan?: PantalanSeries;
-}) {
+export function Sparkline({ values, pantalan }: { values: number[]; pantalan?: PantalanSeries }) {
   const offset = historyLen - values.length;
   const data = values.map((value, i) => ({
     slot: offset + i,
@@ -63,7 +55,6 @@ export function Sparkline({
           <LineChart
             data={data}
             margin={{ top: 2, right: 0, bottom: 2, left: 0 }}
-            title={label}
             accessibilityLayer={false}
           >
             <XAxis dataKey="slot" type="number" domain={[0, historyLen - 1]} hide />
