@@ -7,6 +7,24 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Changed
+
+- A Dockerfile build sees all of the App's env vars as build secrets, as
+  a Railpack build already does, never as build arguments (ADR 0018), so
+  values a frontend bundles at build time (`NEXT_PUBLIC_*`, `VITE_*`)
+  get into the image. Read one in a step with
+  `RUN --mount=type=secret,id=NAME,env=NAME`. Every Dockerfile build also
+  gets the `PANTALAN_ENV_HASH` build argument, a sha256 of the values:
+  declare `ARG PANTALAN_ENV_HASH` before the steps that read them so they
+  rebuild when a value changes. A Dockerfile that reads none builds as
+  before. The same holds on the Build Node.
+- A Deployment still building an hour after it started building fails,
+  saying the build took longer than its time limit, and its worker goes
+  on to the next Deployment; a build on the Build Node stops there too.
+  Time queued doesn't count.
+- Every build's Deployment Log says how long it took, on this Node as
+  well as on the Build Node.
+
 ## [0.10.0] - 2026-12-17
 
 The Overview shows how much memory and CPU Pantalan itself uses, and a

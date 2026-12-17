@@ -174,5 +174,5 @@ func TestAnAddedNodesNotificationsAndTheDeploymentLogNameItByItsName(t *testing.
 	if status != "live" {
 		t.Fatalf("the Deployment = %s %q, want live", status, failure)
 	}
-	inOrder(t, s.plainLog(app, dep), "==> building on the Build Node builder", "==> the build on the Build Node builder took")
+	inOrder(t, s.plainLog(app, dep), "==> building on the Build Node builder", "==> the build on the Build Node builder moved", "==> the build took")
 }

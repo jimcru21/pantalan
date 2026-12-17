@@ -21,8 +21,11 @@ Apps build from a Dockerfile, by default the one at the root of their
 repository, or the path, context and stage set on the App; or, for a repo
 with no Dockerfile, with Railpack: `railpack prepare` writes a build plan,
 then `docker buildx build` builds it with the Railpack frontend of the
-same version. A Railpack build sees the App's env vars as build secrets
-(set `RAILPACK_*` ones to steer it); a Dockerfile build sees none.
+same version. Both see the App's env vars as build secrets (ADR 0018): a
+Railpack build through its frontend (set `RAILPACK_*` ones to steer
+it), a Dockerfile build with `RUN --mount=type=secret,id=NAME,env=NAME`,
+after `ARG PANTALAN_ENV_HASH` for the steps that should rebuild when a
+value changes.
 
 ## Run locally
 
