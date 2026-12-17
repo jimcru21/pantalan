@@ -134,6 +134,7 @@ func (c *fakeCloudflare) CheckToken(_ context.Context, token string) (domain.Clo
 // is true when it carries Pantalan's marker.
 type fakeRecord struct {
 	Zone, ID, Type, Name, Content string
+	TTL, Priority                 int
 	Proxied, Managed              bool
 }
 
@@ -247,6 +248,70 @@ func (c *fakeCloudflare) DeleteRecord(_ context.Context, _, zoneID, id string) e
 	}
 	c.records = slices.DeleteFunc(c.records, func(r fakeRecord) bool { return r.Zone == zoneID && r.ID == id })
 	return nil
+}
+
+func (r fakeRecord) zoneRecord() domain.ZoneRecord {
+	return domain.ZoneRecord{ID: r.ID, Type: r.Type, Name: r.Name, Content: r.Content, TTL: r.TTL, Priority: r.Priority, Proxied: r.Proxied, Kept: r.Managed}
+}
+
+func (c *fakeCloudflare) ZoneRecords(_ context.Context, _, zoneID string) ([]domain.ZoneRecord, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failure != "" {
+		return nil, fmt.Errorf("%w: %s", service.ErrCloudflare, c.failure)
+	}
+	out := []domain.ZoneRecord{}
+	for _, r := range c.records {
+		if r.Zone == zoneID {
+			out = append(out, r.zoneRecord())
+		}
+	}
+	return out, nil
+}
+
+func (c *fakeCloudflare) ZoneRecord(_ context.Context, _, zoneID, id string) (domain.ZoneRecord, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	i := slices.IndexFunc(c.records, func(r fakeRecord) bool { return r.Zone == zoneID && r.ID == id })
+	if i < 0 {
+		return domain.ZoneRecord{}, fmt.Errorf("record %s: %w", id, domain.ErrNotFound)
+	}
+	return c.records[i].zoneRecord(), nil
+}
+
+func (c *fakeCloudflare) CreateZoneRecord(_ context.Context, _, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failure != "" {
+		return domain.ZoneRecord{}, fmt.Errorf("%w: %s", service.ErrCloudflare, c.failure)
+	}
+	c.lastID++
+	made := fakeRecord{Zone: zoneID, ID: fmt.Sprintf("rec%d", c.lastID), Type: r.Type, Name: r.Name, Content: r.Content, TTL: r.TTL, Priority: r.Priority, Proxied: r.Proxied}
+	c.records = append(c.records, made)
+	return made.zoneRecord(), nil
+}
+
+func (c *fakeCloudflare) UpdateZoneRecord(_ context.Context, _, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failure != "" {
+		return domain.ZoneRecord{}, fmt.Errorf("%w: %s", service.ErrCloudflare, c.failure)
+	}
+	i := slices.IndexFunc(c.records, func(f fakeRecord) bool { return f.Zone == zoneID && f.ID == r.ID })
+	if i < 0 {
+		return domain.ZoneRecord{}, fmt.Errorf("%w: PATCH record %s: 404 Record not found", service.ErrCloudflare, r.ID)
+	}
+	// Only a Kept record carries the marker, and the update takes it off.
+	c.records[i] = fakeRecord{Zone: zoneID, ID: r.ID, Type: r.Type, Name: r.Name, Content: r.Content, TTL: r.TTL, Priority: r.Priority, Proxied: r.Proxied}
+	return c.records[i].zoneRecord(), nil
+}
+
+// forgetRecords empties every zone, as if the Admin deleted every record
+// in Cloudflare.
+func (c *fakeCloudflare) forgetRecords() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.records = nil
 }
 
 // setSSLMode sets zone's SSL mode, as if the Admin did in Cloudflare.

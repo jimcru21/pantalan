@@ -7,6 +7,23 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- The API changes any DNS record of a Zone the Cloudflare Connection
+  sees: `GET` and `POST /api/v1/zones/{zone}/records`, and `PUT` and
+  `DELETE /api/v1/zones/{zone}/records/{id}`, for A, AAAA, CNAME, MX,
+  TXT, SRV and CAA records. Records live only in Cloudflare (ADR 0016).
+  Changing or deleting the A record Pantalan keeps for a Domain sets that
+  Domain's record by hand, and any other change at a Domain's hostname
+  has its record kept again, so deleting a record in conflict lets
+  Pantalan keep the Domain.
+
+### Fixed
+
+- Replacing the DNS records of a Domain whose record the Admin had kept
+  by hand now hands it back to Pantalan for good; before, Pantalan
+  stopped keeping it again at the next restart.
+
 ## [0.8.0] - 2026-12-17
 
 Each Project has an Upload limit for its phpMyAdmin, Pantalan has a logo,

@@ -4,6 +4,7 @@ package cloudflare
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -143,6 +144,129 @@ func (c *Client) WriteRecord(ctx context.Context, token, zoneID, id, hostname, i
 func (c *Client) DeleteRecord(ctx context.Context, token, zoneID, id string) error {
 	var out json.RawMessage
 	_, err := c.call(ctx, http.MethodDelete, "/zones/"+url.PathEscape(zoneID)+"/dns_records/"+url.PathEscape(id), token, nil, &out)
+	return err
+}
+
+// zoneRecord is a DNS record as Cloudflare's API has it: SRV and CAA
+// records carry their parts in data, MX its priority beside its content.
+type zoneRecord struct {
+	ID       string      `json:"id,omitempty"`
+	Type     string      `json:"type"`
+	Name     string      `json:"name"`
+	Content  string      `json:"content,omitempty"`
+	TTL      int         `json:"ttl"`
+	Proxied  bool        `json:"proxied"`
+	Priority *int        `json:"priority,omitempty"`
+	Comment  *string     `json:"comment,omitempty"`
+	Data     *recordData `json:"data,omitempty"`
+}
+
+type recordData struct {
+	Priority *int   `json:"priority,omitempty"`
+	Weight   *int   `json:"weight,omitempty"`
+	Port     *int   `json:"port,omitempty"`
+	Target   string `json:"target,omitempty"`
+	Flags    *int   `json:"flags,omitempty"`
+	Tag      string `json:"tag,omitempty"`
+	Value    string `json:"value,omitempty"`
+}
+
+func (z zoneRecord) record() domain.ZoneRecord {
+	r := domain.ZoneRecord{ID: z.ID, Type: z.Type, Name: z.Name, Content: z.Content, TTL: z.TTL, Proxied: z.Proxied,
+		Kept: z.Comment != nil && *z.Comment == marker}
+	n := func(p *int) int {
+		if p == nil {
+			return 0
+		}
+		return *p
+	}
+	switch {
+	case z.Type == "MX":
+		r.Priority = n(z.Priority)
+	case z.Type == "SRV" && z.Data != nil:
+		r.Priority = n(cmp.Or(z.Data.Priority, z.Priority))
+		r.Content = fmt.Sprintf("%d %d %s", n(z.Data.Weight), n(z.Data.Port), z.Data.Target)
+	case z.Type == "CAA" && z.Data != nil:
+		r.Content = fmt.Sprintf("%d %s %q", n(z.Data.Flags), z.Data.Tag, z.Data.Value)
+	}
+	return r
+}
+
+// asZoneRecord is r as Cloudflare's API takes it, r having passed
+// domain.ValidateZoneRecord.
+func asZoneRecord(r domain.ZoneRecord) zoneRecord {
+	z := zoneRecord{Type: r.Type, Name: r.Name, Content: r.Content, TTL: r.TTL, Proxied: r.Proxied}
+	switch r.Type {
+	case "MX":
+		z.Priority = &r.Priority
+	case "SRV":
+		weight, port, target, _ := domain.SRVParts(r.Content)
+		z.Content, z.Data = "", &recordData{Priority: &r.Priority, Weight: &weight, Port: &port, Target: target}
+	case "CAA":
+		flags, tag, value, _ := domain.CAAParts(r.Content)
+		z.Content, z.Data = "", &recordData{Flags: &flags, Tag: tag, Value: value}
+	}
+	return z
+}
+
+func (c *Client) ZoneRecords(ctx context.Context, token, zoneID string) ([]domain.ZoneRecord, error) {
+	records := []domain.ZoneRecord{}
+	for page := 1; ; page++ {
+		var got []zoneRecord
+		path := fmt.Sprintf("/zones/%s/dns_records?per_page=%d&page=%d", url.PathEscape(zoneID), perPage, page)
+		pages, err := c.call(ctx, http.MethodGet, path, token, nil, &got)
+		if err != nil {
+			return nil, err
+		}
+		for _, z := range got {
+			records = append(records, z.record())
+		}
+		if page >= pages {
+			return records, nil
+		}
+	}
+}
+
+func (c *Client) ZoneRecord(ctx context.Context, token, zoneID, id string) (domain.ZoneRecord, error) {
+	var got zoneRecord
+	_, err := c.call(ctx, http.MethodGet, recordPath(zoneID, id), token, nil, &got)
+	var status *statusError
+	if errors.As(err, &status) && status.status == http.StatusNotFound {
+		return domain.ZoneRecord{}, fmt.Errorf("record %s: %w", id, domain.ErrNotFound)
+	}
+	return got.record(), err
+}
+
+func (c *Client) CreateZoneRecord(ctx context.Context, token, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error) {
+	var got zoneRecord
+	_, err := c.call(ctx, http.MethodPost, "/zones/"+url.PathEscape(zoneID)+"/dns_records", token, asZoneRecord(r), &got)
+	return got.record(), refusedRecord(err)
+}
+
+func (c *Client) UpdateZoneRecord(ctx context.Context, token, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error) {
+	// PATCH, as a PUT would reset the comment and tags it leaves out.
+	in := asZoneRecord(r)
+	if r.Kept {
+		unmarked := ""
+		in.Comment = &unmarked
+	}
+	var got zoneRecord
+	_, err := c.call(ctx, http.MethodPatch, recordPath(zoneID, r.ID), token, in, &got)
+	return got.record(), refusedRecord(err)
+}
+
+func recordPath(zoneID, id string) string {
+	return "/zones/" + url.PathEscape(zoneID) + "/dns_records/" + url.PathEscape(id)
+}
+
+// refusedRecord is err as a domain.InvalidField of "content" when
+// Cloudflare refused the record it wrote as invalid, such as a CNAME
+// beside another record of its name.
+func refusedRecord(err error) error {
+	var status *statusError
+	if errors.As(err, &status) && status.status == http.StatusBadRequest {
+		return domain.InvalidField("content", "Cloudflare refused the record: "+status.message)
+	}
 	return err
 }
 

@@ -44,6 +44,7 @@ packages:
       - upgrade.go
       - usage.go
       - volumes.go
+      - zones.go
     preserve_comments: types
     frontmatter: |
       import type * as domain from "./domain";

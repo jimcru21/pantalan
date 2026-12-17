@@ -298,6 +298,44 @@ export interface CloudflareZone {
   name: string;
 }
 /**
+ * ZoneRecord is one DNS record of a Zone, as Cloudflare holds it
+ * (ADR 0016: Pantalan keeps no copy). Content is its value as a zone
+ * file writes it after the priority: an address, a hostname or the text,
+ * "weight port target" for SRV, and `flags tag "value"` for CAA.
+ */
+export interface ZoneRecord {
+  id: string;
+  type: string;
+  /**
+   * Name is the hostname it is for, the Zone's name included.
+   */
+  name: string;
+  content: string;
+  /**
+   * TTL is in seconds; 1 is Cloudflare's automatic.
+   */
+  ttl: number /* int */;
+  /**
+   * Priority is an MX or SRV record's; 0 for the other types.
+   */
+  priority: number /* int */;
+  /**
+   * Proxied is whether it goes through Cloudflare's proxy, as only A,
+   * AAAA and CNAME records can.
+   */
+  proxied: boolean;
+  /**
+   * Kept is true when it is the A record Pantalan keeps for a Domain:
+   * changing or deleting it sets that Domain's record by hand.
+   */
+  kept: boolean;
+  /**
+   * Editable is true when Pantalan can change it: its type is one of
+   * EditableRecordTypes. Other records are shown as they are.
+   */
+  editable: boolean;
+}
+/**
  * CloudflareSSLMode is a zone's SSL mode as Cloudflare's API names it
  * (off, flexible, full, strict), or SSLModeUnchecked. Anything but
  * SSLModeStrict is a warning for a Domain on Cloudflare Origin CA: in
