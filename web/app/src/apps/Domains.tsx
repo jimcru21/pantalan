@@ -149,9 +149,15 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
     "replace_dns_record",
   ]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
-  const [authority, setAuthority] = useState(AuthorityLetsEncrypt);
+  const [picked, setAuthority] = useState(AuthorityLetsEncrypt);
   const connection = useCloudflareConnection().data?.connection;
   const zone = zoneOf(connection?.zones ?? [], hostname);
+  // Cloudflare Origin CA, picked, falls back to Let's Encrypt while the
+  // hostname makes it unavailable.
+  const authority =
+    picked === AuthorityCloudflareOriginCA && originCAUnavailable(connection, hostname)
+      ? AuthorityLetsEncrypt
+      : picked;
 
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
   // the Public IP of the App's App Node needs no DNS setup.
@@ -631,7 +637,7 @@ function DomainRow({
         {d.cloudflare_ssl_mode === SSLModeUnchecked ? (
           <span className="basis-full pb-1 text-meta text-muted-foreground">
             Couldn't check Cloudflare's SSL mode for this zone; it needs to be Full (strict). Give
-            the Cloudflare token Zone Settings Edit to check it.
+            the Cloudflare token Zone Settings Edit so Pantalan can check and set it.
           </span>
         ) : (
           d.cloudflare_ssl_mode &&

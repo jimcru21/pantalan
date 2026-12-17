@@ -706,7 +706,9 @@ describe("a Domain's Cloudflare SSL mode", () => {
     expect(row("shop.example.com")).toHaveTextContent(
       "Couldn't check Cloudflare's SSL mode for this zone",
     );
-    expect(row("shop.example.com")).toHaveTextContent("Zone Settings Edit");
+    expect(row("shop.example.com")).toHaveTextContent(
+      "Give the Cloudflare token Zone Settings Edit so Pantalan can check and set it.",
+    );
   });
 });
 
@@ -1201,6 +1203,34 @@ describe("the Add Domain form's Certificate authority", () => {
     expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
       hostname: "blog.example.com",
       certificate_authority: "cloudflare-origin-ca",
+    } satisfies AddDomainRequest);
+  });
+
+  it("falls back to Let's Encrypt when the hostname makes a picked Cloudflare Origin CA unavailable", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        ...connection("example.com"),
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const zone = await p.findByRole("combobox", { name: "Cloudflare zone" });
+    await user.type(p.getByLabelText("Hostname"), "blog");
+    await user.selectOptions(picker(p), "Cloudflare Origin CA");
+
+    await user.click(zone);
+    await user.click(p.getByRole("option", { name: "Another domain" }));
+    await user.clear(p.getByLabelText("Hostname"));
+    await user.type(p.getByLabelText("Hostname"), "shop.notexample.com");
+
+    expect(picker(p)).toHaveDisplayValue("Let's Encrypt");
+    expect(picker(p)).toHaveAccessibleDescription("DNS only");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
+      hostname: "shop.notexample.com",
+      certificate_authority: "letsencrypt",
     } satisfies AddDomainRequest);
   });
 

@@ -101,11 +101,13 @@ func NewDNSService(deps DNSDeps) *DNSService {
 func (s *DNSService) Recover(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, recoverDNSTimeout)
 	defer cancel()
-	return s.keepEach(ctx, func(app domain.App, hostname string) {
-		if s.publicIP(ctx, s.serving.Node(ctx, app)) != "" {
-			s.Keep(ctx, hostname)
-		} else if s.marked(ctx, hostname) {
-			s.set(hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
+	return s.keepEach(ctx, func(app domain.App, d domain.Domain) {
+		switch {
+		case d.ManualDNSRecord:
+		case s.publicIP(ctx, s.serving.Node(ctx, app)) != "":
+			s.Keep(ctx, d.Hostname)
+		case s.marked(ctx, d.Hostname):
+			s.set(d.Hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
 		}
 	})
 }
@@ -115,10 +117,9 @@ func (s *DNSService) Recover(ctx context.Context) error {
 // that waits for its Certificate (see Switch) is kept only once node
 // holds it; until then, its Certificate being issued there switches it.
 func (s *DNSService) Reached(ctx context.Context, node string) {
-	err := s.keepEach(ctx, func(app domain.App, hostname string) {
-		d, _ := domain.FindDomain(app.Domains, hostname)
-		if s.serving.Node(ctx, app) == node && (!waitsForCertificate(d) || s.serving.certs.servesOn(node, hostname)) {
-			s.Keep(ctx, hostname)
+	err := s.keepEach(ctx, func(app domain.App, d domain.Domain) {
+		if !d.ManualDNSRecord && s.serving.Node(ctx, app) == node && (!waitsForCertificate(d) || s.serving.certs.servesOn(node, d.Hostname)) {
+			s.Keep(ctx, d.Hostname)
 		}
 	})
 	if err != nil {
@@ -316,42 +317,39 @@ func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string
 // KeepAll is Keep for every Domain of every App but those whose record
 // the Admin kept (domain.Domain.ManualDNSRecord), as when the Cloudflare
 // Connection is set up or its token replaced: a Domain in a zone it no
-// longer sees turns manual. Every Domain on Cloudflare Origin CA, its
-// record kept or not, puts its zone on Full (strict) (see strict).
+// longer sees turns manual. Every zone with a Domain on Cloudflare
+// Origin CA, its record kept or not, goes on Full (strict), once (see
+// putZoneOnStrict).
 //
 // shortcut: it waits on Cloudflare for every Domain in turn; move it to
 // the background if saving a token with many Domains is ever felt slow.
 func (s *DNSService) KeepAll(ctx context.Context) error {
-	apps, err := s.apps.ListApps(ctx)
-	if err != nil {
-		return fmt.Errorf("list apps: %w", err)
-	}
-	for _, app := range apps {
-		for _, d := range app.Domains {
-			if !d.ManualDNSRecord {
-				s.Keep(ctx, d.Hostname)
-			}
-			if isOriginCA(d) {
-				s.strict(ctx, d.Hostname)
-			}
+	strict := map[string]bool{} // the zones put on Full (strict), by ID
+	return s.keepEach(ctx, func(_ domain.App, d domain.Domain) {
+		if !d.ManualDNSRecord {
+			s.Keep(ctx, d.Hostname)
 		}
-	}
-	return nil
+		if !isOriginCA(d) {
+			return
+		}
+		if _, zone, ok, err := s.zone(ctx, d.Hostname); ok && err == nil && !strict[zone.ID] {
+			strict[zone.ID] = true
+			s.putZoneOnStrict(ctx, d.Hostname)
+		}
+	})
 }
 
 // keepEach has keep called with each Domain of each App, and its App,
-// but those whose record the Admin kept
-// (domain.Domain.ManualDNSRecord).
-func (s *DNSService) keepEach(ctx context.Context, keep func(app domain.App, hostname string)) error {
+// those whose record the Admin kept (domain.Domain.ManualDNSRecord)
+// too.
+func (s *DNSService) keepEach(ctx context.Context, keep func(app domain.App, d domain.Domain)) error {
 	apps, err := s.apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
 	}
 	for _, app := range apps {
 		for _, d := range app.Domains {
-			if !d.ManualDNSRecord {
-				keep(app, d.Hostname)
-			}
+			keep(app, d)
 		}
 	}
 	return nil
@@ -368,15 +366,16 @@ func (s *DNSService) Forget() {
 	clear(s.records)
 }
 
-// Changed returns the change of the records of an App's Domains, changed
-// from before to after, that its caller runs once it lets go of
-// Serving's changing: a removed Domain's record is deleted, and one added
-// is kept, or, with replace, has the records in conflict replaced, unless
-// the Admin keeps it; one switching to or from Cloudflare Origin CA is
-// kept proxied accordingly, and one added on it or switching to it puts
-// its zone on Full (strict) (see strict). Call it with Serving's changing held: each
-// hostname's turn is taken then, so the records of one change in the
-// order of the changes, as when a hostname is removed then added again.
+// Changed returns the change of the records of an App's Domains,
+// changed from before to after, that its caller runs once it lets go of
+// Serving's changing: a removed Domain's record is deleted, and one
+// added is kept, or, with replace, has the records in conflict replaced,
+// unless the Admin keeps it; one switching to or from Cloudflare Origin
+// CA is kept proxied accordingly, and one added on it or switching to it
+// puts its zone on Full (strict) (see putZoneOnStrict). Call it with
+// Serving's changing held: each hostname's turn is taken then, so the
+// records of one change in the order of the changes, as when a hostname
+// is removed then added again.
 func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run func(context.Context)) {
 	type job struct {
 		hostname string
@@ -404,7 +403,7 @@ func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run f
 			add(a.Hostname, s.Keep)
 		}
 		if isOriginCA(a) && (!had || !isOriginCA(b)) {
-			add(a.Hostname, s.strict)
+			add(a.Hostname, s.putZoneOnStrict)
 		}
 	}
 	return func(ctx context.Context) {
@@ -645,40 +644,55 @@ func (s *DNSService) fill(ctx context.Context, app *domain.App) {
 	}
 }
 
-// strict puts the zone of Domain hostname on Full (strict), as when the
-// Domain goes on Cloudflare Origin CA (ADR 0017), unless it is on it
-// already or the Connection, if any, can't set it. A failure is only
-// logged, never retried or notified: the Domain's row warns of the mode.
-func (s *DNSService) strict(ctx context.Context, hostname string) {
-	conn, zone, ok, err := s.zone(ctx, hostname)
-	if !ok || err != nil || slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsEdit) {
-		return
-	}
-	mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
-	if err != nil {
-		s.log.Warn("put a zone on Full (strict)", "zone", zone.Name, "err", err)
-		return
-	}
-	if mode != domain.SSLModeStrict {
-		if err := s.cloudflare.SetSSLMode(ctx, conn.Token, zone.ID, domain.SSLModeStrict); err != nil {
-			s.log.Warn("put a zone on Full (strict)", "zone", zone.Name, "err", err)
-		} else {
-			mode = domain.SSLModeStrict
+// putZoneOnStrict puts the zone of Domain hostname on Full (strict), as
+// when the Domain goes on Cloudflare Origin CA (ADR 0017), unless it is
+// on it already or the Connection, if any, can't set it. A failure is
+// only logged, never retried or notified: the Domain's row warns of the
+// mode.
+func (s *DNSService) putZoneOnStrict(ctx context.Context, hostname string) {
+	s.rememberSSLMode(ctx, hostname, func(conn domain.CloudflareConnection, zone domain.CloudflareZone) sslModeRead {
+		mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
+		if err != nil {
+			s.log.Warn("read a zone's SSL mode to put it on Full (strict)", "zone", zone.Name, "err", err)
+			mode = domain.SSLModeUnchecked
+		} else if mode != domain.SSLModeStrict {
+			if err := s.cloudflare.SetSSLMode(ctx, conn.Token, zone.ID, domain.SSLModeStrict); err != nil {
+				s.log.Warn("put a zone on Full (strict)", "zone", zone.Name, "err", err)
+			} else {
+				mode = domain.SSLModeStrict
+			}
 		}
-	}
-	s.mu.Lock()
-	s.sslModes[zone.ID] = sslModeRead{mode, time.Now()}
-	s.mu.Unlock()
+		return sslModeRead{mode, time.Now()}
+	})
 }
 
 // sslMode is the SSL mode of the zone of Domain hostname, read from
-// Cloudflare at most once per sslModeFresh; SSLModeUnchecked when it
-// can't be read, and "" when the Cloudflare Connection, if any, doesn't
-// see that zone.
+// Cloudflare at most once per sslModeFresh, as rememberSSLMode says.
 //
 // shortcut: read when an App is read, so a mode changed in Cloudflare
 // shows up to a minute later; read it in the background if that's felt.
 func (s *DNSService) sslMode(ctx context.Context, hostname string) domain.CloudflareSSLMode {
+	return s.rememberSSLMode(ctx, hostname, func(conn domain.CloudflareConnection, zone domain.CloudflareZone) sslModeRead {
+		s.mu.Lock()
+		read, cached := s.sslModes[zone.ID]
+		s.mu.Unlock()
+		if cached && time.Since(read.at) < sslModeFresh {
+			return read
+		}
+		mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
+		if err != nil {
+			s.log.Warn("read a zone's SSL mode", "zone", zone.Name, "err", err)
+			mode = domain.SSLModeUnchecked
+		}
+		return sslModeRead{mode, time.Now()}
+	})
+}
+
+// rememberSSLMode keeps, and returns, the SSL mode of the zone of Domain
+// hostname that find gives; SSLModeUnchecked, find not called, when the
+// Cloudflare Connection can't be read or its token lacks Zone Settings
+// Edit, and "" when the Connection, if any, doesn't see that zone.
+func (s *DNSService) rememberSSLMode(ctx context.Context, hostname string, find func(domain.CloudflareConnection, domain.CloudflareZone) sslModeRead) domain.CloudflareSSLMode {
 	conn, zone, ok, err := s.zone(ctx, hostname)
 	switch {
 	case err != nil || ok && slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsEdit):
@@ -686,19 +700,9 @@ func (s *DNSService) sslMode(ctx context.Context, hostname string) domain.Cloudf
 	case !ok:
 		return ""
 	}
+	read := find(conn, zone)
 	s.mu.Lock()
-	read, cached := s.sslModes[zone.ID]
+	s.sslModes[zone.ID] = read
 	s.mu.Unlock()
-	if cached && time.Since(read.at) < sslModeFresh {
-		return read.mode
-	}
-	mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
-	if err != nil {
-		s.log.Warn("read a zone's SSL mode", "zone", zone.Name, "err", err)
-		mode = domain.SSLModeUnchecked
-	}
-	s.mu.Lock()
-	s.sslModes[zone.ID] = sslModeRead{mode, time.Now()}
-	s.mu.Unlock()
-	return mode
+	return read.mode
 }
