@@ -161,10 +161,47 @@ describe("the Node overview", () => {
     expect(before).toHaveTextContent("Pantalan 150.0 MiB");
   });
 
+  it("keeps Pantalan's values beside the Node's across a gap in Pantalan's readings", async () => {
+    const node = aNode();
+    node.host!.memory.history = [0.6, 0.65, 0.7, 0.72, 0.75];
+    node.host!.pantalan = {
+      memory_used: 182 * MiB,
+      // Its cgroup couldn't be read in the middle sample.
+      memory_history: [140 * MiB, 150 * MiB, null, 180 * MiB, 182 * MiB],
+      cpu_history: [],
+    };
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const memory = await screen.findByRole("group", { name: "Memory" });
+    await waitFor(() => expect(memory.querySelector("svg.recharts-surface")).not.toBeNull());
+    const chart = memory.querySelector<SVGSVGElement>("svg.recharts-surface")!;
+    await waitFor(() => expect(chart.querySelectorAll(".recharts-line-curve")).toHaveLength(2));
+    // Pantalan's line breaks at the gap: two pieces.
+    const pantalan = chart.querySelectorAll(".recharts-line-curve")[1]!;
+    expect(pantalan.getAttribute("d")!.match(/M/g)).toHaveLength(2);
+
+    const width = Number(chart.getAttribute("width"));
+    const at = (slot: number) => {
+      hover(chart, width * (slot / 119));
+    };
+    at(119);
+    expect((await within(memory).findByText("Node 75%")).parentElement!).toHaveTextContent(
+      "Pantalan 182.0 MiB",
+    );
+    at(117);
+    expect((await within(memory).findByText("Node 70%")).parentElement!).toHaveTextContent(
+      "Pantalan –",
+    );
+    at(116);
+    expect((await within(memory).findByText("Node 65%")).parentElement!).toHaveTextContent(
+      "Pantalan 150.0 MiB",
+    );
+  });
+
   it("shows both the Node's value and Pantalan's at the hovered point of the CPU sparkline", async () => {
     const node = aNode();
     node.host!.cpu.history = [0.1, 0.42, 0.87];
-    node.host!.pantalan!.cpu_history = [0.014, 0.021];
+    node.host!.pantalan!.cpu_history = [0.012, 0.014, 0.021];
     renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
 
     const cpu = await screen.findByRole("group", { name: "CPU" });

@@ -216,6 +216,12 @@ func sameSeries(got, want []float64) bool {
 	return slices.EqualFunc(got, want, near)
 }
 
+// sameHistory is sameSeries for a history whose gaps are nil, here with
+// none.
+func sameHistory[T uint64 | float64](got []*T, want []T) bool {
+	return slices.EqualFunc(got, want, func(g *T, w T) bool { return g != nil && near(float64(*g), float64(w)) })
+}
+
 // hostReading is what a sample changes on the Node endpoint: the host's
 // uptime, or the error of a failed read.
 func hostReading(n httpapi.Node) string {
@@ -483,14 +489,14 @@ func TestTheNodeEndpointGivesPantalansMemoryFromItsCgroup(t *testing.T) {
 
 	// Its current memory less the inactive file cache the kernel can take back.
 	p := b.node().Host.Pantalan
-	if p == nil || p.MemoryUsed != 182<<20 || !slices.Equal(p.MemoryHistory, []uint64{182 << 20}) {
+	if p == nil || p.MemoryUsed != 182<<20 || !sameHistory(p.MemoryHistory, []uint64{182 << 20}) {
 		t.Fatalf("pantalan after one sample = %s, want 182 MiB used and a history of it", asJSON(p))
 	}
 
 	fp.set(func(h *hostState) { h.CgroupMemory, h.CgroupInactiveFile = 300<<20, 50<<20 })
 	fp.sample(b)
 	n := b.node()
-	if p := n.Host.Pantalan; p == nil || p.MemoryUsed != 250<<20 || !slices.Equal(p.MemoryHistory, []uint64{182 << 20, 250 << 20}) {
+	if p := n.Host.Pantalan; p == nil || p.MemoryUsed != 250<<20 || !sameHistory(p.MemoryHistory, []uint64{182 << 20, 250 << 20}) {
 		t.Errorf("pantalan after two samples = %s, want 250 MiB used and a history of 182 and 250 MiB", asJSON(p))
 	}
 	if n.Host.PantalanError != "" {
@@ -512,13 +518,13 @@ func TestTheNodeEndpointGivesPantalansCPUAsAShareOfAllCPUsFromTheSecondSample(t 
 	// Pantalan's cgroup used 0.14 s of them.
 	fp.set(func(h *hostState) { h.CPUBusy, h.CPUIdle, h.CgroupCPU = 1300, 9700, 5_140_000 })
 	fp.sample(b)
-	if p := b.node().Host.Pantalan; p == nil || !ratioIs(p.CPURatio, 0.014) || !sameSeries(p.CPUHistory, []float64{0.014}) {
+	if p := b.node().Host.Pantalan; p == nil || !ratioIs(p.CPURatio, 0.014) || !sameHistory(p.CPUHistory, []float64{0.014}) {
 		t.Fatalf("pantalan after two samples = %s, want CPU 0.014 and a history of it", asJSON(p))
 	}
 
 	fp.set(func(h *hostState) { h.CPUBusy, h.CPUIdle, h.CgroupCPU = 1600, 10400, 5_640_000 })
 	fp.sample(b)
-	if p := b.node().Host.Pantalan; p == nil || !ratioIs(p.CPURatio, 0.05) || !sameSeries(p.CPUHistory, []float64{0.014, 0.05}) {
+	if p := b.node().Host.Pantalan; p == nil || !ratioIs(p.CPURatio, 0.05) || !sameHistory(p.CPUHistory, []float64{0.014, 0.05}) {
 		t.Errorf("pantalan after three samples = %s, want CPU 0.05 and a history of 0.014 and 0.05", asJSON(p))
 	}
 }
@@ -547,5 +553,36 @@ func TestAnUnreadableCgroupGivesAPantalanErrorAndKeepsTheNodesFigures(t *testing
 	fp.sample(b)
 	if n := b.node(); n.Host.Pantalan == nil || n.Host.PantalanError != "" {
 		t.Errorf("after the cgroup came back pantalan = %s with error %q, want a reading and no error", asJSON(n.Host.Pantalan), n.Host.PantalanError)
+	}
+}
+
+func TestPantalansHistoryKeepsAGapWhereItsCgroupCouldntBeRead(t *testing.T) {
+	fp := newFakeProc(t)
+	// Every sample: 1000 ticks of all CPUs, 10 s, of which Pantalan's
+	// cgroup used 0.5 s.
+	step := func(h *hostState) {
+		h.CPUBusy, h.CPUIdle, h.CgroupCPU = h.CPUBusy+100, h.CPUIdle+900, h.CgroupCPU+500_000
+	}
+	fp.set(func(h *hostState) { h.CgroupMemory, h.CgroupInactiveFile = 182<<20, 0 })
+	_, b := serveOverview(t, fp)
+
+	for _, change := range []func(*hostState){
+		func(h *hostState) { h.CgroupMemory = 200 << 20 },
+		func(h *hostState) { h.NoCgroup = true },
+		func(h *hostState) { h.NoCgroup, h.CgroupMemory = false, 250<<20 },
+		func(h *hostState) { h.CgroupMemory = 260 << 20 },
+	} {
+		fp.set(func(h *hostState) { step(h); change(h) })
+		fp.sample(b)
+	}
+
+	// One entry for each of the Node's, null where Pantalan had none: the
+	// unreadable sample, and for CPU the one after it too.
+	h := b.node().Host
+	if got, want := asJSON(h.Pantalan.MemoryHistory), asJSON([]any{182 << 20, 200 << 20, nil, 250 << 20, 260 << 20}); got != want {
+		t.Errorf("pantalan memory_history = %s, want %s beside the Node's %v", got, want, h.Memory.History)
+	}
+	if got, want := asJSON(h.Pantalan.CPUHistory), asJSON([]any{0.05, nil, nil, 0.05}); got != want {
+		t.Errorf("pantalan cpu_history = %s, want %s beside the Node's %v", got, want, h.CPU.History)
 	}
 }

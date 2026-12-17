@@ -49,12 +49,11 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
               <Sparkline
                 label="CPU, last 10 minutes"
                 values={host.cpu.history}
-                part={
+                pantalan={
                   host.pantalan && {
-                    label: "Pantalan",
                     values: host.pantalan.cpu_history,
                     // Pantalan is a small share: tenths, as the Containers tab gives a container's.
-                    tips: host.pantalan.cpu_history.map(formatPercentTenths),
+                    tips: keepGaps(host.pantalan.cpu_history, formatPercentTenths),
                   }
                 }
               />
@@ -69,11 +68,12 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
               <Sparkline
                 label="Memory, last 10 minutes"
                 values={host.memory.history}
-                part={
+                pantalan={
                   host.pantalan && {
-                    label: "Pantalan",
-                    values: host.pantalan.memory_history.map((b) => share(b, host.memory.total)),
-                    tips: host.pantalan.memory_history.map(formatBytes),
+                    values: keepGaps(host.pantalan.memory_history, (b) =>
+                      share(b, host.memory.total),
+                    ),
+                    tips: keepGaps(host.pantalan.memory_history, formatBytes),
                   }
                 }
               />
@@ -185,6 +185,11 @@ function Sub({ bad, children }: { bad?: boolean; children: ReactNode }) {
       {children}
     </span>
   );
+}
+
+// f of each entry of a history, its gaps (null) kept.
+function keepGaps<T>(history: (number | null)[], f: (v: number) => T): (T | null)[] {
+  return history.map((v) => (v === null ? null : f(v)));
 }
 
 // part as a share of whole, 0 when whole is.

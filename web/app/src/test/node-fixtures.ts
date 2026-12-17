@@ -43,7 +43,7 @@ export function aNode(fields: Partial<Node> = {}): Node {
         memory_used: 182 * MiB,
         memory_history: [180 * MiB, 182 * MiB],
         cpu_ratio: 0.014,
-        cpu_history: [0.012, 0.014],
+        cpu_history: [0.01, 0.012, 0.014],
       },
       disks: [
         { path: "/var/lib/docker", total: 100 * GiB, free: 25 * GiB },

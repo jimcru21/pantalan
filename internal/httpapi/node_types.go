@@ -186,15 +186,16 @@ type PantalanTile struct {
 	// MemoryUsed is its memory less inactive file, as a container's on the
 	// Containers tab, in bytes.
 	MemoryUsed uint64 `json:"memory_used"`
-	// MemoryHistory is MemoryUsed of each sample in the ring that read
-	// it, oldest first.
-	MemoryHistory []uint64 `json:"memory_history"`
+	// MemoryHistory is MemoryUsed of each sample in the ring, oldest
+	// first, entry for entry with MemoryTile's History; null for a sample
+	// that couldn't read it.
+	MemoryHistory []*uint64 `json:"memory_history" tstype:"(number /* uint64 */ | null)[]"`
 	// CPURatio is its share of all CPUs since the previous sample, 0..1,
 	// as CPUTile's Ratio; missing until two samples have read it.
 	CPURatio *float64 `json:"cpu_ratio,omitempty"`
-	// CPUHistory is CPURatio of each sample in the ring that has one,
-	// oldest first.
-	CPUHistory []float64 `json:"cpu_history"`
+	// CPUHistory is CPURatio of the same samples as CPUTile's History,
+	// entry for entry; null for a sample without one.
+	CPUHistory []*float64 `json:"cpu_history" tstype:"(number /* float64 */ | null)[]"`
 }
 
 // CPUTile is the busy share of all CPUs.
