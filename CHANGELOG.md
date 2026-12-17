@@ -10,7 +10,8 @@ a minor release may break the API.
 ### Added
 
 - The Build Node's page has **Refresh now**, which runs its Node refresh
-  at once: Docker's packages, then BuildKit back on Pantalan's version.
+  at once: Docker's packages, then BuildKit and the Build Node's
+  registry back on Pantalan's versions.
   The daily Docker upgrade of added Nodes is now the daily Node refresh,
   and `GET /api/v1/nodes/{id}` says `refreshed_at` and
   `refresh_error` in place of `docker_upgraded_at` and
@@ -18,6 +19,12 @@ a minor release may break the API.
 
 ### Changed
 
+- Each App's Railpack builds use package-manager and framework caches
+  of their own, keyed by the App's ID, so no App's build reads what
+  another App's build cached, across Projects included. An App keeps its
+  cache when renamed; a deleted App's is cleared by BuildKit's own
+  cleanup in time. The first Railpack build of each App after upgrading
+  starts with an empty cache.
 - A Dockerfile build sees all of the App's env vars as build secrets, as
   a Railpack build already does, never as build arguments (ADR 0018), so
   values a frontend bundles at build time (`NEXT_PUBLIC_*`, `VITE_*`)
