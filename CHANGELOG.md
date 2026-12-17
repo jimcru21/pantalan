@@ -7,6 +7,12 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-17
+
+Each Project has an Upload limit for its phpMyAdmin, Pantalan has a logo,
+and the proxy and the first Dashboard load are faster. Upgrade from 0.7.2
+with Upgrade on the Settings page's Upgrades panel.
+
 ### Upgrading from 0.7.2
 
 - Nothing to do on this Node: the upgrade adds a column, and every
@@ -480,7 +486,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/jimcru21/pantalan/compare/v0.7.2...v0.8.0
 [0.7.2]: https://github.com/jimcru21/pantalan/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/jimcru21/pantalan/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/jimcru21/pantalan/compare/v0.6.0...v0.7.0
