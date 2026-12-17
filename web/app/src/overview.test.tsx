@@ -21,6 +21,7 @@ import {
   anImage,
   aNodeWithDockerDown,
   dockerUnreachable,
+  MiB,
   overviewApi,
 } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -660,8 +661,6 @@ describe("the overview's tabs", () => {
 
 // Moves the pointer over a chart to x pixels from its left edge. jsdom
 // lays nothing out, so the chart's own box starts at 0.
-const MiB = 2 ** 20;
-
 function hover(chart: Element, x: number) {
   fireEvent.mouseMove(chart, { clientX: x, clientY: 10 });
 }
