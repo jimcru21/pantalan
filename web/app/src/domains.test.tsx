@@ -529,8 +529,8 @@ describe("a Domain's DNS record", () => {
     const domains = within(await screen.findByRole("region", { name: "Domains" }));
     const [shopRow, wwwRow] = domains.getAllByRole("listitem");
 
-    expect(within(shopRow!).getByText("DNS managed")).toBeVisible();
-    expect(within(wwwRow!).getByText("DNS manual")).toBeVisible();
+    expect(within(shopRow!).getByText("DNS kept")).toBeVisible();
+    expect(within(wwwRow!).getByText("DNS set by hand")).toBeVisible();
   });
 
   it("shows on its row as failed, with the reason", async () => {
@@ -649,7 +649,7 @@ describe("a Domain's DNS record", () => {
 
     // Replaced, it moves to the Domains managed in Cloudflare.
     const managed = within(await domains.findByRole("region", { name: "Managed in Cloudflare" }));
-    expect(managed.getByRole("listitem")).toHaveTextContent("DNS managed");
+    expect(managed.getByRole("listitem")).toHaveTextContent("DNS kept");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 });

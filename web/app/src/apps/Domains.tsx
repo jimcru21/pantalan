@@ -819,7 +819,7 @@ export function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
     case DNSRecordManaged:
       return (
         <span className={cn(badge, "text-ok")} title="Pantalan keeps its A record in Cloudflare">
-          DNS managed
+          DNS kept
         </span>
       );
     case DNSRecordFailed:
@@ -829,7 +829,7 @@ export function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
     default:
       return (
         <span className={cn(badge, idle)} title="You set its DNS record by hand">
-          DNS manual
+          DNS set by hand
         </span>
       );
   }
@@ -992,12 +992,12 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
 function DNSMark({ status }: { status: DNSRecordStatus }) {
   const [word, tone] =
     status === DNSRecordManaged
-      ? ["Cloudflare", "text-muted-foreground"]
+      ? ["DNS kept", "text-muted-foreground"]
       : status === DNSRecordConflict
         ? ["DNS conflict", "text-warn"]
         : status === DNSRecordFailed
           ? ["DNS failed", "text-destructive"]
-          : ["DNS by hand", "text-muted-foreground"];
+          : ["DNS set by hand", "text-muted-foreground"];
   return (
     <span className={cn("rounded-sm bg-foreground/8 px-1.5 py-0.5 font-sans text-2xs", tone)}>
       {word}

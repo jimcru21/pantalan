@@ -137,6 +137,7 @@ export function Td({
   bad,
   muted,
   colSpan,
+  className,
   children,
 }: {
   num?: boolean;
@@ -144,6 +145,8 @@ export function Td({
   bad?: boolean;
   muted?: boolean;
   colSpan?: number;
+  /** Adds to or overrides its own classes. */
+  className?: string;
   children?: ReactNode;
 }) {
   return (
@@ -155,6 +158,7 @@ export function Td({
         mono && "font-mono text-code",
         bad && "text-destructive",
         muted && "text-muted-foreground",
+        className,
       )}
     >
       {children}
