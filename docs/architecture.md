@@ -106,7 +106,11 @@ hour, while it lasts.
    `secrets-hash`, and a Dockerfile build's `PANTALAN_ENV_HASH`, which
    rebuilds the steps after `ARG PANTALAN_ENV_HASH` in a Dockerfile that
    declares it. A Dockerfile reads a secret with
-   `RUN --mount=type=secret,id=NAME,env=NAME`.
+   `RUN --mount=type=secret,id=NAME,env=NAME`. A Railpack build also
+   passes `--build-arg cache-key=<App ID>`, so its cache mounts (package
+   managers, framework caches) are the App's own: no App's build reads
+   what another App's build cached, a renamed App keeps its cache, and a
+   deleted App's is left to BuildKit's own cleanup. No `github-token`.
    With a ready Build Node the same commands build there instead (see
    Builds on the Build Node). Every build ends by logging `==> the build
    took <duration>`, wherever it ran.
@@ -786,7 +790,8 @@ the App Node as before.
   `BUILDX_BUILDER=pantalan-build-node`, plus `--load` for Dockerfile
   builds (Railpack's has it). BuildKit runs in a container buildx makes on
   the Build Node (`buildx_buildkit_pantalan-build-node0`) and keeps its
-  cache, pruned by its own default limits.
+  cache, pruned by its own default limits, each App's Railpack cache
+  mounts apart by `cache-key` as on the App Node.
 - **Pinned BuildKit.** The builder is created with
   `--driver-opt image=moby/buildkit:<version>@sha256:<digest>`, pinned in
   `build.BuildNode`, so BuildKit moves only with Upgrades. Before each
