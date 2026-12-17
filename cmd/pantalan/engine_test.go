@@ -431,6 +431,14 @@ func (fe *fakeEngine) serveEvents(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 	for {
 		fe.mu.Lock()
+		// A drop before an emit ends the stream before that event, whichever
+		// of the two channels select would pick once both are closed.
+		select {
+		case <-done:
+			fe.mu.Unlock()
+			return
+		default:
+		}
 		var fresh []engineEvent
 		for _, b := range fe.events {
 			if b.seq >= next && match(b.ev) {
