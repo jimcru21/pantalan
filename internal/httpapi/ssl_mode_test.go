@@ -50,10 +50,10 @@ func TestAnOriginCADomainShowsItsZonesSSLModeAndPantalanNeverChangesIt(t *testin
 	}
 }
 
-func TestWithoutZoneSettingsReadAnOriginCADomainSaysItsSSLModeIsUnchecked(t *testing.T) {
+func TestWithoutZoneSettingsEditAnOriginCADomainSaysItsSSLModeIsUnchecked(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set(publicIP)
-	s.cloudflareToken("cf-token", domain.CloudflareZoneSettingsRead)
+	s.cloudflareToken("cf-token", domain.CloudflareZoneSettingsEdit)
 	if got := s.saveCloudflareToken("cf-token"); got.status != http.StatusOK {
 		t.Fatalf("save the Cloudflare Connection: %d %s", got.status, got.body)
 	}

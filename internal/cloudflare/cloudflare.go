@@ -73,11 +73,11 @@ func (c *Client) CheckToken(ctx context.Context, token string) (domain.Cloudflar
 		method, path string
 		body         any
 	}{
-		// The Edit probes write a body Cloudflare refuses as invalid, so
-		// they change nothing; Read would let a GET through.
+		// The probes write a body Cloudflare refuses as invalid, so they
+		// change nothing; Read would let a GET through.
 		{domain.CloudflareDNSEdit, http.MethodPost, "/zones/{zone}/dns_records", map[string]string{"type": "A"}},
 		{domain.CloudflareSSLEdit, http.MethodPost, "/certificates", map[string]string{"request_type": "origin-rsa"}},
-		{domain.CloudflareZoneSettingsRead, http.MethodGet, "/zones/{zone}/settings/ssl", nil},
+		{domain.CloudflareZoneSettingsEdit, http.MethodPatch, "/zones/{zone}/settings/ssl", map[string]string{"value": "invalid"}},
 	}
 	for _, p := range probes {
 		if len(conn.Zones) == 0 {

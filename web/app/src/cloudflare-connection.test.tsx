@@ -88,6 +88,9 @@ describe("the Cloudflare Connection panel", () => {
     await within(panel).findByLabelText("API token");
     const steps = within(within(panel).getAllByRole("list")[0]!).getAllByRole("listitem");
     expect(steps[0]).toHaveTextContent("DNS Edit: Keeps the DNS records of Domains. Required.");
+    expect(within(panel).getAllByRole("list")[0]).toHaveTextContent(
+      "Zone Settings Edit: Sets a zone's SSL mode to Full (strict) for Cloudflare Origin CA.",
+    );
   });
 
   it("checks a pasted token, shows what it sees, and saves it", async () => {
@@ -98,9 +101,9 @@ describe("the Cloudflare Connection panel", () => {
         "GET /api/v1/cloudflare-connection": () =>
           json<CloudflareConnection>({ connection: saved, domains: [] }),
         "POST /api/v1/cloudflare-connection/check": () =>
-          json<Checked>(aliceToken(["Zone Settings Read"])),
+          json<Checked>(aliceToken(["Zone Settings Edit"])),
         "PUT /api/v1/cloudflare-connection": () => {
-          saved = aliceToken(["Zone Settings Read"]);
+          saved = aliceToken(["Zone Settings Edit"]);
           return json<CloudflareConnection>({ connection: saved, domains: [] });
         },
       },
@@ -114,7 +117,11 @@ describe("the Cloudflare Connection panel", () => {
     await user.paste("cf-token");
 
     expect(await within(panel).findByText("example.org")).toBeInTheDocument();
-    expect(within(panel).getByText(/Zone Settings Read: /)).toBeInTheDocument();
+    expect(
+      within(panel).getByText(
+        "Zone Settings Edit: Pantalan can't set a zone's SSL mode to Full (strict) for Cloudflare Origin CA, nor check it.",
+      ),
+    ).toBeInTheDocument();
     expect(await sent(calls, "POST", "/api/v1/cloudflare-connection/check")).toEqual({
       token: "cf-token",
     });

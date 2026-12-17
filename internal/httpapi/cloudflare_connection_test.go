@@ -50,14 +50,14 @@ func (s *seam) cloudflareConnection() *cloudflareConnection {
 
 func TestCheckingACloudflareTokenAnswersWhatItSeesAndSavesNothing(t *testing.T) {
 	s := newSeam(t)
-	s.cloudflareToken("cf-token", domain.CloudflareZoneSettingsRead)
+	s.cloudflareToken("cf-token", domain.CloudflareZoneSettingsEdit)
 
 	got := s.do(http.MethodPost, "/api/v1/cloudflare-connection/check", `{"token":"cf-token"}`, withToken(adminToken))
 
 	if got.status != http.StatusOK {
 		t.Fatalf("check: %d %s", got.status, got.body)
 	}
-	want := cloudflareConnection{AccountID: "acc1", AccountName: "Alice's Account", Zones: aliceZones, MissingPermissions: []string{"Zone Settings Read"}}
+	want := cloudflareConnection{AccountID: "acc1", AccountName: "Alice's Account", Zones: aliceZones, MissingPermissions: []string{"Zone Settings Edit"}}
 	if c := decode[cloudflareConnection](t, got); !reflect.DeepEqual(c, want) {
 		t.Errorf("checked = %+v, want %+v", c, want)
 	}
@@ -117,7 +117,7 @@ func TestATokenWithoutSSLEditIsSavedShowingWhatItLacksButNeverTheToken(t *testin
 
 func TestSavingAgainReplacesTheTokenAndWhatWasLearnedFromIt(t *testing.T) {
 	s := newSeam(t)
-	s.cloudflareToken("narrow", domain.CloudflareSSLEdit, domain.CloudflareZoneSettingsRead)
+	s.cloudflareToken("narrow", domain.CloudflareSSLEdit, domain.CloudflareZoneSettingsEdit)
 	s.cloudflare.token("wide", domain.CloudflareConnection{AccountID: "acc2", AccountName: "Bob's Account",
 		Zones: []domain.CloudflareZone{{ID: "z9", Name: "bob.dev"}}, MissingPermissions: []domain.CloudflarePermission{}})
 	s.saveCloudflareToken("narrow")

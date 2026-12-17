@@ -8,7 +8,7 @@ import {
 import {
   CloudflareDNSEdit,
   CloudflareSSLEdit,
-  CloudflareZoneSettingsRead,
+  CloudflareZoneSettingsEdit,
   type CloudflareConnection,
   type CloudflarePermission,
 } from "@/api/generated/domain";
@@ -34,14 +34,15 @@ import { Reading, SettingsSection } from "@/settings/SettingsSection";
 const permissions = [
   [CloudflareDNSEdit, "Keeps the DNS records of Domains. Required."],
   [CloudflareSSLEdit, "Lets Domains use Cloudflare Origin CA."],
-  [CloudflareZoneSettingsRead, "Checks a zone's SSL mode."],
+  [CloudflareZoneSettingsEdit, "Sets a zone's SSL mode to Full (strict) for Cloudflare Origin CA."],
 ] as const;
 
 // What a token lacking each permission keeps Pantalan from doing.
 const lacking: Record<CloudflarePermission, string> = {
   [CloudflareDNSEdit]: "Pantalan can't keep DNS records, so the token can't be saved.",
   [CloudflareSSLEdit]: "Domains can't use Cloudflare Origin CA.",
-  [CloudflareZoneSettingsRead]: "Pantalan can't check a zone's SSL mode.",
+  [CloudflareZoneSettingsEdit]:
+    "Pantalan can't set a zone's SSL mode to Full (strict) for Cloudflare Origin CA, nor check it.",
 };
 
 /**
