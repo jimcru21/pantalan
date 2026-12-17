@@ -21,11 +21,12 @@ import (
 // is ready every build runs on it, through onBuildNode, and until then on
 // the App Node, through local. A ready Build Node whose Node agent doesn't
 // connect within buildAgentWait fails the build: it never falls back to
-// the App Node.
-func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) map[domain.BuildType]Builder {
+// the App Node. Before each build there, the Build Node's pinned
+// containers, when set, are put back on their pins.
+func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, pinned PinnedContainers) map[domain.BuildType]Builder {
 	out := map[domain.BuildType]Builder{}
 	for t, b := range local {
-		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t]}
+		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], pinned: pinned}
 	}
 	return out
 }
@@ -34,6 +35,7 @@ func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) 
 type whereBuilt struct {
 	nodes              *NodeService
 	local, onBuildNode Builder
+	pinned             PinnedContainers
 }
 
 func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
@@ -58,6 +60,13 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	}
 	if err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
+	}
+	if b.pinned != nil {
+		if err := b.nodes.toPins(ctx, n.ID, b.pinned, func() {
+			fmt.Fprintf(req.Logs, "==> replacing BuildKit on the Build Node %s with Pantalan's version, once the builds running there end\n", name)
+		}); err != nil {
+			return fmt.Errorf("replacing BuildKit on the Build Node %s: %w", name, err)
+		}
 	}
 	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
 	if err != nil {
