@@ -792,18 +792,32 @@ the App Node as before.
   the Build Node (`buildx_buildkit_pantalan-build-node0`) and keeps its
   cache, pruned by its own default limits, each App's Railpack cache
   mounts apart by `cache-key` as on the App Node.
-- **Pinned BuildKit.** The builder is created with
+- **The registry** (ADR 0019). A zot container, `pantalan-registry`,
+  on `ghcr.io/project-zot/zot:<version>@sha256:<digest>` pinned in
+  `build.BuildNode`, created through the Build Node's Docker with
+  `--restart unless-stopped`, the host's network, its storage in the
+  named volume `pantalan-registry` and a config (copied in: the image has
+  no shell) that listens on `127.0.0.1:5000` only, without auth, with GC
+  on and one retention policy deleting every tag 24 hours after its push.
+  Pantalan listens on `127.0.0.1:5000` on its own Node too and pipes each
+  connection to a `Link.DialLoopback` stream to port 5000 on the Build
+  Node, so a registry name is the same on both Nodes. Builds don't use it
+  yet.
+- **Pinned containers.** The builder is created with
   `--driver-opt image=moby/buildkit:<version>@sha256:<digest>`, pinned in
-  `build.BuildNode`, so BuildKit moves only with Upgrades. Before each
-  build on the Build Node, Pantalan reads the image BuildKit's container
-  runs (`service.PinnedContainers`; none yet counts as pinned). When it
-  differs from the pin, the build logs `==> replacing BuildKit on the
-  Build Node <name> with Pantalan's version, once the builds running there
-  end`, takes the Build Node's whole build gate (the one Docker's upgrade
+  `build.BuildNode`, so BuildKit moves only with Upgrades, as the
+  registry does. Before each build on the Build Node, Pantalan reads the
+  image BuildKit's and the registry's containers run
+  (`service.PinnedContainers`; no BuildKit container yet counts as
+  pinned, as buildx creates it on its pin; no registry container doesn't).
+  When one differs from its pin, the build logs `==> bringing BuildKit and
+  the registry on the Build Node <name> to Pantalan's versions, once the
+  builds running there end`, takes the Build Node's whole build gate (the one Docker's upgrade
   takes: running builds end first, new ones wait, logging `==> waiting for
   the Build Node to be brought up to date`), runs `buildx rm --keep-state`
   and creates the builder again with the same name, so the next build
-  starts BuildKit on the pin with the cache volume it had. A failed
+  starts BuildKit on the pin with the cache volume it had; the registry's
+  container is removed and created again, keeping its volume. A failed
   replacement fails the build.
 - **What crosses the link** is what buildx sends: the checkout as the
   build context, a Railpack plan and its frontend's name, build secrets,
@@ -1114,7 +1128,7 @@ uploads and publishes last.
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA); and the `Releases` port, Pantalan's own latest Release, asked without a credential. Its errors say only the method, path, status and GitHub's message |
-| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, on the BuildKit image pinned there, which `BuildNode` replaces when it differs |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, on the BuildKit image pinned there, and keeps the pinned zot registry there; `BuildNode` replaces either when it differs |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic; serves the Dashboard at the Dashboard Domain |

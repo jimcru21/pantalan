@@ -160,6 +160,9 @@ type seamConfig struct {
 	version       string        // the running binary's version
 	noUpgradeUnit bool          // an install without the root runner's units
 	buildLimit    time.Duration // how long a Deployment may build; 0 is an hour
+	// registry is the Build Node's registry's address on its loopback,
+	// relayed on registryRelay, an address on Pantalan's Node's.
+	registry, registryRelay string
 }
 
 // withBuildLimit fails a Deployment still building after limit.
@@ -194,6 +197,12 @@ func withProxy() seamOption {
 // development build) instead of pantalanVersion.
 func withVersion(v string) seamOption {
 	return func(c *seamConfig) { c.version = v }
+}
+
+// withBuildNodeRegistry has Pantalan relay the Build Node's registry,
+// at registry on the Build Node's loopback, on relay on its own Node's.
+func withBuildNodeRegistry(registry, relay string) seamOption {
+	return func(c *seamConfig) { c.registry, c.registryRelay = registry, relay }
 }
 
 // withoutUpgradeUnit runs Pantalan as installed before the installer set
@@ -266,44 +275,46 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	// answers, so it is known before either serves.
 	s.tools = httptest.NewUnstartedServer(nil)
 	s.edges = pantalan.Edges{
-		Store:             s.deploymentReads,
-		Source:            s.source,
-		Builders:          map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		BuildNodeBuilders: map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
-		BuildNodeSocket:   buildNodeSocket,
-		PinnedContainers:  s.pinned,
-		Runtime:           s.runtime,
-		Health:            s.health,
-		Router:            s.router,
-		Certificates:      s.certs,
-		GitHub:            s.github,
-		Releases:          s.github,
-		Cloudflare:        s.cloudflare,
-		UpgradeUnit:       upgradeUnit(t, !cfg.noUpgradeUnit),
-		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
-		Hasher:            s.hasher,
-		Containers:        s.runtime,
-		Docker:            s.docker,
-		PublicIP:          s.publicIP,
-		NodeStatus:        &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
-		Usage:             nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
-		Queue:             s.scheduler,
-		Sampler:           s.host,
-		Events:            s.events,
-		Log:               slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Now:               s.clock.Now,
-		DataDir:           s.dataDir,
-		BackupDir:         s.backupDir,
-		Files:             cfg.frontend,
-		Hostname:          "node",
-		AdminToken:        adminToken,
-		WebhookSecret:     cfg.webhookSecret,
-		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
-		NoHTTPS:           cfg.noHTTPS,
-		SSH:               s.ssh,
-		Version:           cfg.version,
-		Binary:            s.ownBinary.open,
-		PrepareNode:       deploy.PrepareNode,
+		Store:                  s.deploymentReads,
+		Source:                 s.source,
+		Builders:               map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		BuildNodeBuilders:      map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
+		BuildNodeSocket:        buildNodeSocket,
+		PinnedContainers:       s.pinned,
+		BuildNodeRegistry:      cfg.registry,
+		BuildNodeRegistryRelay: cfg.registryRelay,
+		Runtime:                s.runtime,
+		Health:                 s.health,
+		Router:                 s.router,
+		Certificates:           s.certs,
+		GitHub:                 s.github,
+		Releases:               s.github,
+		Cloudflare:             s.cloudflare,
+		UpgradeUnit:            upgradeUnit(t, !cfg.noUpgradeUnit),
+		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
+		Hasher:                 s.hasher,
+		Containers:             s.runtime,
+		Docker:                 s.docker,
+		PublicIP:               s.publicIP,
+		NodeStatus:             &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
+		Usage:                  nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
+		Queue:                  s.scheduler,
+		Sampler:                s.host,
+		Events:                 s.events,
+		Log:                    slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Now:                    s.clock.Now,
+		DataDir:                s.dataDir,
+		BackupDir:              s.backupDir,
+		Files:                  cfg.frontend,
+		Hostname:               "node",
+		AdminToken:             adminToken,
+		WebhookSecret:          cfg.webhookSecret,
+		AdminToolsPort:         strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
+		NoHTTPS:                cfg.noHTTPS,
+		SSH:                    s.ssh,
+		Version:                cfg.version,
+		Binary:                 s.ownBinary.open,
+		PrepareNode:            deploy.PrepareNode,
 		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
 		},
