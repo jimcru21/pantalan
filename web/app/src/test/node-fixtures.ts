@@ -38,7 +38,12 @@ export function aNode(fields: Partial<Node> = {}): Node {
         swap_used: 0,
         history: [0.7, 0.75],
       },
-      pantalan: { memory_used: 182 * 2 ** 20, memory_history: [180 * 2 ** 20, 182 * 2 ** 20] },
+      pantalan: {
+        memory_used: 182 * 2 ** 20,
+        memory_history: [180 * 2 ** 20, 182 * 2 ** 20],
+        cpu_ratio: 0.014,
+        cpu_history: [0.012, 0.014],
+      },
       disks: [
         { path: "/var/lib/docker", total: 100 * GiB, free: 25 * GiB },
         { path: "/", total: 40 * GiB, free: 30 * GiB },

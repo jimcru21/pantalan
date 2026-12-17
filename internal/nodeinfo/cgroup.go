@@ -15,6 +15,9 @@ type Cgroup struct {
 	// MemoryUsed is memory.current less memory.stat's inactive_file, in
 	// bytes: the rule docker stats, and so the Containers tab, uses.
 	MemoryUsed uint64
+	// CPUUsec is cpu.stat's usage_usec: the CPU time it has used, in
+	// microseconds. A share needs two of them (see Sample).
+	CPUUsec uint64
 }
 
 // ReadCgroup reads this process's own cgroup: its cgroup v2 entry in
@@ -61,5 +64,18 @@ func (h Host) ReadCgroup() (Cgroup, error) {
 		}
 		break
 	}
-	return Cgroup{MemoryUsed: used}, nil
+	cpu, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	if err != nil {
+		return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: %w", err)
+	}
+	for line := range strings.Lines(string(cpu)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "usage_usec "); ok {
+			usec, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: cpu.stat usage_usec: %w", err)
+			}
+			return Cgroup{MemoryUsed: used, CPUUsec: usec}, nil
+		}
+	}
+	return Cgroup{}, errors.New("read Pantalan's cgroup: no usage_usec in cpu.stat")
 }
