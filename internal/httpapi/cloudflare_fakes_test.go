@@ -38,6 +38,8 @@ type fakeCloudflare struct {
 	// sslWriteFailure, when not empty, fails each write with it.
 	sslWrites       []string
 	sslWriteFailure string
+	// sslWritesTried counts every SSL mode write, failed or not.
+	sslWritesTried int
 	// stuck, while not nil, has the calls named in stuckCalls wait until
 	// it is closed (stick); asked is how many have since it was set.
 	stuck      chan struct{}
@@ -345,6 +347,7 @@ func (c *fakeCloudflare) SSLMode(_ context.Context, _, zoneID string) (domain.Cl
 func (c *fakeCloudflare) SetSSLMode(_ context.Context, _, zoneID string, mode domain.CloudflareSSLMode) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.sslWritesTried++
 	if failure := cmp.Or(c.failure, c.sslWriteFailure); failure != "" {
 		return fmt.Errorf("%w: %s", service.ErrCloudflare, failure)
 	}

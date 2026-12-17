@@ -237,6 +237,22 @@ func TestReplacingTheTokenPutsTheZoneOfAnOriginCADomainWithAManualRecordOnFullSt
 	s.wantSSLModeWrites("z1=strict")
 }
 
+func TestReplacingTheTokenSetsTheModeOfAZoneOnce(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.originDomain("shop.example.com")
+	s.addDomainOn(app, "www.example.com", originCA)
+	s.cloudflare.setSSLMode("z1", "flexible")
+	s.cloudflare.failSSLWrites("Internal error") // so each Domain would try again
+
+	s.replaceToken()
+
+	s.cloudflare.mu.Lock()
+	defer s.cloudflare.mu.Unlock()
+	if n := s.cloudflare.sslWritesTried; n != 1 {
+		t.Errorf("SSL mode writes tried = %d, want 1 for the one zone", n)
+	}
+}
+
 func TestReplacingTheTokenSucceedsAndOnlyTheRowWarnsWhenTheModeCantBeSet(t *testing.T) {
 	for _, why := range []string{"without Zone Settings Edit", "a failed write"} {
 		t.Run(why, func(t *testing.T) {
