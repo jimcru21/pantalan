@@ -8,11 +8,12 @@ import (
 	"time"
 )
 
-// BuildKit on the Build Node is pinned in Pantalan's code. Before a build
-// there, Pantalan replaces it when it runs another image, once the builds
+// BuildKit and the registry on the Build Node are pinned in Pantalan's
+// code. Before a build there, Pantalan replaces one that runs another
+// image, or creates the registry when it is missing, once the builds
 // running there have ended, holding new ones until it has.
 
-const replacingBuildKit = "==> replacing BuildKit on the Build Node build-1 with Pantalan's version, once the builds running there end"
+const replacingBuildKit = "==> bringing BuildKit and the registry on the Build Node build-1 to Pantalan's versions, once the builds running there end"
 
 func TestBuildKitOnAnotherImageIsReplacedOnceTheRunningBuildEndsAndABuildArrivingMeanwhileWaits(t *testing.T) {
 	s := newSeam(t)
@@ -74,7 +75,7 @@ func TestBuildKitOnItsPinIsLeftAlone(t *testing.T) {
 	if status != "live" {
 		t.Fatalf("the Deployment = %s %q, want live", status, failure)
 	}
-	if n := s.pinned.replaced(); n != 0 || strings.Contains(s.plainLog(app, dep), "replacing BuildKit") {
+	if n := s.pinned.replaced(); n != 0 || strings.Contains(s.plainLog(app, dep), "bringing BuildKit") {
 		t.Errorf("BuildKit was replaced %d times, want never: it runs its pin", n)
 	}
 }

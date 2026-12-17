@@ -2,8 +2,10 @@ package build
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +35,79 @@ const createsTheBuilder = "BUILDX_BUILDER= buildx create --name pantalan-build-n
 // BuildKit's container runs.
 const readsTheBuildersImage = "BUILDX_BUILDER= --context pantalan-build-node-docker container inspect --format {{.Config.Image}} buildx_buildkit_pantalan-build-node0"
 
+// readsTheRegistrysImage asks the Build Node's Docker which image the
+// registry's container runs.
+const readsTheRegistrysImage = "BUILDX_BUILDER= --context pantalan-build-node-docker container inspect --format {{.Config.Image}} pantalan-registry"
+
+// createsTheRegistry runs zot on its pin with its config, on the Build
+// Node's loopback only, its storage in a named volume (ADR 0019).
+var createsTheRegistry = []string{
+	"BUILDX_BUILDER= --context pantalan-build-node-docker container rm --force pantalan-registry",
+	"BUILDX_BUILDER= --context pantalan-build-node-docker container create --name pantalan-registry --restart unless-stopped --network host --volume pantalan-registry:/var/lib/registry " + zotImage,
+	"BUILDX_BUILDER= --context pantalan-build-node-docker container cp <config> pantalan-registry:/etc/zot/config.json",
+	"BUILDX_BUILDER= --context pantalan-build-node-docker container start pantalan-registry",
+}
+
+func TestTheRegistryIsPinnedByDigest(t *testing.T) {
+	if !strings.HasPrefix(zotImage, "ghcr.io/project-zot/zot:v") || !strings.Contains(zotImage, "@sha256:") {
+		t.Errorf("zotImage = %q, want zot at a version, pinned by digest", zotImage)
+	}
+}
+
+func TestARegistryMissingOrOnAnotherImageIsCreatedOnItsPinWithItsConfig(t *testing.T) {
+	for desc, image := range map[string]string{"missing": "", "on another image": "ghcr.io/project-zot/zot:v2.1.0"} {
+		t.Run(desc, func(t *testing.T) {
+			dir := fakeTools(t, "dev")
+			t.Setenv("FAKE_CONTAINER_IMAGE", buildkitImage)
+			t.Setenv("FAKE_REGISTRY_IMAGE", image)
+			b := &BuildNode{Socket: buildNodeSocket}
+
+			stale, err := b.Stale(t.Context())
+			if err != nil || !stale {
+				t.Fatalf("Stale = %v, %v; want true: the registry isn't on its pin", stale, err)
+			}
+			if err := b.Replace(t.Context()); err != nil {
+				t.Fatalf("Replace: %v", err)
+			}
+
+			want := append(slices.Clone(pointsAtTheBuildNode), readsTheBuildersImage, readsTheRegistrysImage, readsTheBuildersImage, readsTheRegistrysImage)
+			want = append(want, createsTheRegistry...)
+			got := lines(t, filepath.Join(dir, "docker.calls"))
+			for i, c := range got {
+				got[i] = regexp.MustCompile(` cp \S+ `).ReplaceAllString(c, " cp <config> ")
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
+			}
+			var config struct {
+				Storage struct {
+					RootDirectory string
+					GC            bool
+					Retention     struct {
+						Policies []struct {
+							Repositories []string
+							KeepTags     []struct{ PushedWithin string }
+						}
+					}
+				}
+				HTTP struct{ Address, Port string }
+			}
+			b2, err := os.ReadFile(filepath.Join(dir, "registry.config"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(b2, &config); err != nil {
+				t.Fatalf("the registry's config %s: %v", b2, err)
+			}
+			p := config.Storage.Retention.Policies
+			if config.Storage.RootDirectory != "/var/lib/registry" || !config.Storage.GC || len(p) != 1 || !slices.Equal(p[0].Repositories, []string{"**"}) ||
+				len(p[0].KeepTags) != 1 || p[0].KeepTags[0].PushedWithin != "24h" || config.HTTP.Address != "127.0.0.1" || config.HTTP.Port != "5000" {
+				t.Errorf("the registry's config = %s, want its volume, GC on, every tag kept 24h after its push, on 127.0.0.1:5000", b2)
+			}
+		})
+	}
+}
+
 func TestBuildKitIsPinnedByDigest(t *testing.T) {
 	if !strings.HasPrefix(buildkitImage, "moby/buildkit:v") || !strings.Contains(buildkitImage, "@sha256:") {
 		t.Errorf("buildkitImage = %q, want moby/buildkit at a version, pinned by digest", buildkitImage)
@@ -42,6 +117,7 @@ func TestBuildKitIsPinnedByDigest(t *testing.T) {
 func TestABuilderOnAnotherBuildKitImageIsReplacedKeepingItsState(t *testing.T) {
 	dir := fakeTools(t, "dev")
 	t.Setenv("FAKE_CONTAINER_IMAGE", "moby/buildkit:buildx-stable-1")
+	t.Setenv("FAKE_REGISTRY_IMAGE", zotImage)
 	b := &BuildNode{Socket: buildNodeSocket}
 
 	stale, err := b.Stale(t.Context())
@@ -53,7 +129,7 @@ func TestABuilderOnAnotherBuildKitImageIsReplacedKeepingItsState(t *testing.T) {
 	}
 
 	want := append(slices.Clone(pointsAtTheBuildNode), readsTheBuildersImage, readsTheBuildersImage,
-		"BUILDX_BUILDER= buildx rm --keep-state pantalan-build-node", createsTheBuilder)
+		"BUILDX_BUILDER= buildx rm --keep-state pantalan-build-node", createsTheBuilder, readsTheRegistrysImage)
 	if got := lines(t, filepath.Join(dir, "docker.calls")); !slices.Equal(got, want) {
 		t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
 	}
@@ -64,6 +140,7 @@ func TestABuilderOnThePinnedImageOrNotYetRunningIsLeftAlone(t *testing.T) {
 		t.Run(desc, func(t *testing.T) {
 			dir := fakeTools(t, "dev")
 			t.Setenv("FAKE_CONTAINER_IMAGE", image)
+			t.Setenv("FAKE_REGISTRY_IMAGE", zotImage)
 			b := &BuildNode{Socket: buildNodeSocket}
 
 			stale, err := b.Stale(t.Context())
@@ -74,7 +151,7 @@ func TestABuilderOnThePinnedImageOrNotYetRunningIsLeftAlone(t *testing.T) {
 				t.Fatalf("Replace: %v", err)
 			}
 
-			want := append(slices.Clone(pointsAtTheBuildNode), readsTheBuildersImage, readsTheBuildersImage)
+			want := append(slices.Clone(pointsAtTheBuildNode), readsTheBuildersImage, readsTheRegistrysImage, readsTheBuildersImage, readsTheRegistrysImage)
 			if got := lines(t, filepath.Join(dir, "docker.calls")); !slices.Equal(got, want) {
 				t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
 			}
