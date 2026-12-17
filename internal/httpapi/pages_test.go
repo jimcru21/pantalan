@@ -126,6 +126,62 @@ func TestHashedAssetsAreServedToAnyoneAndCachedForAYear(t *testing.T) {
 	}
 }
 
+func TestAnAssetWithABrotliCopyIsSentCompressedToARequestThatAcceptsBrotli(t *testing.T) {
+	s := newSeam(t)
+
+	for _, accept := range []string{"br", "gzip, deflate, br, zstd", "BR", "gzip;q=1.0, br;q=0.5"} {
+		got := s.get("/assets/index-B1x2y3z4.js", withHeader("Accept-Encoding", accept))
+		if got.status != http.StatusOK || got.body != bundleJSBrotli {
+			t.Errorf("Accept-Encoding %q: GET = %d %q, want 200 with the brotli copy", accept, got.status, got.body)
+		}
+		if ce := got.header.Get("Content-Encoding"); ce != "br" {
+			t.Errorf("Accept-Encoding %q: Content-Encoding = %q, want br", accept, ce)
+		}
+		if ct := got.header.Get("Content-Type"); ct != "text/javascript; charset=utf-8" {
+			t.Errorf("Accept-Encoding %q: Content-Type = %q, want the original's text/javascript; charset=utf-8", accept, ct)
+		}
+		if v := got.header.Get("Vary"); v != "Accept-Encoding" {
+			t.Errorf("Accept-Encoding %q: Vary = %q, want Accept-Encoding", accept, v)
+		}
+		if cc := got.header.Get("Cache-Control"); cc != immutable {
+			t.Errorf("Accept-Encoding %q: Cache-Control = %q, want %q", accept, cc, immutable)
+		}
+	}
+}
+
+func TestAnAssetIsSentUncompressedToARequestThatDoesNotAcceptBrotli(t *testing.T) {
+	s := newSeam(t)
+
+	for _, accept := range []string{"identity", "gzip, deflate", "br;q=0", "gzip, br; q=0.000", "brotli"} {
+		got := s.get("/assets/index-B1x2y3z4.js", withHeader("Accept-Encoding", accept))
+		if got.status != http.StatusOK || got.body != bundleJS {
+			t.Errorf("Accept-Encoding %q: GET = %d %q, want 200 %q", accept, got.status, got.body, bundleJS)
+		}
+		if ce := got.header.Get("Content-Encoding"); ce != "" {
+			t.Errorf("Accept-Encoding %q: Content-Encoding = %q, want none", accept, ce)
+		}
+		if v := got.header.Get("Vary"); v != "Accept-Encoding" {
+			t.Errorf("Accept-Encoding %q: Vary = %q, want Accept-Encoding: the file has a brotli copy", accept, v)
+		}
+		if cc := got.header.Get("Cache-Control"); cc != immutable {
+			t.Errorf("Accept-Encoding %q: Cache-Control = %q, want %q", accept, cc, immutable)
+		}
+	}
+}
+
+func TestAnAssetWithoutABrotliCopyIsSentAsItIs(t *testing.T) {
+	s := newSeam(t)
+
+	got := s.get("/assets/index-C5d6e7f8.css", withHeader("Accept-Encoding", "br"))
+	if got.status != http.StatusOK || got.body != bundleCSS || got.header.Get("Content-Encoding") != "" {
+		t.Errorf("GET the CSS accepting br = %d %q Content-Encoding %q, want 200 %q unencoded",
+			got.status, got.body, got.header.Get("Content-Encoding"), bundleCSS)
+	}
+	if missing := s.get("/assets/index-gone.js", withHeader("Accept-Encoding", "br")); missing.status != http.StatusNotFound {
+		t.Errorf("GET a missing asset accepting br = %d, want 404", missing.status)
+	}
+}
+
 func TestAMissingAssetIsANoStore404RatherThanAPage(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()

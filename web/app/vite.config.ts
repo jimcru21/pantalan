@@ -2,9 +2,10 @@
 // hot reload in development. The dev server is the compose stack's `web`
 // service (or `npm run dev` beside `make run`); see "Develop with Docker"
 // in docs/development.md.
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { brotliCompressSync } from "node:zlib";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, type Plugin } from "vite";
@@ -26,6 +27,24 @@ function emptyOutDirButThePlaceholder(): Plugin {
       if (!existsSync(outDir)) return;
       for (const entry of readdirSync(outDir)) {
         if (entry !== placeholder) rmSync(join(outDir, entry), { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+// A brotli copy (name.br, at Node's default quality, the highest) beside
+// each JS and CSS file, which the Dashboard sends to browsers that accept
+// br (internal/dashboard). Fonts are woff2, compressed already. The build
+// empties web/dist first, so no copy outlives its file.
+function brotliCopies(): Plugin {
+  return {
+    name: "pantalan:brotli-copies",
+    apply: "build",
+    writeBundle(_options, bundle) {
+      for (const fileName of Object.keys(bundle)) {
+        if (!/\.(js|css)$/.test(fileName)) continue;
+        const path = join(outDir, fileName);
+        writeFileSync(`${path}.br`, brotliCompressSync(readFileSync(path)));
       }
     },
   };
@@ -79,7 +98,13 @@ const https = existsSync(join(tlsDir, "cert.pem"))
 const publishedPort = env.PANTALAN_DEV_WEB_PORT ? Number(env.PANTALAN_DEV_WEB_PORT) : undefined;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), emptyOutDirButThePlaceholder(), themeHeadScript()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    emptyOutDirButThePlaceholder(),
+    themeHeadScript(),
+    brotliCopies(),
+  ],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

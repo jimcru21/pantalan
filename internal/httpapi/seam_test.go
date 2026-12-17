@@ -133,14 +133,17 @@ const (
 		`<link rel="stylesheet" crossorigin href="/assets/index-C5d6e7f8.css"></head><body><div id="root"></div></body></html>`
 	bundleJS  = `console.log("the Dashboard");`
 	bundleCSS = `body{margin:0}`
+	// The JS's brotli copy: the server sends it as it is, so any bytes do.
+	bundleJSBrotli = "\x1b\x1d\x00brotli of the Dashboard"
 )
 
 func builtFrontend() fs.FS {
 	return fstest.MapFS{
-		".gitkeep":                  {Data: []byte("placeholder\n")},
-		"index.html":                {Data: []byte(indexHTML)},
-		"assets/index-B1x2y3z4.js":  {Data: []byte(bundleJS)},
-		"assets/index-C5d6e7f8.css": {Data: []byte(bundleCSS)},
+		".gitkeep":                    {Data: []byte("placeholder\n")},
+		"index.html":                  {Data: []byte(indexHTML)},
+		"assets/index-B1x2y3z4.js":    {Data: []byte(bundleJS)},
+		"assets/index-B1x2y3z4.js.br": {Data: []byte(bundleJSBrotli)},
+		"assets/index-C5d6e7f8.css":   {Data: []byte(bundleCSS)},
 	}
 }
 

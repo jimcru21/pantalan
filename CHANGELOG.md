@@ -30,6 +30,9 @@ a minor release may break the API.
 - **Faster proxy under load.** The proxy keeps connections to Apps open
   and reuses them, instead of opening a new one for most requests when
   several come at once. A busy App answers more requests, sooner.
+- **Faster first Dashboard load.** The Dashboard's scripts and styles
+  are sent brotli-compressed to browsers that accept it: about 330 KB
+  instead of 1.3 MB on the first load, and after an upgrade.
 
 ### Fixed
 

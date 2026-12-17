@@ -280,7 +280,10 @@ shadcn/ui components style it, and Recharts draws the sparklines.
 - **Serving.** `internal/dashboard` is mounted at `/`, behind `/api/`,
   `/webhooks/` and `/healthz`. `/assets/<file>` is a hashed asset, served
   to anyone with `Cache-Control: public, max-age=31536000, immutable`; a
-  missing one is a 404, never a page. Every other path is a page:
+  missing one is a 404, never a page. The build writes a brotli copy
+  (`<file>.br`) beside each JS and CSS file, sent with
+  `Content-Encoding: br` to a request that accepts `br` and with
+  `Vary: Accept-Encoding` either way. Every other path is a page:
   - `/login` serves `index.html` to anyone. A visitor with a live session
     gets a 303 to `/`.
   - Any other page without a live session gets a 303 to
