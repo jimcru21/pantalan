@@ -153,12 +153,18 @@ func builtFrontend() fs.FS {
 type seamOption func(*seamConfig)
 
 type seamConfig struct {
-	frontend      fs.FS  // the Dashboard's built SPA
-	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
-	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
-	proxy         bool   // run on the real proxy, not the fake router
-	version       string // the running binary's version
-	noUpgradeUnit bool   // an install without the root runner's units
+	frontend      fs.FS         // the Dashboard's built SPA
+	webhookSecret string        // the Node's PANTALAN_WEBHOOK_SECRET
+	noHTTPS       error         // why the HTTPS listener isn't up; nil when it is
+	proxy         bool          // run on the real proxy, not the fake router
+	version       string        // the running binary's version
+	noUpgradeUnit bool          // an install without the root runner's units
+	buildLimit    time.Duration // how long a Deployment may build; 0 is an hour
+}
+
+// withBuildLimit fails a Deployment still building after limit.
+func withBuildLimit(limit time.Duration) seamOption {
+	return func(c *seamConfig) { c.buildLimit = limit }
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -312,6 +318,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		ReleaseTicks:       s.releaseTicks,
 		After:              s.clock.After,
 		SettleAfter:        s.settleAfter,
+		BuildLimit:         cfg.buildLimit,
 		HashAfter:          s.hashWait.After,
 	}
 	s.edges.AppNodeSockets = shortDir(t)

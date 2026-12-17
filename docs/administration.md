@@ -199,6 +199,8 @@ Node <its hostname>`.
   limits, which scale with the server's disk; Pantalan prunes nothing
   there.
 - **Concurrency** is unchanged: up to `PANTALAN_WORKERS` builds at once.
+  A build still running an hour after it started fails its Deployment
+  and stops on the Build Node, as on this Node.
   A build Pantalan stops, by stopping or restarting, stops on the Build
   Node too, and its Deployment is marked failed at startup as before.
 
