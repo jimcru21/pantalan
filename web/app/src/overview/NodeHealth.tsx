@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { DiskTile, Node } from "@/api/generated/httpapi";
-import { formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
+import { formatBytes, formatBytesOf, formatPercent, formatPercentTenths } from "@/lib/format";
 import { arrive, Pending } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { Sparkline } from "./Sparkline";
@@ -24,7 +24,7 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
           (
             [
               // Each as tall as its tile on a phone, where they stack.
-              ["CPU", "max-sm:min-h-[7.625rem]"],
+              ["CPU", "max-sm:min-h-[8.875rem]"],
               ["Memory", "max-sm:min-h-[10.125rem]"],
               ["Disks", "max-sm:min-h-[6.5rem]"],
               ["Containers", "max-sm:min-h-[5.375rem]"],
@@ -40,7 +40,24 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
           <>
             <Tile label="CPU">
               <Value>{host.cpu.ratio === undefined ? "–" : formatPercent(host.cpu.ratio)}</Value>
-              <Sparkline label="CPU, last 10 minutes" values={host.cpu.history} />
+              <Sub>
+                Pantalan{" "}
+                {host.pantalan?.cpu_ratio === undefined
+                  ? "–"
+                  : formatPercentTenths(host.pantalan.cpu_ratio)}
+              </Sub>
+              <Sparkline
+                label="CPU, last 10 minutes"
+                values={host.cpu.history}
+                part={
+                  host.pantalan && {
+                    label: "Pantalan",
+                    values: host.pantalan.cpu_history,
+                    // Pantalan is a small share: tenths, as the Containers tab gives a container's.
+                    tips: host.pantalan.cpu_history.map(formatPercentTenths),
+                  }
+                }
+              />
             </Tile>
             <Tile label="Memory">
               <Value>{formatPercent(share(host.memory.used, host.memory.total))}</Value>

@@ -115,6 +115,7 @@ describe("the Node overview", () => {
   it("shows the value at the hovered point of a sparkline", async () => {
     const node = aNode();
     node.host!.cpu.history = [0.1, 0.42, 0.87];
+    node.host!.pantalan = undefined; // the Node's line alone
     renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
 
     const cpu = await screen.findByRole("group", { name: "CPU" });
@@ -137,7 +138,11 @@ describe("the Node overview", () => {
   it("shows both the Node's value and Pantalan's at the hovered point of the Memory sparkline", async () => {
     const node = aNode();
     node.host!.memory.history = [0.7, 0.75];
-    node.host!.pantalan = { memory_used: 182 * MiB, memory_history: [150 * MiB, 182 * MiB] };
+    node.host!.pantalan = {
+      memory_used: 182 * MiB,
+      memory_history: [150 * MiB, 182 * MiB],
+      cpu_history: [],
+    };
     renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
 
     const memory = await screen.findByRole("group", { name: "Memory" });
@@ -155,7 +160,37 @@ describe("the Node overview", () => {
     expect(before).toHaveTextContent("Pantalan 150.0 MiB");
   });
 
-  it("shows Pantalan – in the Memory tile when Pantalan's cgroup can't be read", async () => {
+  it("shows both the Node's value and Pantalan's at the hovered point of the CPU sparkline", async () => {
+    const node = aNode();
+    node.host!.cpu.history = [0.1, 0.42, 0.87];
+    node.host!.pantalan!.cpu_history = [0.014, 0.021];
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const cpu = await screen.findByRole("group", { name: "CPU" });
+    await waitFor(() => expect(cpu.querySelector("svg.recharts-surface")).not.toBeNull());
+    const chart = cpu.querySelector<SVGSVGElement>("svg.recharts-surface")!;
+    // Two lines: the Node's and Pantalan's.
+    await waitFor(() => expect(chart.querySelectorAll(".recharts-line-curve")).toHaveLength(2));
+
+    const width = Number(chart.getAttribute("width"));
+    hover(chart, width);
+    const tip = (await within(cpu).findByText("Node 87%")).parentElement!;
+    expect(tip).toHaveTextContent("Pantalan 2.1%");
+    hover(chart, width * (118 / 119));
+    const before = (await within(cpu).findByText("Node 42%")).parentElement!;
+    expect(before).toHaveTextContent("Pantalan 1.4%");
+  });
+
+  it("shows Pantalan – in the CPU tile before Pantalan's second sample", async () => {
+    const node = aNode();
+    node.host!.pantalan = { ...node.host!.pantalan!, cpu_ratio: undefined, cpu_history: [] };
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const band = await screen.findByRole("region", { name: "Node health" });
+    expect(await within(band).findByRole("group", { name: "CPU" })).toHaveTextContent("Pantalan –");
+  });
+
+  it("shows Pantalan – in the CPU and Memory tiles when Pantalan's cgroup can't be read", async () => {
     const node = aNode();
     node.host!.pantalan = undefined;
     node.host!.pantalan_error = "read Pantalan's cgroup: no cgroup v2 entry in /proc/self/cgroup";
@@ -165,6 +200,7 @@ describe("the Node overview", () => {
     expect(await within(band).findByRole("group", { name: "Memory" })).toHaveTextContent(
       "Pantalan –",
     );
+    expect(within(band).getByRole("group", { name: "CPU" })).toHaveTextContent("Pantalan –");
   });
 
   it("shows the Node's health in its panel", async () => {
@@ -173,6 +209,7 @@ describe("the Node overview", () => {
     const band = await screen.findByRole("region", { name: "Node health" });
     const tile = (name: string) => within(band).getByRole("group", { name });
     expect(await within(band).findByRole("group", { name: "CPU" })).toHaveTextContent("30%");
+    expect(tile("CPU")).toHaveTextContent("Pantalan 1.4%");
     expect(tile("Memory")).toHaveTextContent("75%");
     expect(tile("Memory")).toHaveTextContent("6.0 of 8.0 GiB");
     expect(tile("Memory")).not.toHaveTextContent("Swap");
