@@ -7,6 +7,15 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Changed
+
+- A Deployment still building an hour after it started building fails,
+  saying the build took longer than its time limit, and its worker goes
+  on to the next Deployment; a build on the Build Node stops there too.
+  Time queued doesn't count.
+- Every build's Deployment Log says how long it took, on this Node as
+  well as on the Build Node.
+
 ## [0.10.0] - 2026-12-17
 
 The Overview shows how much memory and CPU Pantalan itself uses, and a

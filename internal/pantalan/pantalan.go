@@ -162,6 +162,8 @@ type Edges struct {
 	// every service's but these two: SettleAfter, the Deployer's settle
 	// period, and HashAfter, the AdminService's wait for a hash slot.
 	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
+	// BuildLimit is how long a Deployment may build; 0 is an hour.
+	BuildLimit time.Duration
 }
 
 // AppNodeDocker is an added App Node's Docker: the Runtime its
@@ -280,6 +282,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DataDir:       e.DataDir,
 		Log:           log,
 		After:         e.SettleAfter,
+		BuildLimit:    e.BuildLimit,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})

@@ -102,7 +102,15 @@ hour, while it lasts.
    their values in the two processes' environment, and a sha256 of the values as the `secrets-hash`
    build argument, so a changed value rebuilds the layers that use it.
    With a ready Build Node the same commands build there instead (see
-   Builds on the Build Node).
+   Builds on the Build Node). Every build ends by logging `==> the build
+   took <duration>`, wherever it ran.
+   The building stage (the fetch and build, or the pull) has an hour,
+   the Deployer's `BuildLimit` (tests set a short one; there is no
+   setting): one still running then is stopped through its context,
+   which kills the docker CLI and so the build on the Build Node too, and
+   the Deployment fails with `the build took longer than 1h, its time
+   limit`, its Notification sent and its build directory removed as for
+   any failure. Time queued doesn't count.
    A `https://github.com/owner/repo` whose owner has an installed GitHub
    Connection is fetched with a fresh installation token, which reaches
    git only through its environment (`GIT_CONFIG_*`, as an
@@ -750,8 +758,7 @@ for the Build Node <name>'s Node agent to connect` and waits up to 30 s
 doesn't connect, it fails the build (`the Build Node <name> can't be
 reached: ...`) and never falls back. A build whose link drops partway
 through fails. As a build there ends, it logs `==> the build on the Build
-Node <name> took <duration>: <n> sent to it and <n> received from it`:
-the time from its start there (waits before it don't count) and the bytes
+Node <name> moved <n> to it and <n> from it`: the bytes
 `ServeBuildNodeDocker` piped over the link while it ran, marked `(shared with
 other builds on the Build Node at the time)` when another build there
 overlapped it, since connections aren't tied to a build. The
