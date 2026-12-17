@@ -21,7 +21,8 @@ const railpackFrontend = "ghcr.io/railwayapp/railpack-frontend"
 // buildx with the Railpack frontend. The App's env vars are build
 // secrets: only their names are on the command lines, their values are in
 // the environment, and a hash of the values is a build argument so a
-// changed value rebuilds the layers that use it. On the Build Node, when
+// changed value rebuilds the layers that use it. The App's ID is the
+// frontend's cache-key, so its cache mounts are the App's own. On the Build Node, when
 // On is set: railpack prepare still runs here.
 type Railpack struct{ On *BuildNode }
 
@@ -59,7 +60,8 @@ func (r Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 	s := secretsOf(req.Env)
 	args = append([]string{"buildx", "build", "--file", plan,
 		"--build-arg", "BUILDKIT_SYNTAX=" + frontend,
-		"--build-arg", "secrets-hash=" + s.hash}, s.args...)
+		"--build-arg", "secrets-hash=" + s.hash,
+		"--build-arg", "cache-key=" + req.AppID}, s.args...)
 	buildEnv := os.Environ()
 	if r.On != nil {
 		if buildEnv, err = r.On.env(ctx); err != nil {
