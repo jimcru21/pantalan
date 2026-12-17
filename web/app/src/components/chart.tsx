@@ -9,7 +9,7 @@ export const chartClass =
 /** A chart's tooltip, showing what is under the pointer. */
 export function ChartTip({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-sm bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
+    <span className="inline-block rounded-sm bg-foreground px-2 py-1 text-xs whitespace-nowrap text-background tabular-nums">
       {children}
     </span>
   );

@@ -47,7 +47,6 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
                   : formatPercentTenths(host.pantalan.cpu_ratio)}
               </Sub>
               <Sparkline
-                label="CPU, last 10 minutes"
                 values={host.cpu.history}
                 pantalan={
                   host.pantalan && {
@@ -66,7 +65,6 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
                 <Sub>Swap {formatBytesOf(host.memory.swap_used, host.memory.swap_total)}</Sub>
               )}
               <Sparkline
-                label="Memory, last 10 minutes"
                 values={host.memory.history}
                 pantalan={
                   host.pantalan && {
