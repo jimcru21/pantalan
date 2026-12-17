@@ -136,25 +136,23 @@ func (s *NodeService) refresh(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	builds := s.builds(id)
-	if err := builds.Acquire(ctx, allBuilds); err != nil {
-		return "", err
-	}
-	defer builds.Release(allBuilds)
-	link, err := s.link(id)
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
-	defer cancel()
-	version, err := link.UpgradeDocker(ctx)
-	if err != nil || n.Role != domain.NodeRoleBuild || s.pinned == nil {
-		return version, err
-	}
-	if err := s.pinned.Replace(ctx); err != nil {
-		return version, fmt.Errorf("replacing BuildKit with Pantalan's version: %w", err)
-	}
-	return version, nil
+	var version string
+	err = s.holdingBuilds(ctx, id, func() error {
+		link, err := s.link(id)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+		defer cancel()
+		if version, err = link.Refresh(ctx); err != nil || n.Role != domain.NodeRoleBuild || s.pinned == nil {
+			return err
+		}
+		if err := s.pinned.Replace(ctx); err != nil {
+			return fmt.Errorf("bringing BuildKit and the registry to Pantalan's versions: %w", err)
+		}
+		return nil
+	})
+	return version, err
 }
 
 // toPins puts Node id's pinned containers that run another image than
@@ -166,12 +164,20 @@ func (s *NodeService) toPins(ctx context.Context, id string, replacing func()) e
 		return err
 	}
 	replacing()
+	return s.holdingBuilds(ctx, id, func() error {
+		return s.pinned.Replace(ctx) // a no-op when another build's replaced them meanwhile
+	})
+}
+
+// holdingBuilds runs f holding Node id's whole build gate: once its
+// builds have ended, holding new ones until f has.
+func (s *NodeService) holdingBuilds(ctx context.Context, id string, f func() error) error {
 	builds := s.builds(id)
 	if err := builds.Acquire(ctx, allBuilds); err != nil {
 		return err
 	}
 	defer builds.Release(allBuilds)
-	return s.pinned.Replace(ctx) // a no-op when another build's replaced them meanwhile
+	return f()
 }
 
 // startBuild takes a share of Node id's builds for one build, first

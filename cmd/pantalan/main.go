@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/build"
 	"github.com/pantalan/pantalan/internal/config"
 )
 
@@ -50,6 +51,10 @@ type World struct {
 	// WhatsMyIPURL is the outside "what's my IP" service the Public IP
 	// falls back to; "" means never ask, so tests stay off the internet.
 	WhatsMyIPURL string
+	// BuildNodeRegistry is where Pantalan relays the Build Node's registry
+	// on this Node's loopback, build.Registry; "" relays none, so tests
+	// listen on no fixed port.
+	BuildNodeRegistry string
 }
 
 // now is the process's clock.
@@ -63,12 +68,13 @@ func (w World) now() time.Time {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Environ(), Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, World{
-		ProcRoot:     "/proc",
-		CgroupRoot:   "/sys/fs/cgroup",
-		DockerSocket: "/var/run/docker.sock",
-		Statfs:       syscall.Statfs,
-		Clock:        time.Now,
-		WhatsMyIPURL: "https://api.ipify.org",
+		ProcRoot:          "/proc",
+		CgroupRoot:        "/sys/fs/cgroup",
+		DockerSocket:      "/var/run/docker.sock",
+		Statfs:            syscall.Statfs,
+		Clock:             time.Now,
+		WhatsMyIPURL:      "https://api.ipify.org",
+		BuildNodeRegistry: build.Registry,
 	})
 	stop()
 	os.Exit(code)

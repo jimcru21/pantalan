@@ -36,6 +36,32 @@ func TestADeploymentStillBuildingPastTheLimitFailsAndTheNextAppsDeploymentStarts
 	}
 }
 
+func TestWaitingForTheBuildNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *testing.T) {
+	s := newSeam(t, withBuildLimit(buildLimit))
+	s.readyBuildNode("build-1")
+	s.pinned.differ()
+	replace := s.pinned.hold()
+	app := s.createApp("shop")
+	dep := s.deploy(app, "")
+	done := s.runQueuedInBackground()
+	<-replace.began
+	time.Sleep(3 * buildLimit) // the Build Node's build gate is held past the limit
+
+	close(replace.release)
+	<-done
+
+	if status, failure := s.deploymentStatus(app, dep), s.deploymentError(app, dep); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live: the wait for the Build Node isn't building", status, failure)
+	}
+	m := regexp.MustCompile(`(?m)^==> the build took (\S+)$`).FindStringSubmatch(s.plainLog(app, dep))
+	if m == nil {
+		t.Fatalf("the Deployment Log doesn't say how long the build took:\n%s", s.plainLog(app, dep))
+	}
+	if took, err := time.ParseDuration(m[1]); err != nil || took >= buildLimit {
+		t.Errorf("the build took %s, want less than %s: the wait for the Build Node doesn't count", m[1], buildLimit)
+	}
+}
+
 func TestAnImagePullPastTheLimitFailsTheSameWay(t *testing.T) {
 	s := newSeam(t, withBuildLimit(buildLimit))
 	s.runtime.holdPulls()

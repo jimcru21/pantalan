@@ -172,7 +172,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		// The same address on both Nodes, so an image's name in the
 		// registry is the same on both.
 		BuildNodeRegistry:      build.Registry,
-		BuildNodeRegistryRelay: build.Registry,
+		BuildNodeRegistryRelay: world.BuildNodeRegistry,
 		Runtime:                runtime,
 		AppNodeDocker:          appNodeDocker,
 		AppNodeSockets:         filepath.Join(cfg.DataDir, "app-nodes"),

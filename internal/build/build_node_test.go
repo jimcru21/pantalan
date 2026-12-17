@@ -138,7 +138,12 @@ func TestABuilderOnAnotherBuildKitImageIsReplacedKeepingItsState(t *testing.T) {
 }
 
 func TestABuilderOnThePinnedImageOrNotYetRunningIsLeftAlone(t *testing.T) {
-	for desc, image := range map[string]string{"on the pinned image": buildkitImage, "not yet running": ""} {
+	for desc, image := range map[string]string{
+		"on the pinned image":                      buildkitImage,
+		"on the pinned image, named in full":       "docker.io/" + buildkitImage,
+		"on the pinned image, named by its digest": "moby/buildkit@" + strings.SplitN(buildkitImage, "@", 2)[1],
+		"not yet running":                          "",
+	} {
 		t.Run(desc, func(t *testing.T) {
 			dir := fakeTools(t, "dev")
 			t.Setenv("FAKE_CONTAINER_IMAGE", image)

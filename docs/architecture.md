@@ -120,7 +120,10 @@ hour, while it lasts.
    which kills the docker CLI and so the build on the Build Node too, and
    the Deployment fails with `the build took longer than 1h, its time
    limit`, its Notification sent and its build directory removed as for
-   any failure. Time queued doesn't count.
+   any failure. Time queued doesn't count, in the queue or at the Build
+   Node's build gate: the clock pauses while a build waits there behind
+   a Node refresh or a replacement of the pinned containers, and the
+   took line leaves that wait out too.
    A `https://github.com/owner/repo` whose owner has an installed GitHub
    Connection is fetched with a fresh installation token, which reaches
    git only through its environment (`GIT_CONFIG_*`, as an
@@ -853,8 +856,7 @@ pulled on the App Node as before.
   from their pins as above. `POST /api/v1/nodes/{id}/refresh` queues the
   same for the Build Node on that worker, so it never runs twice at once.
   Each records `refreshed_at`, Docker's version and `refresh_error`
-  (the `docker_upgraded_at` and `docker_upgrade_error` columns) and
-  notifies no one.
+  and notifies no one.
 - **What crosses the link** is what buildx sends: the checkout as the
   build context, a Railpack plan and its frontend's name, build secrets,
   the progress output (streamed into the Deployment Log as it comes);

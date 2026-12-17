@@ -188,9 +188,10 @@ type NodeLink interface {
 	// SHA-256 sum (hex), to replace itself with; once it has, it drops the
 	// link and the Node agent restarts into it.
 	Replace(ctx context.Context, binary io.Reader, size int64, sum string) error
-	// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
-	// and returns the version Docker reports after.
-	UpgradeDocker(ctx context.Context) (version string, err error)
+	// Refresh has the Node agent do its part of a Node refresh, upgrading
+	// its Node's Docker packages, and returns the version Docker reports
+	// after.
+	Refresh(ctx context.Context) (version string, err error)
 	// ServeDomains has an added App Node's proxy serve table, all the
 	// Domains it serves, in place of what it served before.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
@@ -355,6 +356,18 @@ type BuildRequest struct {
 	DockerContext  string
 	BuildStage     string
 	Env            map[string]string
+	// pause stops the build time limit's clock until resume; nil stops
+	// none.
+	pause func() (resume func())
+}
+
+// waiting stops the build time limit's clock while the build waits,
+// until resume.
+func (r BuildRequest) waiting() (resume func()) {
+	if r.pause == nil {
+		return func() {}
+	}
+	return r.pause()
 }
 
 type Builder interface {

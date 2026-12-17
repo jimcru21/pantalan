@@ -64,14 +64,9 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
-	if b.nodes.pinned != nil {
-		if err := b.nodes.toPins(ctx, n.ID, func() {
-			fmt.Fprintf(req.Logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", name)
-		}); err != nil {
-			return fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)
-		}
-	}
-	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
+	resume := req.waiting() // queued behind a Node refresh or a replacement, not building
+	done, err := b.waitForGate(ctx, n.ID, name, req.Logs)
+	resume()
 	if err != nil {
 		return err
 	}
@@ -86,6 +81,19 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return err
 	}
 	return b.nodes.pullBuilt(ctx, b.rt, name, pushed.Image, req.Image, req.Logs)
+}
+
+// waitForGate puts the Build Node id's pinned containers back on their
+// pins, when set, then takes a share of its builds; done gives it back.
+func (b whereBuilt) waitForGate(ctx context.Context, id, name string, logs io.Writer) (done func(), err error) {
+	if b.nodes.pinned != nil {
+		if err := b.nodes.toPins(ctx, id, func() {
+			fmt.Fprintf(logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", name)
+		}); err != nil {
+			return nil, fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)
+		}
+	}
+	return b.nodes.startBuild(ctx, id, logs)
 }
 
 // pullBuilt pulls ref, which a build on the Build Node name pushed to its

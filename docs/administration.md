@@ -181,15 +181,18 @@ Deployments it rebuilds and rolls back to included; until then, and with
 none, builds run on this Node as before. An App whose Source is an Image
 is pulled on this Node as before. Pantalan still fetches the repository
 and runs `railpack prepare` here, so a GitHub Connection's token never
-leaves this Node; the checkout, the build's secrets (the App's env vars)
-and the build's output cross the Node agent's link, and the
-Deployment Log reads as before, starting with `==> building on the Build
-Node <its hostname>`.
+leaves this Node; the checkout and the build's secrets (the App's env
+vars) cross the Node agent's link. The Deployment Log says
+`==> building on the Build Node <its hostname>` before the build's own
+lines, then how much crossed the link, and then
+`==> pulling the image from the Build Node <its hostname>'s registry`
+and how long that pull took and how much it moved.
 
-- **The whole image comes back every build.** There is no registry: the
-  finished image travels from the Build Node to this Node in full on every
-  build, not only its changed layers, so a 500 MB image moves 500 MB each
-  time (about 4 s at 1 Gbit/s, 40 s at 100 Mbit/s).
+- **Only the layers this Node lacks come back.** The build pushes its
+  image to a registry (zot) on the Build Node, listening on its loopback
+  only, and this Node pulls it from there through the Node agent's link,
+  so unchanged base layers cross once (ADR 0019). The registry deletes
+  each image a day after its push.
 - **When the Build Node can't be reached**, a Deployment fails with
   `the Build Node <name> can't be reached: its Node agent isn't connected`
   in its Deployment Log and the usual Notification, and nothing is built
@@ -200,7 +203,8 @@ Node <its hostname>`.
   there.
 - **Concurrency** is unchanged: up to `PANTALAN_WORKERS` builds at once.
   A build still running an hour after it started fails its Deployment
-  and stops on the Build Node, as on this Node.
+  and stops on the Build Node, as on this Node; time it waited for the
+  Build Node to be brought up to date doesn't count.
   A build Pantalan stops, by stopping or restarting, stops on the Build
   Node too, and its Deployment is marked failed at startup as before.
 
@@ -252,8 +256,9 @@ Once a day, on a timer of its own so that waiting for builds never holds up
 the rest of the daily maintenance, Pantalan runs a **Node refresh** of each
 added Node whose Node agent is connected, so you never sign in to patch it.
 It upgrades Docker's packages, and on the Build Node it then replaces
-BuildKit when it runs another version than the one Pantalan pins (keeping
-its build cache). For Docker's packages the Node agent runs, as root:
+BuildKit and the registry when either runs another version than the one
+Pantalan pins (keeping BuildKit's build cache and the registry's
+storage). For Docker's packages the Node agent runs, as root:
 
 ```sh
 apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin

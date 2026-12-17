@@ -5,6 +5,7 @@ package installtest
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +18,10 @@ import (
 // in BuildKit on the Build Node and pushes its image to the Build Node's
 // registry, which answers on the App Node's loopback, relayed through
 // the Node agent's link; the App Node pulls it from there and runs it. A
-// second Deployment of the same App pulls fewer bytes. BuildKit put on
-// another image than Pantalan's pin is replaced before the next build,
-// which still hits BuildKit's cache.
+// second Deployment of the same App pulls fewer bytes and replaces
+// nothing, BuildKit and the registry being on their pins. With both put
+// on other images, Refresh now brings them back to their pins, and the
+// next build still hits BuildKit's cache.
 
 // helloRepo is a git repo on the App Node whose Dockerfile builds a
 // small web server, readable by Pantalan's user.
@@ -91,27 +93,81 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 		sh(t, a, `test "$(stat -c '%a %U' /var/lib/pantalan/build-node)" = "700 pantalan"
 			test "$(stat -c '%a %U' /var/lib/pantalan/build-node/docker.sock)" = "600 pantalan"`)
 
-		// As if Pantalan's pin had moved: BuildKit on an older image, its
-		// state kept.
-		sh(t, a, `runuser -u pantalan -- sh -c 'set -e
-			docker buildx rm --keep-state pantalan-build-node
-			docker buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container --driver-opt image=moby/buildkit:v0.35.1 pantalan-build-node-docker
-			docker buildx inspect --bootstrap pantalan-build-node >/dev/null'`)
+		images := func() string {
+			t.Helper()
+			return sh(t, b, "docker inspect --format '{{.Name}} {{.Config.Image}}' buildx_buildkit_pantalan-build-node0 pantalan-registry")
+		}
+		t.Logf("on the Build Node, as Docker reports them:\n%s", images())
+
 		log = deploy()
-		if got.Status != "live" || !strings.Contains(log, "==> bringing BuildKit and the registry on the Build Node") {
-			t.Fatalf("the second Deployment ended %s %q, want live, after replacing BuildKit", got.Status, got.Error)
-		}
-		if !regexp.MustCompile(`RUN echo built >/built\n#[0-9]+ CACHED`).MatchString(log) {
-			t.Errorf("the build after BuildKit's replacement didn't hit its cache")
-		}
-		if image := sh(t, b, "docker inspect --format '{{.Config.Image}}' buildx_buildkit_pantalan-build-node0"); !strings.Contains(image, "@sha256:") {
-			t.Errorf("BuildKit on the Build Node runs %q, want Pantalan's pin", image)
+		if got.Status != "live" || strings.Contains(log, "==> bringing BuildKit") {
+			t.Errorf("the second Deployment ended %s %q, want live, replacing nothing: both run their pins", got.Status, got.Error)
 		}
 		if second := pulled(t, log); second >= first {
 			t.Errorf("the second pull moved %d B, the first %d B; want fewer, the App Node having the layers", second, first)
 		}
+
+		// As if Pantalan's pins had moved: BuildKit on an older image, its
+		// state kept, and the registry on an image not its pin.
+		sh(t, a, `runuser -u pantalan -- sh -c 'set -e
+			docker buildx rm --keep-state pantalan-build-node
+			docker buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container --driver-opt image=moby/buildkit:v0.35.1 pantalan-build-node-docker
+			docker buildx inspect --bootstrap pantalan-build-node >/dev/null'`)
+		sh(t, b, `set -e
+			image=$(docker inspect --format '{{.Image}}' pantalan-registry)
+			docker tag "$image" pantalan-test/zot:old
+			docker rm --force pantalan-registry >/dev/null
+			docker create --name pantalan-registry --volume pantalan-registry:/var/lib/registry pantalan-test/zot:old >/dev/null`)
+		var nodes []struct{ ID, Role string }
+		mustJSON(t, a.api(t, "GET", "/api/v1/nodes", ""), &nodes)
+		i := slices.IndexFunc(nodes, func(n struct{ ID, Role string }) bool { return n.Role == "build" })
+		if i < 0 {
+			t.Fatal("GET /api/v1/nodes lists no Build Node")
+		}
+		nodePath := "/api/v1/nodes/" + nodes[i].ID
+		type nodeState struct {
+			Refreshing   bool    `json:"refreshing"`
+			RefreshedAt  *string `json:"refreshed_at"`
+			RefreshError string  `json:"refresh_error"`
+		}
+		var node nodeState
+		if out := a.api(t, "POST", nodePath+"/refresh", ""); json.Unmarshal([]byte(out), &node) != nil || !node.Refreshing {
+			t.Fatalf("Refresh now = %s, want the Build Node refreshing", out)
+		}
+		for deadline := time.Now().Add(5 * time.Minute); node.Refreshing || node.RefreshedAt == nil; time.Sleep(3 * time.Second) {
+			if time.Now().After(deadline) {
+				t.Fatal("Refresh now hasn't ended after 5 minutes")
+			}
+			node = nodeState{} // refreshing is left out once false
+			mustJSON(t, a.api(t, "GET", nodePath, ""), &node)
+		}
+		if node.RefreshError != "" {
+			t.Errorf("Refresh now failed: %s", node.RefreshError)
+		}
+
+		log = deploy()
+		if got.Status != "live" || strings.Contains(log, "==> bringing BuildKit") {
+			t.Errorf("the Deployment after Refresh now ended %s %q, want live, replacing nothing: Refresh now did", got.Status, got.Error)
+		}
+		if !regexp.MustCompile(`RUN echo built >/built\n#[0-9]+ CACHED`).MatchString(log) {
+			t.Errorf("the build after Refresh now didn't hit BuildKit's cache")
+		}
+		pins := images()
+		t.Logf("on the Build Node after Refresh now:\n%s", pins)
+		for _, pin := range []string{buildkitDigest, zotDigest} {
+			if !strings.Contains(pins, "@"+pin) {
+				t.Errorf("on the Build Node after Refresh now:\n%s\nwant both on their pins", pins)
+			}
+		}
 	})
 }
+
+// The digests BuildKit and the registry are pinned to in
+// internal/build/build_node.go.
+const (
+	buildkitDigest = "sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
+	zotDigest      = "sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030"
+)
 
 // pulled is how many bytes log says the pull from the Build Node's
 // registry moved.
