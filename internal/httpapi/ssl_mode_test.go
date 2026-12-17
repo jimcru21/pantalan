@@ -181,3 +181,85 @@ func TestAnOriginCADomainOnAnAddedAppNodePutsItsZoneOnFullStrict(t *testing.T) {
 
 	s.wantSSLModeWrites("z1=strict")
 }
+
+// replaceToken saves cf-token-2, lacking missing, in place of the token
+// the Cloudflare Connection had.
+func (s *seam) replaceToken(missing ...domain.CloudflarePermission) {
+	s.t.Helper()
+	s.cloudflareToken("cf-token-2", missing...)
+	if got := s.saveCloudflareToken("cf-token-2"); got.status != http.StatusOK {
+		s.t.Fatalf("replace the token = %d %s", got.status, got.body)
+	}
+}
+
+func TestSavingOrReplacingTheTokenPutsEveryOriginCAZoneOnFullStrict(t *testing.T) {
+	for _, save := range []string{"save", "replace"} {
+		t.Run(save, func(t *testing.T) {
+			s := withCloudflare(t)
+			app := s.originDomain("shop.example.com")
+			s.addDomainOn(app, "www.example.com", originCA)
+			s.mustAddDomain(s.createPrivateApp("blog"), "blog.example.org")
+			s.cloudflare.setSSLMode("z1", "flexible")
+			s.cloudflare.setSSLMode("z2", "flexible") // holds no Domain on Origin CA
+
+			if save == "save" {
+				if got := s.do(http.MethodDelete, "/api/v1/cloudflare-connection", "", withToken(adminToken)); got.status != http.StatusOK {
+					t.Fatalf("remove the Connection = %d %s", got.status, got.body)
+				}
+				if got := s.saveCloudflareToken("cf-token"); got.status != http.StatusOK {
+					t.Fatalf("save the token = %d %s", got.status, got.body)
+				}
+			} else {
+				s.replaceToken()
+			}
+
+			s.wantSSLModeWrites("z1=strict")
+			if m := sslModeOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); m != "strict" {
+				t.Errorf("SSL mode = %q, want strict", m)
+			}
+		})
+	}
+}
+
+func TestReplacingTheTokenPutsTheZoneOfAnOriginCADomainWithAManualRecordOnFullStrict(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.record(conflicting[1])
+	app := s.createPrivateApp("shop")
+	got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/domains",
+		`{"hostname":"shop.example.com","certificate_authority":"cloudflare-origin-ca","replace_dns_record":false}`, withToken(adminToken))
+	if got.status != http.StatusCreated {
+		t.Fatalf("add on Origin CA, keeping its record: %d %s", got.status, got.body)
+	}
+	s.cloudflare.setSSLMode("z1", "flexible")
+
+	s.replaceToken()
+
+	s.wantSSLModeWrites("z1=strict")
+}
+
+func TestReplacingTheTokenSucceedsAndOnlyTheRowWarnsWhenTheModeCantBeSet(t *testing.T) {
+	for _, why := range []string{"without Zone Settings Edit", "a failed write"} {
+		t.Run(why, func(t *testing.T) {
+			s := withCloudflare(t)
+			app := s.originDomain("shop.example.com")
+			s.cloudflare.setSSLMode("z1", "flexible")
+
+			want := "flexible"
+			if why == "a failed write" {
+				s.cloudflare.failSSLWrites("Internal error")
+				s.replaceToken()
+			} else {
+				want = "unchecked"
+				s.replaceToken(domain.CloudflareZoneSettingsEdit)
+			}
+
+			s.wantSSLModeWrites()
+			if m := sslModeOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); m != want {
+				t.Errorf("SSL mode = %q, want %s", m, want)
+			}
+			if ns := s.listNotifications(); len(ns) != 0 {
+				t.Errorf("Notifications = %+v, want none", ns)
+			}
+		})
+	}
+}

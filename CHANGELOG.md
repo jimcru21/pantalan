@@ -35,6 +35,10 @@ a minor release may break the API.
   covers the whole Zone, and Pantalan never puts it back. Without Zone
   Settings Edit, or when the change fails, the Domain is still added
   and its row warns about the mode, as before.
+- Saving or replacing the Cloudflare token puts every Zone holding a
+  Domain on Cloudflare Origin CA on Full (strict) the same way, so
+  Domains added before, or before the token had Zone Settings Edit, are
+  fixed without touching each one.
 
 ## [0.9.0] - 2026-12-17
 

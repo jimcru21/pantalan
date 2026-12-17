@@ -316,12 +316,27 @@ func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string
 // KeepAll is Keep for every Domain of every App but those whose record
 // the Admin kept (domain.Domain.ManualDNSRecord), as when the Cloudflare
 // Connection is set up or its token replaced: a Domain in a zone it no
-// longer sees turns manual.
+// longer sees turns manual. Every Domain on Cloudflare Origin CA, its
+// record kept or not, puts its zone on Full (strict) (see strict).
 //
 // shortcut: it waits on Cloudflare for every Domain in turn; move it to
 // the background if saving a token with many Domains is ever felt slow.
 func (s *DNSService) KeepAll(ctx context.Context) error {
-	return s.keepEach(ctx, func(_ domain.App, hostname string) { s.Keep(ctx, hostname) })
+	apps, err := s.apps.ListApps(ctx)
+	if err != nil {
+		return fmt.Errorf("list apps: %w", err)
+	}
+	for _, app := range apps {
+		for _, d := range app.Domains {
+			if !d.ManualDNSRecord {
+				s.Keep(ctx, d.Hostname)
+			}
+			if isOriginCA(d) {
+				s.strict(ctx, d.Hostname)
+			}
+		}
+	}
+	return nil
 }
 
 // keepEach has keep called with each Domain of each App, and its App,
@@ -640,15 +655,19 @@ func (s *DNSService) strict(ctx context.Context, hostname string) {
 		return
 	}
 	mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
-	if err == nil && mode != domain.SSLModeStrict {
-		err = s.cloudflare.SetSSLMode(ctx, conn.Token, zone.ID, domain.SSLModeStrict)
-	}
 	if err != nil {
 		s.log.Warn("put a zone on Full (strict)", "zone", zone.Name, "err", err)
 		return
 	}
+	if mode != domain.SSLModeStrict {
+		if err := s.cloudflare.SetSSLMode(ctx, conn.Token, zone.ID, domain.SSLModeStrict); err != nil {
+			s.log.Warn("put a zone on Full (strict)", "zone", zone.Name, "err", err)
+		} else {
+			mode = domain.SSLModeStrict
+		}
+	}
 	s.mu.Lock()
-	s.sslModes[zone.ID] = sslModeRead{domain.SSLModeStrict, time.Now()}
+	s.sslModes[zone.ID] = sslModeRead{mode, time.Now()}
 	s.mu.Unlock()
 }
 
