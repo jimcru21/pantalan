@@ -31,8 +31,12 @@ A published version of Pantalan, named like v1.2.3, that it is installed or **Up
 _Avoid_: Version (alone), build, tag
 
 **Upgrade**:
-Pantalan, on the **Node** it is installed on, moving to a newer **Release**: when the **Admin** asks, or on its own once a day when the Admin has turned automatic Upgrades on. It waits for running builds, **Backups** and restores, never moves to an older Release and leaves that Node's Docker alone; added Nodes' Node agents follow on their own. Docker's daily package upgrade on an added Node is a Docker upgrade, not an Upgrade.
+Pantalan, on the **Node** it is installed on, moving to a newer **Release**: when the **Admin** asks, or on its own once a day when the Admin has turned automatic Upgrades on. It waits for running builds, **Backups** and restores, never moves to an older Release and leaves that Node's Docker alone; added Nodes' Node agents follow on their own. Docker's daily package upgrade on an added Node is part of a **Node refresh**, not an Upgrade.
 _Avoid_: Update, self-update, auto-update
+
+**Node refresh**:
+Pantalan bringing what it runs on an added **Node** up to date: Docker's packages, and on the **Build Node** what builds with them. Once a day on its own, and on the Build Node also when the **Admin** asks. Not an **Upgrade**.
+_Avoid_: Docker upgrade, Node update
 
 **Public IP**:
 The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A Domain's DNS A record points at the Public IP of the App Node serving it: the one its App's **Project** runs on, except while a moved App is not yet live there, when it is the App Node it was live on.
@@ -121,7 +125,7 @@ The URL, password included, that an **App** puts in its env vars to reach a **Da
 _Avoid_: Connection string, DSN, database connection
 
 **Deployment**:
-One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed or superseded. Rolling back is a new Deployment of an earlier Deployment's revision.
+One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed or superseded. One still building an hour after it started building fails. Rolling back is a new Deployment of an earlier Deployment's revision.
 _Avoid_: Release, build, rollout
 
 **Deployment Log**:
