@@ -38,8 +38,14 @@ type NodeService struct {
 	// ID; changed closes when one of them changes.
 	replacing map[string]*replacement
 	changed   chan struct{}
-	// gates hold a Node's builds while its Docker is upgraded, by Node ID.
+	// gates hold a Node's builds while it is refreshed, by Node ID.
 	gates map[string]*semaphore.Weighted
+	// pinned are the Build Node's pinned containers; nil checks none.
+	pinned PinnedContainers
+	// refreshing are the Nodes a Node refresh runs or waits to run on, by
+	// Node ID; refreshes has RunRefreshes run one the Admin started.
+	refreshing map[string]bool
+	refreshes  chan string
 	// buildsRunning and buildsStarted are the builds running on the Build
 	// Node now and those started there so far, which tell measure whether
 	// builds overlapped.
@@ -64,11 +70,14 @@ type pendingSecret struct {
 	proved bool
 }
 
-func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents NodeAgentVersion) *NodeService {
+// NewNodeService keeps the Nodes; pinned are the Build Node's pinned
+// containers, put back on their pins before a build there and by its
+// Node refresh, nil for none.
+func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents NodeAgentVersion, pinned PinnedContainers) *NodeService {
 	if agents.After == nil {
 		agents.After = time.After
 	}
-	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}, linked: map[string]context.CancelFunc{}}
+	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}, linked: map[string]context.CancelFunc{}, pinned: pinned, refreshing: map[string]bool{}, refreshes: make(chan string, 1)}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {

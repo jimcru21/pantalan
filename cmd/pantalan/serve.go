@@ -125,10 +125,10 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	defer backupTicks.Stop()
 	defer idleTicks.Stop()
 	defer nodeTicks.Stop()
-	// Docker's upgrade on added Nodes may wait for builds, so it has a
+	// The Node refresh of added Nodes may wait for builds, so it has a
 	// daily ticker of its own rather than hold the maintenance up.
-	dockerUpgrades := time.NewTicker(24 * time.Hour)
-	defer dockerUpgrades.Stop()
+	refreshes := time.NewTicker(24 * time.Hour)
+	defer refreshes.Stop()
 	releaseChecks := time.NewTicker(24 * time.Hour)
 	defer releaseChecks.Stop()
 
@@ -201,28 +201,28 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: log}
 		},
-		DashboardKey:       func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
-		DashboardPort:      dashboardPort,
-		CertificatesMade:   func(c *service.CertificateService) { certificates.CertificateService = c },
-		Log:                log,
-		Now:                world.now,
-		DataDir:            cfg.DataDir,
-		BackupDir:          filepath.Join(cfg.DataDir, "backups"),
-		Files:              web.Dist(),
-		Hostname:           hostname,
-		AdminToken:         cfg.AdminToken,
-		WebhookSecret:      cfg.WebhookSecret,
-		AdminToolsPort:     adminToolsPort,
-		NoHTTPS:            noHTTPS,
-		DailyTicks:         maintenance,
-		BackupTicks:        backupTicks.C,
-		IdleTicks:          idleTicks.C,
-		NodeTicks:          nodeTicks.C,
-		DockerUpgradeTicks: dockerUpgrades.C,
-		ReleaseTicks:       releaseChecks.C,
-		UsageTicks:         minuteTicks(ctx),
-		SampleTicks:        world.SampleTicks,
-		EventsBackoff:      world.EventsBackoff,
+		DashboardKey:     func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
+		DashboardPort:    dashboardPort,
+		CertificatesMade: func(c *service.CertificateService) { certificates.CertificateService = c },
+		Log:              log,
+		Now:              world.now,
+		DataDir:          cfg.DataDir,
+		BackupDir:        filepath.Join(cfg.DataDir, "backups"),
+		Files:            web.Dist(),
+		Hostname:         hostname,
+		AdminToken:       cfg.AdminToken,
+		WebhookSecret:    cfg.WebhookSecret,
+		AdminToolsPort:   adminToolsPort,
+		NoHTTPS:          noHTTPS,
+		DailyTicks:       maintenance,
+		BackupTicks:      backupTicks.C,
+		IdleTicks:        idleTicks.C,
+		NodeTicks:        nodeTicks.C,
+		RefreshTicks:     refreshes.C,
+		ReleaseTicks:     releaseChecks.C,
+		UsageTicks:       minuteTicks(ctx),
+		SampleTicks:      world.SampleTicks,
+		EventsBackoff:    world.EventsBackoff,
 	})
 	if err != nil {
 		return err

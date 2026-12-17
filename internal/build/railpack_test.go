@@ -70,7 +70,7 @@ func lines(t *testing.T, path string) []string {
 func railpackBuild(t *testing.T, env map[string]string) {
 	t.Helper()
 	var logs bytes.Buffer
-	if err := (Railpack{}).Build(t.Context(), service.BuildRequest{Dir: "/src", Image: "app:1", Logs: &logs, Env: env}); err != nil {
+	if err := (Railpack{}).Build(t.Context(), service.BuildRequest{AppID: "app-id-1", Dir: "/src", Image: "app:1", Logs: &logs, Env: env}); err != nil {
 		t.Fatalf("Build: %v\n%s", err, logs.String())
 	}
 }
@@ -96,6 +96,7 @@ func TestARailpackBuildPreparesAPlanThenBuildsItWithTheFrontendOfTheSameVersion(
 	want := []string{"buildx", "build", "--file", plan,
 		"--build-arg", "BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:v0.46.0",
 		"--build-arg", "secrets-hash=" + hash,
+		"--build-arg", "cache-key=app-id-1",
 		"--secret", "id=API_KEY,env=PANTALAN_BUILD_SECRET_0",
 		"--secret", "id=RAILPACK_NODE_VERSION,env=PANTALAN_BUILD_SECRET_1",
 		"--tag", "app:1", "--load", "/src"}

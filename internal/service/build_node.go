@@ -25,10 +25,10 @@ import (
 // containers, when set, are put back on their pins. A build there pushes
 // its image to the Build Node's registry, at registry, and rt, the
 // Runtime of Pantalan's Node, pulls it from there (ADR 0019).
-func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, pinned PinnedContainers, registry string, rt Runtime) map[domain.BuildType]Builder {
+func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, registry string, rt Runtime) map[domain.BuildType]Builder {
 	out := map[domain.BuildType]Builder{}
 	for t, b := range local {
-		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], pinned: pinned, registry: registry, rt: rt}
+		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], registry: registry, rt: rt}
 	}
 	return out
 }
@@ -37,7 +37,6 @@ func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, 
 type whereBuilt struct {
 	nodes              *NodeService
 	local, onBuildNode Builder
-	pinned             PinnedContainers
 	registry           string
 	rt                 Runtime
 }
@@ -65,8 +64,8 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
-	if b.pinned != nil {
-		if err := b.nodes.toPins(ctx, n.ID, b.pinned, func() {
+	if b.nodes.pinned != nil {
+		if err := b.nodes.toPins(ctx, n.ID, func() {
 			fmt.Fprintf(req.Logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", name)
 		}); err != nil {
 			return fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)

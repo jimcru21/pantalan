@@ -106,7 +106,11 @@ hour, while it lasts.
    `secrets-hash`, and a Dockerfile build's `PANTALAN_ENV_HASH`, which
    rebuilds the steps after `ARG PANTALAN_ENV_HASH` in a Dockerfile that
    declares it. A Dockerfile reads a secret with
-   `RUN --mount=type=secret,id=NAME,env=NAME`.
+   `RUN --mount=type=secret,id=NAME,env=NAME`. A Railpack build also
+   passes `--build-arg cache-key=<App ID>`, so its cache mounts (package
+   managers, framework caches) are the App's own: no App's build reads
+   what another App's build cached, a renamed App keeps its cache, and a
+   deleted App's is left to BuildKit's own cleanup. No `github-token`.
    With a ready Build Node the same commands build there instead (see
    Builds on the Build Node). Every build ends by logging `==> the build
    took <duration>`, wherever it ran.
@@ -579,6 +583,12 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   agent reports), the target of its Domains' DNS A records; 409 for the
   Node Pantalan is installed on (`PANTALAN_PUBLIC_IP` sets it) and for a
   Build Node.
+- `POST /api/v1/nodes/{id}/refresh`: starts a Node refresh of the Build
+  Node and answers 202 with it, `refreshing` true, before it ends; 409,
+  saying why, for any other Node, one not `ready`, one whose Node agent
+  isn't connected and one already being refreshed. `GET
+  /api/v1/nodes/{id}` has `refreshing` while one runs or waits to, and
+  an added Node's last one's `refreshed_at` and `refresh_error`.
 - `GET /api/v1/nodes/new`: Pantalan's SSH public key and the address the
   Node agent connects to unless the Admin changes it (the Public IP and the
   Dashboard port).
@@ -673,7 +683,7 @@ Dashboard shows as where to point its Domains' DNS.
 - **Setup.** As a Build Node's, and also refused while ports 80 or 443
   are in use or its `/etc/docker/daemon.json` turns live-restore off;
   live-restore is turned on in it otherwise, so its Apps keep running
-  while its Docker is upgraded.
+  while a Node refresh upgrades its Docker.
 - **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
   Usage reader): the first Node's Docker, or an added Node's Docker
   reached through its Node agent's link (`Link.DialDocker`), made once
@@ -805,7 +815,8 @@ pulled on the App Node as before.
   makes on the Build Node (`buildx_buildkit_pantalan-build-node0`), on
   the host's network (`--driver-opt network=host`) so it reaches the
   registry on the Build Node's loopback, and keeps its cache, pruned by
-  its own default limits.
+  its own default limits, each App's Railpack cache mounts apart by
+  `cache-key` as on the App Node.
 - **The registry** (ADR 0019). A zot container, `pantalan-registry`,
   on `ghcr.io/project-zot/zot:<version>@sha256:<digest>` pinned in
   `build.BuildNode`, created through the Build Node's Docker with
@@ -827,13 +838,22 @@ pulled on the App Node as before.
   pinned, as buildx creates it on its pin; no registry container doesn't).
   When one differs from its pin, the build logs `==> bringing BuildKit and
   the registry on the Build Node <name> to Pantalan's versions, once the
-  builds running there end`, takes the Build Node's whole build gate (the one Docker's upgrade
-  takes: running builds end first, new ones wait, logging `==> waiting for
+  builds running there end`, takes the Build Node's whole build gate (the
+  one a Node refresh takes: running builds end first, new ones wait, logging `==> waiting for
   the Build Node to be brought up to date`), runs `buildx rm --keep-state`
   and creates the builder again with the same name, so the next build
   starts BuildKit on the pin with the cache volume it had; the registry's
   container is removed and created again, keeping its volume. A failed
   replacement fails the build.
+- **Node refresh** (`NodeService.RunRefreshes`). On its own daily tick
+  each ready, connected added Node, one at a time, takes its whole build
+  gate, has its Node agent upgrade Docker's packages (`/upgrade-docker`)
+  and, on the Build Node, then replaces the pinned containers that differ
+  from their pins as above. `POST /api/v1/nodes/{id}/refresh` queues the
+  same for the Build Node on that worker, so it never runs twice at once.
+  Each records `refreshed_at`, Docker's version and `refresh_error`
+  (the `docker_upgraded_at` and `docker_upgrade_error` columns) and
+  notifies no one.
 - **What crosses the link** is what buildx sends: the checkout as the
   build context, a Railpack plan and its frontend's name, build secrets,
   the progress output (streamed into the Deployment Log as it comes);

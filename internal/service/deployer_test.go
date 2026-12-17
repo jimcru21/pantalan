@@ -175,7 +175,7 @@ func (h *harness) wire() {
 		Source:      fakeSource{},
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
 		Runtime:     h.runtime,
-		Runtimes:    service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}), h.store, service.NodeDocker{Runtime: h.runtime}, nil),
+		Runtimes:    service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil), h.store, service.NodeDocker{Runtime: h.runtime}, nil),
 		Projects:    h.store,
 		Health:      h.health,
 		Serving:     h.serving,
@@ -218,7 +218,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	runtimes := service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}), h.store, service.NodeDocker{Runtime: h.runtime}, nil)
+	runtimes := service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil), h.store, service.NodeDocker{Runtime: h.runtime}, nil)
 	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, runtimes, nil).Create(context.Background(), name, "")
 	if err != nil {
 		t.Fatalf("create project: %v", err)

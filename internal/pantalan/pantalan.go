@@ -157,9 +157,9 @@ type Edges struct {
 	// Certificate expiry check and session pruning), the daily Backups'
 	// check, the admin tools' idle check and the Node status check.
 	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
-	// DockerUpgradeTicks upgrade the added Nodes' Docker, daily: on ticks
-	// of their own, as an upgrade waits for the builds running.
-	DockerUpgradeTicks <-chan time.Time
+	// RefreshTicks run the added Nodes' Node refresh, daily: on ticks of
+	// their own, as a Node refresh waits for the builds running.
+	RefreshTicks <-chan time.Time
 	// ReleaseTicks check for a newer Release, daily.
 	ReleaseTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
@@ -236,7 +236,7 @@ func (r *Running) spawn(f func()) bool {
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	r := &Running{}
-	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
+	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers)
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
@@ -297,7 +297,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.PinnedContainers, registry, runtime),
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, registry, runtime),
 		Runtime:       runtime,
 		Runtimes:      runtimes,
 		Health:        e.Health,
@@ -432,7 +432,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Log: log, Now: e.Now}
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
-		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },
+		func() { nodes.RunRefreshes(ctx, e.RefreshTicks, e.Now, log) },
 		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
@@ -488,19 +488,6 @@ func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certif
 		case <-ticks:
 			certificates.CheckExpiry(ctx)
 			pruneSessions(ctx, log, admins)
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-// upgradeDocker upgrades the added Nodes' Docker on each tick until ctx
-// ends.
-func upgradeDocker(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, nodes *service.NodeService, now func() time.Time) {
-	for {
-		select {
-		case <-ticks:
-			nodes.UpgradeDocker(ctx, now, log)
 		case <-ctx.Done():
 			return
 		}

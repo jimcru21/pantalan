@@ -216,7 +216,7 @@ func TestARailpackBuildOnTheBuildNodeKeepsItsSecretsAndPreparesOnTheAppNode(t *t
 	var logs bytes.Buffer
 	b := Railpack{On: &BuildNode{Socket: buildNodeSocket}}
 
-	if err := b.Build(t.Context(), service.BuildRequest{Dir: "/src", Image: Registry + "/pantalan/app:1", Logs: &logs, Env: map[string]string{"API_KEY": "s3cret"}}); err != nil {
+	if err := b.Build(t.Context(), service.BuildRequest{AppID: "app-id-1", Dir: "/src", Image: Registry + "/pantalan/app:1", Logs: &logs, Env: map[string]string{"API_KEY": "s3cret"}}); err != nil {
 		t.Fatalf("Build: %v\n%s", err, logs.String())
 	}
 
@@ -229,6 +229,9 @@ func TestARailpackBuildOnTheBuildNodeKeepsItsSecretsAndPreparesOnTheAppNode(t *t
 	}
 	if !strings.HasSuffix(calls[2], " --tag "+Registry+"/pantalan/app:1 "+pushes+" /src") || strings.Contains(calls[2], "--load") {
 		t.Errorf("the build = %q, want it pushed to the Build Node's registry, never loaded", calls[2])
+	}
+	if !strings.Contains(calls[len(calls)-1], " --build-arg cache-key=app-id-1 ") {
+		t.Errorf("build %q, want the App's own cache (cache-key=app-id-1)", calls[len(calls)-1])
 	}
 	if env := lines(t, filepath.Join(dir, "docker.env")); env[1] != "s3cret" {
 		t.Errorf("the build's secret source = %q, want the App's value", env[1])
