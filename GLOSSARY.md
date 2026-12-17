@@ -97,7 +97,7 @@ What lets a **Domain** or the **Dashboard Domain** be served over HTTPS. Pantala
 _Avoid_: SSL, cert, TLS cert
 
 **Certificate authority**:
-Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), Cloudflare Origin CA (trusted only by Cloudflare, so the Domain is served to browsers through Cloudflare's proxy), or none, which leaves the Domain on plain HTTP. Cloudflare Origin CA needs a **Cloudflare Connection** that sees the Domain's zone.
+Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), Cloudflare Origin CA (trusted only by Cloudflare, so the Domain is served to browsers through Cloudflare's proxy), or none, which leaves the Domain on plain HTTP. Cloudflare Origin CA needs a **Cloudflare Connection** that sees the Domain's **Zone**.
 _Avoid_: Issuer, provider, SSL mode
 
 **Source**:
@@ -159,8 +159,12 @@ Pantalan's read access to the repositories of one GitHub account or organization
 _Avoid_: GitHub App, integration, Git provider
 
 **Cloudflare Connection**:
-Pantalan's access to the DNS zones of one Cloudflare account, set up once by the **Admin**. For every **Domain** in a zone it sees, Pantalan keeps the DNS record pointing at the **Public IP** of the Domain's **App Node**, from when the Domain is added until it is removed. A Domain in a zone it doesn't see keeps the DNS record the Admin sets by hand. It does not cover the **Dashboard Domain**. Removing it leaves every DNS record as it is, and Pantalan stops keeping them.
+Pantalan's access to the **Zones** of one Cloudflare account, set up once by the **Admin**. For every **Domain** in a Zone it sees, Pantalan keeps the DNS record pointing at the **Public IP** of the Domain's **App Node**, from when the Domain is added until it is removed, except while the Admin sets that record by hand, from keeping the records already there when adding the Domain, or changing it in its Zone, until the Admin has Pantalan replace them. A Domain in no Zone it sees keeps the DNS record the Admin sets by hand. It does not cover the **Dashboard Domain**. Removing it leaves every DNS record as it is, and Pantalan stops keeping them.
 _Avoid_: Cloudflare integration, DNS provider, Cloudflare account
+
+**Zone**:
+A DNS zone of the Cloudflare account a **Cloudflare Connection** reaches, such as example.com: the DNS records of every hostname under it, which the **Admin** changes from the **Dashboard** while the Connection sees it. A **Domain** is in at most one Zone.
+_Avoid_: Cloudflare domain, DNS zone, site
 
 **Dashboard**:
 The browser interface to Pantalan, reached after the Admin signs in.
