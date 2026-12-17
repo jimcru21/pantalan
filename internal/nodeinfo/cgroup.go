@@ -24,58 +24,76 @@ type Cgroup struct {
 // self/cgroup under ProcRoot, read under CgroupRoot. A cgroup v1 host
 // has no such entry, which is an error.
 func (h Host) ReadCgroup() (Cgroup, error) {
-	data, err := os.ReadFile(filepath.Join(h.ProcRoot, "self/cgroup"))
+	cg, err := h.readCgroup()
 	if err != nil {
 		return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: %w", err)
 	}
-	path, found := "", false
-	for line := range strings.Lines(string(data)) {
-		if path, found = strings.CutPrefix(strings.TrimSpace(line), "0::"); found {
-			break
-		}
-	}
-	if !found {
-		return Cgroup{}, errors.New("read Pantalan's cgroup: no cgroup v2 entry in /proc/self/cgroup")
+	return cg, nil
+}
+
+func (h Host) readCgroup() (Cgroup, error) {
+	path, err := readParsed(filepath.Join(h.ProcRoot, "self/cgroup"), parseSelfCgroup)
+	if err != nil {
+		return Cgroup{}, err
 	}
 	dir := filepath.Join(h.CgroupRoot, path)
-	current, err := os.ReadFile(filepath.Join(dir, "memory.current"))
+	current, err := readParsed(filepath.Join(dir, "memory.current"), parseUint)
 	if err != nil {
-		return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: %w", err)
+		return Cgroup{}, err
 	}
-	used, err := strconv.ParseUint(strings.TrimSpace(string(current)), 10, 64)
+	inactive, err := readParsed(filepath.Join(dir, "memory.stat"), statValue("inactive_file"))
 	if err != nil {
-		return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: memory.current: %w", err)
+		return Cgroup{}, err
 	}
-	stat, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	usec, err := readParsed(filepath.Join(dir, "cpu.stat"), statValue("usage_usec"))
 	if err != nil {
-		return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: %w", err)
+		return Cgroup{}, err
 	}
-	for line := range strings.Lines(string(stat)) {
-		v, ok := strings.CutPrefix(strings.TrimSpace(line), "inactive_file ")
-		if !ok {
-			continue
+	return Cgroup{MemoryUsed: current - min(inactive, current), CPUUsec: usec}, nil
+}
+
+// readParsed is parse of the file at path; a parse error names the file.
+func readParsed[T any](path string, parse func([]byte) (T, error)) (T, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		var zero T
+		return zero, err // it names the path
+	}
+	v, err := parse(data)
+	if err != nil {
+		return v, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	return v, nil
+}
+
+// parseSelfCgroup is the cgroup v2 path in /proc/self/cgroup: its "0::"
+// entry.
+func parseSelfCgroup(b []byte) (string, error) {
+	for line := range strings.Lines(string(b)) {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "0::"); ok {
+			return path, nil
 		}
-		inactive, err := strconv.ParseUint(v, 10, 64)
-		if err != nil {
-			return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: memory.stat inactive_file: %w", err)
-		}
-		if inactive < used {
-			used -= inactive
-		}
-		break
 	}
-	cpu, err := os.ReadFile(filepath.Join(dir, "cpu.stat"))
-	if err != nil {
-		return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: %w", err)
-	}
-	for line := range strings.Lines(string(cpu)) {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "usage_usec "); ok {
-			usec, err := strconv.ParseUint(v, 10, 64)
-			if err != nil {
-				return Cgroup{}, fmt.Errorf("read Pantalan's cgroup: cpu.stat usage_usec: %w", err)
+	return "", errors.New("no cgroup v2 entry")
+}
+
+func parseUint(b []byte) (uint64, error) {
+	return strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+}
+
+// statValue parses key's value out of a cgroup file of "key value" lines,
+// such as memory.stat and cpu.stat.
+func statValue(key string) func([]byte) (uint64, error) {
+	return func(b []byte) (uint64, error) {
+		for line := range strings.Lines(string(b)) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), key+" "); ok {
+				n, err := strconv.ParseUint(v, 10, 64)
+				if err != nil {
+					return 0, fmt.Errorf("%s: %w", key, err)
+				}
+				return n, nil
 			}
-			return Cgroup{MemoryUsed: used, CPUUsec: usec}, nil
 		}
+		return 0, fmt.Errorf("no %s", key)
 	}
-	return Cgroup{}, errors.New("read Pantalan's cgroup: no usage_usec in cpu.stat")
 }

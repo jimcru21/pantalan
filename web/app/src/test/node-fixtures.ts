@@ -15,6 +15,7 @@ import type { Project } from "@/api/generated/domain";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
+export const MiB = 2 ** 20;
 const GiB = 2 ** 30;
 
 /** A healthy Node with a host reading and Docker up. */
@@ -39,10 +40,10 @@ export function aNode(fields: Partial<Node> = {}): Node {
         history: [0.7, 0.75],
       },
       pantalan: {
-        memory_used: 182 * 2 ** 20,
-        memory_history: [180 * 2 ** 20, 182 * 2 ** 20],
+        memory_used: 182 * MiB,
+        memory_history: [180 * MiB, 182 * MiB],
         cpu_ratio: 0.014,
-        cpu_history: [0.012, 0.014],
+        cpu_history: [0.01, 0.012, 0.014],
       },
       disks: [
         { path: "/var/lib/docker", total: 100 * GiB, free: 25 * GiB },
@@ -95,7 +96,7 @@ export function aContainer(fields: Partial<NodeContainer> = {}): NodeContainer {
     state: "running",
     status: "Up 3 hours",
     ports: [{ private_port: 5432, type: "tcp" }],
-    stats: { cpu: 0.125, memory_used: 256 * 2 ** 20, memory_limit: 8 * GiB },
+    stats: { cpu: 0.125, memory_used: 256 * MiB, memory_limit: 8 * GiB },
     ...fields,
   };
 }
@@ -104,7 +105,7 @@ export function anImage(fields: Partial<NodeImage> = {}): NodeImage {
   return {
     id: "sha256:1",
     tags: ["postgres:17"],
-    size: 450 * 2 ** 20,
+    size: 450 * MiB,
     created: "2026-10-20T12:00:00Z",
     in_use: true,
     ...fields,

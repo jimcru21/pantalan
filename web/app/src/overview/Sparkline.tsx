@@ -13,36 +13,34 @@ const historyLen = 120;
 
 /**
  * Pantalan's share of a tile's figure: a quieter second line on the
- * Node's scale, and what the tooltip says for each point.
+ * Node's scale, and what the tooltip says at each point. Entry for entry
+ * with the Node's values; null where Pantalan had no reading, which the
+ * line skips.
  */
-export type SparklinePart = { label: string; values: number[]; tips: string[] };
+export type PantalanSeries = { values: (number | null)[]; tips: (string | null)[] };
 
 /**
  * A ratio series (0..1, oldest first) that shows the value under the
  * pointer. Scaled to its peak, which it names, so a quiet line still
- * shows its shape instead of lying flat on a 0–100% scale. A `part` is
- * drawn under it on the same scale, and the tooltip then names both.
+ * shows its shape instead of lying flat on a 0–100% scale. `pantalan`
+ * is drawn under it on the same scale, and the tooltip then names both.
  */
 export function Sparkline({
   label,
   values,
-  part,
+  pantalan,
 }: {
   label: string;
   values: number[];
-  part?: SparklinePart;
+  pantalan?: PantalanSeries;
 }) {
   const offset = historyLen - values.length;
-  const partOffset = historyLen - (part?.values.length ?? 0);
-  const data = Array.from({ length: historyLen - Math.min(offset, partOffset) }, (_, i) => {
-    const slot = Math.min(offset, partOffset) + i;
-    return {
-      slot,
-      value: values[slot - offset],
-      part: part?.values[slot - partOffset],
-      tip: part?.tips[slot - partOffset],
-    };
-  });
+  const data = values.map((value, i) => ({
+    slot: offset + i,
+    value,
+    pantalan: pantalan?.values[i] ?? null,
+    tip: pantalan?.tips[i] ?? null,
+  }));
   // The scale stays fitted to the Node's line.
   const peak = Math.max(0, ...values);
   // Some headroom, and never under 5%, so idle noise doesn't fill the box.
@@ -54,7 +52,7 @@ export function Sparkline({
         aria-hidden
         className={cn(
           chartClass,
-          "mt-1 h-7 w-full [&_.recharts-line-curve]:stroke-primary [&_.part_.recharts-line-curve]:stroke-muted-foreground",
+          "mt-1 h-7 w-full [&_.recharts-line-curve]:stroke-primary [&_.pantalan_.recharts-line-curve]:stroke-muted-foreground",
         )}
       >
         <ResponsiveContainer
@@ -78,11 +76,11 @@ export function Sparkline({
               activeDot={{ r: 3 }}
               isAnimationActive={false}
             />
-            {part && (
+            {pantalan && (
               // No signal colour: Pantalan is part of the Node, not a state.
               <Line
-                className="part"
-                dataKey="part"
+                className="pantalan"
+                dataKey="pantalan"
                 type="linear"
                 strokeWidth={1}
                 dot={false}
@@ -95,13 +93,11 @@ export function Sparkline({
               content={({ active, payload }) => {
                 const point = payload?.[0]?.payload as (typeof data)[number] | undefined;
                 if (!active || typeof point?.value !== "number") return null;
-                if (!part) return <ChartTip>{formatPercent(point.value)}</ChartTip>;
+                if (!pantalan) return <ChartTip>{formatPercent(point.value)}</ChartTip>;
                 return (
                   <ChartTip>
                     <span className="block">Node {formatPercent(point.value)}</span>
-                    <span className="block">
-                      {part.label} {point.tip ?? "–"}
-                    </span>
+                    <span className="block">Pantalan {point.tip ?? "–"}</span>
                   </ChartTip>
                 );
               }}

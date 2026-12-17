@@ -473,6 +473,6 @@ func serveWithEngine(t *testing.T, fp *fakeProc) (*running, *browser, *fakeEngin
 	t.Helper()
 	world := fp.world(t)
 	fe := newFakeEngine(t, world.DockerSocket)
-	s, b := serveNodeOverview(t, fp, world)
+	s, b := serveNodeOverview(t, world)
 	return s, b, fe
 }

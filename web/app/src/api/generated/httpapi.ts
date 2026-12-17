@@ -567,20 +567,21 @@ export interface PantalanTile {
    */
   memory_used: number /* uint64 */;
   /**
-   * MemoryHistory is MemoryUsed of each sample in the ring that read
-   * it, oldest first.
+   * MemoryHistory is MemoryUsed of each sample in the ring, oldest
+   * first, entry for entry with MemoryTile's History; null for a sample
+   * that couldn't read it.
    */
-  memory_history: number /* uint64 */[];
+  memory_history: (number /* uint64 */ | null)[];
   /**
    * CPURatio is its share of all CPUs since the previous sample, 0..1,
    * as CPUTile's Ratio; missing until two samples have read it.
    */
   cpu_ratio?: number /* float64 */;
   /**
-   * CPUHistory is CPURatio of each sample in the ring that has one,
-   * oldest first.
+   * CPUHistory is CPURatio of the same samples as CPUTile's History,
+   * entry for entry; null for a sample without one.
    */
-  cpu_history: number /* float64 */[];
+  cpu_history: (number /* float64 */ | null)[];
 }
 /**
  * CPUTile is the busy share of all CPUs.

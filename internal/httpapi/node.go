@@ -137,23 +137,24 @@ func (n nodeRead) hostInfo() (_ *NodeHostInfo, hostErr string) {
 		host.PantalanError = snap.PantalanErr.Error()
 	}
 	if latest.HasPantalan {
-		host.Pantalan = &PantalanTile{MemoryUsed: latest.Pantalan.MemoryUsed, MemoryHistory: []uint64{}, CPUHistory: []float64{}}
+		host.Pantalan = &PantalanTile{MemoryUsed: latest.Pantalan.MemoryUsed, MemoryHistory: []*uint64{}, CPUHistory: []*float64{}}
 		if latest.HasPantalanCPU {
 			r := latest.PantalanCPUPercent / 100
 			host.Pantalan.CPURatio = &r
 		}
 	}
 	for _, s := range snap.History {
-		if s.HasPantalan && host.Pantalan != nil {
-			host.Pantalan.MemoryHistory = append(host.Pantalan.MemoryHistory, s.Pantalan.MemoryUsed)
-		}
-		if s.HasPantalanCPU && host.Pantalan != nil {
-			host.Pantalan.CPUHistory = append(host.Pantalan.CPUHistory, s.PantalanCPUPercent/100)
-		}
 		if s.HasCPU {
 			host.CPU.History = append(host.CPU.History, s.CPUPercent/100)
 		}
 		host.Memory.History = append(host.Memory.History, ratio(s.Memory.Used(), s.Memory.Total))
+		// Pantalan's histories keep step with the Node's, entry for entry.
+		if p := host.Pantalan; p != nil {
+			p.MemoryHistory = append(p.MemoryHistory, orNull(s.Pantalan.MemoryUsed, s.HasPantalan))
+			if s.HasCPU {
+				p.CPUHistory = append(p.CPUHistory, orNull(s.PantalanCPUPercent/100, s.HasPantalanCPU))
+			}
+		}
 	}
 	for _, d := range disks {
 		host.Disks = append(host.Disks, DiskTile{Path: d.Path, Total: d.Total, Free: d.Free})
@@ -175,6 +176,14 @@ func dockerTile(n nodeRead) DockerTile {
 		}
 	}
 	return DockerTile{Reachable: true, Version: n.docker.Info.ServerVersion, Containers: counts}
+}
+
+// orNull is v, or nil (null in JSON) when the sample has no such reading.
+func orNull[T any](v T, ok bool) *T {
+	if !ok {
+		return nil
+	}
+	return &v
 }
 
 // ratio is part as a share of whole, 0 when whole is.
