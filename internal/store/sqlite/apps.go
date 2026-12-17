@@ -102,6 +102,14 @@ func (s *Store) UpdateDomain(ctx context.Context, appID string, d domain.Domain)
 	return touchedRow(res, fmt.Errorf("domain %s of app %s: %w", d.Hostname, appID, domain.ErrNotFound))
 }
 
+func (s *Store) SetManualDNSRecord(ctx context.Context, hostname string, manual bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE domains SET manual_dns_record = ? WHERE hostname = ?`, manual, hostname)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("domain %s: %w", hostname, domain.ErrNotFound))
+}
+
 // RemoveDomain removes hostname, in any case, from the Domains of the App
 // with ID appID.
 func (s *Store) RemoveDomain(ctx context.Context, appID, hostname string) error {

@@ -300,3 +300,104 @@ func TestSSLModeReadsTheZonesSSLSettingWithTheToken(t *testing.T) {
 		t.Errorf("asked %q, want %q", asked, want)
 	}
 }
+
+func TestZoneRecordsReadMXPrioritiesAndSRVAndCAAPartsFromTheirData(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/zones/z1/dns_records" || r.URL.Query().Get("page") != "1" {
+			refuse(w, http.StatusNotFound, 7003, "No route for the URI")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"success":true,"errors":[],"result":[
+			{"id":"a1","type":"A","name":"shop.example.com","content":"203.0.113.7","ttl":1,"proxied":false,"comment":"managed by Pantalan"},
+			{"id":"mx1","type":"MX","name":"example.com","content":"mail.example.com","ttl":300,"priority":10,"comment":null},
+			{"id":"srv1","type":"SRV","name":"_sip._tcp.example.com","content":"5 443 sip.example.com","ttl":1,"data":{"priority":20,"weight":5,"port":443,"target":"sip.example.com"}},
+			{"id":"caa1","type":"CAA","name":"example.com","content":"0 issue letsencrypt.org","ttl":1,"data":{"flags":0,"tag":"issue","value":"letsencrypt.org"}}
+		],"result_info":{"total_pages":1}}`)
+	})
+
+	got, err := c.ZoneRecords(t.Context(), "tok", "z1")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.ZoneRecord{
+		{ID: "a1", Type: "A", Name: "shop.example.com", Content: "203.0.113.7", TTL: 1, Kept: true},
+		{ID: "mx1", Type: "MX", Name: "example.com", Content: "mail.example.com", TTL: 300, Priority: 10},
+		{ID: "srv1", Type: "SRV", Name: "_sip._tcp.example.com", Content: "5 443 sip.example.com", TTL: 1, Priority: 20},
+		{ID: "caa1", Type: "CAA", Name: "example.com", Content: `0 issue "letsencrypt.org"`, TTL: 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("records = %+v, want %+v", got, want)
+	}
+}
+
+// recordWrites answers every write of a record with the record it was
+// sent, recording each request's method, path and body.
+func recordWrites(t *testing.T, sent *[]string) *cloudflare.Client {
+	return newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*sent = append(*sent, r.Method+" "+r.URL.Path+" "+string(body))
+		answer(w, http.StatusOK, `{"id":"rec1","type":"SRV","name":"_sip._tcp.example.com","ttl":1,"data":{"priority":20,"weight":5,"port":443,"target":"sip.example.com"}}`)
+	})
+}
+
+func TestCreateZoneRecordSendsAnSRVRecordsPartsAsDataAndNoMarker(t *testing.T) {
+	var sent []string
+	c := recordWrites(t, &sent)
+
+	made, err := c.CreateZoneRecord(t.Context(), "tok", "z1",
+		domain.ZoneRecord{Type: "SRV", Name: "_sip._tcp.example.com", Content: "5 443 sip.example.com", TTL: 1, Priority: 20})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `POST /zones/z1/dns_records {"type":"SRV","name":"_sip._tcp.example.com","ttl":1,"proxied":false,"data":{"priority":20,"weight":5,"port":443,"target":"sip.example.com"}}`
+	if len(sent) != 1 || strings.TrimSpace(sent[0]) != want {
+		t.Errorf("sent %q, want %q", sent, want)
+	}
+	if made.ID != "rec1" || made.Content != "5 443 sip.example.com" || made.Priority != 20 {
+		t.Errorf("made = %+v", made)
+	}
+}
+
+func TestUpdateZoneRecordPatchesItAndTakesPantalansMarkerOffAKeptOne(t *testing.T) {
+	var sent []string
+	c := recordWrites(t, &sent)
+
+	_, err1 := c.UpdateZoneRecord(t.Context(), "tok", "z1", domain.ZoneRecord{ID: "a1", Type: "A", Name: "shop.example.com", Content: "198.51.100.9", TTL: 1, Kept: true})
+	_, err2 := c.UpdateZoneRecord(t.Context(), "tok", "z1", domain.ZoneRecord{ID: "mx1", Type: "MX", Name: "example.com", Content: "mail.example.com", TTL: 1, Priority: 10})
+
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	want := []string{
+		`PATCH /zones/z1/dns_records/a1 {"type":"A","name":"shop.example.com","content":"198.51.100.9","ttl":1,"proxied":false,"comment":""}`,
+		`PATCH /zones/z1/dns_records/mx1 {"type":"MX","name":"example.com","content":"mail.example.com","ttl":1,"proxied":false,"priority":10}`,
+	}
+	for i := range sent {
+		sent[i] = strings.TrimSpace(sent[i])
+	}
+	if !reflect.DeepEqual(sent, want) {
+		t.Errorf("sent %q, want %q", sent, want)
+	}
+}
+
+func TestARecordCloudflareRefusesIsInvalidAndOneItLacksIsNotFound(t *testing.T) {
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			refuse(w, http.StatusNotFound, 81044, "Record does not exist.")
+			return
+		}
+		refuse(w, http.StatusBadRequest, 81053, "An A, AAAA, or CNAME record with that host already exists.")
+	})
+
+	_, err := c.CreateZoneRecord(t.Context(), "tok", "z1", domain.ZoneRecord{Type: "CNAME", Name: "shop.example.com", Content: "shops.example.net", TTL: 1})
+	var field *domain.FieldError
+	if !errors.As(err, &field) || field.Field != "content" || !strings.Contains(field.Msg, "already exists") {
+		t.Errorf("refused create: %v, want a FieldError on content saying why", err)
+	}
+	if _, err := c.ZoneRecord(t.Context(), "tok", "z1", "gone"); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("record not there: %v, want ErrNotFound", err)
+	}
+}

@@ -43,6 +43,10 @@ type AppRepository interface {
 	// ID appID. It returns domain.ErrNotFound when the App has no such
 	// Domain.
 	RemoveDomain(ctx context.Context, appID, hostname string) error
+	// SetManualDNSRecord sets whether the Admin sets Domain hostname's DNS
+	// record by hand (domain.Domain.ManualDNSRecord). It returns
+	// domain.ErrNotFound when no App has that Domain.
+	SetManualDNSRecord(ctx context.Context, hostname string, manual bool) error
 	// AddVolume adds v to the App with ID appID. It returns
 	// domain.ErrNotFound when there is no such App.
 	AddVolume(ctx context.Context, appID string, v domain.Volume) error
@@ -649,6 +653,19 @@ type Cloudflare interface {
 	WriteRecord(ctx context.Context, token, zoneID, id, hostname, ip string, proxied bool) error
 	// DeleteRecord deletes the record with ID id.
 	DeleteRecord(ctx context.Context, token, zoneID, id string) error
+	// ZoneRecords are every DNS record of zone zoneID, every page of them.
+	ZoneRecords(ctx context.Context, token, zoneID string) ([]domain.ZoneRecord, error)
+	// ZoneRecord is the record of zone zoneID with ID id; domain.ErrNotFound
+	// when there is none.
+	ZoneRecord(ctx context.Context, token, zoneID, id string) (domain.ZoneRecord, error)
+	// CreateZoneRecord creates r in zone zoneID, unmarked, and answers it as
+	// Cloudflare holds it. A record Cloudflare refuses is a
+	// domain.InvalidField of "content".
+	CreateZoneRecord(ctx context.Context, token, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error)
+	// UpdateZoneRecord changes the record of zone zoneID with ID r.ID to r,
+	// leaving its comment and tags, but taking Pantalan's marker off it
+	// when r.Kept, and answers it as CreateZoneRecord does.
+	UpdateZoneRecord(ctx context.Context, token, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error)
 	// SSLMode reads zone zoneID's SSL mode; nothing writes it.
 	SSLMode(ctx context.Context, token, zoneID string) (domain.CloudflareSSLMode, error)
 	// SignOriginCertificate has Cloudflare sign csr, in PEM, as a

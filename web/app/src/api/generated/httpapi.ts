@@ -1226,3 +1226,25 @@ export interface UpdateVolumeRequest {
 export interface AppVolume extends domain.Volume {
   storage_used: number /* int64 */;
 }
+
+//////////
+// source: zones.go
+
+/**
+ * ZoneRecordRequest is the body of POST /api/v1/zones/{zone}/records and
+ * of PUT /api/v1/zones/{zone}/records/{id}: a DNS record of the Zone
+ * named zone, as domain.ZoneRecord says, of one of
+ * domain.EditableRecordTypes. A TTL left out is automatic. Each answers
+ * the record as Cloudflare holds it (a domain.ZoneRecord), and GET
+ * /api/v1/zones/{zone}/records answers every record of the Zone. A Zone
+ * the Cloudflare Connection doesn't see is a 404; Cloudflare unreachable
+ * is a 502.
+ */
+export interface ZoneRecordRequest {
+  type: string;
+  name: string;
+  content: string;
+  ttl: number /* int */;
+  priority: number /* int */;
+  proxied: boolean;
+}

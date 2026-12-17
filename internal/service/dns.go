@@ -277,6 +277,42 @@ func describeConflict(records []CloudflareRecord) string {
 	return strings.Join(said, " and ")
 }
 
+// EditRecords makes edit, the Admin's change of a Zone's records, between
+// Pantalan's own changes of them, then settles the Domains it touched,
+// as edit says: unkept is the Domain whose kept A record it changed or
+// deleted, which turns set by hand (ADR 0016), and names are the
+// hostnames whose A, AAAA or CNAME records it changed, whose Domains are
+// kept again: their records may be in conflict now, or no longer. A
+// Domain the Admin already sets by hand is left as it is.
+func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string, names []string, err error)) error {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	unkept, names, err := edit()
+	if err != nil {
+		return err
+	}
+	for _, name := range append([]string{unkept}, names...) {
+		if name == "" {
+			continue
+		}
+		_, d, err := appWithDomain(ctx, s.apps, name)
+		if errors.Is(err, domain.ErrNotFound) || err == nil && d.ManualDNSRecord {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if name != unkept {
+			s.keepAfter(ctx, name, 0, false)
+			continue
+		}
+		if err := s.apps.SetManualDNSRecord(ctx, name, true); err != nil {
+			return err
+		}
+		s.set(name, nil)
+	}
+	return nil
+}
+
 // KeepAll is Keep for every Domain of every App but those whose record
 // the Admin kept (domain.Domain.ManualDNSRecord), as when the Cloudflare
 // Connection is set up or its token replaced: a Domain in a zone it no

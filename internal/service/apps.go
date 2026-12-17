@@ -271,7 +271,8 @@ func (s *AppService) RetryCertificate(ctx context.Context, appID, hostname strin
 
 // ReplaceDNSRecord replaces the records in conflict of the Domain
 // hostname, whatever its case, of the App with ID appID with the A record
-// Pantalan keeps (see DNSService.Replace), and returns the App.
+// Pantalan keeps (see DNSService.Replace), and returns the App. A Domain
+// the Admin set by hand is Pantalan's to keep again (ADR 0016).
 func (s *AppService) ReplaceDNSRecord(ctx context.Context, appID, hostname string) (domain.App, error) {
 	app, err := s.apps.GetApp(ctx, appID)
 	if err != nil {
@@ -280,6 +281,11 @@ func (s *AppService) ReplaceDNSRecord(ctx context.Context, appID, hostname strin
 	d, ok := domain.FindDomain(app.Domains, strings.ToLower(hostname))
 	if !ok {
 		return domain.App{}, fmt.Errorf("domain %s of app %s: %w", hostname, appID, domain.ErrNotFound)
+	}
+	if d.ManualDNSRecord {
+		if err := s.apps.SetManualDNSRecord(ctx, d.Hostname, false); err != nil {
+			return domain.App{}, err
+		}
 	}
 	s.dns.Replace(ctx, d.Hostname)
 	return s.Get(ctx, appID)
