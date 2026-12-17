@@ -78,7 +78,11 @@ type Edges struct {
 	// BuildNodeSocket; "" serves none.
 	BuildNodeBuilders map[domain.BuildType]service.Builder
 	BuildNodeSocket   string
-	Runtime           Runtime
+	// PinnedContainers are the Build Node's containers on images pinned
+	// in Pantalan's code, put back on their pins before a build there;
+	// nil checks none.
+	PinnedContainers service.PinnedContainers
+	Runtime          Runtime
 	// AppNodeDocker is the Docker of added App Node id, which Pantalan
 	// serves, through its Node agent's link, on the unix socket socket in
 	// the directory AppNodeSockets.
@@ -269,7 +273,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.PinnedContainers),
 		Runtime:       runtime,
 		Runtimes:      runtimes,
 		Health:        e.Health,

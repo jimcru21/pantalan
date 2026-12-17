@@ -163,6 +163,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
 		},
+		PinnedContainers: buildNode,
 		BuildNodeBuilders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{On: buildNode},
 			domain.BuildRailpack:   build.Railpack{On: buildNode},
