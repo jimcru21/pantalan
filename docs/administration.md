@@ -181,8 +181,8 @@ Deployments it rebuilds and rolls back to included; until then, and with
 none, builds run on this Node as before. An App whose Source is an Image
 is pulled on this Node as before. Pantalan still fetches the repository
 and runs `railpack prepare` here, so a GitHub Connection's token never
-leaves this Node; the checkout, a Railpack build's secrets (the App's env
-vars) and the build's output cross the Node agent's link, and the
+leaves this Node; the checkout, the build's secrets (the App's env vars)
+and the build's output cross the Node agent's link, and the
 Deployment Log reads as before, starting with `==> building on the Build
 Node <its hostname>`.
 
@@ -199,6 +199,8 @@ Node <its hostname>`.
   limits, which scale with the server's disk; Pantalan prunes nothing
   there.
 - **Concurrency** is unchanged: up to `PANTALAN_WORKERS` builds at once.
+  A build still running an hour after it started fails its Deployment
+  and stops on the Build Node, as on this Node.
   A build Pantalan stops, by stopping or restarting, stops on the Build
   Node too, and its Deployment is marked failed at startup as before.
 

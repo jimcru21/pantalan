@@ -97,8 +97,8 @@ func TestDockerfileBuildsOnTheBuildNodeLoadTheirImageThroughItsBuilder(t *testin
 	}
 
 	want := append(slices.Clone(pointsAtTheBuildNode),
-		"BUILDX_BUILDER=pantalan-build-node build --file "+src+"/Dockerfile --tag app:1 --load "+src,
-		"BUILDX_BUILDER=pantalan-build-node build --file "+src+"/Dockerfile --tag app:2 --load "+src)
+		"BUILDX_BUILDER=pantalan-build-node build --file "+src+"/Dockerfile --build-arg PANTALAN_ENV_HASH="+sha256Empty+" --tag app:1 --load "+src,
+		"BUILDX_BUILDER=pantalan-build-node build --file "+src+"/Dockerfile --build-arg PANTALAN_ENV_HASH="+sha256Empty+" --tag app:2 --load "+src)
 	if got := lines(t, filepath.Join(dir, "docker.calls")); !slices.Equal(got, want) {
 		t.Errorf("docker calls =\n%q\nwant\n%q", got, want)
 	}

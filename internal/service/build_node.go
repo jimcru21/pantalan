@@ -74,17 +74,16 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	defer done()
 	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
 	end := b.nodes.measure()
-	defer func() { fmt.Fprintf(req.Logs, "==> the build on the Build Node %s took %s\n", name, end()) }()
+	defer func() { fmt.Fprintf(req.Logs, "==> the build on the Build Node %s moved %s\n", name, end()) }()
 	return b.onBuildNode.Build(ctx, req)
 }
 
-// measure starts measuring a build on the Build Node. end says how long
-// it took and the bytes it sent to and received from the Build Node's
-// Docker, which cross the Node agent's link. Connections
+// measure starts measuring a build on the Build Node. end says the
+// bytes it sent to and received from the Build Node's Docker, which cross the Node agent's link. Connections
 // aren't tied to a build, so those of builds that overlapped it count
 // too, and end says so.
 func (s *NodeService) measure() (end func() string) {
-	start, sent, received := time.Now(), s.linkSent.Load(), s.linkReceived.Load()
+	sent, received := s.linkSent.Load(), s.linkReceived.Load()
 	s.mu.Lock()
 	overlapped := s.buildsRunning > 0
 	s.buildsRunning++
@@ -96,7 +95,7 @@ func (s *NodeService) measure() (end func() string) {
 		s.buildsRunning--
 		overlapped = overlapped || s.buildsStarted > started
 		s.mu.Unlock()
-		line := fmt.Sprintf("%s: %s sent to it and %s received from it", time.Since(start).Round(100*time.Millisecond),
+		line := fmt.Sprintf("%s to it and %s from it",
 			humanize.Bytes(uint64(s.linkSent.Load()-sent)), humanize.Bytes(uint64(s.linkReceived.Load()-received)))
 		if overlapped {
 			line += " (shared with other builds on the Build Node at the time)"

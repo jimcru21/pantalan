@@ -4,6 +4,7 @@ package build
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -13,8 +14,10 @@ import (
 )
 
 // Dockerfile builds with the App's Dockerfile: by default the one at the
-// root of the repository, with its folder as the build context. On the
-// Build Node, when On is set.
+// root of the repository, with its folder as the build context. The
+// App's env vars are build secrets, as for Railpack, and their hash is
+// the PANTALAN_ENV_HASH build argument (ADR 0018). On the Build Node,
+// when On is set.
 type Dockerfile struct{ On *BuildNode }
 
 func (d Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
@@ -25,8 +28,9 @@ func (d Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
 	if err := inCheckout(req.Dir, buildContext, "build context"); err != nil {
 		return err
 	}
-	args := dockerBuildArgs(req)
-	var env []string // nil: Pantalan's own
+	s := secretsOf(req.Env)
+	args := dockerBuildArgs(req, append([]string{"--build-arg", "PANTALAN_ENV_HASH=" + s.hash}, s.args...)...)
+	env := os.Environ()
 	if d.On != nil {
 		var err error
 		if env, err = d.On.env(ctx); err != nil {
@@ -37,7 +41,7 @@ func (d Dockerfile) Build(ctx context.Context, req service.BuildRequest) error {
 		args = slices.Insert(args, len(args)-1, "--load")
 	}
 	build := exec.CommandContext(ctx, "docker", args...)
-	build.Env = env
+	build.Env = append(env, s.env...)
 	return execx.Stream(build, req.Logs)
 }
 
@@ -54,12 +58,14 @@ func dockerPaths(req service.BuildRequest) (file, buildContext string) {
 	return file, buildContext
 }
 
-func dockerBuildArgs(req service.BuildRequest) []string {
+// dockerBuildArgs are docker build's arguments, with extra before the tag.
+func dockerBuildArgs(req service.BuildRequest, extra ...string) []string {
 	file, buildContext := dockerPaths(req)
 	args := []string{"build", "--file", filepath.Join(req.Dir, file)}
 	if req.BuildStage != "" {
 		args = append(args, "--target="+req.BuildStage)
 	}
+	args = append(args, extra...)
 	return append(args, "--tag", req.Image, filepath.Join(req.Dir, buildContext))
 }
 
