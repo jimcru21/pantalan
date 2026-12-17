@@ -131,7 +131,8 @@ export function Modal({
       aria-describedby={described ? descriptionId : undefined}
       onClose={onClose}
       className={cn(
-        "m-auto rounded-md border bg-card p-0 text-foreground shadow-dialog backdrop:bg-black/40",
+        // whitespace-normal: a dialog opened from a table Cell would inherit its nowrap.
+        "m-auto rounded-md border bg-card p-0 whitespace-normal text-foreground shadow-dialog backdrop:bg-black/40",
         widths[width],
       )}
     >
