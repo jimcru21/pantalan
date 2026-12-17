@@ -304,6 +304,23 @@ func TestSSLModeReadsTheZonesSSLSettingWithTheToken(t *testing.T) {
 	}
 }
 
+func TestSetSSLModeWritesTheZonesSSLSettingWithTheToken(t *testing.T) {
+	var asked []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+" "+string(body))
+		answer(w, http.StatusOK, `{"id":"ssl","value":"strict","editable":true,"modified_on":"2026-12-17T09:00:00Z"}`)
+	})
+
+	if err := c.SetSSLMode(t.Context(), "cf-token", "z1", domain.SSLModeStrict); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{`PATCH /zones/z1/settings/ssl Bearer cf-token {"value":"strict"}`}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("asked %q, want %q", asked, want)
+	}
+}
+
 func TestZoneRecordsReadMXPrioritiesAndSRVAndCAAPartsFromTheirData(t *testing.T) {
 	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/zones/z1/dns_records" || r.URL.Query().Get("page") != "1" {
