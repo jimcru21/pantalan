@@ -137,11 +137,7 @@ export function DeploymentLink({
                 />
               )}
               {isCancellable(d) && (
-                <CancelButton
-                  appId={d.app_id}
-                  deploymentId={d.id}
-                  className={buttonClass.secondary}
-                />
+                <CancelButton appId={d.app_id} deploymentId={d.id} className={buttonClass.danger} />
               )}
               <Link to={page} className={buttonClass.secondary}>
                 Open Deployment page

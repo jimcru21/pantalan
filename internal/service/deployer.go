@@ -310,11 +310,11 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 func (d *Deployer) takeUp(ctx context.Context, dep *domain.Deployment, c cancelRun) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	now, err := d.deps.Deployments.GetDeployment(ctx, dep.ID)
-	if err != nil || now.Status == domain.DeploymentCancelled {
+	stored, err := d.deps.Deployments.GetDeployment(ctx, dep.ID)
+	if err != nil || stored.Status == domain.DeploymentCancelled {
 		return false, err
 	}
-	*dep = now
+	*dep = stored
 	d.cancels[dep.ID] = c
 	return true, nil
 }
@@ -360,7 +360,7 @@ func (d *Deployer) Cancel(ctx context.Context, appID, deploymentID string) (doma
 	dep, err := d.Get(ctx, appID, deploymentID)
 	if err == nil && dep.Status != domain.DeploymentCancelled {
 		// Its run ended some other way just as it was cancelled.
-		err = alreadyEnded(dep)
+		err = notCancellable(dep)
 	}
 	return dep, err
 }
@@ -379,7 +379,7 @@ func (d *Deployer) cancel(ctx context.Context, id string) (ended <-chan struct{}
 		return nil, err
 	}
 	if dep.Status != domain.DeploymentQueued {
-		return nil, alreadyEnded(dep)
+		return nil, notCancellable(dep)
 	}
 	now := d.now().UTC()
 	dep.Status, dep.FinishedAt = domain.DeploymentCancelled, &now
@@ -389,8 +389,8 @@ func (d *Deployer) cancel(ctx context.Context, id string) (ended <-chan struct{}
 	return nil, nil
 }
 
-// alreadyEnded refuses to cancel dep, past where it can be.
-func alreadyEnded(dep domain.Deployment) error {
+// notCancellable refuses to cancel dep: it has reached starting, or ended.
+func notCancellable(dep domain.Deployment) error {
 	return fmt.Errorf("%w: the Deployment is already %s", domain.ErrConflict, dep.Status)
 }
 

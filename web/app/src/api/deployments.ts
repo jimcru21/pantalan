@@ -11,8 +11,8 @@ export const deploymentKey = (appId: string, id: string) =>
 /**
  * One of an App's Deployments, by ID. Polled every 2 s while it's queued,
  * building or starting; the polling stops once it's live, failed,
- * superseded or cancelled. An unknown ID (or another App's Deployment) fails at once
- * with a 404 (isNotFound).
+ * superseded or cancelled. An unknown ID (or another App's Deployment)
+ * fails at once with a 404 (isNotFound).
  */
 export function useDeployment(appId: string, id: string) {
   return useQuery({

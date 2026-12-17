@@ -108,7 +108,8 @@ export function AppStatus({
 /**
  * A Deployment's status as a badge: green when live, red when failed, the
  * in-progress colour with a spinner on the way there, grey once
- * superseded or cancelled. With no status, the App has never been deployed.
+ * superseded or cancelled. With no status, the App has never been
+ * deployed.
  */
 export function DeploymentStatus({
   status,

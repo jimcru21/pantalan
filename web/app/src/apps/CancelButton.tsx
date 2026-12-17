@@ -3,13 +3,14 @@ import { buttonClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 
 /**
- * Cancels a queued or building Deployment, at once: no confirmation. A
- * refused cancel says why next to the button.
+ * Cancels a queued or building Deployment, at once: no confirmation. It
+ * stops a build, so it's a danger button. A refused cancel says why next
+ * to the button.
  */
 export function CancelButton({
   appId,
   deploymentId,
-  className = buttonClass.small,
+  className = buttonClass.dangerSmall,
 }: {
   appId: string;
   deploymentId: string;
