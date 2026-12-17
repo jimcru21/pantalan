@@ -149,7 +149,15 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
     "replace_dns_record",
   ]);
   const serving = app.domains.filter((d) => !d.redirect_to).map((d) => d.hostname);
-  const zone = zoneOf(useCloudflareConnection().data?.connection?.zones ?? [], hostname);
+  const [picked, setAuthority] = useState(AuthorityLetsEncrypt);
+  const connection = useCloudflareConnection().data?.connection;
+  const zone = zoneOf(connection?.zones ?? [], hostname);
+  // Cloudflare Origin CA, picked, falls back to Let's Encrypt while the
+  // hostname makes it unavailable.
+  const authority =
+    picked === AuthorityCloudflareOriginCA && originCAUnavailable(connection, hostname)
+      ? AuthorityLetsEncrypt
+      : picked;
 
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
   // the Public IP of the App's App Node needs no DNS setup.
@@ -160,6 +168,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
       onSuccess: () => {
         setHostname("");
         setRedirectTo("");
+        setAuthority(AuthorityLetsEncrypt);
       },
       onError: (err) =>
         err instanceof ApiError && err.field === "replace_dns_record"
@@ -170,7 +179,11 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    addDomain({ hostname, ...(redirectTo && { redirect_to: redirectTo }) });
+    addDomain({
+      hostname,
+      ...(redirectTo && { redirect_to: redirectTo }),
+      certificate_authority: authority,
+    });
   }
 
   const columns = "grid gap-2 sm:grid-cols-[minmax(0,1fr)_1.25rem_minmax(0,15rem)] sm:items-center";
@@ -274,6 +287,28 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
                     Redirect to {h}
                   </option>
                 ))}
+              </select>
+            )}
+          </Field>
+        </div>
+        <div className="sm:max-w-60">
+          <Field
+            label="Certificate authority"
+            hint={
+              authority === AuthorityCloudflareOriginCA
+                ? "Proxied through Cloudflare, and puts the whole zone on Full (strict)"
+                : "DNS only"
+            }
+          >
+            {(c) => (
+              <select
+                {...c}
+                name="certificate_authority"
+                value={authority}
+                onChange={(e) => setAuthority(e.target.value)}
+                className={cn(inputClass, "h-10 bg-secondary")}
+              >
+                <AuthorityOptions originCA={originCAUnavailable(connection, hostname)} />
               </select>
             )}
           </Field>
@@ -554,12 +589,7 @@ function DomainRow({
           onChange={(e) => change({ certificate_authority: e.target.value })}
           className={cn(inputClass, "h-8 w-auto shrink-0 bg-transparent px-2 py-0 text-meta")}
         >
-          <option value={AuthorityNone}>None</option>
-          <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
-          <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
-          <option value={AuthorityCloudflareOriginCA} disabled={!!originCA}>
-            {originCA ? `Cloudflare Origin CA: ${originCA}` : "Cloudflare Origin CA"}
-          </option>
+          <AuthorityOptions originCA={originCA} />
         </select>
         <input
           type="checkbox"
@@ -607,7 +637,7 @@ function DomainRow({
         {d.cloudflare_ssl_mode === SSLModeUnchecked ? (
           <span className="basis-full pb-1 text-meta text-muted-foreground">
             Couldn't check Cloudflare's SSL mode for this zone; it needs to be Full (strict). Give
-            the Cloudflare token Zone Settings Read to check it.
+            the Cloudflare token Zone Settings Edit so Pantalan can check and set it.
           </span>
         ) : (
           d.cloudflare_ssl_mode &&
@@ -767,7 +797,7 @@ function effectOf(hostname: string, c: UpdateDomainRequest): string {
     said.push("It gets a staging Certificate, which browsers don't trust.");
   if (c.certificate_authority === AuthorityCloudflareOriginCA)
     said.push(
-      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy. Its whole zone goes on Cloudflare's Full (strict) SSL mode.",
     );
   return said.join(" ");
 }
@@ -1058,6 +1088,23 @@ function Wires({
         </g>
       ))}
     </svg>
+  );
+}
+
+/**
+ * The Certificate authorities to pick from, Cloudflare Origin CA disabled
+ * with originCA, the reason it is unavailable, when there is one.
+ */
+function AuthorityOptions({ originCA }: { originCA: string }) {
+  return (
+    <>
+      <option value={AuthorityNone}>None</option>
+      <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
+      <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
+      <option value={AuthorityCloudflareOriginCA} disabled={!!originCA}>
+        {originCA ? `Cloudflare Origin CA: ${originCA}` : "Cloudflare Origin CA"}
+      </option>
+    </>
   );
 }
 

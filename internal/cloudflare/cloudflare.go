@@ -73,11 +73,11 @@ func (c *Client) CheckToken(ctx context.Context, token string) (domain.Cloudflar
 		method, path string
 		body         any
 	}{
-		// The Edit probes write a body Cloudflare refuses as invalid, so
-		// they change nothing; Read would let a GET through.
+		// The probes write a body Cloudflare refuses as invalid, so they
+		// change nothing; Read would let a GET through.
 		{domain.CloudflareDNSEdit, http.MethodPost, "/zones/{zone}/dns_records", map[string]string{"type": "A"}},
 		{domain.CloudflareSSLEdit, http.MethodPost, "/certificates", map[string]string{"request_type": "origin-rsa"}},
-		{domain.CloudflareZoneSettingsRead, http.MethodGet, "/zones/{zone}/settings/ssl", nil},
+		{domain.CloudflareZoneSettingsEdit, http.MethodPatch, "/zones/{zone}/settings/ssl", map[string]string{"value": "invalid"}},
 	}
 	for _, p := range probes {
 		if len(conn.Zones) == 0 {
@@ -276,6 +276,12 @@ func (c *Client) SSLMode(ctx context.Context, token, zoneID string) (domain.Clou
 	}
 	_, err := c.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(zoneID)+"/settings/ssl", token, nil, &out)
 	return out.Value, err
+}
+
+func (c *Client) SetSSLMode(ctx context.Context, token, zoneID string, mode domain.CloudflareSSLMode) error {
+	var out json.RawMessage
+	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zoneID)+"/settings/ssl", token, map[string]domain.CloudflareSSLMode{"value": mode}, &out)
+	return err
 }
 
 // originValidity is the days a Cloudflare Origin CA certificate is

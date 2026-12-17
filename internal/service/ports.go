@@ -666,8 +666,10 @@ type Cloudflare interface {
 	// leaving its comment and tags, but taking Pantalan's marker off it
 	// when r.Kept, and answers it as CreateZoneRecord does.
 	UpdateZoneRecord(ctx context.Context, token, zoneID string, r domain.ZoneRecord) (domain.ZoneRecord, error)
-	// SSLMode reads zone zoneID's SSL mode; nothing writes it.
+	// SSLMode reads zone zoneID's SSL mode.
 	SSLMode(ctx context.Context, token, zoneID string) (domain.CloudflareSSLMode, error)
+	// SetSSLMode sets zone zoneID's SSL mode, which covers the whole zone.
+	SetSSLMode(ctx context.Context, token, zoneID string, mode domain.CloudflareSSLMode) error
 	// SignOriginCertificate has Cloudflare sign csr, in PEM, as a
 	// Cloudflare Origin CA certificate for hostname valid for 15 years,
 	// and returns it in PEM.

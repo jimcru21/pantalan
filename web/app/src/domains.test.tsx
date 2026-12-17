@@ -91,6 +91,7 @@ describe("an App's Domains tab", () => {
     const post = calls.find((c) => c.method === "POST" && c.path === "/api/v1/apps/app7/domains");
     expect(await post?.request.json()).toEqual({
       hostname: "Shop.Example.net",
+      certificate_authority: "letsencrypt",
     } satisfies AddDomainRequest);
   });
 
@@ -337,6 +338,7 @@ describe("an App's redirects", () => {
     expect(await post?.request.json()).toEqual({
       hostname: "shop.example.net",
       redirect_to: "www.shop.example.com",
+      certificate_authority: "letsencrypt",
     } satisfies AddDomainRequest);
   });
 
@@ -474,6 +476,7 @@ describe("a Domain's DNS record", () => {
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
       hostname: "blog.example.com",
+      certificate_authority: "letsencrypt",
     } satisfies AddDomainRequest);
   });
 
@@ -579,7 +582,7 @@ describe("a Domain's DNS record", () => {
     ["Replace it", true, "managed"],
     ["Keep it", false, "manual"],
   ] as const)(
-    "with a conflict, is asked about when adding, saying what it points at; %s answers",
+    "with a conflict, is asked about when adding, saying what it points at; %s answers, keeping the picked authority",
     async (answer, replace, status) => {
       const { user, calls } = renderApp("/apps/app7/domains", {
         api: conflicting({
@@ -589,6 +592,10 @@ describe("a Domain's DNS record", () => {
       });
       const p = within(await screen.findByRole("region", { name: "Domains" }));
       await user.type(p.getByLabelText("Hostname"), "blog.example.com");
+      await user.selectOptions(
+        p.getByRole("combobox", { name: "Certificate authority" }),
+        "Let's Encrypt staging",
+      );
       await user.click(p.getByRole("button", { name: "Add Domain" }));
 
       const dialog = await screen.findByRole("dialog", {
@@ -603,8 +610,12 @@ describe("a Domain's DNS record", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(p.queryByRole("alert")).not.toBeInTheDocument();
       expect(await posts(calls)).toEqual([
-        { hostname: "blog.example.com" },
-        { hostname: "blog.example.com", replace_dns_record: replace },
+        { hostname: "blog.example.com", certificate_authority: "letsencrypt-staging" },
+        {
+          hostname: "blog.example.com",
+          certificate_authority: "letsencrypt-staging",
+          replace_dns_record: replace,
+        },
       ] satisfies AddDomainRequest[]);
     },
   );
@@ -695,7 +706,9 @@ describe("a Domain's Cloudflare SSL mode", () => {
     expect(row("shop.example.com")).toHaveTextContent(
       "Couldn't check Cloudflare's SSL mode for this zone",
     );
-    expect(row("shop.example.com")).toHaveTextContent("Zone Settings Read");
+    expect(row("shop.example.com")).toHaveTextContent(
+      "Give the Cloudflare token Zone Settings Edit so Pantalan can check and set it.",
+    );
   });
 });
 
@@ -1035,7 +1048,7 @@ describe("a Domain's Certificate authority", () => {
     expect(
       screen.getByRole("group", { name: "Unsaved change to shop.example.com" }),
     ).toHaveTextContent(
-      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy. Its whole zone goes on Cloudflare's Full (strict) SSL mode.",
     );
     await saveRow(user, "shop.example.com");
     await saved("shop.example.com");
@@ -1105,8 +1118,45 @@ describe("a Domain's Certificate authority", () => {
       { certificate_authority: "letsencrypt-staging" },
     ] satisfies UpdateDomainRequest[]);
   });
+});
 
-  it("is not asked for when adding a Domain", async () => {
+describe("the Add Domain form's Certificate authority", () => {
+  const connection = (zone: string, missing: string[] = []) => ({
+    "GET /api/v1/cloudflare-connection": () =>
+      json<CloudflareConnection>({
+        connection: {
+          account_id: "acc1",
+          account_name: "Alice's Account",
+          zones: [{ id: "z1", name: zone }],
+          missing_permissions: missing,
+        },
+        domains: [],
+      }),
+  });
+  const picker = (p: ReturnType<typeof within>) =>
+    p.getByRole("combobox", { name: "Certificate authority" });
+  const originCA = (p: ReturnType<typeof within>) =>
+    within(picker(p)).getByRole("option", { name: /^Cloudflare Origin CA/ });
+
+  it("offers the row's authorities, Let's Encrypt picked first, DNS only", async () => {
+    renderApp("/apps/app7/domains", { api: appPageApi(app) });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+
+    expect(picker(p)).toHaveDisplayValue("Let's Encrypt");
+    expect(
+      within(picker(p))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "None",
+      "Let's Encrypt",
+      "Let's Encrypt staging",
+      "Cloudflare Origin CA: needs a Cloudflare Connection that sees its zone",
+    ]);
+    expect(picker(p)).toHaveAccessibleDescription("DNS only");
+  });
+
+  it("sends the picked authority with the new Domain", async () => {
     const { user, calls } = renderApp("/apps/app7/domains", {
       api: {
         ...appPageApi(app),
@@ -1114,18 +1164,106 @@ describe("a Domain's Certificate authority", () => {
       },
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
-    const form = p.getByRole("button", { name: "Add Domain" }).closest("form")!;
-    expect(within(form).queryByText(/certificate/i)).not.toBeInTheDocument();
-    expect(within(form).getAllByRole("combobox")).toHaveLength(1); // serve or redirect
 
     await user.type(p.getByLabelText("Hostname"), "new.example.com");
+    await user.selectOptions(picker(p), "None");
+    expect(picker(p)).toHaveAccessibleDescription("DNS only");
     await user.click(p.getByRole("button", { name: "Add Domain" }));
 
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
-    const post = calls.find((c) => c.method === "POST");
-    expect(await post?.request.json()).toEqual({
+    expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
       hostname: "new.example.com",
+      certificate_authority: "none",
     } satisfies AddDomainRequest);
+  });
+
+  it("offers Cloudflare Origin CA once the hostname is in a zone the Connection sees, proxied through Cloudflare", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        ...connection("example.com"),
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    await p.findByRole("combobox", { name: "Cloudflare zone" });
+    expect(originCA(p)).toBeDisabled();
+
+    await user.type(p.getByLabelText("Hostname"), "blog");
+
+    expect(originCA(p)).toBeEnabled();
+    expect(originCA(p)).toHaveTextContent(/^Cloudflare Origin CA$/);
+    await user.selectOptions(picker(p), "Cloudflare Origin CA");
+    expect(picker(p)).toHaveAccessibleDescription(
+      "Proxied through Cloudflare, and puts the whole zone on Full (strict)",
+    );
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
+      hostname: "blog.example.com",
+      certificate_authority: "cloudflare-origin-ca",
+    } satisfies AddDomainRequest);
+  });
+
+  it("falls back to Let's Encrypt when the hostname makes a picked Cloudflare Origin CA unavailable", async () => {
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        ...connection("example.com"),
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const zone = await p.findByRole("combobox", { name: "Cloudflare zone" });
+    await user.type(p.getByLabelText("Hostname"), "blog");
+    await user.selectOptions(picker(p), "Cloudflare Origin CA");
+
+    await user.click(zone);
+    await user.click(p.getByRole("option", { name: "Another domain" }));
+    await user.clear(p.getByLabelText("Hostname"));
+    await user.type(p.getByLabelText("Hostname"), "shop.notexample.com");
+
+    expect(picker(p)).toHaveDisplayValue("Let's Encrypt");
+    expect(picker(p)).toHaveAccessibleDescription("DNS only");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(await calls.find((c) => c.method === "POST")?.request.json()).toEqual({
+      hostname: "shop.notexample.com",
+      certificate_authority: "letsencrypt",
+    } satisfies AddDomainRequest);
+  });
+
+  it("disables Cloudflare Origin CA, saying why, for a hostname outside the zones the Connection sees", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection("example.com") },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const zone = await p.findByRole("combobox", { name: "Cloudflare zone" });
+
+    await user.click(zone);
+    await user.click(p.getByRole("option", { name: "Another domain" }));
+    await user.type(p.getByLabelText("Hostname"), "shop.notexample.com");
+
+    expect(originCA(p)).toBeDisabled();
+    expect(originCA(p)).toHaveTextContent(
+      "Cloudflare Origin CA: needs a Cloudflare Connection that sees its zone",
+    );
+  });
+
+  it("disables Cloudflare Origin CA, saying why, when the token lacks SSL and Certificates Edit", async () => {
+    const { user } = renderApp("/apps/app7/domains", {
+      api: { ...appPageApi(app), ...connection("example.com", ["SSL and Certificates Edit"]) },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    await p.findByRole("combobox", { name: "Cloudflare zone" });
+
+    await user.type(p.getByLabelText("Hostname"), "blog");
+
+    expect(originCA(p)).toBeDisabled();
+    expect(originCA(p)).toHaveTextContent(
+      "Cloudflare Origin CA: the Cloudflare token lacks SSL and Certificates Edit",
+    );
   });
 });
 

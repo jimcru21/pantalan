@@ -349,7 +349,7 @@ export type CloudflareSSLMode = string;
 export const SSLModeStrict: CloudflareSSLMode = "strict";
 /**
  * SSLModeUnchecked: the mode couldn't be read, as when the token
- * lacks Zone Settings Read.
+ * lacks Zone Settings Edit.
  */
 export const SSLModeUnchecked: CloudflareSSLMode = "unchecked";
 /**
@@ -367,9 +367,10 @@ export const CloudflareDNSEdit: CloudflarePermission = "DNS Edit";
  */
 export const CloudflareSSLEdit: CloudflarePermission = "SSL and Certificates Edit";
 /**
- * CloudflareZoneSettingsRead reads a zone's SSL mode.
+ * CloudflareZoneSettingsEdit reads a zone's SSL mode and sets it to
+ * Full (strict) for Cloudflare Origin CA.
  */
-export const CloudflareZoneSettingsRead: CloudflarePermission = "Zone Settings Read";
+export const CloudflareZoneSettingsEdit: CloudflarePermission = "Zone Settings Edit";
 
 //////////
 // source: database.go
