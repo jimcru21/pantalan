@@ -207,3 +207,12 @@ export const cloudflarePaths = {
   /** POST a token: what Cloudflare says it can do, saving nothing. */
   check: `${cloudflareConnection}/check`,
 };
+
+const zoneRecords = (zone: string) => `/api/v1/zones/${encodeURIComponent(zone)}/records`;
+
+export const zonePaths = {
+  /** GET a Zone's DNS records, read from Cloudflare; POST one to add it. */
+  records: zoneRecords,
+  /** PUT a record to change it, DELETE to delete it. */
+  record: (zone: string, id: string) => `${zoneRecords(zone)}/${encodeURIComponent(id)}`,
+};

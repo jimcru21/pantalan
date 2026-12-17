@@ -17,6 +17,17 @@ a minor release may break the API.
   Domain's record by hand, and any other change at a Domain's hostname
   has its record kept again, so deleting a record in conflict lets
   Pantalan keep the Domain.
+- The DNS page lists every Zone the Cloudflare Connection sees, busiest
+  first, and opens each in a window that shows its DNS records, read
+  from Cloudflare, and adds, edits and deletes them. The page leads
+  with the Domains whose record needs attention, each with its reason
+  and a Replace button, and lists the Domains set by hand with the IP
+  their A record points at.
+
+### Changed
+
+- The DNS record badges read "DNS kept" and "DNS set by hand" instead
+  of "DNS managed" and "DNS manual".
 
 ### Fixed
 
