@@ -1,12 +1,13 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { inputClass, type FieldControl } from "@/components/form";
 import { cn } from "@/lib/utils";
 
 /**
  * A searchable, pick-only combobox: typing filters the options, an exact
  * match or a chosen option picks it, and leaving it shows the picked value
- * again. The list is drawn inside the form, not as a native <datalist>,
- * whose popup the browser misplaces over a modal <dialog> and can't style.
+ * again. The list is a popover anchored to the input, not a native
+ * <datalist>, whose popup the browser misplaces over a modal <dialog> and
+ * can't style; in the top layer, no scrolling Panel or dialog clips it.
  */
 export function Pick({
   control,
@@ -32,6 +33,13 @@ export function Pick({
   const [shown, setShown] = useState(value);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const listed = open && options.length > 0;
+  // Optional: jsdom has no Popover API.
+  useEffect(() => {
+    list.current?.togglePopover?.(listed);
+  }, [listed]);
+  // A dashed ident per Pick, so each list anchors to its own input.
+  const anchor = `--pick${listId.replace(/[^\w-]/g, "")}`;
   if (value !== shown) {
     // A new pick (or a new repo's default branch) replaces what was typed.
     setShown(value);
@@ -64,6 +72,7 @@ export function Pick({
         aria-controls={listId}
         aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
         className={cn(inputClass, className)}
+        style={{ anchorName: anchor }}
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
@@ -98,8 +107,10 @@ export function Pick({
         id={listId}
         role="listbox"
         aria-label={listLabel}
-        hidden={!open || options.length === 0}
-        className="absolute inset-x-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-sm border bg-popover p-1 text-popover-foreground shadow-dialog"
+        popover="manual"
+        hidden={!listed}
+        style={{ positionAnchor: anchor }}
+        className="inset-auto top-[anchor(bottom)] left-[anchor(left)] m-0 mt-1 max-h-64 w-[anchor-size(width)] overflow-y-auto rounded-sm border bg-popover p-1 text-popover-foreground shadow-dialog [position-try-fallbacks:flip-block]"
       >
         {matches.map((o, i) => (
           <li
