@@ -34,6 +34,10 @@ a minor release may break the API.
 - Replacing the DNS records of a Domain whose record the Admin had kept
   by hand now hands it back to Pantalan for good; before, Pantalan
   stopped keeping it again at the next restart.
+- A visitor who leaves before an App answers (a closed tab, a client
+  timeout) no longer counts as an error in the App's Traffic or logs an
+  `upstream error` warning: the request counts, with the time the
+  visitor waited, answered 499 instead of 502.
 
 ## [0.8.0] - 2026-12-17
 
