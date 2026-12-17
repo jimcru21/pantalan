@@ -565,8 +565,9 @@ export interface Backup {
 /**
  * DeploymentStatus is a deployment's position in its lifecycle:
  * 	queued → building → starting → live → superseded
- * 	                 ↘          ↘
- * 	                  failed     failed
+ * 	   ↘         ↘   ↘          ↘
+ * 	 cancelled cancelled failed  failed
+ * The Admin cancels a Deployment while it is queued or building.
  */
 export type DeploymentStatus = string;
 export const DeploymentQueued: DeploymentStatus = "queued";
@@ -575,6 +576,7 @@ export const DeploymentStarting: DeploymentStatus = "starting";
 export const DeploymentLive: DeploymentStatus = "live";
 export const DeploymentFailed: DeploymentStatus = "failed";
 export const DeploymentSuperseded: DeploymentStatus = "superseded";
+export const DeploymentCancelled: DeploymentStatus = "cancelled";
 /**
  * Deployment is one attempt to put a specific revision of an App live.
  */

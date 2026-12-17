@@ -37,6 +37,7 @@ const looks: Record<string, { label: string; className: string; soft: string }> 
   live: { label: "Live", className: "text-ok", soft: "bg-ok-soft" },
   failed: { label: "Failed", className: "text-destructive", soft: "bg-destructive-soft" },
   superseded: { label: "Superseded", className: idle, soft: "bg-secondary" },
+  cancelled: { label: "Cancelled", className: idle, soft: "bg-secondary" },
 };
 
 /** A status badge's colours; with no status, the never-deployed grey. */
@@ -107,7 +108,7 @@ export function AppStatus({
 /**
  * A Deployment's status as a badge: green when live, red when failed, the
  * in-progress colour with a spinner on the way there, grey once
- * superseded. With no status, the App has never been deployed.
+ * superseded or cancelled. With no status, the App has never been deployed.
  */
 export function DeploymentStatus({
   status,

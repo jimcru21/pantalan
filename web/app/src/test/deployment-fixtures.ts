@@ -6,7 +6,7 @@ import { anApp, aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
 export type DeploymentsServer = {
-  /** The handlers: GET the App, its Project and its usage, GET/POST its Deployments, GET and redeploy one Deployment. */
+  /** The handlers: GET the App, its Project and its usage, GET/POST its Deployments, GET, redeploy and cancel one Deployment. */
   api: Api;
   /** The App's Deployments, oldest first (the order they were deployed). */
   deployments: Deployment[];
@@ -65,8 +65,9 @@ export function deploymentsServer(
     return json<Deployment>(dep, { status: 202 });
   }
 
-  // Reading a Deployment, and redeploying its commit (refused, as the
-  // server does, when it never resolved one).
+  // Reading a Deployment, redeploying its commit (refused, as the server
+  // does, when it never resolved one) and cancelling it (refused past
+  // building).
   function addRead(id: string) {
     const find = () => deployments.find((d) => d.id === id);
     api[`GET ${base}/deployments/${id}`] = () => {
@@ -84,6 +85,23 @@ export function deploymentsServer(
           { status: 409 },
         );
       return deploy(dep.commit);
+    };
+    api[`POST ${base}/deployments/${id}/cancel`] = () => {
+      const i = deployments.findIndex((d) => d.id === id);
+      const dep = deployments[i];
+      if (!dep) return json({ error: "not found" }, { status: 404 });
+      if (dep.status !== "queued" && dep.status !== "building")
+        return json(
+          { error: `conflict: the Deployment is already ${dep.status}` },
+          { status: 409 },
+        );
+      const cancelled: Deployment = {
+        ...dep,
+        status: "cancelled",
+        finished_at: "2026-11-09T12:05:00Z",
+      };
+      deployments[i] = cancelled;
+      return json<Deployment>(cancelled);
     };
   }
 

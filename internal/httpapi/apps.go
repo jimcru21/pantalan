@@ -180,3 +180,14 @@ func (h *handler) redeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	h.writeJSON(w, http.StatusAccepted, dep)
 }
+
+// cancelDeployment cancels a queued or building Deployment, answering
+// with it once it has ended. It takes no body.
+func (h *handler) cancelDeployment(w http.ResponseWriter, r *http.Request) {
+	dep, err := h.deps.Deployer.Cancel(r.Context(), r.PathValue("id"), r.PathValue("deploymentID"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, dep)
+}

@@ -82,7 +82,20 @@ type Deployer struct {
 	// volumes is held while an App's Volumes change, and while removed
 	// Volumes' files are deleted after a go-live.
 	volumes sync.Mutex
+	// cancels are, by Deployment ID, the runs a worker has taken up, until
+	// they start. Guarded by mu.
+	cancels map[string]cancelRun
 }
+
+// cancelRun cancels a Deployment's run; ended closes once the run has
+// ended.
+type cancelRun struct {
+	cancel context.CancelCauseFunc
+	ended  <-chan struct{}
+}
+
+// errCancelled ends a Deployment's run the Admin cancelled.
+var errCancelled = errors.New("cancelled by the Admin")
 
 func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
@@ -91,7 +104,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.BuildLimit == 0 {
 		deps.BuildLimit = time.Hour
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -154,18 +167,32 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	unlock := d.lockApp(app.ID)
 	defer unlock()
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	ended := make(chan struct{})
+	defer close(ended) // after finish has recorded how it ended
+	if taken, err := d.takeUp(ctx, &dep, cancelRun{cancel, ended}); !taken {
+		return err // cancelled while it waited for the App
+	}
+	defer d.forget(dep.ID)
+
 	logs, err := d.createLog(dep.ID)
 	if err != nil {
 		return d.finish(ctx, &dep, err)
 	}
-	done, err := d.deps.Upgrades.deploying(ctx, logs)
-	if err != nil {
+	done, runErr := d.deps.Upgrades.deploying(ctx, logs)
+	if runErr == nil {
+		defer done()
+		runErr = d.run(ctx, app, &dep, logs)
+	} else if context.Cause(ctx) != errCancelled {
 		logs.Close()
-		return err // Pantalan stops: still queued, it runs after the restart
+		return runErr // Pantalan stops: still queued, it runs after the restart
 	}
-	defer done()
-	runErr := d.run(ctx, app, &dep, logs)
-	if runErr != nil {
+	switch {
+	case runErr != nil && context.Cause(ctx) == errCancelled:
+		fmt.Fprintln(logs, "==> cancelled by the Admin")
+		dep.Status, runErr = domain.DeploymentCancelled, nil
+	case runErr != nil:
 		fmt.Fprintf(logs, "==> deployment failed: %v\n", runErr)
 		if ctx.Err() != nil {
 			// The service is stopping, and its stop signal killed the build
@@ -207,7 +234,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return err
 	}
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
-	if err := d.transition(ctx, dep, domain.DeploymentStarting); err != nil {
+	if err := d.startingNow(ctx, dep); err != nil {
 		return err
 	}
 	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
@@ -276,6 +303,95 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	d.dropRemovedVolumes(ctx, rt, started)
 	return nil
+}
+
+// takeUp reads dep again, as it may have been cancelled while it waited
+// for its App, and unless it was, lets c cancel it until it starts.
+func (d *Deployer) takeUp(ctx context.Context, dep *domain.Deployment, c cancelRun) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now, err := d.deps.Deployments.GetDeployment(ctx, dep.ID)
+	if err != nil || now.Status == domain.DeploymentCancelled {
+		return false, err
+	}
+	*dep = now
+	d.cancels[dep.ID] = c
+	return true, nil
+}
+
+// startingNow moves dep on to starting, after which it can't be
+// cancelled: one cancelled first returns errCancelled.
+func (d *Deployer) startingNow(ctx context.Context, dep *domain.Deployment) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if context.Cause(ctx) == errCancelled {
+		return errCancelled
+	}
+	delete(d.cancels, dep.ID)
+	return d.transition(ctx, dep, domain.DeploymentStarting)
+}
+
+// forget drops Deployment id's run from those that can be cancelled.
+func (d *Deployer) forget(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.cancels, id)
+}
+
+// Cancel cancels one of an App's Deployments that is queued or building,
+// and returns it once it has ended cancelled: its build stops, wherever
+// it runs, and a queued one never runs. Any other Deployment is refused
+// (domain.ErrConflict).
+func (d *Deployer) Cancel(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
+	if _, err := d.Get(ctx, appID, deploymentID); err != nil {
+		return domain.Deployment{}, err
+	}
+	ended, err := d.cancel(ctx, deploymentID)
+	if err != nil {
+		return domain.Deployment{}, err
+	}
+	if ended != nil {
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			return domain.Deployment{}, ctx.Err()
+		}
+	}
+	dep, err := d.Get(ctx, appID, deploymentID)
+	if err == nil && dep.Status != domain.DeploymentCancelled {
+		// Its run ended some other way just as it was cancelled.
+		err = alreadyEnded(dep)
+	}
+	return dep, err
+}
+
+// cancel cancels Deployment id: through its run, whose end it returns,
+// once a worker has taken it up, else as it is stored, queued.
+func (d *Deployer) cancel(ctx context.Context, id string) (ended <-chan struct{}, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if run, ok := d.cancels[id]; ok {
+		run.cancel(errCancelled)
+		return run.ended, nil
+	}
+	dep, err := d.deps.Deployments.GetDeployment(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if dep.Status != domain.DeploymentQueued {
+		return nil, alreadyEnded(dep)
+	}
+	now := d.now().UTC()
+	dep.Status, dep.FinishedAt = domain.DeploymentCancelled, &now
+	if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
+		return nil, fmt.Errorf("save deployment: %w", err)
+	}
+	return nil, nil
+}
+
+// alreadyEnded refuses to cancel dep, past where it can be.
+func alreadyEnded(dep domain.Deployment) error {
+	return fmt.Errorf("%w: the Deployment is already %s", domain.ErrConflict, dep.Status)
 }
 
 // errBuildLimit ends a Deployment's building stage that ran past BuildLimit.
