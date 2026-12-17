@@ -95,12 +95,18 @@ hour, while it lasts.
    `$DATA/builds/<id>`, then build an image with the Deployment's build
    type: `dockerfile` runs `docker build`; `railpack` runs `railpack
    prepare`, which writes a build plan outside the checkout, then `docker buildx build` with the plan and the Railpack
-   frontend (`BUILDKIT_SYNTAX`). Only a Railpack build sees the App's env
-   vars, all of them, as build secrets: their names on the command lines
-   (`--env NAME`; `--secret id=NAME,env=PANTALAN_BUILD_SECRET_<i>`, so
-   the App's value wins even for a name Pantalan's own environment has),
-   their values in the two processes' environment, and a sha256 of the values as the `secrets-hash`
-   build argument, so a changed value rebuilds the layers that use it.
+   frontend (`BUILDKIT_SYNTAX`). Both build types see the App's env
+   vars, all of them, as build secrets, never build arguments (ADR 0018):
+   their names on the command lines (Railpack's `--env NAME`;
+   `--secret id=NAME,env=PANTALAN_BUILD_SECRET_<i>` for both, so the
+   App's value wins even for a name Pantalan's own environment has, while
+   docker itself runs with Pantalan's), their values in the processes'
+   environment only, and a sha256 of the values as a build argument, so a
+   changed value rebuilds the layers that use it: Railpack's
+   `secrets-hash`, and a Dockerfile build's `PANTALAN_ENV_HASH`, which
+   rebuilds the steps after `ARG PANTALAN_ENV_HASH` in a Dockerfile that
+   declares it. A Dockerfile reads a secret with
+   `RUN --mount=type=secret,id=NAME,env=NAME`.
    With a ready Build Node the same commands build there instead (see
    Builds on the Build Node).
    A `https://github.com/owner/repo` whose owner has an installed GitHub
@@ -1096,7 +1102,7 @@ uploads and publishes last.
 | `internal/source` | Git checkout |
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA); and the `Releases` port, Pantalan's own latest Release, asked without a credential. Its errors say only the method, path, status and GitHub's message |
-| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it); `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, on the BuildKit image pinned there, which `BuildNode` replaces when it differs |
+| `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, on the BuildKit image pinned there, which `BuildNode` replaces when it differs |
 | `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic; serves the Dashboard at the Dashboard Domain |
