@@ -22,10 +22,13 @@ type Proxy struct {
 	// served over HTTPS. Set it before serving.
 	Dashboard http.Handler
 
-	log    *slog.Logger
-	https  func(host string) bool
-	mu     sync.RWMutex
-	routes map[string]route // by lowercased host
+	log *slog.Logger
+	// transport is every route's: replacing a route keeps its idle
+	// connections to the App.
+	transport *http.Transport
+	https     func(host string) bool
+	mu        sync.RWMutex
+	routes    map[string]route // by lowercased host
 	// traffic is each App's counts since the last TakeTraffic.
 	trafficMu sync.Mutex
 	traffic   map[string]*counter
@@ -45,7 +48,16 @@ type route struct {
 // New asks https, at each request, whether a lowercased host has a
 // Certificate: plain HTTP on such a host is redirected to HTTPS.
 func New(log *slog.Logger, https func(host string) bool) *Proxy {
-	return &Proxy{log: log, https: https, routes: map[string]route{}, traffic: map[string]*counter{}}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 0 // no cap across Apps; each keeps up to MaxIdleConnsPerHost
+	t.MaxIdleConnsPerHost = 256
+	// Below the shortest keep-alive common app servers use (gunicorn's 2s),
+	// so the proxy drops an idle connection before the App closes it.
+	t.IdleConnTimeout = time.Second
+	// Without it, a visitor sending no Accept-Encoding would get the
+	// App's gzip unpacked by the proxy, losing its Content-Length.
+	t.DisableCompression = true
+	return &Proxy{log: log, transport: t, https: https, routes: map[string]route{}, traffic: map[string]*counter{}}
 }
 
 // SetRoute sends requests for host to upstream (host:port), counting
@@ -55,6 +67,8 @@ func New(log *slog.Logger, https func(host string) bool) *Proxy {
 func (p *Proxy) SetRoute(host, app, upstream string) {
 	target := &url.URL{Scheme: "http", Host: upstream}
 	rp := &httputil.ReverseProxy{
+		Transport:  p.transport,
+		BufferPool: copyBuffers,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.SetXForwarded()
@@ -186,6 +200,20 @@ func (p *Proxy) count(app string, d time.Duration, status int) {
 	}
 	c.add(d, status)
 }
+
+// copyBuffers are every route's buffers for copying bodies.
+var copyBuffers = &bufferPool{}
+
+type bufferPool struct{ sync.Pool }
+
+func (b *bufferPool) Get() []byte {
+	if buf, ok := b.Pool.Get().(*[]byte); ok {
+		return *buf
+	}
+	return make([]byte, 32*1024) // httputil.ReverseProxy's own size
+}
+
+func (b *bufferPool) Put(buf []byte) { b.Pool.Put(&buf) }
 
 // recorder calls answered once, when the App starts answering: at its
 // final status, its first byte of body, or a protocol switch's hijack.

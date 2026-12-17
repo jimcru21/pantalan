@@ -25,6 +25,18 @@ a minor release may break the API.
   closes the Project's phpMyAdmin if it is open. See
   [Databases' admin tools](docs/administration.md#databases-admin-tools).
 
+### Changed
+
+- **Faster proxy under load.** The proxy keeps connections to Apps open
+  and reuses them, instead of opening a new one for most requests when
+  several come at once. A busy App answers more requests, sooner.
+
+### Fixed
+
+- The proxy no longer asks an App for gzip when a visitor didn't: the
+  App gets the visitor's `Accept-Encoding` as sent, and its answer
+  reaches the visitor as the App wrote it, `Content-Length` included.
+
 ## [0.7.2] - 2026-12-16
 
 The DNS page lists only the DNS records Pantalan keeps in Cloudflare.
