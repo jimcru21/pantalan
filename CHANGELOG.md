@@ -22,6 +22,14 @@ a minor release may break the API.
   `cpu_history`. A Deployment's build runs in Docker, so its heavy work
   shows in the Node's figures, not Pantalan's.
 
+### Changed
+
+- **Breaking:** the Cloudflare Connection's token asks for Zone Settings
+  Edit in place of Zone Settings Read, ahead of Pantalan setting the SSL
+  mode of a Cloudflare Origin CA Domain's Zone to Full (strict). The API
+  names the permission `Zone Settings Edit`, and a token made with Zone
+  Settings Read shows it as missing until it is replaced.
+
 ## [0.9.0] - 2026-12-17
 
 Change any DNS record of a Zone from the DNS page or the API, and a

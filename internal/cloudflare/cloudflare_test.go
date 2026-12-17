@@ -65,6 +65,9 @@ func cloudflareAPI(denied string, auth *[]string) http.HandlerFunc {
 		case r.Method == http.MethodPost && r.URL.Path == "/certificates":
 			probe = "certificates"
 		case r.Method == http.MethodGet && r.URL.Path == "/zones/z1/settings/ssl":
+			answer(w, http.StatusOK, `{"id":"ssl","value":"strict","editable":true}`) // Zone Settings Read: no proof of Edit
+			return
+		case r.Method == http.MethodPatch && r.URL.Path == "/zones/z1/settings/ssl":
 			probe = "settings"
 		default:
 			refuse(w, http.StatusNotFound, 7003, "No route for the URI")
@@ -78,7 +81,7 @@ func cloudflareAPI(denied string, auth *[]string) http.HandlerFunc {
 		case probe == "certificates":
 			refuse(w, http.StatusBadRequest, 1010, "csr is required")
 		default:
-			answer(w, http.StatusOK, `{"id":"ssl","value":"strict","editable":true}`)
+			refuse(w, http.StatusBadRequest, 1007, "Invalid value for zone setting ssl")
 		}
 	}
 }
@@ -108,7 +111,7 @@ func TestCheckTokenAnswersTheAccountAndEveryPageOfZonesAskedWithTheToken(t *test
 func TestCheckTokenNamesThePermissionsCloudflareRefuses(t *testing.T) {
 	for denied, want := range map[string][]domain.CloudflarePermission{
 		"dns":                   {domain.CloudflareDNSEdit},
-		"certificates settings": {domain.CloudflareSSLEdit, domain.CloudflareZoneSettingsRead},
+		"certificates settings": {domain.CloudflareSSLEdit, domain.CloudflareZoneSettingsEdit},
 	} {
 		var auth []string
 		c := newClient(t, cloudflareAPI(denied, &auth))
@@ -135,7 +138,7 @@ func TestATokenThatSeesNoZoneLacksEveryPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []domain.CloudflarePermission{domain.CloudflareDNSEdit, domain.CloudflareSSLEdit, domain.CloudflareZoneSettingsRead}
+	want := []domain.CloudflarePermission{domain.CloudflareDNSEdit, domain.CloudflareSSLEdit, domain.CloudflareZoneSettingsEdit}
 	if !reflect.DeepEqual(got.MissingPermissions, want) || len(got.Zones) != 0 {
 		t.Errorf("connection = %+v, want no zones and every permission missing", got)
 	}

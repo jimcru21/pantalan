@@ -695,7 +695,7 @@ describe("a Domain's Cloudflare SSL mode", () => {
     expect(row("shop.example.com")).toHaveTextContent(
       "Couldn't check Cloudflare's SSL mode for this zone",
     );
-    expect(row("shop.example.com")).toHaveTextContent("Zone Settings Read");
+    expect(row("shop.example.com")).toHaveTextContent("Zone Settings Edit");
   });
 });
 

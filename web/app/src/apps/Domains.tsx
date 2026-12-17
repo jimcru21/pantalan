@@ -607,7 +607,7 @@ function DomainRow({
         {d.cloudflare_ssl_mode === SSLModeUnchecked ? (
           <span className="basis-full pb-1 text-meta text-muted-foreground">
             Couldn't check Cloudflare's SSL mode for this zone; it needs to be Full (strict). Give
-            the Cloudflare token Zone Settings Read to check it.
+            the Cloudflare token Zone Settings Edit to check it.
           </span>
         ) : (
           d.cloudflare_ssl_mode &&

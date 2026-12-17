@@ -166,7 +166,7 @@ const (
 	// SSLModeStrict is "Full (strict)" in Cloudflare's dashboard.
 	SSLModeStrict CloudflareSSLMode = "strict"
 	// SSLModeUnchecked: the mode couldn't be read, as when the token
-	// lacks Zone Settings Read.
+	// lacks Zone Settings Edit.
 	SSLModeUnchecked CloudflareSSLMode = "unchecked"
 )
 
@@ -180,6 +180,7 @@ const (
 	CloudflareDNSEdit CloudflarePermission = "DNS Edit"
 	// CloudflareSSLEdit gets Cloudflare Origin CA certificates.
 	CloudflareSSLEdit CloudflarePermission = "SSL and Certificates Edit"
-	// CloudflareZoneSettingsRead reads a zone's SSL mode.
-	CloudflareZoneSettingsRead CloudflarePermission = "Zone Settings Read"
+	// CloudflareZoneSettingsEdit reads a zone's SSL mode and sets it to
+	// Full (strict) for Cloudflare Origin CA.
+	CloudflareZoneSettingsEdit CloudflarePermission = "Zone Settings Edit"
 )

@@ -636,7 +636,7 @@ func (s *DNSService) fill(ctx context.Context, app *domain.App) {
 func (s *DNSService) sslMode(ctx context.Context, hostname string) domain.CloudflareSSLMode {
 	conn, zone, ok, err := s.zone(ctx, hostname)
 	switch {
-	case err != nil || ok && slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsRead):
+	case err != nil || ok && slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsEdit):
 		return domain.SSLModeUnchecked
 	case !ok:
 		return ""
