@@ -30,6 +30,9 @@ a minor release may break the API.
 - **Faster proxy under load.** The proxy keeps connections to Apps open
   and reuses them, instead of opening a new one for most requests when
   several come at once. A busy App answers more requests, sooner.
+
+### Fixed
+
 - The proxy no longer asks an App for gzip when a visitor didn't: the
   App gets the visitor's `Accept-Encoding` as sent, and its answer
   reaches the visitor as the App wrote it, `Content-Length` included.

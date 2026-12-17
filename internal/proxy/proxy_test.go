@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -376,9 +377,9 @@ func TestAnUnreachableAppCountsAsA5xx(t *testing.T) {
 	}
 }
 
-// newConns is an App answering 1 KB after 2 ms, and the count of
+// countingApp is an App answering 1 KB after 2 ms, and the count of
 // connections the proxy has opened to it.
-func newConns(t *testing.T) (upstream string, opened *atomic.Int64) {
+func countingApp(t *testing.T) (upstream string, opened *atomic.Int64) {
 	t.Helper()
 	opened = &atomic.Int64{}
 	app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -396,7 +397,7 @@ func newConns(t *testing.T) (upstream string, opened *atomic.Int64) {
 }
 
 func TestConcurrentRequestsReuseConnectionsToTheAppAcrossARouteReplacement(t *testing.T) {
-	upstream, opened := newConns(t)
+	upstream, opened := countingApp(t)
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
 	const clients, rounds = 20, 10
 	for round := range rounds {
@@ -420,13 +421,13 @@ func TestConcurrentRequestsReuseConnectionsToTheAppAcrossARouteReplacement(t *te
 }
 
 func TestTheVisitorsAcceptEncodingReachesTheAppUnchanged(t *testing.T) {
-	for sent, want := range map[string]string{"": "", "br, zstd": "br, zstd", "identity": "identity"} {
+	for _, sent := range []string{"", "br, zstd", "identity"} {
 		headers := map[string]string{}
 		if sent != "" {
 			headers["Accept-Encoding"] = sent
 		}
-		if got := headersSeen(t, "198.51.100.4:5000", headers).Values("Accept-Encoding"); strings.Join(got, ", ") != want {
-			t.Errorf("a visitor sending Accept-Encoding %q: the App saw %q, want %q", sent, got, want)
+		if got := headersSeen(t, "198.51.100.4:5000", headers).Values("Accept-Encoding"); strings.Join(got, ", ") != sent {
+			t.Errorf("a visitor sending Accept-Encoding %q: the App saw %q, want it unchanged", sent, got)
 		}
 	}
 }
@@ -524,5 +525,32 @@ func TestAWebSocketPassesThroughBothWays(t *testing.T) {
 	got := make([]byte, 4)
 	if _, err := io.ReadFull(r, got); err != nil || string(got) != "ping" {
 		t.Errorf("echo = %q, %v, want %q", got, err, "ping")
+	}
+}
+
+func TestALongDownloadReachesTheVisitorWhole(t *testing.T) {
+	body := make([]byte, 8<<20)
+	rand.Read(body)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write(body)
+	}))
+	defer app.Close()
+	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	front := httptest.NewServer(p)
+	defer front.Close()
+
+	for range 2 { // the second reuses the copy buffers the first gave back
+		req, _ := http.NewRequest(http.MethodGet, front.URL+"/big.iso", nil)
+		req.Host = "app.example.test"
+		resp, err := front.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("download = %d bytes, %v, want the App's %d bytes unchanged", len(got), err, len(body))
+		}
 	}
 }
