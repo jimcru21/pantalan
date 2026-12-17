@@ -801,8 +801,10 @@ The Dashboard's home page shows the Node's health, read by
   starts count too), found from its `/proc/self/cgroup` entry under the
   cgroup filesystem (`World.CgroupRoot`, `/sys/fs/cgroup`): its memory
   is `memory.current` less `memory.stat`'s `inactive_file`, the
-  Containers tab's rule. It goes into the same ring and is not Usage. A
-  cgroup it can't read (cgroup v1, not a systemd service) is logged once
+  Containers tab's rule, and its CPU the change in `cpu.stat`'s
+  `usage_usec` over the Node's total CPU time between two samples (a
+  share of all CPUs, none on the first, as the Node's). It goes into
+  the same ring and is not Usage. A cgroup it can't read (cgroup v1, not a systemd service) is logged once
   per distinct error and leaves the host's reading alone. The Node agent
   doesn't read it.
 - **Docker**: the Engine API on the unix socket (`nodeinfo.Docker`,
@@ -847,7 +849,8 @@ reasons, are decided in Go (`internal/httpapi`). The wire types are in
   reading, and `reasons`), `host` (missing until the sampler has a
   reading: hostname, OS, uptime, load, CPU and memory with the sampler's
   ring as `history`, the disks, and `pantalan`: Pantalan's
-  `memory_used` in bytes and its `memory_history`, missing with a
+  `memory_used` in bytes and its `memory_history`, `cpu_ratio` (missing
+  until the second sample) and its `cpu_history`, missing with a
   `pantalan_error` while its cgroup can't be read), `host_error`, and `docker`
   (`reachable`, or the `error`, with the version and container counts).
   It answers while Docker is down, and never calls `system/df`.
@@ -873,8 +876,8 @@ The page:
   sampler's ring that show the value at the point hovered, disk free/total for Docker's
   root dir (plus `/` when that is another filesystem, by statfs
   filesystem ID), the containers' running/total and unhealthy count, and
-  the Docker version. The Memory tile has a `Pantalan …` line (`–`
-  without a reading), and its sparkline a second, muted line for
+  the Docker version. The CPU and Memory tiles have a `Pantalan …` line
+  (`–` without a reading), and each sparkline a second, muted line for
   Pantalan on the Node line's scale, with both values on hover. The top
   bar and the panel poll `GET /api/v1/node` every 5 s.
 - Tabs: Containers (every container; `pantalan.app`-labelled ones badged

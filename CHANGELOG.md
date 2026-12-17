@@ -15,6 +15,11 @@ a minor release may break the API.
   last 10 minutes as a quieter second line, and hovering it shows both
   values. `GET /api/v1/node` gives it as `host.pantalan`, or
   `host.pantalan_error` when the cgroup can't be read.
+- The Overview's CPU tile shows how much CPU Pantalan itself uses, as a
+  share of all of the Node's CPUs, from the same cgroup, with its own
+  quieter line on the sparkline and both values on hover.
+  `GET /api/v1/node` gives it as `host.pantalan.cpu_ratio` and
+  `cpu_history`.
 
 ## [0.9.0] - 2026-12-17
 
