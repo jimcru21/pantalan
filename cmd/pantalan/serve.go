@@ -109,7 +109,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
 	runtime := docker.New()
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
-	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, Statfs: world.Statfs}, log, world.now)
+	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, CgroupRoot: world.CgroupRoot, Statfs: world.Statfs}, log, world.now)
 	// The daily maintenance: serve renews the Dashboard's certificate,
 	// then hands the tick on to the rest.
 	daily, maintenance := world.MaintenanceTicks, make(chan time.Time)

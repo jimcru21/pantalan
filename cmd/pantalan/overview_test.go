@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -37,14 +38,19 @@ type hostState struct {
 	DockerOnRoot                    bool
 	// Missing is a file left out of the fixture, to break reads.
 	Missing string
+	// Pantalan's cgroup, as cgroup v2 has it, in bytes: memory.current
+	// and memory.stat's inactive_file. NoCgroup leaves the cgroup out.
+	CgroupMemory, CgroupInactiveFile uint64
+	NoCgroup                         bool
 }
 
 // fakeProc is the Node's host as the sampler sees it: a fixture /proc
 // root, a fake statfs and the ticks that make the sampler read them.
 type fakeProc struct {
-	t     *testing.T
-	root  string
-	ticks chan time.Time
+	t          *testing.T
+	root       string
+	cgroupRoot string // the cgroup filesystem, /sys/fs/cgroup
+	ticks      chan time.Time
 
 	mu    sync.Mutex // guards state, which the sampler's statfs reads
 	state hostState
@@ -52,7 +58,8 @@ type fakeProc struct {
 
 func newFakeProc(t *testing.T) *fakeProc {
 	t.Helper()
-	fp := &fakeProc{t: t, root: filepath.Join(t.TempDir(), "proc"), ticks: make(chan time.Time)}
+	dir := t.TempDir()
+	fp := &fakeProc{t: t, root: filepath.Join(dir, "proc"), cgroupRoot: filepath.Join(dir, "cgroup"), ticks: make(chan time.Time)}
 	fp.state = hostState{
 		Hostname:     "node-1",
 		Kernel:       "6.8.0-49-generic",
@@ -67,6 +74,9 @@ func newFakeProc(t *testing.T) *fakeProc {
 		// Docker's data on a filesystem of its own.
 		DockerDiskTotal: 200 << 30,
 		DockerDiskFree:  150 << 30,
+		// Pantalan's cgroup.
+		CgroupMemory:       200 << 20,
+		CgroupInactiveFile: 18 << 20,
 	}
 	fp.write()
 	return fp
@@ -76,6 +86,7 @@ func newFakeProc(t *testing.T) *fakeProc {
 func (fp *fakeProc) world(t *testing.T) World {
 	world := testWorld(t)
 	world.ProcRoot = fp.root
+	world.CgroupRoot = fp.cgroupRoot
 	world.Statfs = fp.statfs
 	world.SampleTicks = fp.ticks
 	return world
@@ -124,6 +135,20 @@ func (fp *fakeProc) write() {
 		"meminfo": fmt.Sprintf("MemTotal:       %d kB\nMemFree:         1024 kB\nMemAvailable:   %d kB\nBuffers:          512 kB\n"+
 			"Cached:          2048 kB\nSwapCached:         0 kB\nSwapTotal:      %d kB\nSwapFree:       %d kB\n",
 			h.MemTotal, h.MemAvailable, h.SwapTotal, h.SwapFree),
+		// Pantalan's own cgroup, as systemd runs it.
+		"self/cgroup": "0::/system.slice/pantalan.service\n",
+	}
+	const cgroup = "../cgroup/system.slice/pantalan.service/" // from the proc root
+	cgroupFiles := map[string]string{
+		cgroup + "memory.current": fmt.Sprintf("%d\n", h.CgroupMemory),
+		cgroup + "memory.stat":    fmt.Sprintf("anon 1024\nfile 4096\ninactive_anon 0\nactive_file 2048\ninactive_file %d\nslab 512\n", h.CgroupInactiveFile),
+	}
+	if h.NoCgroup {
+		if err := os.RemoveAll(filepath.Join(fp.root, cgroup)); err != nil {
+			fp.t.Fatal(err)
+		}
+	} else {
+		maps.Copy(files, cgroupFiles)
 	}
 	for name, content := range files {
 		path := filepath.Join(fp.root, name)
@@ -445,5 +470,53 @@ func TestTheNodeEndpointGivesSwapFromMeminfo(t *testing.T) {
 		if m.SwapTotal != step.wantTotal || m.SwapUsed != step.wantUsed {
 			t.Errorf("%s: swap_total, swap_used = %d, %d, want %d, %d", step.name, m.SwapTotal, m.SwapUsed, step.wantTotal, step.wantUsed)
 		}
+	}
+}
+
+func TestTheNodeEndpointGivesPantalansMemoryFromItsCgroup(t *testing.T) {
+	fp := newFakeProc(t)
+	fp.set(func(h *hostState) { h.CgroupMemory, h.CgroupInactiveFile = 200<<20, 18<<20 })
+	_, b := serveOverview(t, fp)
+
+	// Its current memory less the inactive file cache the kernel can take back.
+	p := b.node().Host.Pantalan
+	if p == nil || p.MemoryUsed != 182<<20 || !slices.Equal(p.MemoryHistory, []uint64{182 << 20}) {
+		t.Fatalf("pantalan after one sample = %s, want 182 MiB used and a history of it", asJSON(p))
+	}
+
+	fp.set(func(h *hostState) { h.CgroupMemory, h.CgroupInactiveFile = 300<<20, 50<<20 })
+	fp.sample(b)
+	n := b.node()
+	if p := n.Host.Pantalan; p == nil || p.MemoryUsed != 250<<20 || !slices.Equal(p.MemoryHistory, []uint64{182 << 20, 250 << 20}) {
+		t.Errorf("pantalan after two samples = %s, want 250 MiB used and a history of 182 and 250 MiB", asJSON(p))
+	}
+	if n.Host.PantalanError != "" {
+		t.Errorf("pantalan_error = %q, want none", n.Host.PantalanError)
+	}
+}
+
+func TestAnUnreadableCgroupGivesAPantalanErrorAndKeepsTheNodesFigures(t *testing.T) {
+	fp := newFakeProc(t)
+	_, b := serveOverview(t, fp)
+
+	fp.set(func(h *hostState) {
+		h.NoCgroup = true
+		h.MemTotal, h.MemAvailable = 8<<20, 2<<20 // KiB: 6 of 8 GiB used
+	})
+	fp.sample(b)
+
+	n := b.node()
+	if n.Host.Pantalan != nil || n.Host.PantalanError == "" {
+		t.Errorf("pantalan = %s with error %q, want none and an error", asJSON(n.Host.Pantalan), n.Host.PantalanError)
+	}
+	if n.HostError != "" || n.Host.Memory.Used != 6<<30 || n.Status.Level != httpapi.StatusOK {
+		t.Errorf("host_error = %q, memory = %s, status = %s, want none, 6 GiB used and ok", n.HostError, asJSON(n.Host.Memory), asJSON(n.Status))
+	}
+
+	// It comes back on the next good read.
+	fp.set(func(h *hostState) { h.NoCgroup = false })
+	fp.sample(b)
+	if n := b.node(); n.Host.Pantalan == nil || n.Host.PantalanError != "" {
+		t.Errorf("after the cgroup came back pantalan = %s with error %q, want a reading and no error", asJSON(n.Host.Pantalan), n.Host.PantalanError)
 	}
 }
