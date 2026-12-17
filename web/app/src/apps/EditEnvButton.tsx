@@ -7,6 +7,7 @@ import { useFetchDatabaseConnection, useProjectDatabases } from "@/api/databases
 import { useEnv, useSaveEnv } from "@/api/env";
 import type { Database, DatabaseConnection } from "@/api/generated/httpapi";
 import { DeployButton } from "@/apps/DeployButton";
+import { urlOf } from "@/apps/Domains";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import { Loading, Spinner } from "@/components/spinner";
@@ -198,8 +199,9 @@ function EnvEditor({
 
 /**
  * The other Apps of the edited App's Project, with the address each is
- * reached at on the Project's network (ADR 0004), for the Admin to copy
- * into a value.
+ * reached at on the Project's network (ADR 0004) and, when it has a
+ * serving Domain that's on, its public URL, for the Admin to copy into a
+ * value.
  */
 function ReachableApps({ appId, projectId }: { appId: string; projectId: string }) {
   const apps = useApps({ poll: false });
@@ -221,23 +223,41 @@ function ReachableApps({ appId, projectId }: { appId: string; projectId: string 
           No other Apps in this Project to reach by name
         </p>
       ) : (
-        <ul aria-labelledby={headingId} className="m-0 grid list-none gap-1 p-0">
+        <ul
+          aria-labelledby={headingId}
+          className="m-0 grid list-none gap-y-2 p-0 sm:grid-cols-[minmax(6rem,1fr)_auto_minmax(0,auto)_auto] sm:gap-x-3"
+        >
           {others.map((a) => {
             const port = a.port || a.latest_deployment?.port;
             const address = port ? `${a.internal_name}:${port}` : a.internal_name;
+            // The oldest serving Domain that's on, as the App's Domain link shows it.
+            const domain = a.domains.find((d) => d.enabled && !d.redirect_to);
+            // Phones: the name above its addresses; wider: one row, columns shared by every App.
             return (
-              <li key={a.id} className="flex items-center gap-3 text-meta">
-                <span className="min-w-0 truncate">{a.name}</span>
-                <span className="ml-auto font-mono text-code [overflow-wrap:anywhere]">
-                  {address}
-                </span>
-                <CopyButton text={address} />
+              <li
+                key={a.id}
+                className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 text-meta sm:col-span-4 sm:grid-cols-subgrid"
+              >
+                <span className="col-span-3 truncate sm:col-span-1">{a.name}</span>
+                <Address label="Internal" value={address} />
+                {domain && <Address label="Public" value={urlOf(domain)} />}
               </li>
             );
           })}
         </ul>
       )}
     </section>
+  );
+}
+
+/** One labelled address of an App, to copy: three cells of its row's grid. */
+function Address({ label, value }: { label: string; value: string }) {
+  return (
+    <>
+      <span className="col-start-1 text-xs text-muted-foreground sm:col-start-2">{label}</span>
+      <span className="font-mono text-code [overflow-wrap:anywhere]">{value}</span>
+      <CopyButton text={value} />
+    </>
   );
 }
 
@@ -273,9 +293,12 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
               const address = engine ? `${db.internal_name}:${engine.port}` : db.internal_name;
               const url = `${engine?.scheme ?? db.engine}://${db.username}:${secretMask}@${address}/${db.database_name}`;
               return (
-                <li key={db.id} className="flex items-center gap-3 text-meta">
-                  <span className="min-w-0 truncate">{db.name}</span>
-                  <span className="ml-auto font-mono text-code [overflow-wrap:anywhere]">
+                <li
+                  key={db.id}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-meta sm:grid-cols-[minmax(6rem,1fr)_minmax(0,auto)_auto]"
+                >
+                  <span className="col-span-2 truncate sm:col-span-1">{db.name}</span>
+                  <span className="font-mono text-code [overflow-wrap:anywhere] sm:text-right">
                     {url}
                   </span>
                   {edit && engine && (
