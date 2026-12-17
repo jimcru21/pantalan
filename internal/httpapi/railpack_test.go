@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// An App with no Dockerfile builds with Railpack, whose build sees all
-// the App's env vars; a Dockerfile build sees none.
+// Every build's request carries the App's ID and all its env vars,
+// whichever way it builds.
 
 func TestARailpackBuildGetsAllTheAppsEnvVars(t *testing.T) {
 	s := newSeam(t)
@@ -33,9 +33,12 @@ func TestARailpackBuildGetsAllTheAppsEnvVars(t *testing.T) {
 	if !maps.Equal(reqs[0].Env, env) {
 		t.Errorf("the Railpack build's env = %v, want %v", reqs[0].Env, env)
 	}
+	if reqs[0].AppID != id {
+		t.Errorf("the Railpack build's App ID = %q, want %q", reqs[0].AppID, id)
+	}
 }
 
-func TestADockerfileBuildGetsNoEnvVars(t *testing.T) {
+func TestADockerfileBuildsRequestCarriesTheAppsEnvVarsAndID(t *testing.T) {
 	s := newSeam(t)
 	id := s.createApp("shop")
 	if got := s.do(http.MethodPut, "/api/v1/apps/"+id+"/env", envBody(t, "API_KEY=s3cret\n"), withToken(adminToken)); got.status != http.StatusOK {
@@ -49,7 +52,10 @@ func TestADockerfileBuildGetsNoEnvVars(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("builds = %d, want 1", len(reqs))
 	}
-	if len(reqs[0].Env) != 0 {
-		t.Errorf("the Dockerfile build's env = %v, want none", reqs[0].Env)
+	if want := map[string]string{"API_KEY": "s3cret"}; !maps.Equal(reqs[0].Env, want) {
+		t.Errorf("the Dockerfile build's env = %v, want %v", reqs[0].Env, want)
+	}
+	if reqs[0].AppID != id {
+		t.Errorf("the Dockerfile build's App ID = %q, want %q", reqs[0].AppID, id)
 	}
 }

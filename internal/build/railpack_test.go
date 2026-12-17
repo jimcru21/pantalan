@@ -13,14 +13,19 @@ import (
 
 // fakeTools puts fake railpack and docker commands first on PATH. Each
 // writes its arguments, one per line, to <tool>.args in the returned
-// directory, and the API_KEY and PANTALAN_BUILD_SECRET_0 it was given,
-// one per line, to <tool>.env; each call is a line of <tool>.calls, its
+// directory, and the API_KEY, PANTALAN_BUILD_SECRET_0,
+// PANTALAN_BUILD_SECRET_1 and PATH it was given, one per line, to
+// <tool>.env; each call is a line of <tool>.calls, its
 // BUILDX_BUILDER and arguments; railpack also
-// writes a build plan and an info file saying it is version.
+// writes a build plan and an info file saying it is version. docker
+// container inspect answers that the container runs
+// $FAKE_CONTAINER_IMAGE ($FAKE_REGISTRY_IMAGE for the registry's), or,
+// when that is empty, that there is none; container cp copies its file
+// to registry.config. A build fails, writing $FAKE_BUILD_ERROR, when set.
 func fakeTools(t *testing.T, version string) string {
 	dir := t.TempDir()
 	record := `printf '%s\n' "$@" >"$FAKE_DIR/$(basename "$0").args"
-printf '%s\n%s\n' "$API_KEY" "$PANTALAN_BUILD_SECRET_0" >"$FAKE_DIR/$(basename "$0").env"
+printf '%s\n%s\n%s\n%s\n' "$API_KEY" "$PANTALAN_BUILD_SECRET_0" "$PANTALAN_BUILD_SECRET_1" "$PATH" >"$FAKE_DIR/$(basename "$0").env"
 printf 'BUILDX_BUILDER=%s %s\n' "$BUILDX_BUILDER" "$*" >>"$FAKE_DIR/$(basename "$0").calls"
 `
 	railpack := "#!/bin/sh\n" + record + `while [ $# -gt 0 ]; do
@@ -31,7 +36,7 @@ printf 'BUILDX_BUILDER=%s %s\n' "$BUILDX_BUILDER" "$*" >>"$FAKE_DIR/$(basename "
 	shift
 done
 `
-	for name, script := range map[string]string{"railpack": railpack, "docker": "#!/bin/sh\n" + record} {
+	for name, script := range map[string]string{"railpack": railpack, "docker": "#!/bin/sh\n" + record + fakeInspect} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -40,6 +45,20 @@ done
 	t.Setenv("FAKE_DIR", dir)
 	return dir
 }
+
+const fakeInspect = `case "$*" in
+*"build --file"*)
+	[ -z "$FAKE_BUILD_ERROR" ] || { echo "$FAKE_BUILD_ERROR" >&2; exit 1; } ;;
+*"container inspect"*pantalan-registry)
+	[ -n "$FAKE_REGISTRY_IMAGE" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
+	echo "$FAKE_REGISTRY_IMAGE" ;;
+*"container cp "*)
+	cp "$5" "$FAKE_DIR/registry.config" ;;
+*"container inspect"*)
+	[ -n "$FAKE_CONTAINER_IMAGE" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
+	echo "$FAKE_CONTAINER_IMAGE" ;;
+esac
+`
 
 func lines(t *testing.T, path string) []string {
 	t.Helper()
@@ -53,7 +72,7 @@ func lines(t *testing.T, path string) []string {
 func railpackBuild(t *testing.T, env map[string]string) {
 	t.Helper()
 	var logs bytes.Buffer
-	if err := (Railpack{}).Build(t.Context(), service.BuildRequest{Dir: "/src", Image: "app:1", Logs: &logs, Env: env}); err != nil {
+	if err := (Railpack{}).Build(t.Context(), service.BuildRequest{AppID: "app-id-1", Dir: "/src", Image: "app:1", Logs: &logs, Env: env}); err != nil {
 		t.Fatalf("Build: %v\n%s", err, logs.String())
 	}
 }
@@ -79,6 +98,7 @@ func TestARailpackBuildPreparesAPlanThenBuildsItWithTheFrontendOfTheSameVersion(
 	want := []string{"buildx", "build", "--file", plan,
 		"--build-arg", "BUILDKIT_SYNTAX=ghcr.io/railwayapp/railpack-frontend:v0.46.0",
 		"--build-arg", "secrets-hash=" + hash,
+		"--build-arg", "cache-key=app-id-1",
 		"--secret", "id=API_KEY,env=PANTALAN_BUILD_SECRET_0",
 		"--secret", "id=RAILPACK_NODE_VERSION,env=PANTALAN_BUILD_SECRET_1",
 		"--tag", "app:1", "--load", "/src"}

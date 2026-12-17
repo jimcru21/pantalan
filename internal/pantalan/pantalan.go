@@ -78,7 +78,18 @@ type Edges struct {
 	// BuildNodeSocket; "" serves none.
 	BuildNodeBuilders map[domain.BuildType]service.Builder
 	BuildNodeSocket   string
-	Runtime           Runtime
+	// PinnedContainers are the Build Node's containers on images pinned
+	// in Pantalan's code, put back on their pins before a build there;
+	// nil checks none.
+	PinnedContainers service.PinnedContainers
+	// BuildNodeRegistry is the Build Node's registry's address on its
+	// loopback, which Pantalan relays through its Node agent's link on
+	// BuildNodeRegistryRelay, an address on its own Node's loopback (ADR
+	// 0019); "" relays none. Builds on the Build Node push to, and
+	// Pantalan's Node pulls from, the relay's address, so it must be the
+	// registry's on the Build Node too.
+	BuildNodeRegistry, BuildNodeRegistryRelay string
+	Runtime                                   Runtime
 	// AppNodeDocker is the Docker of added App Node id, which Pantalan
 	// serves, through its Node agent's link, on the unix socket socket in
 	// the directory AppNodeSockets.
@@ -146,9 +157,9 @@ type Edges struct {
 	// Certificate expiry check and session pruning), the daily Backups'
 	// check, the admin tools' idle check and the Node status check.
 	DailyTicks, BackupTicks, IdleTicks, NodeTicks <-chan time.Time
-	// DockerUpgradeTicks upgrade the added Nodes' Docker, daily: on ticks
-	// of their own, as an upgrade waits for the builds running.
-	DockerUpgradeTicks <-chan time.Time
+	// RefreshTicks run the added Nodes' Node refresh, daily: on ticks of
+	// their own, as a Node refresh waits for the builds running.
+	RefreshTicks <-chan time.Time
 	// ReleaseTicks check for a newer Release, daily.
 	ReleaseTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
@@ -162,6 +173,8 @@ type Edges struct {
 	// every service's but these two: SettleAfter, the Deployer's settle
 	// period, and HashAfter, the AdminService's wait for a hash slot.
 	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
+	// BuildLimit is how long a Deployment may build; 0 is an hour.
+	BuildLimit time.Duration
 }
 
 // AppNodeDocker is an added App Node's Docker: the Runtime its
@@ -223,7 +236,7 @@ func (r *Running) spawn(f func()) bool {
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	r := &Running{}
-	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After})
+	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers)
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
@@ -262,12 +275,29 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		e.CertificatesMade(certificates)
 	}
 	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
+	// Listened on first: builds on the Build Node name images by the
+	// address it got.
+	var buildNodeRegistry net.Listener
+	registry := ""
+	if e.BuildNodeRegistryRelay != "" {
+		var err error
+		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
+			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
+		}
+		registry = buildNodeRegistry.Addr().String()
+	}
+	started := false
+	defer func() {
+		if !started && buildNodeRegistry != nil {
+			buildNodeRegistry.Close()
+		}
+	}()
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Apps:          store,
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders),
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, registry, runtime),
 		Runtime:       runtime,
 		Runtimes:      runtimes,
 		Health:        e.Health,
@@ -280,6 +310,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DataDir:       e.DataDir,
 		Log:           log,
 		After:         e.SettleAfter,
+		BuildLimit:    e.BuildLimit,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
@@ -401,7 +432,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Log: log, Now: e.Now}
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
-		func() { upgradeDocker(ctx, e.DockerUpgradeTicks, log, nodes, e.Now) },
+		func() { nodes.RunRefreshes(ctx, e.RefreshTicks, e.Now, log) },
 		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
@@ -419,6 +450,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if buildNodeDocker != nil {
 		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
 	}
+	if buildNodeRegistry != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
+	}
+	started = true
 	return r, nil
 }
 
@@ -453,19 +488,6 @@ func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certif
 		case <-ticks:
 			certificates.CheckExpiry(ctx)
 			pruneSessions(ctx, log, admins)
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-// upgradeDocker upgrades the added Nodes' Docker on each tick until ctx
-// ends.
-func upgradeDocker(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, nodes *service.NodeService, now func() time.Time) {
-	for {
-		select {
-		case <-ticks:
-			nodes.UpgradeDocker(ctx, now, log)
 		case <-ctx.Done():
 			return
 		}

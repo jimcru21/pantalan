@@ -116,10 +116,10 @@ type NodeRepository interface {
 	// SetUpNode records that added Node n, set up again, is ready at its
 	// addresses with a new secret, kept as its SHA-256 in hex.
 	SetUpNode(ctx context.Context, n domain.Node, secretSHA256 string) error
-	// SetNodeDockerUpgrade records the upgrade of added Node id's Docker
-	// that ran at at: the version Docker then reported, and why it failed
-	// ("" when it didn't; a failed one keeps the version from before).
-	SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error
+	// SetNodeRefresh records the Node refresh of added Node id that ran at
+	// at: the version Docker then reported, and why it failed ("" when it
+	// didn't; a failed one keeps the version from before).
+	SetNodeRefresh(ctx context.Context, id string, at time.Time, version, refreshErr string) error
 	// DeleteNode deletes an added Node, its secret and its Usage; it does nothing to
 	// the Node Pantalan is installed on, or to no Node.
 	DeleteNode(ctx context.Context, id string) error
@@ -188,9 +188,10 @@ type NodeLink interface {
 	// SHA-256 sum (hex), to replace itself with; once it has, it drops the
 	// link and the Node agent restarts into it.
 	Replace(ctx context.Context, binary io.Reader, size int64, sum string) error
-	// UpgradeDocker has the Node agent upgrade its Node's Docker packages,
-	// and returns the version Docker reports after.
-	UpgradeDocker(ctx context.Context) (version string, err error)
+	// Refresh has the Node agent do its part of a Node refresh, upgrading
+	// its Node's Docker packages, and returns the version Docker reports
+	// after.
+	Refresh(ctx context.Context) (version string, err error)
 	// ServeDomains has an added App Node's proxy serve table, all the
 	// Domains it serves, in place of what it served before.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
@@ -341,11 +342,13 @@ type SourceFetcher interface {
 	Fetch(ctx context.Context, repoURL, ref, dir, token string) (commit string, err error)
 }
 
-// BuildRequest is one build of the checkout in Dir into Image. The
-// Dockerfile fields are the App's, relative to Dir (see domain.App). Env
-// is the App's env vars for a Railpack build, which sees them as build
-// secrets, and empty for a Dockerfile build.
+// BuildRequest is one build of the checkout in Dir into Image, of the
+// App AppID (empty for the test build of a Node's setup). The Dockerfile
+// fields are the App's, relative to Dir (see domain.App). Env is the
+// App's env vars, for either build type; a Railpack build sees them as
+// build secrets.
 type BuildRequest struct {
+	AppID          string
 	Dir            string
 	Image          string
 	Logs           io.Writer
@@ -353,10 +356,32 @@ type BuildRequest struct {
 	DockerContext  string
 	BuildStage     string
 	Env            map[string]string
+	// pause stops the build time limit's clock until resume; nil stops
+	// none.
+	pause func() (resume func())
+}
+
+// waiting stops the build time limit's clock while the build waits,
+// until resume.
+func (r BuildRequest) waiting() (resume func()) {
+	if r.pause == nil {
+		return func() {}
+	}
+	return r.pause()
 }
 
 type Builder interface {
 	Build(ctx context.Context, req BuildRequest) error
+}
+
+// PinnedContainers are the containers Pantalan keeps on the Build Node
+// on images pinned in its code, BuildKit's among them.
+type PinnedContainers interface {
+	// Stale says whether one of them runs another image than its pin.
+	Stale(ctx context.Context) (bool, error)
+	// Replace puts each that does on its pin, keeping its state. Nothing
+	// may build on the Build Node meanwhile.
+	Replace(ctx context.Context) error
 }
 
 type ContainerSpec struct {

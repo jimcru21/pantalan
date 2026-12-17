@@ -84,30 +84,65 @@ describe("an added Node's page", () => {
     expect(within(crumbs).getByRole("link", { name: "Nodes" })).toHaveAttribute("href", "/nodes");
   });
 
-  it("shows when Docker was last upgraded and, after a failure, why", async () => {
+  it("shows when it was last refreshed and, after a failure, why", async () => {
     renderApp("/nodes/b1", {
       api: nodeApi(
         anAddedNode({
           docker_version: "29.1.2",
-          docker_upgraded_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
-          docker_upgrade_error: "E: Could not get lock /var/lib/dpkg/lock-frontend",
+          refreshed_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+          refresh_error: "E: Could not get lock /var/lib/dpkg/lock-frontend",
         }),
       ),
     });
 
     const about = await screen.findByRole("region", { name: "About build-1" });
-    expect(about).toHaveTextContent("Docker upgraded2h ago");
+    expect(about).toHaveTextContent("Node refreshed2h ago");
     expect(about).toHaveTextContent(
-      "Docker's last upgrade failed: E: Could not get lock /var/lib/dpkg/lock-frontend",
+      "The last Node refresh failed: E: Could not get lock /var/lib/dpkg/lock-frontend",
     );
   });
 
-  it("says Docker hasn't been upgraded yet before its first daily upgrade", async () => {
+  it("says it hasn't been refreshed yet before its first Node refresh", async () => {
     renderApp("/nodes/b1", { api: nodeApi(anAddedNode({ docker_version: "29.1.2" })) });
 
     const about = await screen.findByRole("region", { name: "About build-1" });
-    expect(about).toHaveTextContent("Docker upgradedNot yet");
+    expect(about).toHaveTextContent("Node refreshedNot yet");
     expect(about).not.toHaveTextContent("failed");
+  });
+
+  it("starts a Node refresh with Refresh now and shows it running", async () => {
+    const { user, calls } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        "POST /api/v1/nodes/b1/refresh": () =>
+          json<NodeDetail>(anAddedNode({ refreshing: true }), { status: 202 }),
+      },
+    });
+    const about = await screen.findByRole("region", { name: "About build-1" });
+
+    await user.click(within(about).getByRole("button", { name: "Refresh now" }));
+
+    expect(await within(about).findByText("Refreshing…")).toBeVisible();
+    expect(within(about).queryByRole("button", { name: "Refresh now" })).toBeNull();
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/v1/nodes/b1/refresh")).toBe(
+      true,
+    );
+  });
+
+  it("says why Refresh now was refused", async () => {
+    const refusal = "build-1 can't be refreshed: its Node agent isn't connected";
+    const { user } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        "POST /api/v1/nodes/b1/refresh": () =>
+          json<ErrorResponse>({ error: refusal }, { status: 409 }),
+      },
+    });
+    const about = await screen.findByRole("region", { name: "About build-1" });
+
+    await user.click(within(about).getByRole("button", { name: "Refresh now" }));
+
+    expect(await within(about).findByText(`Couldn't refresh build-1: ${refusal}`)).toBeVisible();
   });
 
   it("charts its Usage: CPU, memory, load and each disk", async () => {
@@ -306,6 +341,14 @@ describe("an added App Node's page", () => {
     await view.user.click(within(about).getByRole("button", { name: "Change Public IP" }));
     return { ...view, about, dialog: screen.getByRole("dialog", { name: "Public IP of app-1" }) };
   }
+
+  it("doesn't offer Refresh now", async () => {
+    renderApp("/nodes/a1", { api: nodeApi(a1) });
+
+    const about = await screen.findByRole("region", { name: "About app-1" });
+    expect(about).toHaveTextContent("Node refreshedNot yet");
+    expect(within(about).queryByRole("button", { name: "Refresh now" })).toBeNull();
+  });
 
   it("shows the Public IP its Domains point at, which the Admin can set in place of the one its Node agent reports", async () => {
     const set = { ...a1, public_ip: "198.51.100.4", public_ip_override: "198.51.100.4" };

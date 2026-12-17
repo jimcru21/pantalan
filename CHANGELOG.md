@@ -7,6 +7,45 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- The Build Node's page has **Refresh now**, which runs its Node refresh
+  at once: Docker's packages, then BuildKit and the Build Node's
+  registry back on Pantalan's versions.
+  The daily Docker upgrade of added Nodes is now the daily Node refresh,
+  and `GET /api/v1/nodes/{id}` says `refreshed_at` and
+  `refresh_error` in place of `docker_upgraded_at` and
+  `docker_upgrade_error`.
+
+### Changed
+
+- Each App's Railpack builds use package-manager and framework caches
+  of their own, keyed by the App's ID, so no App's build reads what
+  another App's build cached, across Projects included. An App keeps its
+  cache when renamed; a deleted App's is cleared by BuildKit's own
+  cleanup in time. The first Railpack build of each App after upgrading
+  starts with an empty cache.
+- A Dockerfile build sees all of the App's env vars as build secrets, as
+  a Railpack build already does, never as build arguments (ADR 0018), so
+  values a frontend bundles at build time (`NEXT_PUBLIC_*`, `VITE_*`)
+  get into the image. Read one in a step with
+  `RUN --mount=type=secret,id=NAME,env=NAME`. Every Dockerfile build also
+  gets the `PANTALAN_ENV_HASH` build argument, a sha256 of the values:
+  declare `ARG PANTALAN_ENV_HASH` before the steps that read them so they
+  rebuild when a value changes. A Dockerfile that reads none builds as
+  before. The same holds on the Build Node.
+- A Deployment still building an hour after it started building fails,
+  saying the build took longer than its time limit, and its worker goes
+  on to the next Deployment; a build on the Build Node stops there too.
+  Time queued doesn't count.
+- Every build's Deployment Log says how long it took, on this Node as
+  well as on the Build Node.
+- A build on the Build Node pushes its image to a registry there, and
+  this Node pulls it through the Node agent's link, so only the layers
+  it lacks cross: unchanged base layers no longer do on every
+  Deployment (ADR 0019). The Deployment Log says how long the pull took
+  and what it moved. A failed push or pull fails the Deployment.
+
 ## [0.10.0] - 2026-12-17
 
 The Overview shows how much memory and CPU Pantalan itself uses, and a

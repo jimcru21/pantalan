@@ -21,11 +21,14 @@ import (
 // is ready every build runs on it, through onBuildNode, and until then on
 // the App Node, through local. A ready Build Node whose Node agent doesn't
 // connect within buildAgentWait fails the build: it never falls back to
-// the App Node.
-func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) map[domain.BuildType]Builder {
+// the App Node. Before each build there, the Build Node's pinned
+// containers, when set, are put back on their pins. A build there pushes
+// its image to the Build Node's registry, at registry, and rt, the
+// Runtime of Pantalan's Node, pulls it from there (ADR 0019).
+func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, registry string, rt Runtime) map[domain.BuildType]Builder {
 	out := map[domain.BuildType]Builder{}
 	for t, b := range local {
-		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t]}
+		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], registry: registry, rt: rt}
 	}
 	return out
 }
@@ -34,6 +37,8 @@ func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder) 
 type whereBuilt struct {
 	nodes              *NodeService
 	local, onBuildNode Builder
+	registry           string
+	rt                 Runtime
 }
 
 func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
@@ -59,24 +64,60 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
-	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
+	resume := req.waiting() // queued behind a Node refresh or a replacement, not building
+	done, err := b.waitForGate(ctx, n.ID, name, req.Logs)
+	resume()
 	if err != nil {
 		return err
 	}
 	defer done()
 	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
 	end := b.nodes.measure()
-	defer func() { fmt.Fprintf(req.Logs, "==> the build on the Build Node %s took %s\n", name, end()) }()
-	return b.onBuildNode.Build(ctx, req)
+	pushed := req
+	pushed.Image = b.registry + "/" + req.Image
+	err = b.onBuildNode.Build(ctx, pushed)
+	fmt.Fprintf(req.Logs, "==> the build on the Build Node %s moved %s\n", name, end())
+	if err != nil {
+		return err
+	}
+	return b.nodes.pullBuilt(ctx, b.rt, name, pushed.Image, req.Image, req.Logs)
 }
 
-// measure starts measuring a build on the Build Node. end says how long
-// it took and the bytes it sent to and received from the Build Node's
-// Docker, which cross the Node agent's link. Connections
+// waitForGate puts the Build Node id's pinned containers back on their
+// pins, when set, then takes a share of its builds; done gives it back.
+func (b whereBuilt) waitForGate(ctx context.Context, id, name string, logs io.Writer) (done func(), err error) {
+	if b.nodes.pinned != nil {
+		if err := b.nodes.toPins(ctx, id, func() {
+			fmt.Fprintf(logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", name)
+		}); err != nil {
+			return nil, fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)
+		}
+	}
+	return b.nodes.startBuild(ctx, id, logs)
+}
+
+// pullBuilt pulls ref, which a build on the Build Node name pushed to its
+// registry, into rt as image, logging how long that took and what
+// crossed the Node agent's link: only the layers rt lacked. Pulls from
+// the registry run one at a time, as rt pulls, so the bytes are the
+// pull's own.
+func (s *NodeService) pullBuilt(ctx context.Context, rt Runtime, name, ref, image string, logs io.Writer) error {
+	fmt.Fprintf(logs, "==> pulling the image from the Build Node %s's registry\n", name)
+	start, received := time.Now(), s.registryReceived.Load()
+	if _, err := rt.Pull(ctx, ref, RegistryLogin{}, image, logs); err != nil {
+		return fmt.Errorf("pull the image from the Build Node %s's registry: %w", name, err)
+	}
+	fmt.Fprintf(logs, "==> pulling the image from the Build Node %s's registry took %s: %s\n", name,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(s.registryReceived.Load()-received)))
+	return nil
+}
+
+// measure starts measuring a build on the Build Node. end says the
+// bytes it sent to and received from the Build Node's Docker, which cross the Node agent's link. Connections
 // aren't tied to a build, so those of builds that overlapped it count
 // too, and end says so.
 func (s *NodeService) measure() (end func() string) {
-	start, sent, received := time.Now(), s.linkSent.Load(), s.linkReceived.Load()
+	sent, received := s.linkSent.Load(), s.linkReceived.Load()
 	s.mu.Lock()
 	overlapped := s.buildsRunning > 0
 	s.buildsRunning++
@@ -88,7 +129,7 @@ func (s *NodeService) measure() (end func() string) {
 		s.buildsRunning--
 		overlapped = overlapped || s.buildsStarted > started
 		s.mu.Unlock()
-		line := fmt.Sprintf("%s: %s sent to it and %s received from it", time.Since(start).Round(100*time.Millisecond),
+		line := fmt.Sprintf("%s to it and %s from it",
 			humanize.Bytes(uint64(s.linkSent.Load()-sent)), humanize.Bytes(uint64(s.linkReceived.Load()-received)))
 		if overlapped {
 			line += " (shared with other builds on the Build Node at the time)"
@@ -178,6 +219,33 @@ func (s *NodeService) ServeBuildNodeDocker(ctx context.Context, ln net.Listener,
 	s.serveDocker(ctx, ln, log, s.DialBuildNode, &s.linkSent, &s.linkReceived)
 }
 
+// ServeBuildNodeRegistry relays the Build Node's registry, at registry
+// on its loopback, on ln, a listener on the App Node's loopback, until
+// ctx ends: each connection is piped to one opened through the Build
+// Node's Node agent, as ServeBuildNodeDocker pipes its Docker's.
+func (s *NodeService) ServeBuildNodeRegistry(ctx context.Context, ln net.Listener, registry string, log *slog.Logger) {
+	_, port, err := net.SplitHostPort(registry)
+	if err != nil {
+		log.Error("relay the Build Node's registry", "err", err)
+		return
+	}
+	dial := func(ctx context.Context) (io.ReadWriteCloser, error) {
+		n, ok, err := s.buildNode(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("there is no Build Node")
+		}
+		link, err := s.link(n.ID)
+		if err != nil {
+			return nil, err
+		}
+		return link.DialLoopback(ctx, port)
+	}
+	s.serveDocker(ctx, ln, log, dial, new(atomic.Int64), &s.registryReceived)
+}
+
 // ServeDocker serves added App Node id's Docker on ln, as
 // ServeBuildNodeDocker serves the Build Node's: its Runtime points the
 // docker CLI at it.
@@ -204,7 +272,7 @@ func (s *NodeService) serveDocker(ctx context.Context, ln net.Listener, log *slo
 			defer cancel()
 			node, err := dial(ctx)
 			if err != nil {
-				log.Warn("can't reach a Node's Docker", "err", err)
+				log.Warn("can't reach a Node through its Node agent", "err", err)
 				return
 			}
 			defer node.Close()

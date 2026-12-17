@@ -48,8 +48,8 @@ func TestWithAReadyBuildNodeADockerfileBuildRunsOnItAndItsImageGoesLiveOnTheAppN
 	if want := "build " + reqs[0].Image + "\n"; docker.received() != want {
 		t.Errorf("the Build Node's Docker got %q, want %q", docker.received(), want)
 	}
-	if !strings.HasPrefix(reqs[0].Image, "pantalan/"+app+":") {
-		t.Errorf("the build's image = %q, want the tag used today, pantalan/%s:<deployment>", reqs[0].Image, app)
+	if !strings.HasSuffix(reqs[0].Image, "/pantalan/"+app+":"+id) {
+		t.Errorf("the build's image = %q, want pantalan/%s:%s in the Build Node's registry", reqs[0].Image, app, id)
 	}
 	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", "#5 [2/3] RUN make", "==> using port")
 }
@@ -62,7 +62,7 @@ func measured(sent, received int, shared bool) *regexp.Regexp {
 	if shared {
 		also = regexp.QuoteMeta(" (shared with other builds on the Build Node at the time)")
 	}
-	return regexp.MustCompile(fmt.Sprintf(`(?m)^==> the build on the Build Node build-1 took [0-9.hms]+: %d B sent to it and %d B received from it%s$`, sent, received, also))
+	return regexp.MustCompile(fmt.Sprintf(`(?m)^==> the build on the Build Node build-1 moved %d B to it and %d B from it%s$`, sent, received, also))
 }
 
 func TestABuildOnTheBuildNodeLogsHowLongItTookAndWhatItMovedOverTheLink(t *testing.T) {
@@ -113,6 +113,24 @@ func TestARailpackBuildOnTheBuildNodeGetsTheAppsEnvVarsAndTheGitHubTokenStaysOnT
 	}
 	if strings.Contains(docker.received(), token) {
 		t.Errorf("the Build Node's Docker got the GitHub Connection's token: %q", docker.received())
+	}
+}
+
+func TestADockerfileBuildOnTheBuildNodeGetsTheAppsEnvVarsAndID(t *testing.T) {
+	s := newSeam(t)
+	s.readyBuildNode("build-1")
+	app := s.createApp("shop")
+	if got := s.do(http.MethodPut, "/api/v1/apps/"+app+"/env", envBody(t, "API_KEY=s3cret\n"), withToken(adminToken)); got.status != http.StatusOK {
+		t.Fatalf("PUT env = %d %q", got.status, got.body)
+	}
+
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+
+	reqs := s.nodeBuilder.requests()
+	if len(reqs) != 1 || !maps.Equal(reqs[0].Env, map[string]string{"API_KEY": "s3cret"}) || reqs[0].AppID != app {
+		t.Fatalf("builds on the Build Node = %+v, want one with App %s's ID and env vars", reqs, app)
 	}
 }
 
@@ -292,7 +310,7 @@ func TestBuildsOnTheBuildNodeRunAtOnce(t *testing.T) {
 			t.Errorf("a Deployment is %s, want live", got)
 		}
 		// Each one's bytes are counted with the other's.
-		if log := s.plainLog(app, dep); !regexp.MustCompile(`(?m)^==> the build on the Build Node build-1 took .* received from it \(shared with other builds on the Build Node at the time\)$`).MatchString(log) {
+		if log := s.plainLog(app, dep); !regexp.MustCompile(`(?m)^==> the build on the Build Node build-1 moved .* from it \(shared with other builds on the Build Node at the time\)$`).MatchString(log) {
 			t.Errorf("the Deployment Log doesn't say its link bytes were shared:\n%s", log)
 		}
 	}

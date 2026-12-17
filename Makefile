@@ -24,7 +24,8 @@ run:
 	go run -tags dev ./cmd/pantalan serve
 
 test:
-	go test -race ./...
+	# shortcut: internal/httpapi runs its tests one after another and needs ~10m under -race; parallelise its seam tests if this limit is reached again.
+	go test -race -timeout 20m ./...
 
 vet:
 	go vet ./...

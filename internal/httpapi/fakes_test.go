@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -270,7 +271,9 @@ func (b *fakeBuilder) Build(ctx context.Context, req service.BuildRequest) error
 	if reason != "" {
 		return errors.New(reason)
 	}
-	b.docker.addImage(req.Image)
+	if b.via == "" { // on the Build Node, it is pushed to the registry fakeRegistry stands in for
+		b.docker.addImage(req.Image)
+	}
 	return nil
 }
 
@@ -419,8 +422,35 @@ func (r *fakeRuntime) Pull(ctx context.Context, ref string, login service.Regist
 		fmt.Fprintln(logs, reason)
 		return "", errors.New(reason)
 	}
+	// The Build Node's registry, relayed on Pantalan's Node's loopback,
+	// is asked for the image through the relay.
+	if host := domain.ImageRegistry(ref); strings.HasPrefix(host, "127.0.0.1:") {
+		if err := pullManifest(ctx, host, strings.TrimPrefix(ref, host+"/")); err != nil {
+			fmt.Fprintln(logs, err)
+			return "", err
+		}
+	}
 	r.addImage(tag)
 	return r.digestOf(ref), nil
+}
+
+// pullManifest asks the registry at host for image's manifest.
+func pullManifest(ctx context.Context, host, image string) error {
+	name, tag, _ := strings.Cut(image, ":")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+"/v2/"+name+"/manifests/"+tag, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("manifest unknown: %s", resp.Status)
+	}
+	return nil
 }
 
 // holdPulls makes every pull from now on wait until the test calls

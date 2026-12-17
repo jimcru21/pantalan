@@ -143,6 +143,15 @@ describe("creating an App", () => {
     }
   });
 
+  it("says a Dockerfile build sees the App's env vars as build secrets, and how to read one", async () => {
+    const { dialog } = await openNewApp(noConnections);
+    const d = within(dialog);
+
+    expect(d.getByLabelText("Build type")).toHaveAccessibleDescription(
+      "The build sees the App's env vars as build secrets. Read one with RUN --mount=type=secret,id=NAME,env=NAME, after ARG PANTALAN_ENV_HASH so a changed value rebuilds that step.",
+    );
+  });
+
   it("has no fields for Railpack, and says its build sees the App's env vars", async () => {
     const { user, dialog } = await openNewApp(noConnections);
     const d = within(dialog);

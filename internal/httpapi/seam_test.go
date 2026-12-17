@@ -77,7 +77,7 @@ type seam struct {
 	// tick). usageTicks record the Usage of the minute each names (see
 	// usageMinute).
 	// releaseTicks run the daily check for a newer Release.
-	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, upgradeTicks, releaseTicks chan time.Time
+	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, refreshTicks, releaseTicks chan time.Time
 
 	runtime *fakeRuntime
 	// appNodes are the added App Nodes' Docker, by Node ID (appNode), and
@@ -91,7 +91,9 @@ type seam struct {
 	// nodeBuilder builds on the Build Node, through the socket Pantalan
 	// serves its Docker on.
 	nodeBuilder *fakeBuilder
-	router      *fakeRouter
+	// pinned are the Build Node's containers pinned in Pantalan's code.
+	pinned *fakePinned
+	router *fakeRouter
 	// proxy is the real proxy, in memory, when the seam runs on it
 	// (withProxy) instead of router.
 	proxy  *proxy.Proxy
@@ -151,12 +153,21 @@ func builtFrontend() fs.FS {
 type seamOption func(*seamConfig)
 
 type seamConfig struct {
-	frontend      fs.FS  // the Dashboard's built SPA
-	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
-	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
-	proxy         bool   // run on the real proxy, not the fake router
-	version       string // the running binary's version
-	noUpgradeUnit bool   // an install without the root runner's units
+	frontend      fs.FS         // the Dashboard's built SPA
+	webhookSecret string        // the Node's PANTALAN_WEBHOOK_SECRET
+	noHTTPS       error         // why the HTTPS listener isn't up; nil when it is
+	proxy         bool          // run on the real proxy, not the fake router
+	version       string        // the running binary's version
+	noUpgradeUnit bool          // an install without the root runner's units
+	buildLimit    time.Duration // how long a Deployment may build; 0 is an hour
+	// registry is the Build Node's registry's address on its loopback,
+	// relayed on registryRelay, an address on Pantalan's Node's.
+	registry, registryRelay string
+}
+
+// withBuildLimit fails a Deployment still building after limit.
+func withBuildLimit(limit time.Duration) seamOption {
+	return func(c *seamConfig) { c.buildLimit = limit }
 }
 
 // withFrontend serves files as the built SPA instead of builtFrontend.
@@ -188,6 +199,12 @@ func withVersion(v string) seamOption {
 	return func(c *seamConfig) { c.version = v }
 }
 
+// withBuildNodeRegistry has Pantalan relay the Build Node's registry,
+// at registry on the Build Node's loopback, on relay on its own Node's.
+func withBuildNodeRegistry(registry, relay string) seamOption {
+	return func(c *seamConfig) { c.registry, c.registryRelay = registry, relay }
+}
+
 // withoutUpgradeUnit runs Pantalan as installed before the installer set
 // up the root runner's units.
 func withoutUpgradeUnit() seamOption {
@@ -202,6 +219,11 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	cfg := seamConfig{frontend: builtFrontend(), webhookSecret: nodeWebhookSecret, version: pantalanVersion}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if cfg.registryRelay == "" {
+		// Relayed on a port picked at each start, so a restart never
+		// finds the last one's still taken.
+		cfg.registry, cfg.registryRelay = fakeRegistry(t), "127.0.0.1:0"
 	}
 	storeDir := t.TempDir()
 	store, err := sqlite.Open(t.Context(), storeDir)
@@ -235,7 +257,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		idleTicks:    make(chan time.Time),
 		nodeTicks:    make(chan time.Time),
 		usageTicks:   make(chan time.Time),
-		upgradeTicks: make(chan time.Time),
+		refreshTicks: make(chan time.Time),
 		releaseTicks: make(chan time.Time),
 		stop:         func() {},
 		cancel:       func() {},
@@ -246,6 +268,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	s.builder = &fakeBuilder{docker: s.runtime}
 	buildNodeSocket := filepath.Join(shortDir(t), "build-node", "docker.sock")
 	s.nodeBuilder = &fakeBuilder{docker: s.runtime, via: buildNodeSocket}
+	s.pinned = &fakePinned{}
 	s.docker = &fakeDocker{clock: s.clock}
 	s.cloudflare.now = s.clock.Now
 	// Docker reports each container Pantalan stops or removes as it dies.
@@ -257,58 +280,62 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	// answers, so it is known before either serves.
 	s.tools = httptest.NewUnstartedServer(nil)
 	s.edges = pantalan.Edges{
-		Store:             s.deploymentReads,
-		Source:            s.source,
-		Builders:          map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
-		BuildNodeBuilders: map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
-		BuildNodeSocket:   buildNodeSocket,
-		Runtime:           s.runtime,
-		Health:            s.health,
-		Router:            s.router,
-		Certificates:      s.certs,
-		GitHub:            s.github,
-		Releases:          s.github,
-		Cloudflare:        s.cloudflare,
-		UpgradeUnit:       upgradeUnit(t, !cfg.noUpgradeUnit),
-		Webhook:           webhook.Sender{Client: s.internet.client(webhookTimeout)},
-		Hasher:            s.hasher,
-		Containers:        s.runtime,
-		Docker:            s.docker,
-		PublicIP:          s.publicIP,
-		NodeStatus:        &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
-		Usage:             nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
-		Queue:             s.scheduler,
-		Sampler:           s.host,
-		Events:            s.events,
-		Log:               slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
-		Now:               s.clock.Now,
-		DataDir:           s.dataDir,
-		BackupDir:         s.backupDir,
-		Files:             cfg.frontend,
-		Hostname:          "node",
-		AdminToken:        adminToken,
-		WebhookSecret:     cfg.webhookSecret,
-		AdminToolsPort:    strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
-		NoHTTPS:           cfg.noHTTPS,
-		SSH:               s.ssh,
-		Version:           cfg.version,
-		Binary:            s.ownBinary.open,
-		PrepareNode:       deploy.PrepareNode,
+		Store:                  s.deploymentReads,
+		Source:                 s.source,
+		Builders:               map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.builder, domain.BuildRailpack: s.builder},
+		BuildNodeBuilders:      map[domain.BuildType]service.Builder{domain.BuildDockerfile: s.nodeBuilder, domain.BuildRailpack: s.nodeBuilder},
+		BuildNodeSocket:        buildNodeSocket,
+		PinnedContainers:       s.pinned,
+		BuildNodeRegistry:      cfg.registry,
+		BuildNodeRegistryRelay: cfg.registryRelay,
+		Runtime:                s.runtime,
+		Health:                 s.health,
+		Router:                 s.router,
+		Certificates:           s.certs,
+		GitHub:                 s.github,
+		Releases:               s.github,
+		Cloudflare:             s.cloudflare,
+		UpgradeUnit:            upgradeUnit(t, !cfg.noUpgradeUnit),
+		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
+		Hasher:                 s.hasher,
+		Containers:             s.runtime,
+		Docker:                 s.docker,
+		PublicIP:               s.publicIP,
+		NodeStatus:             &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
+		Usage:                  nodeinfo.UsageReader{Docker: s.docker, Host: s.host},
+		Queue:                  s.scheduler,
+		Sampler:                s.host,
+		Events:                 s.events,
+		Log:                    slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn})),
+		Now:                    s.clock.Now,
+		DataDir:                s.dataDir,
+		BackupDir:              s.backupDir,
+		Files:                  cfg.frontend,
+		Hostname:               "node",
+		AdminToken:             adminToken,
+		WebhookSecret:          cfg.webhookSecret,
+		AdminToolsPort:         strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
+		NoHTTPS:                cfg.noHTTPS,
+		SSH:                    s.ssh,
+		Version:                cfg.version,
+		Binary:                 s.ownBinary.open,
+		PrepareNode:            deploy.PrepareNode,
 		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
 		},
-		DashboardKey:       func() string { return dashtls.KeyPin(s.srv.Certificate()) },
-		DashboardPort:      "8443",
-		DailyTicks:         s.dailyTicks,
-		BackupTicks:        s.backupTicks,
-		IdleTicks:          s.idleTicks,
-		NodeTicks:          s.nodeTicks,
-		UsageTicks:         s.usageTicks,
-		DockerUpgradeTicks: s.upgradeTicks,
-		ReleaseTicks:       s.releaseTicks,
-		After:              s.clock.After,
-		SettleAfter:        s.settleAfter,
-		HashAfter:          s.hashWait.After,
+		DashboardKey:  func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort: "8443",
+		DailyTicks:    s.dailyTicks,
+		BackupTicks:   s.backupTicks,
+		IdleTicks:     s.idleTicks,
+		NodeTicks:     s.nodeTicks,
+		UsageTicks:    s.usageTicks,
+		RefreshTicks:  s.refreshTicks,
+		ReleaseTicks:  s.releaseTicks,
+		After:         s.clock.After,
+		SettleAfter:   s.settleAfter,
+		BuildLimit:    cfg.buildLimit,
+		HashAfter:     s.hashWait.After,
 	}
 	s.edges.AppNodeSockets = shortDir(t)
 	s.edges.AppNodeDocker = func(id, socket string) pantalan.AppNodeDocker {

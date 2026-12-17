@@ -30,6 +30,8 @@ export const nodePaths = {
   setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
   /** PUT an added App Node's Public IP. */
   publicIP: (nodeId: string) => `${node(nodeId)}/public-ip`,
+  /** POST to start a Node refresh of the Build Node. */
+  refresh: (nodeId: string) => `${node(nodeId)}/refresh`,
   /** GET a Node's Usage over range. */
   usage: (nodeId: string, range: string) =>
     `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,

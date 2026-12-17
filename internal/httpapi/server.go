@@ -99,6 +99,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/public-ip", h.setNodePublicIP)
+	api.HandleFunc("POST /api/v1/nodes/{id}/refresh", h.refreshNode)
 	api.HandleFunc("GET /api/v1/ssh-keys", h.listSSHKeys)
 	api.HandleFunc("POST /api/v1/ssh-keys", h.saveSSHKey)
 	api.HandleFunc("DELETE /api/v1/ssh-keys/{id}", h.deleteSSHKey)

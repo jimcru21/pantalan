@@ -56,6 +56,9 @@ type DeployerDeps struct {
 	Log      *slog.Logger
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
+	// BuildLimit is how long a Deployment may build, fetching and
+	// building or pulling; 0 is an hour.
+	BuildLimit time.Duration
 }
 
 // Deployer runs the deploy pipeline: fetch → build (or pull an Image) →
@@ -84,6 +87,9 @@ type Deployer struct {
 func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.After == nil {
 		deps.After = time.After
+	}
+	if deps.BuildLimit == 0 {
+		deps.BuildLimit = time.Hour
 	}
 	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}}
 }
@@ -188,22 +194,12 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	if dep.BuildType == domain.BuildImage {
-		dep.Image = localImage(app.ID, dep.ID)
-		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
-		digest, err := rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
-		if err != nil {
-			return fmt.Errorf("pull: %w", err)
-		}
-		dep.Commit = digest
-	} else {
-		if err := d.build(ctx, app, dep, logs); err != nil {
+	if err := d.building(ctx, app, dep, rt, logs); err != nil {
+		return err
+	}
+	if dep.BuildType != domain.BuildImage && node.Added() {
+		if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
 			return err
-		}
-		if node.Added() {
-			if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -280,6 +276,91 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	d.dropRemovedVolumes(ctx, rt, started)
 	return nil
+}
+
+// errBuildLimit ends a Deployment's building stage that ran past BuildLimit.
+var errBuildLimit = errors.New("the build time limit passed")
+
+// building pulls dep's Image into rt, or fetches and builds its
+// repository, within BuildLimit: one that runs longer is stopped and
+// fails with the time-limit message.
+func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, rt Runtime, logs io.Writer) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	clock := startBuildClock(d.deps.BuildLimit, func() { cancel(errBuildLimit) })
+	defer clock.timer.Stop()
+	var err error
+	if dep.BuildType == domain.BuildImage {
+		dep.Image = localImage(app.ID, dep.ID)
+		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
+		var digest string
+		if digest, err = rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs); err == nil {
+			dep.Commit = digest
+		} else {
+			err = fmt.Errorf("pull: %w", err)
+		}
+	} else {
+		err = d.build(ctx, app, dep, logs, clock)
+	}
+	if err != nil && context.Cause(ctx) == errBuildLimit {
+		return fmt.Errorf("the build took longer than %s, its time limit", limitText(d.deps.BuildLimit))
+	}
+	return err
+}
+
+// limitText is limit as the time-limit message says it: 1h0m0s reads
+// 1h, 10m0s 10m.
+func limitText(limit time.Duration) string {
+	s := limit.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// buildClock times a Deployment's building stage against BuildLimit,
+// not counting the time it is paused: while its build waits for the
+// Build Node to be brought up to date, which is queueing, not building.
+type buildClock struct {
+	timer *time.Timer
+
+	mu     sync.Mutex
+	left   time.Duration // of the limit, as of since
+	since  time.Time
+	paused time.Duration // in all
+}
+
+// startBuildClock starts a clock that calls out once limit has run.
+func startBuildClock(limit time.Duration, out func()) *buildClock {
+	return &buildClock{timer: time.AfterFunc(limit, out), left: limit, since: time.Now()}
+}
+
+// pause stops the clock until resume.
+func (c *buildClock) pause() (resume func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.timer.Stop() {
+		return func() {} // the limit has passed
+	}
+	at := time.Now()
+	c.left -= at.Sub(c.since)
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.since = time.Now()
+		c.paused += c.since.Sub(at)
+		c.timer.Reset(c.left)
+	}
+}
+
+// pausedFor is how long the clock has been paused, in all.
+func (c *buildClock) pausedFor() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.paused
 }
 
 // appNode is the App Node app's Project runs on, and its Runtime.
@@ -376,7 +457,7 @@ func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error
 
 // build fetches dep.Ref of dep's repository and builds it into
 // dep.Image as dep's Source says, recording the commit it built.
-func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer, clock *buildClock) error {
 	builder, ok := d.deps.Builders[dep.BuildType]
 	if !ok {
 		return fmt.Errorf("no builder for build type %q", dep.BuildType)
@@ -399,13 +480,15 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, dep.BuildType)
 	req := BuildRequest{
-		Dir: dir, Image: dep.Image, Logs: logs,
+		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
+		pause: clock.pause,
 	}
-	if dep.BuildType == domain.BuildRailpack {
-		req.Env = app.Env // only Railpack's build sees the App's env vars
-	}
-	if err := builder.Build(ctx, req); err != nil {
+	start, paused := time.Now(), clock.pausedFor()
+	err = builder.Build(ctx, req)
+	took := time.Since(start) - (clock.pausedFor() - paused)
+	fmt.Fprintf(logs, "==> the build took %s\n", took.Round(100*time.Millisecond))
+	if err != nil {
 		return fmt.Errorf("build: %w", err)
 	}
 	return nil
