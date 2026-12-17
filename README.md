@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/logo.svg" alt="" width="128" height="128">
+
 # Pantalan
 
 **Your own little Heroku. Push to git, get a running app.**

@@ -23,6 +23,7 @@ import { Connection } from "@/shell/Connection";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
+import favicon from "@/favicon.svg";
 
 // A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
@@ -99,9 +100,7 @@ export function Shell() {
       </a>
       <aside className="sticky top-0 flex h-screen flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <div className="flex h-14 items-center gap-2.5 px-4 font-extrabold whitespace-nowrap text-sidebar-accent-foreground">
-          <span className="grid size-8 flex-none place-items-center rounded-md bg-sidebar-primary text-sidebar-primary-foreground">
-            P
-          </span>
+          <img src={favicon} alt="" className="size-8 flex-none" />
           <Label collapsed={collapsed}>Pantalan</Label>
         </div>
         <nav aria-label="Dashboard" className="grid gap-0.5 p-2">

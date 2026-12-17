@@ -24,6 +24,9 @@ a minor release may break the API.
   Project's page while it has a MariaDB Database. Saving a new limit
   closes the Project's phpMyAdmin if it is open. See
   [Databases' admin tools](docs/administration.md#databases-admin-tools).
+- **A logo.** Pantalan has one: a wooden passenger boat, puffing. It is
+  the browser tab's icon and replaces the "P" in the sidebar and on the
+  sign-in screen.
 
 ### Changed
 
