@@ -66,12 +66,12 @@ type Sampler struct {
 	log  *slog.Logger
 	now  func() time.Time
 
-	mu      sync.Mutex
-	ring    []Sample // oldest first, at most HistoryLen
-	prevCPU CPUTimes
-	prevCg  *Cgroup // the previous sample's, nil when it had none
-	err     error
-	cgErr   error // Pantalan's cgroup's, apart from the host's
+	mu         sync.Mutex
+	ring       []Sample // oldest first, at most HistoryLen
+	prevCPU    CPUTimes
+	prevCgroup *Cgroup // the previous sample's, nil when it had none
+	err        error
+	cgroupErr  error // Pantalan's cgroup's, apart from the host's
 }
 
 func NewSampler(host Host, log *slog.Logger, now func() time.Time) *Sampler {
@@ -102,47 +102,33 @@ func (s *Sampler) Run(ctx context.Context, ticks <-chan time.Time) {
 
 func (s *Sampler) sample() {
 	r, err := s.host.Read()
-	var cg Cgroup
-	var cgErr error
+	var cgroup Cgroup
+	var cgroupErr error
 	readCgroup := s.host.CgroupRoot != ""
 	if readCgroup {
-		cg, cgErr = s.host.ReadCgroup()
+		cgroup, cgroupErr = s.host.ReadCgroup()
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Logged once per failure, as the host's are.
-	if cgErr != nil && (s.cgErr == nil || s.cgErr.Error() != cgErr.Error()) {
-		s.log.Warn("read Pantalan's cgroup", "err", cgErr)
-	} else if cgErr == nil && s.cgErr != nil {
-		s.log.Info("read Pantalan's cgroup recovered")
-	}
-	s.cgErr = cgErr
+	s.cgroupErr = s.logChange("read Pantalan's cgroup", s.cgroupErr, cgroupErr)
+	s.err = s.logChange("read host", s.err, err)
 	if err != nil {
-		// Logged once per failure, not on every tick of a lasting one.
-		if s.err == nil || s.err.Error() != err.Error() {
-			s.log.Warn("read host", "err", err)
-		}
-		s.err = err
 		return
 	}
-	if s.err != nil {
-		s.log.Info("read host recovered")
-		s.err = nil
-	}
-	smp := Sample{Reading: r, At: s.now(), Pantalan: cg, HasPantalan: readCgroup && cgErr == nil}
+	smp := Sample{Reading: r, At: s.now(), Pantalan: cgroup, HasPantalan: readCgroup && cgroupErr == nil}
 	if len(s.ring) > 0 && r.CPU.Total > s.prevCPU.Total && r.CPU.Busy >= s.prevCPU.Busy {
 		smp.CPUPercent = 100 * float64(r.CPU.Busy-s.prevCPU.Busy) / float64(r.CPU.Total-s.prevCPU.Total)
 		smp.HasCPU = true
 	}
-	if smp.HasPantalan && s.prevCg != nil && r.CPU.Total > s.prevCPU.Total && cg.CPUUsec >= s.prevCg.CPUUsec {
+	if smp.HasPantalan && s.prevCgroup != nil && r.CPU.Total > s.prevCPU.Total && cgroup.CPUUsec >= s.prevCgroup.CPUUsec {
 		usec := float64(r.CPU.Total-s.prevCPU.Total) * 1e6 / userHZ
-		smp.PantalanCPUPercent = 100 * float64(cg.CPUUsec-s.prevCg.CPUUsec) / usec
+		smp.PantalanCPUPercent = 100 * float64(cgroup.CPUUsec-s.prevCgroup.CPUUsec) / usec
 		smp.HasPantalanCPU = true
 	}
-	s.prevCPU, s.prevCg = r.CPU, nil
+	s.prevCPU, s.prevCgroup = r.CPU, nil
 	if smp.HasPantalan {
-		s.prevCg = &cg
+		s.prevCgroup = &cgroup
 	}
 	if len(s.ring) == HistoryLen {
 		s.ring = append(s.ring[:0], s.ring[1:]...)
@@ -150,9 +136,22 @@ func (s *Sampler) sample() {
 	s.ring = append(s.ring, smp)
 }
 
+// logChange logs a read's error once per distinct error, not on every
+// tick of a lasting one, and logs when it recovers. It returns err, the
+// error to remember as last.
+func (s *Sampler) logChange(read string, last, err error) error {
+	switch {
+	case err != nil && (last == nil || last.Error() != err.Error()):
+		s.log.Warn(read, "err", err)
+	case err == nil && last != nil:
+		s.log.Info(read + " recovered")
+	}
+	return err
+}
+
 // Snapshot returns a copy of the sampler's state.
 func (s *Sampler) Snapshot() Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return Snapshot{History: append([]Sample(nil), s.ring...), Err: s.err, PantalanErr: s.cgErr}
+	return Snapshot{History: append([]Sample(nil), s.ring...), Err: s.err, PantalanErr: s.cgroupErr}
 }
