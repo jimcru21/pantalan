@@ -13,8 +13,10 @@ import (
 // A build on a Build Node, end to end: an App Node adds a bare server as
 // its Build Node, then deploys an App from a Dockerfile. The build runs
 // in BuildKit on the Build Node and the image comes back to the App Node,
-// which runs it. BuildKit put on another image than Pantalan's pin is
-// replaced before the next build, which still hits BuildKit's cache.
+// which runs it. The Build Node's registry answers on the App Node's
+// loopback, relayed through the Node agent's link. BuildKit put on
+// another image than Pantalan's pin is replaced before the next build,
+// which still hits BuildKit's cache.
 
 // helloRepo is a git repo on the App Node whose Dockerfile builds a
 // small web server, readable by Pantalan's user.
@@ -66,8 +68,14 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 		if out := sh(t, a, "docker run --rm --entrypoint cat "+got.Image+" /built"); out != "built" {
 			t.Errorf("the image on the App Node has /built = %q, want built", out)
 		}
-		if names := sh(t, b, "docker ps --format '{{.Names}}'; docker image ls -q 'pantalan/*'"); !strings.Contains(names, "buildx_buildkit_pantalan-build-node0") || strings.Contains(names, "\n") {
-			t.Errorf("on the Build Node: %q, want only BuildKit's container running and no App image", names)
+		if names := sh(t, b, "docker ps --format '{{.Names}}' | sort; docker image ls -q 'pantalan/*'"); names != "buildx_buildkit_pantalan-build-node0\npantalan-registry" {
+			t.Errorf("on the Build Node: %q, want only BuildKit's and the registry's containers running and no App image", names)
+		}
+		if out := sh(t, b, "ss -Htln 'sport = :5000' | awk '{print $4}'"); out != "127.0.0.1:5000" {
+			t.Errorf("the registry listens on %q on the Build Node, want its loopback only", out)
+		}
+		if out := sh(t, a, "curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:5000/v2/"); out != "200" {
+			t.Errorf("GET /v2/ at the relayed port on the App Node = %q, want 200 from the Build Node's registry", out)
 		}
 		sh(t, a, `test "$(stat -c '%a %U' /var/lib/pantalan/build-node)" = "700 pantalan"
 			test "$(stat -c '%a %U' /var/lib/pantalan/build-node/docker.sock)" = "600 pantalan"`)
@@ -79,7 +87,7 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 			docker buildx create --name pantalan-build-node --node pantalan-build-node0 --driver docker-container --driver-opt image=moby/buildkit:v0.35.1 pantalan-build-node-docker
 			docker buildx inspect --bootstrap pantalan-build-node >/dev/null'`)
 		log = deploy()
-		if got.Status != "live" || !strings.Contains(log, "==> replacing BuildKit on the Build Node") {
+		if got.Status != "live" || !strings.Contains(log, "==> bringing BuildKit and the registry on the Build Node") {
 			t.Fatalf("the second Deployment ended %s %q, want live, after replacing BuildKit", got.Status, got.Error)
 		}
 		if !regexp.MustCompile(`RUN echo built >/built\n#[0-9]+ CACHED`).MatchString(log) {

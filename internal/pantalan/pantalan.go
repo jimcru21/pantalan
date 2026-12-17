@@ -82,7 +82,12 @@ type Edges struct {
 	// in Pantalan's code, put back on their pins before a build there;
 	// nil checks none.
 	PinnedContainers service.PinnedContainers
-	Runtime          Runtime
+	// BuildNodeRegistry is the Build Node's registry's address on its
+	// loopback, which Pantalan relays through its Node agent's link on
+	// BuildNodeRegistryRelay, an address on its own Node's loopback (ADR
+	// 0019); "" relays none.
+	BuildNodeRegistry, BuildNodeRegistryRelay string
+	Runtime                                   Runtime
 	// AppNodeDocker is the Docker of added App Node id, which Pantalan
 	// serves, through its Node agent's link, on the unix socket socket in
 	// the directory AppNodeSockets.
@@ -361,6 +366,16 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			return nil, fmt.Errorf("serve the Build Node's Docker: %w", err)
 		}
 	}
+	var buildNodeRegistry net.Listener
+	if e.BuildNodeRegistryRelay != "" {
+		var err error
+		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
+			if buildNodeDocker != nil {
+				buildNodeDocker.Close()
+			}
+			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
+		}
+	}
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
 	r.Apps = service.NewAppService(store, store, deployer, serving, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
@@ -425,6 +440,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	if buildNodeDocker != nil {
 		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
+	}
+	if buildNodeRegistry != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
 	}
 	return r, nil
 }

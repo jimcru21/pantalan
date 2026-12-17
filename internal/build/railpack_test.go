@@ -19,7 +19,9 @@ import (
 // BUILDX_BUILDER and arguments; railpack also
 // writes a build plan and an info file saying it is version. docker
 // container inspect answers that the container runs
-// $FAKE_CONTAINER_IMAGE, or, when that is empty, that there is none.
+// $FAKE_CONTAINER_IMAGE ($FAKE_REGISTRY_IMAGE for the registry's), or,
+// when that is empty, that there is none; container cp copies its file
+// to registry.config.
 func fakeTools(t *testing.T, version string) string {
 	dir := t.TempDir()
 	record := `printf '%s\n' "$@" >"$FAKE_DIR/$(basename "$0").args"
@@ -45,6 +47,11 @@ done
 }
 
 const fakeInspect = `case "$*" in
+*"container inspect"*pantalan-registry)
+	[ -n "$FAKE_REGISTRY_IMAGE" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
+	echo "$FAKE_REGISTRY_IMAGE" ;;
+*"container cp "*)
+	cp "$5" "$FAKE_DIR/registry.config" ;;
 *"container inspect"*)
 	[ -n "$FAKE_CONTAINER_IMAGE" ] || { echo "Error response from daemon: No such container" >&2; exit 1; }
 	echo "$FAKE_CONTAINER_IMAGE" ;;

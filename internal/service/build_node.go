@@ -63,9 +63,9 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	}
 	if b.pinned != nil {
 		if err := b.nodes.toPins(ctx, n.ID, b.pinned, func() {
-			fmt.Fprintf(req.Logs, "==> replacing BuildKit on the Build Node %s with Pantalan's version, once the builds running there end\n", name)
+			fmt.Fprintf(req.Logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", name)
 		}); err != nil {
-			return fmt.Errorf("replacing BuildKit on the Build Node %s: %w", name, err)
+			return fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)
 		}
 	}
 	done, err := b.nodes.startBuild(ctx, n.ID, req.Logs)
@@ -186,6 +186,33 @@ func (s *NodeService) ServeBuildNodeDocker(ctx context.Context, ln net.Listener,
 	s.serveDocker(ctx, ln, log, s.DialBuildNode, &s.linkSent, &s.linkReceived)
 }
 
+// ServeBuildNodeRegistry relays the Build Node's registry, at registry
+// on its loopback, on ln, a listener on the App Node's loopback, until
+// ctx ends: each connection is piped to one opened through the Build
+// Node's Node agent, as ServeBuildNodeDocker pipes its Docker's.
+func (s *NodeService) ServeBuildNodeRegistry(ctx context.Context, ln net.Listener, registry string, log *slog.Logger) {
+	_, port, err := net.SplitHostPort(registry)
+	if err != nil {
+		log.Error("relay the Build Node's registry", "err", err)
+		return
+	}
+	dial := func(ctx context.Context) (io.ReadWriteCloser, error) {
+		n, ok, err := s.buildNode(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("there is no Build Node")
+		}
+		link, err := s.link(n.ID)
+		if err != nil {
+			return nil, err
+		}
+		return link.DialLoopback(ctx, port)
+	}
+	s.serveDocker(ctx, ln, log, dial, new(atomic.Int64), new(atomic.Int64))
+}
+
 // ServeDocker serves added App Node id's Docker on ln, as
 // ServeBuildNodeDocker serves the Build Node's: its Runtime points the
 // docker CLI at it.
@@ -212,7 +239,7 @@ func (s *NodeService) serveDocker(ctx context.Context, ln net.Listener, log *slo
 			defer cancel()
 			node, err := dial(ctx)
 			if err != nil {
-				log.Warn("can't reach a Node's Docker", "err", err)
+				log.Warn("can't reach a Node through its Node agent", "err", err)
 				return
 			}
 			defer node.Close()
