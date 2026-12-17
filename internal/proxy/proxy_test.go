@@ -365,7 +365,8 @@ func TestTrafficIsCountedPerAppAcrossItsDomainsAndRedirectsAddNothing(t *testing
 func TestAnUnreachableAppCountsAsA5xx(t *testing.T) {
 	gone := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	gone.Close()
-	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
+	var logs bytes.Buffer
+	p := proxy.New(slog.New(slog.NewTextHandler(&logs, nil)), noCertificates)
 	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(gone.URL, "http://"))
 	front := httptest.NewServer(p)
 	defer front.Close()
@@ -375,6 +376,9 @@ func TestAnUnreachableAppCountsAsA5xx(t *testing.T) {
 	}
 	if got := p.TakeTraffic()["app1"]; got.Requests != 1 || got.Errors != 1 {
 		t.Errorf("Traffic = %+v, want 1 request, a 5xx", got)
+	}
+	if !strings.Contains(logs.String(), "upstream error") { // read after the take, which follows the log
+		t.Errorf("logged %q, want an upstream error", logs.String())
 	}
 }
 
@@ -401,8 +405,8 @@ func TestAVisitorWhoLeavesBeforeTheAppAnswersCountsAsARequestNotAnError(t *testi
 		t.Fatalf("answered %d, want the request cancelled", resp.StatusCode)
 	}
 
-	if got := countedTraffic(t, p, "app1"); got.Requests != 1 || got.Errors != 0 {
-		t.Errorf("Traffic = %+v, want 1 request, no 5xx", got)
+	if got := waitForTraffic(t, p, "app1"); got.Requests != 1 || got.Errors != 0 || got.P95 < 100*time.Millisecond {
+		t.Errorf("Traffic = %+v, want 1 request, no 5xx, and the wait in the p95", got)
 	}
 	if strings.Contains(logs.String(), "upstream error") {
 		t.Errorf("logged %q, want no upstream error", logs.String())
@@ -433,10 +437,10 @@ func TestAnAppThatDropsTheConnectionCountsAsA5xxAndIsLogged(t *testing.T) {
 	}
 }
 
-// countedTraffic takes app's Traffic until a request shows in it: the
+// waitForTraffic takes app's Traffic until a request shows in it: the
 // proxy counts a request the visitor left only once it has given up on
 // the App.
-func countedTraffic(t *testing.T, p *proxy.Proxy, app string) service.Traffic {
+func waitForTraffic(t *testing.T, p *proxy.Proxy, app string) service.Traffic {
 	t.Helper()
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if got := p.TakeTraffic()[app]; got.Requests > 0 {
