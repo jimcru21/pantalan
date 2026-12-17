@@ -34,6 +34,10 @@ type fakeCloudflare struct {
 	signed, revoked []string
 	// sslModes are the zones' SSL modes by zone ID; strict when unset.
 	sslModes map[string]string
+	// sslWrites are the SSL modes written, as "zone=mode", oldest first;
+	// sslWriteFailure, when not empty, fails each write with it.
+	sslWrites       []string
+	sslWriteFailure string
 	// stuck, while not nil, has the calls named in stuckCalls wait until
 	// it is closed (stick); asked is how many have since it was set.
 	stuck      chan struct{}
@@ -321,8 +325,7 @@ func (c *fakeCloudflare) setSSLMode(zone, mode string) {
 	c.sslModes[zone] = mode
 }
 
-// sslModeNow is zone's SSL mode, strict unless set: the fake, like the
-// port, has no way to change it.
+// sslModeNow is zone's SSL mode, strict unless set.
 func (c *fakeCloudflare) sslModeNow(zone string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -337,4 +340,30 @@ func (c *fakeCloudflare) SSLMode(_ context.Context, _, zoneID string) (domain.Cl
 		return "", fmt.Errorf("%w: %s", service.ErrCloudflare, failure)
 	}
 	return domain.CloudflareSSLMode(c.sslModeNow(zoneID)), nil
+}
+
+func (c *fakeCloudflare) SetSSLMode(_ context.Context, _, zoneID string, mode domain.CloudflareSSLMode) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if failure := cmp.Or(c.failure, c.sslWriteFailure); failure != "" {
+		return fmt.Errorf("%w: %s", service.ErrCloudflare, failure)
+	}
+	c.sslWrites = append(c.sslWrites, zoneID+"="+string(mode))
+	c.sslModes[zoneID] = string(mode)
+	return nil
+}
+
+// failSSLWrites fails every SSL mode write with failure, and no other
+// call.
+func (c *fakeCloudflare) failSSLWrites(failure string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sslWriteFailure = failure
+}
+
+// sslModeWrites are the SSL modes written so far, as "zone=mode".
+func (c *fakeCloudflare) sslModeWrites() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.sslWrites)
 }

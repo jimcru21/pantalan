@@ -278,6 +278,12 @@ func (c *Client) SSLMode(ctx context.Context, token, zoneID string) (domain.Clou
 	return out.Value, err
 }
 
+func (c *Client) SetSSLMode(ctx context.Context, token, zoneID string, mode domain.CloudflareSSLMode) error {
+	var out json.RawMessage
+	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zoneID)+"/settings/ssl", token, map[string]domain.CloudflareSSLMode{"value": mode}, &out)
+	return err
+}
+
 // originValidity is the days a Cloudflare Origin CA certificate is
 // valid: 15 years, the most Cloudflare signs.
 const originValidity = 5475

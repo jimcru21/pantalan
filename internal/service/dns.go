@@ -358,7 +358,8 @@ func (s *DNSService) Forget() {
 // Serving's changing: a removed Domain's record is deleted, and one added
 // is kept, or, with replace, has the records in conflict replaced, unless
 // the Admin keeps it; one switching to or from Cloudflare Origin CA is
-// kept proxied accordingly. Call it with Serving's changing held: each
+// kept proxied accordingly, and one added on it or switching to it puts
+// its zone on Full (strict) (see strict). Call it with Serving's changing held: each
 // hostname's turn is taken then, so the records of one change in the
 // order of the changes, as when a hostname is removed then added again.
 func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run func(context.Context)) {
@@ -386,6 +387,9 @@ func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run f
 			add(a.Hostname, s.Keep)
 		case isOriginCA(a) != isOriginCA(b) && s.manages(a.Hostname):
 			add(a.Hostname, s.Keep)
+		}
+		if isOriginCA(a) && (!had || !isOriginCA(b)) {
+			add(a.Hostname, s.strict)
 		}
 	}
 	return func(ctx context.Context) {
@@ -624,6 +628,28 @@ func (s *DNSService) fill(ctx context.Context, app *domain.App) {
 			app.Domains[i].CloudflareSSLMode = s.sslMode(ctx, d.Hostname)
 		}
 	}
+}
+
+// strict puts the zone of Domain hostname on Full (strict), as when the
+// Domain goes on Cloudflare Origin CA (ADR 0017), unless it is on it
+// already or the Connection, if any, can't set it. A failure is only
+// logged, never retried or notified: the Domain's row warns of the mode.
+func (s *DNSService) strict(ctx context.Context, hostname string) {
+	conn, zone, ok, err := s.zone(ctx, hostname)
+	if !ok || err != nil || slices.Contains(conn.MissingPermissions, domain.CloudflareZoneSettingsEdit) {
+		return
+	}
+	mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
+	if err == nil && mode != domain.SSLModeStrict {
+		err = s.cloudflare.SetSSLMode(ctx, conn.Token, zone.ID, domain.SSLModeStrict)
+	}
+	if err != nil {
+		s.log.Warn("put a zone on Full (strict)", "zone", zone.Name, "err", err)
+		return
+	}
+	s.mu.Lock()
+	s.sslModes[zone.ID] = sslModeRead{domain.SSLModeStrict, time.Now()}
+	s.mu.Unlock()
 }
 
 // sslMode is the SSL mode of the zone of Domain hostname, read from

@@ -289,7 +289,9 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           <Field
             label="Certificate authority"
             hint={
-              authority === AuthorityCloudflareOriginCA ? "Proxied through Cloudflare" : "DNS only"
+              authority === AuthorityCloudflareOriginCA
+                ? "Proxied through Cloudflare, and puts the whole zone on Full (strict)"
+                : "DNS only"
             }
           >
             {(c) => (
@@ -789,7 +791,7 @@ function effectOf(hostname: string, c: UpdateDomainRequest): string {
     said.push("It gets a staging Certificate, which browsers don't trust.");
   if (c.certificate_authority === AuthorityCloudflareOriginCA)
     said.push(
-      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy. Its whole zone goes on Cloudflare's Full (strict) SSL mode.",
     );
   return said.join(" ");
 }

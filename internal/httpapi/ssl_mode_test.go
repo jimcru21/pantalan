@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -9,8 +10,9 @@ import (
 
 // A Domain on Cloudflare Origin CA warns when its zone's Cloudflare SSL
 // mode isn't Full (strict): in Flexible, Cloudflare reaches the origin
-// over plain HTTP and Pantalan's redirect to HTTPS loops. Pantalan reads
-// the mode and never writes it.
+// over plain HTTP and Pantalan's redirect to HTTPS loops. So a Domain
+// going on Cloudflare Origin CA puts its zone on Full (strict), and
+// Pantalan never puts it back (ADR 0017).
 
 // sslModeOf is the Cloudflare SSL mode the App's Domain hostname shows,
 // "" for none.
@@ -31,20 +33,26 @@ func sslModeOf(t *testing.T, got response, hostname string) string {
 	return ""
 }
 
-func TestAnOriginCADomainShowsItsZonesSSLModeAndPantalanNeverChangesIt(t *testing.T) {
-	for _, mode := range []string{"flexible", "full", "strict"} {
+// wantSSLModeWrites checks the SSL modes Cloudflare was asked to write,
+// as "zone=mode".
+func (s *seam) wantSSLModeWrites(want ...string) {
+	s.t.Helper()
+	if got := s.cloudflare.sslModeWrites(); !slices.Equal(got, want) {
+		s.t.Errorf("SSL mode writes = %q, want %q", got, want)
+	}
+}
+
+func TestAddingAnOriginCADomainPutsItsZoneOnFullStrict(t *testing.T) {
+	for _, mode := range []string{"off", "flexible", "full"} {
 		t.Run(mode, func(t *testing.T) {
 			s := withCloudflare(t)
 			s.cloudflare.setSSLMode("z1", mode)
+
 			app := s.originDomain("shop.example.com")
 
-			got := s.get("/api/v1/apps/"+app, withToken(adminToken))
-
-			if m := sslModeOf(t, got, "shop.example.com"); m != mode {
-				t.Errorf("SSL mode = %q, want %q", m, mode)
-			}
-			if m := s.cloudflare.sslModeNow("z1"); m != mode {
-				t.Errorf("Cloudflare's SSL mode = %q, want %q unchanged", m, mode)
+			s.wantSSLModeWrites("z1=strict")
+			if m := sslModeOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); m != "strict" {
+				t.Errorf("SSL mode = %q, want strict", m)
 			}
 		})
 	}
@@ -65,6 +73,8 @@ func TestWithoutZoneSettingsEditAnOriginCADomainSaysItsSSLModeIsUnchecked(t *tes
 	if m := sslModeOf(t, got, "shop.example.com"); m != "unchecked" {
 		t.Errorf("SSL mode = %q, want unchecked", m)
 	}
+	s.wantSSLModeWrites()
+	s.wantRecords(proxiedRecord("z1", "rec1", "shop.example.com"))
 }
 
 func TestAnOriginCADomainShowsNoSSLModeOnceTheConnectionIsRemoved(t *testing.T) {
@@ -91,4 +101,83 @@ func TestADomainOnAnotherAuthorityShowsNoSSLMode(t *testing.T) {
 	if m := sslModeOf(t, got, "shop.example.com"); m != "" {
 		t.Errorf("SSL mode = %q, want none on letsencrypt", m)
 	}
+}
+
+func TestSwitchingADomainToOriginCAPutsItsZoneOnFullStrict(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.setSSLMode("z1", "flexible")
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	s.wantSSLModeWrites() // on Let's Encrypt, none
+
+	if got := s.setAuthority(app, "shop.example.com", originCA); got.status != http.StatusOK {
+		t.Fatalf("switch to %s = %d %s", originCA, got.status, got.body)
+	}
+
+	s.wantSSLModeWrites("z1=strict")
+}
+
+func TestAZoneAlreadyOnFullStrictGetsNoWrite(t *testing.T) {
+	s := withCloudflare(t) // the fake's zones are on strict
+
+	s.originDomain("shop.example.com")
+
+	s.wantSSLModeWrites()
+}
+
+func TestAFailedSSLModeWriteStillAddsTheDomainAndOnlyItsRowWarns(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.setSSLMode("z1", "flexible")
+	s.cloudflare.failSSLWrites("Internal error")
+
+	app := s.originDomain("shop.example.com")
+
+	s.wantRecords(proxiedRecord("z1", "rec1", "shop.example.com"))
+	if m := sslModeOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); m != "flexible" {
+		t.Errorf("SSL mode = %q, want flexible, the zone's actual mode", m)
+	}
+	if ns := s.listNotifications(); len(ns) != 0 {
+		t.Errorf("Notifications = %+v, want none", ns)
+	}
+
+	// Once a write goes through, the row shows it at once, not a minute on.
+	s.cloudflare.failSSLWrites("")
+	s.addDomainOn(app, "www.example.com", originCA)
+	if m := sslModeOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); m != "strict" {
+		t.Errorf("SSL mode after the write = %q, want strict", m)
+	}
+}
+
+func TestLeavingOriginCARemovingTheDomainOrTheConnectionWritesNoMode(t *testing.T) {
+	for _, leave := range []string{"switch away", "remove the Domain", "remove the Connection"} {
+		t.Run(leave, func(t *testing.T) {
+			s := withCloudflare(t)
+			app := s.originDomain("shop.example.com")
+			s.cloudflare.setSSLMode("z1", "flexible") // as the Admin may, in Cloudflare
+
+			var got response
+			switch leave {
+			case "switch away":
+				got = s.setAuthority(app, "shop.example.com", "letsencrypt")
+			case "remove the Domain":
+				got = s.removeDomain(app, "shop.example.com")
+			default:
+				got = s.do(http.MethodDelete, "/api/v1/cloudflare-connection", "", withToken(adminToken))
+			}
+
+			if got.status != http.StatusOK {
+				t.Fatalf("%s = %d %s", leave, got.status, got.body)
+			}
+			s.wantSSLModeWrites()
+		})
+	}
+}
+
+func TestAnOriginCADomainOnAnAddedAppNodePutsItsZoneOnFullStrict(t *testing.T) {
+	s := withCloudflare(t)
+	s.cloudflare.setSSLMode("z1", "flexible")
+
+	s.liveOriginOnNodeB()
+
+	s.wantSSLModeWrites("z1=strict")
 }

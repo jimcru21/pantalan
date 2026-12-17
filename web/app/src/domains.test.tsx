@@ -1046,7 +1046,7 @@ describe("a Domain's Certificate authority", () => {
     expect(
       screen.getByRole("group", { name: "Unsaved change to shop.example.com" }),
     ).toHaveTextContent(
-      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy.",
+      "It gets a Cloudflare Origin CA Certificate, and is served to browsers through Cloudflare's proxy. Its whole zone goes on Cloudflare's Full (strict) SSL mode.",
     );
     await saveRow(user, "shop.example.com");
     await saved("shop.example.com");
@@ -1192,7 +1192,9 @@ describe("the Add Domain form's Certificate authority", () => {
     expect(originCA(p)).toBeEnabled();
     expect(originCA(p)).toHaveTextContent(/^Cloudflare Origin CA$/);
     await user.selectOptions(picker(p), "Cloudflare Origin CA");
-    expect(picker(p)).toHaveAccessibleDescription("Proxied through Cloudflare");
+    expect(picker(p)).toHaveAccessibleDescription(
+      "Proxied through Cloudflare, and puts the whole zone on Full (strict)",
+    );
     await user.click(p.getByRole("button", { name: "Add Domain" }));
 
     await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));

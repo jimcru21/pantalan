@@ -29,6 +29,12 @@ a minor release may break the API.
   mode of a Cloudflare Origin CA Domain's Zone to Full (strict). The API
   names the permission `Zone Settings Edit`, and a token made with Zone
   Settings Read shows it as missing until it is replaced.
+- A Domain added on Cloudflare Origin CA, or switched to it, puts its
+  Zone's SSL mode on Full (strict) unless it is on it already, so it
+  works without a trip to Cloudflare's dashboard (ADR 0017). The mode
+  covers the whole Zone, and Pantalan never puts it back. Without Zone
+  Settings Edit, or when the change fails, the Domain is still added
+  and its row warns about the mode, as before.
 
 ## [0.9.0] - 2026-12-17
 
