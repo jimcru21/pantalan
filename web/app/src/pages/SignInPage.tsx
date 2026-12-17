@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { returnPath } from "@/lib/return-to";
 import { formatWait, useCountdown } from "@/use-countdown";
 import { useTheme } from "@/use-theme";
+import favicon from "@/favicon.svg";
 
 /**
  * The sign-in screen: which Node this is, the username and password form
@@ -28,9 +29,7 @@ export function SignInPage() {
       <ThemeToggle />
       <div className="grid w-full max-w-95 gap-4.5 rounded-lg border bg-card p-7 shadow-card">
         <div className="flex items-center gap-2.5 text-lg font-bold">
-          <span className="grid size-7.5 flex-none place-items-center rounded-md bg-primary font-extrabold text-primary-foreground">
-            P
-          </span>
+          <img src={favicon} alt="" className="size-8 flex-none" />
           Pantalan
         </div>
         <div>

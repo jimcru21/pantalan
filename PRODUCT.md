@@ -49,7 +49,7 @@ Pantalan is in the same family as Coolify and Dokploy, but deliberately small. F
 - Name: **Pantalan**, Filipino for pier. The metaphor is git repos as boats that come in and get unloaded.
 - Tagline in the README: "Your own little Heroku. Push to git, get a running app."
 - Voice in the README and docs: direct, plain and friendly. Short sentences, second person, honest about limits ("Pantalan is young").
-- No logo or brand assets are committed yet.
+- Logo: **Tuk-tuk-tuk**, a wooden passenger boat whose exhaust puffs are loading dots. `docs/logo.svg` is the full drawing; `web/app/src/favicon.svg` is the simpler one for 32px and below (favicon, sidebar, sign-in screen).
 
 ## Evidence on Hand
 
