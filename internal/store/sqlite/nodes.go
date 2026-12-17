@@ -14,16 +14,16 @@ const nodeColumns = `id, role, name, hostname, state, address, agent_address, ss
 
 func scanNode(row interface{ Scan(...any) error }) (domain.Node, error) {
 	var n domain.Node
-	var upgradedAt string
-	if err := row.Scan(&n.ID, &n.Role, &n.Name, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &upgradedAt, &n.DockerUpgradeError, &n.PublicIPOverride); err != nil {
+	var refreshedAt string // the docker_upgraded_at column, named before the Node refresh
+	if err := row.Scan(&n.ID, &n.Role, &n.Name, &n.Hostname, &n.State, &n.Address, &n.AgentAddress, &n.SSHPort, &n.SSHUser, &n.DockerVersion, &refreshedAt, &n.RefreshError, &n.PublicIPOverride); err != nil {
 		return n, err
 	}
-	if upgradedAt != "" {
-		at, err := parseTime(upgradedAt)
+	if refreshedAt != "" {
+		at, err := parseTime(refreshedAt)
 		if err != nil {
 			return n, fmt.Errorf("node %s docker_upgraded_at: %w", n.ID, err)
 		}
-		n.DockerUpgradedAt = &at
+		n.RefreshedAt = &at
 	}
 	return n, nil
 }
@@ -123,12 +123,12 @@ func (s *Store) SetUpNode(ctx context.Context, n domain.Node, secretSHA256 strin
 	return err
 }
 
-// SetNodeDockerUpgrade records the upgrade of Node id's Docker that ran
-// at at: the version Docker then reported, kept only when it worked, and
-// why it failed, "" when it didn't.
-func (s *Store) SetNodeDockerUpgrade(ctx context.Context, id string, at time.Time, version, upgradeErr string) error {
+// SetNodeRefresh records the Node refresh of Node id that ran at at: the
+// version Docker then reported, kept only when it worked, and why it
+// failed, "" when it didn't.
+func (s *Store) SetNodeRefresh(ctx context.Context, id string, at time.Time, version, refreshErr string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET docker_upgraded_at = ?, docker_upgrade_error = ?, docker_version = CASE WHEN ? = '' THEN docker_version ELSE ? END WHERE id = ? AND id != 'node'`,
-		formatTime(at), upgradeErr, upgradeErr, version, id)
+		formatTime(at), refreshErr, refreshErr, version, id)
 	return err
 }
 

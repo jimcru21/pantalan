@@ -45,13 +45,12 @@ type Node struct {
 	State      NodeState `json:"state"`
 	NodeAccess `tstype:",extends"`
 	// DockerVersion is the version an added Node's Docker reported after
-	// its last upgrade that worked; DockerUpgradedAt is when the last
-	// upgrade ran, nil before the first, and DockerUpgradeError why it
-	// failed, "" when it didn't. The first Node's Docker is never
-	// upgraded.
-	DockerVersion      string     `json:"docker_version"`
-	DockerUpgradedAt   *time.Time `json:"docker_upgraded_at,omitempty"`
-	DockerUpgradeError string     `json:"docker_upgrade_error,omitempty"`
+	// its last Node refresh that worked; RefreshedAt is when the last
+	// Node refresh ran, nil before the first, and RefreshError why it
+	// failed, "" when it didn't. The first Node is never refreshed.
+	DockerVersion string     `json:"docker_version"`
+	RefreshedAt   *time.Time `json:"refreshed_at,omitempty"`
+	RefreshError  string     `json:"refresh_error,omitempty"`
 	// PublicIPOverride is the Public IP the Admin set for an added App
 	// Node, in place of the one its Node agent reports; "" when unset.
 	PublicIPOverride string `json:"public_ip_override,omitempty"`

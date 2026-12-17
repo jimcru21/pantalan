@@ -484,12 +484,14 @@ export interface NodeDetail extends NodeListItem {
   ssh_user?: string;
   agent_address?: string;
   /**
-   * DockerUpgradedAt is when an added Node's Docker was last upgraded,
-   * and DockerUpgradeError why that failed; both missing for the App
-   * Node, whose Docker Pantalan never upgrades.
+   * RefreshedAt is when an added Node's last Node refresh ran, and
+   * RefreshError why it failed; both missing for the Node Pantalan is
+   * installed on, which is never refreshed. Refreshing is true while a
+   * Node refresh of it runs or waits to.
    */
-  docker_upgraded_at?: any /* time.Time */;
-  docker_upgrade_error?: string;
+  refreshed_at?: any /* time.Time */;
+  refresh_error?: string;
+  refreshing?: boolean;
   /**
    * PublicIPOverride is the Public IP the Admin set for an added App
    * Node (SetNodePublicIP); missing when its Node agent's is used.

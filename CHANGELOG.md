@@ -7,6 +7,15 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- The Build Node's page has **Refresh now**, which runs its Node refresh
+  at once: Docker's packages, then BuildKit back on Pantalan's version.
+  The daily Docker upgrade of added Nodes is now the daily Node refresh,
+  and `GET /api/v1/nodes/{id}` says `refreshed_at` and
+  `refresh_error` in place of `docker_upgraded_at` and
+  `docker_upgrade_error`.
+
 ## [0.10.0] - 2026-12-17
 
 The Overview shows how much memory and CPU Pantalan itself uses, and a

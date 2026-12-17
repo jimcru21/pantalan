@@ -722,14 +722,13 @@ export interface Node extends NodeAccess {
   state: NodeState;
   /**
    * DockerVersion is the version an added Node's Docker reported after
-   * its last upgrade that worked; DockerUpgradedAt is when the last
-   * upgrade ran, nil before the first, and DockerUpgradeError why it
-   * failed, "" when it didn't. The first Node's Docker is never
-   * upgraded.
+   * its last Node refresh that worked; RefreshedAt is when the last
+   * Node refresh ran, nil before the first, and RefreshError why it
+   * failed, "" when it didn't. The first Node is never refreshed.
    */
   docker_version: string;
-  docker_upgraded_at?: string /* RFC 3339 */;
-  docker_upgrade_error?: string;
+  refreshed_at?: string /* RFC 3339 */;
+  refresh_error?: string;
   /**
    * PublicIPOverride is the Public IP the Admin set for an added App
    * Node, in place of the one its Node agent reports; "" when unset.

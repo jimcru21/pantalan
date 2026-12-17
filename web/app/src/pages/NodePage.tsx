@@ -7,6 +7,7 @@ import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
 import {
   useNodeDetail,
   useNodeUsageOf,
+  useRefreshNode,
   useRemoveNode,
   useRenameNode,
   useSetNodePublicIP,
@@ -306,8 +307,8 @@ function PublicIPButton({ node, title }: { node: NodeDetail; title: string }) {
 }
 
 // Under the title: the address the Admin typed, then its role, status,
-// Docker version and when Pantalan last upgraded Docker, with why that
-// failed if it did.
+// Docker version and when its last Node refresh ran, with why that failed
+// if it did; on the Build Node, Refresh now.
 function About({ node, title, since }: { node: NodeDetail; title: string; since?: number }) {
   return (
     <section aria-label={`About ${title}`} className="grid gap-1 text-meta text-muted-foreground">
@@ -341,8 +342,11 @@ function About({ node, title, since }: { node: NodeDetail; title: string; since?
               : []),
             ["Docker", node.docker_version ?? "Unknown"],
             [
-              "Docker upgraded",
-              node.docker_upgraded_at ? <Time at={node.docker_upgraded_at} /> : "Not yet",
+              "Node refreshed",
+              <>
+                {node.refreshed_at ? <Time at={node.refreshed_at} /> : "Not yet"}
+                {node.role === NodeRoleBuild && <RefreshNow node={node} title={title} />}
+              </>,
             ],
           ] as [string, ReactNode][]
         ).map(([term, value]) => (
@@ -352,11 +356,41 @@ function About({ node, title, since }: { node: NodeDetail; title: string; since?
           </div>
         ))}
       </dl>
-      {node.docker_upgrade_error && (
-        <p className="m-0 text-destructive">
-          Docker's last upgrade failed: {node.docker_upgrade_error}
-        </p>
+      {node.refresh_error && (
+        <p className="m-0 text-destructive">The last Node refresh failed: {node.refresh_error}</p>
       )}
     </section>
+  );
+}
+
+// The Build Node's Refresh now: shown running while a Node refresh runs
+// or waits to, whoever started it.
+function RefreshNow({ node, title }: { node: NodeDetail; title: string }) {
+  const refresh = useRefreshNode(node.id);
+  if (node.refreshing) {
+    return (
+      <span className="flex items-center gap-1.5 text-foreground">
+        <Spinner />
+        Refreshing…
+      </span>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        disabled={refresh.isPending}
+        onClick={() => refresh.mutate()}
+        className={buttonClass.small}
+      >
+        {refresh.isPending && <Spinner />}
+        Refresh now
+      </button>
+      {refresh.error && (
+        <span role="alert" className="text-destructive">
+          Couldn't refresh {title}: {refresh.error.message}
+        </span>
+      )}
+    </>
   );
 }

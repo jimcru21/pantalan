@@ -244,30 +244,38 @@ can't be reached, with the reason, once that failed. **A Node agent
 that fails to replace itself is repaired with Set up again**, which
 copies Pantalan's binary over SSH.
 
-### Docker upgrades on added Nodes
+### Node refresh of added Nodes
 
 Once a day, on a timer of its own so that waiting for builds never holds up
-the rest of the daily maintenance, Pantalan has each added
-Node whose Node agent is connected upgrade Docker's packages, so you never
-sign in to patch it. The Node agent runs, as root:
+the rest of the daily maintenance, Pantalan runs a **Node refresh** of each
+added Node whose Node agent is connected, so you never sign in to patch it.
+It upgrades Docker's packages, and on the Build Node it then replaces
+BuildKit when it runs another version than the one Pantalan pins (keeping
+its build cache). For Docker's packages the Node agent runs, as root:
 
 ```sh
 apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 ```
 
-- **Builds come first.** The upgrade waits until the builds running on the
-  Node have ended, and a build that arrives meanwhile waits for the
-  upgrade (its Deployment Log says `==> waiting for the Build Node's Docker
-  upgrade to end`), then runs.
+- **Builds come first.** A Node refresh waits until the builds running on
+  the Node have ended, and a build that arrives meanwhile waits for it
+  (its Deployment Log says `==> waiting for the Build Node to be brought
+  up to date`), then runs.
+- **Refresh now.** The Build Node's page has a **Refresh now** button
+  (`POST /api/v1/nodes/{id}/refresh`) that runs a Node refresh of it at
+  once, waiting for builds the same way; the page shows it running, then
+  its outcome. It is refused, saying why, while the Build Node isn't
+  ready or its Node agent isn't connected; App Nodes don't have it.
 - **It upgrades a Docker you installed yourself too**, Docker CE you had
   before adding the Node included, and one you pinned with `apt-mark
   hold`. Only those packages are upgraded, and only the ones installed;
   the server's other packages are left alone. There is no setting to turn
   it off.
-- **The Node's page** shows the Docker version, when Docker was last
-  upgraded and, when that failed, why. A failed upgrade makes no
-  Notification of its own; the next day's tries again.
-- **This Node's Docker is never upgraded by Pantalan**: upgrade it as you
+- **The Node's page** shows the Docker version, when its last Node
+  refresh ran and, when that failed, why. A failed Node refresh makes no
+  Notification of its own, whether it ran on its own or you started it;
+  the next day's tries again.
+- **This Node is never refreshed by Pantalan**: upgrade its Docker as you
   always have.
 
 ### Removing a Node
