@@ -76,6 +76,11 @@ func (p *Proxy) SetRoute(host, app, upstream string) {
 			r.Out.Host = r.In.Host // apps see their public domain, not 127.0.0.1
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil {
+				// The visitor left before the App answered: not the App failing.
+				w.WriteHeader(499) // nginx's "client closed request"; nobody receives it
+				return
+			}
 			p.log.Warn("upstream error", "host", r.Host, "upstream", upstream, "err", err)
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 		},

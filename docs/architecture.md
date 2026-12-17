@@ -486,9 +486,13 @@ The proxy counts the Traffic (`proxy.Proxy.TakeTraffic`, on the
 and a route replaced by a new Deployment mid-minute, count together. A
 redirecting Domain, plain HTTP sent to HTTPS and an unknown host are
 answered before that and add nothing; the proxy's own 502 when the App
-can't be reached is a 5xx. A request's duration is the time until the
-App starts answering (its status, or the hijack of a protocol switch),
-so downloads, streams and websockets count only their wait, and goes
+can't be reached, or drops the connection, is a 5xx. A visitor who
+leaves before the App answers is a request but not an error: the proxy
+answers 499 (nginx's "client closed request", which nobody receives) and
+logs no warning, and its duration is the time the visitor waited. A
+request's duration is the time until the App starts answering (its
+status, or the hijack of a protocol switch), so downloads, streams and
+websockets count only their wait, and goes
 into fixed buckets (5 ms … 10 s, and more) per App, so memory stays
 bounded. The p95 is the upper bound of the bucket holding the 95th
 percentile, or the slowest request past 10 s. Each minute the collector
