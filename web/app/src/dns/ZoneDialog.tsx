@@ -63,8 +63,8 @@ export function ZoneDialog({
     <Dialog
       label={
         <>
-          <span className="min-w-0 truncate font-mono text-code">{zone}</span>
-          <span className="flex shrink-0 items-center gap-3 text-meta whitespace-nowrap">
+          <span className="max-w-full truncate font-mono text-code">{zone}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-3 text-meta whitespace-nowrap">
             {attention > 0 && <span className="text-warn">{attention} need attention</span>}
             <span className={cn(domains.length === 0 && "text-muted-foreground")}>
               {domains.length === 0 ? "No Domains" : count(domains.length, "Domain")}
@@ -73,7 +73,7 @@ export function ZoneDialog({
         </>
       }
       openerClass={cn(
-        "flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 border-b border-hairline px-4 py-2.5 text-left hover:bg-secondary",
+        "flex w-full min-w-0 cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-0.5 border-b border-hairline px-4 py-2.5 text-left hover:bg-secondary",
         "outline-hidden focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring",
         domains.length === 0 && "text-muted-foreground",
       )}
