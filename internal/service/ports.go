@@ -341,11 +341,13 @@ type SourceFetcher interface {
 	Fetch(ctx context.Context, repoURL, ref, dir, token string) (commit string, err error)
 }
 
-// BuildRequest is one build of the checkout in Dir into Image. The
-// Dockerfile fields are the App's, relative to Dir (see domain.App). Env
-// is the App's env vars for a Railpack build, which sees them as build
-// secrets, and empty for a Dockerfile build.
+// BuildRequest is one build of the checkout in Dir into Image, of the
+// App AppID (empty for the test build of a Node's setup). The Dockerfile
+// fields are the App's, relative to Dir (see domain.App). Env is the
+// App's env vars, for either build type; a Railpack build sees them as
+// build secrets.
 type BuildRequest struct {
+	AppID          string
 	Dir            string
 	Image          string
 	Logs           io.Writer

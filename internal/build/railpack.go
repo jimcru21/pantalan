@@ -2,14 +2,11 @@ package build
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/execx"
@@ -59,23 +56,17 @@ func (r Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 		return err
 	}
 
-	hash := sha256.Sum256([]byte(domain.FormatEnv(req.Env)))
-	args = []string{"buildx", "build", "--file", plan,
+	s := secretsOf(req.Env)
+	args = append([]string{"buildx", "build", "--file", plan,
 		"--build-arg", "BUILDKIT_SYNTAX=" + frontend,
-		"--build-arg", "secrets-hash=" + hex.EncodeToString(hash[:])}
-	// Each secret reads a variable named by Pantalan, so the build gets the
-	// App's value even for a name Pantalan's own environment has too.
+		"--build-arg", "secrets-hash=" + s.hash}, s.args...)
 	buildEnv := os.Environ()
 	if r.On != nil {
 		if buildEnv, err = r.On.env(ctx); err != nil {
 			return err
 		}
 	}
-	for i, name := range names {
-		src := "PANTALAN_BUILD_SECRET_" + strconv.Itoa(i)
-		args = append(args, "--secret", "id="+name+",env="+src)
-		buildEnv = append(buildEnv, src+"="+req.Env[name])
-	}
+	buildEnv = append(buildEnv, s.env...)
 	build := exec.CommandContext(ctx, "docker", append(args, "--tag", req.Image, "--load", req.Dir)...)
 	build.Env = buildEnv
 	return execx.Stream(build, req.Logs)
