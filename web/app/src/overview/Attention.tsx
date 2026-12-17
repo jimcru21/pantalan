@@ -98,7 +98,7 @@ function FailedApp({ app, project }: { app: AppListItem; project: string }) {
   return (
     <Row pill={<DeploymentStatus status={DeploymentFailed} />}>
       <p className="m-0 min-w-0 flex-1 max-sm:w-full">
-        <Link to={`/apps/${encodeURIComponent(app.id)}`} className="font-semibold">
+        <Link to={`/apps/${encodeURIComponent(app.id)}`} className="font-semibold hover:underline">
           {app.name}
         </Link>{" "}
         in {project} failed to deploy {formatAge(d.finished_at ?? d.created_at)}
@@ -136,7 +136,10 @@ function FailedCertificate({ app, domain: d }: { app: AppListItem; domain: Domai
   return (
     <Row pill={<span className={cn(pillClass, "text-destructive")}>Certificate failed</span>}>
       <p className="m-0 min-w-0 flex-1 max-sm:w-full">
-        <Link to={`/apps/${encodeURIComponent(app.id)}/domains`} className="font-semibold">
+        <Link
+          to={`/apps/${encodeURIComponent(app.id)}/domains`}
+          className="font-semibold hover:underline"
+        >
           {app.name}
         </Link>{" "}
         couldn't get a Certificate for <span className="font-mono text-code">{d.hostname}</span>.

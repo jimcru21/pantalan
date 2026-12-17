@@ -237,9 +237,7 @@ function OutOfMemory({ db }: { db: Database }) {
   return (
     <OutOfMemoryNotice dismiss={useDismissOutOfMemory(db.id)}>
       {db.name} restarted after running out of memory. A larger Size gives it more.{" "}
-      <Link to={`/databases/${encodeURIComponent(db.id)}/settings`} className="font-medium">
-        Change the Size
-      </Link>
+      <Link to={`/databases/${encodeURIComponent(db.id)}/settings`}>Change the Size</Link>
     </OutOfMemoryNotice>
   );
 }
@@ -304,7 +302,7 @@ function LinkedApps({ db }: { db: Database }) {
   return (
     <span className="flex flex-wrap gap-x-3">
       {linked.map((a) => (
-        <Link key={a.id} to={`/apps/${encodeURIComponent(a.id)}`} className="font-medium">
+        <Link key={a.id} to={`/apps/${encodeURIComponent(a.id)}`}>
           {a.name}
         </Link>
       ))}

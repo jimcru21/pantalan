@@ -96,9 +96,5 @@ export function notificationTitle(n: Notification): string {
 /** The link to the page of what failed: its Database, its App, its Node, or the Overview. */
 export function NotificationLink({ notification: n }: { notification: Notification }) {
   const { to, name } = notificationKind(n.kind).page(n.subject);
-  return (
-    <Link to={to} className="font-medium">
-      Open {name}
-    </Link>
-  );
+  return <Link to={to}>Open {name}</Link>;
 }

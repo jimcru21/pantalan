@@ -221,12 +221,7 @@ function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) 
             </p>
             <p className="m-0">
               Read{" "}
-              <a
-                href={`${releases}/tag/${upgrade.latest}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-primary"
-              >
+              <a href={`${releases}/tag/${upgrade.latest}`} target="_blank" rel="noreferrer">
                 <Release name={upgrade.latest} />
                 's changelog
               </a>{" "}

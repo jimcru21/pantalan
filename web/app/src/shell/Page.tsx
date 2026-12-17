@@ -154,9 +154,7 @@ export function NotFoundPage({
       <div className="grid gap-2 rounded-md border bg-card px-4 py-8 text-center shadow-card">
         <p className="m-0 text-muted-foreground">{children}</p>
         <p className="m-0">
-          <Link to={back.to} className="font-medium text-primary hover:underline">
-            {back.label}
-          </Link>
+          <Link to={back.to}>{back.label}</Link>
         </p>
       </div>
     </Page>

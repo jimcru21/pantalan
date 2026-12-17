@@ -205,7 +205,7 @@ function CurrentDomain({ d }: { d: DashboardDomain }) {
   const error = d.certificate.error;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-foreground">
-      <a href={`https://${d.hostname}`} className="font-mono text-primary">
+      <a href={`https://${d.hostname}`} className="link font-mono">
         {d.hostname}
       </a>
       <CertificateBadge certificate={d.certificate} staging={false} />

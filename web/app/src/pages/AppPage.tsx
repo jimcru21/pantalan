@@ -533,9 +533,7 @@ function OutOfMemory({ app, at }: { app: App; at: string }) {
   return (
     <OutOfMemoryNotice dismiss={useDismissAppOutOfMemory(app.id)}>
       {app.name} was killed for running out of memory <Time at={at} />.{" "}
-      <Link to={`/apps/${encodeURIComponent(app.id)}/settings#limits`} className="font-medium">
-        Raise its memory Limit
-      </Link>
+      <Link to={`/apps/${encodeURIComponent(app.id)}/settings#limits`}>Raise its memory Limit</Link>
     </OutOfMemoryNotice>
   );
 }
@@ -669,7 +667,7 @@ function ApiPanel({ app }: { app: App }) {
         <p className="m-0 max-w-[70ch] text-muted-foreground">
           Deploy from a script or CI with the Admin Token, kept as PANTALAN_ADMIN_TOKEN in{" "}
           <Mono>/etc/pantalan/pantalan.env</Mono> on the Node.{" "}
-          <a href={docs.adminAccount} target="_blank" rel="noreferrer" className="text-primary">
+          <a href={docs.adminAccount} target="_blank" rel="noreferrer">
             Learn more
           </a>
         </p>

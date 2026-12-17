@@ -4,8 +4,6 @@ import { githubRepoOf, useGitHubBranches, useGitHubRepositories } from "@/api/gi
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Pick } from "@/components/pick";
 
-const linkClass = "font-medium text-primary hover:underline";
-
 /**
  * The App form's GitHub tab: one of the Connections, a repo it reads and
  * one of that repo's branches, each searchable. Picking a repo sets the
@@ -41,10 +39,7 @@ export function GitHubSource({
   if (!connection) {
     return (
       <p className="m-0 text-meta text-muted-foreground">
-        No GitHub Connection yet.{" "}
-        <Link to="/github-connections" className={linkClass}>
-          Connect GitHub
-        </Link>
+        No GitHub Connection yet. <Link to="/github-connections">Connect GitHub</Link>
       </p>
     );
   }
@@ -96,16 +91,11 @@ export function GitHubSource({
       </Field>
       <p className="-mt-2 m-0 flex flex-wrap gap-x-4 text-meta">
         {fullName && (
-          <a href={repoURL} target="_blank" rel="noreferrer" className={linkClass}>
+          <a href={repoURL} target="_blank" rel="noreferrer">
             View Repository
           </a>
         )}
-        <a
-          href={connection.repositories_url}
-          target="_blank"
-          rel="noreferrer"
-          className={linkClass}
-        >
+        <a href={connection.repositories_url} target="_blank" rel="noreferrer">
           Repo not listed? Choose repositories on GitHub
         </a>
       </p>

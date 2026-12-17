@@ -10,8 +10,6 @@ import { Loading } from "@/components/spinner";
 import { formatUTCDate } from "@/lib/format";
 import { Page } from "@/shell/Page";
 
-const link = "font-medium text-primary hover:underline";
-
 /** The GitHub Connections: one row each, with Connect GitHub. */
 export function GitHubConnectionsPage() {
   const query = useGitHubConnections();
@@ -26,7 +24,7 @@ export function GitHubConnectionsPage() {
           className="m-0 rounded-sm border bg-card px-3 py-2.5 text-meta shadow-card"
         >
           Removed the GitHub Connection for {removed.account_name}. Its App is still on GitHub:{" "}
-          <a href={deleteAppURL(removed)} target="_blank" rel="noreferrer" className={link}>
+          <a href={deleteAppURL(removed)} target="_blank" rel="noreferrer">
             Delete the App on GitHub
           </a>
         </p>
@@ -50,10 +48,10 @@ export function GitHubConnectionsPage() {
               </Td>
               <Td>
                 <span className="flex gap-4">
-                  <a href={conn.app_url} target="_blank" rel="noreferrer" className={link}>
+                  <a href={conn.app_url} target="_blank" rel="noreferrer">
                     App on GitHub
                   </a>
-                  <a href={conn.repositories_url} target="_blank" rel="noreferrer" className={link}>
+                  <a href={conn.repositories_url} target="_blank" rel="noreferrer">
                     Choose repositories on GitHub
                   </a>
                 </span>

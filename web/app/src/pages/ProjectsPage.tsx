@@ -141,7 +141,10 @@ export function ProjectsPage() {
               return (
                 <tr key={p.id}>
                   <Td>
-                    <Link to={`/projects/${encodeURIComponent(p.id)}`} className="font-semibold">
+                    <Link
+                      to={`/projects/${encodeURIComponent(p.id)}`}
+                      className="font-semibold hover:underline"
+                    >
                       {p.name}
                     </Link>
                   </Td>

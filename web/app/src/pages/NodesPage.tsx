@@ -226,12 +226,7 @@ function NoBuildNode() {
       {failed && (
         <p className="m-0 max-w-[70ch] text-destructive">
           {failed.message.replace(/\.$/, "")} ({formatAge(failed.created_at)}).{" "}
-          <Link
-            to={`/nodes/${encodeURIComponent(failed.subject.id)}/setup`}
-            className="text-primary hover:underline"
-          >
-            Setup log
-          </Link>
+          <Link to={`/nodes/${encodeURIComponent(failed.subject.id)}/setup`}>Setup log</Link>
         </p>
       )}
       <p className="m-0 max-w-[60ch]">
@@ -239,12 +234,7 @@ function NoBuildNode() {
         Build Node takes them off it. Its server needs:
       </p>
       <NodeNeeds />
-      <a
-        href={docs.buildNode}
-        target="_blank"
-        rel="noopener"
-        className="w-fit text-primary hover:underline"
-      >
+      <a href={docs.buildNode} target="_blank" rel="noopener" className="link w-fit">
         How to add a Build Node
       </a>
     </section>

@@ -56,7 +56,7 @@ export function PlainLogLink({ appId, deploymentId }: { appId: string; deploymen
       href={appPaths.deploymentLog(appId, deploymentId)}
       target="_blank"
       rel="noreferrer"
-      className="text-meta"
+      className="link text-meta"
     >
       Full log as plain text
     </a>
