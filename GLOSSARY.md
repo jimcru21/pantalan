@@ -97,7 +97,7 @@ What lets a **Domain** or the **Dashboard Domain** be served over HTTPS. Pantala
 _Avoid_: SSL, cert, TLS cert
 
 **Certificate authority**:
-Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), Cloudflare Origin CA (trusted only by Cloudflare, so the Domain is served to browsers through Cloudflare's proxy), or none, which leaves the Domain on plain HTTP. Cloudflare Origin CA needs a **Cloudflare Connection** that sees the Domain's **Zone**.
+Where a **Domain**'s **Certificate** comes from, picked per Domain: Let's Encrypt, Let's Encrypt staging (the real flow, but browsers don't trust the result), Cloudflare Origin CA (trusted only by Cloudflare, so the Domain is served to browsers through Cloudflare's proxy), or none, which leaves the Domain on plain HTTP. Cloudflare Origin CA needs a **Cloudflare Connection** that sees the Domain's **Zone**, and puts that whole Zone's SSL mode on Full (strict) when the Domain goes on it; Pantalan never puts it back.
 _Avoid_: Issuer, provider, SSL mode
 
 **Source**:
