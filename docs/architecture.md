@@ -1067,7 +1067,7 @@ uploads and publishes last.
 | `internal/queue` | In-process job queue |
 | `internal/execx` | Shared helpers for running external commands |
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |
-| `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets, the "frontend not built" page, and the security and cache headers |
+| `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets (their brotli copies to a client that accepts `br`), the "frontend not built" page, and the security and cache headers |
 | `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port), and reads an added Node for its Node agent (`AgentReader`) |
 | `internal/publicip` | The Node's Public IP: `PANTALAN_PUBLIC_IP`, else the first public IPv4 on its interfaces, else `https://api.ipify.org`'s answer, looked up in the background and cached; it implements `httpapi.NodePublicIP` |
 | `web` | The Dashboard SPA: its source in `web/app` (React, Vite, TypeScript) and the build in `web/dist`, which package `web` embeds into the binary |

@@ -177,9 +177,6 @@ func TestAnAssetWithoutABrotliCopyIsSentAsItIs(t *testing.T) {
 		t.Errorf("GET the CSS accepting br = %d %q Content-Encoding %q, want 200 %q unencoded",
 			got.status, got.body, got.header.Get("Content-Encoding"), bundleCSS)
 	}
-	if missing := s.get("/assets/index-gone.js", withHeader("Accept-Encoding", "br")); missing.status != http.StatusNotFound {
-		t.Errorf("GET a missing asset accepting br = %d, want 404", missing.status)
-	}
 }
 
 func TestAMissingAssetIsANoStore404RatherThanAPage(t *testing.T) {
@@ -201,6 +198,9 @@ func TestAMissingAssetIsANoStore404RatherThanAPage(t *testing.T) {
 		if cc := got.header.Get("Cache-Control"); cc != "no-store" {
 			t.Errorf("GET %s: Cache-Control = %q, want no-store", path, cc)
 		}
+	}
+	if got := s.get("/assets/index-gone.js", withHeader("Accept-Encoding", "br")); got.status != http.StatusNotFound {
+		t.Errorf("GET a missing asset accepting br = %d, want 404", got.status)
 	}
 }
 
