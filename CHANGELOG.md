@@ -19,7 +19,8 @@ a minor release may break the API.
   share of all of the Node's CPUs, from the same cgroup, with its own
   quieter line on the sparkline and both values on hover.
   `GET /api/v1/node` gives it as `host.pantalan.cpu_ratio` and
-  `cpu_history`.
+  `cpu_history`. A Deployment's build runs in Docker, so its heavy work
+  shows in the Node's figures, not Pantalan's.
 
 ## [0.9.0] - 2026-12-17
 

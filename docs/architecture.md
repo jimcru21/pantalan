@@ -804,9 +804,11 @@ The Dashboard's home page shows the Node's health, read by
   Containers tab's rule, and its CPU the change in `cpu.stat`'s
   `usage_usec` over the Node's total CPU time between two samples (a
   share of all CPUs, none on the first, as the Node's). It goes into
-  the same ring and is not Usage. A cgroup it can't read (cgroup v1, not a systemd service) is logged once
-  per distinct error and leaves the host's reading alone. The Node agent
-  doesn't read it.
+  the same ring and is not Usage. A cgroup it can't read (cgroup v1,
+  not a systemd service) is logged once per distinct error and leaves
+  the host's reading alone. The Node agent doesn't read it. A
+  Deployment's build runs in Docker, outside Pantalan's cgroup, so its
+  heavy work shows in the Node's figures, not Pantalan's.
 - **Docker**: the Engine API on the unix socket (`nodeinfo.Docker`,
   `net/http` with a unix dialer, no SDK), read on demand per request. Each
   read starts with `/_ping`, whose `Api-Version` is the version the
@@ -849,10 +851,12 @@ reasons, are decided in Go (`internal/httpapi`). The wire types are in
   reading, and `reasons`), `host` (missing until the sampler has a
   reading: hostname, OS, uptime, load, CPU and memory with the sampler's
   ring as `history`, the disks, and `pantalan`: Pantalan's
-  `memory_used` in bytes and its `memory_history`, `cpu_ratio` (missing
-  until the second sample) and its `cpu_history`, missing with a
-  `pantalan_error` while its cgroup can't be read), `host_error`, and `docker`
-  (`reachable`, or the `error`, with the version and container counts).
+  `memory_used` in bytes, `cpu_ratio` (missing until the second
+  sample), and `memory_history` and `cpu_history` entry for entry with
+  the tiles' histories, `null` where Pantalan had no reading; missing
+  with a `pantalan_error` while its cgroup can't be read), `host_error`,
+  and `docker` (`reachable`, or the `error`, with the version and
+  container counts).
   It answers while Docker is down, and never calls `system/df`.
 - `GET /api/v1/node/containers`, `/images` and `/docker`: one per tab.
   While Docker is unreachable they answer 503 with
