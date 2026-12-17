@@ -442,7 +442,7 @@ func serveWithEngineAt(t *testing.T, fp *fakeProc, clock *fakeClock) (*running, 
 	world := fp.world(t)
 	world.Clock = clock.Now
 	fe := newFakeEngine(t, world.DockerSocket)
-	s, b := serveNodeOverview(t, fp, world)
+	s, b := serveNodeOverview(t, world)
 	return s, b, fe
 }
 

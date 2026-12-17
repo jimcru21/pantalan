@@ -263,7 +263,7 @@ func serveOverview(t *testing.T, fp *fakeProc) (*running, *browser) {
 
 // serveNodeOverview is serveOverview on a Node the test made, whose
 // Docker it set up (or left unreachable).
-func serveNodeOverview(t *testing.T, fp *fakeProc, world World) (*running, *browser) {
+func serveNodeOverview(t *testing.T, world World) (*running, *browser) {
 	t.Helper()
 	s := startServeOn(t, serveEnv(t), world)
 	b := signedIn(t, s)
@@ -387,7 +387,7 @@ func TestTheNodeEndpointsAnswer401WithoutALiveSession(t *testing.T) {
 	world := fp.world(t)
 	world.Clock = clock.Now
 	newFakeEngine(t, world.DockerSocket)
-	s, expired := serveNodeOverview(t, fp, world)
+	s, expired := serveNodeOverview(t, world)
 	anon := newBrowser(t, s)
 	clock.advance(2 * time.Hour) // past the idle hour
 
