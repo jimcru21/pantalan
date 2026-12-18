@@ -605,6 +605,15 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
 - `GET /api/v1/nodes/{id}/firewall`: the Node's Firewall, read from ufw on
   each request (see [Firewall](#firewall)); 503 for an added Node whose Node
   agent isn't connected.
+- `POST /api/v1/nodes/{id}/firewall/rules`: opens a port
+  (`{"port": ..., "protocol": ..., "source": ..., "note": ...}`: a port or
+  a range such as `"6000:6010"`; `tcp`, `udp` or `both`; an IP address or
+  CIDR, or none for anyone; and an optional note) and answers 204; 400
+  naming the field it refuses, 409 when the port is open that way already
+  or the Node's Firewall can't be changed, 503 as above.
+- `DELETE /api/v1/nodes/{id}/firewall/rules/{rule}`: closes the rule with
+  that `id` and answers 204; 404 when it is gone, 409 when it opens a
+  Required port, 503 as above.
 - `POST /api/v1/nodes/{id}/refresh`: starts a Node refresh of the Build
   Node and answers 202 with it, `refreshing` true, before it ends; 409,
   saying why, for any other Node, one not `ready`, one whose Node agent
@@ -852,7 +861,7 @@ Dashboard shows as where to point its Domains' DNS.
   the Usage history), `/loopback?port=` (a connection to a port on the
   Node's loopback, which the admin tools' proxy dials),
   `/relay-registry` (a port of the Node's loopback for one pull),
-  `/firewall` (read the Node's Firewall), `/remove`, `/replace` and
+  `/firewall` (read or change the Node's Firewall), `/remove`, `/replace` and
   `/upgrade-docker`.
 - **A dropped link.** A Certificate request cut off by it waits for the
   Node to connect again rather than failing. Deployments a restart cut
@@ -1150,6 +1159,21 @@ by its ID: `service.Firewall` is one interface, met by `firewall.Helper` and
 by the Node agent's link. It isn't behind the App Node seam (ADR 0020), as
 the Build Node has a Firewall too.
 
+Opening a port and closing a rule are requests of the same protocol, and
+what runs as root doesn't trust whoever asks: `firewall.Firewall` checks
+every value itself (`domain.PortRule.Normalize`), closes a rule only by the
+ID of one ufw has now, and refuses to close a Required port's. Closing
+deletes the rule by the text ufw prints for it. ufw takes no range without
+a protocol, so a range for both TCP and UDP is two rules, the first taken
+back if the second fails.
+
+Changes to a Node's Firewall run one at a time, holding a lock on
+`/run/pantalan-firewall.lock`: a file, as the root helper is a process for
+each request, and the installer takes it too. Once it has begun a change
+runs to its end, though the request or the link drops; a Node agent that is
+being removed or replaced waits for it. The service gives a change 2
+minutes, and a read 30 seconds.
+
 ## Databases
 
 `service.DatabaseService` runs each Project's Databases. Pantalan reaches
@@ -1369,7 +1393,7 @@ uploads and publishes last.
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
 | `internal/queue` | In-process job queue |
 | `internal/execx` | Shared helpers for running external commands |
-| `internal/firewall` | A Node's Firewall: reads ufw as root, the root helper's one-request protocol, and the `service.Firewall` port that asks it over the helper's socket |
+| `internal/firewall` | A Node's Firewall: reads and changes ufw as root, the root helper's one-request protocol, and the `service.Firewall` port that asks it over the helper's socket |
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |
 | `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets (their brotli copies to a client that accepts `br`), the "frontend not built" page, and the security and cache headers |
 | `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port), and reads an added Node for its Node agent (`AgentReader`) |

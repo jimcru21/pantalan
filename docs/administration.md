@@ -446,6 +446,29 @@ you come back to its browser tab, so a rule you changed over SSH shows then.
   IPv4 and IPv6 is one row. The rules that open a Required port or let SSH
   in are marked.
 
+You can change it there too, on any Node:
+
+- **Open port** opens a port, or a range such as `6000:6010`, for TCP, UDP
+  or both, to anyone or only to the IP address or CIDR you give as its
+  source. A note says why; `pantalan` and `pantalan-ssh` are taken, as the
+  installer knows its own rules by them. ufw needs a rule for each protocol
+  of a range, so one for both becomes two rows.
+- **Close** deletes a port's rule, and **Remove** any other rule, hand-made
+  ones included. Before you close SSH's, make sure you have another way in:
+  if Pantalan is down too, only your server provider's console is left. The
+  port may stay open through another rule, or by what the next paragraphs
+  describe.
+- **A Required port's rule can't be closed**, as Pantalan needs it. One with
+  no rule has **Open** beside it, or **Add rule** when only ufw's default
+  lets it in (the API's `by_rule` is false); it opens the port to anyone,
+  with the note `pantalan`. When a deny of yours comes before it, remove
+  that first: ufw goes by the first rule about a port.
+
+Changes are made one at a time, and the page reads the rules again after
+each. The API does the same with `POST /api/v1/nodes/{id}/firewall/rules` and
+`DELETE /api/v1/nodes/{id}/firewall/rules/{rule}`. Ports you opened stay open
+when Pantalan is uninstalled.
+
 Two things can make a port reachable whatever the rules say, and the page
 shows both, whether the Firewall is on or off:
 
@@ -453,8 +476,8 @@ shows both, whether the Firewall is on or off:
   is neither deny nor reject, every port no rule is about is open, so
   closing one does nothing. The page warns, and the API's `default_allows`
   is true. Pantalan doesn't change the default: check first that a rule opens
-  SSH and each Required port, as they would be blocked too, then run
-  `sudo ufw default deny incoming` on the Node.
+  SSH and each Required port (**Add rule** makes one), as they would be
+  blocked too, then run `sudo ufw default deny incoming` on the Node.
 - **Ports Docker publishes.** Docker forwards them ahead of ufw. The running
   containers with ports published on every address, IPv4 or IPv6, are listed
   beneath the rules, and are the API's `published_containers`; ones published
@@ -470,7 +493,8 @@ firewall, the page names it instead. Without the installer's root helper
 ([The Firewall's root helper](installation.md#the-firewalls-root-helper)),
 as in the dev stack, it says the Firewall isn't available.
 
-On an added Node the Node agent, which runs as root, reads ufw itself.
+On an added Node the Node agent, which runs as root, reads and changes ufw
+itself.
 Neither setting the Node up nor removing it changes its Firewall, so it may
 be off, or not installed, until you set it up there. While its Node agent
 isn't connected its page says the Node can't be reached, and the API
