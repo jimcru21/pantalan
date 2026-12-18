@@ -297,6 +297,22 @@ func TestAnAddedAppNodesRecordsAreSyncedOnceItsNodeAgentReconnects(t *testing.T)
 	s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: "198.51.100.21", Managed: true})
 }
 
+func TestARecordIsMadeAtThePublicIPTheAdminSetWhileItsAppNodeCantBeReached(t *testing.T) {
+	s := withCloudflare(t)
+	node, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set("198.51.100.21")
+	s.onNode(node)
+	app := s.createPrivateApp("shop")
+	if got := s.setPublicIP(node, nodeBIP); got.status != http.StatusOK {
+		t.Fatalf("set node-b's Public IP = %d %s", got.status, got.body)
+	}
+	agent.cut()
+
+	s.mustAddDomain(app, "shop.example.com")
+
+	s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true})
+}
+
 func TestTheDashboardDomainAndRenamingANodeTouchNoRecord(t *testing.T) {
 	s := withCloudflare(t)
 
