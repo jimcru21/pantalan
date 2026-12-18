@@ -774,7 +774,8 @@ Dashboard shows as where to point its Domains' DNS.
   ([ADR 0020](adr/0020-modules-reach-an-app-node-through-one-seam.md)):
   `localNode`, the ports of the Node Pantalan is installed on, and
   `linkNode`, an added App Node through its Node agent's link. Behind it are
-  its Docker, its Certificates, the wait for a new Deployment's upstream
+  its Docker, the taking of an image built on the first Node, its
+  Certificates, the wait for a new Deployment's upstream
   to answer, a connection to its loopback (for an admin tool), the serving
   of its Domains, the Traffic its proxy counted and its Public IP. The Public IP the Admin set for an added App Node counts
   while its Node agent isn't connected too, so it is asked through
@@ -792,7 +793,7 @@ Dashboard shows as where to point its Domains' DNS.
   (see Pulls on an added App Node). One built on the first Node is sent to
   it: `docker save` there piped into `docker load` on the App Node, logged
   as `==> sending the image to the App Node <name>`, and removed from the
-  first Node (`AppNodes.sendImage`, which does nothing for that one).
+  first Node (`AppNode.TakeImage`, which does nothing for that one).
 - **Domains.** `Serving` hands an App Node its whole table
   (`NodeDomain`s: the Domains of the Apps live there, and those of its
   Projects' Apps not live anywhere, for their Certificates) on each

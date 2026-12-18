@@ -23,9 +23,12 @@ import (
 // and linkNode an added one, reached through its Node agent's link. What
 // Pantalan comes to do on an App Node is a method here and on both.
 type AppNode interface {
-	// Docker is its Docker; an error when an added App Node's couldn't be
-	// made.
+	// Docker is its Docker, given even while it can't be reached; an error
+	// when an added App Node's couldn't be made.
 	Docker() (NodeDocker, error)
+	// TakeImage has its Docker hold image, built into the first Node's,
+	// saying so in logs, where the App Node is called name.
+	TakeImage(ctx context.Context, name, image string, logs io.Writer) error
 	// WaitHealthy waits until upstream, on its loopback, answers HTTP
 	// (HealthChecker).
 	WaitHealthy(ctx context.Context, upstream string) error
@@ -111,24 +114,27 @@ func NewAppNodes(deps AppNodeDeps) *AppNodes {
 // error). It asks neither the database nor the Node, so it may be called
 // with a lock held.
 func (a *AppNodes) Reach(id string) (AppNode, error) {
+	if !domain.IsFirstNode(id) {
+		if _, err := a.nodes.link(id); err != nil {
+			return nil, err
+		}
+	}
+	return a.adapter(id), nil
+}
+
+// adapter is App Node id's, whether or not it can be reached.
+func (a *AppNodes) adapter(id string) AppNode {
 	if domain.IsFirstNode(id) {
-		return a.local, nil
+		return a.local
 	}
-	n := linkNode{appNodes: a, id: id}
-	if _, err := n.link(); err != nil {
-		return nil, err
-	}
-	return n, nil
+	return linkNode{appNodes: a, id: id}
 }
 
 // PublicIP is App Node id's Public IP, "" while it is unknown. Unlike
 // what Reach gives, it is asked of an added App Node whose Node agent
 // isn't connected too: the one the Admin set counts all the same.
 func (a *AppNodes) PublicIP(ctx context.Context, id string) string {
-	if domain.IsFirstNode(id) {
-		return a.local.PublicIP(ctx)
-	}
-	return linkNode{appNodes: a, id: id}.PublicIP(ctx)
+	return a.adapter(id).PublicIP(ctx)
 }
 
 // Project is the App Node the Project with ID projectID runs on, and its
@@ -184,35 +190,11 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 	return n, d, nil
 }
 
-// sendImage has App Node node's Docker, to, hold image, built into the
-// first Node's: it is sent to an added one, through Pantalan and its Node
-// agent's link, and taken from the first Node.
-func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
-	if !node.Added() {
-		return nil // it is there already
-	}
-	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
-	start := time.Now()
-	r, w := io.Pipe()
-	saved := make(chan error, 1)
-	go func() {
-		err := a.local.docker.Runtime.SaveImage(ctx, image, w)
-		w.CloseWithError(err)
-		saved <- err
-	}()
-	var sent atomic.Int64
-	err := to.LoadImage(ctx, counted{r, &sent})
-	r.CloseWithError(err) // a load that stopped early stops the save
-	if err := errors.Join(<-saved, err); err != nil {
-		return fmt.Errorf("send the image to the App Node %s: %w", node.Name, err)
-	}
-	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
-		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
-	// A rollback builds again, so the first Node has no use for its copy.
-	if err := a.local.docker.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
-		a.log.Warn("remove the image sent to an App Node", "image", image, "err", err)
-	}
-	return nil
+// sendImage has App Node node's Docker hold image, built into the first
+// Node's (AppNode.TakeImage). One whose Node agent has gone meanwhile
+// fails as the sending does.
+func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, image string, logs io.Writer) error {
+	return a.adapter(node.ID).TakeImage(ctx, node.Name, image, logs)
 }
 
 // localNode is the App Node Pantalan is installed on: its ports, used
@@ -229,6 +211,9 @@ type localNode struct {
 }
 
 func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
+
+// TakeImage does nothing: the image is there already.
+func (n localNode) TakeImage(context.Context, string, string, io.Writer) error { return nil }
 
 func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 	return n.health.Wait(ctx, upstream)
@@ -278,11 +263,13 @@ func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
 
 // linkNode is added App Node id, reached through its Node agent's link
 // as it is at each call: one made while the Node agent isn't connected
-// fails at once (ErrNotConnected). A short call is given up after
-// nodeReadTimeout, set here and by no caller. Waiting for an upstream, and
-// obtaining or requesting a Certificate, may take long: they run until
-// their caller's ctx ends. A connection to its loopback lasts until it is
-// closed.
+// fails at once (ErrNotConnected), but for Docker, which is given all the
+// same and fails once used, and PublicIP, which is then the one the Admin
+// set, or unknown. A short call is given up after nodeReadTimeout, set
+// here (short, shortUsage) and by no caller. Waiting for an upstream,
+// taking an image, and obtaining or requesting a Certificate may take
+// long: they run until their caller's ctx ends. A connection to its
+// loopback lasts until it is closed.
 type linkNode struct {
 	appNodes *AppNodes
 	id       string
@@ -316,6 +303,38 @@ func (n linkNode) Docker() (NodeDocker, error) {
 		a.made[n.id] = d
 	}
 	return d, nil
+}
+
+// TakeImage sends the image through Pantalan and the link, and takes it
+// from the first Node.
+func (n linkNode) TakeImage(ctx context.Context, name, image string, logs io.Writer) error {
+	first := n.appNodes.local.docker.Runtime
+	to, err := n.Docker()
+	if err != nil {
+		return fmt.Errorf("send the image to the App Node %s: %w", name, err)
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", name)
+	start := time.Now()
+	r, w := io.Pipe()
+	saved := make(chan error, 1)
+	go func() {
+		err := first.SaveImage(ctx, image, w)
+		w.CloseWithError(err)
+		saved <- err
+	}()
+	var sent atomic.Int64
+	err = to.Runtime.LoadImage(ctx, counted{r, &sent})
+	r.CloseWithError(err) // a load that stopped early stops the save
+	if err := errors.Join(<-saved, err); err != nil {
+		return fmt.Errorf("send the image to the App Node %s: %w", name, err)
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", name,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
+	// A rollback builds again, so the first Node has no use for its copy.
+	if err := first.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
+		n.appNodes.log.Warn("remove the image sent to an App Node", "image", image, "err", err)
+	}
+	return nil
 }
 
 func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
