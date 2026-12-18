@@ -7,6 +7,26 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
+Redis joins PostgreSQL and MariaDB as a Database engine, a Deployment can
+be cancelled, and builds on a Build Node send only the layers that
+changed. Upgrade from 0.10.0 with Upgrade on the Settings page's Upgrades
+panel.
+
+### Upgrading from 0.10.0
+
+- Check that nothing else on this Node listens on `127.0.0.1:5000`
+  (`sudo ss -ltnp 'sport = :5000'`), a registry of your own for example.
+  Pantalan now listens there, with or without a Build Node, and doesn't
+  start while the port is taken.
+- The upgrade changes two tables. The database is snapshotted to
+  `pantalan.db.bak-<schema version>` first.
+- API clients that read `docker_upgraded_at` or `docker_upgrade_error`
+  from `GET /api/v1/nodes/{id}` must read `refreshed_at` and
+  `refresh_error`. A Deployment's status can now also be `cancelled`.
+- A build that takes over an hour now fails its Deployment.
+
 ### Added
 
 - Redis is a third Database engine, versions 8.4 to 8.12, with a Size, a
@@ -30,13 +50,16 @@ a minor release may break the API.
 - The Build Node's page has **Refresh now**, which runs its Node refresh
   at once: Docker's packages, then BuildKit and the Build Node's
   registry back on Pantalan's versions.
-  The daily Docker upgrade of added Nodes is now the daily Node refresh,
-  and `GET /api/v1/nodes/{id}` says `refreshed_at` and
-  `refresh_error` in place of `docker_upgraded_at` and
-  `docker_upgrade_error`.
+- The env editor's "Apps in this Project" list shows each App's public
+  URL next to its Internal name, with a Copy button, for a value the
+  browser needs.
 
 ### Changed
 
+- **Breaking:** the daily Docker upgrade of added Nodes is now the daily
+  Node refresh, and `GET /api/v1/nodes/{id}` says `refreshed_at` and
+  `refresh_error` in place of `docker_upgraded_at` and
+  `docker_upgrade_error`.
 - Each App's Railpack builds use package-manager and framework caches
   of their own, keyed by the App's ID, so no App's build reads what
   another App's build cached, across Projects included. An App keeps its
@@ -91,6 +114,11 @@ a minor release may break the API.
   Backup or leave a MariaDB restore half loaded. New ones are refused with
   409, naming the Node, until the refresh has ended; a scheduled Backup is
   skipped and taken by the next check.
+- An App that goes live while Pantalan can't read its list of Apps is
+  routed to its new container, where its Domains used to stay on the one
+  being removed.
+- The tooltip of the Overview's sparklines and the Usage charts is one
+  readable box, without the browser's own tooltip beside it.
 
 ## [0.10.0] - 2026-12-17
 
@@ -660,7 +688,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/jimcru21/pantalan/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/jimcru21/pantalan/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/jimcru21/pantalan/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/jimcru21/pantalan/compare/v0.7.2...v0.8.0
