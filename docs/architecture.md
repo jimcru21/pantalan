@@ -210,7 +210,8 @@ the queue starts, so a restart never leaves a deployment stuck:
 - **queued** deployments are re-enqueued, oldest `created_at` first.
 - Each **live** deployment's upstream is re-read from Docker
   (`Runtime.Upstream`, i.e. `docker port`), saved if it changed, and its
-  route restored. If Docker can't say, the stored upstream is kept.
+  route restored. If Docker can't say, the stored upstream is kept. One on
+  an added App Node waits for its Node agent to connect (see App Nodes).
   That rebuilds where each App's Domains are served (`Serving`, see
   App Nodes), which `CertificateService.Recover` and then
   `DNSService.Recover` follow.
@@ -774,8 +775,8 @@ Dashboard shows as where to point its Domains' DNS.
   `localNode`, the ports of the Node Pantalan is installed on, and
   `linkNode`, an added App Node through its Node agent's link. Behind it are
   its Docker, its Certificates, the wait for a new Deployment's upstream
-  to answer, the serving of its Domains, the Traffic its proxy counted and
-  its Public IP. The Public IP the Admin set for an added App Node counts
+  to answer, a connection to its loopback (for an admin tool), the serving
+  of its Domains, the Traffic its proxy counted and its Public IP. The Public IP the Admin set for an added App Node counts
   while its Node agent isn't connected too, so it is asked through
   `AppNodes.PublicIP`, not `Reach`. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
   and Usage reader) with the Node as stored, and `AppNodes.Project` a
@@ -790,7 +791,7 @@ Dashboard shows as where to point its Domains' DNS.
   (see Pulls on an added App Node). One built on the first Node is sent to
   it: `docker save` there piped into `docker load` on the App Node, logged
   as `==> sending the image to the App Node <name>`, and removed from the
-  first Node.
+  first Node (`AppNodes.sendImage`, which does nothing for that one).
 - **Domains.** `Serving` hands an App Node its whole table
   (`NodeDomain`s: the Domains of the Apps live there, and those of its
   Projects' Apps not live anywhere, for their Certificates) on each

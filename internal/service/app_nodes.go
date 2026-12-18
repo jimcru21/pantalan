@@ -3,12 +3,17 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/dustin/go-humanize"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -57,6 +62,7 @@ type AppNodes struct {
 	projects    ProjectRepository
 	local       localNode
 	addedDocker func(id string) (NodeDocker, error)
+	log         *slog.Logger
 
 	mu   sync.Mutex
 	made map[string]NodeDocker // added App Nodes', by Node ID
@@ -77,13 +83,14 @@ type AppNodeDeps struct {
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
+	Log         *slog.Logger
 }
 
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
 		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
-		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
+		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
 
@@ -163,6 +170,37 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 		return domain.Node{}, NodeDocker{}, fmt.Errorf("reach the App Node %s's Docker: %w", n.Name, err)
 	}
 	return n, d, nil
+}
+
+// sendImage has App Node node's Docker, to, hold image, built into the
+// first Node's: it is sent to an added one, through Pantalan and its Node
+// agent's link, and taken from the first Node.
+func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
+	if !node.Added() {
+		return nil // it is there already
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
+	start := time.Now()
+	r, w := io.Pipe()
+	saved := make(chan error, 1)
+	go func() {
+		err := a.local.docker.Runtime.SaveImage(ctx, image, w)
+		w.CloseWithError(err)
+		saved <- err
+	}()
+	var sent atomic.Int64
+	err := to.LoadImage(ctx, counted{r, &sent})
+	r.CloseWithError(err) // a load that stopped early stops the save
+	if err := errors.Join(<-saved, err); err != nil {
+		return fmt.Errorf("send the image to the App Node %s: %w", node.Name, err)
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
+	// A rollback builds again, so the first Node has no use for its copy.
+	if err := a.local.docker.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
+		a.log.Warn("remove the image sent to an App Node", "image", image, "err", err)
+	}
+	return nil
 }
 
 // localNode is the App Node Pantalan is installed on: its ports, used

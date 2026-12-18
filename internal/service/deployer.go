@@ -15,10 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/dustin/go-humanize"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -31,8 +28,9 @@ type DeployerDeps struct {
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
-	// Runtime is the first Node's, which builds when there is no Build
-	// Node; AppNodes reach the App Node a Deployment runs on.
+	// Runtime is the first Node's, whose out-of-memory kills
+	// WatchOutOfMemory watches; AppNodes reach the App Node a Deployment
+	// runs on.
 	Runtime  Runtime
 	AppNodes *AppNodes
 	// Nodes say whether a Node whose Node agent connects is an App Node
@@ -233,10 +231,8 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		if err := turns.AppNode(ctx, node); err != nil {
 			return err
 		}
-		if node.Added() {
-			if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
-				return err
-			}
+		if err := d.deps.AppNodes.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
+			return err
 		}
 	}
 
@@ -457,33 +453,6 @@ func (d *Deployer) appRuntime(ctx context.Context, app domain.App) (Runtime, err
 func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
 	_, docker, err := d.deps.AppNodes.Docker(ctx, id)
 	return docker.Runtime, err
-}
-
-// sendImage moves image, built into the first Node's Docker, to added App
-// Node node's, through Pantalan and its Node agent's link.
-func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
-	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
-	start := time.Now()
-	r, w := io.Pipe()
-	saved := make(chan error, 1)
-	go func() {
-		err := d.deps.Runtime.SaveImage(ctx, image, w)
-		w.CloseWithError(err)
-		saved <- err
-	}()
-	var sent atomic.Int64
-	err := to.LoadImage(ctx, counted{r, &sent})
-	r.CloseWithError(err) // a load that stopped early stops the save
-	if err := errors.Join(<-saved, err); err != nil {
-		return fmt.Errorf("send the image to the App Node %s: %w", node.Name, err)
-	}
-	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
-		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
-	// A rollback builds again, so the first Node has no use for its copy.
-	if err := d.deps.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
-		d.deps.Log.Warn("remove the image sent to an App Node", "image", image, "err", err)
-	}
-	return nil
 }
 
 // settlePeriod is how long the container of an App with no serving
