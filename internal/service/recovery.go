@@ -70,12 +70,18 @@ func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return fmt.Errorf("live deployment for %s: %w", app.ID, err)
 	}
-	if !domain.IsFirstNode(dep.NodeID) {
-		// Served once its Node agent connects (Reached), which none has yet.
+	node, err := d.deps.AppNodes.Reach(dep.NodeID)
+	if err != nil {
+		// No added App Node is connected yet: one's port is read again, and
+		// its Domains served, once its Node agent connects (Reached).
 		d.deps.Serving.Restore(app, dep)
 		return nil
 	}
-	upstream, err := d.deps.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
+	docker, err := node.Docker()
+	upstream := ""
+	if err == nil {
+		upstream, err = docker.Runtime.Upstream(ctx, dep.ContainerID, dep.Port)
+	}
 	switch {
 	case err != nil:
 		// Route to the last known upstream: the proxy answers 502 until the
