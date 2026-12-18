@@ -38,8 +38,8 @@ type NodeService struct {
 	// ID; changed closes when one of them changes.
 	replacing map[string]*replacement
 	changed   chan struct{}
-	// gates hold a Node's builds and Deployments while it is refreshed, by
-	// Node ID.
+	// gates hold a Node's builds and Deployments, and refuse its Database
+	// work, while it is refreshed, by Node ID.
 	gates map[string]*semaphore.Weighted
 	// pinned are the Build Node's pinned containers; nil checks none.
 	pinned PinnedContainers

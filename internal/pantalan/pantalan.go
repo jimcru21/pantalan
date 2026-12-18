@@ -313,7 +313,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		BuildLimit:    e.BuildLimit,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Log: log, Now: e.Now, After: e.After})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Nodes: nodes, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and

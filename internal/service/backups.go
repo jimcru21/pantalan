@@ -32,21 +32,21 @@ var (
 // a time per Database. While it runs, Stop, Restart and Delete
 // are refused.
 func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup, error) {
-	db, b, rt, err := s.startBackup(ctx, id, domain.BackupManual)
+	_, b, take, err := s.startBackup(ctx, id, domain.BackupManual)
 	if err != nil {
 		return domain.Backup{}, err
 	}
-	go s.takeBackup(rt, db, b)
+	go take()
 	return b, nil
 }
 
 // startBackup records a running Backup of kind of the running Database
 // with ID id and makes it the Database's activity; the caller takes it
-// on rt, the Runtime of its App Node, which must be reachable.
-func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (domain.Database, domain.Backup, Runtime, error) {
+// with take. Its App Node must be reachable.
+func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (db domain.Database, b domain.Backup, take func(), err error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
-	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	db, err = s.deps.Databases.GetDatabase(ctx, id)
 	switch {
 	case err != nil:
 		return domain.Database{}, domain.Backup{}, nil, err
@@ -56,20 +56,42 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	rt, err := s.runtimeOf(ctx, db)
+	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	if err := s.deps.Upgrades.begin(workBackup); err != nil {
+	done, err := s.begin(node, workBackup)
+	if err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
+	b = domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
 	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
-		s.deps.Upgrades.end(workBackup)
+		done()
 		return domain.Database{}, domain.Backup{}, nil, fmt.Errorf("create backup: %w", err)
 	}
 	s.setActivity(id, domain.DatabaseBackingUp)
-	return db, b, rt, nil
+	return db, b, func() {
+		defer done()
+		s.takeBackup(d.Runtime, db, b)
+	}, nil
+}
+
+// begin starts work k, a Backup or a restore, on App Node n: an Upgrade
+// and a Node refresh of n wait for it until done. It is refused while
+// either runs, and while the Node refresh waits.
+func (s *DatabaseService) begin(n domain.Node, k work) (done func(), err error) {
+	release, err := s.deps.Nodes.tryShare(n)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.deps.Upgrades.begin(k); err != nil {
+		release()
+		return nil, err
+	}
+	return func() {
+		s.deps.Upgrades.end(k)
+		release()
+	}, nil
 }
 
 // SetBackupSchedule switches the Database's daily Backup on or off and
@@ -197,7 +219,6 @@ func (s *DatabaseService) takeBackup(rt Runtime, db domain.Database, b domain.Ba
 	// holds it.
 	s.setActivity(db.ID, "")
 	s.finishBackup(db, b, size, reason)
-	s.deps.Upgrades.end(workBackup)
 }
 
 // finishBackup records how Backup b of db ended: done with its size, or
