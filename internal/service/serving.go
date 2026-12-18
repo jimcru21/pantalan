@@ -19,8 +19,11 @@ import (
 // Callers say what happened to an App: its Domains changed
 // (ChangeDomains), it went live (WentLive), it moved with nothing live
 // (Moved), or it was deleted (Deleted). Serving then updates the routes,
-// the Certificates and the DNS records, in that order. The Certificate
-// and DNS modules keep their own jobs; they ask Node where a Domain is.
+// the Certificates and the DNS records, in that order. The routes change
+// the same way on every App Node: it is handed the table of all the
+// Domains it serves, in place of the one before (handOver). The
+// Certificate and DNS modules keep their own jobs; they ask Node where a
+// Domain is.
 //
 // The answer is kept in memory: it changes at go-live before any
 // Certificate or DNS work starts, and is rebuilt at startup (Restore,
@@ -47,11 +50,9 @@ type ServingDeps struct {
 	// Projects says which App Node an App with nothing live is served on;
 	// nil serves those on the first Node.
 	Projects ProjectRepository
-	// Router is the first Node's proxy; Nodes reach an added App Node's,
-	// nil serves everything on the first Node.
-	Router Router
-	Nodes  *NodeService
-	Log    *slog.Logger
+	// AppNodes reach the App Node whose proxy serves a Domain.
+	AppNodes *AppNodes
+	Log      *slog.Logger
 }
 
 func NewServing(deps ServingDeps) *Serving {
@@ -111,16 +112,7 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bo
 	if err != nil {
 		return nil, fmt.Errorf("read the app's domains: %w", err)
 	}
-	for _, dom := range before.Domains {
-		if a, ok := domain.FindDomain(after.Domains, dom.Hostname); !ok || !a.Enabled {
-			s.deps.Router.RemoveRoute(dom.Hostname)
-		}
-	}
-	if live, ok := s.route(appID); ok && domain.IsFirstNode(live.node) {
-		s.serve(after, live.upstream)
-	} else {
-		s.pushDomains(ctx, s.Node(ctx, after)) // with nothing live, for its Certificates
-	}
+	s.handOver(ctx, s.Node(ctx, after)) // with nothing live too, for its Certificates
 	for _, b := range before.Domains {
 		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
 			if err := s.certs.Drop(ctx, after, b.Hostname); err != nil {
@@ -148,16 +140,16 @@ func isOriginCA(d domain.Domain) bool {
 }
 
 // WentLive routes each of the App's Domains that's on to dep's upstream,
-// by the proxy of dep's App Node, and stops routing anything to the
-// previous live Deployment's upstream (none when it has none), and
-// returns the serving hostnames it routed and the App as it read it. The
-// Domains are read again here, because they may have changed while the
-// Deployment built. A Domain moving to another App Node stops being
+// by the proxy of dep's App Node, so nothing is routed to the previous
+// live Deployment's any more, and returns the serving hostnames it routed
+// and the App as it read it. The previous one isn't needed for that: its
+// routes aren't in the new table. The Domains are read again here, because
+// they may have changed while the Deployment built. A Domain moving to another App Node stops being
 // served by the one before, then its DNS records and Certificates follow
 // (see switchTo). dep becomes where the App is live before any of that
 // starts, as the stored live Deployment isn't updated yet.
-func (s *Serving) WentLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) ([]string, domain.App) {
-	hostnames, app, moved := s.wentLive(ctx, app, dep, previous)
+func (s *Serving) WentLive(ctx context.Context, app domain.App, dep, _ domain.Deployment) ([]string, domain.App) {
+	hostnames, app, moved := s.wentLive(ctx, app, dep)
 	if moved {
 		s.switchTo(ctx, app)
 	}
@@ -166,7 +158,7 @@ func (s *Serving) WentLive(ctx context.Context, app domain.App, dep, previous do
 
 // wentLive is WentLive up to switchTo, which waits on Cloudflare outside
 // changing; moved says whether the App Node serving app changed.
-func (s *Serving) wentLive(ctx context.Context, app domain.App, dep, previous domain.Deployment) (hostnames []string, _ domain.App, moved bool) {
+func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deployment) (hostnames []string, _ domain.App, moved bool) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	if current, err := s.deps.Apps.GetApp(ctx, app.ID); err == nil {
@@ -174,31 +166,20 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep, previous do
 	} else {
 		s.deps.Log.Warn("read app domains at go-live", "app", app.ID, "err", err)
 	}
-	if previous.Upstream != "" && domain.IsFirstNode(previous.NodeID) && (!domain.IsFirstNode(dep.NodeID) || previous.Upstream != dep.Upstream) {
-		s.deps.Router.RemoveRoutesTo(previous.Upstream)
-	}
 	before, wasServing := s.route(app.ID)
-	now := liveRoute{node: dep.NodeID, upstream: dep.Upstream}
-	if wasServing && domain.IsFirstNode(before.node) && !domain.IsFirstNode(now.node) {
-		for _, dom := range app.Domains {
-			s.deps.Router.RemoveRoute(dom.Hostname)
+	now := liveAt(dep)
+	moved = wasServing && before.node != now.node
+	s.set(app.ID, now)
+	s.handOver(ctx, now.node)
+	if moved {
+		s.handOver(ctx, before.node)
+	}
+	for _, dom := range app.Domains {
+		if dom.Enabled && dom.Serves() {
+			hostnames = append(hostnames, dom.Hostname)
 		}
 	}
-	if domain.IsFirstNode(now.node) {
-		hostnames = s.serve(app, dep.Upstream)
-	} else {
-		s.set(app.ID, now)
-		s.pushDomains(ctx, now.node)
-		for _, dom := range app.Domains {
-			if dom.Enabled && dom.Serves() {
-				hostnames = append(hostnames, dom.Hostname)
-			}
-		}
-	}
-	if wasServing && !domain.IsFirstNode(before.node) && before.node != now.node {
-		s.pushDomains(ctx, before.node)
-	}
-	return hostnames, app, wasServing && before.node != now.node
+	return hostnames, app, moved
 }
 
 // Moved has the DNS records and Certificates of app, moved to another
@@ -229,25 +210,15 @@ func (s *Serving) switchTo(ctx context.Context, app domain.App) {
 	}
 }
 
-// Deleted stops serving app, being deleted, whose Deployments are deps:
-// each Domain's route and HTTPS, and any other route to its live
-// container, then deletes its Domains' Certificates and DNS records.
-func (s *Serving) Deleted(ctx context.Context, app domain.App, deps []domain.Deployment) error {
+// Deleted stops serving app, being deleted: no Domain of its is routed
+// any more, then its Domains' Certificates and DNS records are deleted.
+// Its Deployments aren't needed for that: an App live nowhere has no
+// route in the table.
+func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deployment) error {
 	s.changing.Lock()
 	node := s.Node(ctx, app) // where its Certificates are
-	live, wasServing := s.route(app.ID)
 	s.set(app.ID, liveRoute{})
-	for _, dom := range app.Domains {
-		s.deps.Router.RemoveRoute(dom.Hostname)
-	}
-	if wasServing {
-		s.pushDomains(ctx, live.node)
-	}
-	for _, dep := range deps {
-		if dep.Status == domain.DeploymentLive && dep.Upstream != "" && domain.IsFirstNode(dep.NodeID) {
-			s.deps.Router.RemoveRoutesTo(dep.Upstream)
-		}
-	}
+	s.handOver(ctx, node)
 	s.changing.Unlock()
 	for _, dom := range app.Domains {
 		if err := s.certs.drop(ctx, node, dom.Hostname); err != nil {
@@ -263,11 +234,10 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, deps []domain.Dep
 func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	if domain.IsFirstNode(dep.NodeID) {
-		s.serve(app, dep.Upstream)
-	} else {
-		s.set(app.ID, liveRoute{node: dep.NodeID, upstream: dep.Upstream})
-	}
+	now := liveAt(dep)
+	s.set(app.ID, now)
+	// shortcut: reads every App again for each one restored; hand the table over once, after the last, if startup gets slow with hundreds of Apps.
+	s.handOver(context.Background(), now.node)
 }
 
 // Reached sends added App Node node, whose Node agent has connected, its
@@ -284,7 +254,7 @@ func (s *Serving) Reached(ctx context.Context, node string, refresh func(appID s
 			s.set(appID, liveRoute{node: node, upstream: upstream})
 		}
 	}
-	s.pushDomains(ctx, node)
+	s.handOver(ctx, node)
 }
 
 // route is where the App with ID appID is live, false when nothing is.

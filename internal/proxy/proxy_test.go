@@ -272,32 +272,6 @@ func TestARequestFromCloudflareWithoutCFConnectingIPIsUnchanged(t *testing.T) {
 	}
 }
 
-func TestRemoveRoutesToRemovesEveryHostOfThatUpstreamOnly(t *testing.T) {
-	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer backend.Close()
-	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer other.Close()
-
-	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("old.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRoute("new.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRoute("other.example.test", "app1", strings.TrimPrefix(other.URL, "http://"))
-
-	p.RemoveRoutesTo(strings.TrimPrefix(backend.URL, "http://"))
-
-	for host, want := range map[string]int{
-		"old.example.test":   http.StatusNotFound,
-		"new.example.test":   http.StatusNotFound,
-		"other.example.test": http.StatusOK,
-	} {
-		rec := httptest.NewRecorder()
-		p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
-		if rec.Code != want {
-			t.Errorf("%s status = %d, want %d", host, rec.Code, want)
-		}
-	}
-}
-
 func TestARedirectAnswers308ToTheTargetKeepingThePathAndQuery(t *testing.T) {
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
 	p.SetRedirect("Example.test", "www.example.test")

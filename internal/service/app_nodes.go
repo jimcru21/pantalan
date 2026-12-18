@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"sync"
 	"time"
 
@@ -27,6 +28,9 @@ type AppNode interface {
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
 	// AppNodes.PublicIP.
 	PublicIP(ctx context.Context) string
+	// ServeDomains has its proxy serve table, all the Domains it serves,
+	// in place of the table before. The caller hands over one at a time.
+	ServeDomains(ctx context.Context, table []NodeDomain) error
 	// Certificates are its own (ADR 0006): requested, held and forgotten
 	// there.
 	Certificates
@@ -59,11 +63,12 @@ type AppNodeDeps struct {
 	Nodes *NodeService
 	// Projects say which App Node a Project runs on.
 	Projects ProjectRepository
-	// Docker, Health, Traffic, PublicIP and Certificates are the first
-	// Node's, which its adapter is built from; a nil PublicIP is unknown.
+	// Docker, Health, Router (its proxy), PublicIP and Certificates are
+	// the first Node's, which its adapter is built from; a nil PublicIP is
+	// unknown.
 	Docker       NodeDocker
 	Health       HealthChecker
-	Traffic      TrafficCounter
+	Router       Router
 	PublicIP     interface{ IP() string }
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
@@ -73,7 +78,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, health: deps.Health, traffic: deps.Traffic, publicIP: deps.PublicIP, Certificates: deps.Certificates},
+		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
 		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
 	}
 }
@@ -159,9 +164,12 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
-	docker   NodeDocker
-	health   HealthChecker
-	traffic  TrafficCounter
+	docker NodeDocker
+	health HealthChecker
+	router Router
+	// routed is the hostnames the latest table has routes for: the ones
+	// ServeDomains may remove.
+	routed   map[string]bool
 	publicIP interface{ IP() string }
 	Certificates
 }
@@ -173,7 +181,7 @@ func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 }
 
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
-	return n.traffic.TakeTraffic(), nil
+	return n.router.TakeTraffic(), nil
 }
 
 func (n localNode) PublicIP(context.Context) string {
@@ -181,6 +189,33 @@ func (n localNode) PublicIP(context.Context) string {
 		return ""
 	}
 	return n.publicIP.IP()
+}
+
+// ServeDomains sets every route and redirect of table, then removes those
+// of the table before that aren't in it. Any other route on the proxy
+// stays: the Dashboard Domain's is there too, and is never in a table.
+// The Certificates aren't the table's here: CertificateService serves them.
+func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
+	routed := map[string]bool{}
+	for _, d := range table {
+		switch {
+		case d.Upstream != "":
+			n.router.SetRoute(d.Hostname, d.AppID, d.Upstream)
+		case d.RedirectTo != "":
+			n.router.SetRedirect(d.Hostname, d.RedirectTo)
+		default:
+			continue
+		}
+		routed[d.Hostname] = true
+	}
+	for hostname := range n.routed {
+		if !routed[hostname] {
+			n.router.RemoveRoute(hostname)
+		}
+	}
+	clear(n.routed)
+	maps.Copy(n.routed, routed)
+	return nil
 }
 
 // linkNode is added App Node id, reached through its Node agent's link
@@ -246,6 +281,16 @@ func (n linkNode) PublicIP(ctx context.Context) string {
 	}
 	_, read := nodes.Status(ctx, node)
 	return cmp.Or(node.PublicIPOverride, read.PublicIP)
+}
+
+func (n linkNode) ServeDomains(ctx context.Context, table []NodeDomain) error {
+	link, err := n.link()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.ServeDomains(ctx, table)
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {

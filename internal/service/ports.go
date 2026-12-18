@@ -212,7 +212,7 @@ type NodeLink interface {
 	Certificates
 }
 
-// NodeDomain is one Domain an added App Node serves: it routes to
+// NodeDomain is one Domain an App Node serves: it routes to
 // Upstream, or redirects to RedirectTo, or neither while its App isn't
 // live there or it is off; and gets its Certificate from Authority,
 // AuthorityNone when it gets none.
@@ -557,9 +557,6 @@ type Router interface {
 	SetRedirect(host, target string)
 	// RemoveRoute removes host's route, whether it proxies or redirects.
 	RemoveRoute(host string)
-	// RemoveRoutesTo removes every route to upstream, whatever its host.
-	// Redirects stay.
-	RemoveRoutesTo(upstream string)
 	// ServeDashboard serves the Dashboard at host, the Dashboard Domain:
 	// over HTTPS, and plain HTTP with a 308 to HTTPS. RemoveRoute stops it.
 	ServeDashboard(host string)
