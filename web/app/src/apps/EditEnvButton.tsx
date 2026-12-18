@@ -291,7 +291,9 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
               const engine = engines[db.engine];
               // An engine this UI doesn't know has no port to show, nor to add.
               const address = engine ? `${db.internal_name}:${engine.port}` : db.internal_name;
-              const url = `${engine?.scheme ?? db.engine}://${db.username}:${secretMask}@${address}/${db.database_name}`;
+              // A Redis Database has only its built-in user and no database name.
+              const user = db.username || (engine?.builtInUser ?? "");
+              const url = `${engine?.scheme ?? db.engine}://${user}:${secretMask}@${address}${db.database_name && `/${db.database_name}`}`;
               return (
                 <li
                   key={db.id}
@@ -338,8 +340,9 @@ type Edit = (change: (text: string) => string) => void;
 
 /**
  * text with a Database's connection appended as six lines: its Connection
- * URL, then each part of it. Should text define any of the six names
- * already, all six take the Internal name as prefix instead (main-db: MAIN_DB_URL, ...).
+ * URL, then each part of it (a Redis Database has no user or name, so
+ * four). Should text define any of those names already, all of them take
+ * the Internal name as prefix instead (main-db: MAIN_DB_URL, ...).
  */
 function withConnection(
   text: string,
@@ -352,9 +355,9 @@ function withConnection(
     URL: connection.url,
     HOST: db.internal_name,
     PORT: String(port),
-    USER: db.username,
+    ...(db.username && { USER: db.username }),
     PASSWORD: connection.password,
-    NAME: db.database_name,
+    ...(db.database_name && { NAME: db.database_name }),
   };
   const plain = (part: string) => (part === "URL" ? "DATABASE_URL" : `DB_${part}`);
   // As the server's ParseEnv reads it: a non-comment line's name, before the first "=".

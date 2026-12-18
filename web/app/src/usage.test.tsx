@@ -15,7 +15,7 @@ import type {
   UsageBucket,
 } from "@/api/generated/httpapi";
 import { appPageApi } from "@/test/app-fixtures";
-import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, anApp, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -262,8 +262,7 @@ function withQueries(
 }
 
 // The Database page's API, its Usage answering usage.
-function databaseApi(usage: DatabaseUsage): Api {
-  const db = aDatabase({ id: "db1", name: "main-db" });
+function databaseApi(usage: DatabaseUsage, db = aDatabase()): Api {
   return {
     "GET /api/v1/databases/db1": () => json<Database>(db),
     "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 1 }),
@@ -300,24 +299,31 @@ describe("the Database's Usage tab", () => {
     );
   });
 
-  it("charts its open connections against its Size's maximum, and its data size", async () => {
-    const usage: DatabaseUsage = {
-      range: "1h",
-      step_seconds: 60,
-      buckets: withQueries(buckets(60, 60, { 50: [0.1, 2 ** 20], 58: [0.1, 2 ** 20] }), {
-        50: [12, 3 * 2 ** 20],
-        58: [7, 5 * 2 ** 20],
-      }),
-      max_connections: 50,
-      crashes: [],
-    };
-    renderApp("/databases/db1/usage", { api: databaseApi(usage) });
+  it.each([
+    ["PostgreSQL", aDatabase()],
+    ["Redis, Persistence on,", aRedisDatabase()],
+    ["Redis, Persistence off,", aRedisDatabase({ persistence: false })],
+  ])(
+    "charts a %s Database's open connections against its Size's maximum, and its data size",
+    async (_, db) => {
+      const usage: DatabaseUsage = {
+        range: "1h",
+        step_seconds: 60,
+        buckets: withQueries(buckets(60, 60, { 50: [0.1, 2 ** 20], 58: [0.1, 2 ** 20] }), {
+          50: [12, 3 * 2 ** 20],
+          58: [7, 5 * 2 ** 20],
+        }),
+        max_connections: 50,
+        crashes: [],
+      };
+      renderApp("/databases/db1/usage", { api: databaseApi(usage, db) });
 
-    const connections = await chart("Connections");
-    expect(connections.region).toHaveTextContent("Highest 12 of 50");
-    expect(connections.region).toHaveTextContent("Dashed: the most its Size accepts");
-    expect((await chart("Data size")).region).toHaveTextContent("Latest 5.0 MiB");
-  });
+      const connections = await chart("Connections");
+      expect(connections.region).toHaveTextContent("Highest 12 of 50");
+      expect(connections.region).toHaveTextContent("Dashed: the most its Size accepts");
+      expect((await chart("Data size")).region).toHaveTextContent("Latest 5.0 MiB");
+    },
+  );
 
   it("leaves both out of the summaries while no query has answered", async () => {
     const usage: DatabaseUsage = {

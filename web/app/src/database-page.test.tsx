@@ -15,7 +15,7 @@ import type {
   NodeListItem,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDatabase, aProject } from "@/test/fixtures";
+import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, status, type Api, type FakeEventSource } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -179,6 +179,73 @@ describe("the Database page", () => {
     expect(screen.queryByRole("link", { name: "Open pgAdmin" })).not.toBeInTheDocument();
   });
 
+  it("shows a Redis Database's engine, version and Persistence, with no username, database name or admin tool", async () => {
+    const { user } = await openPage("/databases/db1", databasePageApi(aRedisDatabase()));
+
+    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent(
+      "Redis 8.12 · Persistence on",
+    );
+    expect(screen.queryByRole("link", { name: /^Open .*(Admin|undefined)/ })).toBeNull();
+    const connection = screen.getByRole("region", { name: "Connection" });
+    expect(connection).toHaveTextContent("6379");
+    expect(within(connection).queryByText("Username")).not.toBeInTheDocument();
+    expect(within(connection).queryByText("Database")).not.toBeInTheDocument();
+    await user.click(within(connection).getByRole("button", { name: "Reveal" }));
+    expect(await within(connection).findByText(password)).toBeInTheDocument();
+    expect(within(connection).getByText(url)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["on", true],
+    ["off", false],
+  ])("has no Backups for a Redis Database with Persistence %s", async (_, persistence) => {
+    const { calls } = await openPage(
+      "/databases/db1/backups",
+      databasePageApi(aRedisDatabase({ persistence })),
+    );
+
+    // The Backups tab's address lands on the Overview.
+    expect(await screen.findByRole("region", { name: "Connection" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/databases/db1");
+    expect(screen.queryByRole("region", { name: /Backups/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Backups/ })).not.toBeInTheDocument();
+    const line = screen.queryByText("A Redis Database has no Backups.");
+    if (persistence) expect(line).toBeInTheDocument();
+    else expect(line).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith("/backups"))).toBe(false);
+  });
+
+  it("says on every tab that a Database with Persistence off loses its data, and stops it without asking", async () => {
+    const line = "Persistence is off: its data is lost when it stops, restarts or is resized.";
+    const { user, calls } = await openPage(
+      "/databases/db1",
+      databasePageApi(aRedisDatabase({ persistence: false })),
+    );
+    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent(
+      "Redis 8.12 · Persistence off",
+    );
+    expect(screen.getByText(line)).toBeInTheDocument();
+    const tabs = screen.getByRole("navigation", { name: "Database" });
+    await user.click(within(tabs).getByRole("link", { name: "Settings" }));
+    expect(screen.getByText(line)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Stopped")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/stop",
+    ]);
+  });
+
+  it.each([
+    ["a Redis Database with Persistence on", aRedisDatabase()],
+    ["a PostgreSQL Database", aDatabase()],
+  ])("says nothing of lost data for %s", async (_, fields) => {
+    await openPage("/databases/db1/settings", databasePageApi(fields));
+
+    expect(screen.queryByText(/data is lost/)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Size" })).not.toHaveTextContent(/empties/);
+  });
+
   it("offers no pgAdmin while the Database starts", async () => {
     await openPage("/databases/db1", databasePageApi({ state: "starting" }));
 
@@ -322,6 +389,31 @@ describe("deleting a Database", () => {
     await user.type(confirm, "-db");
     expect(button).toBeEnabled();
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("names and reads no Backups for a Redis Database", async () => {
+    const { user, calls } = await openPage(
+      "/databases/db1/settings",
+      databasePageApi(aRedisDatabase()),
+    );
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete main-db?" });
+
+    expect(dialog).toHaveAccessibleDescription(/all its data/);
+    expect(dialog).not.toHaveAccessibleDescription(/Backup/);
+    expect(calls.some((c) => c.path.endsWith("/backups"))).toBe(false);
+  });
+
+  it("names no volume for a Database with Persistence off, which has none", async () => {
+    const { user } = await openPage(
+      "/databases/db1/settings",
+      databasePageApi(aRedisDatabase({ persistence: false })),
+    );
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete main-db?" });
+
+    expect(dialog).toHaveAccessibleDescription(/its data and its settings\./);
+    expect(dialog).not.toHaveAccessibleDescription(/volume/);
   });
 
   it("deletes it and returns to its Project's page", async () => {
@@ -627,11 +719,13 @@ describe("changing the password", () => {
   // connection route then answers it.
   function passwordApi(fields: Partial<Database> = {}, apps: AppListItem[] = []) {
     const api = databasePageApi(fields, apps);
+    const [scheme, user, rest] =
+      fields.engine === "redis" ? ["redis", "default", "6379"] : ["postgresql", "shop", "5432/app"];
     let current = password;
     api["GET /api/v1/databases/db1/connection"] = () =>
       json<DatabaseConnection>({
         password: current,
-        url: `postgresql://shop:${current}@main-db:5432/app`,
+        url: `${scheme}://${user}:${current}@main-db:${rest}`,
       });
     api["POST /api/v1/databases/db1/password"] = async (req) => {
       const body = (await req.json()) as DatabasePassword;
@@ -696,6 +790,24 @@ describe("changing the password", () => {
     await user.click(within(connection).getByRole("button", { name: "Reveal" }));
     expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
   });
+
+  it("changes a Redis Database's, and Reveal shows the new one and its Connection URL", async () => {
+    const { user } = await openPage("/databases/db1", passwordApi(aRedisDatabase()));
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const dialog = screen.getByRole("dialog", { name: "Change the password of main-db?" });
+    const input = within(dialog).getByLabelText("New password");
+    await user.clear(input);
+    await user.type(input, "MyOwnPassword42");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    const connection = screen.getByRole("region", { name: "Connection" });
+    await user.click(within(connection).getByRole("button", { name: "Reveal" }));
+    expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
+    expect(
+      within(connection).getByText("redis://default:MyOwnPassword42@main-db:6379"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("changing the Size", () => {
@@ -755,6 +867,12 @@ describe("changing the Size", () => {
     expect(await screen.findByText("Starting")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent("Large");
     expect(sizes.getByRole("radio", { name: /^Large/ })).toBeChecked();
+  });
+
+  it("says a change restarts and empties a Database with Persistence off", async () => {
+    const { panel } = await openSettings(sizeApi(aRedisDatabase({ persistence: false })));
+
+    expect(panel).toHaveTextContent("A change restarts and empties this Database.");
   });
 
   it("notes the lower connection limit when shrinking, and Cancel keeps the Size", async () => {

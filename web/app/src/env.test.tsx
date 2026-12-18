@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AppEnv, Database, DatabaseConnection, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi, openEnv } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
-import { aDatabase, aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, aDomain, anApp, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -317,6 +317,33 @@ describe("the env editor", () => {
 
     const list = await within(dialog).findByRole("list", { name: "Databases in this Project" });
     expect(list).toHaveTextContent(/^main-db\s*mysql:\/\/shop:•+@main-db:3306\/app(Add)?$/);
+  });
+
+  it("gives a Redis Database's URL its default user, and adds no DB_USER or DB_NAME", async () => {
+    const url = "redis://default:s3cret@main-db:6379";
+    const { user, dialog } = await openEnv({
+      ...appPageApi(app, []),
+      ...envApi("A=1\n").api,
+      "GET /api/v1/databases": () => json<Database[]>([aRedisDatabase()]),
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "s3cret", url }),
+    });
+    const d = within(dialog);
+    const editor = await showValues(dialog, user);
+    const list = await d.findByRole("list", { name: "Databases in this Project" });
+    expect(list).toHaveTextContent(/^main-db\s*redis:\/\/default:•+@main-db:6379Add$/);
+
+    await user.click(d.getByRole("button", { name: "Add main-db" }));
+
+    const added = [
+      "A=1",
+      `DATABASE_URL=${url}`,
+      "DB_HOST=main-db",
+      "DB_PORT=6379",
+      "DB_PASSWORD=s3cret",
+      "",
+    ].join("\n");
+    await waitFor(() => expect(editor).toHaveValue(added));
   });
 
   it("lists a Database of an engine it doesn't know without a port, and offers no Add", async () => {

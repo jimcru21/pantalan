@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link, Outlet, useOutletContext, useParams } from "react-router";
+import { Link, Navigate, Outlet, useOutletContext, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import {
   useDatabase,
@@ -11,7 +11,12 @@ import {
   useDismissOutOfMemory,
   useLinkedApps,
 } from "@/api/databases";
-import { DatabaseFailed, DatabaseStarting, DatabaseRunning } from "@/api/generated/domain";
+import {
+  DatabaseFailed,
+  DatabaseRunning,
+  DatabaseStarting,
+  EngineRedis,
+} from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
@@ -31,10 +36,10 @@ import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/
 import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
-import { engines, sizeLabel } from "@/databases/engines";
+import { engineLabel, engines, sizeLabel } from "@/databases/engines";
 import { formatBytes, formatUTCDateTime, secretMask } from "@/lib/format";
 import { ActionsReserve, MetaReserve, NotFoundPage, Page } from "@/shell/Page";
-import { TabLink, Tabs } from "@/shell/Tabs";
+import { TabLink, Tabs, type Tab } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
 
@@ -43,8 +48,9 @@ const useDb = () => useOutletContext<Database>();
 /**
  * A Database's page, shaped like an App's: a header band with its state,
  * what it runs, its Size, Internal name and storage used, Stop and Restart
- * (or Start), then its tabs at their own addresses: Overview, Backups,
- * Logs, Usage and Settings.
+ * (or Start), a standing line when its Persistence is off, then its tabs at
+ * their own addresses: Overview, Backups (not for Redis), Logs, Usage and
+ * Settings.
  */
 export function DatabasePage() {
   const { databaseId = "" } = useParams();
@@ -68,7 +74,9 @@ export function DatabasePage() {
       label="Database"
       tabs={[
         [base, "Overview"],
-        [`${base}/backups`, "Backups"],
+        ...(db.data && engines[db.data.engine]?.noBackups
+          ? []
+          : ([[`${base}/backups`, "Backups"]] satisfies Tab[])),
         [`${base}/logs`, "Logs"],
         [`${base}/usage`, "Usage"],
         [`${base}/settings`, "Settings"],
@@ -123,6 +131,11 @@ export function DatabasePage() {
       tabs={tabs}
     >
       <ReadError query={db} what="the Database" every="5 s" />
+      {db.data.persistence === false && (
+        <p className="m-0 rounded-md border bg-card px-4 py-3 text-meta shadow-card">
+          Persistence is off: its data is lost when it stops, restarts or is resized.
+        </p>
+      )}
       <Arrive>
         <Outlet context={db.data satisfies Database} />
       </Arrive>
@@ -141,7 +154,7 @@ function About({ db }: { db: Database }) {
       <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
         {(
           [
-            ["Engine", `${engines[db.engine]?.label ?? db.engine} ${db.version}`],
+            ["Engine", engineLabel(db)],
             ["Size", sizeLabel(db.size)],
             ["Internal name", <Mono>{db.internal_name}</Mono>],
             ["Storage", <StorageUsed id={db.id} />],
@@ -165,11 +178,12 @@ function StorageUsed({ id }: { id: string }) {
 }
 
 // Stop and Restart while it runs (or starts), Start otherwise, all
-// disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin) while it
-// runs. A refusal shows under them.
+// disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin; Redis has
+// none) while it runs. A refusal shows under them.
 function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
+  const adminTool = engines[db.engine]?.adminTool;
   return (
     <StateButtons
       actions={runs ? ["stop", "restart"] : ["start"]}
@@ -177,7 +191,7 @@ function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean 
       error={action.error}
       onAction={(name) => action.mutate(name)}
     >
-      {db.state === DatabaseRunning && (
+      {db.state === DatabaseRunning && adminTool && (
         // A new tab: the API sends it on to the tool's Starting page.
         <a
           href={databasePaths.adminTool(db.id)}
@@ -185,7 +199,7 @@ function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean 
           rel="noopener"
           className={buttonClass.secondary}
         >
-          Open {engines[db.engine]?.adminTool}
+          Open {adminTool}
         </a>
       )}
     </StateButtons>
@@ -194,8 +208,9 @@ function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean 
 
 /**
  * The Overview tab: why it failed, if it did, why its last restore
- * failed, and the out-of-memory notice; the Connection; the three newest Backups; a
- * short Database Log. Memory and CPU are in the header while it runs.
+ * failed, and the out-of-memory notice; the Connection; the three newest
+ * Backups, or that a Redis Database with Persistence on has none; a short
+ * Database Log. Memory and CPU are in the header while it runs.
  */
 export function DatabaseOverviewTab() {
   const db = useDb();
@@ -215,12 +230,18 @@ export function DatabaseOverviewTab() {
       )}
       {db.out_of_memory_at && <OutOfMemory db={db} />}
       <Connection db={db} />
-      <RecentBackups
-        db={db}
-        action={
-          <TabLink to={`/databases/${encodeURIComponent(db.id)}/backups`}>All Backups</TabLink>
-        }
-      />
+      {!engines[db.engine]?.noBackups ? (
+        <RecentBackups
+          db={db}
+          action={
+            <TabLink to={`/databases/${encodeURIComponent(db.id)}/backups`}>All Backups</TabLink>
+          }
+        />
+      ) : (
+        db.persistence && (
+          <p className="m-0 text-meta text-muted-foreground">A Redis Database has no Backups.</p>
+        )
+      )}
       <DatabaseLog
         db={db}
         logClass="h-72"
@@ -280,8 +301,12 @@ function Connection({ db }: { db: Database }) {
           ],
           ["Host", <Mono>{db.internal_name}</Mono>],
           ["Port", <Mono>{engines[db.engine]?.port ?? "–"}</Mono>],
-          ["Database", <Mono>{db.database_name}</Mono>],
-          ["Username", <Mono>{db.username}</Mono>],
+          ...(db.engine === EngineRedis
+            ? []
+            : ([
+                ["Database", <Mono>{db.database_name}</Mono>],
+                ["Username", <Mono>{db.username}</Mono>],
+              ] as [string, ReactNode][])),
           ["Password", secret(connection.data?.password)],
           ["Linked Apps", <LinkedApps db={db} />],
         ]}
@@ -310,9 +335,13 @@ function LinkedApps({ db }: { db: Database }) {
   );
 }
 
-/** The Backups tab. */
+/** The Backups tab; a Redis Database has none, so its address leads to the Overview. */
 export function DatabaseBackupsTab() {
-  return <BackupsPanel db={useDb()} />;
+  const db = useDb();
+  if (engines[db.engine]?.noBackups) {
+    return <Navigate to={`/databases/${encodeURIComponent(db.id)}`} replace />;
+  }
+  return <BackupsPanel db={db} />;
 }
 
 /** The Logs tab: the Database Log, as tall as the window allows. */

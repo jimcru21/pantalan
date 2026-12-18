@@ -26,6 +26,7 @@ type Engine string
 const (
 	EnginePostgreSQL Engine = "postgresql"
 	EngineMariaDB    Engine = "mariadb"
+	EngineRedis      Engine = "redis"
 )
 
 // DatabaseVersions are the versions Pantalan runs of each engine, oldest
@@ -33,6 +34,7 @@ const (
 var DatabaseVersions = map[Engine][]string{
 	EnginePostgreSQL: {"15", "16", "17", "18", "19"},
 	EngineMariaDB:    {"10.11", "11.4", "11.8", "12.3", "13.1"},
+	EngineRedis:      {"8.4", "8.6", "8.8", "8.10", "8.12"},
 }
 
 // Size is how much CPU and memory a Database may use and how many
@@ -96,7 +98,7 @@ const (
 	DatabaseRestoring DatabaseActivity = "restoring"
 )
 
-// Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
+// Database is a PostgreSQL, MariaDB or Redis server Pantalan runs for one Project, reached
 // by the Project's Apps at its Internal name. Everything but its Size
 // and its password is fixed once it exists.
 type Database struct {
@@ -107,14 +109,17 @@ type Database struct {
 	Version   string `json:"version"`
 	Size      Size   `json:"size"`
 	// Username and DatabaseName are the user and database the engine
-	// creates at its first start.
+	// creates at its first start; a Redis Database has neither.
 	Username     string `json:"username"`
 	DatabaseName string `json:"database_name"`
+	// Persistence is whether a Redis Database keeps its data across
+	// restarts; nil for the other engines, which always do.
+	Persistence *bool `json:"persistence,omitempty"`
 	// Password is never written as JSON: only the connection endpoint
 	// hands it out.
 	Password string `json:"-"`
 	// RootPassword is MariaDB's root password: Pantalan generates it and
-	// never hands it out. Empty for PostgreSQL.
+	// never hands it out. Empty for the other engines.
 	RootPassword string        `json:"-"`
 	State        DatabaseState `json:"state"`
 	// Error is why the Database failed, with the last lines of its
@@ -177,20 +182,40 @@ func (d Database) Validate() error {
 	case len(InternalName(d.Name)) > 63:
 		return InvalidField("name", fmt.Sprintf("name is too long: its Internal name %s has more than 63 characters", InternalName(d.Name)))
 	case DatabaseVersions[d.Engine] == nil:
-		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql or mariadb", d.Engine))
+		return InvalidField("engine", fmt.Sprintf("unknown engine %q: use postgresql, mariadb or redis", d.Engine))
 	case !slices.Contains(DatabaseVersions[d.Engine], d.Version):
 		return InvalidField("version", fmt.Sprintf("version must be one of %s", strings.Join(DatabaseVersions[d.Engine], ", ")))
 	}
 	if err := CheckSize(d.Size); err != nil {
 		return err
 	}
-	if err := checkIdentifier("username", d.Username); err != nil {
-		return err
-	}
-	if err := checkIdentifier("database_name", d.DatabaseName); err != nil {
+	if err := d.checkEngineFields(); err != nil {
 		return err
 	}
 	return CheckPassword(d.Password)
+}
+
+// checkEngineFields checks the fields only some engines have: a username
+// and a database name, or Persistence for Redis.
+func (d Database) checkEngineFields() error {
+	if d.Engine == EngineRedis {
+		switch {
+		case d.Username != "":
+			return InvalidField("username", "a Redis Database has no username")
+		case d.DatabaseName != "":
+			return InvalidField("database_name", "a Redis Database has no database name")
+		case d.Persistence == nil:
+			return InvalidField("persistence", "persistence is required for a Redis Database")
+		}
+		return nil
+	}
+	if d.Persistence != nil {
+		return InvalidField("persistence", "only a Redis Database has persistence: the others always keep their data")
+	}
+	if err := checkIdentifier("username", d.Username); err != nil {
+		return err
+	}
+	return checkIdentifier("database_name", d.DatabaseName)
 }
 
 // CheckSize refuses anything but the five Sizes.

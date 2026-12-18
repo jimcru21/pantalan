@@ -17,7 +17,7 @@ import type {
   ProjectSettings,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDatabase, aDeployment, aDomain, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, aDomain, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { openAddChoice, projectPageApi, projectsListApi } from "@/test/project-fixtures";
@@ -648,6 +648,19 @@ describe("a Project's page", () => {
       api: projectPageApi(shop, [], [aDatabase({ engine: EngineMariaDB })]),
     });
     expect(await screen.findByRole("button", { name: "Upload limit: 512 MB" })).toBeInTheDocument();
+  });
+
+  it("says on a Redis Database's card its version and Persistence", async () => {
+    renderApp("/projects/p1", { api: projectPageApi(shop, [], [aRedisDatabase()]) });
+    expect(await screen.findByText("Redis 8.12 · Persistence on")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Redis logo" })).toBeInTheDocument();
+  });
+
+  it("says on a Redis Database's card that its Persistence is off", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [], [aRedisDatabase({ persistence: false })]),
+    });
+    expect(await screen.findByText("Redis 8.12 · Persistence off")).toBeInTheDocument();
   });
 
   it("offers no Upload limit without a MariaDB Database", async () => {

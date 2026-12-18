@@ -76,6 +76,18 @@ export function aDatabase(fields: Partial<Database> = {}): Database {
   };
 }
 
+export function aRedisDatabase(fields: Partial<Database> = {}): Database {
+  return aDatabase({
+    engine: "redis",
+    version: "8.12",
+    username: "",
+    database_name: "",
+    persistence: true,
+    daily_backups: false,
+    ...fields,
+  });
+}
+
 export function aDomain(fields: Partial<Domain> = {}): Domain {
   return {
     hostname: "hello.example.com",

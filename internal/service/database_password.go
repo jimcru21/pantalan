@@ -10,9 +10,9 @@ import (
 var errPasswordNotUp = fmt.Errorf("%w: the Database isn't running; start it to change its password", domain.ErrConflict)
 
 // ChangePassword gives the running Database with ID id a new password:
-// an SQL statement run inside its container, then the new value stored.
-// Apps' env vars are left as they are. Refused while a Backup runs, and
-// during a Node refresh of its App Node.
+// a command run inside its container, then the new value stored. Apps'
+// env vars are left as they are. Refused while a Backup runs, and during
+// a Node refresh of its App Node.
 func (s *DatabaseService) ChangePassword(ctx context.Context, id, password string) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
@@ -58,9 +58,10 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 }
 
 // PasswordCommand is the command that gives db's user password inside
-// its container: ALTER ROLE through local psql, or ALTER USER as root.
-// The username is an identifier and the password letters and digits
-// (domain.Validate), so neither needs escaping.
+// its container: ALTER ROLE through local psql, ALTER USER as root, or
+// CONFIG SET through redis-cli. The username is an identifier and the
+// password letters and digits (domain.Validate), so neither needs
+// escaping.
 func PasswordCommand(db domain.Database, password string) []string {
 	return engineOf(db.Engine).password(db, password)
 }

@@ -11,16 +11,18 @@ import (
 )
 
 // DatabaseSettings is the body of POST /api/v1/databases. Size is
-// optional: small.
+// optional: small. A Redis Database has no username or database name,
+// and only it has Persistence.
 type DatabaseSettings struct {
 	ProjectID    string        `json:"project_id"`
 	Name         string        `json:"name"`
 	Engine       domain.Engine `json:"engine" tstype:"domain.Engine"`
 	Version      string        `json:"version"`
 	Size         domain.Size   `json:"size,omitempty" tstype:"domain.Size"`
-	Username     string        `json:"username"`
-	DatabaseName string        `json:"database_name"`
+	Username     string        `json:"username,omitempty"`
+	DatabaseName string        `json:"database_name,omitempty"`
 	Password     string        `json:"password"`
+	Persistence  *bool         `json:"persistence,omitempty"`
 }
 
 // Database is how every Database response shows a Database: its
@@ -95,7 +97,7 @@ func (h *handler) createDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	db, err := h.deps.Databases.Create(r.Context(), domain.Database{
 		ProjectID: req.ProjectID, Name: req.Name, Engine: req.Engine, Version: req.Version, Size: req.Size,
-		Username: req.Username, DatabaseName: req.DatabaseName, Password: req.Password,
+		Username: req.Username, DatabaseName: req.DatabaseName, Password: req.Password, Persistence: req.Persistence,
 	})
 	if err != nil {
 		h.writeError(w, err)

@@ -6,16 +6,19 @@ import type { Database } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { engines } from "@/databases/engines";
 
 /**
  * The Database page's Delete, disabled while a Backup runs: a modal
- * dialog that says the data and its Backups go and makes the Admin type the Database's name, exactly, before its button
- * works. Success lands on the Database's Project. A refusal shows in the
- * dialog, which stays open.
+ * dialog that says the data and its Backups (Redis has none) go and makes
+ * the Admin type the Database's name, exactly, before its button works.
+ * Success lands on the Database's Project. A refusal shows in the dialog,
+ * which stays open.
  */
 export function DeleteDatabaseButton({ db }: { db: Database }) {
   const del = useDeleteDatabase(db.id);
-  const backups = useDatabaseBackups(db.id).data?.length;
+  const hasBackups = !engines[db.engine]?.noBackups;
+  const backups = useDatabaseBackups(db.id, hasBackups).data?.length;
   const client = useQueryClient();
   const navigate = useNavigate();
   const confirm = useRef<HTMLInputElement>(null);
@@ -56,12 +59,19 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
             <p className="m-0">Deleting the Database removes, from this Node:</p>
             <ul className="m-0 grid list-disc gap-1 pl-5">
               <li>its container, so Apps can no longer reach it,</li>
-              <li>its volume, and with it all its data, and its settings,</li>
               <li>
-                {backups === undefined
-                  ? "its Backups."
-                  : `its ${backups} ${backups === 1 ? "Backup" : "Backups"}.`}
+                {db.persistence === false
+                  ? "its data and its settings"
+                  : "its volume, and with it all its data, and its settings"}
+                {hasBackups ? "," : "."}
               </li>
+              {hasBackups && (
+                <li>
+                  {backups === undefined
+                    ? "its Backups."
+                    : `its ${backups} ${backups === 1 ? "Backup" : "Backups"}.`}
+                </li>
+              )}
             </ul>
             <p className="m-0 font-medium">This can't be undone.</p>
           </div>

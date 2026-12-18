@@ -9,7 +9,7 @@ import type {
 } from "@/api/generated/httpapi";
 import type { NodeCapacity } from "@/api/generated/domain";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDatabase, aProject } from "@/test/fixtures";
+import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { openAddChoice, projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -136,6 +136,29 @@ describe("New Database", () => {
       .getAllByRole("radio")
       .map((r) => r.closest("label")!.textContent);
     expect(versions).toEqual(["13.1", "12.3", "11.8", "11.4", "10.11"]);
+  });
+
+  it("offers Redis with its logo and versions, newest first and chosen, with a password as its only credential", async () => {
+    const { user, dialog } = await openNewDatabase();
+    const d = within(dialog);
+
+    expect(d.getByRole("img", { name: "Redis logo" })).toBeInTheDocument();
+    await user.click(d.getByRole("radio", { name: "Redis" }));
+
+    expect(d.getByRole("radio", { name: "8.12" })).toBeChecked();
+    const versions = within(d.getByRole("group", { name: "Version" }))
+      .getAllByRole("radio")
+      .map((r) => r.closest("label")!.textContent);
+    expect(versions).toEqual(["8.12", "8.10", "8.8", "8.6", "8.4"]);
+    expect((d.getByLabelText("Password") as HTMLInputElement).value).toMatch(password);
+    expect(d.getByRole("button", { name: "Generate password" })).toBeInTheDocument();
+    expect(d.queryByLabelText("Username")).not.toBeInTheDocument();
+    expect(d.queryByLabelText("Database name")).not.toBeInTheDocument();
+    expect(d.queryByRole("button", { name: "Regenerate both" })).not.toBeInTheDocument();
+
+    await user.click(d.getByRole("radio", { name: "PostgreSQL" }));
+    expect((d.getByLabelText("Username") as HTMLInputElement).value).toMatch(username);
+    expect(d.getByLabelText("Database name")).toHaveValue("app");
   });
 
   it("shows each Size with its CPU, memory and connections only", async () => {
@@ -277,6 +300,96 @@ describe("creating a Database", () => {
       "mysql://shop:x@main-db:3306/app",
     );
     expect(sent).toMatchObject({ engine: "mariadb", version: "11.8" });
+  });
+
+  it("sends Redis with Persistence on and no username or database name", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aRedisDatabase({ state: "starting" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({
+          password: "s3cret",
+          url: "redis://default:s3cret@main-db:6379",
+        }),
+    });
+    const d = within(dialog);
+    await user.click(d.getByRole("radio", { name: "Redis" }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.clear(d.getByLabelText("Password"));
+    await user.type(d.getByLabelText("Password"), "s3cret");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    expect(await d.findByLabelText("Connection URL")).toHaveValue(
+      "redis://default:s3cret@main-db:6379",
+    );
+    expect(sent).toEqual({
+      project_id: "p1",
+      name: "main-db",
+      engine: "redis",
+      version: "8.12",
+      size: "small",
+      password: "s3cret",
+      persistence: true,
+    } satisfies DatabaseSettings);
+  });
+
+  it("asks for Persistence for Redis only, on unless the Admin picks off, and sends the choice", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aRedisDatabase({ state: "starting", persistence: false }), {
+          status: 201,
+        });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "redis://default:x@main-db:6379" }),
+    });
+    const d = within(dialog);
+    expect(d.queryByRole("group", { name: "Persistence" })).not.toBeInTheDocument();
+    await user.click(d.getByRole("radio", { name: "MariaDB" }));
+    expect(d.queryByRole("group", { name: "Persistence" })).not.toBeInTheDocument();
+
+    await user.click(d.getByRole("radio", { name: "Redis" }));
+    const persistence = within(d.getByRole("group", { name: "Persistence" }));
+    expect(persistence.getByRole("radio", { name: /^On/ })).toBeChecked();
+    expect(persistence.getByRole("radio", { name: /^On/ })).toHaveAccessibleName(
+      "On Its data survives restarts. Once its memory is full, writes fail.",
+    );
+    expect(persistence.getByRole("radio", { name: /^Off/ })).toHaveAccessibleName(
+      "Off A cache: its data is lost when it stops, restarts or is resized. Once its memory is full, the least recently used data is dropped.",
+    );
+    await user.click(persistence.getByRole("radio", { name: /^Off/ }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    await d.findByLabelText("Connection URL");
+    expect(sent).toMatchObject({ engine: "redis", persistence: false });
+  });
+
+  it("sends no Persistence for another engine picked after Redis", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aDatabase({ state: "starting" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "postgresql://shop:x@main-db:5432/app" }),
+    });
+    const d = within(dialog);
+    await user.click(d.getByRole("radio", { name: "Redis" }));
+    await user.click(d.getByRole("radio", { name: /^Off/ }));
+    await user.click(d.getByRole("radio", { name: "PostgreSQL" }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    await d.findByLabelText("Connection URL");
+    expect(sent).toMatchObject({ engine: "postgresql" });
+    expect(sent).not.toHaveProperty("persistence");
   });
 
   it.each([

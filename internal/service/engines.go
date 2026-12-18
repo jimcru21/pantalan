@@ -10,11 +10,15 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// engineSpec is everything Pantalan does differently for one engine.
+// engineSpec is everything Pantalan does differently for one engine. An
+// engine it doesn't back up has none of the backup and restore fields.
 type engineSpec struct {
 	// scheme and port are what a connection URL names.
 	scheme string
 	port   int
+	// builtInUser is whom a connection URL logs in as when the engine's
+	// Databases have no username of their own.
+	builtInUser string
 	// rootPassword: the Database gets a root password Pantalan generates
 	// and keeps, for the statements it runs inside the container.
 	rootPassword bool
@@ -23,8 +27,8 @@ type engineSpec struct {
 	gzipped bool
 	// backupExt is what a Backup's file name ends with.
 	backupExt string
-	// container fills in the image, its environment, the data mount and
-	// the Size's engine settings of db's container.
+	// container fills in the image, its environment, the data mount, if
+	// it keeps its data, and the Size's engine settings of db's container.
 	container func(db domain.Database, spec *ContainerSpec)
 	// healthCheck exits 0 inside the container once the engine accepts
 	// connections. Over TCP, not the socket: during the first start a
@@ -46,12 +50,14 @@ type engineSpec struct {
 	usage func(db domain.Database) []string
 }
 
-func engineOf(engine domain.Engine) engineSpec {
-	if engine == domain.EngineMariaDB {
-		return mariadb
-	}
-	return postgres
+// engines are the engines' specs: one for each of domain.DatabaseVersions.
+var engines = map[domain.Engine]engineSpec{
+	domain.EnginePostgreSQL: postgres,
+	domain.EngineMariaDB:    mariadb,
+	domain.EngineRedis:      redis,
 }
+
+func engineOf(engine domain.Engine) engineSpec { return engines[engine] }
 
 var postgres = engineSpec{
 	scheme: "postgresql", port: 5432, backupExt: ".dump",
@@ -150,6 +156,57 @@ var mariadb = engineSpec{
 	usage: func(domain.Database) []string {
 		return asMariaDBRoot(`mariadb --user=root -NBe "$1"`, "SELECT (SELECT VARIABLE_VALUE - 1 FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'THREADS_CONNECTED'), "+
 			"(SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema'))")
+	},
+}
+
+var redis = engineSpec{
+	scheme: "redis", port: 6379, builtInUser: "default",
+	container: func(db domain.Database, spec *ContainerSpec) {
+		limits := domain.DatabaseSizes[db.Size]
+		// No RDB snapshots either way: the append-only file is all it
+		// writes, and with Persistence off it writes nothing.
+		persistence := []string{"--maxmemory-policy", "allkeys-lru", "--appendonly", "no", "--save", ""}
+		if *db.Persistence {
+			persistence = []string{"--maxmemory-policy", "noeviction", "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""}
+			spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/data"}}
+		}
+		spec.Image = "redis:" + db.Version
+		spec.Args = append([]string{
+			"--requirepass", db.Password,
+			// Docker starts this container again after a Crash or a restart
+			// of its Node, with the password above: one changed meanwhile is
+			// in this file, which a pattern lets be missing.
+			"--include", "/etc/pantalan-password*.conf",
+			"--maxclients", strconv.Itoa(limits.Connections),
+			// The rest of the Size's memory is for Redis's own overhead,
+			// so the container isn't killed.
+			"--maxmemory", fmt.Sprintf("%dmb", limits.Memory*3/4>>20),
+		}, persistence...)
+	},
+	// redis-cli exits 0 even when Redis refuses it or is still loading its
+	// data, so only the answer tells.
+	healthCheck: func(db domain.Database) []string {
+		return []string{"sh", "-c", `[ "$(REDISCLI_AUTH="$1" redis-cli ping)" = PONG ]`, "sh", db.Password}
+	},
+	// The data is what Redis uses beyond its use at startup:
+	// used_memory_dataset leaves out most of what keys take, and 8.4
+	// underflows it while empty. connected_clients counts this command's
+	// own connection too.
+	usage: func(db domain.Database) []string {
+		return []string{"sh", "-c", `REDISCLI_AUTH="$1" redis-cli INFO clients memory | awk -F: '
+/^connected_clients:/ { clients = $2 }
+/^used_memory:/ { used = $2 }
+/^used_memory_startup:/ { startup = $2 }
+END { printf "%d %.0f\n", clients - 1, used - startup }'`, "sh", db.Password}
+	},
+	// CONFIG SET, then the file container includes: in place only once Redis
+	// has the password.
+	password: func(db domain.Database, password string) []string {
+		return []string{"sh", "-c", `set -e
+echo "requirepass $2" > /etc/pantalan-password.new
+out=$(REDISCLI_AUTH="$1" redis-cli CONFIG SET requirepass "$2")
+[ "$out" = OK ] || { echo "$out"; exit 1; }
+mv /etc/pantalan-password.new /etc/pantalan-password.conf`, "sh", db.Password, password}
 	},
 }
 

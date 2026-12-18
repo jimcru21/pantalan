@@ -5,7 +5,7 @@ import { DatabaseFailed, DatabaseStarting } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { idle, largePill, pillClass, spinning } from "@/apps/DeploymentStatus";
 import { Spinner } from "@/components/spinner";
-import { engines, sizeLabel } from "@/databases/engines";
+import { engineLabel, engines, sizeLabel } from "@/databases/engines";
 import { cn } from "@/lib/utils";
 
 /** How each state of a Database reads. */
@@ -83,9 +83,7 @@ export function DatabaseCard({
         )}
       </p>
       <p className="m-0 flex min-w-0 gap-2 border-t pt-3">
-        <span className="truncate text-muted-foreground">
-          {engine?.label ?? db.engine} {db.version}
-        </span>
+        <span className="truncate text-muted-foreground">{engineLabel(db)}</span>
         <span className="ml-auto shrink-0">{sizeLabel(db.size)}</span>
       </p>
     </li>

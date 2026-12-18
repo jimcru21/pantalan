@@ -13,8 +13,9 @@ import { SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
 /**
  * The Settings tab's Size cards. Picking another asks first: the
  * Database restarts in a new container (a short outage), its Linked Apps
- * are named, and shrinking notes the lower connection limit. Refused
- * while a Backup or restore runs, and while the Database starts.
+ * are named, and shrinking notes the lower connection limit. With
+ * Persistence off it says a change empties the Database. Refused while a
+ * Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
   const node = useNodeCapacity(db.project_id).data;
@@ -36,6 +37,11 @@ export function SizePanel({ db }: { db: Database }) {
             setPicked(size);
           }}
         />
+        {db.persistence === false && (
+          <p className="m-0 text-meta text-muted-foreground">
+            A change restarts and empties this Database.
+          </p>
+        )}
       </div>
       <Modal open={!!picked} onClose={() => setPicked(undefined)} width="md" described lazy>
         {({ titleId, descriptionId, close }) => (
