@@ -1087,8 +1087,9 @@ network or a read of its volume.
   Size's memory, the rest being Redis's own overhead, and writes fail
   beyond it (`noeviction`). `redis-cli` exits 0 even when Redis refuses it
   or is still loading its data, so the health check passes only on the
-  answer `PONG`. It has no Backups and no admin tool, and no password
-  change or usage query yet.
+  answer `PONG`. It has no Backups: their routes refuse it
+  (`databaseWithBackups`) and `RunSchedule` skips it. It has no admin tool
+  either, and no password change or usage query yet.
 - **States.** Starting, running, stopped and failed are stored. A start
   runs in the background on the service's clock: the health check every
   second until it passes, failed with the last 20 Database Log lines once

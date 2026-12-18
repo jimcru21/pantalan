@@ -13,7 +13,8 @@ a minor release may break the API.
   generated password and a Connection URL like the others. It is created
   with **Persistence** on: its data survives restarts, and writes fail
   once the data fills the memory its Size gives it. A Redis Database has
-  no Backups, no username and no database name. `POST /api/v1/databases`
+  no Backups (every Backup route answers `409`), no admin tool, no
+  username and no database name. `POST /api/v1/databases`
   takes `persistence` (`true`), required for Redis and refused for the
   other engines. Changing its password isn't available yet, and its Usage
   shows CPU and memory only.
