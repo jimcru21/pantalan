@@ -17,8 +17,8 @@ type NodeAgentVersion struct {
 	Version string
 	// Binary opens Pantalan's own binary.
 	Binary func() (io.ReadCloser, error)
-	// After times a replacement, and a build's wait for a Node agent to
-	// connect, out; nil means time.After.
+	// After times a replacement, and a Deployment's wait for a Node agent
+	// to connect, out; nil means time.After.
 	After func(time.Duration) <-chan time.Time
 }
 

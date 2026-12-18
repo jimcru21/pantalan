@@ -57,6 +57,16 @@ a minor release may break the API.
   pull fails the Deployment. Without a Build Node, this Node still sends
   the image.
 
+### Fixed
+
+- A Deployment to an added App Node waits for its Node agent, up to 30
+  seconds to connect and then up to 2 minutes to replace itself with
+  Pantalan's version, instead of failing at once. So one queued across an
+  Upgrade or a restart of Pantalan no longer fails while the Node agents
+  connect again. It stays queued while it waits. If the Node agent
+  couldn't replace itself, the Deployment fails saying so, where it used
+  to run on the old Node agent.
+
 ## [0.10.0] - 2026-12-17
 
 The Overview shows how much memory and CPU Pantalan itself uses, and a

@@ -199,7 +199,7 @@ func TestLimitsAndVolumesWorkOnAnAddedAppNode(t *testing.T) {
 	}
 }
 
-func TestADeploymentToAnAppNodeThatCantBeReachedFailsAtOnceAndItsRunningAppsKeepRunning(t *testing.T) {
+func TestADeploymentToAnAppNodeThatCantBeReachedFailsAfter30SecondsAndItsRunningAppsKeepRunning(t *testing.T) {
 	s := newSeam(t)
 	node, _, agent := s.readyAppNode("node-b")
 	s.onNode(node)
@@ -210,20 +210,19 @@ func TestADeploymentToAnAppNodeThatCantBeReachedFailsAtOnceAndItsRunningAppsKeep
 	agent.stop()
 	s.nodeInList(node, `{"id":"`+node+`","status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
 
-	done := make(chan struct{})
-	var id, status, failure string
-	go func() {
-		defer close(done)
-		id, status, failure = s.deployed(app)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the Deployment still runs 5s after it started, want it failed at once")
+	const reason = "the App Node node-b can't be reached: its Node agent isn't connected"
+	id := s.deploy(app, "")
+	done := s.runQueuedInBackground()
+	s.waitForDeploymentLog(app, id, waitingForNodeB)
+	// Only a Deployment waits: a Stop is refused at once, meanwhile too.
+	if got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/stop", "", withToken(adminToken)); got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, reason) {
+		t.Errorf("stop the App = %d %q, want 503 saying node-b can't be reached", got.status, got.body)
 	}
 
-	const reason = "the App Node node-b can't be reached: its Node agent isn't connected"
-	if status != "failed" || failure != reason {
+	s.clock.advance(30 * time.Second)
+	<-done
+
+	if status, failure := s.deploymentStatus(app, id), s.deploymentError(app, id); status != "failed" || failure != reason {
 		t.Errorf("the Deployment = %s %q, want failed: %s", status, failure, reason)
 	}
 	if log := s.plainLog(app, id); !strings.Contains(log, "==> deployment failed: "+reason) {
@@ -239,9 +238,6 @@ func TestADeploymentToAnAppNodeThatCantBeReachedFailsAtOnceAndItsRunningAppsKeep
 	}
 	if running, _ := b.Running(t.Context(), ctrs[0]); !running {
 		t.Error("the live container on node-b stopped, want it running")
-	}
-	if got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/stop", "", withToken(adminToken)); got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, reason) {
-		t.Errorf("stop the App = %d %q, want 503 saying node-b can't be reached", got.status, got.body)
 	}
 }
 

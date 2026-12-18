@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -42,6 +43,27 @@ func (r *Runtimes) Project(ctx context.Context, projectID string) (domain.Node, 
 	p, err := r.projects.GetProject(ctx, projectID)
 	if err != nil {
 		return domain.Node{}, NodeDocker{}, err
+	}
+	return r.Docker(ctx, p.NodeID)
+}
+
+// awaitProject is Project once its App Node's Node agent, when that Node
+// is an added one, is connected and runs Pantalan's version, saying in
+// logs what it waits for; see NodeService.awaitAgent.
+func (r *Runtimes) awaitProject(ctx context.Context, projectID string, logs io.Writer) (domain.Node, NodeDocker, error) {
+	p, err := r.projects.GetProject(ctx, projectID)
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, err
+	}
+	if !domain.IsFirstNode(p.NodeID) {
+		n, err := r.nodes.Get(ctx, p.NodeID)
+		if err != nil {
+			return domain.Node{}, NodeDocker{}, err
+		}
+		what := "the App Node " + n.Name
+		if err := r.nodes.awaitAgent(ctx, n.ID, what, logs); err != nil {
+			return domain.Node{}, NodeDocker{}, fmt.Errorf("%s can't be reached: %w", what, err)
+		}
 	}
 	return r.Docker(ctx, p.NodeID)
 }

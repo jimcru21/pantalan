@@ -164,9 +164,9 @@ func (s *NodeService) awaitAgent(ctx context.Context, id, what string, logs io.W
 	return err
 }
 
-// buildAgentWait is how long a build, or the pull of its image, waits for
-// a Node's Node agent to connect: one reconnects by itself within 30 s, as after
-// Pantalan restarts.
+// buildAgentWait is how long a Deployment, its build or the pull of its
+// image waits for a Node's Node agent to connect: one reconnects by itself
+// within 30 s, as after Pantalan restarts.
 const buildAgentWait = 30 * time.Second
 
 // awaitConnected waits up to buildAgentWait for Node id's Node agent to

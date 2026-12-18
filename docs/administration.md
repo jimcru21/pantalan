@@ -207,6 +207,13 @@ and how long that pull took and how much it moved.
   `the Build Node <name> can't be reached: its Node agent isn't connected`
   in its Deployment Log and the usual Notification, and nothing is built
   here. Remove the Build Node to build here again.
+- **When another App Node can't be reached**, a Deployment to it first
+  waits up to 30 seconds for its Node agent to connect, as one does for the
+  Build Node's, so one queued while Pantalan restarts goes on by itself. It
+  stays queued meanwhile, and you can cancel it. Then it fails with
+  `the App Node <name> can't be reached: its Node agent isn't connected`;
+  nothing is built, and the live Deployment keeps serving. Stopping or
+  restarting an App there, and its Databases, fail at once.
 - **Its build cache** is kept by BuildKit in a container on the Build Node
   (`buildx_buildkit_pantalan-build-node0`) and pruned by BuildKit's own
   limits, which scale with the server's disk; Pantalan prunes nothing
@@ -249,13 +256,14 @@ SHA-256), swaps it in for `/usr/local/bin/pantalan` and restarts into
 it. A binary that fails the check is deleted and the old Node agent
 keeps running. A Node agent of Pantalan's version is left alone.
 
-Until the versions match, no build goes to the Build Node. A Deployment
-waits while the Node agent replaces itself (its Deployment Log says
-`==> waiting for the Build Node <name>'s Node agent to replace itself`),
-for up to 2 minutes. If the replacement fails, or the Node agent doesn't
-come back running Pantalan's version in time, the Deployment fails as
-for a Build Node that can't be reached, naming the reason. The Node's
-status says so too: unknown while its Node agent replaces itself, and
+Until the versions match, no build goes to the Build Node and no
+Deployment to an added App Node. A Deployment waits while the Node agent
+replaces itself (its Deployment Log says
+`==> waiting for the Build Node <name>'s Node agent to replace itself`, or
+the App Node's), for up to 2 minutes. If the replacement fails, or the
+Node agent doesn't come back running Pantalan's version in time, the
+Deployment fails as for a Node that can't be reached, naming the reason.
+The Node's status says so too: unknown while its Node agent replaces itself, and
 can't be reached, with the reason, once that failed. **A Node agent
 that fails to replace itself is repaired with Set up again**, which
 copies Pantalan's binary over SSH.

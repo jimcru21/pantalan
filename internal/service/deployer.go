@@ -184,11 +184,11 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	if runErr == nil {
 		defer done()
 		runErr = d.run(ctx, app, &dep, logs)
-	} else if context.Cause(ctx) != errCancelled {
-		logs.Close()
-		return runErr // Pantalan stops: still queued, it runs after the restart
 	}
 	switch {
+	case runErr != nil && ctx.Err() != nil && context.Cause(ctx) != errCancelled && dep.Status == domain.DeploymentQueued:
+		logs.Close()
+		return runErr // Pantalan stops: still queued, it runs after the restart
 	case runErr != nil && context.Cause(ctx) == errCancelled:
 		fmt.Fprintln(logs, "==> cancelled by the Admin")
 		dep.Status, runErr = domain.DeploymentCancelled, nil
@@ -207,13 +207,14 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
-	now := d.now().UTC()
-	dep.StartedAt = &now
-	// An App Node that can't be reached fails the Deployment at once.
-	node, rt, err := d.appNode(ctx, app)
+	// Still queued while it waits, so the wait isn't part of the build.
+	node, docker, err := d.deps.Runtimes.awaitProject(ctx, app.ProjectID, logs)
 	if err != nil {
 		return err
 	}
+	rt := docker.Runtime
+	now := d.now().UTC()
+	dep.StartedAt = &now
 	dep.NodeID = node.ID
 	if node.Added() {
 		fmt.Fprintf(logs, "==> deploying on the App Node %s\n", node.Name)
