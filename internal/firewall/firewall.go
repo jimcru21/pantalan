@@ -19,6 +19,9 @@ type UFW interface {
 	// when nothing does.
 	Manager(ctx context.Context) (string, error)
 	Status(ctx context.Context) (installed, on bool, err error)
+	// DefaultPolicy is what ufw does with what comes in that no rule is
+	// about, as /etc/default/ufw has it: "DROP", "REJECT" or "ACCEPT".
+	DefaultPolicy(ctx context.Context) (string, error)
 	// Rules are ufw's rules as `ufw show added` prints them, one for both
 	// IPv4 and IPv6, whether ufw is on or off.
 	Rules(ctx context.Context) ([]string, error)
@@ -31,7 +34,8 @@ type UFW interface {
 
 // Firewall is one Node's Firewall.
 type Firewall struct {
-	UFW UFW
+	UFW    UFW
+	Docker Docker
 	// Required are the Node's Required ports; their Open is ignored.
 	Required []domain.RequiredPort
 }
@@ -84,17 +88,29 @@ func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	}
 	fw := domain.EmptyFirewall(domain.FirewallOff)
 	fw.SSHPorts = append(fw.SSHPorts, f.UFW.SSHPorts(ctx)...)
+	if containers, err := f.published(ctx); err != nil {
+		fw.ContainersError = err.Error()
+	} else {
+		fw.PublishedContainers = append(fw.PublishedContainers, containers...)
+	}
 	var rules []rule
 	if !installed {
 		fw.State = domain.FirewallNotInstalled
-	} else if rules, err = f.rules(ctx); err != nil {
-		return domain.Firewall{}, err
+	} else {
+		policy, err := f.UFW.DefaultPolicy(ctx)
+		if err != nil {
+			return domain.Firewall{}, err
+		}
+		fw.DefaultAllows = policy != "DROP" && policy != "REJECT"
+		if rules, err = f.rules(ctx); err != nil {
+			return domain.Firewall{}, err
+		}
 	}
 	if on {
 		fw.State = domain.FirewallOn
 	}
 	for _, p := range f.Required {
-		p.Open = opened(rules, p.Port)
+		p.Open = opened(rules, p.Port, fw.DefaultAllows)
 		fw.RequiredPorts = append(fw.RequiredPorts, p)
 	}
 	for _, r := range rules {
@@ -134,13 +150,14 @@ func (f *Firewall) rules(ctx context.Context) ([]rule, error) {
 	return rules, nil
 }
 
-// opened is whether rules let anyone in on TCP port: as in ufw, the first
-// one about it decides. Rules about one source leave it open to the rest.
-func opened(rules []rule, port int) bool {
+// opened is whether ufw lets anyone in on TCP port: the first of rules
+// about it decides, and defaultAllows when none is. Rules about one source
+// don't decide for the rest.
+func opened(rules []rule, port int, defaultAllows bool) bool {
 	for _, r := range rules {
 		if r.fromAnyone && r.about(port) {
 			return r.letsIn
 		}
 	}
-	return false
+	return defaultAllows
 }

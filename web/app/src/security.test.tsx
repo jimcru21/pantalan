@@ -36,10 +36,18 @@ const aFirewall = (over: Partial<Firewall> = {}): Firewall => ({
     { port: 8444, for: "admin_tools", open: true },
   ],
   ssh_ports: [22],
+  default_allows: false,
+  published_containers: [],
   ...over,
 });
 
-const empty = { rules: [], required_ports: [], ssh_ports: [] };
+const empty = {
+  rules: [],
+  required_ports: [],
+  ssh_ports: [],
+  default_allows: false,
+  published_containers: [],
+};
 
 const renderSecurity = (firewall: Firewall) =>
   renderApp("/security", { api: { [`GET ${path}`]: () => json(firewall) } });
@@ -116,6 +124,64 @@ describe("the Security page", () => {
     renderSecurity({ ...empty, ...over });
     expect(await screen.findByText(message)).toBeVisible();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it.each(["on", "off"] as const)(
+    "lists the containers the Firewall doesn't cover while it is %s",
+    async (state) => {
+      renderSecurity(
+        aFirewall({
+          state,
+          published_containers: [
+            { name: "only6", ports: [{ port: 8083, protocol: "tcp" }] },
+            {
+              name: "web",
+              ports: [
+                { port: 53, protocol: "udp" },
+                { port: 8080, protocol: "tcp" },
+              ],
+            },
+          ],
+        }),
+      );
+      const panel = await screen.findByRole("region", { name: "Ports Docker publishes" });
+      expect(panel).toHaveTextContent(/ahead of the Firewall, so they can be reached whatever/);
+      expect(rowsOf(within(panel).getByRole("table"))).toEqual([
+        ["only6", "8083/tcp"],
+        ["web", "53/udp, 8080/tcp"],
+      ]);
+      expect(
+        screen.getByRole("table", { name: "Firewall rules" }).compareDocumentPosition(panel) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    },
+  );
+
+  it("says when the containers can't be read, beneath the rules", async () => {
+    renderSecurity(aFirewall({ containers_error: "docker: connection refused" }));
+    const panel = await screen.findByRole("region", { name: "Ports Docker publishes" });
+    expect(within(panel).getByRole("alert")).toHaveTextContent(
+      /containers couldn't be read.*docker: connection refused/,
+    );
+    expect(rowsOf(screen.getByRole("table", { name: "Firewall rules" }))).toHaveLength(4);
+  });
+
+  it.each(["on", "off"] as const)(
+    "warns, with the command, when ufw's default lets ports in while it is %s",
+    async (state) => {
+      renderSecurity(aFirewall({ state, default_allows: true }));
+      const warning = await screen.findByRole("alert");
+      expect(warning).toHaveTextContent(/closing a port does nothing/);
+      expect(warning).toHaveTextContent(/SSH and each Required port/);
+      expect(within(warning).getByText("sudo ufw default deny incoming")).toBeVisible();
+    },
+  );
+
+  it("shows neither when the Firewall is the whole story", async () => {
+    renderSecurity(aFirewall());
+    expect(await screen.findByRole("table", { name: "Firewall rules" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Ports Docker publishes" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("says when the Firewall can't be read", async () => {

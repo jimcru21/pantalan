@@ -4,6 +4,7 @@ package installtest
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,16 @@ type apiFirewall struct {
 		Port int
 		Open bool
 	} `json:"required_ports"`
-	SSHPorts []int `json:"ssh_ports"`
+	SSHPorts            []int `json:"ssh_ports"`
+	DefaultAllows       bool  `json:"default_allows"`
+	PublishedContainers []struct {
+		Name  string
+		Ports []struct {
+			Port     int
+			Protocol string
+		}
+	} `json:"published_containers"`
+	ContainersError string `json:"containers_error"`
 }
 
 type apiRule struct {
@@ -94,6 +104,45 @@ func TestTheAPIReadsTheFirewallFromUfw(t *testing.T) {
 			if p.Open != (p.Port != 443) {
 				t.Errorf("with 443's rule gone, the Required port %d is open: %v", p.Port, p.Open)
 			}
+		}
+
+		// A default that lets ports in: 443, with no rule, is open after all,
+		// and ufw itself agrees on the policy.
+		for policy, allows := range map[string]bool{"reject": false, "allow": true} {
+			sh(t, n, "ufw default "+policy+" incoming")
+			if got := ufwPolicy(t, n); !strings.Contains(got, policy+" (incoming)") {
+				t.Fatalf("after ufw default %s incoming, ufw's policy is %q", policy, got)
+			}
+			fw := readFirewall(t, n)
+			if fw.DefaultAllows != allows {
+				t.Errorf("with the default incoming policy %s, default_allows is %v, want %v", policy, fw.DefaultAllows, allows)
+			}
+			for _, p := range fw.RequiredPorts {
+				if p.Port == 443 && p.Open != allows {
+					t.Errorf("with no rule for 443 and the default incoming policy %s, 443 is open: %v", policy, p.Open)
+				}
+			}
+			sh(t, n, "ufw disable")
+			if off := readFirewall(t, n); off.DefaultAllows != allows {
+				t.Errorf("with ufw off and the default incoming policy %s, default_allows is %v, want %v", policy, off.DefaultAllows, allows)
+			}
+			sh(t, n, "ufw --force enable")
+		}
+		sh(t, n, "ufw default deny incoming")
+
+		// What Docker publishes on every address, whichever way; not what it
+		// publishes on loopback, as Pantalan does its Apps.
+		if on.PublishedContainers == nil || len(on.PublishedContainers) != 0 || on.ContainersError != "" {
+			t.Errorf("with no containers the API lists %+v (error %q), want an empty list", on.PublishedContainers, on.ContainersError)
+		}
+		runPublishedContainer(t, n)
+		sh(t, n, `run() { name=$1; shift; docker run --detach --name "$name" "$@" published:local /usr/bin/sleep infinity >/dev/null; }
+			run dns --publish 5353:53/udp --publish 5353:53
+			run only4 --publish 0.0.0.0:8082:80
+			run only6 --publish '[::]:8083:80'
+			run loopback --publish 127.0.0.1:8084:80`)
+		if got := fmt.Sprint(readFirewall(t, n).PublishedContainers); got != "[{dns [{5353 tcp} {5353 udp}]} {only4 [{8082 tcp}]} {only6 [{8083 tcp}]} {published-web [{8081 tcp}]}]" {
+			t.Errorf("the API lists the containers %s, want dns, only4, only6 and published-web with their ports\n%s", got, sh(t, n, "docker ps"))
 		}
 
 		sh(t, n, "ufw disable")

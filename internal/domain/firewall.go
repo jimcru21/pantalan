@@ -24,17 +24,40 @@ type Firewall struct {
 	// missing unless State is FirewallManagedElsewhere.
 	Manager string `json:"manager,omitempty"`
 	// Rules are in the order ufw applies them, read while it is off too.
-	// They, the Required ports and the SSH ports are empty while the Node
-	// is managed elsewhere or its Firewall is unavailable.
+	// They and the other lists are empty while the Node is managed
+	// elsewhere or its Firewall is unavailable.
 	Rules         []FirewallRule `json:"rules"`
 	RequiredPorts []RequiredPort `json:"required_ports"`
 	// SSHPorts are the ports an SSH server was found on.
 	SSHPorts []int `json:"ssh_ports"`
+	// DefaultAllows is whether ufw's default lets in the ports no rule is
+	// about, so that closing one does nothing.
+	DefaultAllows bool `json:"default_allows"`
+	// PublishedContainers are the running containers that can be reached
+	// whatever the Firewall says, by name: Docker forwards the ports it
+	// publishes ahead of ufw.
+	PublishedContainers []PublishedContainer `json:"published_containers"`
+	// ContainersError is why the Node's Docker couldn't be asked for them;
+	// missing when it could.
+	ContainersError string `json:"containers_error,omitempty"`
 }
 
 // EmptyFirewall is a Firewall in state with nothing else to show.
 func EmptyFirewall(state FirewallState) Firewall {
-	return Firewall{State: state, Rules: []FirewallRule{}, RequiredPorts: []RequiredPort{}, SSHPorts: []int{}}
+	return Firewall{State: state, Rules: []FirewallRule{}, RequiredPorts: []RequiredPort{}, SSHPorts: []int{}, PublishedContainers: []PublishedContainer{}}
+}
+
+// PublishedContainer is a container with ports Docker publishes on every
+// address of its Node, IPv4 or IPv6.
+type PublishedContainer struct {
+	Name  string          `json:"name"`
+	Ports []PublishedPort `json:"ports"`
+}
+
+// PublishedPort is the Node's port, not the container's.
+type PublishedPort struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"` // "tcp", "udp" or "sctp"
 }
 
 // FirewallRule is one of ufw's rules, whoever made it; one for both IPv4
@@ -65,7 +88,8 @@ type FirewallRule struct {
 type RequiredPort struct {
 	Port int             `json:"port"`
 	For  RequiredPortFor `json:"for"`
-	// Open is whether ufw's rules let anyone in on it.
+	// Open is whether ufw lets anyone in on it: by its rules, or by its
+	// default when none is about it.
 	Open bool `json:"open"`
 }
 

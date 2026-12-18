@@ -155,7 +155,8 @@ Two things are outside ufw's reach:
   publish on `127.0.0.1` only; the summary warns about any running
   container that doesn't, whatever the firewall mode (Docker forwards those
   ports ahead of firewalld or an nftables ruleset too, and with
-  `--no-firewall` nothing filters them).
+  `--no-firewall` nothing filters them), and the Dashboard lists them beneath
+  the [Firewall's rules](administration.md#firewall).
 - **Cloud security groups are separate.** A provider's firewall in front of
   the server knows nothing of ufw: open 80, 443 and the Dashboard's two ports
   there too.
@@ -255,8 +256,8 @@ units (and rewrites them on every run) for the Dashboard's
   which only the `pantalan` user may connect to, and starts for each
   connection
 - `pantalan-firewall@.service`, which runs `pantalan firewall` as root: it
-  answers one request, to read the Firewall, and exits. Nothing of it runs
-  in between.
+  answers one request, to read the Firewall and the containers it doesn't
+  cover, and exits. Nothing of it runs in between.
 
 The installer stops when the socket doesn't start. When the Security page
 can't read the Firewall, `sudo journalctl -u 'pantalan-firewall@*'` and

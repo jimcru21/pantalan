@@ -438,12 +438,32 @@ you come back to its browser tab, so a rule you changed over SSH shows then.
   until it is on.
 - **The Required ports**: 80 and 443 on every App Node, with the
   Dashboard's and the admin tools' on the Node Pantalan is installed on. A
-  Build Node has none. One is closed while no rule lets anyone in on it.
+  Build Node has none. One is closed while neither a rule nor ufw's default
+  lets anyone in on it.
 - **Every rule**, whoever made it. One that allows a port, or a range,
   shows its port, protocol, source and note (ufw's comment); any other,
   such as a deny or an app profile, shows as ufw prints it. A rule for both
   IPv4 and IPv6 is one row. The rules that open a Required port or let SSH
   in are marked.
+
+Two things can make a port reachable whatever the rules say, and the page
+shows both, whether the Firewall is on or off:
+
+- **A default that lets ports in.** When ufw's default for incoming traffic
+  is neither deny nor reject, every port no rule is about is open, so
+  closing one does nothing. The page warns, and the API's `default_allows`
+  is true. Pantalan doesn't change the default: check first that a rule opens
+  SSH and each Required port, as they would be blocked too, then run
+  `sudo ufw default deny incoming` on the Node.
+- **Ports Docker publishes.** Docker forwards them ahead of ufw. The running
+  containers with ports published on every address, IPv4 or IPv6, are listed
+  beneath the rules, and are the API's `published_containers`; ones published
+  on `127.0.0.1` only, as Pantalan's Apps are, can't be reached from outside
+  and aren't listed. One published on another single address isn't either,
+  though ufw doesn't cover it. If the Node's Docker can't be read the page
+  says so (the API's `containers_error`) and still shows the rules. To have
+  a container of yours reached only from the Node, publish its port on
+  `127.0.0.1`.
 
 When firewalld or an nftables ruleset of your own manages the Node's
 firewall, the page names it instead. Without the installer's root helper

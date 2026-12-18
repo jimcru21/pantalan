@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -244,7 +245,10 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 			t.Errorf("setup changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
 		id := a.addedNodes(t)[0]["id"].(string)
-		wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
+		runPublishedContainer(t, b)
+		onBuild := readFirewallOf(t, a, id)
+		wantFirewall(t, onBuild, "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
+		wantPublishedWeb(t, onBuild)
 
 		t.Run("removing it", func(t *testing.T) {
 			a.api(t, "DELETE", "/api/v1/nodes/"+id, "")
@@ -267,7 +271,9 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 				ufw allow from 10.0.0.0/8 to any port 9000 proto tcp comment 'office only'
 				ufw deny 3306/tcp
 				ufw disable`)
-			wantFirewall(t, readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string)), "off", []apiRule{
+			onApp := readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string))
+			wantPublishedWeb(t, onApp)
+			wantFirewall(t, onApp, "off", []apiRule{
 				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
 				{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: true},
 				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
@@ -295,6 +301,15 @@ func wantFirewall(t *testing.T, fw apiFirewall, state string, rules []apiRule, r
 	}
 	if got := strings.Join(ports, ", "); fw.State != state || !slices.Equal(fw.Rules, rules) || got != required || !slices.Equal(fw.SSHPorts, []int{22}) {
 		t.Errorf("the Firewall is %+v, want %s, the rules %+v, the Required ports %q and SSH on 22", fw, state, rules, required)
+	}
+}
+
+// wantPublishedWeb fails unless fw lists only runPublishedContainer's
+// container.
+func wantPublishedWeb(t *testing.T, fw apiFirewall) {
+	t.Helper()
+	if got := fmt.Sprint(fw.PublishedContainers); got != "[{published-web [{8081 tcp}]}]" || fw.ContainersError != "" {
+		t.Errorf("the Firewall lists the containers %s (error %q), want published-web on 8081", got, fw.ContainersError)
 	}
 }
 

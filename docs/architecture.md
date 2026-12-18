@@ -1129,6 +1129,13 @@ Required ports are open and marks the rules that open them or let SSH in.
 It sits on the `UFW` interface, whose `System` runs the commands, with
 argument lists and never a shell; the API tests put a fake there.
 
+It also reads what the rules don't decide: ufw's default incoming policy,
+from `/etc/default/ufw` (ufw prints it only while it is on), which decides
+on a Required port no rule is about; and, from the Node's Docker
+(`nodeinfo.Docker`), the running containers with ports published on every
+address, which Docker forwards ahead of ufw. When Docker can't be read,
+`containers_error` says why and the rest is answered all the same.
+
 It must run as root. On the Node Pantalan is installed on the service asks
 the root helper for it: `firewall.Helper` connects to
 `/run/pantalan-firewall.sock`, systemd starts `pantalan firewall` as root

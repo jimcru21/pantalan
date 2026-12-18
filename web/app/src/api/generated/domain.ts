@@ -652,8 +652,8 @@ export interface Firewall {
   manager?: string;
   /**
    * Rules are in the order ufw applies them, read while it is off too.
-   * They, the Required ports and the SSH ports are empty while the Node
-   * is managed elsewhere or its Firewall is unavailable.
+   * They and the other lists are empty while the Node is managed
+   * elsewhere or its Firewall is unavailable.
    */
   rules: FirewallRule[];
   required_ports: RequiredPort[];
@@ -661,6 +661,37 @@ export interface Firewall {
    * SSHPorts are the ports an SSH server was found on.
    */
   ssh_ports: number /* int */[];
+  /**
+   * DefaultAllows is whether ufw's default lets in the ports no rule is
+   * about, so that closing one does nothing.
+   */
+  default_allows: boolean;
+  /**
+   * PublishedContainers are the running containers that can be reached
+   * whatever the Firewall says, by name: Docker forwards the ports it
+   * publishes ahead of ufw.
+   */
+  published_containers: PublishedContainer[];
+  /**
+   * ContainersError is why the Node's Docker couldn't be asked for them;
+   * missing when it could.
+   */
+  containers_error?: string;
+}
+/**
+ * PublishedContainer is a container with ports Docker publishes on every
+ * address of its Node, IPv4 or IPv6.
+ */
+export interface PublishedContainer {
+  name: string;
+  ports: PublishedPort[];
+}
+/**
+ * PublishedPort is the Node's port, not the container's.
+ */
+export interface PublishedPort {
+  port: number /* int */;
+  protocol: string; // "tcp", "udp" or "sctp"
 }
 /**
  * FirewallRule is one of ufw's rules, whoever made it; one for both IPv4
@@ -706,7 +737,8 @@ export interface RequiredPort {
   port: number /* int */;
   for: RequiredPortFor;
   /**
-   * Open is whether ufw's rules let anyone in on it.
+   * Open is whether ufw lets anyone in on it: by its rules, or by its
+   * default when none is about it.
    */
   open: boolean;
 }
