@@ -69,8 +69,13 @@ func parse(printed string) rule {
 		return r // a route, or what this doesn't know
 	}
 	plain := action == "allow" // a simple rule, as far as it is read
-	if len(words) > 0 && (words[0] == "in" || words[0] == "out") {
-		return r // out, or in on one interface
+	if len(words) > 0 && words[0] == "out" {
+		return r
+	}
+	onAnyInterface := true
+	if len(words) > 2 && words[0] == "in" { // in on IFACE
+		words = words[3:]
+		onAnyInterface, plain = false, false
 	}
 	if len(words) > 0 && (words[0] == "log" || words[0] == "log-all") {
 		next()
@@ -108,7 +113,7 @@ func parse(printed string) rule {
 			return r
 		}
 	}
-	r.fromAnyone, r.incoming = from == "any", to == "any"
+	r.fromAnyone, r.incoming = from == "any", to == "any" && onAnyInterface
 	if port != "" {
 		r.ports = []string{port}
 	}
@@ -140,11 +145,28 @@ func ruleID(text string) string {
 
 // about is whether the rule decides on what comes in on TCP port p.
 func (r rule) about(p int) bool {
-	if !r.incoming || r.protocol != "" && r.protocol != "tcp" {
+	if !r.incoming {
 		return false
 	}
 	if len(r.ports) == 0 {
-		return r.profile == ""
+		return r.profile == "" && (r.protocol == "" || r.protocol == "tcp")
+	}
+	return r.names(p)
+}
+
+// decidesSSH is whether the rule settles who SSH on TCP port p lets in, so
+// that turning the Firewall on leaves it at that: one about p for everyone,
+// or one that lets some in on p by its number. One that lets some in on
+// every port isn't about SSH, and the Admin may not be among them.
+func (r rule) decidesSSH(p int) bool {
+	return r.fromAnyone && r.about(p) || r.letsIn && r.names(p)
+}
+
+// names is whether TCP port p is among the ports the rule gives, whatever
+// address or interface it is about.
+func (r rule) names(p int) bool {
+	if r.protocol != "" && r.protocol != "tcp" {
+		return false
 	}
 	for _, spec := range r.ports {
 		ports, protocol, _ := strings.Cut(spec, "/")

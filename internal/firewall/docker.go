@@ -21,16 +21,16 @@ type Docker interface {
 	Summary(ctx context.Context) (nodeinfo.DockerSummary, error)
 }
 
+func (f *Firewall) docker(ctx context.Context) (nodeinfo.DockerSummary, error) {
+	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
+	defer cancel()
+	return f.Docker.Summary(ctx)
+}
+
 // published are the running containers Docker publishes ports of on every
 // address, which it forwards ahead of ufw. A port published over both IPv4
 // and IPv6 is one.
-func (f *Firewall) published(ctx context.Context) ([]domain.PublishedContainer, error) {
-	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
-	defer cancel()
-	summary, err := f.Docker.Summary(ctx)
-	if err != nil {
-		return nil, err
-	}
+func published(summary nodeinfo.DockerSummary) []domain.PublishedContainer {
 	var containers []domain.PublishedContainer
 	for _, c := range summary.Containers {
 		if !c.Running() {
@@ -53,5 +53,5 @@ func (f *Firewall) published(ctx context.Context) ([]domain.PublishedContainer, 
 		containers = append(containers, domain.PublishedContainer{Name: c.Name(), Ports: ports})
 	}
 	slices.SortFunc(containers, func(a, b domain.PublishedContainer) int { return strings.Compare(a.Name, b.Name) })
-	return containers, nil
+	return containers
 }

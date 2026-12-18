@@ -25,20 +25,35 @@ const lockWait = 30 * time.Second
 // under way. ctx ends the wait for that only: once do has begun it runs to
 // its end, so a request or link that drops leaves nothing half done.
 func (f *Firewall) change(ctx context.Context, do func(ctx context.Context, fw domain.Firewall) error) error {
-	unlock, err := f.lock(ctx)
+	fw, unlock, err := f.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	ctx = context.WithoutCancel(ctx)
-	fw, err := f.read(ctx)
+	return do(context.WithoutCancel(ctx), fw)
+}
+
+// begin waits its turn to change the Firewall, and reads it as it then is.
+// The turn lasts until unlock.
+func (f *Firewall) begin(ctx context.Context) (fw domain.Firewall, unlock func(), err error) {
+	unlock, err = f.lock(ctx)
 	if err != nil {
-		return err
+		return fw, nil, err
 	}
-	if fw.State == domain.FirewallManagedElsewhere {
-		return fmt.Errorf("%w: %s manages this Node's firewall, so change it there", domain.ErrConflict, fw.Manager)
+	if f.diedTurningOn() {
+		err = f.saveTurnOnError(cutOff)
 	}
-	return do(ctx, fw)
+	if err == nil {
+		fw, err = f.read(context.WithoutCancel(ctx))
+	}
+	if err == nil && fw.State == domain.FirewallManagedElsewhere {
+		err = fmt.Errorf("%w: %s manages this Node's firewall, so change it there", domain.ErrConflict, fw.Manager)
+	}
+	if err != nil {
+		unlock()
+		return fw, nil, err
+	}
+	return fw, unlock, nil
 }
 
 // lock takes f.Lock. The system lets go of it if this process dies.
@@ -57,6 +72,10 @@ func (f *Firewall) lock(ctx context.Context) (unlock func(), err error) {
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			file.Close()
 			return nil, fmt.Errorf("lock the Firewall: %w", err)
+		}
+		if turningOn, _ := f.turningOn(); turningOn { // for minutes, maybe
+			file.Close()
+			return nil, fmt.Errorf("%w: this Node's Firewall is being turned on; try again once it is", domain.ErrConflict)
 		}
 		select {
 		case <-time.After(50 * time.Millisecond):
@@ -83,14 +102,18 @@ func (f *Firewall) open(ctx context.Context, fw domain.Firewall, p domain.PortRu
 	if fw.State == domain.FirewallNotInstalled {
 		return fmt.Errorf("%w: ufw isn't installed on this Node, so it has no Firewall to open a port in", domain.ErrConflict)
 	}
-	texts := slices.DeleteFunc(ruleTexts(p), func(text string) bool { return letsInAlready(fw.Rules, text) })
+	all := ruleTexts(p)
+	required := p.Source == "" && p.Protocol != "udp" && slices.ContainsFunc(f.Required, func(r domain.RequiredPort) bool { return strconv.Itoa(r.Port) == p.Port })
+	if required {
+		if deny := deniedBefore(fw.Rules, all[0], p.Port); deny != "" {
+			return fmt.Errorf("%w: the rule %q comes first, so port %s would stay closed: close that rule, then open the port", domain.ErrConflict, deny, p.Port)
+		}
+	}
+	texts := slices.DeleteFunc(all, func(text string) bool { return letsInAlready(fw.Rules, text) })
 	if len(texts) == 0 {
 		return domain.ConflictingField("port", "a rule opens port "+p.Port+" that way already")
 	}
-	if p.Source == "" && p.Protocol != "udp" && slices.ContainsFunc(f.Required, func(r domain.RequiredPort) bool { return strconv.Itoa(r.Port) == p.Port }) {
-		if deny := deniedBefore(fw.Rules, texts[0], p.Port); deny != "" {
-			return fmt.Errorf("%w: the rule %q comes first, so port %s would stay closed: close that rule, then open the port", domain.ErrConflict, deny, p.Port)
-		}
+	if required {
 		if p.Note == "" && p.Protocol == "tcp" {
 			p.Note = domain.PantalanNote // as the installer's, which keeps it matched to the settings
 		}

@@ -28,6 +28,14 @@ type Firewall interface {
 	// returns domain.ErrNotFound when there is no such rule any more, and
 	// domain.ErrConflict when it opens a Required port.
 	CloseRule(ctx context.Context, id string) error
+	// TurnOn begins to turn it on, first installing ufw if it is missing
+	// and opening the Required ports and SSH, and returns before that has
+	// ended: reading the Firewall says how it goes. It returns
+	// domain.ErrConflict when that could break the Node. One that is on
+	// stays as it is.
+	TurnOn(ctx context.Context) error
+	// TurnOff turns it off and keeps its rules.
+	TurnOff(ctx context.Context) error
 }
 
 // FirewallService reaches each Node's Firewall by the Node's ID.
@@ -79,6 +87,16 @@ func (s *FirewallService) OpenPort(ctx context.Context, id string, p domain.Port
 // CloseRule deletes the rule with ID rule from Node id's Firewall.
 func (s *FirewallService) CloseRule(ctx context.Context, id, rule string) error {
 	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.CloseRule(ctx, rule) })
+}
+
+// TurnOn begins to turn Node id's Firewall on.
+func (s *FirewallService) TurnOn(ctx context.Context, id string) error {
+	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.TurnOn(ctx) })
+}
+
+// TurnOff turns Node id's Firewall off.
+func (s *FirewallService) TurnOff(ctx context.Context, id string) error {
+	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.TurnOff(ctx) })
 }
 
 func (s *FirewallService) change(ctx context.Context, id string, do func(context.Context, Firewall) error) error {

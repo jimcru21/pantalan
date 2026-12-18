@@ -414,19 +414,32 @@ func (a *Agent) readFirewall(w http.ResponseWriter, r *http.Request) {
 }
 
 // changeFirewall does what a firewall.Request asks and answers its
-// firewall.Reply. The Node agent neither goes nor restarts until it has,
-// though the link drops.
+// firewall.Reply, which for turning the Firewall on comes before that has
+// ended. The Node agent neither goes nor restarts until it has, though the
+// link drops.
 func (a *Agent) changeFirewall(w http.ResponseWriter, r *http.Request) {
 	if !a.carry(w) {
 		return
 	}
-	defer a.streams.Done()
 	a.changing.RLock()
-	defer a.changing.RUnlock()
-	w.Header().Set("Content-Type", "application/json")
-	if err := a.Firewall.Answer(r.Context(), r.Body, w); err != nil {
+	reply, answer := io.Pipe()
+	defer reply.Close()
+	go func() {
+		defer a.streams.Done()
+		defer a.changing.RUnlock()
+		err := a.Firewall.Answer(r.Context(), r.Body, answer)
+		if err != nil {
+			a.Log.Error("change the Firewall", "err", err)
+		}
+		answer.CloseWithError(err)
+	}()
+	var body json.RawMessage
+	if err := json.NewDecoder(reply).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(body)
 }
 
 // docker connects the stream to the Node's Docker, both ways, until

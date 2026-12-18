@@ -57,6 +57,8 @@ const aFirewall = (over: Partial<Firewall> = {}): Firewall => ({
   ssh_ports: [22],
   default_allows: false,
   published_containers: [],
+  ssh_to_open: [],
+  turning_on: false,
   ...over,
 });
 

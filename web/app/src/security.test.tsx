@@ -38,6 +38,8 @@ const aFirewall = (over: Partial<Firewall> = {}): Firewall => ({
   ssh_ports: [22],
   default_allows: false,
   published_containers: [],
+  ssh_to_open: [],
+  turning_on: false,
   ...over,
 });
 
@@ -47,6 +49,8 @@ const empty = {
   ssh_ports: [],
   default_allows: false,
   published_containers: [],
+  ssh_to_open: [],
+  turning_on: false,
 };
 
 const renderSecurity = (firewall: Firewall) =>
@@ -369,5 +373,148 @@ describe("changing the Firewall", () => {
     renderChanging(aFirewall());
     const row = within(await rules()).getByRole("row", { name: /80.*Required port/ });
     expect(within(row).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("turning the Firewall on and off", () => {
+  // A Firewall whose switch begins to turn it on, and turns it off at once.
+  function renderSwitch(firewall: Firewall, answer?: () => Response) {
+    const api: Api = {
+      [`GET ${path}`]: () => json(firewall),
+      [`PUT ${path}`]: async (req) => {
+        const { on } = (await req.clone().json()) as { on: boolean };
+        if (answer) return answer();
+        Object.assign(firewall, on ? { turning_on: true } : { state: "off" });
+        return on ? json({ on }, { status: 202 }) : status(204);
+      },
+    };
+    return renderApp("/security", { api });
+  }
+  const theSwitch = () => screen.findByRole("switch", { name: "Firewall" });
+  const items = (dialog: HTMLElement) =>
+    within(dialog)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+
+  afterEach(() => void vi.useRealTimers());
+
+  it("lists what stays reachable, then shows it being turned on until it is", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const firewall = aFirewall({ state: "off", ssh_ports: [22, 2222], ssh_to_open: [2222] });
+    const { user, calls } = renderSwitch(firewall);
+    expect(await theSwitch()).not.toBeChecked();
+    await user.click(await theSwitch());
+    const dialog = screen.getByRole("dialog", { name: "Turn the Firewall on?" });
+    expect(items(dialog)).toEqual([
+      "80 TCP, anyone: Domains and their Certificates",
+      "443 TCP, anyone: Domains and their Certificates",
+      "8443 TCP, anyone: The Dashboard",
+      "8444 TCP, anyone: The databases' admin tools",
+      "2222 TCP, anyone: SSH",
+      "22 TCP, anyone: SSH",
+      "6000:6010 TCP and UDP, 10.0.0.0/8",
+    ]);
+    expect(dialog).toHaveAccessibleDescription(/Every other port on this Node is blocked/);
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    expect(await screen.findByText(/The Firewall is being turned on/)).toBeVisible();
+    await waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+    expect(await theSwitch()).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Open port" })).toBeNull();
+
+    Object.assign(firewall, { state: "on", turning_on: false });
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    await waitFor(async () => expect(await theSwitch()).toBeChecked());
+    expect(screen.queryByText(/The Firewall is being turned on/)).toBeNull();
+    const put = calls.find((c) => c.method === "PUT")!;
+    expect(await put.request.clone().text()).toBe('{"on":true}');
+  });
+
+  it("offers to install ufw where it is missing, and says when there is no SSH server", async () => {
+    const { user } = renderSwitch({ ...empty, state: "not_installed" });
+    expect(await screen.findByText(/Turning it on installs ufw/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open port" })).toBeNull();
+    await user.click(await theSwitch());
+    const dialog = screen.getByRole("dialog", { name: "Turn the Firewall on?" });
+    expect(dialog).toHaveAccessibleDescription(/installs ufw first.*No SSH server was found/);
+    await user.click(within(dialog).getByRole("button", { name: "Turn on" }));
+    expect(await screen.findByText(/Installing ufw can take a few minutes/)).toBeVisible();
+  });
+
+  it("shows it being turned on after a reload too", async () => {
+    renderSwitch({ ...empty, state: "not_installed", turning_on: true });
+    expect(await screen.findByText(/The Firewall is being turned on/)).toBeVisible();
+    expect(screen.getByText("Turning on…")).toBeVisible();
+    expect(await theSwitch()).toBeDisabled();
+  });
+
+  it("says who SSH is limited to by the Admin's own rules, and what isn't blocked", async () => {
+    const { user } = renderSwitch(
+      aFirewall({
+        state: "off",
+        default_allows: true,
+        rules: [
+          aRule({
+            text: "allow from 203.0.113.7 to any port 22",
+            port: "22",
+            protocol: "tcp",
+            source: "203.0.113.7",
+            ssh: true,
+          }),
+          aRule({ text: "limit 2222/tcp" }),
+          aRule({ text: "allow out 25" }),
+        ],
+        required_ports: [],
+        published_containers: [{ name: "web", ports: [{ port: 8080, protocol: "tcp" }] }],
+      }),
+    );
+    await user.click(await theSwitch());
+    const dialog = screen.getByRole("dialog");
+    expect(items(dialog)).toEqual(["22 TCP, 203.0.113.7: SSH", "limit 2222/tcp "]);
+    expect(dialog).toHaveAccessibleDescription(/your own rules decide who it lets in/);
+    expect(dialog).toHaveAccessibleDescription(/ufw's default on this Node lets in every other/);
+    expect(dialog).toHaveAccessibleDescription(/Docker publishes stay reachable.*web/);
+  });
+
+  it("warns that every port becomes reachable before turning it off", async () => {
+    const { user } = renderSwitch(aFirewall());
+    await user.click(await theSwitch());
+    const dialog = screen.getByRole("dialog", { name: "Turn the Firewall off?" });
+    expect(dialog).toHaveAccessibleDescription(/Every port .* becomes reachable.*rules are kept/);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await theSwitch()).toBeChecked();
+    expect(await theSwitch()).toHaveFocus();
+
+    await user.click(await theSwitch());
+    await user.click(within(dialog).getByRole("button", { name: "Turn off" }));
+    await waitFor(async () => expect(await theSwitch()).not.toBeChecked());
+    await waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+  });
+
+  it("says in the dialog why it couldn't be turned off", async () => {
+    const { user } = renderSwitch(aFirewall(), () =>
+      json({ error: "conflict: ufw is busy" }, { status: 409 }),
+    );
+    await user.click(await theSwitch());
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Turn off" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/turn it off.*ufw is busy/);
+    expect(await theSwitch()).toBeChecked();
+  });
+
+  it("says why it can't be turned on, and why it failed", async () => {
+    renderSwitch(
+      aFirewall({
+        state: "off",
+        cant_turn_on: "MANAGE_BUILTINS=yes in /etc/default/ufw",
+        turn_on_error: "install ufw: no network",
+      }),
+    );
+    expect(await theSwitch()).toBeDisabled();
+    expect(await theSwitch()).toHaveAccessibleDescription(
+      /can't be turned on: MANAGE_BUILTINS=yes/,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/couldn't be turned on: install ufw/);
   });
 });

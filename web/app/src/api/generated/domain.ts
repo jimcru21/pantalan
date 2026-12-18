@@ -677,6 +677,26 @@ export interface Firewall {
    * missing when it could.
    */
   containers_error?: string;
+  /**
+   * SSHToOpen are the SSHPorts no rule decides on, which turning the
+   * Firewall on opens to anyone.
+   */
+  ssh_to_open: number /* int */[];
+  /**
+   * CantTurnOn is why turning it on would break something on the Node,
+   * so that it is refused; missing while it wouldn't or it is on.
+   */
+  cant_turn_on?: string;
+  /**
+   * TurningOn is whether it is being turned on now, which takes minutes
+   * while ufw is installed. Other changes are refused until it ends.
+   */
+  turning_on: boolean;
+  /**
+   * TurnOnError is why it isn't on though it was turned on last; missing
+   * when it is on.
+   */
+  turn_on_error?: string;
 }
 /**
  * PublishedContainer is a container with ports Docker publishes on every

@@ -291,6 +291,21 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
 				{Text: "deny 3306/tcp"},
 			}, "80 closed, 443 open")
+
+			// Turned on from here, with what is missing opened.
+			id := a.addedNodes(t)[0]["id"].(string)
+			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
+			wantFirewall(t, waitTurnedOn(t, func() apiFirewall { return readFirewallOf(t, a, id) }), "on", []apiRule{
+				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
+				{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: true},
+				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
+				{Text: "deny 3306/tcp"},
+				{Text: "allow 80/tcp", Port: "80", Protocol: "tcp", Note: "pantalan", Required: true},
+			}, "80 open, 443 open")
+			if got := ufwStatus(t, b); got != "active" {
+				t.Errorf("turned on, the App Node's ufw is %s", got)
+			}
+			assertSSHFromOutside(t, b, 22)
 		})
 	})
 }
@@ -396,7 +411,21 @@ func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
 			if after := sh(t, b, docker); after != before {
 				t.Errorf("setup changed the server's Docker:\nbefore:\n%s\nafter:\n%s", before, after)
 			}
-			wantFirewall(t, readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string)), "not_installed", nil, "")
+			id := a.addedNodes(t)[0]["id"].(string)
+			wantFirewall(t, readFirewallOf(t, a, id), "not_installed", nil, "")
+
+			// Turning it on installs ufw there.
+			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
+			wantFirewall(t, waitTurnedOn(t, func() apiFirewall { return readFirewallOf(t, a, id) }), "on",
+				[]apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", Note: "pantalan-ssh", SSH: true}}, "")
+			if got := ufwStatus(t, b); got != "active" {
+				t.Errorf("turned on, the Build Node's ufw is %s", got)
+			}
+			assertSSHFromOutside(t, b, 22)
+			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": false}`)
+			if got := ufwStatus(t, b); got != "inactive" {
+				t.Errorf("turned off, the Build Node's ufw is %s", got)
+			}
 		})
 	})
 }

@@ -49,11 +49,23 @@ type Firewall struct {
 	// ContainersError is why the Node's Docker couldn't be asked for them;
 	// missing when it could.
 	ContainersError string `json:"containers_error,omitempty"`
+	// SSHToOpen are the SSHPorts no rule decides on, which turning the
+	// Firewall on opens to anyone.
+	SSHToOpen []int `json:"ssh_to_open"`
+	// CantTurnOn is why turning it on would break something on the Node,
+	// so that it is refused; missing while it wouldn't or it is on.
+	CantTurnOn string `json:"cant_turn_on,omitempty"`
+	// TurningOn is whether it is being turned on now, which takes minutes
+	// while ufw is installed. Other changes are refused until it ends.
+	TurningOn bool `json:"turning_on"`
+	// TurnOnError is why it isn't on though it was turned on last; missing
+	// when it is on.
+	TurnOnError string `json:"turn_on_error,omitempty"`
 }
 
 // EmptyFirewall is a Firewall in state with nothing else to show.
 func EmptyFirewall(state FirewallState) Firewall {
-	return Firewall{State: state, Rules: []FirewallRule{}, RequiredPorts: []RequiredPort{}, SSHPorts: []int{}, PublishedContainers: []PublishedContainer{}}
+	return Firewall{State: state, Rules: []FirewallRule{}, RequiredPorts: []RequiredPort{}, SSHPorts: []int{}, SSHToOpen: []int{}, PublishedContainers: []PublishedContainer{}}
 }
 
 // PublishedContainer is a container with ports Docker publishes on every

@@ -5,9 +5,11 @@ package firewall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -19,9 +21,9 @@ type UFW interface {
 	// when nothing does.
 	Manager(ctx context.Context) (string, error)
 	Status(ctx context.Context) (installed, on bool, err error)
-	// DefaultPolicy is what ufw does with what comes in that no rule is
-	// about, as /etc/default/ufw has it: "DROP", "REJECT" or "ACCEPT".
-	DefaultPolicy(ctx context.Context) (string, error)
+	// Default is what /etc/default/ufw sets name to, "" when it doesn't or
+	// there is no such file. A ufw that was removed may have left it.
+	Default(ctx context.Context, name string) (string, error)
 	// Rules are ufw's rules as `ufw show added` prints them, one for both
 	// IPv4 and IPv6, whether ufw is on or off.
 	Rules(ctx context.Context) ([]string, error)
@@ -37,6 +39,16 @@ type UFW interface {
 	// Delete deletes rule, written as for Add, both its IPv4 and IPv6
 	// halves. It may say nothing of one that isn't there.
 	Delete(ctx context.Context, rule string) error
+	// Install installs ufw, off.
+	Install(ctx context.Context) error
+	Enable(ctx context.Context) error
+	// Disable turns ufw off; it keeps its rules.
+	Disable(ctx context.Context) error
+	// GlobalIPv6 is whether the Node has a global IPv6 address.
+	GlobalIPv6() bool
+	// DockerNftables is whether Docker's own configuration has it use
+	// nftables; what a running Docker uses, Docker says.
+	DockerNftables() bool
 }
 
 // Firewall is one Node's Firewall.
@@ -48,6 +60,9 @@ type Firewall struct {
 	// Lock is a file locked while the Firewall is changed: the root helper
 	// is a process for each request, so no lock in memory would do.
 	Lock string
+	// EnvFile is Pantalan's own settings, whose PANTALAN_FIREWALL turning
+	// the Firewall on sets to ufw; "" on an added Node, which has none.
+	EnvFile string
 }
 
 // RolePorts are the Required ports every Node of role has: an App Node's
@@ -84,14 +99,26 @@ func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort
 // ReadFirewall reads the Firewall from ufw, and what it doesn't cover from
 // Docker.
 func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
+	turningOn, failed := f.turningOn()
 	fw, err := f.read(ctx)
+	if err != nil && turningOn { // ufw may be half installed
+		fw, err = domain.EmptyFirewall(domain.FirewallNotInstalled), nil
+	}
 	if err != nil || fw.State == domain.FirewallManagedElsewhere {
 		return fw, err
 	}
-	if containers, err := f.published(ctx); err != nil {
+	docker, err := f.docker(ctx)
+	if err != nil {
 		fw.ContainersError = err.Error()
 	} else {
-		fw.PublishedContainers = append(fw.PublishedContainers, containers...)
+		fw.PublishedContainers = append(fw.PublishedContainers, published(docker)...)
+	}
+	fw.TurningOn = turningOn
+	if fw.State != domain.FirewallOn {
+		fw.TurnOnError = failed
+		if fw.CantTurnOn, err = f.cantTurnOn(ctx, docker); err != nil {
+			return domain.Firewall{}, err
+		}
 	}
 	return fw, nil
 }
@@ -117,10 +144,14 @@ func (f *Firewall) read(ctx context.Context) (domain.Firewall, error) {
 	if !installed {
 		fw.State = domain.FirewallNotInstalled
 	} else {
-		policy, err := f.UFW.DefaultPolicy(ctx)
+		policy, err := f.UFW.Default(ctx, "DEFAULT_INPUT_POLICY")
 		if err != nil {
 			return domain.Firewall{}, err
 		}
+		if policy == "" {
+			return domain.Firewall{}, errors.New("/etc/default/ufw has no DEFAULT_INPUT_POLICY")
+		}
+		policy = strings.ToUpper(policy)
 		fw.DefaultAllows = policy != "DROP" && policy != "REJECT"
 		if rules, err = f.rules(ctx); err != nil {
 			return domain.Firewall{}, err
@@ -143,6 +174,7 @@ func (f *Firewall) read(ctx context.Context) (domain.Firewall, error) {
 		}
 		fw.Rules = append(fw.Rules, r.FirewallRule)
 	}
+	fw.SSHToOpen = append(fw.SSHToOpen, sshToOpen(rules, fw.SSHPorts)...)
 	return fw, nil
 }
 

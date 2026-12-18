@@ -36,6 +36,9 @@ type apiFirewall struct {
 		}
 	} `json:"published_containers"`
 	ContainersError string `json:"containers_error"`
+	CantTurnOn      string `json:"cant_turn_on"`
+	TurningOn       bool   `json:"turning_on"`
+	TurnOnError     string `json:"turn_on_error"`
 }
 
 type apiRule struct {

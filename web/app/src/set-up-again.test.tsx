@@ -39,6 +39,8 @@ const againApi = {
       ssh_ports: [],
       default_allows: false,
       published_containers: [],
+      ssh_to_open: [],
+      turning_on: false,
     }),
   "GET /api/v1/nodes/new": () =>
     json<NewBuildNode>({ public_key: publicKey, agent_address: "198.51.100.1:8443" }),

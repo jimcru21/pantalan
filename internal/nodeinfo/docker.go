@@ -88,6 +88,9 @@ type DockerInfo struct {
 	CgroupVersion string
 	CgroupDriver  string
 	Warnings      []string
+	// FirewallBackend's Driver is "nftables" when Docker doesn't use
+	// iptables; empty before API 1.49.
+	FirewallBackend struct{ Driver string }
 }
 
 // Container is one entry of GET /containers/json.
