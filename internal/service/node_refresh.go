@@ -5,20 +5,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"time"
 
 	"golang.org/x/sync/semaphore"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
-
-// wholeGate is the weight of a Node's gate: a build on the Build Node, or
-// a Deployment or Database work that uses an added App Node's Docker,
-// takes one share of it, a Node refresh all of them. The gate is first
-// come, first served, so a build or Deployment that arrives while a Node
-// refresh waits waits behind it, and Database work is refused (tryShare).
-const wholeGate = math.MaxInt32
 
 // refreshTimeout bounds one Node's refresh.
 const refreshTimeout = 30 * time.Minute
@@ -195,10 +187,6 @@ func (s *NodeService) takeShare(ctx context.Context, id, what string, logs io.Wr
 	}
 	return func() { gate.Release(1) }, nil
 }
-
-// errNodeRefreshing refuses Database work on an added App Node while a Node
-// refresh of it runs or waits to; tryShare says which Node.
-var errNodeRefreshing = fmt.Errorf("%w: a Node refresh is under way", domain.ErrConflict)
 
 // tryShare takes a share of the gate of App Node n for Database work, as
 // takeShare does for a Deployment, but never waits: it returns
