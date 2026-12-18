@@ -674,11 +674,13 @@ describe("changing the password", () => {
   // connection route then answers it.
   function passwordApi(fields: Partial<Database> = {}, apps: AppListItem[] = []) {
     const api = databasePageApi(fields, apps);
+    const [scheme, user, rest] =
+      fields.engine === "redis" ? ["redis", "default", "6379"] : ["postgresql", "shop", "5432/app"];
     let current = password;
     api["GET /api/v1/databases/db1/connection"] = () =>
       json<DatabaseConnection>({
         password: current,
-        url: `postgresql://shop:${current}@main-db:5432/app`,
+        url: `${scheme}://${user}:${current}@main-db:${rest}`,
       });
     api["POST /api/v1/databases/db1/password"] = async (req) => {
       const body = (await req.json()) as DatabasePassword;
@@ -742,6 +744,24 @@ describe("changing the password", () => {
     const connection = screen.getByRole("region", { name: "Connection" });
     await user.click(within(connection).getByRole("button", { name: "Reveal" }));
     expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
+  });
+
+  it("changes a Redis Database's, and Reveal shows the new one and its Connection URL", async () => {
+    const { user } = await openPage("/databases/db1", passwordApi(aRedisDatabase()));
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    const dialog = screen.getByRole("dialog", { name: "Change the password of main-db?" });
+    const input = within(dialog).getByLabelText("New password");
+    await user.clear(input);
+    await user.type(input, "MyOwnPassword42");
+    await user.click(within(dialog).getByRole("button", { name: "Change password" }));
+
+    await expect.poll(() => dialog.hasAttribute("open")).toBe(false);
+    const connection = screen.getByRole("region", { name: "Connection" });
+    await user.click(within(connection).getByRole("button", { name: "Reveal" }));
+    expect(await within(connection).findByText("MyOwnPassword42")).toBeInTheDocument();
+    expect(
+      within(connection).getByText("redis://default:MyOwnPassword42@main-db:6379"),
+    ).toBeInTheDocument();
   });
 });
 

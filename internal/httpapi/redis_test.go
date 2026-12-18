@@ -262,7 +262,7 @@ func TestARedisDatabaseThatNeverAnswersFailsWithItsLogsLastLines(t *testing.T) {
 	}
 }
 
-func TestARedisDatabaseHasNoBackupsNoAdminToolAndNoPasswordChangeYet(t *testing.T) {
+func TestARedisDatabaseHasNoBackupsAndNoAdminTool(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningRedis()
 	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "daily_backups") != false {
@@ -274,15 +274,78 @@ func TestARedisDatabaseHasNoBackupsNoAdminToolAndNoPasswordChangeYet(t *testing.
 	}{
 		{"POST backups", "no Backups", s.do(http.MethodPost, "/api/v1/databases/"+id+"/backups", "", withToken(adminToken))},
 		{"PUT backup-schedule", "no Backups", s.setBackupSchedule(id, `{"daily_backups":true,"keep_backups":7}`)},
-		{"POST password", "isn't available yet", s.changePassword(id, "N3wPassword")},
 		{"GET admin-tool", "no admin tool", s.get("/api/v1/databases/"+id+"/admin-tool", withToken(adminToken))},
 	} {
 		if tc.got.status != http.StatusConflict || !strings.Contains(tc.got.body, tc.says) {
 			t.Errorf("%s = %d %q, want 409 saying %q", tc.what, tc.got.status, tc.got.body, tc.says)
 		}
 	}
+}
+
+func TestChangingARedisDatabasesPasswordKeepsItsContainerAndHoldsInTheNextOne(t *testing.T) {
+	for name, persistence := range map[string][]string{"Persistence on": nil, "Persistence off": persistenceOff} {
+		t.Run(name, func(t *testing.T) {
+			s := newSeam(t)
+			id := s.runningDatabaseFrom(redisBody(s.project(), "main", persistence...))
+			started, _ := s.runtime.databaseContainer(id)
+			const next = "N3wPassword"
+
+			s.runtime.execAnswers(0, "OK\n")
+			if got := s.changePassword(id, next); got.status != http.StatusNoContent {
+				t.Fatalf("POST password = %d %q, want 204", got.status, got.body)
+			}
+			got := s.get("/api/v1/databases/"+id+"/connection", withToken(adminToken))
+			if field(t, got, "password") != next || field(t, got, "url") != "redis://default:"+next+"@main:6379" {
+				t.Errorf("GET connection after the change = %q, want the new password, in the URL too", got.body)
+			}
+			now, _ := s.runtime.databaseContainer(id)
+			if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "state") != "running" || now.id != started.id {
+				t.Errorf("GET after the change = %q in container %s, want running in %s still", got.body, now.id, started.id)
+			}
+
+			s.databaseAction(id, "restart")
+			s.waitForDatabase(id)
+			if c, _ := s.runtime.databaseContainer(id); !containsRun(c.args, []string{"--requirepass", next}) {
+				t.Errorf("args after a Restart = %q, want the new password", c.args)
+			}
+			s.changeSize(id, "medium")
+			s.waitForDatabase(id)
+			if c, _ := s.runtime.databaseContainer(id); !containsRun(c.args, []string{"--requirepass", next}) || !containsRun(c.args, []string{"--maxmemory", "384mb"}) {
+				t.Errorf("args after a Size change = %q, want the new password at Medium", c.args)
+			}
+		})
+	}
+}
+
+func TestARedisDatabasesPasswordChangeIsRefusedUnlessItRunsAndRedisTakesIt(t *testing.T) {
+	s := newSeam(t)
+	node, _, agent := s.readyAppNode("node-b")
+	s.onNode(node)
+	id := s.runningRedis()
+	const next = "N3wPassword"
+
+	if got := s.changePassword(id, "not-alphanumeric!"); got.status != http.StatusBadRequest || !strings.Contains(got.body, "letters and digits") {
+		t.Errorf("POST a password with symbols = %d %q, want 400 naming the rule", got.status, got.body)
+	}
+	s.appNode(node).execAnswers(1, "NOAUTH Authentication required.")
+	if got := s.changePassword(id, next); got.status/100 != 5 {
+		t.Errorf("POST password Redis refuses = %d %q, want a server error", got.status, got.body)
+	}
+	s.appNode(node).execAnswers(0, "")
+
+	upgrade := s.startRefresh(agent)
+	if got := s.changePassword(id, next); got.status != http.StatusConflict || !strings.Contains(got.body, "node-b") {
+		t.Errorf("POST password during a Node refresh = %d %q, want 409 naming node-b", got.status, got.body)
+	}
+	close(upgrade.release)
+	s.waitRefreshed(node)
+
+	s.databaseAction(id, "stop")
+	if got := s.changePassword(id, next); got.status != http.StatusConflict || !strings.Contains(got.body, "isn't running") {
+		t.Errorf("POST password of a stopped Database = %d %q, want 409, not running", got.status, got.body)
+	}
 	if got := s.passwordOf(id); got != "Secret123abc" {
-		t.Errorf("password after the refused change = %q, want it as it was", got)
+		t.Errorf("password after the refused changes = %q, want it as it was", got)
 	}
 }
 

@@ -12,7 +12,7 @@ import (
 
 // engineSpec is everything Pantalan does differently for one engine. An
 // engine it doesn't back up has none of the backup and restore fields,
-// and nil password or usage means it can't do that yet.
+// and nil usage means it can't do that yet.
 type engineSpec struct {
 	// scheme and port are what a connection URL names.
 	scheme string
@@ -171,6 +171,10 @@ var redis = engineSpec{
 		spec.Image = "redis:" + db.Version
 		spec.Args = append([]string{
 			"--requirepass", db.Password,
+			// Docker starts this container again after a Crash or a restart
+			// of its Node, with the password above: one changed meanwhile is
+			// in this file, which a pattern lets be missing.
+			"--include", "/etc/pantalan-password*.conf",
 			"--maxclients", strconv.Itoa(limits.Connections),
 			// The rest of the Size's memory is for Redis's own overhead,
 			// so the container isn't killed.
@@ -181,6 +185,15 @@ var redis = engineSpec{
 	// data, so only the answer tells.
 	healthCheck: func(db domain.Database) []string {
 		return []string{"sh", "-c", `[ "$(REDISCLI_AUTH="$1" redis-cli ping)" = PONG ]`, "sh", db.Password}
+	},
+	// CONFIG SET, then the file container includes: in place only once Redis
+	// has the password.
+	password: func(db domain.Database, password string) []string {
+		return []string{"sh", "-c", `set -e
+echo "requirepass $2" > /etc/pantalan-password.new
+out=$(REDISCLI_AUTH="$1" redis-cli CONFIG SET requirepass "$2")
+[ "$out" = OK ] || { echo "$out"; exit 1; }
+mv /etc/pantalan-password.new /etc/pantalan-password.conf`, "sh", db.Password, password}
 	},
 }
 
