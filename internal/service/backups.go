@@ -57,7 +57,7 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}

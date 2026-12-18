@@ -32,9 +32,9 @@ type DeployerDeps struct {
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
 	// Runtime is the first Node's, which builds when there is no Build
-	// Node; Runtimes every App Node's.
+	// Node; AppNodes every App Node's.
 	Runtime  Runtime
-	Runtimes *Runtimes
+	AppNodes *AppNodes
 	Health   HealthChecker
 	// Nodes reach an added App Node and run its health checks; nil runs
 	// everything on the first Node.
@@ -208,7 +208,7 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
 	// Still queued while it waits, so the wait isn't part of the build.
-	node, docker, err := d.deps.Runtimes.awaitProject(ctx, app.ProjectID, logs)
+	node, docker, err := d.deps.AppNodes.awaitProject(ctx, app.ProjectID, logs)
 	if err != nil {
 		return err
 	}
@@ -450,13 +450,13 @@ func limitText(limit time.Duration) string {
 
 // appRuntime is the Runtime of the App Node app's Project runs on.
 func (d *Deployer) appRuntime(ctx context.Context, app domain.App) (Runtime, error) {
-	_, docker, err := d.deps.Runtimes.Project(ctx, app.ProjectID)
+	_, docker, err := d.deps.AppNodes.Project(ctx, app.ProjectID)
 	return docker.Runtime, err
 }
 
 // runtimeOn is the Runtime of App Node id, "" being the first Node.
 func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
-	_, docker, err := d.deps.Runtimes.Docker(ctx, id)
+	_, docker, err := d.deps.AppNodes.Docker(ctx, id)
 	return docker.Runtime, err
 }
 

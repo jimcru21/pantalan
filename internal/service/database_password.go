@@ -29,7 +29,7 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	if err := s.refuseBusy(id); err != nil {
 		return err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return err
 	}

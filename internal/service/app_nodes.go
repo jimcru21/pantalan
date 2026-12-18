@@ -1,0 +1,168 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// AppNode is an App Node as the modules use it, the same way whichever
+// Node it is (ADR 0020): localNode is the Node Pantalan is installed on,
+// and linkNode an added one, reached through its Node agent's link. What
+// Pantalan comes to do on an App Node is a method here and on both.
+type AppNode interface {
+	// Docker is its Docker; an error when an added App Node's couldn't be
+	// made.
+	Docker() (NodeDocker, error)
+}
+
+// NodeDocker is an App Node's Docker as the services use it: the
+// Runtime its containers run in, and what reads their Logs and Usage.
+type NodeDocker struct {
+	Runtime    Runtime
+	Containers ContainerLogs
+	// Usage reads its containers' Usage (ReadContainers); the Node's own
+	// comes from elsewhere.
+	Usage UsageReader
+}
+
+// AppNodes is the lookup of an App Node: the one place that picks
+// between the Node Pantalan is installed on and an added one.
+type AppNodes struct {
+	nodes       *NodeService
+	projects    ProjectRepository
+	local       localNode
+	addedDocker func(id string) (NodeDocker, error)
+
+	mu   sync.Mutex
+	made map[string]NodeDocker // added App Nodes', by Node ID
+}
+
+type AppNodeDeps struct {
+	// Nodes keep the links an added App Node is reached through.
+	Nodes *NodeService
+	// Projects say which App Node a Project runs on.
+	Projects ProjectRepository
+	// Docker is the first Node's.
+	Docker NodeDocker
+	// AddedDocker makes added App Node id's Docker, once per Node.
+	AddedDocker func(id string) (NodeDocker, error)
+}
+
+func NewAppNodes(deps AppNodeDeps) *AppNodes {
+	return &AppNodes{
+		nodes: deps.Nodes, projects: deps.Projects,
+		local:       localNode{docker: deps.Docker},
+		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
+	}
+}
+
+// Reach is App Node id, "" being the first Node. An added App Node whose
+// Node agent isn't connected fails at once (ErrNotConnected, its only
+// error). It asks neither the database nor the Node, so it may be called
+// with a lock held.
+func (a *AppNodes) Reach(id string) (AppNode, error) {
+	if domain.IsFirstNode(id) {
+		return a.local, nil
+	}
+	n := linkNode{appNodes: a, id: id}
+	if _, err := n.link(); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+// Project is the App Node the Project with ID projectID runs on, and its
+// Docker; see Docker.
+func (a *AppNodes) Project(ctx context.Context, projectID string) (domain.Node, NodeDocker, error) {
+	p, err := a.projects.GetProject(ctx, projectID)
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, err
+	}
+	return a.Docker(ctx, p.NodeID)
+}
+
+// awaitProject is Project once its App Node's Node agent, when that Node
+// is an added one, is connected and runs Pantalan's version, saying in
+// logs what it waits for; see NodeService.awaitAgent.
+func (a *AppNodes) awaitProject(ctx context.Context, projectID string, logs io.Writer) (domain.Node, NodeDocker, error) {
+	p, err := a.projects.GetProject(ctx, projectID)
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, err
+	}
+	if !domain.IsFirstNode(p.NodeID) {
+		n, err := a.nodes.Get(ctx, p.NodeID)
+		if err != nil {
+			return domain.Node{}, NodeDocker{}, err
+		}
+		what := "the App Node " + n.Name
+		if err := a.nodes.awaitAgent(ctx, n.ID, what, logs); err != nil {
+			return domain.Node{}, NodeDocker{}, fmt.Errorf("%s can't be reached: %w", what, err)
+		}
+	}
+	return a.Docker(ctx, p.NodeID)
+}
+
+// Docker is App Node id, "" being the first Node, as it is stored, and
+// its Docker. One that can't be reached (Reach) fails naming the Node;
+// one that is gone is domain.ErrNotFound.
+func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDocker, error) {
+	if domain.IsFirstNode(id) {
+		id = domain.FirstNodeID
+	}
+	n, err := a.nodes.Get(ctx, id)
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, err
+	}
+	node, err := a.Reach(id)
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, fmt.Errorf("the App Node %s can't be reached: %w", n.Name, ErrNotConnected)
+	}
+	d, err := node.Docker()
+	if err != nil {
+		return domain.Node{}, NodeDocker{}, fmt.Errorf("reach the App Node %s's Docker: %w", n.Name, err)
+	}
+	return n, d, nil
+}
+
+// localNode is the App Node Pantalan is installed on: its ports, used
+// from here.
+type localNode struct {
+	docker NodeDocker
+}
+
+func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
+
+// linkNode is added App Node id, reached through its Node agent's link
+// as it is at each call: one made while the Node agent isn't connected
+// fails at once (ErrNotConnected).
+type linkNode struct {
+	appNodes *AppNodes
+	id       string
+}
+
+func (n linkNode) link() (NodeLink, error) {
+	link, err := n.appNodes.nodes.link(n.id)
+	if err != nil {
+		return nil, fmt.Errorf("Node %s can't be reached: %w", n.id, ErrNotConnected)
+	}
+	return link, nil
+}
+
+func (n linkNode) Docker() (NodeDocker, error) {
+	a := n.appNodes
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	d, ok := a.made[n.id]
+	if !ok {
+		var err error
+		if d, err = a.addedDocker(n.id); err != nil {
+			return NodeDocker{}, err
+		}
+		a.made[n.id] = d
+	}
+	return d, nil
+}

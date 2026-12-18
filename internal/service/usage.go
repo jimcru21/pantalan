@@ -172,9 +172,9 @@ type UsageService struct {
 	before           map[string]ContainerUsage
 	recorded, pruned time.Time
 
-	// runtimes read the containers on each App Node, and run each
+	// appNodes read the containers on each App Node, and run each
 	// Database's usage query in its container there (ADR 0008).
-	runtimes *Runtimes
+	appNodes *AppNodes
 	stops    *expectedStops
 	// crashed is ObserveContainer's: the last Crash of each container,
 	// while the other half of it may still come.
@@ -186,10 +186,10 @@ func NewUsageService(deps UsageDeps) *UsageService {
 	return &UsageService{deps: deps, stops: &expectedStops{now: deps.Now}, crashed: map[string]Crash{}}
 }
 
-// UseRuntimes has Run read the containers on the App Nodes of
-// runtimes, which are made after u, as they expect its stops
+// UseAppNodes has Run read the containers on the App Nodes of
+// appNodes, which are made after u, as they expect its stops
 // (ExpectingStops). Call it before Run.
-func (u *UsageService) UseRuntimes(runtimes *Runtimes) { u.runtimes = runtimes }
+func (u *UsageService) UseAppNodes(appNodes *AppNodes) { u.appNodes = appNodes }
 
 // Run records the minute of each tick, until ctx ends. A tick for a
 // minute already recorded, or an earlier one, records nothing.
@@ -341,7 +341,7 @@ func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) 
 	}
 	var read []nodeContainer
 	for _, id := range ids {
-		_, d, err := u.runtimes.Docker(ctx, id)
+		_, d, err := u.appNodes.Docker(ctx, id)
 		if err != nil {
 			u.deps.Log.Warn("read usage", "node", id, "err", err)
 			continue

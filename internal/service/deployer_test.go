@@ -158,6 +158,12 @@ func (noCertificates) Discard(context.Context, string, domain.CertificateAuthori
 	return "", nil
 }
 
+// appNodes is the lookup of the only App Node here, the first one.
+func (h *harness) appNodes() *service.AppNodes {
+	nodes := service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After))
+	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}})
+}
+
 func (h *harness) wire() {
 	h.router = &fakeRouter{routes: map[string]string{}}
 	h.scheduler = &fakeScheduler{}
@@ -175,7 +181,7 @@ func (h *harness) wire() {
 		Source:      fakeSource{},
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
 		Runtime:     h.runtime,
-		Runtimes:    service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After)), h.store, service.NodeDocker{Runtime: h.runtime}, nil),
+		AppNodes:    h.appNodes(),
 		Projects:    h.store,
 		Health:      h.health,
 		Turns:       service.NewTurns(time.Now, time.After),
@@ -219,8 +225,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	runtimes := service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After)), h.store, service.NodeDocker{Runtime: h.runtime}, nil)
-	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, runtimes, nil).Create(context.Background(), name, "")
+	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, h.appNodes(), nil).Create(context.Background(), name, "")
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}

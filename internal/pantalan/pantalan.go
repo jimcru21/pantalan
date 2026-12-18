@@ -246,7 +246,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
-	runtimes := service.NewRuntimes(nodes, store, service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}, func(id string) (service.NodeDocker, error) {
+	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -262,8 +263,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		appNodeEvents[id] = d.Events
 		eventsMu.Unlock()
 		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
-	})
-	usage.UseRuntimes(runtimes)
+	}})
+	usage.UseAppNodes(appNodes)
 	var firstNodeIP func() string
 	if e.PublicIP != nil {
 		firstNodeIP = e.PublicIP.IP
@@ -301,7 +302,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		GitHub:        github,
 		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
 		Runtime:       runtime,
-		Runtimes:      runtimes,
+		AppNodes:      appNodes,
 		Health:        e.Health,
 		Nodes:         nodes,
 		Turns:         turns,
@@ -314,8 +315,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:         e.SettleAfter,
 		BuildLimit:    e.BuildLimit,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Nodes: nodes, Log: log, Now: e.Now})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and
@@ -328,7 +329,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		if n, err := nodes.Get(linked, id); err != nil || n.Role != domain.NodeRoleApp {
 			return
 		}
-		_, d, err := runtimes.Docker(linked, id)
+		_, d, err := appNodes.Docker(linked, id)
 		if err != nil {
 			log.Warn("watch an App Node's containers", "node", id, "err", err)
 			return
@@ -390,7 +391,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
 	r.Apps = service.NewAppService(store, store, deployer, serving, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
-		_, d, err := runtimes.Docker(ctx, node)
+		_, d, err := appNodes.Docker(ctx, node)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -398,15 +399,15 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	deps := httpapi.Deps{
 		Apps:            r.Apps,
-		Projects:        service.NewProjectService(store, store, store, store, runtimes, adminTools),
+		Projects:        service.NewProjectService(store, store, store, store, appNodes, adminTools),
 		Nodes:           r.Nodes,
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:   e.DashboardPort,
 		Databases:       databases,
 		Deployer:        deployer,
-		Runtimes:        runtimes,
-		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, Runtimes: runtimes}),
+		AppNodes:        appNodes,
+		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, AppNodes: appNodes}),
 		GitHub:          github,
 		Cloudflare:      service.NewCloudflareService(store, store, e.Cloudflare, dns),
 		Notifications:   notifications,

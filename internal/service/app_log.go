@@ -47,8 +47,8 @@ type AppLogCursor struct {
 type AppLogDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
-	// Runtimes read the Log of a container on the App Node it runs on.
-	Runtimes *Runtimes
+	// AppNodes read the Log of a container on the App Node it runs on.
+	AppNodes *AppNodes
 	// After waits before following a restarted container again; nil
 	// means time.After.
 	After func(time.Duration) <-chan time.Time
@@ -95,7 +95,7 @@ func (s *AppLogs) Follow(ctx context.Context, appID string, after AppLogCursor, 
 		return ErrReplaced
 	}
 
-	_, node, err := s.deps.Runtimes.Docker(ctx, dep.NodeID)
+	_, node, err := s.deps.AppNodes.Docker(ctx, dep.NodeID)
 	if err != nil {
 		return err
 	}

@@ -38,9 +38,9 @@ type AdminToolDeps struct {
 	Databases DatabaseRepository
 	// Projects give phpMyAdmin its Project's Upload limit.
 	Projects ProjectRepository
-	// Runtimes run each Project's tools on its App Node, and Nodes reach
+	// AppNodes run each Project's tools on its App Node, and Nodes reach
 	// those on an added one.
-	Runtimes *Runtimes
+	AppNodes *AppNodes
 	Nodes    *NodeService
 	Log      *slog.Logger
 	// Now is the clock a tool's idle time is measured by; nil means
@@ -159,7 +159,7 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 		err, t.err = t.err, nil
 		return nil, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, projectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +240,7 @@ func (s *AdminToolService) Changed(ctx context.Context, projectID string, engine
 // the next Open replaces it. s.mu must be held.
 func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 	kind := adminToolOf(key.engine)
-	_, d, err := s.deps.Runtimes.Project(ctx, key.project)
+	_, d, err := s.deps.AppNodes.Project(ctx, key.project)
 	if err == nil {
 		err = d.Runtime.RemoveLabelled(ctx, kind.label, key.project)
 	}
@@ -297,7 +297,7 @@ func (s *AdminToolService) stopIdle(ctx context.Context) {
 			s.remove(ctx, key)
 		default:
 			kind := adminToolOf(key.engine)
-			_, d, err := s.deps.Runtimes.Project(ctx, key.project)
+			_, d, err := s.deps.AppNodes.Project(ctx, key.project)
 			if err == nil {
 				err = d.Runtime.Stop(ctx, kind.containerName(key.project))
 			}
