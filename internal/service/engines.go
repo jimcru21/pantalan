@@ -12,7 +12,7 @@ import (
 
 // engineSpec is everything Pantalan does differently for one engine. An
 // engine it doesn't back up has none of the backup and restore fields,
-// and nil password or usage means it can't do that yet.
+// and nil password means it can't do that yet.
 type engineSpec struct {
 	// scheme and port are what a connection URL names.
 	scheme string
@@ -181,6 +181,17 @@ var redis = engineSpec{
 	// data, so only the answer tells.
 	healthCheck: func(db domain.Database) []string {
 		return []string{"sh", "-c", `[ "$(REDISCLI_AUTH="$1" redis-cli ping)" = PONG ]`, "sh", db.Password}
+	},
+	// The data is what Redis uses beyond its use at startup:
+	// used_memory_dataset leaves out most of what keys take, and 8.4
+	// underflows it while empty. connected_clients counts this command's
+	// own connection too.
+	usage: func(db domain.Database) []string {
+		return []string{"sh", "-c", `REDISCLI_AUTH="$1" redis-cli INFO clients memory | awk -F: '
+/^connected_clients:/ { clients = $2 }
+/^used_memory:/ { used = $2 }
+/^used_memory_startup:/ { startup = $2 }
+END { printf "%d %.0f\n", clients - 1, used - startup }'`, "sh", db.Password}
 	},
 }
 
