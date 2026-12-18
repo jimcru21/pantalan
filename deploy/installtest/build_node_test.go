@@ -19,8 +19,10 @@ import (
 // registry, which answers on the App Node's loopback, relayed through
 // the Node agent's link; the App Node pulls it from there and runs it. A
 // second Deployment of the same App pulls fewer bytes and replaces
-// nothing, BuildKit and the registry being on their pins. With both put
-// on other images, Refresh now brings them back to their pins, and the
+// nothing, BuildKit and the registry being on their pins. An App on an
+// added App Node is pulled there by that Node's own Docker, fewer bytes
+// the second time, and that Node can't read another App's image. With
+// BuildKit and the registry put on other images, Refresh now brings them back to their pins, and the
 // next build still hits BuildKit's cache.
 
 // helloRepo is a git repo on the App Node whose Dockerfile builds a
@@ -48,13 +50,11 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 		mustJSON(t, a.api(t, "POST", "/api/v1/projects", `{"name":"default"}`), &project)
 		body, _ := json.Marshal(map[string]any{"project_id": project.ID, "name": "hello", "repo_url": helloRepo, "port": 8080})
 		mustJSON(t, a.api(t, "POST", "/api/v1/apps", string(body)), &app)
-		var got struct {
-			Status, Image, Error string
-		}
-		deploy := func() (log string) {
+		var got deployment
+		deployApp := func(appID string) (log string) {
 			t.Helper()
-			mustJSON(t, a.api(t, "POST", "/api/v1/apps/"+app.ID+"/deployments", ""), &dep)
-			depPath := "/api/v1/apps/" + app.ID + "/deployments/" + dep.ID
+			mustJSON(t, a.api(t, "POST", "/api/v1/apps/"+appID+"/deployments", ""), &dep)
+			depPath := "/api/v1/apps/" + appID + "/deployments/" + dep.ID
 			got.Status = ""
 			for deadline := time.Now().Add(10 * time.Minute); got.Status != "live" && got.Status != "failed"; time.Sleep(3 * time.Second) {
 				if time.Now().After(deadline) {
@@ -66,6 +66,7 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 			t.Logf("the Deployment Log:\n%s", log)
 			return log
 		}
+		deploy := func() (log string) { t.Helper(); return deployApp(app.ID) }
 		log := deploy()
 		if got.Status != "live" || !strings.Contains(log, "==> building on the Build Node") {
 			t.Fatalf("the Deployment ended %s %q, want live, built on the Build Node", got.Status, got.Error)
@@ -106,6 +107,7 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 		if second := pulled(t, log); second >= first {
 			t.Errorf("the second pull moved %d B, the first %d B; want fewer, the App Node having the layers", second, first)
 		}
+		deployOnAnAddedAppNode(t, a, d, deployApp, &got, got.Image)
 
 		// As if Pantalan's pins had moved: BuildKit on an older image, its
 		// state kept, and the registry on an image not its pin.
@@ -162,6 +164,81 @@ func TestABuildRunsOnTheBuildNodeAndItsImageRunsOnTheAppNode(t *testing.T) {
 	})
 }
 
+// deployment is a Deployment as the API answers it.
+type deployment struct {
+	Status, Image, Error string
+}
+
+// deployOnAnAddedAppNode deploys an App twice on an App Node added to a,
+// with deploy, which leaves how each ended in got. other is another App's
+// image, still in the Build Node's registry.
+func deployOnAnAddedAppNode(t *testing.T, a appNode, d Distro, deploy func(appID string) string, got *deployment, other string) {
+	t.Helper()
+	c := substrate.Boot(t, d, Bare)
+	trustPantalan(t, c, "root", a.publicKey(t), false)
+	if _, done := a.addNode(t, c, "app", "root", ""); done != "ready" {
+		t.Fatalf("the App Node's setup ended %q, want ready", done)
+	}
+	var nodes []struct{ ID, Address string }
+	mustJSON(t, a.api(t, "GET", "/api/v1/nodes", ""), &nodes)
+	i := slices.IndexFunc(nodes, func(n struct{ ID, Address string }) bool { return n.Address == c.Addr() })
+	if i < 0 {
+		t.Fatalf("GET /api/v1/nodes lists no App Node at %s", c.Addr())
+	}
+	// A layer big enough that its pull can be watched from the Node.
+	const repo = "/var/lib/pantalan/there"
+	sh(t, a, `runuser -u pantalan -- sh -c 'set -e
+		git init -q -b main "$0" && cd "$0"
+		printf "FROM busybox:1.37\nRUN dd if=/dev/urandom of=/big bs=1M count=200\nCMD [\"httpd\", \"-f\", \"-p\", \"8080\"]\n" >Dockerfile
+		git add Dockerfile && git -c user.name=t -c user.email=t@example.test commit -qm there' `+repo)
+	var project, app struct {
+		ID string `json:"id"`
+	}
+	mustJSON(t, a.api(t, "POST", "/api/v1/projects", `{"name":"there","node_id":"`+nodes[i].ID+`"}`), &project)
+	body, _ := json.Marshal(map[string]any{"project_id": project.ID, "name": "there", "repo_url": repo, "port": 8080})
+	mustJSON(t, a.api(t, "POST", "/api/v1/apps", string(body)), &app)
+
+	// As the Node agent would, with its secret: once the pull runs, which
+	// the registry's version check answering 200 says, ask for the other
+	// App's image.
+	name, tag, _ := strings.Cut(other, ":")
+	sh(t, c, `cat >/root/probe.sh <<'EOF'
+conf() { sed -n "s/^$1=//p" /etc/pantalan/agent.conf; }
+server=$(conf server) secret=$(conf secret)
+ask() { curl -ks -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $secret" "https://$server/node-agent/registry/v2/$1"; }
+echo "before $(ask '')"
+until [ "$(ask '')" = 200 ]; do sleep 0.05; done
+echo "other $(ask '`+name+`/manifests/`+tag+`')"
+echo "running $(ask '')"
+EOF
+		nohup sh /root/probe.sh >/root/probe.log 2>&1 </dev/null &`)
+	log := deploy(app.ID)
+	if got.Status != "live" || !strings.Contains(log, "==> building on the Build Node") || strings.Contains(log, "==> sending the image") {
+		t.Fatalf("the Deployment on the added App Node ended %s %q, want live, built on the Build Node and pulled, not sent", got.Status, got.Error)
+	}
+	if out := sh(t, c, "cat /root/probe.log"); out != "before 403\nother 403\nrunning 200" {
+		t.Errorf("asked with the App Node's secret, the registry answered %q; want nothing before the pull, and another App's image refused while it runs", out)
+	}
+	if out := sh(t, a, "docker image ls -q "+got.Image); out != "" {
+		t.Errorf("Pantalan's Node has the image %s, want it only on the App Node it runs on", out)
+	}
+	if tags := sh(t, c, "docker image ls --format '{{.Repository}}:{{.Tag}}'"); tags != got.Image {
+		t.Errorf("the added App Node has the images %q, want only %s", tags, got.Image)
+	}
+	first := pulled(t, log)
+
+	log = deploy(app.ID)
+	if got.Status != "live" {
+		t.Fatalf("the second Deployment on the added App Node ended %s %q, want live", got.Status, got.Error)
+	}
+	if second := pulled(t, log); second >= first {
+		t.Errorf("the second pull on the added App Node moved %d B, the first %d B; want fewer, the Node having the layers", second, first)
+	}
+	if out := sh(t, c, "ss -Htlnp 'src 127.0.0.1' | grep -c pantalan || true"); out != "0" {
+		t.Errorf("the Node agent still listens on %s ports of its loopback, want none once no pull runs", out)
+	}
+}
+
 // The digests BuildKit and the registry are pinned to in
 // internal/build/build_node.go.
 const (
@@ -173,7 +250,7 @@ const (
 // registry moved.
 func pulled(t *testing.T, log string) uint64 {
 	t.Helper()
-	m := regexp.MustCompile(`(?m)^==> pulling the image from the Build Node \S+'s registry took \S+: (.+)$`).FindStringSubmatch(log)
+	m := regexp.MustCompile(`(?m)^==> pulling the image from the Build Node \S+'s registry(?: on the App Node \S+)? took \S+: (.+)$`).FindStringSubmatch(log)
 	if m == nil {
 		t.Fatal("the Deployment Log doesn't say what the pull from the Build Node's registry moved")
 	}

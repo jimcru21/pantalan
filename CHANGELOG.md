@@ -50,6 +50,12 @@ a minor release may break the API.
   it lacks cross: unchanged base layers no longer do on every
   Deployment (ADR 0019). The Deployment Log says how long the pull took
   and what it moved. A failed push or pull fails the Deployment.
+- With a Build Node, an App on an added App Node is pulled by that Node's
+  own Docker from the Build Node's registry, through Pantalan, so only
+  the layers it lacks cross its link and the image never lands on this
+  Node, which used to send it all of it on every Deployment. A failed
+  pull fails the Deployment. Without a Build Node, this Node still sends
+  the image.
 
 ## [0.10.0] - 2026-12-17
 

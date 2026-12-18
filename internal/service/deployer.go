@@ -31,8 +31,8 @@ type DeployerDeps struct {
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
-	// Runtime is the first Node's, which builds; Runtimes every App
-	// Node's.
+	// Runtime is the first Node's, which builds when there is no Build
+	// Node; Runtimes every App Node's.
 	Runtime  Runtime
 	Runtimes *Runtimes
 	Health   HealthChecker
@@ -221,10 +221,11 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	if err := d.building(ctx, app, dep, rt, logs); err != nil {
+	pulled, err := d.building(ctx, app, dep, node, rt, logs)
+	if err != nil {
 		return err
 	}
-	if dep.BuildType != domain.BuildImage && node.Added() {
+	if !pulled && node.Added() {
 		if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
 			return err
 		}
@@ -397,31 +398,31 @@ func notCancellable(dep domain.Deployment) error {
 // errBuildLimit ends a Deployment's building stage that ran past BuildLimit.
 var errBuildLimit = errors.New("the build time limit passed")
 
-// building pulls dep's Image into rt, or fetches and builds its
-// repository, within BuildLimit: one that runs longer is stopped and
-// fails with the time-limit message.
-func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, rt Runtime, logs io.Writer) error {
+// building pulls dep's Image into rt, node's Docker, or fetches and
+// builds its repository, within BuildLimit: one that runs longer is
+// stopped and fails with the time-limit message. pulled says rt has the
+// image: it pulled it, from the Image's registry or the Build Node's.
+func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer) (pulled bool, err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	clock := startBuildClock(d.deps.BuildLimit, func() { cancel(errBuildLimit) })
 	defer clock.timer.Stop()
-	var err error
 	if dep.BuildType == domain.BuildImage {
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
 		var digest string
 		if digest, err = rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs); err == nil {
-			dep.Commit = digest
+			dep.Commit, pulled = digest, true
 		} else {
 			err = fmt.Errorf("pull: %w", err)
 		}
 	} else {
-		err = d.build(ctx, app, dep, logs, clock)
+		pulled, err = d.build(ctx, app, dep, node, rt, logs, clock)
 	}
 	if err != nil && context.Cause(ctx) == errBuildLimit {
-		return fmt.Errorf("the build took longer than %s, its time limit", limitText(d.deps.BuildLimit))
+		err = fmt.Errorf("the build took longer than %s, its time limit", limitText(d.deps.BuildLimit))
 	}
-	return err
+	return pulled, err
 }
 
 // limitText is limit as the time-limit message says it: 1h0m0s reads
@@ -572,11 +573,12 @@ func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error
 }
 
 // build fetches dep.Ref of dep's repository and builds it into
-// dep.Image as dep's Source says, recording the commit it built.
-func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer, clock *buildClock) error {
+// dep.Image as dep's Source says, recording the commit it built. pulled
+// says rt, node's Docker, has pulled it from the Build Node's registry.
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, clock *buildClock) (pulled bool, err error) {
 	builder, ok := d.deps.Builders[dep.BuildType]
 	if !ok {
-		return fmt.Errorf("no builder for build type %q", dep.BuildType)
+		return false, fmt.Errorf("no builder for build type %q", dep.BuildType)
 	}
 
 	dir := d.buildDir(dep.ID)
@@ -589,7 +591,7 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	fmt.Fprintf(logs, "==> fetching %s at %s\n", dep.RepoURL, dep.Ref)
 	commit, err := d.fetch(ctx, dep.RepoURL, dep.Ref, dir)
 	if err != nil {
-		return fmt.Errorf("fetch source: %w", err)
+		return false, fmt.Errorf("fetch source: %w", err)
 	}
 	dep.Commit = commit
 	dep.Image = localImage(app.ID, dep.ID)
@@ -598,16 +600,16 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	req := BuildRequest{
 		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
-		pause: clock.pause,
+		Node: node, Runtime: rt, pulled: func() { pulled = true }, pause: clock.pause,
 	}
 	start, paused := time.Now(), clock.pausedFor()
 	err = builder.Build(ctx, req)
 	took := time.Since(start) - (clock.pausedFor() - paused)
 	fmt.Fprintf(logs, "==> the build took %s\n", took.Round(100*time.Millisecond))
 	if err != nil {
-		return fmt.Errorf("build: %w", err)
+		return false, fmt.Errorf("build: %w", err)
 	}
-	return nil
+	return pulled, nil
 }
 
 // fetch checks out ref of repoURL into dir. A GitHub repo whose owner

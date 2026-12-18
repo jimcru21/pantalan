@@ -24,7 +24,7 @@ type Deps struct {
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
 	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
-	// at NodeAgentPath.
+	// at NodeAgentPath, and under its /registry/ for an App Node's pulls.
 	NodeAgents http.Handler
 	// DashboardPort is the Dashboard listener's port: an added Node's
 	// Node agent connects to it unless the Admin says otherwise.
@@ -220,6 +220,7 @@ func NewHandler(deps Deps) http.Handler {
 	// Authenticated by a Node's secret, and by nothing else; a Node's
 	// secret opens nothing else.
 	mux.Handle("GET "+NodeAgentPath, deps.NodeAgents)
+	mux.Handle(NodeAgentPath+"/registry/", deps.NodeAgents)
 	// Authenticated by HMAC signature, not the admin token.
 	mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
 	// No other path under /webhooks/ is a Dashboard page.

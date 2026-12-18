@@ -188,11 +188,21 @@ lines, then how much crossed the link, and then
 `==> pulling the image from the Build Node <its hostname>'s registry`
 and how long that pull took and how much it moved.
 
-- **Only the layers this Node lacks come back.** The build pushes its
+- **Only the layers the App Node lacks cross.** The build pushes its
   image to a registry (zot) on the Build Node, listening on its loopback
   only, and this Node pulls it from there through the Node agent's link,
   so unchanged base layers cross once (ADR 0019). The registry deletes
   each image a day after its push.
+- **An App on another App Node** is pulled by that Node's own Docker, and
+  its image never lands on this Node. For the length of the pull its Node
+  agent listens on a port of that Node's loopback and passes each request
+  on to Pantalan at the address it already connects to, so no port needs
+  opening; Pantalan lets it read that App's image and nothing else. The
+  Deployment Log's lines then end `on the App Node <name>`. The pull waits
+  for that Node's Node agent as a build does for the Build Node's. A
+  failed pull fails the Deployment, and the live one keeps serving.
+  Without a Build Node, this Node builds the image and sends all of it to
+  the other App Node on every Deployment.
 - **When the Build Node can't be reached**, a Deployment fails with
   `the Build Node <name> can't be reached: its Node agent isn't connected`
   in its Deployment Log and the usual Notification, and nothing is built

@@ -179,6 +179,11 @@ type NodeLink interface {
 	// DialLoopback opens a connection to port on the Node's loopback, as
 	// DialDocker does.
 	DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error)
+	// RelayRegistry has an added App Node's Node agent listen at addr, a
+	// free port of its Node's loopback, until ctx ends, and pass each
+	// request there on to Pantalan, for the Build Node's registry (see
+	// RegistryPull).
+	RelayRegistry(ctx context.Context) (addr string, err error)
 	// Read is what the Node agent reads of its Node now.
 	Read(ctx context.Context) (NodeAgentReading, error)
 	// Remove tells the Node agent its Node is removed: it takes itself
@@ -356,6 +361,12 @@ type BuildRequest struct {
 	DockerContext  string
 	BuildStage     string
 	Env            map[string]string
+	// Node is the App Node the image is for, and Runtime its Docker: a
+	// build on the Build Node has it pulled there.
+	Node    domain.Node
+	Runtime Runtime
+	// pulled, when set, is called once Node has the image, pulled there.
+	pulled func()
 	// pause stops the build time limit's clock until resume; nil stops
 	// none.
 	pause func() (resume func())

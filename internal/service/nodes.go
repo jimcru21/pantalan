@@ -56,6 +56,9 @@ type NodeService struct {
 	// registryReceived are the bytes ServeBuildNodeRegistry has moved
 	// from the Build Node's registry over its link.
 	registryReceived atomic.Int64
+	// pulls are the pulls from the Build Node's registry running on added
+	// App Nodes.
+	pulls map[*RegistryPull]struct{}
 	// connected hears of each Node agent that connects; set before any
 	// does.
 	connected func(linked context.Context, id string)
@@ -77,7 +80,7 @@ func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents Nod
 	if agents.After == nil {
 		agents.After = time.After
 	}
-	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}, linked: map[string]context.CancelFunc{}, pinned: pinned, refreshing: map[string]bool{}, refreshes: make(chan string, 1)}
+	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), gates: map[string]*semaphore.Weighted{}, linked: map[string]context.CancelFunc{}, pinned: pinned, refreshing: map[string]bool{}, refreshes: make(chan string, 1), pulls: map[*RegistryPull]struct{}{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {

@@ -77,7 +77,7 @@ type Agent struct {
 	mu       sync.Mutex
 	removing bool           // once Pantalan has removed the Node
 	replaced string         // the binary it swapped in, once it has
-	streams  sync.WaitGroup // connections to the Node's Docker
+	streams  sync.WaitGroup // connections to the Node's Docker and loopback, and registry relays
 	domains
 }
 
@@ -147,31 +147,11 @@ func (a *Agent) Run(ctx context.Context) {
 // connect makes one link and serves it until it drops. connected reports
 // whether Pantalan took the link.
 func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
-	dial := a.Dial
-	if dial == nil {
-		dial = (&net.Dialer{Timeout: 30 * time.Second}).DialContext
-	}
-	raw, err := dial(ctx, "tcp", a.Server)
+	raw, err := a.dial(ctx, "tcp", a.Server)
 	if err != nil {
 		return false, err
 	}
-	host, _, _ := net.SplitHostPort(a.Server)
-	conn := tls.Client(raw, &tls.Config{
-		ServerName: host,
-		// Not skipped: VerifyConnection checks the certificate is for
-		// Pantalan's key, which the handshake proves the server holds.
-		// The chain and names can't be checked: the certificate is
-		// self-signed, and the address may be one it doesn't name.
-		InsecureSkipVerify: true,
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if len(cs.PeerCertificates) == 0 || !a.Trusts(cs.PeerCertificates[0]) {
-				return errNotPantalan
-			}
-			return nil
-		},
-		NextProtos: []string{"http/1.1"}, // an upgrade needs HTTP/1.1
-		MinVersion: tls.VersionTLS12,
-	})
+	conn := tls.Client(raw, a.tlsConfig())
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	defer conn.Close()
@@ -218,6 +198,36 @@ func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
 	return true, srv.Serve(ln)
 }
 
+// dial opens a TCP connection to Pantalan.
+func (a *Agent) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if a.Dial != nil {
+		return a.Dial(ctx, network, addr)
+	}
+	return (&net.Dialer{Timeout: 30 * time.Second}).DialContext(ctx, network, addr)
+}
+
+// tlsConfig is how the Node agent talks to Pantalan, and to no other
+// server.
+func (a *Agent) tlsConfig() *tls.Config {
+	host, _, _ := net.SplitHostPort(a.Server)
+	return &tls.Config{
+		ServerName: host,
+		// Not skipped: VerifyConnection checks the certificate is for
+		// Pantalan's key, which the handshake proves the server holds.
+		// The chain and names can't be checked: the certificate is
+		// self-signed, and the address may be one it doesn't name.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || !a.Trusts(cs.PeerCertificates[0]) {
+				return errNotPantalan
+			}
+			return nil
+		},
+		NextProtos: []string{"http/1.1"}, // an upgrade needs HTTP/1.1
+		MinVersion: tls.VersionTLS12,
+	}
+}
+
 // hostname is the one the Node reports, read as the host sampler reads it.
 func (a *Agent) hostname() string {
 	b, _ := os.ReadFile(filepath.Join(a.ProcRoot, "sys", "kernel", "hostname"))
@@ -228,6 +238,7 @@ func (a *Agent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /docker", a.docker)
 	mux.HandleFunc("POST "+loopbackPath, a.loopback)
+	mux.HandleFunc("POST "+relayPath, a.relayRegistry)
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
@@ -401,17 +412,25 @@ func (a *Agent) loopback(w http.ResponseWriter, r *http.Request) {
 	a.bridge(w, r, "tcp", net.JoinHostPort("127.0.0.1", port), "port "+port)
 }
 
+// carry counts a stream in a.streams, unless the Node has been removed:
+// it then answers w so, and returns false.
+func (a *Agent) carry(w http.ResponseWriter) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.removing {
+		http.Error(w, "the Node has been removed", http.StatusGone)
+		return false
+	}
+	a.streams.Add(1)
+	return true
+}
+
 // bridge connects the stream to addr on network, what, both ways, until
 // it ends the stream or Pantalan does.
 func (a *Agent) bridge(w http.ResponseWriter, r *http.Request, network, addr, what string) {
-	a.mu.Lock()
-	if a.removing {
-		a.mu.Unlock()
-		http.Error(w, "the Node has been removed", http.StatusGone)
+	if !a.carry(w) {
 		return
 	}
-	a.streams.Add(1)
-	a.mu.Unlock()
 	defer a.streams.Done()
 	d, err := (&net.Dialer{}).DialContext(r.Context(), network, addr)
 	if err != nil {

@@ -13,8 +13,9 @@ import (
 
 // A Project runs on the App Node it was created on: its Apps' containers
 // run in that Node's Docker, reached through its Node agent's link. Builds
-// stay where they are, and a built image is sent to the App Node through
-// Pantalan.
+// stay where they are: an image built on Pantalan's Node is sent to the App
+// Node through Pantalan, and one built on the Build Node is pulled there
+// (app_node_pull_test.go).
 
 // readyAppNode adds a ready App Node named hostname whose Node agent is
 // connected, and returns its ID, its Docker's socket and its agent.
@@ -101,30 +102,6 @@ func TestAnImageAppInAProjectOnAnAddedAppNodePullsThereWithItsOwnLogin(t *testin
 	}
 	if len(b.containersOf(app)) != 1 || len(s.runtime.containersOf(app)) != 0 {
 		t.Errorf("containers: %v on node-b, %v on the first Node; want the App's on node-b only", b.containersOf(app), s.runtime.containersOf(app))
-	}
-}
-
-func TestWithABuildNodeAnAppOnAnAddedAppNodeIsBuiltThereAndItsImageSentToTheAppNode(t *testing.T) {
-	s := newSeam(t)
-	s.readyBuildNode("build-1")
-	node, _, _ := s.readyAppNode("node-b")
-	s.onNode(node)
-	app := s.createApp("shop")
-
-	id, status, failure := s.deployed(app)
-
-	if status != "live" {
-		t.Fatalf("the Deployment = %s %q, want live", status, failure)
-	}
-	if len(s.nodeBuilder.requests()) != 1 || len(s.builder.requests()) != 0 {
-		t.Errorf("builds: %d on the Build Node, %d on the first Node; want the one on the Build Node", len(s.nodeBuilder.requests()), len(s.builder.requests()))
-	}
-	if images := s.appNode(node).images(); !slices.Contains(images, "pantalan/"+app+":"+id) {
-		t.Errorf("images on node-b = %v, want the built one", images)
-	}
-	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", pullingFromTheRegistry, "==> sending the image to the App Node node-b")
-	if images := s.runtime.images(); len(images) != 0 {
-		t.Errorf("images on the first Node = %v, want none once sent", images)
 	}
 }
 

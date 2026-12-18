@@ -278,13 +278,13 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
-	registry := ""
+	relay := ""
 	if e.BuildNodeRegistryRelay != "" {
 		var err error
 		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
 			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
 		}
-		registry = buildNodeRegistry.Addr().String()
+		relay = buildNodeRegistry.Addr().String()
 	}
 	started := false
 	defer func() {
@@ -297,7 +297,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Deployments:   store,
 		Source:        e.Source,
 		GitHub:        github,
-		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, registry, runtime),
+		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
 		Runtime:       runtime,
 		Runtimes:      runtimes,
 		Health:        e.Health,
