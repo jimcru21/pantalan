@@ -156,7 +156,7 @@ hour, while it lasts.
    Deployer's clock and ask the Runtime whether it is still running. On
    failure, remove it. The old one keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
-   remove every route to the previous one, then mark the previous
+   which leaves no route to the previous one, then mark the previous
    deployment **superseded** and remove its container. Last, delete the
    files of each Volume that was removed when the new container started
    and still is.
@@ -773,8 +773,8 @@ Dashboard shows as where to point its Domains' DNS.
   ([ADR 0020](adr/0020-modules-reach-an-app-node-through-one-seam.md)):
   `localNode`, the ports of the Node Pantalan is installed on, and
   `linkNode`, an added App Node through its Node agent's link. Behind it are
-  its Docker, its Certificates and the wait for a new Deployment's upstream
-  to answer. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
+  its Docker, its Certificates, the wait for a new Deployment's upstream
+  to answer and the serving of its Domains. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
   and Usage reader) with the Node as stored, and `AppNodes.Project` a
   Project's; an added one's is reached through `Link.DialDocker` and made
   once per Node. The Deployer, the Databases, the admin tools, Usage and
@@ -788,13 +788,19 @@ Dashboard shows as where to point its Domains' DNS.
   it: `docker save` there piped into `docker load` on the App Node, logged
   as `==> sending the image to the App Node <name>`, and removed from the
   first Node.
-- **Domains.** Each added App Node's Node agent runs a proxy of its own on
-  ports 80 and 443 and gets its Domains' Certificates itself. Pantalan
-  sends it its whole table (`NodeDomain`s: the Domains of the Apps live
-  there, and those of its Projects' Apps not live anywhere, for their
-  Certificates) on each change and each time it connects, since it keeps
-  them in memory only. Health checks run on the Node, where the
-  upstream is on its loopback.
+- **Domains.** `Serving` hands an App Node its whole table
+  (`NodeDomain`s: the Domains of the Apps live there, and those of its
+  Projects' Apps not live anywhere, for their Certificates) on each
+  change, the same way whichever Node it is (`AppNode.ServeDomains`).
+  On the first Node, `localNode` turns the table into the proxy's routes
+  and redirects, and removes the ones of the table before that aren't in
+  it. It removes no other route, so the Dashboard Domain's, which
+  `DashboardDomainService` sets on the same proxy, stays. Each added App
+  Node's Node agent runs a proxy of its own on ports 80 and 443 and gets
+  its Domains' Certificates itself. `linkNode` sends it the table, and it
+  gets it again each time it connects, since it keeps it in memory only;
+  one that isn't connected is skipped until then. Health checks run on
+  the Node, where the upstream is on its loopback.
 - **Where a Domain is served.** `service.Serving` is the module that
   answers it, and updates what follows when it changes. Callers say
   what happened to an App: its Domains changed (`ChangeDomains`, from

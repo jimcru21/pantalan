@@ -161,7 +161,7 @@ func (noCertificates) Discard(context.Context, string, domain.CertificateAuthori
 // appNodes is the lookup of the only App Node here, the first one.
 func (h *harness) appNodes() *service.AppNodes {
 	nodes := service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After))
-	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}, Health: h.health, Certificates: noCertificates{}})
+	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}, Health: h.health, Router: h.router, Certificates: noCertificates{}})
 }
 
 func (h *harness) wire() {
@@ -171,7 +171,7 @@ func (h *harness) wire() {
 	if h.builder != nil {
 		builder = h.builder
 	}
-	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, Router: h.router, Log: slog.New(slog.DiscardHandler)})
+	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, AppNodes: h.appNodes(), Log: slog.New(slog.DiscardHandler)})
 	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.serving.Follow(h.certs, h.dns)
@@ -400,7 +400,6 @@ type fakeRouter struct{ routes map[string]string }
 func (r *fakeRouter) SetRoute(host, _, upstream string)     { r.routes[host] = upstream }
 func (r *fakeRouter) SetRedirect(host, target string)       { r.routes[host] = "redirect:" + target }
 func (r *fakeRouter) RemoveRoute(host string)               { delete(r.routes, host) }
-func (*fakeRouter) RemoveRoutesTo(string)                   {}
 func (r *fakeRouter) ServeDashboard(host string)            { r.routes[host] = "dashboard" }
 func (*fakeRouter) TakeTraffic() map[string]service.Traffic { return nil }
 

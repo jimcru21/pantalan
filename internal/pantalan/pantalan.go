@@ -247,7 +247,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}
-	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, Health: e.Health, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, Health: e.Health, Router: e.Router, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -269,7 +269,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.PublicIP != nil {
 		firstNodeIP = e.PublicIP.IP
 	}
-	serving := service.NewServing(service.ServingDeps{Apps: store, Projects: store, Router: e.Router, Nodes: nodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
+	serving := service.NewServing(service.ServingDeps{Apps: store, Projects: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
 	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, Nodes: nodes, Serving: serving, FirstNodeIP: firstNodeIP, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	serving.Follow(certificates, dns)
