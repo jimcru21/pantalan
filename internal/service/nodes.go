@@ -335,12 +335,14 @@ func (s *NodeService) Status(ctx context.Context, n domain.Node) (NodeStatus, No
 	return r.Node.Status(), r
 }
 
+// link is Node id's Node agent's, ErrNotConnected while it isn't
+// connected.
 func (s *NodeService) link(id string) (NodeLink, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	link, ok := s.links[id]
 	if !ok {
-		return nil, fmt.Errorf("Node %s can't be reached: its Node agent isn't connected", id)
+		return nil, fmt.Errorf("Node %s can't be reached: %w", id, ErrNotConnected)
 	}
 	return link, nil
 }

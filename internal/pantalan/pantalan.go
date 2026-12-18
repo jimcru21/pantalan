@@ -310,7 +310,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:         e.SettleAfter,
 		BuildLimit:    e.BuildLimit,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Nodes: nodes, Log: log, Now: e.Now})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Log: log, Now: e.Now})
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"sync"
 	"time"
 
@@ -23,6 +24,9 @@ type AppNode interface {
 	// WaitHealthy waits until upstream, on its loopback, answers HTTP
 	// (HealthChecker).
 	WaitHealthy(ctx context.Context, upstream string) error
+	// DialLoopback opens a connection to upstream, on its loopback, which
+	// lasts until it is closed; ctx only dials it.
+	DialLoopback(ctx context.Context, upstream string) (net.Conn, error)
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
@@ -180,6 +184,10 @@ func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 	return n.health.Wait(ctx, upstream)
 }
 
+func (n localNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "tcp", upstream)
+}
+
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
 	return n.router.TakeTraffic(), nil
 }
@@ -223,19 +231,14 @@ func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
 // fails at once (ErrNotConnected). A short call is given up after
 // nodeReadTimeout, set here and by no caller. Waiting for an upstream, and
 // obtaining or requesting a Certificate, may take long: they run until
-// their caller's ctx ends.
+// their caller's ctx ends. A connection to its loopback lasts until it is
+// closed.
 type linkNode struct {
 	appNodes *AppNodes
 	id       string
 }
 
-func (n linkNode) link() (NodeLink, error) {
-	link, err := n.appNodes.nodes.link(n.id)
-	if err != nil {
-		return nil, fmt.Errorf("Node %s can't be reached: %w", n.id, ErrNotConnected)
-	}
-	return link, nil
-}
+func (n linkNode) link() (NodeLink, error) { return n.appNodes.nodes.link(n.id) }
 
 func (n linkNode) Docker() (NodeDocker, error) {
 	a := n.appNodes
@@ -258,6 +261,10 @@ func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
 		return err
 	}
 	return link.WaitHealthy(ctx, upstream)
+}
+
+func (n linkNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
+	return n.appNodes.nodes.DialLoopback(ctx, n.id, upstream)
 }
 
 func (n linkNode) TakeTraffic(ctx context.Context) (map[string]Traffic, error) {

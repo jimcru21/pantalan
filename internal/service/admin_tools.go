@@ -38,10 +38,9 @@ type AdminToolDeps struct {
 	Databases DatabaseRepository
 	// Projects give phpMyAdmin its Project's Upload limit.
 	Projects ProjectRepository
-	// AppNodes run each Project's tools on its App Node, and Nodes reach
-	// those on an added one.
+	// AppNodes run each Project's tools on its App Node, and reach them
+	// there.
 	AppNodes *AppNodes
-	Nodes    *NodeService
 	Log      *slog.Logger
 	// Now is the clock a tool's idle time is measured by; nil means
 	// time.Now.
@@ -74,7 +73,7 @@ type toolKey struct {
 // adminTool is what Pantalan knows of a Project's tool: where it
 // answers, or that it is being started, or why its start failed.
 type adminTool struct {
-	node     domain.Node // the App Node it runs on, once known
+	node     string // the ID of the App Node it runs on, once known
 	upstream string
 	starting bool
 	err      error
@@ -164,7 +163,7 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 		return nil, err
 	}
 	rt := d.Runtime
-	t.node = node
+	t.node = node.ID
 	p, err := s.deps.Projects.GetProject(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -192,17 +191,16 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 // DialContext does; the address it is given is ignored.
 type AdminToolDial func(ctx context.Context, network, addr string) (net.Conn, error)
 
-// dial connects to t at its upstream on its App Node: through the Node
-// agent's link on an added one. s.mu must be held.
+// dial connects to t at its upstream on its App Node's loopback. s.mu
+// must be held.
 func (s *AdminToolService) dial(t *adminTool) AdminToolDial {
-	node, upstream := t.node, t.upstream
-	if !node.Added() {
-		return func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, upstream)
-		}
-	}
+	id, upstream := t.node, t.upstream
 	return func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return s.deps.Nodes.DialLoopback(ctx, node.ID, upstream)
+		node, err := s.deps.AppNodes.Reach(id)
+		if err != nil {
+			return nil, err
+		}
+		return node.DialLoopback(ctx, upstream)
 	}
 }
 
