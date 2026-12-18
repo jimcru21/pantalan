@@ -222,11 +222,28 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	pulled, err := d.building(ctx, app, dep, node, rt, logs)
+	release := func() {}
+	defer func() { release() }()
+	// takeShare takes a share of an added App Node's gate, just before its
+	// Docker is first used, so a Node refresh there waits for the run's end.
+	takeShare := func(ctx context.Context) error {
+		if !node.Added() {
+			return nil
+		}
+		done, err := d.deps.Nodes.takeShare(ctx, node.ID, "the App Node "+node.Name, logs)
+		if err == nil {
+			release = done
+		}
+		return err
+	}
+	pulled, err := d.building(ctx, app, dep, node, rt, logs, takeShare)
 	if err != nil {
 		return err
 	}
 	if !pulled && node.Added() {
+		if err := takeShare(ctx); err != nil {
+			return err
+		}
 		if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
 			return err
 		}
@@ -402,13 +419,20 @@ var errBuildLimit = errors.New("the build time limit passed")
 // building pulls dep's Image into rt, node's Docker, or fetches and
 // builds its repository, within BuildLimit: one that runs longer is
 // stopped and fails with the time-limit message. pulled says rt has the
-// image: it pulled it, from the Image's registry or the Build Node's.
-func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer) (pulled bool, err error) {
+// image: it pulled it, from the Image's registry or the Build Node's,
+// having called takeShare first, whose wait BuildLimit doesn't count.
+func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, takeShare func(context.Context) error) (pulled bool, err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	clock := startBuildClock(d.deps.BuildLimit, func() { cancel(errBuildLimit) })
 	defer clock.timer.Stop()
-	if dep.BuildType == domain.BuildImage {
+	take := func(ctx context.Context) error {
+		defer clock.pause()()
+		return takeShare(ctx)
+	}
+	if dep.BuildType != domain.BuildImage {
+		pulled, err = d.build(ctx, app, dep, node, rt, logs, clock, take)
+	} else if err = take(ctx); err == nil {
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
 		var digest string
@@ -417,8 +441,6 @@ func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Dep
 		} else {
 			err = fmt.Errorf("pull: %w", err)
 		}
-	} else {
-		pulled, err = d.build(ctx, app, dep, node, rt, logs, clock)
 	}
 	if err != nil && context.Cause(ctx) == errBuildLimit {
 		err = fmt.Errorf("the build took longer than %s, its time limit", limitText(d.deps.BuildLimit))
@@ -440,8 +462,9 @@ func limitText(limit time.Duration) string {
 }
 
 // buildClock times a Deployment's building stage against BuildLimit,
-// not counting the time it is paused: while its build waits for the
-// Build Node to be brought up to date, which is queueing, not building.
+// not counting the time it is paused: while it waits for the Build Node
+// or its App Node to be brought up to date, which is queueing, not
+// building.
 type buildClock struct {
 	timer *time.Timer
 
@@ -575,8 +598,9 @@ func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error
 
 // build fetches dep.Ref of dep's repository and builds it into
 // dep.Image as dep's Source says, recording the commit it built. pulled
-// says rt, node's Docker, has pulled it from the Build Node's registry.
-func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, clock *buildClock) (pulled bool, err error) {
+// says rt, node's Docker, has pulled it from the Build Node's registry,
+// having called takeShare first.
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, clock *buildClock, takeShare func(context.Context) error) (pulled bool, err error) {
 	builder, ok := d.deps.Builders[dep.BuildType]
 	if !ok {
 		return false, fmt.Errorf("no builder for build type %q", dep.BuildType)
@@ -601,7 +625,7 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	req := BuildRequest{
 		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
-		Node: node, Runtime: rt, pulled: func() { pulled = true }, pause: clock.pause,
+		Node: node, Runtime: rt, takeShare: takeShare, pulled: func() { pulled = true }, pause: clock.pause,
 	}
 	start, paused := time.Now(), clock.pausedFor()
 	err = builder.Build(ctx, req)

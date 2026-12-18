@@ -270,13 +270,14 @@ copies Pantalan's binary over SSH.
 
 ### Node refresh of added Nodes
 
-Once a day, on a timer of its own so that waiting for builds never holds up
-the rest of the daily maintenance, Pantalan runs a **Node refresh** of each
-added Node whose Node agent is connected, so you never sign in to patch it.
-It upgrades Docker's packages, and on the Build Node it then replaces
-BuildKit and the registry when either runs another version than the one
-Pantalan pins (keeping BuildKit's build cache and the registry's
-storage). For Docker's packages the Node agent runs, as root:
+Once a day, on a timer of its own so that waiting for builds and
+Deployments never holds up the rest of the daily maintenance, Pantalan
+runs a **Node refresh** of each added Node whose Node agent is connected,
+so you never sign in to patch it. It upgrades Docker's packages, and on
+the Build Node it then replaces BuildKit and the registry when either runs
+another version than the one Pantalan pins (keeping BuildKit's build cache
+and the registry's storage). For Docker's packages the Node agent runs, as
+root:
 
 ```sh
 apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -286,6 +287,14 @@ apt-get update && apt-get install --only-upgrade --allow-change-held-packages do
   the Node have ended, and a build that arrives meanwhile waits for it
   (its Deployment Log says `==> waiting for the Build Node to be brought
   up to date`), then runs.
+- **So do Deployments to an added App Node.** A Node refresh there waits
+  for the Deployments pulling or loading their image, starting or being
+  health checked on it, but not for one still building elsewhere. A
+  Deployment that reaches the App Node meanwhile waits for the Node refresh
+  (its Deployment Log says `==> waiting for the App Node <name> to be
+  brought up to date`), then goes on, even when the refresh failed. The
+  wait doesn't count towards the build time limit, and you can cancel the
+  Deployment during it.
 - **Refresh now.** The Build Node's page has a **Refresh now** button
   (`POST /api/v1/nodes/{id}/refresh`) that runs a Node refresh of it at
   once, waiting for builds the same way; the page shows it running, then

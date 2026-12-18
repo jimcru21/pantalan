@@ -120,10 +120,11 @@ hour, while it lasts.
    which kills the docker CLI and so the build on the Build Node too, and
    the Deployment fails with `the build took longer than 1h, its time
    limit`, its Notification sent and its build directory removed as for
-   any failure. Time queued doesn't count, in the queue or at the Build
-   Node's build gate: the clock pauses while a build waits there behind
-   a Node refresh or a replacement of the pinned containers, and the
-   took line leaves that wait out too.
+   any failure. Time queued doesn't count, in the queue or at a Node's
+   gate: the clock pauses while a build waits at the Build Node's behind
+   a Node refresh or a replacement of the pinned containers, or a
+   Deployment at its added App Node's behind a Node refresh, and the
+   took line leaves those waits out too.
    The Admin can cancel a Deployment while it is queued or building
    (`Deployer.Cancel`). A building one is stopped through the same
    context as the limit, with its own cause, so its build stops on the
@@ -710,6 +711,18 @@ Dashboard shows as where to point its Domains' DNS.
   limit doesn't count it. A cancel ends it at once, and a stop of Pantalan
   leaves the Deployment `queued` for the restart, as while an Upgrade
   holds it. Only Deployments wait.
+- **Waiting for a Node refresh.** A Deployment to an added App Node takes a
+  share of that Node's gate (`NodeService.takeShare`) just before it first
+  uses its Docker: before the built image is sent or pulled there, or
+  before an Image App's pull. It gives the share back when its run ends,
+  however it ends. So a Node refresh there waits for the Deployments
+  pulling, loading, starting or being health checked, but never for one
+  still building elsewhere, and a Deployment that arrives while one runs or
+  waits to waits behind it, logging `==> waiting for the App Node <name> to
+  be brought up to date`. It waits while `building`, so a cancel ends the
+  wait at once. A Deployment may wait for its App Node's gate while its
+  build holds a share of the Build Node's, never the other way round, and a
+  Node refresh holds one Node's gate at a time, so they can't deadlock.
 - **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
   Usage reader): the first Node's Docker, or an added Node's Docker
   reached through its Node agent's link (`Link.DialDocker`), made once
@@ -827,9 +840,10 @@ App and `PANTALAN_WORKERS` behave as before; an Image is pulled on the
 App Node as before.
 
 - **Pulls on an added App Node.** Its Docker pulls the image itself, so it
-  never lands on Pantalan's Node. The pull first waits for the App Node's
-  agent as the build did for the Build Node's (`==> waiting for the App
-  Node <name>'s Node agent to ...`). For each pull that agent then listens
+  never lands on Pantalan's Node. The pull first waits for a Node refresh
+  of the App Node (see Waiting for a Node refresh), then for its agent as
+  the build did for the Build Node's (`==> waiting for the App Node
+  <name>'s Node agent to ...`). For each pull that agent then listens
   on a free port of its Node's loopback (`Link.RelayRegistry`, one stream
   that ends with the pull, closing the port) and the same `Runtime.Pull`
   pulls `127.0.0.1:<port>/pantalan/<app>:<deployment>`. The agent passes
@@ -889,7 +903,7 @@ App Node as before.
   pinned, as buildx creates it on its pin; no registry container doesn't).
   When one differs from its pin, the build logs `==> bringing BuildKit and
   the registry on the Build Node <name> to Pantalan's versions, once the
-  builds running there end`, takes the Build Node's whole build gate (the
+  builds running there end`, takes the Build Node's whole gate (the
   one a Node refresh takes: running builds end first, new ones wait, logging `==> waiting for
   the Build Node to be brought up to date`), runs `buildx rm --keep-state`
   and creates the builder again with the same name, so the next build
@@ -897,8 +911,9 @@ App Node as before.
   container is removed and created again, keeping its volume. A failed
   replacement fails the build.
 - **Node refresh** (`NodeService.RunRefreshes`). On its own daily tick
-  each ready, connected added Node, one at a time, takes its whole build
-  gate, has its Node agent upgrade Docker's packages (`/upgrade-docker`)
+  each ready, connected added Node, one at a time, takes its whole gate
+  (builds on the Build Node and Deployments using an App Node's Docker each
+  hold a share), has its Node agent upgrade Docker's packages (`/upgrade-docker`)
   and, on the Build Node, then replaces the pinned containers that differ
   from their pins as above. `POST /api/v1/nodes/{id}/refresh` queues the
   same for the Build Node on that worker, so it never runs twice at once.

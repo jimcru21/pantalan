@@ -138,11 +138,7 @@ func TestABuildThatArrivesDuringRefreshNowWaitsForIt(t *testing.T) {
 	if got := s.do(http.MethodPost, "/api/v1/nodes/"+id+"/refresh", "", withToken(adminToken)); got.status != http.StatusAccepted {
 		t.Fatalf("Refresh now = %d %s, want 202", got.status, got.body)
 	}
-	select {
-	case <-upgrade.began:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the Node refresh never began")
-	}
+	upgrade.waitBegan(t)
 
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
@@ -235,11 +231,7 @@ func TestTheNodeRefreshWaitsForTheBuildRunningOnTheBuildNode(t *testing.T) {
 	if got := s.deploymentStatus(app, dep); got != "live" {
 		t.Errorf("the Deployment is %s, want live", got)
 	}
-	select {
-	case <-upgrade.began:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Docker's upgrade never began once the build had ended")
-	}
+	upgrade.waitBegan(t)
 	close(upgrade.release)
 	s.refreshTicks <- time.Time{} // taken once the upgrade has ended
 	if n := agent.packages.upgraded(); n < 1 {
@@ -284,11 +276,7 @@ func TestABuildThatArrivesDuringTheNodeRefreshWaitsForItThenRuns(t *testing.T) {
 	_, docker, agent := s.readyBuildNode("build-1")
 	upgrade := agent.packages.hold()
 	s.refreshTicks <- time.Time{}
-	select {
-	case <-upgrade.began:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Docker's upgrade never began")
-	}
+	upgrade.waitBegan(t)
 
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")

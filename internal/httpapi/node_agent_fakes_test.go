@@ -336,6 +336,16 @@ func (p *fakePackages) hold() *heldUpgrade {
 	return p.held
 }
 
+// waitBegan waits until a held upgrade has begun.
+func (u *heldUpgrade) waitBegan(t *testing.T) {
+	t.Helper()
+	select {
+	case <-u.began:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Docker's upgrade never began")
+	}
+}
+
 // upgraded is how many times Docker's packages were upgraded.
 func (p *fakePackages) upgraded() int {
 	p.mu.Lock()

@@ -66,6 +66,12 @@ a minor release may break the API.
   connect again. It stays queued while it waits. If the Node agent
   couldn't replace itself, the Deployment fails saying so, where it used
   to run on the old Node agent.
+- A Deployment to an added App Node and that Node's daily Node refresh
+  wait for each other, so Docker is no longer upgraded there while a
+  Deployment pulls or loads its image, starts or is health checked, which
+  could fail it. A Deployment that waits says so in its Deployment Log,
+  can be cancelled meanwhile, and the wait doesn't count towards the
+  build time limit. One still building elsewhere holds no Node refresh up.
 
 ## [0.10.0] - 2026-12-17
 
