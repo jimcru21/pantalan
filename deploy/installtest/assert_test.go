@@ -272,6 +272,7 @@ var fileLayout = []struct{ path, owner, mode, kind string }{
 	{"/usr/local/bin/pantalan", "root:root", "755", "regular file"},
 	{"/usr/local/bin/railpack", "root:root", "755", "regular file"},
 	{"/etc/pantalan/pantalan.env", "root:pantalan", "640", "regular file"},
+	{"/etc/pantalan/installed", "root:root", "644", "regular file"},
 	{"/var/lib/pantalan", "pantalan:pantalan", "750", "directory"},
 	{"/var/lib/pantalan/pantalan.db", "pantalan:pantalan", "600", "regular file"},
 	{"/var/lib/pantalan/tls/key.pem", "pantalan:pantalan", "600", "regular file"},

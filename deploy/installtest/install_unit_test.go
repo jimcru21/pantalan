@@ -167,6 +167,9 @@ func TestSourcingTheInstallerWithTheGuardSetRunsNothing(t *testing.T) {
 // envFile is ENV_FILE under HOST_ROOT.
 const envFile = "etc/pantalan/pantalan.env"
 
+// finishedFile marks, under HOST_ROOT, an install that ran to its end.
+const finishedFile = "etc/pantalan/installed"
+
 // The stubbed host for the Dashboard port cases: SSH on 22 and 2222, perl
 // on 9000, nginx on 8444, and Pantalan itself (an earlier run) on 8443.
 const portHolders = `
@@ -540,14 +543,15 @@ func TestTheFirewallActionFollowsTheModeAndTheHostsFirewall(t *testing.T) {
 	const published = `docker_responds() { return 0; }
 running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/tcp)' 'db (127.0.0.1:5432->5432/tcp)' 'idle ()'; }`
 	for _, c := range []struct {
-		name   string
-		stored string // PANTALAN_FIREWALL
-		stubs  string
-		action string
-		reason string
-		want   []string // in the output
-		warns  []string // in FW_WARNINGS
-		quiet  []string // nowhere in the output
+		name     string
+		stored   string // PANTALAN_FIREWALL
+		finished bool   // an earlier install ran to its end
+		stubs    string
+		action   string
+		reason   string
+		want     []string // in the output
+		warns    []string // in FW_WARNINGS
+		quiet    []string // nowhere in the output
 	}{
 		{name: "off", stored: "off", action: "off", want: []string{"Firewall: off (PANTALAN_FIREWALL=off): left alone."}},
 		{name: "off with a published container", stored: "off", stubs: published, action: "off",
@@ -572,11 +576,20 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 			warns: []string{"ufw's default incoming policy is allow, so ports with no rule are open too. Pantalan leaves your policy as it is; `sudo ufw default deny incoming` changes it."}},
 		{name: "risky host", stubs: "SSH_PORTS=", action: "stage", reason: "no SSH server found",
 			want: []string{"warning: ufw won't be enabled (no SSH server found): its rules will be staged for you to enable after checking SSH"}},
+		{name: "failed install run again", stored: "ufw", action: "enable"},
+		{name: "re-run with ufw off", stored: "ufw", finished: true, action: "leave", want: []string{"Firewall: ufw is off: leaving it off."}},
+		{name: "re-run with ufw off on a risky host", stored: "ufw", finished: true, stubs: "SSH_PORTS=", action: "leave", quiet: []string{"staged"}},
+		{name: "re-run with ufw on", stored: "ufw", finished: true, stubs: "ufw_active() { return 0; }", action: "add"},
+		{name: "re-run with the firewall off", stored: "off", finished: true, action: "off"},
+		{name: "re-run with firewalld", stored: "ufw", finished: true, stubs: `unit_active() { [ "$1" = firewalld.service ]; }`, action: "skip", reason: "firewalld is active"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := map[string]string{}
 			if c.stored != "" {
 				files[envFile] = "PANTALAN_FIREWALL=" + c.stored + "\n"
+			}
+			if c.finished {
+				files[finishedFile] = ""
 			}
 			r := runSourced(t, files, `
 				DASHBOARD_PORT=8443
@@ -608,6 +621,7 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 	// ufw's rules, as `ufw show added` prints them.
 	const (
+		withoutSSH = "ufw allow 80/tcp comment 'pantalan'\nufw allow 443/tcp comment 'pantalan'\nufw allow 8443/tcp comment 'pantalan'\nufw allow 8444/tcp comment 'pantalan'\n"
 		earlierRun = "ufw allow 80/tcp comment 'pantalan'\nufw allow 443/tcp comment 'pantalan'\nufw allow 8443/tcp comment 'pantalan'\nufw allow 8444/tcp comment 'pantalan'\nufw allow 22/tcp comment 'pantalan-ssh'\n"
 		operators  = "ufw allow OpenSSH\nufw allow 443/tcp comment 'web'\nufw deny 3306/tcp\nufw allow from 10.0.0.0/8 to any port 9000 proto tcp\n"
 	)
@@ -618,6 +632,8 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 		dashboard string // default 8443
 		ssh       string // SSH_PORTS; default 22
 		noSSH     bool   // SSH_PORTS empty
+		finished  bool   // an earlier install ran to its end
+		noUfw     bool   // the ufw package isn't installed
 		rules     string
 		line      string
 		// "FW_ADD|FW_ADD_SSH|FW_REMOVE", each as a port set; "||" changes
@@ -653,6 +669,21 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 			line: "ufw NOT enabled (MANAGE_BUILTINS=yes in /etc/default/ufw): rules are staged (unchanged); check SSH, then run: ufw --force enable", plan: "||"},
 		{name: "staged again with changes", action: "stage", reason: "Docker uses its nftables firewall backend", dashboard: "9443", rules: earlierRun,
 			line: "ufw NOT enabled (Docker uses its nftables firewall backend): rules are staged (added 9443, removed 8443); check SSH, then run: ufw --force enable", plan: "9443||8443"},
+		{name: "re-run unchanged", action: "add", finished: true, rules: earlierRun,
+			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
+		{name: "re-run with SSH closed", action: "add", finished: true, rules: withoutSSH,
+			line: "ufw active: allows 80, 443, 8443, 8444; unchanged", plan: "||"},
+		{name: "re-run with SSH limited, on a new Dashboard port", action: "add", finished: true, dashboard: "9443",
+			rules: withoutSSH + "ufw allow from 192.0.2.1 to any port 22 proto tcp comment 'pantalan-ssh'\n",
+			line:  "ufw active: allows 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443"},
+		{name: "re-run with SSH moved", action: "add", finished: true, ssh: "22 2222", rules: earlierRun,
+			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
+		{name: "re-run with ufw off", action: "leave", finished: true, rules: earlierRun,
+			line: "off, and left so (ufw is inactive); rules unchanged", plan: "||"},
+		{name: "re-run with ufw off and SSH closed, on a new Dashboard port", action: "leave", finished: true, dashboard: "9443", rules: withoutSSH,
+			line: "off, and left so (ufw is inactive); added 9443, removed 8443", plan: "9443||8443"},
+		{name: "re-run without ufw", action: "leave", finished: true, noUfw: true,
+			line: "off, and left so (ufw isn't installed)", plan: "||"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dashboard, ssh := c.dashboard, c.ssh
@@ -662,7 +693,16 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 			if ssh == "" && !c.noSSH {
 				ssh = "22"
 			}
-			r := runSourced(t, nil, `
+			files := map[string]string{}
+			if c.finished {
+				files[finishedFile] = ""
+			}
+			ufw := "0"
+			if c.noUfw {
+				ufw = "1"
+			}
+			r := runSourced(t, files, `
+				pkg_installed() { return `+ufw+`; }
 				FW_ACTION=`+c.action+`
 				FW_REASON="`+c.reason+`"
 				DASHBOARD_PORT=`+dashboard+`
@@ -686,7 +726,7 @@ func TestApplyFirewallAddsBeforeRemovingAndEnablesLast(t *testing.T) {
 		FW_ADD=" 9443"
 		FW_ADD_SSH=" 2222"
 		FW_REMOVE=" 8443"
-		SSH_PORTS="22 2222"
+		FW_SSH="22 2222"
 		quietly() { echo "$*"; }
 		confirm_ufw_active() { echo "confirm $1"; }
 		apply_firewall`)

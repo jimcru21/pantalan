@@ -1256,11 +1256,14 @@ runs one function per step: preflight (read-only), download and verify, collect
 inputs, packages, files, Admin, service, firewall, then the summary. The
 firewall comes last, once the service answers: preflight classifies the
 host (`classify_firewall`: mode from `PANTALAN_FIREWALL`, other firewall
-managers, an active ufw, risks that make it stage rather than enable, and
-the SSH ports as a union of sources) and `configure_firewall` reconciles
-the `pantalan`-commented rules and adds `pantalan-ssh` ones: `plan_firewall`
-works out the changes and the summary's Firewall line, `apply_firewall`
-runs `ufw`. Each step is split into probe, decide and apply: the probes
+managers, an active ufw, a finished install whose ufw is off and stays off,
+risks that make it stage rather than enable, and the SSH ports as a union
+of sources) and `configure_firewall` reconciles the `pantalan`-commented
+rules and, until an install has finished, adds `pantalan-ssh` ones
+(ADR 0021): `plan_firewall` works out the changes and the summary's
+Firewall line, `apply_firewall` runs `ufw`. An install has finished once that step wrote
+`/etc/pantalan/installed`; the env file is written earlier, so it doesn't
+tell. Each step is split into probe, decide and apply: the probes
 are the only functions preflight's decisions ask the host with, and the
 fixed host paths they read are prefixed with `HOST_ROOT`. Nothing on the
 host changes before the packages step: collecting inputs asks the
