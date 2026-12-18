@@ -636,7 +636,7 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 // database name.
 func ConnectionURL(db domain.Database) string {
 	e := engineOf(db.Engine)
-	url := fmt.Sprintf("%s://%s:%s@%s:%d", e.scheme, cmp.Or(db.Username, "default"), db.Password, domain.InternalName(db.Name), e.port)
+	url := fmt.Sprintf("%s://%s:%s@%s:%d", e.scheme, cmp.Or(db.Username, e.builtInUser), db.Password, domain.InternalName(db.Name), e.port)
 	if db.DatabaseName != "" {
 		url += "/" + db.DatabaseName
 	}

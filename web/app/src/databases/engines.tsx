@@ -58,8 +58,9 @@ function RedisLogo({ className }: { className?: string }) {
 /**
  * The engines a Database can run, with the versions the API accepts,
  * newest first (the first is the one a new Database starts on), the
- * port Apps reach it on, its Connection URL's scheme, and its admin tool's
- * name, if it has one.
+ * port Apps reach it on, its Connection URL's scheme, its built-in user, if
+ * its Databases have no username of their own, its admin tool's name, if it
+ * has one, and whether its Databases have no Backups.
  */
 export const engines: Record<
   string,
@@ -68,7 +69,9 @@ export const engines: Record<
     versions: string[];
     port: number;
     scheme: string;
+    builtInUser?: string;
     adminTool?: string;
+    noBackups?: true;
     Logo: typeof PostgreSQLLogo;
   }
 > = {
@@ -93,6 +96,8 @@ export const engines: Record<
     versions: ["8.12", "8.10", "8.8", "8.6", "8.4"],
     port: 6379,
     scheme: "redis",
+    builtInUser: "default",
+    noBackups: true,
     Logo: RedisLogo,
   },
 };

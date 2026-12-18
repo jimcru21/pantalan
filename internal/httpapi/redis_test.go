@@ -21,17 +21,20 @@ func redisBody(project, name string, overrides ...string) string {
 // persistenceOff is redisBody's override for a Database that keeps nothing.
 var persistenceOff = []string{"persistence", "false"}
 
+// redisSizes are the Sizes, with what Redis and its container get at each.
+var redisSizes = []struct {
+	name, maxMemory, clients string
+	memory                   int64
+}{
+	{"small", "192mb", "30", 256 << 20},
+	{"medium", "384mb", "50", 512 << 20},
+	{"large", "768mb", "100", 1 << 30},
+	{"xlarge", "1536mb", "150", 2 << 30},
+	{"2xlarge", "3072mb", "200", 4 << 30},
+}
+
 func TestARedisDatabaseWithPersistenceOffRunsWithNoDataMountAtEverySize(t *testing.T) {
-	for _, size := range []struct {
-		name, maxMemory, clients string
-		memory                   int64
-	}{
-		{"small", "192mb", "30", 256 << 20},
-		{"medium", "384mb", "50", 512 << 20},
-		{"large", "768mb", "100", 1 << 30},
-		{"xlarge", "1536mb", "150", 2 << 30},
-		{"2xlarge", "3072mb", "200", 4 << 30},
-	} {
+	for _, size := range redisSizes {
 		t.Run(size.name, func(t *testing.T) {
 			s := newSeam(t)
 			created := s.do(http.MethodPost, "/api/v1/databases", redisBody(s.project(), "main", append(persistenceOff, "size", fmt.Sprintf("%q", size.name))...), withToken(adminToken))
@@ -63,16 +66,7 @@ func TestARedisDatabaseWithPersistenceOffRunsWithNoDataMountAtEverySize(t *testi
 }
 
 func TestARedisDatabaseWithPersistenceRunsTheOfficialImageAtEverySize(t *testing.T) {
-	for _, size := range []struct {
-		name, maxMemory, clients string
-		memory                   int64
-	}{
-		{"small", "192mb", "30", 256 << 20},
-		{"medium", "384mb", "50", 512 << 20},
-		{"large", "768mb", "100", 1 << 30},
-		{"xlarge", "1536mb", "150", 2 << 30},
-		{"2xlarge", "3072mb", "200", 4 << 30},
-	} {
+	for _, size := range redisSizes {
 		t.Run(size.name, func(t *testing.T) {
 			s := newSeam(t)
 			created := s.do(http.MethodPost, "/api/v1/databases", redisBody(s.project(), "Shop Cache", "size", fmt.Sprintf("%q", size.name)), withToken(adminToken))

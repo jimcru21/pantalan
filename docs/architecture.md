@@ -1103,7 +1103,8 @@ network or a read of its volume.
   routes refuse it (`databaseWithBackups`) and `RunSchedule` skips it. It
   has no admin tool either. `maxclients` is the Size's connections,
   Pantalan's own commands included, so at the limit its usage query is
-  refused too and the minute has no connections or data size.
+  refused too and the minute has no connections or data size; so are a
+  password change and the health check of a starting Database.
 - **States.** Starting, running, stopped and failed are stored. A start
   runs in the background on the service's clock: the health check every
   second until it passes, failed with the last 20 Database Log lines once

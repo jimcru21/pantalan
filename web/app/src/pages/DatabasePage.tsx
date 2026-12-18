@@ -74,7 +74,7 @@ export function DatabasePage() {
       label="Database"
       tabs={[
         [base, "Overview"],
-        ...(db.data?.engine === EngineRedis
+        ...(db.data && engines[db.data.engine]?.noBackups
           ? []
           : ([[`${base}/backups`, "Backups"]] satisfies Tab[])),
         [`${base}/logs`, "Logs"],
@@ -230,7 +230,7 @@ export function DatabaseOverviewTab() {
       )}
       {db.out_of_memory_at && <OutOfMemory db={db} />}
       <Connection db={db} />
-      {db.engine !== EngineRedis ? (
+      {!engines[db.engine]?.noBackups ? (
         <RecentBackups
           db={db}
           action={
@@ -338,7 +338,7 @@ function LinkedApps({ db }: { db: Database }) {
 /** The Backups tab; a Redis Database has none, so its address leads to the Overview. */
 export function DatabaseBackupsTab() {
   const db = useDb();
-  if (db.engine === EngineRedis) {
+  if (engines[db.engine]?.noBackups) {
     return <Navigate to={`/databases/${encodeURIComponent(db.id)}`} replace />;
   }
   return <BackupsPanel db={db} />;

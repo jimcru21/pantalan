@@ -14,7 +14,8 @@ import { SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
  * The Settings tab's Size cards. Picking another asks first: the
  * Database restarts in a new container (a short outage), its Linked Apps
  * are named, and shrinking notes the lower connection limit. With
- * Persistence off it says a change empties the Database. Refused while a Backup or restore runs, and while the Database starts.
+ * Persistence off it says a change empties the Database. Refused while a
+ * Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
   const node = useNodeCapacity(db.project_id).data;
