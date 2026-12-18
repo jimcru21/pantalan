@@ -351,6 +351,11 @@ func (l *Link) OpenPort(ctx context.Context, p domain.PortRule) error {
 	return l.changeFirewall(ctx, firewall.Request{Do: "open", Open: &p})
 }
 
+// EditRule has the Node agent make the rule with ID id into p's.
+func (l *Link) EditRule(ctx context.Context, id string, p domain.PortRule) error {
+	return l.changeFirewall(ctx, firewall.Request{Do: "edit", Edit: id, Open: &p})
+}
+
 // CloseRule has the Node agent delete the rule with ID id from its Node's
 // Firewall.
 func (l *Link) CloseRule(ctx context.Context, id string) error {

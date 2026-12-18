@@ -1,9 +1,11 @@
 package firewall
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,8 +17,12 @@ import (
 type rule struct {
 	domain.FirewallRule
 	// letsIn is an allow or a limit, which allows until the rate is hit.
-	letsIn     bool
+	letsIn bool
+	// denies is a deny or reject of what comes in, on whatever interface
+	// or address.
+	denies     bool
 	fromAnyone bool
+	from       string // its source, "any" for anyone
 	// incoming is a rule on what comes in to the Node itself, at any of
 	// its addresses and interfaces. Only such a rule is about a port.
 	incoming bool
@@ -65,12 +71,18 @@ func parse(printed string) rule {
 	case "allow", "limit":
 		r.letsIn = true
 	case "deny", "reject":
+		r.denies = true
 	default:
 		return r // a route, or what this doesn't know
 	}
 	plain := action == "allow" // a simple rule, as far as it is read
-	if len(words) > 0 && (words[0] == "in" || words[0] == "out") {
-		return r // out, or in on one interface
+	anyInterface := true
+	if len(words) > 0 && words[0] == "out" {
+		r.denies = false
+		return r
+	}
+	if len(words) > 2 && words[0] == "in" { // in on IFACE
+		words, anyInterface = words[3:], false
 	}
 	if len(words) > 0 && (words[0] == "log" || words[0] == "log-all") {
 		next()
@@ -91,6 +103,7 @@ func parse(printed string) rule {
 		case "from":
 			from = next()
 			if len(words) > 0 && (words[0] == "port" || words[0] == "app") {
+				r.denies = false
 				return r // about where it comes from, not a port here
 			}
 		case "to":
@@ -105,10 +118,11 @@ func parse(printed string) rule {
 		case "proto":
 			r.protocol = next()
 		default:
+			r.denies = false
 			return r
 		}
 	}
-	r.fromAnyone, r.incoming = from == "any", to == "any"
+	r.from, r.fromAnyone, r.incoming = from, from == "any", to == "any" && anyInterface
 	if port != "" {
 		r.ports = []string{port}
 	}
@@ -140,17 +154,24 @@ func ruleID(text string) string {
 
 // about is whether the rule decides on what comes in on TCP port p.
 func (r rule) about(p int) bool {
-	if !r.incoming || r.protocol != "" && r.protocol != "tcp" {
-		return false
+	return r.incoming && slices.ContainsFunc(r.spans(), func(s span) bool {
+		return (s.protocol == "" || s.protocol == "tcp") && s.first <= p && p <= s.last
+	})
+}
+
+// span is a range of ports a rule is about, and their protocol, "" for any.
+type span struct {
+	protocol    string
+	first, last int
+}
+
+func (r rule) spans() []span {
+	if len(r.ports) == 0 && r.profile == "" {
+		return []span{{r.protocol, 0, 65535}}
 	}
-	if len(r.ports) == 0 {
-		return r.profile == ""
-	}
+	var spans []span
 	for _, spec := range r.ports {
 		ports, protocol, _ := strings.Cut(spec, "/")
-		if protocol != "" && protocol != "tcp" {
-			continue
-		}
 		for one := range strings.SplitSeq(ports, ",") {
 			first, last, isRange := strings.Cut(one, ":")
 			if !isRange {
@@ -158,10 +179,10 @@ func (r rule) about(p int) bool {
 			}
 			lo, err := strconv.Atoi(first)
 			hi, err2 := strconv.Atoi(last)
-			if err == nil && err2 == nil && lo <= p && p <= hi {
-				return true
+			if err == nil && err2 == nil {
+				spans = append(spans, span{cmp.Or(protocol, r.protocol), lo, hi})
 			}
 		}
 	}
-	return false
+	return spans
 }

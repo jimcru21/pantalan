@@ -76,9 +76,9 @@ describe("the Security page", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Security" })).toBeVisible();
     expect(rowsOf(await screen.findByRole("table", { name: "Firewall rules" }))).toEqual([
-      ["80Required port", "TCP", "Anyone", "pantalan", ""],
-      ["22SSH", "TCP", "Anyone", "pantalan-ssh", "Close"],
-      ["6000:6010", "TCP and UDP", "10.0.0.0/8", "", "Close"],
+      ["80Required port", "TCP", "Anyone", "pantalan", "Edit"],
+      ["22SSH", "TCP", "Anyone", "pantalan-ssh", "EditClose"],
+      ["6000:6010", "TCP and UDP", "10.0.0.0/8", "", "EditClose"],
       ["deny 3306/tcp", "no database", "Remove"],
     ]);
     expect(
@@ -368,6 +368,120 @@ describe("changing the Firewall", () => {
   it("doesn't offer to close a Required port", async () => {
     renderChanging(aFirewall());
     const row = within(await rules()).getByRole("row", { name: /80.*Required port/ });
-    expect(within(row).queryByRole("button")).toBeNull();
+    expect(within(row).queryByRole("button", { name: /^Close/ })).toBeNull();
+  });
+
+  // Opens the Edit dialog of the rule `text`, which an edit, answered 204
+  // unless `answer` says otherwise, makes into what it sends.
+  async function openEdit(text: string, answer?: () => Response) {
+    const firewall = aFirewall();
+    const view = renderChanging(firewall, {
+      [`PUT ${path}/rules/${encodeURIComponent(text)}`]: async (req) => {
+        if (answer) return answer();
+        const port = (await req.clone().json()) as PortRule;
+        firewall.rules = firewall.rules.map((r) =>
+          r.text === text
+            ? aRule({ ...port, text: "edited", source: port.source || undefined })
+            : r,
+        );
+        return status(204);
+      },
+    });
+    await view.user.click(await screen.findByRole("button", { name: `Edit ${text}` }));
+    const dialog = screen.getByRole("dialog");
+    return { ...view, dialog, field: (label: string) => within(dialog).getByLabelText(label) };
+  }
+  const range = "allow from 10.0.0.0/8 to any port 6000:6010";
+  const sshWarning = /only your server provider's console gets you back in/;
+
+  it("edits a rule's port, protocol, source and note, starting from what they are", async () => {
+    const { user, dialog, field, calls } = await openEdit(range);
+    expect(dialog).toHaveAccessibleName("Edit port 6000:6010");
+    expect(field("Port")).toHaveValue("6000:6010");
+    expect(field("Protocol")).toHaveValue("both");
+    expect(field("Source (optional)")).toHaveValue("10.0.0.0/8");
+    expect(field("Note (optional)")).toHaveValue("");
+
+    await user.clear(field("Port"));
+    await user.type(field("Port"), "7000");
+    await user.selectOptions(field("Protocol"), "TCP");
+    await user.clear(field("Source (optional)"));
+    await user.type(field("Note (optional)"), "lan");
+    expect(dialog).not.toHaveTextContent(sshWarning);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+    expect(rowsOf(await rules())[2]).toEqual(["7000", "TCP", "Anyone", "lan", "EditClose"]);
+    expect((await sent(calls, "PUT")).map((b) => JSON.parse(b) as unknown)).toEqual([
+      { port: "7000", protocol: "tcp", source: "", note: "lan" },
+    ]);
+  });
+
+  it("warns, as closing it does, once an edit limits SSH", async () => {
+    const { user, dialog, field } = await openEdit("allow 22/tcp");
+    expect(dialog).not.toHaveTextContent(sshWarning);
+    await user.type(field("Source (optional)"), "203.0.113.7");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(sshWarning);
+    await user.clear(field("Source (optional)"));
+    expect(dialog).not.toHaveTextContent(sshWarning);
+
+    await user.selectOptions(field("Protocol"), "UDP");
+    expect(dialog).toHaveTextContent(sshWarning);
+    await user.selectOptions(field("Protocol"), "TCP and UDP");
+    expect(dialog).not.toHaveTextContent(sshWarning);
+    await user.type(field("Port"), "2");
+    expect(dialog).toHaveTextContent(sshWarning);
+  });
+
+  it("makes a rule of Pantalan's the Admin's, and says so", async () => {
+    const { user, dialog, field, calls } = await openEdit("allow 22/tcp");
+    expect(field("Note (optional)")).toHaveValue("");
+    expect(field("Note (optional)")).toHaveAccessibleDescription(/Saving takes pantalan-ssh away/);
+    await user.type(field("Source (optional)"), "203.0.113.7");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(async () => expect(await sent(calls, "PUT")).toHaveLength(1));
+    expect(JSON.parse((await sent(calls, "PUT"))[0]!)).toMatchObject({ note: "" });
+  });
+
+  it("doesn't offer to close or limit a Required port by editing its rule", async () => {
+    const { dialog, field } = await openEdit("allow 80/tcp");
+    expect(field("Port")).toHaveAttribute("readonly");
+    expect(field("Port")).toHaveAccessibleDescription(/needs this rule's port open to anyone/);
+    expect(field("Source (optional)")).toHaveAttribute("readonly");
+    expect(
+      within(dialog)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["TCP", "TCP and UDP"]);
+    expect(field("Note (optional)")).not.toHaveAttribute("readonly");
+  });
+
+  it("offers no Edit for an unusual rule", async () => {
+    renderChanging(aFirewall());
+    const row = within(await rules()).getByRole("row", { name: /deny 3306/ });
+    expect(within(row).queryByRole("button", { name: /^Edit/ })).toBeNull();
+  });
+
+  it("shows why an edit is refused beside its field", async () => {
+    const { user, dialog, field } = await openEdit(range, () =>
+      json({ error: "not like that", field: "source" }, { status: 400 }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(field("Source (optional)")).toHaveAccessibleDescription(/not like that/),
+    );
+    expect(field("Source (optional)")).toHaveFocus();
+  });
+
+  it("says in the dialog that both rules are there when the old one couldn't go", async () => {
+    const { user, dialog } = await openEdit(range, () =>
+      json(
+        { error: "conflict: the old one couldn't be removed, so both are there" },
+        { status: 409 },
+      ),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/both are there/);
+    expect(dialog).toHaveAttribute("open");
   });
 });

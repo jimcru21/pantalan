@@ -21,9 +21,11 @@ const Socket = "/run/pantalan-firewall.sock"
 // Request is what the root helper is asked, one to a connection, as JSON.
 // A Node agent is asked to change its Node's Firewall with the same.
 type Request struct {
-	Do string `json:"do"` // "read", "open" or "close"
-	// Open is the port to open.
+	Do string `json:"do"` // "read", "open", "edit" or "close"
+	// Open is the port to open, or what to make the rule Edit into.
 	Open *domain.PortRule `json:"open,omitempty"`
+	// Edit is the ID of the rule to edit.
+	Edit string `json:"edit,omitempty"`
 	// Close is the ID of the rule to close.
 	Close string `json:"close,omitempty"`
 }
@@ -88,6 +90,8 @@ func (f *Firewall) Answer(ctx context.Context, in io.Reader, out io.Writer) erro
 		}
 	case req.Do == "open" && req.Open != nil:
 		err = f.OpenPort(ctx, *req.Open)
+	case req.Do == "edit" && req.Open != nil:
+		err = f.EditRule(ctx, req.Edit, *req.Open)
 	case req.Do == "close":
 		err = f.CloseRule(ctx, req.Close)
 	default:
@@ -124,6 +128,11 @@ func (h Helper) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 // OpenPort has the root helper open p.
 func (h Helper) OpenPort(ctx context.Context, p domain.PortRule) error {
 	return h.change(ctx, Request{Do: "open", Open: &p})
+}
+
+// EditRule has the root helper make the rule with ID id into p's.
+func (h Helper) EditRule(ctx context.Context, id string, p domain.PortRule) error {
+	return h.change(ctx, Request{Do: "edit", Edit: id, Open: &p})
 }
 
 // CloseRule has the root helper delete the rule with ID id.

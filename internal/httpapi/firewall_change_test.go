@@ -72,34 +72,37 @@ func TestAPortIsOpenedOnAnyNode(t *testing.T) {
 	})
 }
 
+// badPorts are bodies no port is opened with, and the field each is wrong in.
+var badPorts = []struct{ body, field string }{
+	{`{"protocol": "tcp"}`, "port"},
+	{`{"port": "0", "protocol": "tcp"}`, "port"},
+	{`{"port": "65536", "protocol": "tcp"}`, "port"},
+	{`{"port": "ssh", "protocol": "tcp"}`, "port"},
+	{`{"port": "80,443", "protocol": "tcp"}`, "port"},
+	{`{"port": "80/tcp", "protocol": "tcp"}`, "port"},
+	{`{"port": "9000; reboot", "protocol": "tcp"}`, "port"},
+	{`{"port": "6010:6000", "protocol": "tcp"}`, "port"},
+	{`{"port": "6000:6000", "protocol": "tcp"}`, "port"},
+	{`{"port": "6000:70000", "protocol": "tcp"}`, "port"},
+	{`{"port": 9000, "protocol": "tcp"}`, "port"},
+	{`{"port": "9000"}`, "protocol"},
+	{`{"port": "9000", "protocol": "esp"}`, "protocol"},
+	{`{"port": "9000", "protocol": "tcp", "source": "office"}`, "source"},
+	{`{"port": "9000", "protocol": "tcp", "source": "10.0.0.0/33"}`, "source"},
+	{`{"port": "9000", "protocol": "tcp", "source": "0.0.0.0/0"}`, "source"},
+	{`{"port": "9000", "protocol": "tcp", "source": "::/0"}`, "source"},
+	{`{"port": "9000", "protocol": "tcp", "source": "fe80::1%eth0"}`, "source"},
+	{`{"port": "9000", "protocol": "tcp", "source": "any port 22"}`, "source"},
+	{`{"port": "9000", "protocol": "tcp", "note": "pantalan"}`, "note"},
+	{`{"port": "9000", "protocol": "tcp", "note": " pantalan-ssh "}`, "note"},
+	{`{"port": "9000", "protocol": "tcp", "note": "the office's"}`, "note"},
+	{`{"port": "9000", "protocol": "tcp", "note": "two\nlines"}`, "note"},
+	{`{"port": "9000", "protocol": "tcp", "note": "` + strings.Repeat("é", 201) + `"}`, "note"},
+}
+
 func TestABadPortIsRefusedNamingItsField(t *testing.T) {
 	everyNode(t, func(t *testing.T, s *seam, id string, ufw *fakeUFW) {
-		for _, c := range []struct{ body, field string }{
-			{`{"protocol": "tcp"}`, "port"},
-			{`{"port": "0", "protocol": "tcp"}`, "port"},
-			{`{"port": "65536", "protocol": "tcp"}`, "port"},
-			{`{"port": "ssh", "protocol": "tcp"}`, "port"},
-			{`{"port": "80,443", "protocol": "tcp"}`, "port"},
-			{`{"port": "80/tcp", "protocol": "tcp"}`, "port"},
-			{`{"port": "9000; reboot", "protocol": "tcp"}`, "port"},
-			{`{"port": "6010:6000", "protocol": "tcp"}`, "port"},
-			{`{"port": "6000:6000", "protocol": "tcp"}`, "port"},
-			{`{"port": "6000:70000", "protocol": "tcp"}`, "port"},
-			{`{"port": 9000, "protocol": "tcp"}`, "port"},
-			{`{"port": "9000"}`, "protocol"},
-			{`{"port": "9000", "protocol": "esp"}`, "protocol"},
-			{`{"port": "9000", "protocol": "tcp", "source": "office"}`, "source"},
-			{`{"port": "9000", "protocol": "tcp", "source": "10.0.0.0/33"}`, "source"},
-			{`{"port": "9000", "protocol": "tcp", "source": "0.0.0.0/0"}`, "source"},
-			{`{"port": "9000", "protocol": "tcp", "source": "::/0"}`, "source"},
-			{`{"port": "9000", "protocol": "tcp", "source": "fe80::1%eth0"}`, "source"},
-			{`{"port": "9000", "protocol": "tcp", "source": "any port 22"}`, "source"},
-			{`{"port": "9000", "protocol": "tcp", "note": "pantalan"}`, "note"},
-			{`{"port": "9000", "protocol": "tcp", "note": " pantalan-ssh "}`, "note"},
-			{`{"port": "9000", "protocol": "tcp", "note": "the office's"}`, "note"},
-			{`{"port": "9000", "protocol": "tcp", "note": "two\nlines"}`, "note"},
-			{`{"port": "9000", "protocol": "tcp", "note": "` + strings.Repeat("é", 201) + `"}`, "note"},
-		} {
+		for _, c := range badPorts {
 			got := s.openPort(id, c.body)
 			if got.status != http.StatusBadRequest || field(t, got, "field") != c.field {
 				t.Errorf("open %s = %d %s, want 400 about %s", c.body, got.status, got.body, c.field)

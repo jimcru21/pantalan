@@ -611,6 +611,13 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   CIDR, or none for anyone; and an optional note) and answers 204; 400
   naming the field it refuses, 409 when the port is open that way already
   or the Node's Firewall can't be changed, 503 as above.
+- `PUT /api/v1/nodes/{id}/firewall/rules/{rule}`: makes the simple rule with
+  that `id` into the one in the body, as for opening a port, and answers
+  204; its `id` changes unless only its note does. 400 naming the field it
+  refuses; 404, changing nothing, when the rule is gone; 409 when it isn't a
+  simple one, when that would close or limit a Required port, when another
+  rule opens the port that way already or would keep it closed, and when ufw
+  can't remove the old rule, so that both stay; 503 as above.
 - `DELETE /api/v1/nodes/{id}/firewall/rules/{rule}`: closes the rule with
   that `id` and answers 204; 404 when it is gone, 409 when it opens a
   Required port, 503 as above.
@@ -1159,13 +1166,25 @@ by its ID: `service.Firewall` is one interface, met by `firewall.Helper` and
 by the Node agent's link. It isn't behind the App Node seam (ADR 0020), as
 the Build Node has a Firewall too.
 
-Opening a port and closing a rule are requests of the same protocol, and
-what runs as root doesn't trust whoever asks: `firewall.Firewall` checks
-every value itself (`domain.PortRule.Normalize`), closes a rule only by the
-ID of one ufw has now, and refuses to close a Required port's. Closing
-deletes the rule by the text ufw prints for it. ufw takes no range without
+Opening a port, and editing and closing a rule, are requests of the same
+protocol, and what runs as root doesn't trust whoever asks:
+`firewall.Firewall` checks every value itself (`domain.PortRule.Normalize`),
+edits or closes a rule only by the ID of one ufw has now, and refuses to
+close or limit a Required port. Closing deletes the rule by the text ufw
+prints for it. ufw takes no range without
 a protocol, so a range for both TCP and UDP is two rules, the first taken
 back if the second fails.
+
+Editing a rule (`firewall.Firewall.EditRule`) adds the new one, reads the
+rules again to check that it is there and that no deny comes before it, and
+only then deletes the old one; until that last step a failure takes the new
+one back. ufw goes by the first rule about a port and `ufw insert` takes a
+place, so the new rule goes right before the old one. ufw keeps the rules
+for IPv6 in a list of their own, whose order `ufw show added` doesn't show,
+so a rule that has an IPv6 source or gains IPv6 goes last. ufw knows a rule
+by all but its action and note: given it again, it changes those in place,
+which is how a note is edited, and `ufw insert` silently adds nothing, so an
+edit into what another rule is about is refused.
 
 Changes to a Node's Firewall run one at a time, holding a lock on
 `/run/pantalan-firewall.lock`: a file, as the root helper is a process for
