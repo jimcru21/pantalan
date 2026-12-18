@@ -304,7 +304,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Releases:               s.github,
 		Cloudflare:             s.cloudflare,
 		UpgradeUnit:            upgradeUnit(t, !cfg.noUpgradeUnit),
-		Firewall:               firstNodeFirewall(t, s.ufw, !cfg.noFirewallHelper),
+		Firewall:               firstNodeFirewall(t, s.ufw, s.docker, !cfg.noFirewallHelper),
 		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:                 s.hasher,
 		Containers:             s.runtime,

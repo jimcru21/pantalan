@@ -69,6 +69,26 @@ func (System) Status(ctx context.Context) (installed, on bool, err error) {
 	return true, strings.HasPrefix(out, "Status: active\n"), nil
 }
 
+// DefaultPolicy is read where ufw itself reads it: `ufw status verbose`
+// prints it only while ufw is on.
+func (System) DefaultPolicy(context.Context) (string, error) {
+	const path = "/etc/default/ufw"
+	conf, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	policy := ""
+	for l := range strings.Lines(string(conf)) {
+		if v, ok := strings.CutPrefix(l, "DEFAULT_INPUT_POLICY="); ok {
+			policy = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`))
+		}
+	}
+	if policy == "" {
+		return "", fmt.Errorf("%s has no DEFAULT_INPUT_POLICY", path)
+	}
+	return policy, nil
+}
+
 // Rules are `ufw show added`'s, which prints them while ufw is off too;
 // `ufw status` doesn't.
 func (System) Rules(ctx context.Context) ([]string, error) {

@@ -55,6 +55,8 @@ const aFirewall = (over: Partial<Firewall> = {}): Firewall => ({
   rules: [],
   required_ports: [],
   ssh_ports: [22],
+  default_allows: false,
+  published_containers: [],
   ...over,
 });
 
@@ -312,6 +314,27 @@ describe("an added Node's Firewall", () => {
 
     expect(await screen.findByRole("table", { name: "Firewall rules" })).toBeVisible();
     expect(screen.queryByRole("table", { name: "Required ports" })).toBeNull();
+  });
+
+  it("warns about what the Build Node's Firewall doesn't control", async () => {
+    renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        [firewallPath]: () =>
+          json<Firewall>(
+            aFirewall({
+              default_allows: true,
+              published_containers: [{ name: "web", ports: [{ port: 8080, protocol: "tcp" }] }],
+            }),
+          ),
+      },
+    });
+
+    const published = await screen.findByRole("region", { name: "Ports Docker publishes" });
+    expect(within(published).getByRole("row", { name: "web 8080/tcp" })).toBeVisible();
+    const warning = screen.getByRole("alert");
+    expect(warning).toHaveTextContent("sudo ufw default deny incoming");
+    expect(warning).not.toHaveTextContent("Required port");
   });
 
   it("says the Node can't be reached while its Node agent isn't connected, and reads again when asked", async () => {

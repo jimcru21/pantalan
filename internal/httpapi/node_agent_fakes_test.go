@@ -204,7 +204,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			Backoff:       func(time.Duration) <-chan time.Time { return fa.retry },
 			Log:           slog.New(slog.NewTextHandler(fa.log, nil)),
 			UpgradeDocker: func(ctx context.Context) error { return fa.packages.upgradeDocker(ctx, fa.docker) },
-			Firewall:      &firewall.Firewall{UFW: fa.ufw, Required: firewall.RolePorts(node.Role), Lock: filepath.Join(machine, "firewall.lock")},
+			Firewall:      &firewall.Firewall{UFW: fa.ufw, Docker: fa.docker, Required: firewall.RolePorts(node.Role), Lock: filepath.Join(machine, "firewall.lock")},
 			// The agent runs on until the test ends: stopped at once, it
 			// can cut off the last bytes of the build it waited for.
 			Remove: func() error {

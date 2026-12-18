@@ -32,7 +32,14 @@ const againApi = {
   "GET /api/v1/nodes/b1/usage": () =>
     json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
   "GET /api/v1/nodes/b1/firewall": () =>
-    json<Firewall>({ state: "not_installed", rules: [], required_ports: [], ssh_ports: [] }),
+    json<Firewall>({
+      state: "not_installed",
+      rules: [],
+      required_ports: [],
+      ssh_ports: [],
+      default_allows: false,
+      published_containers: [],
+    }),
   "GET /api/v1/nodes/new": () =>
     json<NewBuildNode>({ public_key: publicKey, agent_address: "198.51.100.1:8443" }),
   "GET /api/v1/ssh-keys": () =>

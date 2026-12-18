@@ -14,6 +14,7 @@ import {
 import { ApiError } from "@/api/client";
 import { useNodeFirewall } from "@/api/nodes";
 import { idle, pillClass } from "@/apps/DeploymentStatus";
+import { CopyButton } from "@/components/copy-button";
 import {
   CloseRuleDialog,
   closing,
@@ -22,7 +23,7 @@ import {
   protocols,
 } from "@/components/firewall-changes";
 import { buttonClass } from "@/components/form";
-import { Panel, Table, Td } from "@/components/panel";
+import { Alert, Panel, Table, Td } from "@/components/panel";
 import { ReadError } from "@/components/read-error";
 import { Loading, Spinner } from "@/components/spinner";
 import { docs } from "@/lib/docs";
@@ -83,11 +84,12 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
       >
         <p className="m-0 max-w-[70ch] p-4">
           {on
-            ? "The Firewall lets in what its rules allow. "
+            ? `The Firewall lets in what its rules ${firewall.default_allows ? "don't block" : "allow"}. `
             : "The Firewall is off, so it blocks nothing. Its rules apply once it is on. "}
           {ssh_ports.length > 0 && `SSH listens on port ${ssh_ports.join(", ")}. `}
           <a href={docs.firewallPage}>Learn more</a>
         </p>
+        {firewall.default_allows && <DefaultAllows required={required_ports.length > 0} />}
       </Panel>
       {required_ports.length > 0 && (
         <Table label="Required ports" head={["Required port", "For", "Firewall", "Actions"]}>
@@ -116,8 +118,66 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
           <RuleRow key={rule.id} rule={rule} onClose={() => setToClose(rule)} />
         ))}
       </Table>
+      <PublishedContainers firewall={firewall} />
       <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
     </>
+  );
+}
+
+const denyCommand = "sudo ufw default deny incoming";
+
+/** The warning that ufw's default lets in what no rule is about; `required` is a Node with Required ports. */
+function DefaultAllows({ required }: { required: boolean }) {
+  return (
+    <div
+      role="alert"
+      className="mx-4 mb-4 grid gap-2 rounded-sm bg-warn-soft px-3 py-2.5 text-meta text-warn"
+    >
+      <p className="m-0 max-w-[70ch]">
+        ufw's default on this Node lets in every port that no rule is about, so closing a port does
+        nothing. The command below has it block them instead. First check that a rule opens SSH
+        {required && " and each Required port"}, or you lock yourself out.
+      </p>
+      <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2 text-foreground">
+        <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
+          {denyCommand}
+        </code>
+        <CopyButton text={denyCommand} />
+      </div>
+    </div>
+  );
+}
+
+/** The containers that can be reached whatever the Firewall says; nothing when there are none. */
+function PublishedContainers({ firewall }: { firewall: Firewall }) {
+  const { published_containers: containers, containers_error: error } = firewall;
+  if (!error && containers.length === 0) return null;
+  return (
+    <Panel title="Ports Docker publishes">
+      {error ? (
+        <Alert>
+          This Node's containers couldn't be read, so any whose ports can be reached whatever the
+          Firewall says aren't listed: {error}
+        </Alert>
+      ) : (
+        <>
+          <p className="m-0 max-w-[70ch] p-4">
+            Docker forwards these containers' ports ahead of the Firewall, so they can be reached
+            whatever it says.
+          </p>
+          <Table bare label="Ports Docker publishes" head={["Container", "Ports"]}>
+            {containers.map((c) => (
+              <tr key={c.name}>
+                <Td mono>{c.name}</Td>
+                <Td mono className="whitespace-normal">
+                  {c.ports.map((p) => `${p.port}/${p.protocol}`).join(", ")}
+                </Td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
+    </Panel>
   );
 }
 

@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -225,6 +226,33 @@ func TestARequiredPortThatIsntOpenIsOpenedAsPantalansOwn(t *testing.T) {
 	s.openPort("node", `{"port": "443", "protocol": "tcp", "note": "web"}`)
 	if got := s.ufw.printed(); !slices.Equal(got, []string{"ufw allow from 10.0.0.0/8 to any port 443 proto tcp", "ufw allow 443/tcp comment 'web'"}) {
 		t.Errorf("the rules are %q, want the Admin's, without Pantalan's note", got)
+	}
+}
+
+// Before ufw's default is changed to block what no rule is about, each
+// Required port that only the default lets in needs a rule of its own.
+func TestARequiredPortOnlyUfwsDefaultOpensCanBeGivenItsRule(t *testing.T) {
+	s := newSeam(t)
+	app, _, agent := s.readyAppNode("node-b")
+	for id, ufw := range map[string]*fakeUFW{"node": s.ufw, app: agent.ufw} {
+		ufw.change(func(u *fakeUFW) { u.policy, u.rules = "ACCEPT", []string{"ufw allow 80/tcp comment 'pantalan'"} })
+		for _, p := range s.firewallOf(id).RequiredPorts {
+			if !p.Open || p.ByRule != (p.Port == 80) {
+				t.Errorf("on %s the Required port %d is open %v, by a rule %v; want it open, and only 80 by a rule", id, p.Port, p.Open, p.ByRule)
+			}
+			if p.ByRule {
+				continue
+			}
+			if got := s.openPort(id, fmt.Sprintf(`{"port": "%d", "protocol": "tcp"}`, p.Port)); got.status != http.StatusNoContent {
+				t.Errorf("open the Required port %d on %s = %d %s, want 204", p.Port, id, got.status, got.body)
+			}
+		}
+		ufw.change(func(u *fakeUFW) { u.policy = "DROP" }) // sudo ufw default deny incoming
+		for _, p := range s.firewallOf(id).RequiredPorts {
+			if !p.Open || !p.ByRule {
+				t.Errorf("on %s, with the default changed, the Required port %d is open %v, by a rule %v; want both", id, p.Port, p.Open, p.ByRule)
+			}
+		}
 	}
 }
 

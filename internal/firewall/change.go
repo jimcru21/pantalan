@@ -31,7 +31,7 @@ func (f *Firewall) change(ctx context.Context, do func(ctx context.Context, fw d
 	}
 	defer unlock()
 	ctx = context.WithoutCancel(ctx)
-	fw, err := f.ReadFirewall(ctx)
+	fw, err := f.read(ctx)
 	if err != nil {
 		return err
 	}
