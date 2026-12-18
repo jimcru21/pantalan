@@ -409,8 +409,11 @@ func (u *UsageService) read(ctx context.Context, at time.Time, nodes []domain.No
 
 // queryDatabase runs db's usage query, answering its open connections and
 // data size, or nil for both, logged, when it fails: a gap, not a
-// Notification.
+// Notification. An engine with no usage query has neither.
 func (u *UsageService) queryDatabase(ctx context.Context, rt Runtime, db domain.Database) (connections, dataBytes *uint64) {
+	if engineOf(db.Engine).usage == nil {
+		return nil, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, databaseQueryTimeout)
 	defer cancel()
 	code, out, err := rt.Exec(ctx, databaseContainerName(db.ID), DatabaseUsageCommand(db))

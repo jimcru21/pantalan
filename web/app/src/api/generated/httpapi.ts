@@ -160,7 +160,8 @@ export interface DashboardDomainRequest {
 
 /**
  * DatabaseSettings is the body of POST /api/v1/databases. Size is
- * optional: small.
+ * optional: small. A Redis Database has no username or database name,
+ * and only it has Persistence.
  */
 export interface DatabaseSettings {
   project_id: string;
@@ -168,9 +169,10 @@ export interface DatabaseSettings {
   engine: domain.Engine;
   version: string;
   size?: domain.Size;
-  username: string;
-  database_name: string;
+  username?: string;
+  database_name?: string;
   password: string;
+  persistence?: boolean;
 }
 /**
  * Database is how every Database response shows a Database: its

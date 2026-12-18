@@ -7,7 +7,10 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-var errPasswordNotUp = fmt.Errorf("%w: the Database isn't running; start it to change its password", domain.ErrConflict)
+var (
+	errPasswordNotUp = fmt.Errorf("%w: the Database isn't running; start it to change its password", domain.ErrConflict)
+	errPasswordFixed = fmt.Errorf("%w: changing a Redis Database's password isn't available yet", domain.ErrConflict)
+)
 
 // ChangePassword gives the running Database with ID id a new password:
 // an SQL statement run inside its container, then the new value stored.
@@ -22,6 +25,9 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	}
 	if err := domain.CheckPassword(password); err != nil {
 		return err
+	}
+	if engineOf(db.Engine).password == nil {
+		return errPasswordFixed
 	}
 	if db.State != domain.DatabaseRunning {
 		return errPasswordNotUp

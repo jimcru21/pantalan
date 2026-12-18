@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -125,7 +126,7 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 		return domain.Database{}, err
 	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
-	db.DailyBackups, db.KeepBackups = true, domain.DefaultKeepBackups
+	db.DailyBackups, db.KeepBackups = hasBackups(db), domain.DefaultKeepBackups
 	if engineOf(db.Engine).rootPassword {
 		db.RootPassword = generatePassword()
 	}
@@ -630,10 +631,15 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 }
 
 // ConnectionURL is the URL the Project's Apps connect to db with, on the
-// engine's usual port.
+// engine's usual port; a Redis Database has only its built-in user and no
+// database name.
 func ConnectionURL(db domain.Database) string {
 	e := engineOf(db.Engine)
-	return fmt.Sprintf("%s://%s:%s@%s:%d/%s", e.scheme, db.Username, db.Password, domain.InternalName(db.Name), e.port, db.DatabaseName)
+	url := fmt.Sprintf("%s://%s:%s@%s:%d", e.scheme, cmp.Or(db.Username, "default"), db.Password, domain.InternalName(db.Name), e.port)
+	if db.DatabaseName != "" {
+		url += "/" + db.DatabaseName
+	}
+	return url
 }
 
 // The engine settings Pantalan tunes for each Size, so the engine fits

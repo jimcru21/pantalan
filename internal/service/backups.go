@@ -25,6 +25,7 @@ const (
 var (
 	errBackingUp = fmt.Errorf("%w: a Backup of this Database is running; wait for it to end", domain.ErrConflict)
 	errNotUp     = fmt.Errorf("%w: the Database isn't running; start it to back it up", domain.ErrConflict)
+	errNoBackups = fmt.Errorf("%w: a Redis Database has no Backups", domain.ErrConflict)
 )
 
 // BackUp takes a manual Backup of the running Database with ID id: it
@@ -50,6 +51,8 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	switch {
 	case err != nil:
 		return domain.Database{}, domain.Backup{}, nil, err
+	case !hasBackups(db):
+		return domain.Database{}, domain.Backup{}, nil, errNoBackups
 	case db.State != domain.DatabaseRunning:
 		return domain.Database{}, domain.Backup{}, nil, errNotUp
 	}
@@ -100,6 +103,13 @@ func (s *DatabaseService) beginWork(n domain.Node, k work) (done func(), err err
 func (s *DatabaseService) SetBackupSchedule(ctx context.Context, id string, daily bool, keep int) (domain.Database, error) {
 	if err := domain.CheckKeepBackups(keep); err != nil {
 		return domain.Database{}, err
+	}
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if !hasBackups(db) {
+		return domain.Database{}, errNoBackups
 	}
 	if err := s.deps.Databases.SetDatabaseBackupSchedule(ctx, id, daily, keep); err != nil {
 		return domain.Database{}, err
@@ -327,6 +337,9 @@ func withLastLines(reason, output string) string {
 	}
 	return reason
 }
+
+// hasBackups reports whether db's engine can be backed up.
+func hasBackups(db domain.Database) bool { return engineOf(db.Engine).backup != nil }
 
 // BackupCommand is the command that writes the engine's dump of db's
 // database to stdout inside its container: pg_dump's custom format, or
