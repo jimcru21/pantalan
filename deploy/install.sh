@@ -33,6 +33,9 @@ RELEASE_BASE_URL=${PANTALAN_RELEASE_BASE_URL:-$REPO_URL/releases/download}
 BIN=/usr/local/bin/pantalan
 CONFIG_DIR=/etc/pantalan
 ENV_FILE=$CONFIG_DIR/pantalan.env
+# Written once an install has run to its end, its firewall step included: the
+# env file is there earlier, so it doesn't tell a finished install.
+FINISHED_FILE=$CONFIG_DIR/installed
 DATA_DIR=/var/lib/pantalan
 UNIT_FILE=/etc/systemd/system/pantalan.service
 DROPIN_DIR=$UNIT_FILE.d
@@ -90,11 +93,12 @@ ADMIN_CREATED=
 ADMIN_PASSWORD=
 FINGERPRINT=
 FIREWALL_MODE=       # ufw or off, as stored in ENV_FILE (PANTALAN_FIREWALL)
-FW_ACTION=           # enable, add (ufw already active), stage, skip or off
+FW_ACTION=           # enable, add (ufw already active), leave (off since the install), stage, skip or off
 SSH_PORTS=           # the SSH ports found, space-separated
 FW_TARGETS=          # the ports Pantalan's own ufw rules allow: 80, 443, the Dashboard's two
 FW_ADD=              # the ports apply_firewall allows with comment pantalan
 FW_ADD_SSH=          # the SSH ports it allows with comment pantalan-ssh
+FW_SSH=              # the SSH ports ufw allows once it is done
 FW_REMOVE=           # the ports whose pantalan rules it deletes
 FW_LINE=             # the summary's Firewall line
 FW_WARNINGS=         # lines the summary repeats under it
@@ -233,6 +237,9 @@ env_setting() {
 	[ -r "$HOST_ROOT$ENV_FILE" ] || return 0
 	sed -n "s/^$1=//p" "$HOST_ROOT$ENV_FILE" | tail -n 1
 }
+
+# install_finished: did an earlier install run to its end?
+install_finished() { [ -e "$HOST_ROOT$FINISHED_FILE" ]; }
 
 # installed_version: what the installed binary says its version is, or
 # that it fails to run. It fails when no binary is installed.
@@ -897,7 +904,8 @@ write_env_file() {
 PANTALAN_ADMIN_TOKEN=$we_token
 PANTALAN_DASHBOARD_ADDR=:$DASHBOARD_PORT
 # Installer only (the service ignores it): ufw, or off to leave the firewall
-# alone. Every run of the installer converges to it.
+# alone. Once installed, a run keeps the rules of Pantalan's ports matched
+# to these settings, and leaves ufw on or off and SSH's rules as they are.
 PANTALAN_FIREWALL=$FIREWALL_MODE
 EOF
 	)
@@ -1039,7 +1047,9 @@ wait_for_dashboard() {
 # enabling it must never lock the operator out. Pantalan's rules carry the
 # comment `pantalan` (80, 443, the Dashboard's ports: made to match that
 # set on every run) or `pantalan-ssh`
-# (only ever added, never removed). The installer never runs `ufw disable`
+# (added until the first install finishes, never removed). After that the
+# Firewall is the Admin's (ADR 0021): ufw stays off if it is, and no SSH rule
+# is added. The installer never runs `ufw disable`
 # or `ufw reset`, never edits /etc/default/ufw and adds no DOCKER-USER rules.
 # Its read-only half (classify_firewall) runs in preflight; here,
 # plan_firewall works out the changes and apply_firewall makes them.
@@ -1069,6 +1079,11 @@ classify_firewall() {
 		# theirs (rules, policies) is touched.
 		FW_ACTION=add
 		check_ufw_policy
+		return 0
+	fi
+	if install_finished; then
+		FW_ACTION=leave
+		say "Firewall: ufw is off: leaving it off."
 		return 0
 	fi
 	FW_REASON=$(stage_reason)
@@ -1231,26 +1246,35 @@ has_rule() {
 	printf '%s\n' "$2" | grep -Eq "^ufw allow $1/tcp( comment '.*')?\$"
 }
 
-# configure_firewall makes this host's firewall what FW_ACTION says.
+# configure_firewall makes this host's firewall what FW_ACTION says. It is
+# the install's last change, so the install is marked finished here.
 configure_firewall() {
 	plan_firewall
 	apply_firewall
+	say "Written by the Pantalan installer: the install finished, so its re-runs leave ufw off if it is, and SSH's rules alone." >"$FINISHED_FILE"
 	say "Firewall: $FW_LINE"
 }
 
 # plan_firewall works out, from ufw's rules, the changes apply_firewall
-# makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE) and the summary's
-# FW_LINE. It changes nothing.
+# makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE), the SSH ports then
+# allowed (FW_SSH) and the summary's FW_LINE. It changes nothing.
 plan_firewall() {
 	FW_TARGETS=$(port_set "80 443 $DASHBOARD_PORT $(admin_tools_port)")
 	FW_ADD=
 	FW_ADD_SSH=
+	FW_SSH=
 	FW_REMOVE=
 	case $FW_ACTION in
 	off | skip)
 		FW_LINE="off (PANTALAN_FIREWALL=off)"
 		[ "$FW_ACTION" = off ] || FW_LINE="skipped: $FW_REASON; open $(comma_list "$FW_TARGETS") in it"
 		return 0
+		;;
+	leave)
+		if ! pkg_installed ufw; then
+			FW_LINE="off, and left so (ufw isn't installed)"
+			return 0
+		fi
 		;;
 	esac
 	pf_rules=$(ufw_show_added) || pf_rules=
@@ -1270,16 +1294,18 @@ plan_firewall() {
 	done
 	for pf_port in $SSH_PORTS; do
 		# An SSH port among the targets gets the pantalan rule only.
-		in_list "$pf_port" "$FW_ADD" && continue
-		has_rule "$pf_port" "$pf_rules" && continue
-		FW_ADD_SSH="$FW_ADD_SSH $pf_port"
+		if ! in_list "$pf_port" "$FW_ADD" && ! has_rule "$pf_port" "$pf_rules"; then
+			! install_finished || continue
+			FW_ADD_SSH="$FW_ADD_SSH $pf_port"
+		fi
+		FW_SSH="$FW_SSH $pf_port"
 	done
 	for pf_port in $pf_ours; do
 		in_list "$pf_port" "$FW_TARGETS" && continue
 		FW_REMOVE="$FW_REMOVE $pf_port"
 	done
 
-	pf_allows="${SSH_PORTS:+SSH $(comma_list "$SSH_PORTS"), }$(comma_list "$FW_TARGETS")"
+	pf_allows="${FW_SSH:+SSH $(comma_list "$FW_SSH"), }$(comma_list "$FW_TARGETS")"
 	pf_added_text=$(comma_list "$FW_ADD")
 	if [ -n "$FW_ADD_SSH" ]; then
 		pf_added_text="${pf_added_text:+$pf_added_text and }SSH $(comma_list "$FW_ADD_SSH")"
@@ -1292,6 +1318,7 @@ plan_firewall() {
 	enable:) FW_LINE="ufw enabled: allows $pf_allows" ;;
 	enable:had) FW_LINE="ufw enabled: allows $pf_allows; ${pf_change:-unchanged}" ;;
 	add:had) FW_LINE="ufw active: allows $pf_allows; ${pf_change:-unchanged}" ;;
+	leave:*) FW_LINE="off, and left so (ufw is inactive); ${pf_change:-rules unchanged}" ;;
 	stage:*) FW_LINE="ufw NOT enabled ($FW_REASON): rules are staged${pf_had:+ (${pf_change:-unchanged})}; check SSH, then run: ufw --force enable" ;;
 	add:)
 		if [ -z "$pf_added_text" ]; then
@@ -1326,9 +1353,9 @@ apply_firewall() {
 		# --force: without it ufw asks y/n on stdin, which under curl | sh
 		# is the script.
 		quietly ufw --force enable
-		confirm_ufw_active "$FW_TARGETS $SSH_PORTS"
+		confirm_ufw_active "$FW_TARGETS $FW_SSH"
 		;;
-	add) confirm_ufw_active "$FW_TARGETS $SSH_PORTS" ;;
+	add) confirm_ufw_active "$FW_TARGETS $FW_SSH" ;;
 	esac
 }
 
