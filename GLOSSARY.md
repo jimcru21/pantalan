@@ -53,12 +53,16 @@ Something the Admin deploys from one **Source**, served at its **Domains** if it
 _Avoid_: Service, application
 
 **Backup**:
-A copy of one **Database**'s data taken at one moment and kept by Pantalan, either by the daily schedule or when the **Admin** asks. The Admin can download it or restore it into the Database it came from, which replaces that Database's current data.
+A copy of one **Database**'s data taken at one moment and kept by Pantalan, either by the daily schedule or when the **Admin** asks. The Admin can download it or restore it into the Database it came from, which replaces that Database's current data. A Redis Database has no Backups.
 _Avoid_: Snapshot, dump, export
 
 **Database**:
-A PostgreSQL or MariaDB server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
+A PostgreSQL, MariaDB or Redis server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts, unless it is a Redis one with **Persistence** off, and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
 _Avoid_: DB service, database app, template
+
+**Persistence**:
+Whether a Redis **Database** keeps its data across restarts, picked by the **Admin** at creation and never changed. With it on, writes fail once the data fills the memory its **Size** gives it. With it off, the data is gone whenever the Database stops, restarts, is resized or **Crashes**, and the least recently used data is dropped once the memory is full. A PostgreSQL or MariaDB Database has none: it always keeps its data.
+_Avoid_: Volume (for a Database), persistent volume, cache mode
 
 **Size**:
 One of a fixed list of capacities for a **Database**, from Small to 2XLarge, that sets how much CPU and memory it may use and how many connections it accepts. The **Admin** picks it at creation and can change it later, which restarts the Database.
@@ -73,7 +77,7 @@ The CPU and memory an **App** may use while it runs, each set by the **Admin** o
 _Avoid_: Size (for an App), resources, quota
 
 **Usage**:
-The CPU and memory an **App**, a **Database** or a **Node** uses, now and over the last 7 days; a **Database**'s also counts its open connections against its **Size**'s and the size of its data. An App's and a Database's Usage stays with them across **Deployments**, renames and moves, and goes when they are deleted, as an added Node's does when it is removed; there is none for the time Pantalan isn't running.
+The CPU and memory an **App**, a **Database** or a **Node** uses, now and over the last 7 days; a **Database**'s also counts its open connections against its **Size**'s and the size of its data, which for a Redis one is the memory its data takes. An App's and a Database's Usage stays with them across **Deployments**, renames and moves, and goes when they are deleted, as an added Node's does when it is removed; there is none for the time Pantalan isn't running.
 _Avoid_: Metrics, stats, monitoring, telemetry, resources
 
 **Traffic**:
