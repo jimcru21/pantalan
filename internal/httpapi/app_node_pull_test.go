@@ -162,8 +162,8 @@ func TestPantalanPassesOnOnlyReadsOfTheAppBeingPulledFromItsAppNodeWhileThePullR
 	}
 }
 
-// waitingForNodeB is the line a Deployment logs while its pull waits for
-// node-b's Node agent to connect.
+// waitingForNodeB is the line a Deployment logs while it waits for node-b's
+// Node agent to connect.
 const waitingForNodeB = "==> waiting for the App Node node-b's Node agent to connect"
 
 // cutWhileBuilding starts a Deployment of a new App on node-b, whose Node
@@ -234,15 +234,14 @@ func TestAPullWaitsForItsAppNodesNodeAgentToReplaceItself(t *testing.T) {
 	agent.waitBinary(fakeBinary) // swapped in; its restart held
 
 	held.finish()
-	const waiting = "==> waiting for the App Node node-b's Node agent to replace itself with Pantalan's version"
-	s.waitForDeploymentLog(app, dep, waiting)
+	s.waitForDeploymentLog(app, dep, replacingNodeB)
 	release()
 	<-done
 
 	if status := s.deploymentStatus(app, dep); status != "live" {
 		t.Errorf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 	}
-	inOrder(t, s.plainLog(app, dep), waiting, pullingOnNodeB, "==> live on the App Node node-b")
+	inOrder(t, s.plainLog(app, dep), replacingNodeB, pullingOnNodeB, "==> live on the App Node node-b")
 }
 
 func TestAFailedPullOnAnAddedAppNodeFailsTheDeploymentAndTheLiveOneKeepsServing(t *testing.T) {

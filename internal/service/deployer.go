@@ -184,14 +184,14 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	if runErr == nil {
 		defer done()
 		runErr = d.run(ctx, app, &dep, logs)
-	} else if context.Cause(ctx) != errCancelled {
-		logs.Close()
-		return runErr // Pantalan stops: still queued, it runs after the restart
 	}
 	switch {
 	case runErr != nil && context.Cause(ctx) == errCancelled:
 		fmt.Fprintln(logs, "==> cancelled by the Admin")
 		dep.Status, runErr = domain.DeploymentCancelled, nil
+	case runErr != nil && ctx.Err() != nil && dep.Status == domain.DeploymentQueued:
+		logs.Close()
+		return runErr // Pantalan stops: still queued, it runs after the restart
 	case runErr != nil:
 		fmt.Fprintf(logs, "==> deployment failed: %v\n", runErr)
 		if ctx.Err() != nil {
@@ -207,13 +207,14 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
-	now := d.now().UTC()
-	dep.StartedAt = &now
-	// An App Node that can't be reached fails the Deployment at once.
-	node, rt, err := d.appNode(ctx, app)
+	// Still queued while it waits, so the wait isn't part of the build.
+	node, docker, err := d.deps.Runtimes.awaitProject(ctx, app.ProjectID, logs)
 	if err != nil {
 		return err
 	}
+	rt := docker.Runtime
+	now := d.now().UTC()
+	dep.StartedAt = &now
 	dep.NodeID = node.ID
 	if node.Added() {
 		fmt.Fprintf(logs, "==> deploying on the App Node %s\n", node.Name)
@@ -480,10 +481,10 @@ func (c *buildClock) pausedFor() time.Duration {
 	return c.paused
 }
 
-// appNode is the App Node app's Project runs on, and its Runtime.
-func (d *Deployer) appNode(ctx context.Context, app domain.App) (domain.Node, Runtime, error) {
-	n, docker, err := d.deps.Runtimes.Project(ctx, app.ProjectID)
-	return n, docker.Runtime, err
+// appRuntime is the Runtime of the App Node app's Project runs on.
+func (d *Deployer) appRuntime(ctx context.Context, app domain.App) (Runtime, error) {
+	_, docker, err := d.deps.Runtimes.Project(ctx, app.ProjectID)
+	return docker.Runtime, err
 }
 
 // runtimeOn is the Runtime of App Node id, "" being the first Node.
@@ -691,7 +692,7 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	if live.ID != "" {
 		rt, err = d.runtimeOn(ctx, live.NodeID)
 	} else {
-		_, rt, err = d.appNode(ctx, after)
+		rt, err = d.appRuntime(ctx, after)
 	}
 	if err != nil {
 		return err

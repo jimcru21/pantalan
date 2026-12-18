@@ -130,7 +130,9 @@ hour, while it lasts.
    Build Node too, but it ends **cancelled**, not failed: its log ends
    `==> cancelled by the Admin`, no Notification is sent, and its build
    directory is removed. A queued one is marked cancelled at once and
-   skipped when the queue reaches it, so it has no log. Once starting, a
+   skipped when the queue reaches it, so it has no log; one the queue has
+   reached, waiting for an Upgrade or its App Node's Node agent, stops
+   waiting and ends as a building one does. Once starting, a
    cancel is refused (409); a cancelled Deployment is final, so startup
    recovery leaves it alone.
    A `https://github.com/owner/repo` whose owner has an installed GitHub
@@ -697,12 +699,23 @@ Dashboard shows as where to point its Domains' DNS.
   are in use or its `/etc/docker/daemon.json` turns live-restore off;
   live-restore is turned on in it otherwise, so its Apps keep running
   while a Node refresh upgrades its Docker.
+- **Waiting for the Node agent.** A Deployment to an added App Node first
+  waits, still `queued`, for its agent as a build does for the Build
+  Node's (`NodeService.awaitAgent`, through `Runtimes.awaitProject`): up
+  to 30 s to connect, logging `==> waiting for the App Node <name>'s Node
+  agent to connect`, then up to 2 minutes to replace itself with
+  Pantalan's version, as both happen after an Upgrade. Otherwise it fails
+  with `the App Node <name> can't be reached: ...`, having fetched and
+  built nothing. The wait isn't part of the building stage, so the time
+  limit doesn't count it. A cancel ends it at once, and a stop of Pantalan
+  leaves the Deployment `queued` for the restart, as while an Upgrade
+  holds it. Only Deployments wait.
 - **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
   Usage reader): the first Node's Docker, or an added Node's Docker
   reached through its Node agent's link (`Link.DialDocker`), made once
   per Node. `Runtimes.Project` is a Project's. The Deployer, the
   Databases, the admin tools, Usage and live stats all go through it; a
-  Node whose agent isn't connected fails with `ErrNotConnected`.
+  Node whose agent isn't connected fails at once with `ErrNotConnected`.
 - **Images.** Builds stay where they are (the first Node or the Build
   Node). An added App Node pulls an image built on the Build Node itself
   (see Pulls on an added App Node). One built on the first Node is sent to
