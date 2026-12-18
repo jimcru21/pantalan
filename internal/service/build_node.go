@@ -73,7 +73,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 }
 
 // waitForGate puts the Build Node id's pinned containers back on their
-// pins, when set, then takes a share of its builds; done gives it back.
+// pins, when set, then takes a share of its gate; done gives it back.
 func (b whereBuilt) waitForGate(ctx context.Context, id, name string, logs io.Writer) (done func(), err error) {
 	if b.nodes.pinned != nil {
 		if err := b.nodes.toPins(ctx, id, func() {
@@ -82,7 +82,7 @@ func (b whereBuilt) waitForGate(ctx context.Context, id, name string, logs io.Wr
 			return nil, fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)
 		}
 	}
-	return b.nodes.startBuild(ctx, id, logs)
+	return b.nodes.takeShare(ctx, id, "the Build Node", logs)
 }
 
 // pull pulls req's image, which a build on the Build Node from pushed to
@@ -96,6 +96,11 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	if req.Node.Added() {
 		there := "the App Node " + req.Node.Name
 		what += " on " + there
+		if req.useNode != nil {
+			if err := req.useNode(ctx); err != nil {
+				return fmt.Errorf("pull %s: %w", what, err)
+			}
+		}
 		if err := b.nodes.awaitAgent(ctx, req.Node.ID, there, req.Logs); err != nil {
 			return fmt.Errorf("pull %s: %w", what, err)
 		}

@@ -365,6 +365,9 @@ type BuildRequest struct {
 	// build on the Build Node has it pulled there.
 	Node    domain.Node
 	Runtime Runtime
+	// useNode, when set, is called before Node's Docker is first used: it
+	// waits out a Node refresh there.
+	useNode func(context.Context) error
 	// pulled, when set, is called once Node has the image, pulled there.
 	pulled func()
 	// pause stops the build time limit's clock until resume; nil stops

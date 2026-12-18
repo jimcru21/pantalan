@@ -13,11 +13,11 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// allBuilds is the weight of a Node's build gate: a build takes one share
-// of it, a Node refresh all of them. The gate is first come, first
-// served, so a build that arrives while a Node refresh waits waits behind
-// it.
-const allBuilds = math.MaxInt32
+// wholeGate is the weight of a Node's gate: a build on the Build Node, or
+// a Deployment that uses an added App Node's Docker, takes one share of
+// it, a Node refresh all of them. The gate is first come, first served,
+// so one that arrives while a Node refresh waits waits behind it.
+const wholeGate = math.MaxInt32
 
 // refreshTimeout bounds one Node's refresh.
 const refreshTimeout = 30 * time.Minute
@@ -130,14 +130,14 @@ func (s *NodeService) refreshAndRecord(ctx context.Context, id string, now func(
 
 // refresh upgrades Docker's packages on Node id and, on the Build Node,
 // then puts its pinned containers that run another image than their pin
-// back on it, once its builds have ended, holding new ones until it has.
+// back on it, holding the Node's whole gate.
 func (s *NodeService) refresh(ctx context.Context, id string) (string, error) {
 	n, err := s.nodes.GetNode(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	var version string
-	err = s.holdingBuilds(ctx, id, func() error {
+	err = s.holdingGate(ctx, id, func() error {
 		link, err := s.link(id)
 		if err != nil {
 			return err
@@ -164,43 +164,43 @@ func (s *NodeService) toPins(ctx context.Context, id string, replacing func()) e
 		return err
 	}
 	replacing()
-	return s.holdingBuilds(ctx, id, func() error {
+	return s.holdingGate(ctx, id, func() error {
 		return s.pinned.Replace(ctx) // a no-op when another build's replaced them meanwhile
 	})
 }
 
-// holdingBuilds runs f holding Node id's whole build gate: once its
-// builds have ended, holding new ones until f has.
-func (s *NodeService) holdingBuilds(ctx context.Context, id string, f func() error) error {
-	builds := s.builds(id)
-	if err := builds.Acquire(ctx, allBuilds); err != nil {
+// holdingGate runs f holding Node id's whole gate: once the builds and
+// Deployments holding a share have ended, holding new ones until f has.
+func (s *NodeService) holdingGate(ctx context.Context, id string, f func() error) error {
+	gate := s.gate(id)
+	if err := gate.Acquire(ctx, wholeGate); err != nil {
 		return err
 	}
-	defer builds.Release(allBuilds)
+	defer gate.Release(wholeGate)
 	return f()
 }
 
-// startBuild takes a share of Node id's builds for one build, first
-// waiting out a Node refresh or a replacement of its pinned containers,
-// which it says in logs. done gives the share back.
-func (s *NodeService) startBuild(ctx context.Context, id string, logs io.Writer) (done func(), err error) {
-	builds := s.builds(id)
-	if !builds.TryAcquire(1) {
-		fmt.Fprintln(logs, "==> waiting for the Build Node to be brought up to date")
-		if err := builds.Acquire(ctx, 1); err != nil {
+// takeShare takes a share of the gate of Node id, what, for one build or
+// Deployment, first waiting out a Node refresh or a replacement of its
+// pinned containers, which it says in logs. done gives the share back.
+func (s *NodeService) takeShare(ctx context.Context, id, what string, logs io.Writer) (done func(), err error) {
+	gate := s.gate(id)
+	if !gate.TryAcquire(1) {
+		fmt.Fprintf(logs, "==> waiting for %s to be brought up to date\n", what)
+		if err := gate.Acquire(ctx, 1); err != nil {
 			return nil, err
 		}
 	}
-	return func() { builds.Release(1) }, nil
+	return func() { gate.Release(1) }, nil
 }
 
-// builds is Node id's build gate.
-func (s *NodeService) builds(id string) *semaphore.Weighted {
+// gate is Node id's gate; see wholeGate.
+func (s *NodeService) gate(id string) *semaphore.Weighted {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g, ok := s.gates[id]
 	if !ok {
-		g = semaphore.NewWeighted(allBuilds)
+		g = semaphore.NewWeighted(wholeGate)
 		s.gates[id] = g
 	}
 	return g
