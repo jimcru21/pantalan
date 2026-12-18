@@ -50,18 +50,6 @@ func (t *Turns) Alone(ctx context.Context, id string, f func() error) error {
 	return f()
 }
 
-// Deployment takes the turn of a Deployment that is about to use the Docker
-// of App Node n, until done; see share.
-func (t *Turns) Deployment(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error) {
-	return t.share(ctx, n.ID, "the App Node "+n.Name, logs)
-}
-
-// Build takes the turn of a build on the Build Node n, until done; see
-// share.
-func (t *Turns) Build(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error) {
-	return t.share(ctx, n.ID, "the Build Node", logs)
-}
-
 // errNodeRefreshing refuses Database work on an added App Node while a Node
 // refresh of it runs or waits to; DatabaseWork says which Node.
 var errNodeRefreshing = fmt.Errorf("%w: a Node refresh is under way", domain.ErrConflict)

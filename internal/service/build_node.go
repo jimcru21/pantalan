@@ -53,9 +53,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if err := b.nodes.awaitAgent(ctx, n.ID, "the Build Node "+name, req.Logs); err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
-	resume := req.waiting() // queued behind a Node refresh or a replacement, not building
-	done, err := b.takeTurn(ctx, n, req.Logs)
-	resume()
+	done, err := req.turns.Build(ctx, n, func() error { return b.toPins(ctx, n, req.Logs) })
 	if err != nil {
 		return err
 	}
@@ -72,17 +70,18 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	return b.pull(ctx, n, req)
 }
 
-// takeTurn puts the Build Node n's pinned containers back on their pins,
-// when set, then takes the turn of a build there, until done.
-func (b whereBuilt) takeTurn(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error) {
-	if b.nodes.pinned != nil {
-		if err := b.nodes.toPins(ctx, n.ID, func() {
-			fmt.Fprintf(logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", n.Name)
-		}); err != nil {
-			return nil, fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", n.Name, err)
-		}
+// toPins puts the Build Node n's pinned containers, when set, back on their
+// pins.
+func (b whereBuilt) toPins(ctx context.Context, n domain.Node, logs io.Writer) error {
+	if b.nodes.pinned == nil {
+		return nil
 	}
-	return b.nodes.turns.Build(ctx, n, logs)
+	if err := b.nodes.toPins(ctx, n.ID, func() {
+		fmt.Fprintf(logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", n.Name)
+	}); err != nil {
+		return fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", n.Name, err)
+	}
+	return nil
 }
 
 // pull pulls req's image, which a build on the Build Node from pushed to
@@ -97,10 +96,8 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	if req.Node.Added() {
 		what += " on " + there
 	}
-	if req.takeTurn != nil {
-		if err := req.takeTurn(ctx); err != nil {
-			return fmt.Errorf("pull %s: %w", what, err)
-		}
+	if err := req.turns.AppNode(ctx, req.Node); err != nil {
+		return fmt.Errorf("pull %s: %w", what, err)
 	}
 	if req.Node.Added() {
 		if err := b.nodes.awaitAgent(ctx, req.Node.ID, there, req.Logs); err != nil {

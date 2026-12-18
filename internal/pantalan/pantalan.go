@@ -236,8 +236,7 @@ func (r *Running) spawn(f func()) bool {
 func Start(ctx context.Context, e Edges) (*Running, error) {
 	store, log := e.Store, e.Log
 	r := &Running{}
-	// In real time, whatever e.Now and e.After are: the build time limit is
-	// about how long the machine is kept busy.
+	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
 	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})

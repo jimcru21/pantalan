@@ -57,8 +57,26 @@ type arrival struct {
 	logs    strings.Builder
 }
 
+// takeTurn asks for a turn on a Node, until done.
+type takeTurn func(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error)
+
+// deploymentTurn takes a Deployment's turn on its App Node.
+func deploymentTurn(turns *service.Turns) takeTurn {
+	return func(ctx context.Context, n domain.Node, logs io.Writer) (func(), error) {
+		d := turns.OfDeployment(logs)
+		return d.Done, d.AppNode(ctx, n)
+	}
+}
+
+// buildTurn takes the turn of a Deployment's build on the Build Node.
+func buildTurn(turns *service.Turns) takeTurn {
+	return func(ctx context.Context, n domain.Node, logs io.Writer) (func(), error) {
+		return turns.OfDeployment(logs).Build(ctx, n, func() error { return nil })
+	}
+}
+
 // arrive asks for the turn and returns once it has it or waits.
-func arrive(ctx context.Context, take func(context.Context, domain.Node, io.Writer) (func(), error), n domain.Node) *arrival {
+func arrive(ctx context.Context, take takeTurn, n domain.Node) *arrival {
 	a := &arrival{}
 	go func() {
 		a.done, a.err = take(ctx, n, &a.logs)
@@ -82,12 +100,12 @@ func TestDeploymentsAndBuildsWaitForANodeRefresh(t *testing.T) {
 	turns := service.NewTurns(time.Now, time.After)
 	for _, tc := range []struct {
 		name string
-		take func(context.Context, domain.Node, io.Writer) (func(), error)
+		take takeTurn
 		node domain.Node
 		line string
 	}{
-		{"a Deployment", turns.Deployment, appNode, "==> waiting for the App Node singapore to be brought up to date\n"},
-		{"a build", turns.Build, buildNode, "==> waiting for the Build Node to be brought up to date\n"},
+		{"a Deployment", deploymentTurn(turns), appNode, "==> waiting for the App Node singapore to be brought up to date\n"},
+		{"a build", buildTurn(turns), buildNode, "==> waiting for the Build Node to be brought up to date\n"},
 	} {
 		t.Run(tc.name+" while one runs", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -168,12 +186,12 @@ func TestDatabaseWorkIsRefusedDuringANodeRefresh(t *testing.T) {
 func TestANodesTurnsAreFirstComeFirstServed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		turns := service.NewTurns(time.Now, time.After)
-		first := arrive(t.Context(), turns.Deployment, appNode)
+		first := arrive(t.Context(), deploymentTurn(turns), appNode)
 		one := startRefresh(t.Context(), turns, appNode)
-		second := arrive(t.Context(), turns.Deployment, appNode)
-		third := arrive(t.Context(), turns.Deployment, appNode)
+		second := arrive(t.Context(), deploymentTurn(turns), appNode)
+		third := arrive(t.Context(), deploymentTurn(turns), appNode)
 		two := startRefresh(t.Context(), turns, appNode)
-		last := arrive(t.Context(), turns.Deployment, appNode)
+		last := arrive(t.Context(), deploymentTurn(turns), appNode)
 
 		started := func() []bool {
 			return []bool{first.started, one.started, second.started, third.started, two.started, last.started}
@@ -209,8 +227,8 @@ func TestNodesDontHoldEachOtherUp(t *testing.T) {
 			t.Fatalf("started: the App Node's refresh %t, the Build Node's %t; want both", app.started, build.started)
 		}
 		build.end(nil)
-		b := arrive(t.Context(), turns.Build, buildNode)
-		d := arrive(t.Context(), turns.Deployment, firstNode)
+		b := arrive(t.Context(), buildTurn(turns), buildNode)
+		d := arrive(t.Context(), deploymentTurn(turns), firstNode)
 		if !b.started || !d.started {
 			t.Fatalf("started: a build on the Build Node %t, a Deployment on Pantalan's own Node %t; want both", b.started, d.started)
 		}
@@ -225,7 +243,7 @@ func TestAFailedNodeRefreshLetsTheWorkWaitingGoOn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		turns := service.NewTurns(time.Now, time.After)
 		r := startRefresh(t.Context(), turns, appNode)
-		d := arrive(t.Context(), turns.Deployment, appNode)
+		d := arrive(t.Context(), deploymentTurn(turns), appNode)
 		failed := errors.New("apt-get failed")
 		r.end(failed)
 		if r.err != failed {
@@ -243,7 +261,7 @@ func TestWorkCancelledWhileItWaitsHoldsNothing(t *testing.T) {
 		turns := service.NewTurns(time.Now, time.After)
 		r := startRefresh(t.Context(), turns, appNode)
 		ctx, cancel := context.WithCancel(t.Context())
-		d := arrive(ctx, turns.Deployment, appNode)
+		d := arrive(ctx, deploymentTurn(turns), appNode)
 		cancel()
 		synctest.Wait()
 		if !errors.Is(d.err, context.Canceled) {
@@ -261,10 +279,10 @@ func TestWorkCancelledWhileItWaitsHoldsNothing(t *testing.T) {
 func TestANodeRefreshCancelledWhileItWaitsHoldsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		turns := service.NewTurns(time.Now, time.After)
-		first := arrive(t.Context(), turns.Deployment, appNode)
+		first := arrive(t.Context(), deploymentTurn(turns), appNode)
 		ctx, cancel := context.WithCancel(t.Context())
 		r := startRefresh(ctx, turns, appNode)
-		behind := arrive(t.Context(), turns.Deployment, appNode)
+		behind := arrive(t.Context(), deploymentTurn(turns), appNode)
 		cancel()
 		synctest.Wait()
 		if r.started || !errors.Is(r.err, context.Canceled) {
@@ -282,13 +300,22 @@ func TestTheTimeADeploymentWaitsForATurnIsntTimeItWorked(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		node domain.Node
-		take func(context.Context, *service.DeploymentTurns) error
+		take func(context.Context, *service.Turns, *service.DeploymentTurns) error
 	}{
-		{"on its App Node", appNode, func(ctx context.Context, d *service.DeploymentTurns) error {
+		{"on its App Node", appNode, func(ctx context.Context, _ *service.Turns, d *service.DeploymentTurns) error {
 			return d.AppNode(ctx, appNode)
 		}},
-		{"for its build on the Build Node", buildNode, func(ctx context.Context, d *service.DeploymentTurns) error {
+		{"for its build on the Build Node", buildNode, func(ctx context.Context, _ *service.Turns, d *service.DeploymentTurns) error {
 			done, err := d.Build(ctx, buildNode, func() error { return nil })
+			if err == nil {
+				done()
+			}
+			return err
+		}},
+		{"to get the Build Node ready for its build", buildNode, func(ctx context.Context, turns *service.Turns, d *service.DeploymentTurns) error {
+			done, err := d.Build(ctx, buildNode, func() error {
+				return turns.Alone(ctx, buildNode.ID, func() error { return nil })
+			})
 			if err == nil {
 				done()
 			}
@@ -310,7 +337,7 @@ func TestTheTimeADeploymentWaitsForATurnIsntTimeItWorked(t *testing.T) {
 				time.Sleep(2 * time.Second)
 				worked("before the wait", 2*time.Second)
 				taken := make(chan error, 1)
-				go func() { taken <- tc.take(t.Context(), d) }()
+				go func() { taken <- tc.take(t.Context(), turns, d) }()
 				time.Sleep(time.Hour)
 				worked("during the wait", 2*time.Second)
 				r.end(nil)
