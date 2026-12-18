@@ -20,7 +20,7 @@ import (
 // Builders are the builders the Deployer builds with: once a Build Node
 // is ready every build runs on it, through onBuildNode, and until then on
 // the App Node, through local. A ready Build Node whose Node agent doesn't
-// connect within buildAgentWait fails the build: it never falls back to
+// connect within agentReconnectWait fails the build: it never falls back to
 // the App Node. Before each build there, the Build Node's pinned
 // containers, when set, are put back on their pins. A build there pushes
 // its image to the Build Node's registry, at registry on its loopback,
@@ -164,12 +164,12 @@ func (s *NodeService) awaitAgent(ctx context.Context, id, what string, logs io.W
 	return err
 }
 
-// buildAgentWait is how long a Deployment, its build or the pull of its
+// agentReconnectWait is how long a Deployment, its build or the pull of its
 // image waits for a Node's Node agent to connect: one reconnects by itself
 // within 30 s, as after Pantalan restarts.
-const buildAgentWait = 30 * time.Second
+const agentReconnectWait = 30 * time.Second
 
-// awaitConnected waits up to buildAgentWait for Node id's Node agent to
+// awaitConnected waits up to agentReconnectWait for Node id's Node agent to
 // connect, having called waiting once if it isn't, unless it is replacing
 // itself. err is ErrNotConnected when it doesn't, or ctx's when ctx ends
 // first.
@@ -185,7 +185,7 @@ func (s *NodeService) awaitConnected(ctx context.Context, id string, waiting fun
 			return nil
 		}
 		if deadline == nil {
-			deadline = s.agents.After(buildAgentWait)
+			deadline = s.agents.After(agentReconnectWait)
 			waiting()
 		}
 		select {

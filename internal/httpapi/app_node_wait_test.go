@@ -55,25 +55,26 @@ func (s *seam) replacingAppNode() (release func()) {
 }
 
 // appNodeWaits are a Deployment's two waits for node-b's Node agent: what
-// each logs, and what has the next Deployment wait so.
+// each logs, and what has the next Deployment wait so until ready is called.
 var appNodeWaits = map[string]struct {
 	line string
-	set  func(s *seam)
+	set  func(s *seam) (ready func())
 }{
-	"to connect": {waitingForNodeB, func(s *seam) {
+	"to connect": {waitingForNodeB, func(s *seam) func() {
 		node, _, agent := s.readyAppNode("node-b")
 		s.onNode(node)
-		agent.stop()
+		agent.cut()
 		s.nodeInList(node, `{"id":"`+node+`","status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+		return agent.reconnect
 	}},
-	"to replace itself": {replacingNodeB, func(s *seam) { s.replacingAppNode() }},
+	"to replace itself": {replacingNodeB, (*seam).replacingAppNode},
 }
 
-func TestPantalanStoppingWhileADeploymentWaitsForItsAppNodesNodeAgentLeavesItQueued(t *testing.T) {
+func TestPantalanStoppingWhileADeploymentWaitsForItsAppNodesNodeAgentLeavesItQueuedForTheRestart(t *testing.T) {
 	for name, wait := range appNodeWaits {
 		t.Run(name, func(t *testing.T) {
 			s := newSeam(t)
-			wait.set(s)
+			ready := wait.set(s)
 			app := s.createApp("shop")
 			dep := s.deploy(app, "")
 			stop := s.runQueuedUntilStopped()
@@ -84,6 +85,14 @@ func TestPantalanStoppingWhileADeploymentWaitsForItsAppNodesNodeAgentLeavesItQue
 			got := decodeDeployment(t, "GET", s.get("/api/v1/apps/"+app+"/deployments/"+dep, withToken(adminToken)), http.StatusOK)
 			if got.Status != "queued" || got.Error != "" || got.StartedAt != nil || got.FinishedAt != nil {
 				t.Errorf("the Deployment = %+v, want it queued still", got)
+			}
+
+			s.restart()
+			done := s.runQueuedInBackground()
+			ready()
+			<-done
+			if status := s.deploymentStatus(app, dep); status != "live" {
+				t.Errorf("after the restart the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 			}
 		})
 	}
