@@ -278,6 +278,18 @@ type linkNode struct {
 
 func (n linkNode) link() (NodeLink, error) { return n.appNodes.nodes.link(n.id) }
 
+// short runs call, a short one, on the link, and gives it up after
+// nodeReadTimeout.
+func (n linkNode) short(ctx context.Context, call func(context.Context, NodeLink) error) error {
+	link, err := n.link()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return call(ctx, link)
+}
+
 func (n linkNode) Docker() (NodeDocker, error) {
 	a := n.appNodes
 	a.mu.Lock()
@@ -305,14 +317,12 @@ func (n linkNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, 
 	return n.appNodes.nodes.DialLoopback(ctx, n.id, upstream)
 }
 
-func (n linkNode) TakeTraffic(ctx context.Context) (map[string]Traffic, error) {
-	link, err := n.link()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.TakeTraffic(ctx)
+func (n linkNode) TakeTraffic(ctx context.Context) (taken map[string]Traffic, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) (err error) {
+		taken, err = link.TakeTraffic(ctx)
+		return err
+	})
+	return taken, err
 }
 
 // PublicIP is the one the Admin set, or else the one its Node agent
@@ -329,13 +339,7 @@ func (n linkNode) PublicIP(ctx context.Context) string {
 }
 
 func (n linkNode) ServeDomains(ctx context.Context, table []NodeDomain) error {
-	link, err := n.link()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.ServeDomains(ctx, table)
+	return n.short(ctx, func(ctx context.Context, link NodeLink) error { return link.ServeDomains(ctx, table) })
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
@@ -346,14 +350,12 @@ func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.
 	return link.Obtain(ctx, hostname, authority)
 }
 
-func (n linkNode) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
-	link, err := n.link()
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Held(ctx, hostname, authority)
+func (n linkNode) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (expires time.Time, held bool, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) (err error) {
+		expires, held, err = link.Held(ctx, hostname, authority)
+		return err
+	})
+	return expires, held, err
 }
 
 func (n linkNode) Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
@@ -364,32 +366,22 @@ func (n linkNode) Request(ctx context.Context, hostname string, authority domain
 	return link.Request(ctx, hostname, authority)
 }
 
-func (n linkNode) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
-	link, err := n.link()
-	if err != nil {
-		return time.Time{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Install(ctx, hostname, authority, chain)
+func (n linkNode) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (expires time.Time, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) (err error) {
+		expires, err = link.Install(ctx, hostname, authority, chain)
+		return err
+	})
+	return expires, err
 }
 
-func (n linkNode) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
-	link, err := n.link()
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Discard(ctx, hostname, authority)
+func (n linkNode) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (serial string, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) (err error) {
+		serial, err = link.Discard(ctx, hostname, authority)
+		return err
+	})
+	return serial, err
 }
 
 func (n linkNode) Forget(ctx context.Context, hostname string) error {
-	link, err := n.link()
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Forget(ctx, hostname)
+	return n.short(ctx, func(ctx context.Context, link NodeLink) error { return link.Forget(ctx, hostname) })
 }
