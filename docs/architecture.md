@@ -784,8 +784,9 @@ Dashboard shows as where to point its Domains' DNS.
   once per Node. The Deployer, the Databases, the admin tools, Usage and
   live stats all go through it. A Node whose agent isn't connected fails at
   once with `ErrNotConnected`. `linkNode` gives its short calls
-  (`nodeReadTimeout`) 10 s; waiting for an upstream and obtaining or
-  requesting a Certificate have no such limit.
+  (`nodeReadTimeout`) 10 s, as both adapters do a read of all the App
+  Node's containers for Usage; waiting for an upstream, taking an image
+  and obtaining or requesting a Certificate have no such limit.
 - **Images.** Builds stay where they are (the first Node or the Build
   Node). An added App Node pulls an image built on the Build Node itself
   (see Pulls on an added App Node). One built on the first Node is sent to

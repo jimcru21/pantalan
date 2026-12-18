@@ -55,6 +55,17 @@ type NodeDocker struct {
 	Usage UsageReader
 }
 
+// shortUsage gives up reading all of an App Node's containers after
+// nodeReadTimeout, on the first Node too: one whose Docker is slow can't
+// hold up the minute's points of the others.
+type shortUsage struct{ UsageReader }
+
+func (u shortUsage) ReadContainers(ctx context.Context) ([]ContainerUsage, error) {
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return u.UsageReader.ReadContainers(ctx)
+}
+
 // AppNodes is the lookup of an App Node: the one place that picks
 // between the Node Pantalan is installed on and an added one.
 type AppNodes struct {
@@ -87,6 +98,7 @@ type AppNodeDeps struct {
 }
 
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
+	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
 		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
@@ -300,6 +312,7 @@ func (n linkNode) Docker() (NodeDocker, error) {
 		if d, err = a.addedDocker(n.id); err != nil {
 			return NodeDocker{}, err
 		}
+		d.Usage = shortUsage{d.Usage}
 		a.made[n.id] = d
 	}
 	return d, nil

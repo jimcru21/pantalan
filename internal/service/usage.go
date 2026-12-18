@@ -339,9 +339,7 @@ func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) 
 			u.deps.Log.Warn("read usage", "node", id, "err", err)
 			continue
 		}
-		rctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-		cs, err := d.Usage.ReadContainers(rctx)
-		cancel()
+		cs, err := d.Usage.ReadContainers(ctx)
 		if err != nil {
 			u.deps.Log.Warn("read usage", "node", id, "err", err)
 			continue
