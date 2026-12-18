@@ -290,6 +290,82 @@ func TestARedisDatabaseGetsHealthyAndKeepsItsDataInANewContainer(t *testing.T) {
 	}
 }
 
+// Against the Docker on this machine, when there is one: a Redis Database
+// with Persistence off comes back empty, in the same container as after a
+// Crash and in a new one, and leaves no volume. 8.4's image, unlike the
+// later ones, declares a volume at /data: Docker gives its container an
+// anonymous one, which has to stay empty and go with the container.
+func TestARedisDatabaseWithPersistenceOffKeepsNothing(t *testing.T) {
+	if exec.Command("docker", "version").Run() != nil {
+		t.Skip("no Docker to talk to")
+	}
+	for _, version := range []string{"8.4", "8.12"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			r := New()
+			persistence := false
+			db := domain.Database{ID: domain.NewID(), ProjectID: "test-" + domain.NewID(), Name: "main", Engine: domain.EngineRedis, Version: version,
+				Size: domain.SizeSmall, Password: "Secret123abc", Persistence: &persistence}
+			spec := service.DatabaseContainer(db)
+			cleanup := context.WithoutCancel(t.Context())
+			ensureNetworks(t, r, spec)
+			t.Cleanup(func() {
+				_ = r.RemoveLabelled(cleanup, domain.DatabaseLabel, db.ID)
+				_ = r.RemoveVolume(cleanup, spec.Name)
+				_ = r.RemoveNetwork(cleanup, spec.Network)
+			})
+			run := func(want string, cmd ...string) {
+				t.Helper()
+				if code, out, err := r.Exec(t.Context(), spec.Name, cmd); err != nil || code != 0 || strings.TrimSpace(out) != want {
+					t.Fatalf("%q = %d %q, %v; want %q", cmd, code, out, err, want)
+				}
+			}
+			redis := func(want string, args ...string) {
+				t.Helper()
+				run(want, append([]string{"redis-cli", "--no-auth-warning", "-a", "Secret123abc"}, args...)...)
+			}
+
+			startHealthy(t, r, db)
+			for name, value := range map[string]string{"appendonly": "no", "save": "", "maxmemory": "201326592", "maxmemory-policy": "allkeys-lru", "maxclients": "30"} {
+				redis(strings.TrimSpace(name+"\n"+value), "CONFIG", "GET", name)
+			}
+			redis("OK", "SET", "kept", "gone")
+			if err := r.Stop(t.Context(), spec.Name); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			if err := r.Resume(t.Context(), spec.Name); err != nil {
+				t.Fatalf("Resume: %v", err)
+			}
+			waitHealthy(t, r, db, spec.Name)
+			redis("0", "DBSIZE")
+			run("", "ls", "-A", "/data")
+
+			redis("OK", "SET", "kept", "gone")
+			mounted, err := exec.Command("docker", "inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", spec.Name).Output()
+			if err != nil {
+				t.Fatalf("inspect: %v", err)
+			}
+			if version != "8.4" && len(strings.Fields(string(mounted))) != 0 {
+				t.Errorf("mounts = %q, want none", mounted)
+			}
+			if err := r.RemoveLabelled(t.Context(), domain.DatabaseLabel, db.ID); err != nil {
+				t.Fatalf("RemoveLabelled: %v", err)
+			}
+			for _, volume := range append(strings.Fields(string(mounted)), spec.Name) {
+				if exec.Command("docker", "volume", "inspect", volume).Run() == nil {
+					t.Errorf("volume %s is there after its container went, want none", volume)
+				}
+			}
+			// As Delete and a start after a failed first one do.
+			if err := r.RemoveVolume(t.Context(), spec.Name); err != nil {
+				t.Errorf("RemoveVolume with no volume = %v, want no error", err)
+			}
+			startHealthy(t, r, db)
+			redis("0", "DBSIZE")
+		})
+	}
+}
+
 // Against the Docker on this machine, when there is one: a Backup's dump
 // of each engine, streamed out of the container as Pantalan takes it,
 // is a whole dump of the Database's data that passes Pantalan's check.
@@ -431,14 +507,22 @@ func startHealthy(t *testing.T, r *Runtime, db domain.Database) service.Containe
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	waitHealthy(t, r, db, ctr.ID)
+	return ctr
+}
+
+// waitHealthy waits up to 3 minutes for the health check of db, which
+// runs in the container, to pass.
+func waitHealthy(t *testing.T, r *Runtime, db domain.Database, container string) {
+	t.Helper()
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
-		code, out, err := r.Exec(t.Context(), ctr.ID, service.DatabaseHealthCheck(db))
+		code, out, err := r.Exec(t.Context(), container, service.DatabaseHealthCheck(db))
 		if err == nil && code == 0 {
-			return ctr
+			return
 		}
 		if time.Now().After(deadline) {
-			logs, _ := r.Logs(t.Context(), ctr.ID, 20)
+			logs, _ := r.Logs(t.Context(), container, 20)
 			t.Fatalf("health check still failing after 3m: %d %q, %v; logs:\n%s", code, out, err, logs)
 		}
 		time.Sleep(500 * time.Millisecond)

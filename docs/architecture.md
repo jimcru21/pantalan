@@ -1073,20 +1073,26 @@ inside its container (`Exec`, `ExecStream`), never a connection over the
 network or a read of its volume.
 
 - **Container.** `pantalan-db-<id>` runs the official `postgres`,
-  `mariadb` or `redis` image on a volume of the same name, on the Project's network
-  under its Internal name and on the Project's Databases network
+  `mariadb` or `redis` image on a volume of the same name (none for a Redis
+  one with Persistence off), on the Project's network under its Internal
+  name and on the Project's Databases network
   (`pantalan-<project>-databases`), with no published port, restart
   policy `unless-stopped`, and its Size's CPUs, memory (swap off) and
   engine settings as command-line flags (`service.DatabaseContainer`).
   What differs between the engines (image, mount, flags, health check,
   the Backup, restore and password commands) is one `engineSpec` each in
   `service/engines.go`.
-- **Redis.** Created with its Persistence (only on, so far) and no
-  username or database name. The append-only file, synced once a second,
-  is all it writes: RDB snapshots are off. `maxmemory` is 75% of its
-  Size's memory, the rest being Redis's own overhead, and writes fail
-  beyond it (`noeviction`). `redis-cli` exits 0 even when Redis refuses it
-  or is still loading its data, so the health check passes only on the
+- **Redis.** Created with its Persistence, which nothing changes
+  afterwards, and no username or database name. With it on, the
+  append-only file, synced once a second, is all it writes, and writes
+  fail beyond `maxmemory` (`noeviction`). With it off, it writes nothing
+  and has no data mount, so it comes back empty from every stop, restart,
+  Size change and Crash, and it drops its least recently used data beyond
+  `maxmemory` (`allkeys-lru`); the 8.4 image declares a volume itself, so
+  Docker gives that container an anonymous one, which stays empty and goes
+  with it. RDB snapshots are off either way, and `maxmemory` is 75% of the
+  Size's memory, the rest being Redis's own overhead. `redis-cli` exits 0
+  even when Redis refuses it or is still loading its data, so the health check passes only on the
   answer `PONG`. It has no Backups: their routes refuse it
   (`databaseWithBackups`) and `RunSchedule` skips it. It has no admin tool
   either, and no password change or usage query yet.

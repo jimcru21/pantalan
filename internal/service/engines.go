@@ -25,8 +25,8 @@ type engineSpec struct {
 	gzipped bool
 	// backupExt is what a Backup's file name ends with.
 	backupExt string
-	// container fills in the image, its environment, the data mount and
-	// the Size's engine settings of db's container.
+	// container fills in the image, its environment, the data mount, if
+	// it keeps its data, and the Size's engine settings of db's container.
 	container func(db domain.Database, spec *ContainerSpec)
 	// healthCheck exits 0 inside the container once the engine accepts
 	// connections. Over TCP, not the socket: during the first start a
@@ -161,18 +161,21 @@ var redis = engineSpec{
 	scheme: "redis", port: 6379,
 	container: func(db domain.Database, spec *ContainerSpec) {
 		limits := domain.DatabaseSizes[db.Size]
+		// No RDB snapshots either way: the append-only file is all it
+		// writes, and with Persistence off it writes nothing.
+		persistence := []string{"--maxmemory-policy", "allkeys-lru", "--appendonly", "no", "--save", ""}
+		if *db.Persistence {
+			persistence = []string{"--maxmemory-policy", "noeviction", "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""}
+			spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/data"}}
+		}
 		spec.Image = "redis:" + db.Version
-		spec.Args = []string{
+		spec.Args = append([]string{
 			"--requirepass", db.Password,
 			"--maxclients", strconv.Itoa(limits.Connections),
 			// The rest of the Size's memory is for Redis's own overhead,
 			// so the container isn't killed.
 			"--maxmemory", fmt.Sprintf("%dmb", limits.Memory*3/4>>20),
-			"--maxmemory-policy", "noeviction",
-			"--appendonly", "yes", "--appendfsync", "everysec",
-			"--save", "", // no RDB snapshots
-		}
-		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/data"}}
+		}, persistence...)
 	},
 	// redis-cli exits 0 even when Redis refuses it or is still loading its
 	// data, so only the answer tells.

@@ -23,8 +23,8 @@ import { cn } from "@/lib/utils";
 /**
  * The Project's New Database: engine, version and Size on one side, the
  * name and credentials on the other, the credentials generated as it
- * opens; a Redis Database's is its password alone. Once created, it shows
- * the connection URL to copy. Mounted only while open, so each opening
+ * opens; a Redis Database's is its password alone, and it has Persistence
+ * to choose. Once created, it shows the connection URL to copy. Mounted only while open, so each opening
  * starts afresh.
  */
 export function NewDatabaseDialog({
@@ -49,11 +49,26 @@ const fields = [
   "name",
   "engine",
   "version",
+  "persistence",
   "size",
   "username",
   "database_name",
   "password",
 ] as const;
+
+const persistences = [
+  {
+    on: true,
+    label: "On",
+    explained: "Its data survives restarts. Once its memory is full, writes fail.",
+  },
+  {
+    on: false,
+    label: "Off",
+    explained:
+      "A cache: its data is lost when it stops, restarts or is resized. Once its memory is full, the least recently used data is dropped.",
+  },
+];
 
 function NewDatabase({ projectId, ...parts }: { projectId: string } & DialogParts) {
   const create = useCreateDatabase();
@@ -79,6 +94,7 @@ function Settings({
     username: generateUsername(),
     database_name: "app",
     password: generatePassword(),
+    persistence: true,
   }));
   const set = (patch: Partial<DatabaseSettings>) => setValues((v) => ({ ...v, ...patch }));
   const text = (key: "name" | "username" | "password" | "database_name") =>
@@ -101,8 +117,8 @@ function Settings({
   function submit(event: FormEvent) {
     event.preventDefault();
     const settings = redis
-      ? { ...values, username: undefined, database_name: undefined, persistence: true }
-      : values;
+      ? { ...values, username: undefined, database_name: undefined }
+      : { ...values, persistence: undefined };
     create.mutateAsync(settings).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
@@ -151,6 +167,25 @@ function Settings({
               ))}
             </div>
           </Choices>
+          {redis && (
+            <Choices legend="Persistence" error={byField.persistence}>
+              <div className="grid gap-1.5">
+                {persistences.map(({ on, label, explained }) => (
+                  <label key={label} className={cn(choice, "grid gap-0.5 px-3 py-2")}>
+                    <input
+                      type="radio"
+                      name="persistence"
+                      className="sr-only"
+                      checked={values.persistence === on}
+                      onChange={() => set({ persistence: on })}
+                    />
+                    <span className="font-semibold">{label}</span>{" "}
+                    <span className="text-meta text-muted-foreground">{explained}</span>
+                  </label>
+                ))}
+              </div>
+            </Choices>
+          )}
           <Choices legend="Size" error={byField.size}>
             <SizeChoices node={node} value={values.size} onChange={(size) => set({ size })} />
             <Overcommit node={node} bytes={sizeBytes(values.size)} />

@@ -18,6 +18,50 @@ func redisBody(project, name string, overrides ...string) string {
 	return databaseBody(project, name, append([]string{"engine", `"redis"`, "version", `"8.12"`, "username", "", "database_name", "", "persistence", "true"}, overrides...)...)
 }
 
+// persistenceOff is redisBody's override for a Database that keeps nothing.
+var persistenceOff = []string{"persistence", "false"}
+
+func TestARedisDatabaseWithPersistenceOffRunsWithNoDataMountAtEverySize(t *testing.T) {
+	for _, size := range []struct {
+		name, maxMemory, clients string
+		memory                   int64
+	}{
+		{"small", "192mb", "30", 256 << 20},
+		{"medium", "384mb", "50", 512 << 20},
+		{"large", "768mb", "100", 1 << 30},
+		{"xlarge", "1536mb", "150", 2 << 30},
+		{"2xlarge", "3072mb", "200", 4 << 30},
+	} {
+		t.Run(size.name, func(t *testing.T) {
+			s := newSeam(t)
+			created := s.do(http.MethodPost, "/api/v1/databases", redisBody(s.project(), "main", append(persistenceOff, "size", fmt.Sprintf("%q", size.name))...), withToken(adminToken))
+			if created.status != http.StatusCreated || field(t, created, "persistence") != false {
+				t.Fatalf("POST = %d %q, want 201, persistence false", created.status, created.body)
+			}
+			id := field(t, created, "id").(string)
+			if got := s.waitForDatabase(id); field(t, got, "state") != "running" || field(t, got, "persistence") != false {
+				t.Errorf("GET = %q, want running, persistence false", got.body)
+			}
+			c, ok := s.runtime.databaseContainer(id)
+			if !ok || len(c.mounts) != 0 || c.memory != size.memory || c.port != 0 {
+				t.Errorf("container = %+v, want no mount, %d bytes of memory and no published port", c, size.memory)
+			}
+			for _, want := range [][]string{
+				{"--requirepass", "Secret123abc"},
+				{"--appendonly", "no"},
+				{"--save", ""},
+				{"--maxmemory", size.maxMemory},
+				{"--maxmemory-policy", "allkeys-lru"},
+				{"--maxclients", size.clients},
+			} {
+				if !containsRun(c.args, want) {
+					t.Errorf("args = %q, want %q among them", c.args, want)
+				}
+			}
+		})
+	}
+}
+
 func TestARedisDatabaseWithPersistenceRunsTheOfficialImageAtEverySize(t *testing.T) {
 	for _, size := range []struct {
 		name, maxMemory, clients string
@@ -81,8 +125,6 @@ func TestARedisDatabasesSettingsAreChecked(t *testing.T) {
 	for _, tc := range []struct{ desc, body, field, says string }{
 		{"no persistence", redisBody(s.project(), "main", "persistence", ""), "persistence", "required"},
 		{"a null persistence", redisBody(s.project(), "main", "persistence", "null"), "persistence", "required"},
-		// Until Persistence off is built.
-		{"persistence off", redisBody(s.project(), "main", "persistence", "false"), "persistence", "isn't available yet"},
 		{"a username", redisBody(s.project(), "main", "username", `"shop"`), "username", "Redis"},
 		{"a database name", redisBody(s.project(), "main", "database_name", `"shop"`), "database_name", "Redis"},
 		{"Redis 7.4", redisBody(s.project(), "main", "version", `"7.4"`), "version", "8.4, 8.6, 8.8, 8.10, 8.12"},
@@ -152,6 +194,58 @@ func TestARedisDatabaseStopsStartsRestartsAndChangesSizeOnItsVolumeAndIsDeletedW
 	}
 	if data := s.runtime.volume(volume); data != "" {
 		t.Errorf("volume after Delete = %q, want it removed", data)
+	}
+}
+
+func TestARedisDatabaseWithPersistenceOffStopsStartsRestartsChangesSizeAndIsDeletedWithNoVolume(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningDatabaseFrom(redisBody(s.project(), "main", persistenceOff...))
+
+	s.databaseAction(id, "stop")
+	s.databaseAction(id, "start")
+	s.waitForDatabase(id)
+	s.databaseAction(id, "restart")
+	s.waitForDatabase(id)
+	if got := s.do(http.MethodPut, "/api/v1/databases/"+id+"/size", `{"size":"medium","persistence":true}`, withToken(adminToken)); got.status != http.StatusBadRequest {
+		t.Errorf("PUT size with persistence = %d %q, want 400: nothing changes it", got.status, got.body)
+	}
+	if got := s.changeSize(id, "medium"); got.status != http.StatusOK {
+		t.Fatalf("PUT size = %d %q, want 200", got.status, got.body)
+	}
+	if got := s.waitForDatabase(id); field(t, got, "state") != "running" || field(t, got, "persistence") != false {
+		t.Errorf("GET after all of them = %q, want running, persistence false", got.body)
+	}
+	if c, _ := s.runtime.databaseContainer(id); !containsRun(c.args, []string{"--maxmemory", "384mb"}) || len(c.mounts) != 0 {
+		t.Errorf("args = %q with mounts %+v, want Medium's memory limit and no mount", c.args, c.mounts)
+	}
+	if got := s.get("/api/v1/databases/"+id+"/storage", withToken(adminToken)); got.status != http.StatusOK || field(t, got, "used") != float64(0) {
+		t.Errorf("GET storage = %d %q, want 200 and none used", got.status, got.body)
+	}
+	if s.runtime.hasVolume("pantalan-db-" + id) {
+		t.Error("a volume exists for it, want none")
+	}
+
+	if got := s.do(http.MethodDelete, "/api/v1/databases/"+id, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE = %d %q, want 204", got.status, got.body)
+	}
+	if _, ok := s.runtime.databaseContainer(id); ok {
+		t.Error("its container is still there after Delete")
+	}
+}
+
+func TestARedisDatabaseWithPersistenceOffThatFailedItsFirstStartStartsAgain(t *testing.T) {
+	s := newSeam(t)
+	s.runtime.crashSaying("Fatal: can't open the log file\n")
+	created := s.do(http.MethodPost, "/api/v1/databases", redisBody(s.project(), "main", persistenceOff...), withToken(adminToken))
+	id := field(t, created, "id").(string)
+	if got := s.waitForDatabase(id); field(t, got, "state") != "failed" {
+		t.Fatalf("GET = %q, want failed", got.body)
+	}
+	s.runtime.stopCrashing()
+
+	s.databaseAction(id, "start")
+	if got := s.waitForDatabase(id); field(t, got, "state") != "running" {
+		t.Errorf("GET after Start = %q, want running", got.body)
 	}
 }
 
