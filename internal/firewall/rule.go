@@ -51,14 +51,14 @@ var (
 func parse(printed string) rule {
 	m := line.FindStringSubmatch(printed)
 	r := rule{FirewallRule: domain.FirewallRule{ID: ruleID(m[1]), Text: m[1], Note: m[2]}}
-	words := word.FindAllString(m[1], -1)
+	words := words(m[1])
 	next := func() string {
 		if len(words) == 0 {
 			return ""
 		}
 		w := words[0]
 		words = words[1:]
-		return strings.Trim(w, "'")
+		return w
 	}
 	action := next()
 	switch action {
@@ -120,6 +120,15 @@ func parse(printed string) rule {
 		}
 	}
 	return r
+}
+
+// words are those of a rule as ufw prints it, as arguments to ufw.
+func words(text string) []string {
+	words := word.FindAllString(text, -1)
+	for i, w := range words {
+		words[i] = strings.Trim(w, "'")
+	}
+	return words
 }
 
 // ruleID is made from what a rule is, text, and not its note: ufw changes

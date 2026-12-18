@@ -250,6 +250,18 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 		wantFirewall(t, onBuild, "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
 		wantPublishedWeb(t, onBuild)
 
+		// Its Node agent opens and closes ports there.
+		rules := "/api/v1/nodes/" + id + "/firewall/rules"
+		if out := a.api(t, "POST", rules, `{"port": "9000", "protocol": "tcp", "source": "10.0.0.0/8", "note": "lan"}`); out != "" {
+			t.Errorf("open a port on the Build Node = %s, want no body", out)
+		}
+		opened := readFirewallOf(t, a, id).Rules
+		if len(opened) != 2 || opened[1].Text != "allow from 10.0.0.0/8 to any port 9000 proto tcp" || opened[1].Note != "lan" {
+			t.Fatalf("with a port opened the Build Node's rules are %+v", opened)
+		}
+		a.api(t, "DELETE", rules+"/"+opened[1].ID, "")
+		wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
+
 		t.Run("removing it", func(t *testing.T) {
 			a.api(t, "DELETE", "/api/v1/nodes/"+id, "")
 

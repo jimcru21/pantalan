@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // System is the ufw of the Node this runs on, as root.
@@ -101,6 +103,29 @@ func (System) Rules(ctx context.Context) ([]string, error) {
 		}
 	}
 	return rules, nil
+}
+
+func (System) Add(ctx context.Context, rule, note string) error {
+	args := words(rule)
+	if note != "" {
+		args = append(args, "comment", note)
+	}
+	_, err := run(ctx, "ufw", args...)
+	if err != nil && strings.Contains(err.Error(), "IPv6 support not enabled") {
+		return domain.InvalidField("source", "ufw has IPv6 off on this Node (IPV6=no in /etc/default/ufw), so source can't be an IPv6 address")
+	}
+	return err
+}
+
+func (System) Delete(ctx context.Context, rule string) error {
+	args := words(rule)
+	if args[0] == "route" { // ufw route delete ..., not ufw delete route ...
+		args = append([]string{"route", "delete"}, args[1:]...)
+	} else {
+		args = append([]string{"delete"}, args...)
+	}
+	_, err := run(ctx, "ufw", args...)
+	return err
 }
 
 // ProfilePorts are the indented lines under "Port:" or "Ports:" in `ufw

@@ -5,9 +5,12 @@ package installtest
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The Firewall through the API (ADR 0021): the service asks the root helper
@@ -169,5 +172,232 @@ print(s.makefile().read())'`})
 		if r := ask("pantalan"); r.Code != 0 || !strings.Contains(r.Stdout, `"state":"off"`) {
 			t.Errorf("the service's user asked the root helper and got exit %d: %s", r.Code, r.Output())
 		}
+	})
+}
+
+// changeFirewall calls path under the first Node's Firewall with the Admin
+// Token, on the Node itself, and returns the status and body.
+func changeFirewall(t *testing.T, n Node, method, path, body string) (int, string) {
+	t.Helper()
+	out := shEnv(t, n, `tok=$(sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env)
+		curl -ksS -X "$METHOD" -H "Authorization: Bearer $tok" ${BODY:+--data-binary "$BODY"} -w '\n%{http_code}' "https://127.0.0.1:8443/api/v1/nodes/node/firewall$URL_PATH"`,
+		"METHOD="+method, "URL_PATH="+path, "BODY="+body)
+	i := strings.LastIndex(out, "\n")
+	status, _ := strconv.Atoi(out[i+1:])
+	return status, out[:max(i, 0)]
+}
+
+// openPort opens the port body asks for.
+func openPort(t *testing.T, n Node, body string) {
+	t.Helper()
+	if status, answer := changeFirewall(t, n, "POST", "/rules", body); status != 204 {
+		t.Fatalf("open %s = %d %s, want 204\n%s", body, status, answer, sh(t, n, "ufw show added; journalctl -u pantalan -n 5 --no-pager"))
+	}
+}
+
+// ruleID is the identifier of the rule ufw prints as text.
+func ruleID(t *testing.T, n Node, text string) string {
+	t.Helper()
+	for _, r := range readFirewall(t, n).Rules {
+		if r.Text == text {
+			return r.ID
+		}
+	}
+	t.Fatalf("the Firewall has no rule %q:\n%s", text, sh(t, n, "ufw show added"))
+	return ""
+}
+
+// reachable is whether something outside n can connect to its port.
+func reachable(n Node, port int) bool {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(n.Addr(), strconv.Itoa(port)), 3*time.Second)
+	if err == nil {
+		conn.Close()
+	}
+	return err == nil
+}
+
+func TestAPortOpenedThroughTheAPIIsReachableUntilItIsClosed(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+		sh(t, n, `for port in 9000 9001; do systemd-run --quiet --unit "listen-$port" python3 -m http.server "$port"; done
+			for i in $(seq 50); do [ "$(ss -Hltn 'sport = :9000 or sport = :9001' | wc -l)" = 2 ] && exit 0; sleep 0.1; done; exit 1`)
+		if reachable(n, 9000) {
+			t.Fatal("port 9000 is reachable before it is opened")
+		}
+
+		openPort(t, n, `{"port": "9000", "protocol": "tcp", "note": "café \"q\""}`)
+		if !reachable(n, 9000) || reachable(n, 9001) {
+			t.Errorf("with 9000 opened, 9000 is reachable: %v, and 9001: %v; want only 9000", reachable(n, 9000), reachable(n, 9001))
+		}
+		id := ruleID(t, n, "allow 9000/tcp")
+		if status, body := changeFirewall(t, n, "DELETE", "/rules/"+id, ""); status != 204 {
+			t.Fatalf("close 9000 = %d %s, want 204", status, body)
+		}
+		if reachable(n, 9000) {
+			t.Error("port 9000 is still reachable once closed")
+		}
+		if status, body := changeFirewall(t, n, "DELETE", "/rules/"+id, ""); status != 404 {
+			t.Errorf("close 9000 again = %d %s, want 404", status, body)
+		}
+
+		// A source limits who reaches it.
+		openPort(t, n, `{"port": "9000", "protocol": "tcp", "source": "192.0.2.1"}`)
+		openPort(t, n, `{"port": "9000:9001", "protocol": "both", "source": "`+substrate.HostAddr()+`/32"}`)
+		if !reachable(n, 9000) || !reachable(n, 9001) {
+			t.Error("a range opened to this machine's address isn't reachable from it")
+		}
+		for _, protocol := range []string{"tcp", "udp"} {
+			changeFirewall(t, n, "DELETE", "/rules/"+ruleID(t, n, "allow from "+substrate.HostAddr()+" to any port 9000:9001 proto "+protocol), "")
+		}
+		if reachable(n, 9000) {
+			t.Error("port 9000, opened to 192.0.2.1 only, is reachable from elsewhere")
+		}
+
+		// The Admin's port outlives Pantalan.
+		openPort(t, n, `{"port": "9001", "protocol": "tcp"}`)
+		r := installer{}.run(t, n, "--uninstall")
+		if r.Code != 0 {
+			t.Fatalf("--uninstall exited %d", r.Code)
+		}
+		assertFirewallAfterRemoval(t, n, r, []int{22})
+		if !reachable(n, 9001) {
+			t.Errorf("the port the Admin opened is closed after --uninstall:\n%s", sh(t, n, "ufw show added"))
+		}
+	})
+}
+
+// What ufw prints of each rule Pantalan adds is what Pantalan expects, and
+// every rule can be deleted as ufw prints it.
+func TestUfwTakesEveryRuleTheAPIOpensAndCloses(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+		before := sh(t, n, "ufw show added")
+		for _, state := range []string{"--force enable", "disable"} {
+			sh(t, n, "ufw "+state)
+			want := map[string]string{
+				`{"port": "9000", "protocol": "both"}`:                                                  "ufw allow 9000",
+				`{"port": "9000", "protocol": "udp", "note": "-x"}`:                                     "ufw allow 9000/udp comment '-x'",
+				`{"port": "6000:6010", "protocol": "both", "note": "comment"}`:                          "ufw allow 6000:6010/tcp comment 'comment'\nufw allow 6000:6010/udp comment 'comment'",
+				`{"port": "9000", "protocol": "both", "source": "10.1.2.3/8"}`:                          "ufw allow from 10.0.0.0/8 to any port 9000",
+				`{"port": "6000:6010", "protocol": "udp", "source": "203.0.113.7/32", "note": "é"}`:     "ufw allow from 203.0.113.7 to any port 6000:6010 proto udp comment 'é'",
+				`{"port": "9000", "protocol": "tcp", "source": "2001:DB8:0:0::/32", "note": "a $(id)"}`: "ufw allow from 2001:db8::/32 to any port 9000 proto tcp comment 'a $(id)'",
+			}
+			for body, rules := range want {
+				openPort(t, n, body)
+				added := sh(t, n, "ufw show added")
+				for rule := range strings.SplitSeq(rules, "\n") {
+					if !slices.Contains(strings.Split(added, "\n"), rule) {
+						t.Errorf("after ufw %s, opening %s didn't add %q:\n%s", state, body, rule, added)
+					}
+				}
+			}
+			sh(t, n, `printf '[Two Words]\ntitle=t\ndescription=d\nports=81,82/tcp\n' >/etc/ufw/applications.d/two-words
+				ufw allow 'Two Words' comment 'a profile'
+				ufw allow OpenSSH
+				ufw deny 3306/tcp
+				ufw limit 2222/tcp
+				ufw allow log 4003/tcp
+				ufw deny out 25
+				ufw allow in on eth0 to any port 7000 proto tcp
+				ufw allow from any port 99 to any port 4002 proto tcp
+				ufw route allow in on eth0 out on docker0
+				ufw route deny proto tcp from 198.51.100.4 to 10.0.0.2 port 80`)
+			pantalans := map[string]bool{}
+			for _, r := range readFirewall(t, n).Rules {
+				if r.Note == "pantalan" || r.Note == "pantalan-ssh" {
+					pantalans[r.Text] = true
+					continue
+				}
+				if status, body := changeFirewall(t, n, "DELETE", "/rules/"+r.ID, ""); status != 204 {
+					t.Errorf("after ufw %s, closing %q = %d %s, want 204", state, r.Text, status, body)
+				}
+			}
+			if after := sh(t, n, "ufw show added"); len(pantalans) != 5 || after != before {
+				t.Errorf("after ufw %s, with every other rule closed ufw has\n%s\nwant the installer's\n%s", state, after, before)
+			}
+		}
+
+		// An IPv6 source on a Node whose ufw has IPv6 off is said beside its field.
+		sh(t, n, "sed -i 's/^IPV6=.*/IPV6=no/' /etc/default/ufw")
+		if status, body := changeFirewall(t, n, "POST", "/rules", `{"port": "9000", "protocol": "tcp", "source": "2001:db8::1"}`); status != 400 || !strings.Contains(body, `"field":"source"`) {
+			t.Errorf("open to an IPv6 address with IPV6=no = %d %s, want 400 about source", status, body)
+		}
+	})
+}
+
+// The root helper is what runs as root, so it doesn't count on the service
+// having checked anything, and its processes change the Firewall in turn.
+func TestTheRootHelperRefusesWhatTheServiceMustAndChangesInTurn(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+		before := sh(t, n, "ufw show added")
+		required := ruleID(t, n, "allow 443/tcp")
+		for request, why := range map[string]string{
+			`{"do": "close", "close": "` + required + `"}`:                                         "Required port",
+			`{"do": "close", "close": "443"}`:                                                      "no longer",
+			`{"do": "open", "open": {"port": "9000; id", "protocol": "tcp"}}`:                      "port must be",
+			`{"do": "open", "open": {"port": "9000", "protocol": "tcp", "source": "any port 22"}}`: "source must be",
+			`{"do": "open", "open": {"port": "9000", "protocol": "tcp", "note": "pantalan"}}`:      "Pantalan's own",
+			`{"do": "open"}`:  "can't do",
+			`{"do": "reset"}`: "can't do",
+		} {
+			out := shEnv(t, n, `runuser -u pantalan -- python3 -c '
+import os, socket
+s = socket.socket(socket.AF_UNIX)
+s.connect("`+firewallSocket+`")
+s.sendall(os.environ["REQUEST"].encode())
+print(s.makefile().read())'`, "REQUEST="+request)
+			var answer struct{ Error string }
+			if err := json.Unmarshal([]byte(out), &answer); err != nil || !strings.Contains(answer.Error, why) {
+				t.Errorf("the root helper answered %s with %s, want an error saying %q", request, out, why)
+			}
+		}
+		if status, body := changeFirewall(t, n, "DELETE", "/rules/"+required, ""); status != 409 {
+			t.Errorf("close 443 through the API = %d %s, want 409", status, body)
+		}
+		if after := sh(t, n, "ufw show added"); after != before {
+			t.Errorf("the refused requests changed ufw's rules from\n%s\nto\n%s", before, after)
+		}
+
+		// Each request is a process of its own.
+		openPort(t, n, `{"port": "9000", "protocol": "tcp"}`)
+		out := shEnv(t, n, `tok=$(sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env)
+			for i in 1 2 3 4; do
+				curl -ksS -o /dev/null -w '%{http_code}\n' -X DELETE -H "Authorization: Bearer $tok" "https://127.0.0.1:8443/api/v1/nodes/node/firewall/rules/$ID" &
+			done | sort; wait`, "ID="+ruleID(t, n, "allow 9000/tcp"))
+		if out != "204\n404\n404\n404" {
+			t.Errorf("closing one rule four times at once = %q, want it closed once and gone for the rest", out)
+		}
+
+		// While anything else holds the lock, the installer included.
+		out = shEnv(t, n, `tok=$(sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env)
+			flock /run/pantalan-firewall.lock sh -c 'touch /run/held; sleep 3; ufw show added | grep -c 9005' >/run/seen &
+			until [ -e /run/held ]; do sleep 0.1; done
+			curl -ksS -o /dev/null -w '%{http_code} ' --data-binary '{"port": "9005", "protocol": "tcp"}' -H "Authorization: Bearer $tok" https://127.0.0.1:8443/api/v1/nodes/node/firewall/rules
+			wait; cat /run/seen; ufw show added | grep -c 9005`)
+		if out != "204 0\n1" {
+			t.Errorf("opening a port while the lock was held = %q, want it opened (204), but only once the lock was let go", out)
+		}
+
+		// The installer waits for it in turn.
+		sh(t, n, `systemd-run --quiet flock /run/pantalan-firewall.lock sh -c '
+			touch /run/held-again
+			for i in $(seq 1200); do
+				for p in /proc/[0-9]*/cmdline; do
+					case "$(tr "\0" " " <"$p" 2>/dev/null)" in "flock -w "*) touch /run/installer-waited; exit ;; esac
+				done
+				sleep 0.1
+			done'
+			for i in $(seq 50); do [ -e /run/held-again ] && exit 0; sleep 0.1; done; exit 1`)
+		if r := (installer{}).run(t, n); r.Code != 0 {
+			t.Fatalf("running the installer again exited %d", r.Code)
+		}
+		sh(t, n, "test -e /run/installer-waited")
 	})
 }

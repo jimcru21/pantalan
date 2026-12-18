@@ -1,7 +1,7 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Firewall, FirewallRule } from "@/api/generated/domain";
-import { json } from "@/test/network";
+import type { Firewall, FirewallRule, PortRule } from "@/api/generated/domain";
+import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
@@ -30,10 +30,10 @@ const aFirewall = (over: Partial<Firewall> = {}): Firewall => ({
     aRule({ text: "deny 3306/tcp", note: "no database" }),
   ],
   required_ports: [
-    { port: 80, for: "domains", open: true },
-    { port: 443, for: "domains", open: false },
-    { port: 8443, for: "dashboard", open: true },
-    { port: 8444, for: "admin_tools", open: true },
+    { port: 80, for: "domains", open: true, by_rule: true },
+    { port: 443, for: "domains", open: false, by_rule: false },
+    { port: 8443, for: "dashboard", open: true, by_rule: true },
+    { port: 8444, for: "admin_tools", open: true, by_rule: true },
   ],
   ssh_ports: [22],
   default_allows: false,
@@ -76,10 +76,10 @@ describe("the Security page", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Security" })).toBeVisible();
     expect(rowsOf(await screen.findByRole("table", { name: "Firewall rules" }))).toEqual([
-      ["80Required port", "TCP", "Anyone", "pantalan"],
-      ["22SSH", "TCP", "Anyone", "pantalan-ssh"],
-      ["6000:6010", "TCP and UDP", "10.0.0.0/8", ""],
-      ["deny 3306/tcp", "no database"],
+      ["80Required port", "TCP", "Anyone", "pantalan", ""],
+      ["22SSH", "TCP", "Anyone", "pantalan-ssh", "Close"],
+      ["6000:6010", "TCP and UDP", "10.0.0.0/8", "", "Close"],
+      ["deny 3306/tcp", "no database", "Remove"],
     ]);
     expect(
       within(screen.getByRole("region", { name: "Firewall" })).getByText("On"),
@@ -89,10 +89,10 @@ describe("the Security page", () => {
   it("shows which Required ports are open, and one with no rule as closed", async () => {
     renderSecurity(aFirewall());
     expect(rowsOf(await screen.findByRole("table", { name: "Required ports" }))).toEqual([
-      ["80", "Domains and their Certificates", "Open"],
-      ["443", "Domains and their Certificates", "Closed"],
-      ["8443", "The Dashboard", "Open"],
-      ["8444", "The databases' admin tools", "Open"],
+      ["80", "Domains and their Certificates", "Open", ""],
+      ["443", "Domains and their Certificates", "Closed", "Open"],
+      ["8443", "The Dashboard", "Open", ""],
+      ["8444", "The databases' admin tools", "Open", ""],
     ]);
   });
 
@@ -202,5 +202,172 @@ describe("the Security page", () => {
     await act(async () => setHidden(true));
     await act(async () => setHidden(false));
     await vi.waitFor(() => expect(fetched()).toBe(2));
+  });
+});
+
+describe("changing the Firewall", () => {
+  // A Firewall whose changes show the next time it is read, as ufw's do.
+  function renderChanging(firewall: Firewall, api: Api = {}) {
+    const handlers: Api = {
+      [`GET ${path}`]: () => json(firewall),
+      [`POST ${path}/rules`]: async (req) => {
+        const port = (await req.clone().json()) as PortRule;
+        const text = `allow ${port.port}/${port.protocol}`;
+        firewall.rules.push(aRule({ text, port: port.port, protocol: port.protocol }));
+        firewall.required_ports = firewall.required_ports.map((p) =>
+          String(p.port) === port.port ? { ...p, open: true, by_rule: true } : p,
+        );
+        return status(204);
+      },
+      ...api,
+    };
+    return renderApp("/security", { api: handlers });
+  }
+  const rules = () => screen.findByRole("table", { name: "Firewall rules" });
+  const sent = async (calls: { method: string; request: Request }[], method: string) =>
+    Promise.all(calls.filter((c) => c.method === method).map((c) => c.request.clone().text()));
+
+  async function openDialog(api: Api = {}) {
+    const view = renderChanging(aFirewall(), api);
+    await view.user.click(await screen.findByRole("button", { name: "Open port" }));
+    return { ...view, dialog: screen.getByRole("dialog", { name: "Open port" }) };
+  }
+
+  it("opens a port with its protocol, source and note, and shows the new rule", async () => {
+    const { user, dialog, calls } = await openDialog();
+    await user.type(within(dialog).getByLabelText("Port"), "9000");
+    await user.selectOptions(within(dialog).getByLabelText("Protocol"), "UDP");
+    await user.type(within(dialog).getByLabelText("Source (optional)"), "203.0.113.7");
+    await user.type(within(dialog).getByLabelText("Note (optional)"), "office");
+    await user.click(within(dialog).getByRole("button", { name: "Open port" }));
+
+    await waitFor(async () =>
+      expect(within(await rules()).getByRole("row", { name: /9000.*UDP/ })).toBeVisible(),
+    );
+    expect(dialog).not.toHaveAttribute("open");
+    expect((await sent(calls, "POST")).map((b) => JSON.parse(b) as unknown)).toEqual([
+      { port: "9000", protocol: "udp", source: "203.0.113.7", note: "office" },
+    ]);
+  });
+
+  it.each([
+    ["port", "Port"],
+    ["protocol", "Protocol"],
+    ["source", "Source (optional)"],
+    ["note", "Note (optional)"],
+  ])("shows why the %s is refused beside it, and keeps what was typed", async (field, label) => {
+    const { user, dialog } = await openDialog({
+      [`POST ${path}/rules`]: () => json({ error: "not like that", field }, { status: 400 }),
+    });
+    await user.type(within(dialog).getByLabelText("Port"), "9000");
+    await user.click(within(dialog).getByRole("button", { name: "Open port" }));
+
+    const control = within(dialog).getByLabelText(label);
+    await waitFor(() => expect(control).toHaveAccessibleDescription(/not like that/));
+    expect(control).toHaveFocus();
+    expect(within(dialog).getByLabelText("Port")).toHaveValue("9000");
+  });
+
+  it("says in the dialog why a port couldn't be opened", async () => {
+    const { user, dialog } = await openDialog({
+      [`POST ${path}/rules`]: () =>
+        json({ error: "conflict: ufw isn't installed" }, { status: 409 }),
+    });
+    await user.type(within(dialog).getByLabelText("Port"), "9000");
+    await user.click(within(dialog).getByRole("button", { name: "Open port" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("ufw isn't installed");
+  });
+
+  it("opens a Required port that is closed with one click", async () => {
+    const { user, calls } = renderChanging(aFirewall());
+    await user.click(await screen.findByRole("button", { name: "Open for port 443" }));
+
+    const required = screen.getByRole("table", { name: "Required ports" });
+    expect(await within(required).findByRole("row", { name: /^443.*Open/ })).toBeVisible();
+    await waitFor(() => expect(within(required).queryByRole("button")).toBeNull());
+    expect((await sent(calls, "POST")).map((b) => JSON.parse(b) as unknown)).toEqual([
+      { port: "443", protocol: "tcp" },
+    ]);
+  });
+
+  it("offers a rule for a Required port only ufw's default opens", async () => {
+    const { user, calls } = renderChanging(
+      aFirewall({ required_ports: [{ port: 8443, for: "dashboard", open: true, by_rule: false }] }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Add rule for port 8443" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Add rule for port 8443" })).toBeNull(),
+    );
+    expect(await sent(calls, "POST")).toEqual(['{"port":"8443","protocol":"tcp"}']);
+  });
+
+  it("says why a Required port couldn't be opened", async () => {
+    const { user } = renderChanging(aFirewall(), {
+      [`POST ${path}/rules`]: () =>
+        json({ error: 'conflict: the rule "deny 443" comes first' }, { status: 409 }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Open for port 443" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/port 443.*"deny 443" comes first/);
+  });
+
+  // aFirewall with the rule text gone once it is closed.
+  function renderClosing(text: string, answer?: () => Response) {
+    const firewall = aFirewall();
+    const id = encodeURIComponent(text);
+    return renderChanging(firewall, {
+      [`DELETE ${path}/rules/${id}`]: () => {
+        firewall.rules = firewall.rules.filter((r) => r.text !== text);
+        return answer?.() ?? status(204);
+      },
+    });
+  }
+
+  it("closes a port once confirmed, and shows the rules without it", async () => {
+    const text = "allow from 10.0.0.0/8 to any port 6000:6010";
+    const { user, calls } = renderClosing(text);
+    await user.click(await screen.findByRole("button", { name: `Close ${text}` }));
+    const dialog = screen.getByRole("dialog", { name: "Close port 6000:6010?" });
+    expect(dialog).toHaveAccessibleDescription(/stops letting 10\.0\.0\.0\/8 in on port 6000:6010/);
+    expect(dialog).not.toHaveAccessibleDescription(/SSH/);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Close port" }));
+    await waitFor(async () => expect(rowsOf(await rules())).toHaveLength(3));
+    expect(dialog).not.toHaveAttribute("open");
+  });
+
+  it("removes an unusual rule, shown as ufw prints it", async () => {
+    const { user } = renderClosing("deny 3306/tcp");
+    await user.click(await screen.findByRole("button", { name: "Remove deny 3306/tcp" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove this rule?" });
+    expect(dialog).toHaveAccessibleDescription(/deny 3306\/tcp/);
+    await user.click(within(dialog).getByRole("button", { name: "Remove rule" }));
+    await waitFor(async () => expect(rowsOf(await rules())).toHaveLength(3));
+  });
+
+  it("warns that only the provider's console is left once SSH is closed", async () => {
+    const { user } = renderClosing("allow 22/tcp");
+    await user.click(await screen.findByRole("button", { name: "Close allow 22/tcp" }));
+    expect(screen.getByRole("dialog", { name: "Close port 22?" })).toHaveAccessibleDescription(
+      /If Pantalan is down too, only your server provider's console gets you back in/,
+    );
+  });
+
+  it("says when the rule is gone already, and shows the rules as they are", async () => {
+    const { user } = renderClosing("deny 3306/tcp", () =>
+      json({ error: "not found: the rule is no longer in this Node's Firewall" }, { status: 404 }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Remove deny 3306/tcp" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Remove rule" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/no longer in this Node/);
+    await waitFor(async () => expect(rowsOf(await rules())).toHaveLength(3));
+    expect(dialog).toHaveAttribute("open");
+  });
+
+  it("doesn't offer to close a Required port", async () => {
+    renderChanging(aFirewall());
+    const row = within(await rules()).getByRole("row", { name: /80.*Required port/ });
+    expect(within(row).queryByRole("button")).toBeNull();
   });
 });

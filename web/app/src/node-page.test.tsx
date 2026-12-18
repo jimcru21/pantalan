@@ -290,8 +290,8 @@ describe("an added Node's Firewall", () => {
                 },
               ],
               required_ports: [
-                { port: 80, for: "domains", open: false },
-                { port: 443, for: "domains", open: true },
+                { port: 80, for: "domains", open: false, by_rule: false },
+                { port: 443, for: "domains", open: true, by_rule: true },
               ],
             }),
           ),
@@ -314,6 +314,40 @@ describe("an added Node's Firewall", () => {
 
     expect(await screen.findByRole("table", { name: "Firewall rules" })).toBeVisible();
     expect(screen.queryByRole("table", { name: "Required ports" })).toBeNull();
+  });
+
+  it("opens and closes ports in that Node's own Firewall", async () => {
+    const firewall = aFirewall();
+    const { user } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        [firewallPath]: () => json<Firewall>(firewall),
+        "POST /api/v1/nodes/b1/firewall/rules": () => {
+          firewall.rules.push({
+            id: "r1",
+            text: "allow 9000/tcp",
+            port: "9000",
+            protocol: "tcp",
+            required: false,
+            ssh: false,
+          });
+          return status(204);
+        },
+        "DELETE /api/v1/nodes/b1/firewall/rules/r1": () => {
+          firewall.rules = [];
+          return status(204);
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Open port" }));
+    const open = screen.getByRole("dialog", { name: "Open port" });
+    await user.type(within(open).getByLabelText("Port"), "9000");
+    await user.click(within(open).getByRole("button", { name: "Open port" }));
+
+    await user.click(await screen.findByRole("button", { name: "Close allow 9000/tcp" }));
+    const close = screen.getByRole("dialog", { name: "Close port 9000?" });
+    await user.click(within(close).getByRole("button", { name: "Close port" }));
+    expect(await screen.findByText("The Firewall has no rules.")).toBeVisible();
   });
 
   it("warns about what the Build Node's Firewall doesn't control", async () => {

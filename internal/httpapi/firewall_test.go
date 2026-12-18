@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
@@ -30,6 +32,11 @@ type fakeUFW struct {
 	// profiles are the ports of ufw's app profiles, by name.
 	profiles map[string][]string
 	sshPorts []int
+	// hold, when set, is called as each change starts, and holds it until
+	// it returns.
+	hold func()
+	// fail is why a change to the rule it is given fails, nil when it doesn't.
+	fail func(rule string) error
 }
 
 func newFakeUFW() *fakeUFW {
@@ -79,24 +86,131 @@ func (u *fakeUFW) SSHPorts(context.Context) []int {
 	return u.sshPorts
 }
 
+// Add adds a rule as ufw does: one that differs only in its action or note
+// takes the place of the one there.
+func (u *fakeUFW) Add(ctx context.Context, rule, note string) error {
+	if err := u.start(ctx, rule); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	printed := "ufw " + rule
+	if note != "" {
+		printed += " comment '" + note + "'"
+	}
+	if i := slices.IndexFunc(u.rules, func(r string) bool { return whatItIsAbout(r) == whatItIsAbout(printed) }); i >= 0 {
+		u.rules[i] = printed
+	} else {
+		u.rules = append(u.rules, printed)
+	}
+	return nil
+}
+
+// Delete deletes a rule as ufw does, which says nothing of one that isn't there.
+func (u *fakeUFW) Delete(ctx context.Context, rule string) error {
+	if err := u.start(ctx, rule); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.rules = slices.DeleteFunc(u.rules, func(r string) bool {
+		text, _, _ := strings.Cut(r, " comment '")
+		return text == "ufw "+rule
+	})
+	return nil
+}
+
+// start is a change's: it fails once ctx has ended, as ufw is then killed.
+func (u *fakeUFW) start(ctx context.Context, rule string) error {
+	u.mu.Lock()
+	hold, fail := u.hold, u.fail
+	u.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
+	if fail != nil {
+		return fail(rule)
+	}
+	return ctx.Err()
+}
+
+// holdChanges holds each change until release is called, which lets this
+// and every later one go on; began is sent to as one starts.
+func (u *fakeUFW) holdChanges(t *testing.T) (began <-chan struct{}, release func()) {
+	started, gate := make(chan struct{}, 16), make(chan struct{})
+	u.change(func(u *fakeUFW) {
+		u.hold = func() {
+			started <- struct{}{}
+			<-gate
+		}
+	})
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	return started, release
+}
+
+// wantRules waits until ufw's rules are want.
+func (u *fakeUFW) wantRules(t *testing.T, want ...string) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !slices.Equal(u.printed(), want); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the rules are %q, want %q", u.printed(), want)
+		}
+	}
+}
+
+// whatItIsAbout is a printed rule without its action and note.
+func whatItIsAbout(printed string) string {
+	text, _, _ := strings.Cut(printed, " comment '")
+	_, about, _ := strings.Cut(strings.TrimPrefix(text, "ufw "), " ")
+	return about
+}
+
+// printed are the rules as ufw shows them.
+func (u *fakeUFW) printed() []string {
+	rules, _ := u.Rules(context.Background())
+	return rules
+}
+
 // withoutFirewallHelper runs Pantalan where the installer set no root
 // helper up, as in the dev stack.
 func withoutFirewallHelper() seamOption {
 	return func(c *seamConfig) { c.noFirewallHelper = true }
 }
 
-// firstNodeFirewall is the first Node's Firewall, on ufw and docker, with the ports
-// the installer gives the Dashboard and the admin tools; without the root
-// helper, it is asked for at a socket that isn't there.
+// firstNodeFirewall is the first Node's Firewall, on ufw and docker, with the
+// ports the installer gives the Dashboard and the admin tools, asked for through
+// the root helper: each connection to its socket has a Firewall of its own,
+// as systemd gives each a process. Without the helper, the socket isn't there.
 func firstNodeFirewall(t *testing.T, ufw *fakeUFW, docker *fakeDocker, helper bool) service.Firewall {
+	dir := shortDir(t)
+	h := firewall.Helper{Socket: filepath.Join(dir, "helper.sock")}
 	if !helper {
-		return firewall.Helper{Socket: filepath.Join(t.TempDir(), "no-helper.sock")}
+		return h
 	}
 	required, err := firewall.FirstNodePorts(":8443", ":8444")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &firewall.Firewall{UFW: ufw, Docker: docker, Required: required}
+	ln, err := net.Listen("unix", h.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				fw := firewall.Firewall{UFW: ufw, Docker: docker, Required: required, Lock: filepath.Join(dir, "firewall.lock")}
+				fw.Answer(context.Background(), conn, conn)
+			}()
+		}
+	}()
+	return h
 }
 
 // firewallBody is GET /api/v1/nodes/{id}/firewall's answer.
@@ -104,9 +218,10 @@ type firewallBody struct {
 	State, Manager string
 	Rules          []firewallRule
 	RequiredPorts  []struct {
-		Port int
-		For  string
-		Open bool
+		Port   int
+		For    string
+		Open   bool
+		ByRule bool `json:"by_rule"`
 	} `json:"required_ports"`
 	SSHPorts            []int                `json:"ssh_ports"`
 	DefaultAllows       bool                 `json:"default_allows"`
@@ -189,10 +304,10 @@ func TestTheFirstNodesFirewallIsRead(t *testing.T) {
 				{"id": "`+ids.Rules[3].ID+`", "text": "deny 3306/tcp", "required": false, "ssh": false}
 			],
 			"required_ports": [
-				{"port": 80, "for": "domains", "open": true},
-				{"port": 443, "for": "domains", "open": false},
-				{"port": 8443, "for": "dashboard", "open": true},
-				{"port": 8444, "for": "admin_tools", "open": false}
+				{"port": 80, "for": "domains", "open": true, "by_rule": true},
+				{"port": 443, "for": "domains", "open": false, "by_rule": false},
+				{"port": 8443, "for": "dashboard", "open": true, "by_rule": true},
+				{"port": 8444, "for": "admin_tools", "open": false, "by_rule": false}
 			],
 			"ssh_ports": [22],
 			"default_allows": false,
@@ -378,7 +493,7 @@ func TestAnAddedNodesFirewallIsReadThroughItsNodeAgent(t *testing.T) {
 
 	onApp, onBuild := s.firewallOf(app), s.firewallOf(build)
 
-	if fmt.Sprint(onApp.RequiredPorts) != "[{80 domains false} {443 domains true}]" {
+	if fmt.Sprint(onApp.RequiredPorts) != "[{80 domains false false} {443 domains true true}]" {
 		t.Errorf("an App Node's Required ports are %v, want 80 closed and 443 open, for its Domains", onApp.RequiredPorts)
 	}
 	if onBuild.RequiredPorts == nil || len(onBuild.RequiredPorts) != 0 {

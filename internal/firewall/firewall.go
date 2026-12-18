@@ -30,6 +30,13 @@ type UFW interface {
 	ProfilePorts(ctx context.Context, name string) ([]string, error)
 	// SSHPorts are the ports an SSH server was found on, sorted.
 	SSHPorts(ctx context.Context) []int
+	// Add adds rule, written as Rules has them but without its "ufw " and
+	// note, with note as its comment, "" for none. As in ufw, it takes the
+	// place of one that differs only in its action or note.
+	Add(ctx context.Context, rule, note string) error
+	// Delete deletes rule, written as for Add, both its IPv4 and IPv6
+	// halves. It may say nothing of one that isn't there.
+	Delete(ctx context.Context, rule string) error
 }
 
 // Firewall is one Node's Firewall.
@@ -38,6 +45,9 @@ type Firewall struct {
 	Docker Docker
 	// Required are the Node's Required ports; their Open is ignored.
 	Required []domain.RequiredPort
+	// Lock is a file locked while the Firewall is changed: the root helper
+	// is a process for each request, so no lock in memory would do.
+	Lock string
 }
 
 // RolePorts are the Required ports every Node of role has: an App Node's
@@ -71,8 +81,23 @@ func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort
 	return ports, nil
 }
 
-// ReadFirewall reads the Firewall from ufw.
+// ReadFirewall reads the Firewall from ufw, and what it doesn't cover from
+// Docker.
 func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
+	fw, err := f.read(ctx)
+	if err != nil || fw.State == domain.FirewallManagedElsewhere {
+		return fw, err
+	}
+	if containers, err := f.published(ctx); err != nil {
+		fw.ContainersError = err.Error()
+	} else {
+		fw.PublishedContainers = append(fw.PublishedContainers, containers...)
+	}
+	return fw, nil
+}
+
+// read is ReadFirewall without asking Docker, which no change needs.
+func (f *Firewall) read(ctx context.Context) (domain.Firewall, error) {
 	manager, err := f.UFW.Manager(ctx)
 	if err != nil {
 		return domain.Firewall{}, err
@@ -88,11 +113,6 @@ func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	}
 	fw := domain.EmptyFirewall(domain.FirewallOff)
 	fw.SSHPorts = append(fw.SSHPorts, f.UFW.SSHPorts(ctx)...)
-	if containers, err := f.published(ctx); err != nil {
-		fw.ContainersError = err.Error()
-	} else {
-		fw.PublishedContainers = append(fw.PublishedContainers, containers...)
-	}
 	var rules []rule
 	if !installed {
 		fw.State = domain.FirewallNotInstalled
@@ -111,6 +131,7 @@ func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	}
 	for _, p := range f.Required {
 		p.Open = opened(rules, p.Port, fw.DefaultAllows)
+		p.ByRule = opened(rules, p.Port, false)
 		fw.RequiredPorts = append(fw.RequiredPorts, p)
 	}
 	for _, r := range rules {

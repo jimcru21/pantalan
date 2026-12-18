@@ -247,7 +247,7 @@ rolled back for you.
 
 ### The Firewall's root helper
 
-Reading ufw takes root, and the service runs as the unprivileged
+Reading or changing ufw takes root, and the service runs as the unprivileged
 `pantalan` user. So the installer, with `--no-firewall` too, writes two
 units (and rewrites them on every run) for the Dashboard's
 [Security page](administration.md#firewall):
@@ -256,12 +256,14 @@ units (and rewrites them on every run) for the Dashboard's
   which only the `pantalan` user may connect to, and starts for each
   connection
 - `pantalan-firewall@.service`, which runs `pantalan firewall` as root: it
-  answers one request, to read the Firewall and the containers it doesn't
-  cover, and exits. Nothing of it runs in between.
+  answers one request and exits, and nothing of it runs in between. It can
+  read the Firewall and the containers it doesn't cover, open a port, and
+  close a rule, though never a Required port's.
 
 The installer stops when the socket doesn't start. When the Security page
-can't read the Firewall, `sudo journalctl -u 'pantalan-firewall@*'` and
-`sudo journalctl -u pantalan` say why.
+can't read or change the Firewall,
+`sudo journalctl -u 'pantalan-firewall@*'` and `sudo journalctl -u pantalan`
+say why.
 
 ### Rolling back
 
@@ -318,9 +320,10 @@ Project networks, the `pantalan/*` images and the `pantalan` user. There's no un
 to type `purge` on the terminal. With no terminal it refuses unless you add
 `--yes` (`--purge --yes`); `--yes` is accepted only with `--purge`.
 
-Both delete Pantalan's `pantalan` ufw rules. They keep the `pantalan-ssh`
+Both delete Pantalan's `pantalan` ufw rules. Your own rules stay, the
+ports you opened from the Dashboard included. So do the `pantalan-ssh`
 rules, and ufw as active as it was, because removing an SSH rule from an
-active ufw locks out your next login; the summary lists them and how to
+active ufw locks out your next login; the summary lists those and how to
 delete them (`sudo ufw status numbered`, then `sudo ufw delete N`).
 
 Neither ever removes Docker, ufw or git, which other things on the server may

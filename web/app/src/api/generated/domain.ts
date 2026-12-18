@@ -741,6 +741,11 @@ export interface RequiredPort {
    * default when none is about it.
    */
   open: boolean;
+  /**
+   * ByRule is whether a rule does, so that it stays open whatever ufw's
+   * default is.
+   */
+  by_rule: boolean;
 }
 /**
  * RequiredPortFor is what Pantalan needs a Required port for.
@@ -749,6 +754,37 @@ export type RequiredPortFor = string;
 export const RequiredForDomains: RequiredPortFor = "domains";
 export const RequiredForDashboard: RequiredPortFor = "dashboard";
 export const RequiredForAdminTools: RequiredPortFor = "admin_tools";
+/**
+ * PortRule is a simple rule to make: the port to open, and to whom.
+ */
+export interface PortRule {
+  /**
+   * Port is "443", or "6000:6010" for a range.
+   */
+  port: string;
+  /**
+   * Protocol is "tcp", "udp" or "both".
+   */
+  protocol: string;
+  /**
+   * Source is the IP address or CIDR it is opened to, "" for anyone.
+   */
+  source?: string;
+  /**
+   * Note is kept as ufw's comment.
+   */
+  note?: string;
+}
+/**
+ * The notes of the rules Pantalan and its installer make, for the Required
+ * ports and SSH, which the installer recognises them by.
+ */
+export const PantalanNote = "pantalan";
+/**
+ * The notes of the rules Pantalan and its installer make, for the Required
+ * ports and SSH, which the installer recognises them by.
+ */
+export const PantalanSSHNote = "pantalan-ssh";
 
 //////////
 // source: github.go

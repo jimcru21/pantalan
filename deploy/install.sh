@@ -47,6 +47,8 @@ UPGRADE_UNIT=/etc/systemd/system/pantalan-upgrade.service
 # per connection, when the service's user connects to it.
 FIREWALL_SOCKET_UNIT=/etc/systemd/system/pantalan-firewall.socket
 FIREWALL_UNIT=/etc/systemd/system/pantalan-firewall@.service
+# What the root helper locks while it changes the Firewall (firewall.LockFile).
+FIREWALL_LOCK=/run/pantalan-firewall.lock
 LOG_FILE=/var/log/pantalan-install.log
 SERVICE_USER=pantalan
 DEFAULT_DASHBOARD_PORT=8443
@@ -1299,8 +1301,12 @@ has_rule() {
 # configure_firewall makes this host's firewall what FW_ACTION says. It is
 # the install's last change, so the install is marked finished here.
 configure_firewall() {
+	# The Admin may be changing the same rules from the Dashboard.
+	exec 9>"$FIREWALL_LOCK"
+	flock -w 600 9 || die "a change to the Firewall made from the Dashboard hasn't ended: see systemctl status 'pantalan-firewall@*', then run this again"
 	plan_firewall
 	apply_firewall
+	exec 9>&-
 	say "Written by the Pantalan installer: the install finished, so its re-runs leave ufw off if it is, and SSH's rules alone." >"$FINISHED_FILE"
 	say "Firewall: $FW_LINE"
 }

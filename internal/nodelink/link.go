@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -48,7 +49,8 @@ const (
 	// upgradeDockerPath is where Pantalan has the Node agent upgrade its
 	// Node's Docker packages.
 	upgradeDockerPath = "/upgrade-docker"
-	// firewallPath is where Pantalan reads the Node's Firewall.
+	// firewallPath is where Pantalan reads the Node's Firewall (GET), and
+	// changes it with a firewall.Request (POST).
 	firewallPath = "/firewall"
 	// domainsPath is where Pantalan sends an App Node the Domains its
 	// proxy serves; healthPath where it has it check a container's
@@ -342,6 +344,33 @@ func (l *Link) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 		return domain.Firewall{}, fmt.Errorf("read the Node's Firewall: %w", err)
 	}
 	return fw, nil
+}
+
+// OpenPort has the Node agent open p in its Node's Firewall.
+func (l *Link) OpenPort(ctx context.Context, p domain.PortRule) error {
+	return l.changeFirewall(ctx, firewall.Request{Do: "open", Open: &p})
+}
+
+// CloseRule has the Node agent delete the rule with ID id from its Node's
+// Firewall.
+func (l *Link) CloseRule(ctx context.Context, id string) error {
+	return l.changeFirewall(ctx, firewall.Request{Do: "close", Close: id})
+}
+
+func (l *Link) changeFirewall(ctx context.Context, req firewall.Request) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	answer, err := l.call(ctx, http.MethodPost, firewallPath, nil, bytes.NewReader(body), http.StatusOK)
+	if err != nil {
+		return fmt.Errorf("change the Node's Firewall: %w", err)
+	}
+	var r firewall.Reply
+	if err := json.Unmarshal(answer, &r); err != nil {
+		return fmt.Errorf("change the Node's Firewall: %w", err)
+	}
+	return r.Err()
 }
 
 // ServeDomains has the App Node's proxy serve table in place of what it

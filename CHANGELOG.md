@@ -18,6 +18,12 @@ a minor release may break the API.
 - An added Node's page, the Build Node's included, shows its Firewall the
   same way, read by its Node agent, and `GET /api/v1/nodes/{id}/firewall`
   answers it.
+- Ports are opened and closed from the Firewall panel, on any Node: **Open
+  port** takes a port or range, its protocol, and optionally a source and a
+  note, and any rule that isn't a Required port's can be closed, hand-made
+  ones included. A Required port with no rule is opened with one click. The
+  API has `POST /api/v1/nodes/{id}/firewall/rules` and `DELETE
+  /api/v1/nodes/{id}/firewall/rules/{rule}`.
 - Where a Node's Firewall isn't the whole story, its page says so: it lists
   the containers whose ports Docker publishes on every address, which
   Docker forwards ahead of ufw, and warns when ufw's default lets in ports
