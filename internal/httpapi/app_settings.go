@@ -152,10 +152,5 @@ func (h *handler) publicIPOf(ctx context.Context, id string) string {
 	if err != nil {
 		return ""
 	}
-	n, err := h.deps.Nodes.Get(ctx, p.NodeID)
-	if err != nil {
-		return ""
-	}
-	item, _ := h.nodeItem(ctx, n)
-	return item.PublicIP
+	return h.deps.AppNodes.PublicIP(ctx, p.NodeID)
 }
