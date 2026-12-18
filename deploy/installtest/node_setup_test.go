@@ -98,17 +98,17 @@ func (a appNode) publicKey(t *testing.T) string {
 // follows the setup's log to its end: the log's text and how it ended.
 func (a appNode) addBuildNode(t *testing.T, b Node, user string) (log, done string) {
 	t.Helper()
-	return a.addBuildNodeWithKey(t, b, user, "")
+	return a.addNode(t, b, "build", user, "")
 }
 
-// addBuildNodeWithKey is addBuildNode signing in with privateKey, pasted
-// in the form; "" is Pantalan's key.
-func (a appNode) addBuildNodeWithKey(t *testing.T, b Node, user, privateKey string) (log, done string) {
+// addNode has a add b as a Node of role, as addBuildNode does, signing in
+// with privateKey, pasted in the form; "" is Pantalan's key.
+func (a appNode) addNode(t *testing.T, b Node, role, user, privateKey string) (log, done string) {
 	t.Helper()
 	var node struct {
 		ID string `json:"id"`
 	}
-	if out := a.api(t, "POST", "/api/v1/nodes", a.addBody(b, user, privateKey)); json.Unmarshal([]byte(out), &node) != nil || node.ID == "" {
+	if out := a.api(t, "POST", "/api/v1/nodes", a.addBody(b, role, user, privateKey)); json.Unmarshal([]byte(out), &node) != nil || node.ID == "" {
 		t.Fatalf("POST /api/v1/nodes = %s", out)
 	}
 	r := a.Run(t, Cmd{
@@ -133,10 +133,10 @@ func (a appNode) addBuildNodeWithKey(t *testing.T, b Node, user, privateKey stri
 	return text.String(), done
 }
 
-// addBody is POST /api/v1/nodes's body adding b as a Build Node,
+// addBody is POST /api/v1/nodes's body adding b as a Node of role,
 // signing in as user with privateKey ("" for Pantalan's key).
-func (a appNode) addBody(b Node, user, privateKey string) string {
-	req := map[string]any{"role": "build", "host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"}
+func (a appNode) addBody(b Node, role, user, privateKey string) string {
+	req := map[string]any{"role": role, "host": b.Addr(), "ssh_port": 22, "ssh_user": user, "agent_address": a.Addr() + ":8443"}
 	if privateKey != "" {
 		req["private_key"] = privateKey
 	}
@@ -344,7 +344,7 @@ func TestAddingABuildNodeWithAPastedPrivateKeyKeepsNoCopyOfIt(t *testing.T) {
 			"a key with a passphrase": {withPassphrase, "protected by a passphrase"},
 			"a public key":            {public, "isn't an SSH private key"},
 		} {
-			out := a.api(t, "POST", "/api/v1/nodes", a.addBody(b, "root", refused.key))
+			out := a.api(t, "POST", "/api/v1/nodes", a.addBody(b, "build", "root", refused.key))
 			if !strings.Contains(out, `"field":"private_key"`) || !strings.Contains(out, refused.want) {
 				t.Errorf("POST /api/v1/nodes with %s = %s, want it refused saying %q", name, out, refused.want)
 			}
@@ -353,7 +353,7 @@ func TestAddingABuildNodeWithAPastedPrivateKeyKeepsNoCopyOfIt(t *testing.T) {
 			t.Fatalf("after the refused keys the App Node lists %v, want no added Node", nodes)
 		}
 
-		log, done := a.addBuildNodeWithKey(t, b, "root", key)
+		log, done := a.addNode(t, b, "build", "root", key)
 
 		if done != "ready" {
 			t.Fatalf("setup with a pasted key ended %q, want ready", done)

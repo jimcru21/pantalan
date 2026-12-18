@@ -64,6 +64,12 @@ const (
 	// loopbackPath is where Pantalan connects to a port on the Node's
 	// loopback, as to an admin tool there.
 	loopbackPath = "/loopback"
+	// relayPath is where Pantalan has an App Node relay the Build Node's
+	// registry on its loopback, for a pull; registryPath is where that
+	// App Node's Node agent passes the pull's requests on to, on the
+	// Dashboard listener.
+	relayPath    = "/relay-registry"
+	registryPath = Path + "/registry"
 )
 
 // h2 is HTTP/2 without TLS of its own: the link's TLS is the connection's.
@@ -96,9 +102,11 @@ type Link struct {
 	once sync.Once
 }
 
-// Endpoint is the Node agents' endpoint on the Dashboard listener, at
-// Path: it takes a Node agent's connection over as its Node's link. It
-// takes only a Node's secret, never the Admin Token or a session.
+// Endpoint is the Node agents' endpoint on the Dashboard listener: at
+// Path it takes a Node agent's connection over as its Node's link, and
+// under registryPath it passes an App Node's pull on to the Build Node's
+// registry. It takes only a Node's secret, never the Admin Token or a
+// session.
 type Endpoint struct {
 	Nodes *service.NodeService
 	// Stopping closes when Pantalan stops; each link is closed then, and
@@ -117,6 +125,10 @@ func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		e.Log.Error("authenticate a Node agent", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if path, ok := strings.CutPrefix(r.URL.Path, registryPath); ok {
+		e.registry(w, r, node, path)
 		return
 	}
 	link, err := Upgrade(w, r)

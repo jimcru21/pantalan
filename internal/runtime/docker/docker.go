@@ -32,16 +32,18 @@ type Runtime struct {
 	bin string
 	// host is the Docker daemon's address; "" is the docker CLI's default.
 	host string
-	// pulling is held from a pull to its untag, so one Deployment never
+	// pulling, of one, is filled from a pull to its untag, so one Deployment never
 	// untags an image another has pulled but not yet tagged.
 	// shortcut: pulls run one at a time, even of different images; lock per image if that gets slow.
-	pulling sync.Mutex
+	pulling chan struct{}
 }
 
-func New() *Runtime { return &Runtime{bin: "docker"} }
+func New() *Runtime { return &Runtime{bin: "docker", pulling: make(chan struct{}, 1)} }
 
 // On runs containers in the Docker served on the unix socket at socket.
-func On(socket string) *Runtime { return &Runtime{bin: "docker", host: "unix://" + socket} }
+func On(socket string) *Runtime {
+	return &Runtime{bin: "docker", host: "unix://" + socket, pulling: make(chan struct{}, 1)}
+}
 
 // command is the docker CLI running args against r's Docker.
 func (r *Runtime) command(ctx context.Context, args ...string) *exec.Cmd {
@@ -439,8 +441,12 @@ func (r *Runtime) Pull(ctx context.Context, ref string, login service.RegistryLo
 		return r.command(ctx, append([]string{"--config", config}, args...)...)
 	}
 
-	r.pulling.Lock()
-	defer r.pulling.Unlock()
+	select {
+	case r.pulling <- struct{}{}:
+		defer func() { <-r.pulling }()
+	case <-ctx.Done(): // its Deployment was cancelled, or ran out of time
+		return "", ctx.Err()
+	}
 	out := &lockedWriter{w: logs} // stdout and stderr are copied to it from two goroutines
 	if login.Username != "" {
 		args := []string{"login", "--username", login.Username, "--password-stdin"}

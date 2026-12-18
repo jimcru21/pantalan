@@ -662,7 +662,8 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
 - **The endpoint.** `GET /node-agent` on the Dashboard listener, outside
   `/api/`: it takes `Authorization: Bearer <the Node's secret>` and
   nothing else (the Admin Token and a session get 401), and a Node's
-  secret opens no other endpoint. The agent sends `Upgrade:
+  secret opens no other endpoint but `/node-agent/registry/`, for an App
+  Node's pulls (see Builds on the Build Node). The agent sends `Upgrade:
   pantalan-node-agent` and `Pantalan-Hostname`; Pantalan answers 101 and
   takes the connection over (`nodelink.Endpoint`, through
   `nodelink.Upgrade`).
@@ -703,9 +704,11 @@ Dashboard shows as where to point its Domains' DNS.
   Databases, the admin tools, Usage and live stats all go through it; a
   Node whose agent isn't connected fails with `ErrNotConnected`.
 - **Images.** Builds stay where they are (the first Node or the Build
-  Node). For an added App Node the image is then sent: `docker save`
-  on the first Node piped into `docker load` there, logged as `==> sending
-  the image to the App Node <name>`, and removed from the first Node.
+  Node). An added App Node pulls an image built on the Build Node itself
+  (see Pulls on an added App Node). One built on the first Node is sent to
+  it: `docker save` there piped into `docker load` on the App Node, logged
+  as `==> sending the image to the App Node <name>`, and removed from the
+  first Node.
 - **Domains.** Each added App Node's Node agent runs a proxy of its own on
   ports 80 and 443 and gets its Domains' Certificates itself. Pantalan
   sends it its whole table (`NodeDomain`s: the Domains of the Apps live
@@ -751,8 +754,9 @@ Dashboard shows as where to point its Domains' DNS.
   upstream), `/certificate` (obtain, read, forget one), `/traffic`
   (take the Traffic counted since the last take, read each minute for
   the Usage history), `/loopback?port=` (a connection to a port on the
-  Node's loopback, which the admin tools' proxy dials), `/remove`,
-  `/replace` and `/upgrade-docker`.
+  Node's loopback, which the admin tools' proxy dials),
+  `/relay-registry` (a port of the Node's loopback for one pull),
+  `/remove`, `/replace` and `/upgrade-docker`.
 - **A dropped link.** A Certificate request cut off by it waits for the
   Node to connect again rather than failing. Deployments a restart cut
   off there are failed at startup, and their containers removed once the
@@ -791,9 +795,9 @@ Node <name> moved <n> to it and <n> from it`: the bytes
 other builds on the Build Node at the time)` when another build there
 overlapped it, since connections aren't tied to a build. The build
 pushes its image to the Build Node's registry as
-`127.0.0.1:5000/pantalan/<app>:<deployment>`, never `--load`, and
-Pantalan's Node then pulls that reference through the relay (see The
-registry) with `Runtime.Pull`, which tags it `pantalan/<app>:<deployment>`
+`127.0.0.1:5000/pantalan/<app>:<deployment>`, never `--load`, and the
+App Node the App runs on then pulls it. Pantalan's Node pulls that
+reference through the relay (see The registry) with `Runtime.Pull`, which tags it `pantalan/<app>:<deployment>`
 and removes the registry's tag, logging `==> pulling the image from the
 Build Node <name>'s registry`, Docker's pull progress, and `==> pulling
 the image from the Build Node <name>'s registry took <duration>: <n>`:
@@ -804,11 +808,32 @@ image to the Build Node's registry: ...`; a failed pull fails it with
 `pull the image from the Build Node <name>'s registry: ...`; neither
 falls back to `--load`. The pull runs inside the build's gate, and a
 Build Node removed while it builds takes no new connection, so that
-Deployment fails at its pull. The Deployer and its steps after the
-build are unchanged, so rollbacks, redeploys, deleting an App and
-`PANTALAN_WORKERS` behave as before, and an App on another App Node gets
-the pulled image from Pantalan's Node by save and load; an Image is
-pulled on the App Node as before.
+Deployment fails at its pull. Once the App Node has the image, every step
+is the same wherever it was built, so rollbacks, redeploys, deleting an
+App and `PANTALAN_WORKERS` behave as before; an Image is pulled on the
+App Node as before.
+
+- **Pulls on an added App Node.** Its Docker pulls the image itself, so it
+  never lands on Pantalan's Node. The pull first waits for the App Node's
+  agent as the build did for the Build Node's (`==> waiting for the App
+  Node <name>'s Node agent to ...`). For each pull that agent then listens
+  on a free port of its Node's loopback (`Link.RelayRegistry`, one stream
+  that ends with the pull, closing the port) and the same `Runtime.Pull`
+  pulls `127.0.0.1:<port>/pantalan/<app>:<deployment>`. The agent passes
+  each request on to `/node-agent/registry/v2/...` on the Dashboard
+  listener, over HTTPS with the pinned key and its Node's secret, and
+  `nodelink.Endpoint` passes it to the registry through the Build Node's
+  link, without the secret. `NodeService.AuthorizePull` decides what may
+  pass, as the registry has no auth: only `GET` and `HEAD`, only from a
+  ready App Node a pull is running on, only that App's repository and the
+  version check (`/v2/`); the rest gets 403, and what still runs when the
+  pull ends is cut off. The log lines are those above, with `on the App
+  Node <name>` after `registry`, and the bytes are those Pantalan
+  received from the registry for that pull, counted apart from any other
+  Node's. A failed pull fails the build with `pull the image from the
+  Build Node <name>'s registry on the App Node <name>: ...`, and nothing
+  is sent instead. It is part of the build: the time limit and cancelling
+  stop it.
 
 - **The socket.** Pantalan serves the Build Node's Docker on
   `$PANTALAN_DATA_DIR/build-node/docker.sock` (directory `0700`, socket
@@ -870,7 +895,8 @@ pulled on the App Node as before.
   build context, a Railpack plan and its frontend's name, build secrets,
   the progress output (streamed into the Deployment Log as it comes);
   the image crosses afterwards, as the pull from the registry, which
-  moves only the layers Pantalan's Node lacks. The
+  moves only the layers the App Node lacks. For an added App Node they
+  cross two links: the Build Node's to Pantalan and the App Node's from it. The
   git fetch, its GitHub token and `railpack prepare` stay on the App
   Node; the Build Node needs neither git nor Railpack.
 - **Stopping.** Killing `docker` (the build's context ends) closes its
@@ -1170,7 +1196,7 @@ uploads and publishes last.
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
-| `internal/nodelink` | Both ends of a Node agent's link: `Endpoint` and `Upgrade` (Pantalan's end, a `Link`: Docker, readings, Domains, health, Certificates, Traffic, loopback) and `Agent` (`pantalan agent`'s end, with an added App Node's proxy) |
+| `internal/nodelink` | Both ends of a Node agent's link: `Endpoint` and `Upgrade` (Pantalan's end, a `Link`: Docker, readings, Domains, health, Certificates, Traffic, loopback, and the relay of the Build Node's registry for an added App Node's pulls) and `Agent` (`pantalan agent`'s end, with an added App Node's proxy) |
 | `internal/password` | Argon2id hashing of the Admin password into a PHC string |
 | `internal/store/sqlite` | Nodes, App, deployment, Database and Backup repositories, the Usage points and the Admin's credentials (Admin and sessions) in SQLite, plus the schema migrations |
 | `internal/source` | Git checkout |

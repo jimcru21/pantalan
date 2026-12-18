@@ -14,9 +14,13 @@ Pantalan manages each added **Node** through a **Node agent**: the same `pantala
 
 ## Consequences
 
-- The whole image crosses the link on every build. With added **App Nodes** (ADR 0014) there is still no registry: an image for a Project on an added App Node is relayed from the builder through Pantalan over both Node agents' links, crossing twice. A registry comes back when images are too large for that.
+- The whole image crosses the link on every build. With added **App Nodes** (ADR 0014) there is still no registry: an image for a Project on an added App Node is relayed from the builder through Pantalan over both Node agents' links, crossing twice. A registry comes back when images are too large for that (amended 2026-12-18, below).
 - A Node agent always has Pantalan's version: after an upgrade Pantalan sends its new binary over the link and the Node agent restarts into it. Every Node therefore has the CPU architecture of the Node Pantalan is installed on, which a build needs too, since nothing is cross-built.
 - A Node agent that fails to replace itself, or whose address for Pantalan stops working, is reached again only by setting the Node up again over SSH.
 - The Node agent runs as root: it installs and upgrades Docker's packages on its Node.
 - The source is still fetched on the Node Pantalan is installed on, so a **GitHub Connection**'s token never reaches a Build Node.
 - A Node behind NAT works, but every Node must be able to reach Pantalan's Dashboard listener.
+
+## Amendment, 2026-12-18
+
+The registry came back: the **Build Node** keeps one, and every **App Node** pulls from it, so only the layers it lacks cross the links (ADR 0019). It needs neither HTTPS nor a password, as each Docker reaches it at its own loopback. Without a Build Node there is still none, and an image for an added App Node is relayed as above.

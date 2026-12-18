@@ -15,5 +15,11 @@ A build on the **Build Node** pushes its image to a zot registry there, and the 
 
 ## Consequences
 
-- Only the App Node Pantalan is installed on pulls from the registry. Another App Node still gets the image from it by save and load, until its Node agent can relay to the Build Node as well.
+- Only the App Node Pantalan is installed on pulls from the registry. Another App Node still gets the image from it by save and load, until its Node agent can relay to the Build Node as well (amended 2026-12-18, below).
 - zot's images take the Build Node's disk for up to a day after their push.
+
+## Amendment, 2026-12-18
+
+Every App Node pulls from the registry, not only the one Pantalan is installed on (#435). Sending a built image to another App Node by save and load moved all of it every time, and the copy on Pantalan's Node was deleted once sent, so the next pull there started over too. For a pull on an added App Node, its Node agent listens on a port of that Node's loopback, picked for the pull and closed after it, and passes each request on to Pantalan over HTTPS, with the key it trusts and its Node's secret; Pantalan passes it to the registry through the Build Node's link. The image never lands on Pantalan's Node. The registry has no auth and holds every Project's images, so Pantalan passes on only reads, only of the App being deployed there, and only while that pull runs: an App Node can't read another App's image, nor replace one between its push and its pull. A pull that fails fails the **Deployment**, as on Pantalan's Node. Without a Build Node there is no registry, and an added App Node still gets its image from Pantalan's Node by save and load.
+
+Considered and dropped: carrying raw connections to the registry back over the Node agent's link, where Pantalan opens every stream and would have to take the traffic apart to limit it; and a registry on Pantalan's Node for installs without a Build Node, one more service on every install with a second App Node.

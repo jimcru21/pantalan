@@ -23,12 +23,13 @@ import (
 // connect within buildAgentWait fails the build: it never falls back to
 // the App Node. Before each build there, the Build Node's pinned
 // containers, when set, are put back on their pins. A build there pushes
-// its image to the Build Node's registry, at registry, and rt, the
-// Runtime of Pantalan's Node, pulls it from there (ADR 0019).
-func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, registry string, rt Runtime) map[domain.BuildType]Builder {
+// its image to the Build Node's registry, at registry on its loopback,
+// and the App Node the image is for pulls it from there (ADR 0019).
+// relay is where Pantalan relays the registry on its own Node's loopback.
+func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, registry, relay string) map[domain.BuildType]Builder {
 	out := map[domain.BuildType]Builder{}
 	for t, b := range local {
-		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], registry: registry, rt: rt}
+		out[t] = whereBuilt{nodes: s, local: b, onBuildNode: onBuildNode[t], registry: registry, relay: relay}
 	}
 	return out
 }
@@ -37,8 +38,7 @@ func (s *NodeService) Builders(local, onBuildNode map[domain.BuildType]Builder, 
 type whereBuilt struct {
 	nodes              *NodeService
 	local, onBuildNode Builder
-	registry           string
-	rt                 Runtime
+	registry, relay    string
 }
 
 func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
@@ -50,18 +50,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return b.local.Build(ctx, req)
 	}
 	name := n.Name
-	err = b.nodes.awaitConnected(ctx, n.ID, func() {
-		fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to connect\n", name)
-	})
-	if err == nil {
-		err = b.nodes.onPantalansVersion(ctx, n.ID, func() {
-			fmt.Fprintf(req.Logs, "==> waiting for the Build Node %s's Node agent to replace itself with Pantalan's version\n", name)
-		})
-	}
-	if err == nil && !b.nodes.Connected(n.ID) {
-		err = ErrNotConnected
-	}
-	if err != nil {
+	if err := b.nodes.awaitAgent(ctx, n.ID, "the Build Node "+name, req.Logs); err != nil {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
 	resume := req.waiting() // queued behind a Node refresh or a replacement, not building
@@ -74,13 +63,13 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
 	end := b.nodes.measure()
 	pushed := req
-	pushed.Image = b.registry + "/" + req.Image
+	pushed.Image = b.relay + "/" + req.Image
 	err = b.onBuildNode.Build(ctx, pushed)
 	fmt.Fprintf(req.Logs, "==> the build on the Build Node %s moved %s\n", name, end())
 	if err != nil {
 		return err
 	}
-	return b.nodes.pullBuilt(ctx, b.rt, name, pushed.Image, req.Image, req.Logs)
+	return b.pull(ctx, n, req)
 }
 
 // waitForGate puts the Build Node id's pinned containers back on their
@@ -96,19 +85,38 @@ func (b whereBuilt) waitForGate(ctx context.Context, id, name string, logs io.Wr
 	return b.nodes.startBuild(ctx, id, logs)
 }
 
-// pullBuilt pulls ref, which a build on the Build Node name pushed to its
-// registry, into rt as image, logging how long that took and what
-// crossed the Node agent's link: only the layers rt lacked. Pulls from
-// the registry run one at a time, as rt pulls, so the bytes are the
-// pull's own.
-func (s *NodeService) pullBuilt(ctx context.Context, rt Runtime, name, ref, image string, logs io.Writer) error {
-	fmt.Fprintf(logs, "==> pulling the image from the Build Node %s's registry\n", name)
-	start, received := time.Now(), s.registryReceived.Load()
-	if _, err := rt.Pull(ctx, ref, RegistryLogin{}, image, logs); err != nil {
-		return fmt.Errorf("pull the image from the Build Node %s's registry: %w", name, err)
+// pull pulls req's image, which a build on the Build Node from pushed to
+// its registry, on the App Node it is for, logging how long that took and
+// what crossed the Node agent's link: only the layers it lacked.
+func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest) error {
+	what := fmt.Sprintf("the image from the Build Node %s's registry", from.Name)
+	// Pantalan's Node pulls through its relay. Those pulls run one at a
+	// time, as its Runtime pulls, so the bytes are the pull's own.
+	addr, received := b.relay, &b.nodes.registryReceived
+	if req.Node.Added() {
+		there := "the App Node " + req.Node.Name
+		what += " on " + there
+		if err := b.nodes.awaitAgent(ctx, req.Node.ID, there, req.Logs); err != nil {
+			return fmt.Errorf("pull %s: %w", what, err)
+		}
+		running, ended := context.WithCancel(ctx)
+		defer ended()
+		p, at, err := b.nodes.openPull(running, from, req.Node, b.registry, req.AppID)
+		if err != nil {
+			return fmt.Errorf("pull %s: %w", what, err)
+		}
+		addr, received = at, &p.received
 	}
-	fmt.Fprintf(logs, "==> pulling the image from the Build Node %s's registry took %s: %s\n", name,
-		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(s.registryReceived.Load()-received)))
+	fmt.Fprintf(req.Logs, "==> pulling %s\n", what)
+	start, before := time.Now(), received.Load()
+	if _, err := req.Runtime.Pull(ctx, addr+"/"+req.Image, RegistryLogin{}, req.Image, req.Logs); err != nil {
+		return fmt.Errorf("pull %s: %w", what, err)
+	}
+	fmt.Fprintf(req.Logs, "==> pulling %s took %s: %s\n", what,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(received.Load()-before)))
+	if req.pulled != nil {
+		req.pulled()
+	}
 	return nil
 }
 
@@ -138,8 +146,26 @@ func (s *NodeService) measure() (end func() string) {
 	}
 }
 
-// buildAgentWait is how long a build waits for the Build Node's Node
-// agent to connect: one reconnects by itself within 30 s, as after
+// awaitAgent waits until Node id's Node agent, what's, is connected and
+// runs Pantalan's version, saying in logs what it waits for. err is why it
+// can't be reached when it doesn't come to that.
+func (s *NodeService) awaitAgent(ctx context.Context, id, what string, logs io.Writer) error {
+	err := s.awaitConnected(ctx, id, func() {
+		fmt.Fprintf(logs, "==> waiting for %s's Node agent to connect\n", what)
+	})
+	if err == nil {
+		err = s.onPantalansVersion(ctx, id, func() {
+			fmt.Fprintf(logs, "==> waiting for %s's Node agent to replace itself with Pantalan's version\n", what)
+		})
+	}
+	if err == nil && !s.Connected(id) {
+		err = ErrNotConnected
+	}
+	return err
+}
+
+// buildAgentWait is how long a build, or the pull of its image, waits for
+// a Node's Node agent to connect: one reconnects by itself within 30 s, as after
 // Pantalan restarts.
 const buildAgentWait = 30 * time.Second
 

@@ -42,5 +42,5 @@ Data safety and stability, so an App can run on Pantalan for real.
 - ~~A Build Node first, so builds run off the App Node, with status, Usage and Notifications for every Node (#281)~~ in v0.3.0
 - App Nodes beyond the first: a Project pinned to one Node, since a bridge network does not span hosts
 - One proxy per App Node, with shared Certificate storage once a Domain is served from more than one Node
-- A private registry, once a second App Node has to pull an image
+- ~~A private registry, once a second App Node has to pull an image~~: the Build Node's, which every App Node pulls from (#435, ADR 0019)
 - Moving Apps and Databases between Nodes (ADR 0008 keeps Databases ready for it)
