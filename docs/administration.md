@@ -494,11 +494,43 @@ firewall, the page names it instead. Without the installer's root helper
 as in the dev stack, it says the Firewall isn't available.
 
 On an added Node the Node agent, which runs as root, reads and changes ufw
-itself.
-Neither setting the Node up nor removing it changes its Firewall, so it may
-be off, or not installed, until you set it up there. While its Node agent
+itself. Neither setting the Node up nor removing it changes its Firewall, so it may
+be off, or not installed, until you turn it on. While its Node agent
 isn't connected its page says the Node can't be reached, and the API
 answers 503.
+
+### Turning it on and off
+
+The panel's switch turns the Firewall on and off, on any Node, after asking.
+
+**Turning it on** lists what stays reachable first. Then, in this order,
+Pantalan installs ufw if it is missing, opens each Required port no rule
+opens (note `pantalan`), opens SSH to anyone (note `pantalan-ssh`), and
+turns ufw on. If a step fails, ufw stays off, the rules made so far stay, and
+the panel says why.
+
+- SSH's ports are the ones sshd and `ssh.socket` listen on and the ones
+  sshd's configuration names. **A rule of yours that names SSH's port decides
+  instead**, such as one limited to your address, and is left as it is. A rule
+  that lets an address in on every port isn't taken for SSH's. With no SSH
+  server on the Node nothing is opened for one.
+- Installing ufw can take some minutes: it waits up to 10 for whatever else
+  uses apt, such as a Node refresh. You can leave the page, which shows that
+  it is in progress when you come back. Until it has ended, other changes to
+  that Node's Firewall are refused.
+- It is refused, with the reason, where it could break the Node: with
+  `MANAGE_BUILTINS=yes` in `/etc/default/ufw`, with `IPV6=no` there on a
+  Node with a global IPv6 address, with Docker's nftables firewall backend, and
+  where something other than ufw manages the firewall.
+
+**Turning it off** makes every port something listens on reachable. The rules
+are kept, and apply again once it is back on. An Upgrade leaves it off.
+
+In the API it is `PUT /api/v1/nodes/{id}/firewall` with `{"on": true}` or
+`{"on": false}`. Turning it on answers 202 once it has begun: `GET` has
+`turning_on` true until it has ended, then `state` `on`, or why it failed in
+`turn_on_error`. `cant_turn_on` says beforehand why it would be refused, and
+`ssh_to_open` which SSH ports it would open. Neither makes a Notification.
 
 ## Secrets on the Node
 
@@ -554,4 +586,4 @@ keeps them in `/etc/pantalan/pantalan.env`; after editing it, run
 | `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | HMAC secret of webhooks added to repos by hand. Pushes from a GitHub Connection's App are checked against that Connection's own secret, so a Node that only deploys through Connections leaves this empty |
 | `PANTALAN_WORKERS` | `2` | Concurrent deployments |
 | `PANTALAN_PUBLIC_IP` | *(empty)* | The Node's Public IP, an IPv4 address, for test domains and the DNS hint. Without it, the first public IPv4 on the Node's interfaces, else the answer of `https://api.ipify.org`. Set it behind NAT, a load balancer or with several public IPs |
-| `PANTALAN_FIREWALL` | `ufw` | Installer only, ignored by the service: `off` leaves the firewall alone (see [Firewall](installation.md#firewall)) |
+| `PANTALAN_FIREWALL` | `ufw` | Installer only, ignored by the service: `off` leaves the firewall alone (see [Firewall](installation.md#firewall)). Turning the Firewall on from the Dashboard sets it to `ufw` |

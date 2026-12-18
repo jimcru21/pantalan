@@ -143,9 +143,14 @@ What a run does depends on the Node:
 Staged and skipped firewalls still end the install with success, since
 Pantalan is running. `PANTALAN_FIREWALL` is read only by the installer; set
 it to `off` in the env file to stop it managing the firewall. Setting it
-back to `ufw` doesn't turn ufw on. To do that, install ufw if it is
-missing, run the installer again so Pantalan's ports are allowed, allow your
-SSH port, then run `sudo ufw enable`.
+back to `ufw` doesn't turn ufw on.
+
+**To turn the firewall on later**, use the switch on the Dashboard's
+[Security page](administration.md#turning-it-on-and-off), also after
+`--no-firewall` and where ufw isn't installed. It installs ufw, opens
+Pantalan's ports and SSH before it turns ufw on, and sets
+`PANTALAN_FIREWALL` to `ufw`, so that later runs keep Pantalan's rules
+matched to the settings.
 
 Two things are outside ufw's reach:
 
@@ -257,8 +262,11 @@ units (and rewrites them on every run) for the Dashboard's
   connection
 - `pantalan-firewall@.service`, which runs `pantalan firewall` as root: it
   answers one request and exits, and nothing of it runs in between. It can
-  read the Firewall and the containers it doesn't cover, open a port, and
-  close a rule, though never a Required port's.
+  read the Firewall and the containers it doesn't cover, open a port, close
+  a rule, though never a Required port's, and turn the Firewall on or off.
+  To turn it on it may install ufw, with `apt-get`, and change
+  `PANTALAN_FIREWALL` in `pantalan.env`; it goes on with that after it has
+  answered, and while the service restarts.
 
 The installer stops when the socket doesn't start. When the Security page
 can't read or change the Firewall,

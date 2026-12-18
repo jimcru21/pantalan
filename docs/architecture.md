@@ -605,6 +605,10 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
 - `GET /api/v1/nodes/{id}/firewall`: the Node's Firewall, read from ufw on
   each request (see [Firewall](#firewall)); 503 for an added Node whose Node
   agent isn't connected.
+- `PUT /api/v1/nodes/{id}/firewall`: turns it on (`{"on": true}`), answering
+  202 with the same once that has begun, or off, answering 204; the `GET`
+  says how turning it on goes (`turning_on`, `turn_on_error`). 409, saying
+  why, when it can't be turned on (`cant_turn_on`) or changed, 503 as above.
 - `POST /api/v1/nodes/{id}/firewall/rules`: opens a port
   (`{"port": ..., "protocol": ..., "source": ..., "note": ...}`: a port or
   a range such as `"6000:6010"`; `tcp`, `udp` or `both`; an IP address or
@@ -1173,6 +1177,18 @@ each request, and the installer takes it too. Once it has begun a change
 runs to its end, though the request or the link drops; a Node agent that is
 being removed or replaced waits for it. The service gives a change 2
 minutes, and a read 30 seconds.
+
+Turning the Firewall on may take longer than that, as it installs ufw, so
+it is answered once it has begun (`Firewall.BeginTurningOn`): the root
+helper's process, or the Node agent, goes on with it after its answer, holding
+the lock to the end. `/run/pantalan-firewall.lock.turning-on` tells every
+other process: empty while it is under way, its error after a failure, gone
+once the Firewall is on. Empty with nobody holding the lock means that what
+was turning it on died, which is said as a failure too. Meanwhile a read
+answers `turning_on`, and a change is refused at once rather than wait for
+the lock. The panel polls only then. ufw is turned on last, after the Required
+ports, SSH and `PANTALAN_FIREWALL` in `pantalan.env`, so a step that fails
+leaves it off.
 
 ## Databases
 
