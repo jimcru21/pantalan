@@ -18,7 +18,7 @@ Data safety and stability, so an App can run on Pantalan for real.
 - Scheduled jobs: cron commands run in an App's image
 - A web terminal into a container (ADR 0003 expects it to be cheap)
 - Searchable App Logs kept across restarts
-- Redis or Valkey as a third Database engine
+- Redis as a third Database engine (#447)
 
 ## Phase 3: Developer workflow
 

@@ -509,7 +509,8 @@ bytes its data takes, from one query a minute in its container through
 `Runtime.Exec` (ADR 0008): `service.DatabaseUsageCommand` (PostgreSQL:
 client backends in `pg_stat_activity` and `pg_database_size` summed;
 MariaDB: `Threads_connected` and data plus index length from
-`information_schema`; the query's own connection left out), parsed by
+`information_schema`; the query's own connection left out; none for
+Redis yet), parsed by
 `service.ParseDatabaseUsage`. A failed query is logged, not notified,
 and leaves both empty; one exec costs about 70 ms of the Database's CPU,
 so it runs every minute.
@@ -1071,8 +1072,8 @@ health checks, Backups, restores and password changes are commands run
 inside its container (`Exec`, `ExecStream`), never a connection over the
 network or a read of its volume.
 
-- **Container.** `pantalan-db-<id>` runs the official `postgres` or
-  `mariadb` image on a volume of the same name, on the Project's network
+- **Container.** `pantalan-db-<id>` runs the official `postgres`,
+  `mariadb` or `redis` image on a volume of the same name, on the Project's network
   under its Internal name and on the Project's Databases network
   (`pantalan-<project>-databases`), with no published port, restart
   policy `unless-stopped`, and its Size's CPUs, memory (swap off) and
@@ -1080,6 +1081,14 @@ network or a read of its volume.
   What differs between the engines (image, mount, flags, health check,
   the Backup, restore and password commands) is one `engineSpec` each in
   `service/engines.go`.
+- **Redis.** Created with its Persistence (only on, so far) and no
+  username or database name. The append-only file, synced once a second,
+  is all it writes: RDB snapshots are off. `maxmemory` is 75% of its
+  Size's memory, the rest being Redis's own overhead, and writes fail
+  beyond it (`noeviction`). `redis-cli` exits 0 even when Redis refuses it
+  or is still loading its data, so the health check passes only on the
+  answer `PONG`. It has no Backups and no admin tool, and no password
+  change or usage query yet.
 - **States.** Starting, running, stopped and failed are stored. A start
   runs in the background on the service's clock: the health check every
   second until it passes, failed with the last 20 Database Log lines once
