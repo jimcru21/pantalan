@@ -11,11 +11,13 @@ import {
   type Firewall,
   type FirewallRule,
 } from "@/api/generated/domain";
+import { ApiError } from "@/api/client";
 import { useNodeFirewall } from "@/api/nodes";
 import { idle, pillClass } from "@/apps/DeploymentStatus";
+import { buttonClass } from "@/components/form";
 import { Panel, Table, Td } from "@/components/panel";
 import { ReadError } from "@/components/read-error";
-import { Loading } from "@/components/spinner";
+import { Loading, Spinner } from "@/components/spinner";
 import { docs } from "@/lib/docs";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +25,24 @@ import { cn } from "@/lib/utils";
 export function FirewallPanel({ nodeId }: { nodeId: string }) {
   const query = useNodeFirewall(nodeId);
   const { data, error } = query;
+  // An added Node whose Node agent isn't connected: its last reading isn't
+  // kept on show, as none of it can be changed.
+  if (error instanceof ApiError && error.status === 503) {
+    return (
+      <Panel title="Firewall">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p role="status" className="m-0 max-w-[70ch]">
+            This Node can't be reached: its Node agent isn't connected. Its Firewall shows once it
+            is.
+          </p>
+          <button type="button" onClick={() => void query.refetch()} className={buttonClass.small}>
+            {query.isFetching && <Spinner />}
+            {query.isFetching ? "Trying…" : "Try again now"}
+          </button>
+        </div>
+      </Panel>
+    );
+  }
   return (
     <>
       {!data && !error && <Loading what="the Firewall" />}
@@ -56,19 +76,21 @@ function Read({ firewall }: { firewall: Firewall }) {
           <a href={docs.firewallPage}>Learn more</a>
         </p>
       </Panel>
-      <Table label="Required ports" head={["Required port", "For", "Firewall"]}>
-        {required_ports.map((p) => (
-          <tr key={`${p.for} ${p.port}`}>
-            <Td mono>{p.port}</Td>
-            <Td>{requiredFor[p.for] ?? p.for}</Td>
-            <Td>
-              <span className={cn(pillClass, p.open ? "text-ok" : "text-destructive")}>
-                {p.open ? "Open" : "Closed"}
-              </span>
-            </Td>
-          </tr>
-        ))}
-      </Table>
+      {required_ports.length > 0 && (
+        <Table label="Required ports" head={["Required port", "For", "Firewall"]}>
+          {required_ports.map((p) => (
+            <tr key={`${p.for} ${p.port}`}>
+              <Td mono>{p.port}</Td>
+              <Td>{requiredFor[p.for] ?? p.for}</Td>
+              <Td>
+                <span className={cn(pillClass, p.open ? "text-ok" : "text-destructive")}>
+                  {p.open ? "Open" : "Closed"}
+                </span>
+              </Td>
+            </tr>
+          ))}
+        </Table>
+      )}
       <Table
         label="Firewall rules"
         head={["Allowed port", "Protocol", "Source", "Note"]}

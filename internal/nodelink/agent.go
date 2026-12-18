@@ -63,6 +63,8 @@ type Agent struct {
 	// UpgradeDocker upgrades Docker's packages on the Node; nil means
 	// UpgradeDockerScript run as root.
 	UpgradeDocker func(ctx context.Context) error
+	// Firewall is the Node's, which the Node agent, as root, reads itself.
+	Firewall service.Firewall
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
 	// them on the Node (ADR 0006), and Health checks a container before
@@ -243,6 +245,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
+	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
 	mux.HandleFunc("POST "+certificatePath, a.obtain)
@@ -392,6 +395,17 @@ func restartInPlace(exe string, log *slog.Logger) {
 func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(a.Node.Read(r.Context()))
+}
+
+// readFirewall answers the Node's Firewall, or why it can't be read.
+func (a *Agent) readFirewall(w http.ResponseWriter, r *http.Request) {
+	fw, err := a.Firewall.ReadFirewall(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(fw)
 }
 
 // docker connects the stream to the Node's Docker, both ways, until

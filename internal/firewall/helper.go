@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"net"
-	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -17,10 +16,6 @@ import (
 // the Node Pantalan is installed on (pantalan-firewall.socket). Only the
 // service's user may connect to it.
 const Socket = "/run/pantalan-firewall.sock"
-
-// readTimeout is how long a read may take: ufw waits for whoever else runs
-// it.
-const readTimeout = 30 * time.Second
 
 // request is what the root helper is asked, one to a connection, as JSON;
 // answer is what it answers.
@@ -42,7 +37,7 @@ func (f *Firewall) Answer(ctx context.Context, in io.Reader, out io.Writer) erro
 	var a answer
 	switch req.Do {
 	case "read":
-		fw, err := f.Read(ctx)
+		fw, err := f.ReadFirewall(ctx)
 		if err != nil {
 			a.Error = err.Error()
 		} else {
@@ -60,11 +55,9 @@ type Helper struct {
 	Socket string
 }
 
-// Read reads the Firewall. With no socket there is no helper, as in the
+// ReadFirewall reads the Firewall. With no socket there is no helper, as in the
 // dev stack, and it is unavailable.
-func (h Helper) Read(ctx context.Context) (domain.Firewall, error) {
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
+func (h Helper) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", h.Socket)
 	if errors.Is(err, fs.ErrNotExist) {
 		return domain.EmptyFirewall(domain.FirewallUnavailable), nil

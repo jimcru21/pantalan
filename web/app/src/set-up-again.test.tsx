@@ -1,6 +1,6 @@
 import { act, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import type { Node, SSHKey } from "@/api/generated/domain";
+import type { Firewall, Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { anAddedNode } from "@/test/node-fixtures";
@@ -31,6 +31,8 @@ const againApi = {
   "GET /api/v1/nodes/b1": () => json<NodeDetail>(broken),
   "GET /api/v1/nodes/b1/usage": () =>
     json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
+  "GET /api/v1/nodes/b1/firewall": () =>
+    json<Firewall>({ state: "not_installed", rules: [], required_ports: [], ssh_ports: [] }),
   "GET /api/v1/nodes/new": () =>
     json<NewBuildNode>({ public_key: publicKey, agent_address: "198.51.100.1:8443" }),
   "GET /api/v1/ssh-keys": () =>

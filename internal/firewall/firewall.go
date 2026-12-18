@@ -36,11 +36,20 @@ type Firewall struct {
 	Required []domain.RequiredPort
 }
 
+// RolePorts are the Required ports every Node of role has: an App Node's
+// Domains', and none on a Build Node.
+func RolePorts(role domain.NodeRole) []domain.RequiredPort {
+	if role != domain.NodeRoleApp {
+		return nil
+	}
+	return []domain.RequiredPort{{Port: 80, For: domain.RequiredForDomains}, {Port: 443, For: domain.RequiredForDomains}}
+}
+
 // FirstNodePorts are the Required ports of the Node Pantalan is installed
-// on: its Domains', and those of the addresses the Dashboard and the admin
+// on: an App Node's, and those of the addresses the Dashboard and the admin
 // tools listen on.
 func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort, error) {
-	ports := []domain.RequiredPort{{Port: 80, For: domain.RequiredForDomains}, {Port: 443, For: domain.RequiredForDomains}}
+	ports := RolePorts(domain.NodeRoleApp)
 	for _, l := range []struct {
 		addr string
 		what domain.RequiredPortFor
@@ -58,8 +67,8 @@ func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort
 	return ports, nil
 }
 
-// Read reads the Firewall from ufw.
-func (f *Firewall) Read(ctx context.Context) (domain.Firewall, error) {
+// ReadFirewall reads the Firewall from ufw.
+func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	manager, err := f.UFW.Manager(ctx)
 	if err != nil {
 		return domain.Firewall{}, err

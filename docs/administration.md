@@ -339,7 +339,8 @@ removed, nor a Node while it is being set up.
   file and an App Node's Certificates and keys (`pantalan-agent.service`,
   `/usr/local/bin/pantalan`, `/etc/pantalan/agent.conf`,
   `/var/lib/pantalan-agent`). **Docker stays**, with its images and the
-  build cache, as do Pantalan's key in `authorized_keys` if you left it.
+  build cache, as do Pantalan's key in `authorized_keys` if you left it
+  and the server's [Firewall](#firewall), just as it is.
 - **The Node's secret** is refused from then on, so a leftover Node agent
   can't connect again, and **its Usage is deleted** with it.
 - **A Node that can't be reached** is removed all the same, but its Node
@@ -428,15 +429,16 @@ nothing is left running to send one: as with a manual upgrade, see
 ## Firewall
 
 The Dashboard's **Security** page shows the Firewall of the Node Pantalan
-is installed on, as ufw has it now; the API answers the same at
-`GET /api/v1/nodes/node/firewall`. It reads ufw when you open the page and
-when you come back to its browser tab, so a rule you changed over SSH shows
-then.
+is installed on, as ufw has it now, and an added Node's page shows that
+Node's; the API answers the same at `GET /api/v1/nodes/{id}/firewall`, the
+first Node's ID being `node`. It reads ufw when you open the page and when
+you come back to its browser tab, so a rule you changed over SSH shows then.
 
 - **On or off.** Its rules show while it is off too, but block nothing
   until it is on.
-- **The Required ports**: 80 and 443, the Dashboard's and the admin tools'.
-  One is closed while no rule lets anyone in on it.
+- **The Required ports**: 80 and 443 on every App Node, with the
+  Dashboard's and the admin tools' on the Node Pantalan is installed on. A
+  Build Node has none. One is closed while no rule lets anyone in on it.
 - **Every rule**, whoever made it. One that allows a port, or a range,
   shows its port, protocol, source and note (ufw's comment); any other,
   such as a deny or an app profile, shows as ufw prints it. A rule for both
@@ -447,6 +449,12 @@ When firewalld or an nftables ruleset of your own manages the Node's
 firewall, the page names it instead. Without the installer's root helper
 ([The Firewall's root helper](installation.md#the-firewalls-root-helper)),
 as in the dev stack, it says the Firewall isn't available.
+
+On an added Node the Node agent, which runs as root, reads ufw itself.
+Neither setting the Node up nor removing it changes its Firewall, so it may
+be off, or not installed, until you set it up there. While its Node agent
+isn't connected its page says the Node can't be reached, and the API
+answers 503.
 
 ## Secrets on the Node
 
