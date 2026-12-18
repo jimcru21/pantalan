@@ -76,6 +76,7 @@ Only then does it change the Node:
   |---|---|---|
   | `/usr/local/bin/pantalan` | root, `0755` | the binary, replaced atomically |
   | `/etc/pantalan/pantalan.env` | root:pantalan, `0640` | settings, including a generated Admin Token |
+  | `/etc/pantalan/installed` | root, `0644` | written when the install finishes, so later runs know to leave the [firewall](#firewall) as you set it |
   | `/var/lib/pantalan/` | pantalan, `0750` | the database, `tls/`, `builds/` |
   | `/etc/systemd/system/pantalan.service` | root, `0644` | owned by the installer and rewritten on every run: put your changes in `pantalan.service.d/` |
   | `/var/log/pantalan-install.log` | root, `0600` | the install's full output, minus the Admin password |
@@ -83,9 +84,10 @@ Only then does it change the Node:
 - creates the Admin with a generated password, starts the service and waits
   for it to answer on HTTPS (printing the service's last 50 log lines if it
   doesn't).
-- last, configures ufw so only SSH, 80, 443 and the Dashboard's two ports
-  (its own and the admin tools', `PANTALAN_ADMIN_TOOLS_ADDR`, 8444 by
-  default) are reachable (see [Firewall](#firewall)).
+- last, on the first install, configures ufw so only SSH, 80, 443 and the
+  Dashboard's two ports (its own and the admin tools',
+  `PANTALAN_ADMIN_TOOLS_ADDR`, 8444 by default) are reachable (see
+  [Firewall](#firewall)).
 
 It ends with a summary: the version, the Dashboard URL, the certificate
 fingerprint to compare with your browser's warning, the Admin and the
@@ -106,28 +108,44 @@ on the Node, so that hardening is defence in depth, not a boundary.
 
 ### Firewall
 
-The installer allows SSH, 80, 443 and the Dashboard's two ports (TCP, IPv4
+The first install allows SSH, 80, 443 and the Dashboard's two ports (TCP, IPv4
 and IPv6) in ufw, installing ufw if needed. Its rules carry the comment
 `pantalan` (80, 443, the Dashboard's ports: made to match those on every run,
 so moving the Dashboard moves its rule) or `pantalan-ssh` (one per SSH
-port, only ever added, `allow` rather than `limit` so automation isn't
-throttled). SSH ports are everything sshd and `ssh.socket` listen on,
+port, `allow` rather than `limit` so automation isn't throttled, and never
+removed). SSH ports are everything sshd and `ssh.socket` listen on,
 every `Port` in `sshd -T` and the port your session came in on, all
 allowed before ufw is enabled, so enabling it doesn't lock you out. It
 never runs `ufw disable` or `ufw reset`, never edits `/etc/default/ufw` and
-adds no `DOCKER-USER` rules. What it does depends on the Node:
+adds no `DOCKER-USER` rules.
+
+Once an install has finished, the firewall is yours. Running the installer
+again, an Upgrade included, leaves ufw off if it is off and adds no SSH
+rule, so SSH you closed or limited to one address stays that way. It only
+matches the rules for 80, 443 and the Dashboard's ports to the settings, so
+those ports stay open to everyone. **If you move SSH to another port, open
+that port yourself first** (`sudo ufw allow 2222/tcp`). An install that
+failed part-way isn't finished: run again, it does all of the first install's
+firewall step.
+
+What a run does depends on the Node:
 
 | Node | What happens |
 |---|---|
-| ufw inactive | Rules added, ufw enabled. A re-run enables it again if you disabled it by hand. |
-| ufw already active | Rules added only. Your rules and default policies are left as they are (a rule of yours for the same port stands in for Pantalan's); a default incoming policy other than deny or reject gets a warning. |
+| First install, ufw inactive | Rules added, ufw enabled. |
+| First install, ufw already active | Rules added only. Your rules and default policies are left as they are (a rule of yours for the same port stands in for Pantalan's); a default incoming policy other than deny or reject gets a warning. |
 | firewalld active, or `nftables.service` enabled with your own ruleset | ufw skipped: not installed, no rules. Open 80, 443 and the Dashboard's two ports in that firewall. (The stock `/etc/nftables.conf` that Docker CE's dependencies bring doesn't count.) |
-| `MANAGE_BUILTINS=yes` or `IPV6=no` (with a global IPv6 address) in `/etc/default/ufw`, Docker's nftables firewall backend, or no SSH server found | Rules staged: added, but ufw left off. Check SSH, then run `sudo ufw --force enable`. |
-| `--no-firewall` (`PANTALAN_FIREWALL=off`) | Nothing at all. |
+| First install, with `MANAGE_BUILTINS=yes` or `IPV6=no` (with a global IPv6 address) in `/etc/default/ufw`, Docker's nftables firewall backend, or no SSH server found | Rules staged: added, but ufw left off. Check SSH, then run `sudo ufw --force enable`. |
+| Later runs, ufw active | The rules for 80, 443 and the Dashboard's ports made to match the settings. SSH's rules are left as they are. |
+| Later runs, ufw inactive or not installed | Left off, and the summary says so. If ufw is installed, the rules for 80, 443 and the Dashboard's ports are still made to match the settings, for when you turn it on. |
+| `--no-firewall` (`PANTALAN_FIREWALL=off`) | Nothing at all, on any run. |
 
 Staged and skipped firewalls still end the install with success, since
 Pantalan is running. `PANTALAN_FIREWALL` is read only by the installer; set
-it to `off` in the env file to stop it managing the firewall.
+it to `off` in the env file to stop it managing the firewall. Setting it
+back to `ufw` doesn't turn ufw on. To do that, install ufw if it is
+missing, run the installer again so Pantalan's ports are allowed, allow your
+SSH port, then run `sudo ufw enable`.
 
 Two things are outside ufw's reach:
 

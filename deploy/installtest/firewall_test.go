@@ -121,14 +121,37 @@ func TestActiveUfwOnlyGetsRulesAdded(t *testing.T) {
 	})
 }
 
-// A re-run converges the firewall to the env file: a new Dashboard port's
-// rule replaces the old one's, and a ufw disabled by hand comes back on.
-func TestReRunConvergesTheFirewallToTheEnvFile(t *testing.T) {
+// After the first install the Firewall is the Admin's: a re-run leaves SSH
+// closed or limited and ufw off if it is, while the Dashboard port's rule
+// still follows the env file, with ufw on or off.
+func TestReRunLeavesTheFirewallAsTheAdminSetIt(t *testing.T) {
 	t.Parallel()
 	forEachDistro(t, func(t *testing.T, d Distro) {
 		n := substrate.Boot(t, d, Bare)
 		first := installAs(t, n, "alice")
-		sh(t, n, "ufw disable && sed -i 's/^PANTALAN_DASHBOARD_ADDR=.*/PANTALAN_DASHBOARD_ADDR=:9443/' /etc/pantalan/pantalan.env")
+		moveDashboard := func(port string) {
+			sh(t, n, "sed -i 's/^PANTALAN_DASHBOARD_ADDR=.*/PANTALAN_DASHBOARD_ADDR=:"+port+"/' /etc/pantalan/pantalan.env")
+		}
+		reRun := func(line string, port int, state firewallState, ssh []int) {
+			t.Helper()
+			r := installer{}.run(t, n)
+			if r.Code != 0 {
+				t.Fatalf("re-run exited %d", r.Code)
+			}
+			assertFirewallLine(t, r.Output(), line)
+			assertInstalled(t, n, installed{
+				Version:       tag,
+				DashboardPort: port,
+				Fingerprint:   first.Fingerprint,
+				AdminUser:     "alice",
+				AdminPassword: first.AdminPassword,
+				Firewall:      firewall{State: state, SSH: ssh},
+			})
+		}
+
+		// Off, with SSH's rule still there.
+		sh(t, n, "ufw disable")
+		moveDashboard("9443")
 		before := hostState(t, n) + sh(t, n, "ufw status; ufw show added")
 
 		// Flags that disagree with the env file stop the run before any
@@ -143,20 +166,50 @@ func TestReRunConvergesTheFirewallToTheEnvFile(t *testing.T) {
 		if after := hostState(t, n) + sh(t, n, "ufw status; ufw show added"); after != before {
 			t.Errorf("a refused run changed the host:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
+		reRun("off, and left so (ufw is inactive); added 9443, removed 8443", 9443, ufwStaged, []int{22})
 
-		r := installer{}.run(t, n)
-		if r.Code != 0 {
-			t.Fatalf("re-run exited %d", r.Code)
+		// On, with SSH closed.
+		sh(t, n, "ufw --force delete allow 22/tcp && ufw --force enable")
+		reRun("ufw active: allows 80, 443, 8444, 9443; unchanged", 9443, ufwEnabled, []int{})
+
+		// On, with SSH limited to one source.
+		sh(t, n, "ufw allow from 192.0.2.1 to any port 22 proto tcp")
+		rulesBefore := operatorRules(t, n)
+		moveDashboard("9444")
+		reRun("ufw active: allows 80, 443, 8444, 9444; added 9444, removed 9443", 9444, ufwEnabled, []int{})
+		if got := operatorRules(t, n); got != rulesBefore {
+			t.Errorf("the re-run changed the Admin's rules:\nbefore:\n%s\nafter:\n%s", rulesBefore, got)
 		}
-		assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 80, 443, 8444, 9443; added 9443, removed 8443")
-		assertInstalled(t, n, installed{
-			Version:       tag,
-			DashboardPort: 9443,
-			Fingerprint:   first.Fingerprint,
-			AdminUser:     "alice",
-			AdminPassword: first.AdminPassword,
-		})
 		assertEnvFirewall(t, n, "ufw")
+	})
+}
+
+// A first install that failed before its firewall step, its env file
+// written, isn't finished: run again, it turns ufw on.
+func TestAFailedFirstInstallRunAgainTurnsUfwOn(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, UFW)
+		// The service hangs rather than exits: a crash loop would run into
+		// systemd's start limit when the install is run again at once.
+		sh(t, n, "install -d /etc/systemd/system/pantalan.service.d && printf '[Service]\\nExecStart=\\nExecStart=/bin/sleep infinity\\n' > "+dropIn)
+		r := installer{}.run(t, n, "--admin-user", "alice")
+		assertFailedNaming(t, r, "the service didn't answer", "Starting the service")
+		assertEnvFirewall(t, n, "ufw")
+		if got := ufwStatus(t, n); got != "inactive" {
+			t.Fatalf("ufw is %q after the failed install, want inactive", got)
+		}
+
+		sh(t, n, "rm "+dropIn)
+		r = installer{}.run(t, n)
+		if r.Code != 0 {
+			t.Fatalf("the install run again exited %d", r.Code)
+		}
+		assertFirewallLine(t, r.Output(), "ufw enabled: allows SSH 22, 80, 443, 8443, 8444")
+		assertServiceRunning(t, n)
+		assertFileLayout(t, n)
+		assertFirewall(t, n, firewall{}, 8443)
+		assertSSHFromOutside(t, n, 22)
 	})
 }
 
