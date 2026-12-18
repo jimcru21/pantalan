@@ -338,8 +338,8 @@ func (s *DatabaseService) relaunch(ctx context.Context, rt Runtime, db domain.Da
 	return db, nil
 }
 
-// Delete removes the Database's container, its volume and so its data,
-// its Backups, and then the Database.
+// Delete removes the Database's container, its volume, if it has one,
+// and so its data, its Backups, and then the Database.
 func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
@@ -477,7 +477,8 @@ func (s *DatabaseService) DismissOutOfMemory(ctx context.Context, id string) err
 	return s.deps.Databases.SetDatabaseOutOfMemory(ctx, id, nil)
 }
 
-// StorageUsed returns how many bytes the Database's volume holds.
+// StorageUsed returns how many bytes the Database's volume holds; 0 when
+// it has none.
 func (s *DatabaseService) StorageUsed(ctx context.Context, id string) (int64, error) {
 	db, err := s.deps.Databases.GetDatabase(ctx, id)
 	if err != nil {
