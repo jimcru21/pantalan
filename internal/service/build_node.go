@@ -96,8 +96,8 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	if req.Node.Added() {
 		there := "the App Node " + req.Node.Name
 		what += " on " + there
-		if req.useNode != nil {
-			if err := req.useNode(ctx); err != nil {
+		if req.takeShare != nil {
+			if err := req.takeShare(ctx); err != nil {
 				return fmt.Errorf("pull %s: %w", what, err)
 			}
 		}

@@ -273,10 +273,11 @@ copies Pantalan's binary over SSH.
 Once a day, on a timer of its own so that waiting for builds and
 Deployments never holds up the rest of the daily maintenance, Pantalan
 runs a **Node refresh** of each added Node whose Node agent is connected,
-so you never sign in to patch it. It upgrades Docker's packages, and on the Build Node it then replaces
-BuildKit and the registry when either runs another version than the one
-Pantalan pins (keeping BuildKit's build cache and the registry's
-storage). For Docker's packages the Node agent runs, as root:
+so you never sign in to patch it. It upgrades Docker's packages, and on
+the Build Node it then replaces BuildKit and the registry when either runs
+another version than the one Pantalan pins (keeping BuildKit's build cache
+and the registry's storage). For Docker's packages the Node agent runs, as
+root:
 
 ```sh
 apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin

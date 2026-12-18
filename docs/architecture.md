@@ -841,8 +841,9 @@ App Node as before.
 
 - **Pulls on an added App Node.** Its Docker pulls the image itself, so it
   never lands on Pantalan's Node. The pull first waits for a Node refresh
-  of the App Node (see Waiting for a Node refresh), then for its agent as the build did for the Build Node's (`==> waiting for the App
-  Node <name>'s Node agent to ...`). For each pull that agent then listens
+  of the App Node (see Waiting for a Node refresh), then for its agent as
+  the build did for the Build Node's (`==> waiting for the App Node
+  <name>'s Node agent to ...`). For each pull that agent then listens
   on a free port of its Node's loopback (`Link.RelayRegistry`, one stream
   that ends with the pull, closing the port) and the same `Runtime.Pull`
   pulls `127.0.0.1:<port>/pantalan/<app>:<deployment>`. The agent passes

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,31 +18,28 @@ import (
 // node-b's Node refresh.
 const nodeBToBeUpToDate = "==> waiting for the App Node node-b to be brought up to date"
 
-// waitBegan waits until the held upgrade of Docker's packages has begun.
-func (u *heldUpgrade) waitBegan(t *testing.T) {
-	t.Helper()
-	select {
-	case <-u.began:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Docker's upgrade never began")
-	}
-}
-
 // refreshingNodeB has the seam's Apps go on the added App Node node-b,
 // whose Node refresh is upgrading Docker until the test lets it go.
-func (s *seam) refreshingNodeB() (node string, agent *fakeNodeAgent, upgrade *heldUpgrade) {
+func (s *seam) refreshingNodeB() (node string, upgrade *heldUpgrade) {
 	s.t.Helper()
-	node, _, agent = s.readyAppNode("node-b")
+	node, _, agent := s.readyAppNode("node-b")
 	s.onNode(node)
-	upgrade = agent.packages.hold()
+	return node, s.startRefresh(agent)
+}
+
+// startRefresh has the daily tick start a Node refresh of agent's Node,
+// and returns once it is upgrading Docker, until the test lets it go.
+func (s *seam) startRefresh(agent *fakeNodeAgent) *heldUpgrade {
+	s.t.Helper()
+	upgrade := agent.packages.hold()
 	s.refreshTicks <- time.Time{}
 	upgrade.waitBegan(s.t)
-	return node, agent, upgrade
+	return upgrade
 }
 
 func TestAnImageAppsDeploymentThatArrivesDuringItsAppNodesRefreshPullsNothingUntilItEnds(t *testing.T) {
 	s := newSeam(t)
-	node, _, upgrade := s.refreshingNodeB()
+	node, upgrade := s.refreshingNodeB()
 	app := s.imageApp("db-ui", "ghcr.io/acme/db-ui:1.4")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
@@ -63,7 +62,7 @@ func TestAnImageAppsDeploymentThatArrivesDuringItsAppNodesRefreshPullsNothingUnt
 
 func TestWaitingForTheAppNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *testing.T) {
 	s := newSeam(t, withBuildLimit(buildLimit))
-	_, _, upgrade := s.refreshingNodeB()
+	_, upgrade := s.refreshingNodeB()
 	app := s.imageApp("db-ui", "ghcr.io/acme/db-ui:1.4")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
@@ -80,7 +79,7 @@ func TestWaitingForTheAppNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *te
 
 func TestABuiltAppsDeploymentThatReachesItsAppNodeDuringItsRefreshSendsNothingUntilItEnds(t *testing.T) {
 	s := newSeam(t)
-	node, _, upgrade := s.refreshingNodeB()
+	node, upgrade := s.refreshingNodeB()
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
@@ -104,7 +103,7 @@ func TestABuiltAppsDeploymentThatReachesItsAppNodeDuringItsRefreshSendsNothingUn
 func TestAnAppBuiltOnTheBuildNodeIsntPulledDuringItsAppNodesRefreshAndTheWaitIsntPartOfTheBuild(t *testing.T) {
 	s := newSeam(t, withBuildLimit(buildLimit))
 	s.readyBuildNode("build-1")
-	node, _, upgrade := s.refreshingNodeB() // the Build Node's passes at once
+	node, upgrade := s.refreshingNodeB() // the Build Node's passes at once
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
@@ -174,9 +173,65 @@ func TestANodeRefreshWaitsForTheDeploymentUsingItsAppNodesDocker(t *testing.T) {
 			if status := s.deploymentStatus(app, dep); status != "live" {
 				t.Errorf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 			}
+			if log := s.plainLog(app, dep); strings.Contains(log, nodeBToBeUpToDate) {
+				t.Errorf("the Deployment Log says it waited, want nothing about a wait it didn't have:\n%s", log)
+			}
 			upgrade.waitBegan(t)
 			close(upgrade.release)
 		})
+	}
+}
+
+func TestDeploymentsToAnAppNodeRunAtOnceButOneThatArrivesWhileItsRefreshWaitsWaitsBehindIt(t *testing.T) {
+	s := newSeam(t)
+	node, _, agent := s.readyAppNode("node-b")
+	s.onNode(node)
+	pulls := s.appNode(node).holdPulls()
+	upgrade := agent.packages.hold()
+	var ended []<-chan struct{}
+	start := func(name string) (app, dep string) {
+		app = s.imageApp(name, "ghcr.io/acme/"+name+":1")
+		dep = s.deploy(app, "")
+		ended = append(ended, s.runQueuedInBackground())
+		return app, dep
+	}
+	start("one")
+	pulls.started(t)
+	start("two")
+	pulls.started(t) // beside the first
+	s.refreshTicks <- time.Time{}
+	time.Sleep(100 * time.Millisecond) // the refresh waits for both
+
+	app, dep := start("three")
+	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+
+	pulls.finish()
+	upgrade.waitBegan(t)
+	if got := s.appNode(node).pulls(); slices.Contains(got, "ghcr.io/acme/three:1") {
+		t.Errorf("pulls on node-b = %v, want three's only after the Node refresh", got)
+	}
+	close(upgrade.release)
+	for _, done := range ended {
+		<-done
+	}
+	if status := s.deploymentStatus(app, dep); status != "live" {
+		t.Errorf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
+	}
+}
+
+func TestADeploymentToPantalansNodeDoesntWaitForAnAppNodesRefresh(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("shop")
+	_, upgrade := s.refreshingNodeB()
+	defer close(upgrade.release)
+
+	dep, status, failure := s.deployed(app)
+
+	if status != "live" {
+		t.Errorf("the Deployment = %s %q, want live", status, failure)
+	}
+	if log := s.plainLog(app, dep); strings.Contains(log, "to be brought up to date") {
+		t.Errorf("the Deployment Log says it waited, want no wait:\n%s", log)
 	}
 }
 
@@ -211,9 +266,7 @@ func TestCancellingADeploymentThatWaitsForItsAppNodesRefreshEndsItAtOnceAndTheLi
 	if status != "live" {
 		t.Fatalf("the first Deployment = %s %q, want live", status, failure)
 	}
-	upgrade := agent.packages.hold()
-	s.refreshTicks <- time.Time{}
-	upgrade.waitBegan(t)
+	upgrade := s.startRefresh(agent)
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
 	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
@@ -257,9 +310,7 @@ func TestADeploymentThatFailsOrIsCancelledGivesItsShareOfItsAppNodeBack(t *testi
 				t.Fatalf("the Deployment is %s, want %s", got, want)
 			}
 
-			upgrade := agent.packages.hold()
-			s.refreshTicks <- time.Time{}
-			upgrade.waitBegan(t)
+			upgrade := s.startRefresh(agent)
 			close(upgrade.release)
 		})
 	}
@@ -270,9 +321,7 @@ func TestANodeRefreshThatFailsLetsTheDeploymentThatWaitsForItGoOn(t *testing.T) 
 	node, _, agent := s.readyAppNode("node-b")
 	s.onNode(node)
 	agent.packages.failWith(errors.New("E: Could not get lock /var/lib/dpkg/lock-frontend"))
-	upgrade := agent.packages.hold()
-	s.refreshTicks <- time.Time{}
-	upgrade.waitBegan(t)
+	upgrade := s.startRefresh(agent)
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()

@@ -45,7 +45,7 @@ func TestWaitingForTheBuildNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
 	<-replace.began
-	time.Sleep(3 * buildLimit) // the Build Node's build gate is held past the limit
+	time.Sleep(3 * buildLimit) // the Build Node's gate is held past the limit
 
 	close(replace.release)
 	<-done
