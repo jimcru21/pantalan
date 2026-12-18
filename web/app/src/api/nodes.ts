@@ -2,7 +2,7 @@
 // cadence so its readings agree with the Overview's, and one Node's page.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Firewall, Node } from "@/api/generated/domain";
+import type { Firewall, Node, PortRule } from "@/api/generated/domain";
 import type {
   AddNode,
   NewBuildNode,
@@ -44,6 +44,32 @@ export function useNodeFirewall(nodeId: string) {
   return useQuery({
     queryKey: ["nodes", nodeId, "firewall"],
     queryFn: () => request<Firewall>(nodePaths.firewall(nodeId)),
+  });
+}
+
+/**
+ * POST /api/v1/nodes/:id/firewall/rules: opens a port. A refusal is an
+ * ApiError whose `field` is "port", "protocol", "source" or "note".
+ */
+export function useOpenPort(nodeId: string) {
+  return useFirewallChange(nodeId, (port: PortRule) =>
+    request<void>(nodePaths.firewallRules(nodeId), { method: "POST", json: port }),
+  );
+}
+
+/** DELETE /api/v1/nodes/:id/firewall/rules/:rule: closes a rule by its ID. */
+export function useCloseRule(nodeId: string) {
+  return useFirewallChange(nodeId, (ruleId: string) =>
+    request<void>(nodePaths.firewallRule(nodeId, ruleId), { method: "DELETE" }),
+  );
+}
+
+/** A change to a Node's Firewall, which is read again after it, failed or not: a rule may be gone. */
+function useFirewallChange<T>(nodeId: string, mutationFn: (change: T) => Promise<void>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => void client.invalidateQueries({ queryKey: ["nodes", nodeId, "firewall"] }),
   });
 }
 

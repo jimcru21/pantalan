@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   FirewallManagedElsewhere,
   FirewallNotInstalled,
@@ -14,6 +14,13 @@ import {
 import { ApiError } from "@/api/client";
 import { useNodeFirewall } from "@/api/nodes";
 import { idle, pillClass } from "@/apps/DeploymentStatus";
+import {
+  CloseRuleDialog,
+  closing,
+  OpenPortButton,
+  OpenRequiredPortButton,
+  protocols,
+} from "@/components/firewall-changes";
 import { buttonClass } from "@/components/form";
 import { Panel, Table, Td } from "@/components/panel";
 import { ReadError } from "@/components/read-error";
@@ -47,12 +54,13 @@ export function FirewallPanel({ nodeId }: { nodeId: string }) {
     <>
       {!data && !error && <Loading what="the Firewall" />}
       <ReadError query={query} what="the Firewall" />
-      {data && <Read firewall={data} />}
+      {data && <Read nodeId={nodeId} firewall={data} />}
     </>
   );
 }
 
-function Read({ firewall }: { firewall: Firewall }) {
+function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
+  const [toClose, setToClose] = useState<FirewallRule>();
   const { state, rules, required_ports, ssh_ports } = firewall;
   if (state !== FirewallOn && state !== FirewallOff) {
     return (
@@ -66,7 +74,12 @@ function Read({ firewall }: { firewall: Firewall }) {
     <>
       <Panel
         title="Firewall"
-        action={<span className={cn(pillClass, on ? "text-ok" : idle)}>{on ? "On" : "Off"}</span>}
+        action={
+          <span className="flex items-center gap-3">
+            <span className={cn(pillClass, on ? "text-ok" : idle)}>{on ? "On" : "Off"}</span>
+            <OpenPortButton nodeId={nodeId} />
+          </span>
+        }
       >
         <p className="m-0 max-w-[70ch] p-4">
           {on
@@ -77,7 +90,7 @@ function Read({ firewall }: { firewall: Firewall }) {
         </p>
       </Panel>
       {required_ports.length > 0 && (
-        <Table label="Required ports" head={["Required port", "For", "Firewall"]}>
+        <Table label="Required ports" head={["Required port", "For", "Firewall", "Actions"]}>
           {required_ports.map((p) => (
             <tr key={`${p.for} ${p.port}`}>
               <Td mono>{p.port}</Td>
@@ -87,19 +100,23 @@ function Read({ firewall }: { firewall: Firewall }) {
                   {p.open ? "Open" : "Closed"}
                 </span>
               </Td>
+              <Td className="whitespace-normal">
+                {!p.by_rule && <OpenRequiredPortButton nodeId={nodeId} required={p} />}
+              </Td>
             </tr>
           ))}
         </Table>
       )}
       <Table
         label="Firewall rules"
-        head={["Allowed port", "Protocol", "Source", "Note"]}
+        head={["Allowed port", "Protocol", "Source", "Note", "Actions"]}
         empty={rules.length === 0 && "The Firewall has no rules."}
       >
         {rules.map((rule) => (
-          <RuleRow key={rule.id} rule={rule} />
+          <RuleRow key={rule.id} rule={rule} onClose={() => setToClose(rule)} />
         ))}
       </Table>
+      <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
     </>
   );
 }
@@ -110,10 +127,11 @@ const requiredFor: Record<string, string> = {
   [RequiredForAdminTools]: "The databases' admin tools",
 };
 
-const protocols: Record<string, string> = { tcp: "TCP", udp: "UDP", both: "TCP and UDP" };
-
-/** A simple rule in its parts; any other as ufw prints it, across them. */
-function RuleRow({ rule }: { rule: FirewallRule }) {
+/**
+ * A simple rule in its parts; any other as ufw prints it, across them. One
+ * that opens a Required port can't be closed.
+ */
+function RuleRow({ rule, onClose }: { rule: FirewallRule; onClose: () => void }) {
   const marks = (
     <>
       {rule.required && <Mark>Required port</Mark>}
@@ -139,6 +157,18 @@ function RuleRow({ rule }: { rule: FirewallRule }) {
       )}
       <Td muted className="whitespace-normal">
         {rule.note}
+      </Td>
+      <Td>
+        {!rule.required && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`${closing(rule)} ${rule.text}`}
+            className={buttonClass.dangerSmall}
+          >
+            {closing(rule)}
+          </button>
+        )}
       </Td>
     </tr>
   );

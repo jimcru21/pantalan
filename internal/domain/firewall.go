@@ -1,5 +1,14 @@
 package domain
 
+import (
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
 // FirewallState is whether a Node's Firewall is on, or why there is none
 // to show.
 type FirewallState string
@@ -67,6 +76,9 @@ type RequiredPort struct {
 	For  RequiredPortFor `json:"for"`
 	// Open is whether ufw's rules let anyone in on it.
 	Open bool `json:"open"`
+	// ByRule is whether a rule does, so that it stays open whatever ufw's
+	// default is.
+	ByRule bool `json:"by_rule"`
 }
 
 // RequiredPortFor is what Pantalan needs a Required port for.
@@ -77,3 +89,86 @@ const (
 	RequiredForDashboard  RequiredPortFor = "dashboard"
 	RequiredForAdminTools RequiredPortFor = "admin_tools"
 )
+
+// PortRule is a simple rule to make: the port to open, and to whom.
+type PortRule struct {
+	// Port is "443", or "6000:6010" for a range.
+	Port string `json:"port"`
+	// Protocol is "tcp", "udp" or "both".
+	Protocol string `json:"protocol"`
+	// Source is the IP address or CIDR it is opened to, "" for anyone.
+	Source string `json:"source,omitempty"`
+	// Note is kept as ufw's comment.
+	Note string `json:"note,omitempty"`
+}
+
+// The notes of the rules Pantalan and its installer make, for the Required
+// ports and SSH, which the installer recognises them by.
+const (
+	PantalanNote    = "pantalan"
+	PantalanSSHNote = "pantalan-ssh"
+)
+
+const maxNoteLength = 200
+
+var portOrRange = regexp.MustCompile(`^([0-9]{1,5})(?::([0-9]{1,5}))?$`)
+
+// Normalize checks r, returning a *FieldError, and gives it as ufw writes
+// it: no spaces around its parts, and a CIDR without its host bits.
+func (r PortRule) Normalize() (PortRule, error) {
+	var ok bool
+	if r.Port, ok = normalPort(strings.TrimSpace(r.Port)); !ok {
+		return r, InvalidField("port", "port must be from 1 to 65535, or a range such as 6000:6010")
+	}
+	if r.Protocol != "tcp" && r.Protocol != "udp" && r.Protocol != "both" {
+		return r, InvalidField("protocol", "protocol must be tcp, udp or both")
+	}
+	if r.Source = strings.TrimSpace(r.Source); r.Source != "" {
+		if r.Source, ok = normalSource(r.Source); !ok {
+			return r, InvalidField("source", "source must be an IP address or a CIDR such as 10.0.0.0/8, or empty for anyone")
+		}
+	}
+	r.Note = strings.TrimSpace(r.Note)
+	switch {
+	case r.Note == PantalanNote || r.Note == PantalanSSHNote:
+		return r, InvalidField("note", r.Note+" is the note of Pantalan's own rules: pick another")
+	case strings.Contains(r.Note, "'") || strings.ContainsFunc(r.Note, unicode.IsControl) || !utf8.ValidString(r.Note):
+		return r, InvalidField("note", "ufw takes no ' or line break in a note")
+	case utf8.RuneCountInString(r.Note) > maxNoteLength:
+		return r, InvalidField("note", "note must be at most "+strconv.Itoa(maxNoteLength)+" characters")
+	}
+	return r, nil
+}
+
+func normalPort(s string) (string, bool) {
+	m := portOrRange.FindStringSubmatch(s)
+	if m == nil {
+		return s, false
+	}
+	first, _ := strconv.Atoi(m[1])
+	if m[2] == "" {
+		return strconv.Itoa(first), 1 <= first && first <= 65535
+	}
+	last, _ := strconv.Atoi(m[2])
+	return strconv.Itoa(first) + ":" + strconv.Itoa(last), 1 <= first && first < last && last <= 65535
+}
+
+// normalSource refuses what stands for anyone, such as 0.0.0.0/0: ufw
+// prints that as no source, for one of IPv4 and IPv6 only.
+func normalSource(s string) (string, bool) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		a, err := netip.ParseAddr(s)
+		if err != nil || a.Zone() != "" {
+			return s, false
+		}
+		p = netip.PrefixFrom(a, a.BitLen())
+	}
+	if p = p.Masked(); p.Addr().IsUnspecified() || p.Addr().Is4In6() {
+		return s, false
+	}
+	if p.IsSingleIP() {
+		return p.Addr().String(), true
+	}
+	return p.String(), true
+}

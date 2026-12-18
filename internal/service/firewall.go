@@ -11,12 +11,23 @@ import (
 // for whoever else runs it.
 const firewallReadTimeout = 30 * time.Second
 
+// firewallChangeTimeout is how long a change to a Firewall is waited for,
+// the one before it included. A change that has begun isn't cut off by it.
+const firewallChangeTimeout = 2 * time.Minute
+
 // Firewall is one Node's Firewall: the root helper's on the Node Pantalan
 // is installed on, a Node agent's link's (NodeLink) on an added one.
 type Firewall interface {
 	// ReadFirewall asks the Node each time: Pantalan keeps no copy (ADR
 	// 0021).
 	ReadFirewall(ctx context.Context) (domain.Firewall, error)
+	// OpenPort adds p's rule. Changes to one Firewall run one at a time,
+	// and one that has begun goes on to its end whatever happens to ctx.
+	OpenPort(ctx context.Context, p domain.PortRule) error
+	// CloseRule deletes the rule with ID id, as OpenPort adds one. It
+	// returns domain.ErrNotFound when there is no such rule any more, and
+	// domain.ErrConflict when it opens a Required port.
+	CloseRule(ctx context.Context, id string) error
 }
 
 // FirewallService reaches each Node's Firewall by the Node's ID.
@@ -54,4 +65,28 @@ func (s *FirewallService) Read(ctx context.Context, id string) (domain.Firewall,
 	ctx, cancel := context.WithTimeout(ctx, firewallReadTimeout)
 	defer cancel()
 	return fw.ReadFirewall(ctx)
+}
+
+// OpenPort opens p in Node id's Firewall.
+func (s *FirewallService) OpenPort(ctx context.Context, id string, p domain.PortRule) error {
+	p, err := p.Normalize()
+	if err != nil {
+		return err
+	}
+	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.OpenPort(ctx, p) })
+}
+
+// CloseRule deletes the rule with ID rule from Node id's Firewall.
+func (s *FirewallService) CloseRule(ctx context.Context, id, rule string) error {
+	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.CloseRule(ctx, rule) })
+}
+
+func (s *FirewallService) change(ctx context.Context, id string, do func(context.Context, Firewall) error) error {
+	fw, err := s.reach(ctx, id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, firewallChangeTimeout)
+	defer cancel()
+	return do(ctx, fw)
 }

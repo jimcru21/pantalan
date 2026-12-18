@@ -53,7 +53,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	go sampler.Run(ctx, nil)
 	a.Node = &nodeinfo.AgentReader{Host: sampler, Docker: nodeinfo.NewDocker(a.DockerSocket, nil, time.Now), Now: time.Now,
 		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
-	a.Firewall = &firewall.Firewall{UFW: firewall.System{}, Required: firewall.RolePorts(domain.NodeRole(role))}
+	a.Firewall = &firewall.Firewall{UFW: firewall.System{}, Required: firewall.RolePorts(domain.NodeRole(role)), Lock: firewall.LockFile}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	if role == string(domain.NodeRoleApp) {

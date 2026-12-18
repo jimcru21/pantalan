@@ -288,8 +288,8 @@ describe("an added Node's Firewall", () => {
                 },
               ],
               required_ports: [
-                { port: 80, for: "domains", open: false },
-                { port: 443, for: "domains", open: true },
+                { port: 80, for: "domains", open: false, by_rule: false },
+                { port: 443, for: "domains", open: true, by_rule: true },
               ],
             }),
           ),

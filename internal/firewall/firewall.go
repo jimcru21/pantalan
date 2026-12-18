@@ -27,6 +27,13 @@ type UFW interface {
 	ProfilePorts(ctx context.Context, name string) ([]string, error)
 	// SSHPorts are the ports an SSH server was found on, sorted.
 	SSHPorts(ctx context.Context) []int
+	// Add adds rule, written as Rules has them but without its "ufw " and
+	// note, with note as its comment, "" for none. As in ufw, it takes the
+	// place of one that differs only in its action or note.
+	Add(ctx context.Context, rule, note string) error
+	// Delete deletes rule, written as for Add, both its IPv4 and IPv6
+	// halves. It may say nothing of one that isn't there.
+	Delete(ctx context.Context, rule string) error
 }
 
 // Firewall is one Node's Firewall.
@@ -34,6 +41,9 @@ type Firewall struct {
 	UFW UFW
 	// Required are the Node's Required ports; their Open is ignored.
 	Required []domain.RequiredPort
+	// Lock is a file locked while the Firewall is changed: the root helper
+	// is a process for each request, so no lock in memory would do.
+	Lock string
 }
 
 // RolePorts are the Required ports every Node of role has: an App Node's
@@ -95,6 +105,7 @@ func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	}
 	for _, p := range f.Required {
 		p.Open = opened(rules, p.Port)
+		p.ByRule = p.Open
 		fw.RequiredPorts = append(fw.RequiredPorts, p)
 	}
 	for _, r := range rules {

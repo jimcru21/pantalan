@@ -30,6 +30,11 @@ export const nodePaths = {
   setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
   /** GET a Node's Firewall. */
   firewall: (nodeId: string) => `${node(nodeId)}/firewall`,
+  /** POST a port to open in it. */
+  firewallRules: (nodeId: string) => `${node(nodeId)}/firewall/rules`,
+  /** DELETE one of its rules. */
+  firewallRule: (nodeId: string, ruleId: string) =>
+    `${node(nodeId)}/firewall/rules/${encodeURIComponent(ruleId)}`,
   /** PUT an added App Node's Public IP. */
   publicIP: (nodeId: string) => `${node(nodeId)}/public-ip`,
   /** POST to start a Node refresh of the Build Node. */

@@ -31,6 +31,6 @@ func answerFirewall(ctx context.Context, inv invocation) error {
 	if err != nil {
 		return err
 	}
-	fw := firewall.Firewall{UFW: firewall.System{}, Required: required}
+	fw := firewall.Firewall{UFW: firewall.System{}, Required: required, Lock: firewall.LockFile}
 	return fw.Answer(ctx, inv.stdio.In, inv.stdio.Out)
 }
