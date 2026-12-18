@@ -53,7 +53,10 @@ type DatabaseDeps struct {
 	// Upgrades waits for the Backups and restores running, and refuses
 	// new ones while an Upgrade runs; nil does neither.
 	Upgrades *UpgradeService
-	Log      *slog.Logger
+	// Nodes has a Node refresh of an added App Node wait for the work on
+	// its Databases, and refuses new work there meanwhile.
+	Nodes *NodeService
+	Log   *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
 	Now   func() time.Time
@@ -106,14 +109,19 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
-	rt, err := s.runtimeOf(ctx, db)
+	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Database{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", db.ProjectID))
 	}
 	if err != nil {
 		return domain.Database{}, err
 	}
-	if err := s.fitsNode(ctx, rt, db.Size); err != nil {
+	release, err := s.deps.Nodes.tryShare(node)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.fitsNode(ctx, d.Runtime, db.Size); err != nil {
+		release()
 		return domain.Database{}, err
 	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
@@ -122,12 +130,13 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 		db.RootPassword = generatePassword()
 	}
 	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
+		release()
 		return domain.Database{}, fmt.Errorf("create database: %w", err)
 	}
 	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
-	s.launch(ctx, db, func(ctx context.Context) { s.start(ctx, rt, db) })
+	s.launch(ctx, db, release, func(ctx context.Context) { s.start(ctx, d.Runtime, db) })
 	return db, nil
 }
 
@@ -158,9 +167,23 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	for _, db := range dbs {
-		if db.State == domain.DatabaseStarting {
-			s.launch(ctx, db, func(ctx context.Context) { s.watch(ctx, db) })
+		if db.State != domain.DatabaseStarting {
+			continue
 		}
+		// Its App Node's Node agent isn't connected yet.
+		p, err := s.deps.Projects.GetProject(ctx, db.ProjectID)
+		if err != nil {
+			return err
+		}
+		node, err := s.deps.Nodes.Get(ctx, p.NodeID)
+		if err != nil {
+			return err
+		}
+		release, err := s.deps.Nodes.tryShare(node) // no Node refresh runs yet
+		if err != nil {
+			return err
+		}
+		s.launch(ctx, db, release, func(ctx context.Context) { s.watch(ctx, db) })
 	}
 	return nil
 }
@@ -215,11 +238,15 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	rt, err := s.runtimeOf(ctx, db)
+	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
-	return s.relaunch(ctx, rt, db)
+	release, err := s.deps.Nodes.tryShare(node)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	return s.relaunch(ctx, d.Runtime, db, release)
 }
 
 var errSizeStarting = fmt.Errorf("%w: the Database is starting; change its Size once it runs or has failed", domain.ErrConflict)
@@ -248,25 +275,39 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if size == db.Size {
 		return db, nil
 	}
-	rt, err := s.runtimeOf(ctx, db)
+	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
+	if db.State == domain.DatabaseStopped {
+		return s.setSize(ctx, d.Runtime, db, size)
+	}
+	release, err := s.deps.Nodes.tryShare(node)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if db, err = s.setSize(ctx, d.Runtime, db, size); err != nil {
+		release()
+		return domain.Database{}, err
+	}
+	return s.relaunch(ctx, d.Runtime, db, release)
+}
+
+// setSize stores size, which rt's Node must fit, as db's and returns db
+// so; its container keeps the Size it was made with.
+func (s *DatabaseService) setSize(ctx context.Context, rt Runtime, db domain.Database, size domain.Size) (domain.Database, error) {
 	if err := s.fitsNode(ctx, rt, size); err != nil {
 		return domain.Database{}, err
 	}
-	if err := s.deps.Databases.SetDatabaseSize(ctx, id, size); err != nil {
+	if err := s.deps.Databases.SetDatabaseSize(ctx, db.ID, size); err != nil {
 		return domain.Database{}, err
 	}
 	// The out-of-memory notice suggests another Size: this is it.
-	if err := s.deps.Databases.SetDatabaseOutOfMemory(ctx, id, nil); err != nil {
+	if err := s.deps.Databases.SetDatabaseOutOfMemory(ctx, db.ID, nil); err != nil {
 		return domain.Database{}, err
 	}
 	db.Size, db.OutOfMemoryAt = size, nil
-	if db.State == domain.DatabaseStopped {
-		return db, nil
-	}
-	return s.relaunch(ctx, rt, db)
+	return db, nil
 }
 
 // fitsNode refuses a Size whose CPUs or memory exceed those of rt's Node.
@@ -282,15 +323,17 @@ func (s *DatabaseService) fitsNode(ctx context.Context, rt Runtime, size domain.
 }
 
 // relaunch ends db's start, if any, records it as starting and starts it
-// in a new container on rt in the background. s.runs.mu must be held.
-func (s *DatabaseService) relaunch(ctx context.Context, rt Runtime, db domain.Database) (domain.Database, error) {
+// in a new container on rt in the background; release is called once that
+// start has ended, or at once on an error. s.runs.mu must be held.
+func (s *DatabaseService) relaunch(ctx context.Context, rt Runtime, db domain.Database, release func()) (domain.Database, error) {
 	s.halt(db.ID)
 	wipe := db.State == domain.DatabaseFailed && !db.Ran
 	db, err := s.record(ctx, db, domain.DatabaseStarting)
 	if err != nil {
+		release()
 		return domain.Database{}, err
 	}
-	s.launch(ctx, db, func(ctx context.Context) { s.replace(ctx, rt, db, wipe) })
+	s.launch(ctx, db, release, func(ctx context.Context) { s.replace(ctx, rt, db, wipe) })
 	return db, nil
 }
 
@@ -329,13 +372,15 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 }
 
 // launch runs run in the background as db's start, until it ends or an
-// action halts it. s.runs.mu must be held.
-func (s *DatabaseService) launch(ctx context.Context, db domain.Database, run func(context.Context)) {
+// action halts it, then calls release, which gives back the start's share
+// of its App Node's gate. s.runs.mu must be held.
+func (s *DatabaseService) launch(ctx context.Context, db domain.Database, release func(), run func(context.Context)) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	s.runs.m[db.ID] = databaseRun{cancel: cancel, done: done}
 	go func() {
 		defer close(done)
+		defer release()
 		defer cancel()
 		run(ctx)
 	}()

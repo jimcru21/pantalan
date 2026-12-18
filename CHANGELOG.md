@@ -72,6 +72,12 @@ a minor release may break the API.
   could fail it. A Deployment that waits says so in its Deployment Log,
   can be cancelled meanwhile, and the wait doesn't count towards the
   build time limit. One still building elsewhere holds no Node refresh up.
+- The daily Node refresh of an added App Node waits for the Backups,
+  restores, starts, Size changes and password changes of the Databases
+  there, so Docker is no longer upgraded under them, which could fail a
+  Backup or leave a MariaDB restore half loaded. New ones are refused with
+  409, naming the Node, until the refresh has ended; a scheduled Backup is
+  skipped and taken by the next check.
 
 ## [0.10.0] - 2026-12-17
 

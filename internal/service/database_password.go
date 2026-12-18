@@ -11,7 +11,8 @@ var errPasswordNotUp = fmt.Errorf("%w: the Database isn't running; start it to c
 
 // ChangePassword gives the running Database with ID id a new password:
 // an SQL statement run inside its container, then the new value stored.
-// Apps' env vars are left as they are. Refused while a Backup runs.
+// Apps' env vars are left as they are. Refused while a Backup runs, and
+// during a Node refresh of its App Node.
 func (s *DatabaseService) ChangePassword(ctx context.Context, id, password string) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
@@ -28,14 +29,21 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	if err := s.refuseBusy(id); err != nil {
 		return err
 	}
-	rt, err := s.runtimeOf(ctx, db)
+	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return err
 	}
+	// A Node refresh cutting it off could leave the engine with a password
+	// Pantalan doesn't have.
+	release, err := s.deps.Nodes.tryShare(node)
+	if err != nil {
+		return err
+	}
+	defer release()
 	// Once the engine has the new password, store it whatever the
 	// request does: the engine and the store must not disagree.
 	ctx = context.WithoutCancel(ctx)
-	code, out, err := rt.Exec(ctx, databaseContainerName(id), PasswordCommand(db, password))
+	code, out, err := d.Runtime.Exec(ctx, databaseContainerName(id), PasswordCommand(db, password))
 	switch {
 	case err != nil:
 		return fmt.Errorf("change the password: %w", err)

@@ -723,6 +723,21 @@ Dashboard shows as where to point its Domains' DNS.
   wait at once. A Deployment may wait for its App Node's gate while its
   build holds a share of the Build Node's, never the other way round, and a
   Node refresh holds one Node's gate at a time, so they can't deadlock.
+- **Databases and a Node refresh.** Work on a Database on an added App Node
+  holds a share of the same gate until it ends, however it ends: a Backup;
+  a restore, its "Before restore" Backup included; a start (create, Start,
+  Restart, a Size change, or one `Recover` watches again) until the
+  Database is running or failed or another action ends the start; and a
+  password change, which cut off could leave the engine with a password
+  Pantalan doesn't have. Unlike a Deployment it never waits for the gate,
+  since Database actions run under one lock shared by every Database:
+  `NodeService.tryShare` refuses it with a conflict naming the Node while
+  a Node refresh runs or waits to, before anything is stored or a start
+  already running is ended. `RunSchedule` skips a Backup so refused with a
+  log line, as during an Upgrade, and its next check takes it. Letting new
+  work in past a waiting Node refresh could put that off forever, so one
+  behind a long Backup refuses work there for as long. Stop, Delete and the
+  admin tools take no share: each can be repeated.
 - **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
   Usage reader): the first Node's Docker, or an added Node's Docker
   reached through its Node agent's link (`Link.DialDocker`), made once
@@ -912,8 +927,8 @@ App Node as before.
   replacement fails the build.
 - **Node refresh** (`NodeService.RunRefreshes`). On its own daily tick
   each ready, connected added Node, one at a time, takes its whole gate
-  (builds on the Build Node and Deployments using an App Node's Docker each
-  hold a share), has its Node agent upgrade Docker's packages (`/upgrade-docker`)
+  (builds on the Build Node, and Deployments and Database work using an App
+  Node's Docker, each hold a share), has its Node agent upgrade Docker's packages (`/upgrade-docker`)
   and, on the Build Node, then replaces the pinned containers that differ
   from their pins as above. `POST /api/v1/nodes/{id}/refresh` queues the
   same for the Build Node on that worker, so it never runs twice at once.
@@ -1072,6 +1087,9 @@ network or a read of its volume.
   ones again at startup. Actions run one at a time under one lock, and
   Stop, Restart, Delete, a Size change and Change password are refused
   while a Backup or a restore (the Database's activity, in memory) runs.
+  On an added App Node, whatever starts a container, Backups, restores and
+  Change password are also refused during its Node refresh (see Databases
+  and a Node refresh).
 - **Size.** Create and `ChangeSize` refuse a Size above the Node's
   CPUs or memory (`Runtime.NodeTotals`). A Size change recreates the
   container on the same volume; it is refused while the Database starts.

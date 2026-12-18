@@ -270,14 +270,14 @@ copies Pantalan's binary over SSH.
 
 ### Node refresh of added Nodes
 
-Once a day, on a timer of its own so that waiting for builds and
-Deployments never holds up the rest of the daily maintenance, Pantalan
-runs a **Node refresh** of each added Node whose Node agent is connected,
-so you never sign in to patch it. It upgrades Docker's packages, and on
-the Build Node it then replaces BuildKit and the registry when either runs
-another version than the one Pantalan pins (keeping BuildKit's build cache
-and the registry's storage). For Docker's packages the Node agent runs, as
-root:
+Once a day, on a timer of its own so that waiting for builds,
+Deployments and Databases never holds up the rest of the daily
+maintenance, Pantalan runs a **Node refresh** of each added Node whose
+Node agent is connected, so you never sign in to patch it. It upgrades
+Docker's packages, and on the Build Node it then replaces BuildKit and the
+registry when either runs another version than the one Pantalan pins
+(keeping BuildKit's build cache and the registry's storage). For Docker's
+packages the Node agent runs, as root:
 
 ```sh
 apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -295,6 +295,19 @@ apt-get update && apt-get install --only-upgrade --allow-change-held-packages do
   brought up to date`), then goes on, even when the refresh failed. The
   wait doesn't count towards the build time limit, and you can cancel the
   Deployment during it.
+- **It waits for Databases on an added App Node too**: for a Backup or a
+  restore running there, a Database being created, started, restarted or
+  given another Size until it is running or failed, and a password change.
+  New ones aren't held but refused (409), from when the Node refresh
+  starts to wait until it ends, naming the Node and saying its Docker is
+  being brought up to date: try again once that has ended. So behind a
+  long Backup or restore they can be refused for an hour and the upgrade
+  after it. A refused action changes nothing. A scheduled Backup due then
+  is skipped, said in Pantalan's log, and taken by the first check after
+  it (one a minute). Stopping and deleting a Database, changing the Size
+  of a stopped one, and what changes nothing (starting one that runs or is
+  starting, or setting the Size it has) are never refused for a Node
+  refresh.
 - **Refresh now.** The Build Node's page has a **Refresh now** button
   (`POST /api/v1/nodes/{id}/refresh`) that runs a Node refresh of it at
   once, waiting for builds the same way; the page shows it running, then

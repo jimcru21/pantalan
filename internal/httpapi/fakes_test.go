@@ -369,6 +369,7 @@ type fakeRuntime struct {
 	// event stream reports its die; outside the lock.
 	onDie       func(id string, attrs map[string]string)
 	heldStreams *heldBuilds
+	heldExecs   *heldBuilds
 	// restoreCode and restoreStderr are what every ExecStream given a
 	// stdin answers (restoreAnswers); restored is each one's stdin.
 	restoreCode   int
@@ -840,9 +841,29 @@ func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) 
 	return !r.containers[id].exited, nil
 }
 
+// holdExecs makes every Exec from now on wait until the test calls finish
+// on what it returns.
+func (r *fakeRuntime) holdExecs() *heldBuilds {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heldExecs = &heldBuilds{logs: make(chan io.Writer, 16), release: make(chan struct{})}
+	return r.heldExecs
+}
+
 // Exec answers as execAnswers says in a running container, and as
 // Docker does in any other.
-func (r *fakeRuntime) Exec(_ context.Context, idOrName string, _ []string) (int, string, error) {
+func (r *fakeRuntime) Exec(ctx context.Context, idOrName string, _ []string) (int, string, error) {
+	r.mu.Lock()
+	held := r.heldExecs
+	r.mu.Unlock()
+	if held != nil {
+		held.logs <- io.Discard
+		select {
+		case <-held.release:
+		case <-ctx.Done():
+			return -1, "", ctx.Err()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	id, ok := r.find(idOrName)
