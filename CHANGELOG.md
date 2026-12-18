@@ -18,6 +18,10 @@ a minor release may break the API.
 - An added Node's page, the Build Node's included, shows its Firewall the
   same way, read by its Node agent, and `GET /api/v1/nodes/{id}/firewall`
   answers it.
+- Where a Node's Firewall isn't the whole story, its page says so: it lists
+  the containers whose ports Docker publishes on every address, which
+  Docker forwards ahead of ufw, and warns when ufw's default lets in ports
+  no rule is about, with the command that changes it.
 
 ### Changed
 

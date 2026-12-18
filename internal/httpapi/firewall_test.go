@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/firewall"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -22,14 +24,16 @@ type fakeUFW struct {
 	// manager is what manages the Node's firewall instead of ufw.
 	manager       string
 	installed, on bool
-	rules         []string
+	// policy is its default for what comes in, as /etc/default/ufw has it.
+	policy string
+	rules  []string
 	// profiles are the ports of ufw's app profiles, by name.
 	profiles map[string][]string
 	sshPorts []int
 }
 
 func newFakeUFW() *fakeUFW {
-	return &fakeUFW{installed: true, on: true, sshPorts: []int{22},
+	return &fakeUFW{installed: true, on: true, policy: "DROP", sshPorts: []int{22},
 		profiles: map[string][]string{"OpenSSH": {"22/tcp"}, "WWW Full": {"80,443/tcp"}}}
 }
 
@@ -49,6 +53,12 @@ func (u *fakeUFW) Status(context.Context) (installed, on bool, err error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.installed, u.on, nil
+}
+
+func (u *fakeUFW) DefaultPolicy(context.Context) (string, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.policy, nil
 }
 
 func (u *fakeUFW) Rules(context.Context) ([]string, error) {
@@ -75,10 +85,10 @@ func withoutFirewallHelper() seamOption {
 	return func(c *seamConfig) { c.noFirewallHelper = true }
 }
 
-// firstNodeFirewall is the first Node's Firewall, on ufw, with the ports
+// firstNodeFirewall is the first Node's Firewall, on ufw and docker, with the ports
 // the installer gives the Dashboard and the admin tools; without the root
 // helper, it is asked for at a socket that isn't there.
-func firstNodeFirewall(t *testing.T, ufw *fakeUFW, helper bool) service.Firewall {
+func firstNodeFirewall(t *testing.T, ufw *fakeUFW, docker *fakeDocker, helper bool) service.Firewall {
 	if !helper {
 		return firewall.Helper{Socket: filepath.Join(t.TempDir(), "no-helper.sock")}
 	}
@@ -86,7 +96,7 @@ func firstNodeFirewall(t *testing.T, ufw *fakeUFW, helper bool) service.Firewall
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &firewall.Firewall{UFW: ufw, Required: required}
+	return &firewall.Firewall{UFW: ufw, Docker: docker, Required: required}
 }
 
 // firewallBody is GET /api/v1/nodes/{id}/firewall's answer.
@@ -98,7 +108,18 @@ type firewallBody struct {
 		For  string
 		Open bool
 	} `json:"required_ports"`
-	SSHPorts []int `json:"ssh_ports"`
+	SSHPorts            []int                `json:"ssh_ports"`
+	DefaultAllows       bool                 `json:"default_allows"`
+	PublishedContainers []publishedContainer `json:"published_containers"`
+	ContainersError     string               `json:"containers_error"`
+}
+
+type publishedContainer struct {
+	Name  string
+	Ports []struct {
+		Port     int
+		Protocol string
+	}
 }
 
 type firewallRule struct {
@@ -173,7 +194,9 @@ func TestTheFirstNodesFirewallIsRead(t *testing.T) {
 				{"port": 8443, "for": "dashboard", "open": true},
 				{"port": 8444, "for": "admin_tools", "open": false}
 			],
-			"ssh_ports": [22]
+			"ssh_ports": [22],
+			"default_allows": false,
+			"published_containers": []
 		}`)
 	}
 
@@ -381,6 +404,73 @@ func TestAnAddedNodesFirewallIsReadThroughItsNodeAgent(t *testing.T) {
 	buildAgent.ufw.change(func(u *fakeUFW) { u.installed, u.on = false, false })
 	if got := s.firewallOf(build); got.State != "not_installed" {
 		t.Errorf("the Firewall of a Node without ufw is %q, want not_installed", got.State)
+	}
+}
+
+// With ufw's default letting in what no rule is about, a Required port with
+// no rule can be reached, so it isn't closed; one a rule blocks still is.
+func TestADefaultThatLetsPortsInIsSaidOnEveryNode(t *testing.T) {
+	s := newSeam(t)
+	app, _, appAgent := s.readyAppNode("node-b")
+	build, _, buildAgent := s.readyBuildNode("build-1")
+	for id, ufw := range map[string]*fakeUFW{"node": s.ufw, app: appAgent.ufw, build: buildAgent.ufw} {
+		for _, on := range []bool{true, false} {
+			for policy, want := range map[string]bool{"DROP": false, "REJECT": false, "ACCEPT": true} {
+				ufw.change(func(u *fakeUFW) { u.on, u.policy, u.rules = on, policy, []string{"ufw deny 80/tcp"} })
+				got := s.firewallOf(id)
+				if got.DefaultAllows != want {
+					t.Errorf("Node %s, on %v, with the default %s: default_allows is %v, want %v", id, on, policy, got.DefaultAllows, want)
+				}
+				for _, p := range got.RequiredPorts {
+					if p.Open != (want && p.Port != 80) {
+						t.Errorf("Node %s, with the default %s and only 80 denied: the Required port %d is open: %v", id, policy, p.Port, p.Open)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Docker forwards a port it publishes on every address ahead of ufw. One
+// published on loopback only, as an App's is, can't be reached from
+// outside.
+func TestContainersPublishedOnEveryAddressAreListedOnEveryNode(t *testing.T) {
+	s := newSeam(t)
+	app, _, appAgent := s.readyAppNode("node-b")
+	build, _, buildAgent := s.readyBuildNode("build-1")
+	for id, docker := range map[string]*fakeDocker{"node": s.docker, app: appAgent.docker, build: buildAgent.docker} {
+		if got := s.firewallOf(id); got.PublishedContainers == nil || len(got.PublishedContainers) != 0 || got.ContainersError != "" {
+			t.Errorf("with no containers Node %s lists %+v (error %q), want an empty list", id, got.PublishedContainers, got.ContainersError)
+		}
+		docker.change(func(d *fakeDocker) {
+			d.summary.Containers = []nodeinfo.Container{
+				{Names: []string{"/web"}, State: "running", Ports: []nodeinfo.Port{
+					{IP: "::", PrivatePort: 80, PublicPort: 8080, Type: "tcp"},
+					{IP: "0.0.0.0", PrivatePort: 80, PublicPort: 8080, Type: "tcp"},
+					{IP: "0.0.0.0", PrivatePort: 53, PublicPort: 53, Type: "udp"},
+					{IP: "127.0.0.1", PrivatePort: 81, PublicPort: 8081, Type: "tcp"},
+					{PrivatePort: 9000, Type: "tcp"}, // not published
+				}},
+				{Names: []string{"/pantalan-app"}, State: "running", Ports: []nodeinfo.Port{{IP: "127.0.0.1", PrivatePort: 80, PublicPort: 32768, Type: "tcp"}}},
+				{Names: []string{"/loopback6"}, State: "running", Ports: []nodeinfo.Port{{IP: "::1", PrivatePort: 80, PublicPort: 32769, Type: "tcp"}}},
+				{Names: []string{"/stopped"}, State: "exited", Ports: []nodeinfo.Port{{IP: "0.0.0.0", PrivatePort: 80, PublicPort: 8082, Type: "tcp"}}},
+				{Names: []string{"/only6"}, State: "running", Ports: []nodeinfo.Port{{IP: "::", PrivatePort: 80, PublicPort: 8083, Type: "tcp"}}},
+			}
+		})
+		if got := fmt.Sprint(s.firewallOf(id).PublishedContainers); got != "[{only6 [{8083 tcp}]} {web [{53 udp} {8080 tcp}]}]" {
+			t.Errorf("Node %s lists the containers %s, want only6 on 8083 and web on 53/udp and 8080", id, got)
+		}
+	}
+}
+
+func TestTheRulesShowWhenDockerCantBeRead(t *testing.T) {
+	s := newSeam(t)
+	s.docker.change(func(d *fakeDocker) { d.down = errors.New("docker isn't answering") })
+
+	got := s.firewallWith("ufw allow 443/tcp")
+
+	if got.State != "on" || len(got.Rules) != 1 || got.PublishedContainers == nil || got.ContainersError != "docker isn't answering" {
+		t.Errorf("with Docker down the Firewall is %+v, want its rule and why the containers couldn't be read", got)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/firewall"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
 )
 
 // firewallCmd is the Firewall's root helper (ADR 0021): what systemd runs
@@ -31,6 +32,6 @@ func answerFirewall(ctx context.Context, inv invocation) error {
 	if err != nil {
 		return err
 	}
-	fw := firewall.Firewall{UFW: firewall.System{}, Required: required}
+	fw := firewall.Firewall{UFW: firewall.System{}, Docker: nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil), Required: required}
 	return fw.Answer(ctx, inv.stdio.In, inv.stdio.Out)
 }
