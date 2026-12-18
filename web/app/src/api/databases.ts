@@ -80,10 +80,11 @@ export function useDatabase(id: string) {
 }
 
 /** The Database's Backups, newest first: every 2 s while one runs. */
-export function useDatabaseBackups(id: string) {
+export function useDatabaseBackups(id: string, enabled = true) {
   return useQuery({
     queryKey: databaseKeys.backups(id),
     queryFn: () => request<Backup[]>(databasePaths.backups(id)),
+    enabled,
     retry: false,
     refetchInterval: (query) =>
       query.state.data?.some((b) => b.state === BackupRunning) ? 2_000 : 10_000,

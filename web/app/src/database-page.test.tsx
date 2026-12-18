@@ -195,6 +195,26 @@ describe("the Database page", () => {
     expect(within(connection).getByText(url)).toBeInTheDocument();
   });
 
+  it.each([
+    ["on", true],
+    ["off", false],
+  ])("has no Backups for a Redis Database with Persistence %s", async (_, persistence) => {
+    const { calls } = await openPage(
+      "/databases/db1/backups",
+      databasePageApi(aRedisDatabase({ persistence })),
+    );
+
+    // The Backups tab's address lands on the Overview.
+    expect(await screen.findByRole("region", { name: "Connection" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/databases/db1");
+    expect(screen.queryByRole("region", { name: /Backups/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Backups/ })).not.toBeInTheDocument();
+    const line = screen.queryByText("A Redis Database has no Backups.");
+    if (persistence) expect(line).toBeInTheDocument();
+    else expect(line).not.toBeInTheDocument();
+    expect(calls.some((c) => c.path.endsWith("/backups"))).toBe(false);
+  });
+
   it("says on every tab that a Database with Persistence off loses its data, and stops it without asking", async () => {
     const line = "Persistence is off: its data is lost when it stops, restarts or is resized.";
     const { user, calls } = await openPage(
@@ -369,6 +389,19 @@ describe("deleting a Database", () => {
     await user.type(confirm, "-db");
     expect(button).toBeEnabled();
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("names and reads no Backups for a Redis Database", async () => {
+    const { user, calls } = await openPage(
+      "/databases/db1/settings",
+      databasePageApi(aRedisDatabase()),
+    );
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete main-db?" });
+
+    expect(dialog).toHaveAccessibleDescription(/all its data/);
+    expect(dialog).not.toHaveAccessibleDescription(/Backup/);
+    expect(calls.some((c) => c.path.endsWith("/backups"))).toBe(false);
   });
 
   it("deletes it and returns to its Project's page", async () => {

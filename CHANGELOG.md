@@ -15,11 +15,12 @@ a minor release may break the API.
   restarts, and writes fail once the data fills the memory its Size gives
   it. Off: nothing is kept on disk, its data is gone whenever it stops,
   restarts, is resized or Crashes, and the least recently used data is
-  dropped once the memory is full. A Redis Database has no Backups, no
-  username and no database name. `POST /api/v1/databases` takes
-  `persistence` (`true` or `false`), required for Redis and refused for
-  the other engines. Changing its password doesn't restart it, so with
-  Persistence off it keeps its data. Its Usage shows CPU and memory only.
+  dropped once the memory is full. A Redis Database has no Backups
+  (every Backup route answers `409`), no admin tool, no username and no
+  database name. `POST /api/v1/databases` takes `persistence`
+  (`true` or `false`), required for Redis and refused for the other
+  engines. Changing its password doesn't restart it, so with Persistence
+  off it keeps its data. Its Usage shows CPU and memory only.
 - The Admin can cancel a Deployment while it is queued or building,
   from its Deployment Log or its page, or with
   `POST /api/v1/apps/{id}/deployments/{deployment-id}/cancel`. Its

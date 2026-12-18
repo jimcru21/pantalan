@@ -1098,8 +1098,9 @@ network or a read of its volume.
   with, so the command also writes the new one to a file inside the
   container, which Redis includes when Docker starts that container again
   (a Crash, a restart of the Node). The next container has the stored
-  password on its command line and no such file. It has no Backups, no
-  admin tool and no usage query yet.
+  password on its command line and no such file. It has no Backups: their
+  routes refuse it (`databaseWithBackups`) and `RunSchedule` skips it. It
+  has no admin tool either, and no usage query yet.
 - **States.** Starting, running, stopped and failed are stored. A start
   runs in the background on the service's clock: the health check every
   second until it passes, failed with the last 20 Database Log lines once
