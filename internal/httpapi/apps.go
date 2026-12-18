@@ -117,7 +117,7 @@ func (h *handler) appStats(w http.ResponseWriter, r *http.Request) {
 // runs there.
 func (h *handler) writeContainerStats(w http.ResponseWriter, r *http.Request, node, label, value string, notRunning error) {
 	ctx := r.Context()
-	_, d, err := h.deps.Runtimes.Docker(ctx, node)
+	_, d, err := h.deps.AppNodes.Docker(ctx, node)
 	if err != nil {
 		h.writeError(w, err)
 		return

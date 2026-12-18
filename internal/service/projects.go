@@ -17,14 +17,14 @@ type ProjectService struct {
 	apps      AppRepository
 	databases DatabaseRepository
 	nodes     NodeRepository
-	runtimes  *Runtimes
+	appNodes  *AppNodes
 	// adminTools is told of each Upload limit change.
 	adminTools *AdminToolService
 	now        func() time.Time
 }
 
-func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, nodes NodeRepository, runtimes *Runtimes, adminTools *AdminToolService) *ProjectService {
-	return &ProjectService{projects: projects, apps: apps, databases: databases, nodes: nodes, runtimes: runtimes, adminTools: adminTools, now: time.Now}
+func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, nodes NodeRepository, appNodes *AppNodes, adminTools *AdminToolService) *ProjectService {
+	return &ProjectService{projects: projects, apps: apps, databases: databases, nodes: nodes, appNodes: appNodes, adminTools: adminTools, now: time.Now}
 }
 
 // Create makes a Project on the ready App Node with ID nodeID, "" being
@@ -90,7 +90,7 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return errProjectHasDatabases
 		}
 	}
-	_, d, err := s.runtimes.Project(ctx, id)
+	_, d, err := s.appNodes.Project(ctx, id)
 	if err != nil {
 		return err
 	}

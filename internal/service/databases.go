@@ -37,10 +37,10 @@ type DatabaseDeps struct {
 	Apps interface {
 		ListApps(ctx context.Context) ([]domain.App, error)
 	}
-	// Runtime is the first Node's, and Runtimes every App Node's: a
+	// Runtime is the first Node's, and AppNodes every App Node's: a
 	// Database runs on its Project's.
 	Runtime  Runtime
-	Runtimes *Runtimes
+	AppNodes *AppNodes
 	// AdminTools is told of each Database created, deleted or given a
 	// new password, so its Project's admin tool lists it as it is.
 	AdminTools *AdminToolService
@@ -110,7 +110,7 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Database{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", db.ProjectID))
 	}
@@ -151,7 +151,7 @@ func (s *DatabaseService) runtimeOf(ctx context.Context, db domain.Database) (Ru
 // dockerOf is the Docker of the App Node db's Project runs on, as
 // runtimeOf.
 func (s *DatabaseService) dockerOf(ctx context.Context, db domain.Database) (NodeDocker, error) {
-	_, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	_, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	return d, err
 }
 
@@ -239,7 +239,7 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -276,7 +276,7 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if size == db.Size {
 		return db, nil
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -595,7 +595,7 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 	} else if err != nil {
 		return c, err
 	}
-	_, d, err := s.deps.Runtimes.Docker(ctx, p.NodeID)
+	_, d, err := s.deps.AppNodes.Docker(ctx, p.NodeID)
 	if err != nil {
 		return c, err
 	}

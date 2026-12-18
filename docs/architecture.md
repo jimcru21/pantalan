@@ -705,7 +705,7 @@ Dashboard shows as where to point its Domains' DNS.
   while a Node refresh upgrades its Docker.
 - **Waiting for the Node agent.** A Deployment to an added App Node first
   waits, still `queued`, for its agent as a build does for the Build
-  Node's (`NodeService.awaitAgent`, through `Runtimes.awaitProject`): up
+  Node's (`NodeService.awaitAgent`, through `AppNodes.awaitProject`): up
   to 30 s to connect, logging `==> waiting for the App Node <name>'s Node
   agent to connect`, then up to 2 minutes to replace itself with
   Pantalan's version, as both happen after an Upgrade. Otherwise it fails
@@ -768,12 +768,20 @@ Dashboard shows as where to point its Domains' DNS.
   work in past a waiting Node refresh could put that off forever, so one
   behind a long Backup refuses work there for as long. Stop, Delete and the
   admin tools take no turn: each can be repeated.
-- **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
-  Usage reader): the first Node's Docker, or an added Node's Docker
-  reached through its Node agent's link (`Link.DialDocker`), made once
-  per Node. `Runtimes.Project` is a Project's. The Deployer, the
-  Databases, the admin tools, Usage and live stats all go through it; a
-  Node whose agent isn't connected fails at once with `ErrNotConnected`.
+- **Reaching an App Node.** `service.AppNodes` is the one lookup of an App
+  Node, by ID (`Reach`), and alone picks between two adapters of `AppNode`
+  ([ADR 0020](adr/0020-modules-reach-an-app-node-through-one-seam.md)):
+  `localNode`, the ports of the Node Pantalan is installed on, and
+  `linkNode`, an added App Node through its Node agent's link. Behind it are
+  its Docker, its Certificates and the wait for a new Deployment's upstream
+  to answer. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
+  and Usage reader) with the Node as stored, and `AppNodes.Project` a
+  Project's; an added one's is reached through `Link.DialDocker` and made
+  once per Node. The Deployer, the Databases, the admin tools, Usage and
+  live stats all go through it. A Node whose agent isn't connected fails at
+  once with `ErrNotConnected`. `linkNode` gives its short calls
+  (`nodeReadTimeout`) 10 s; waiting for an upstream and obtaining or
+  requesting a Certificate have no such limit.
 - **Images.** Builds stay where they are (the first Node or the Build
   Node). An added App Node pulls an image built on the Build Node itself
   (see Pulls on an added App Node). One built on the first Node is sent to
@@ -1292,7 +1300,7 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `AppNodes` (the lookup of an App Node, the one Pantalan is installed on or an added one, to use its Docker and Certificates and check its upstreams), `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
