@@ -28,7 +28,8 @@ func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Tim
 
 // backUpDue takes a scheduled Backup of each Database whose daily Backup
 // is on and which has had no scheduled attempt since the last 02:00, so a
-// new Database's first is taken once it runs. One that can't start it
+// new Database's first is taken once it runs. A Database whose engine has
+// no Backups is skipped. One that can't start it
 // notifies, unless it is starting or busy with a Backup or a restore,
 // or an Upgrade of Pantalan or a Node refresh of its App Node runs, which
 // the next check tries again, or deleted.
@@ -43,7 +44,7 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if !listed.DailyBackups || listed.State == domain.DatabaseStarting || !s.dueSince(ctx, listed.ID, since) {
+		if !hasBackups(listed) || !listed.DailyBackups || listed.State == domain.DatabaseStarting || !s.dueSince(ctx, listed.ID, since) {
 			continue
 		}
 		db, _, take, err := s.startBackup(ctx, listed.ID, domain.BackupScheduled)
