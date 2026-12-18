@@ -11,7 +11,12 @@ import {
   useDismissOutOfMemory,
   useLinkedApps,
 } from "@/api/databases";
-import { DatabaseFailed, DatabaseStarting, DatabaseRunning } from "@/api/generated/domain";
+import {
+  DatabaseFailed,
+  DatabaseRunning,
+  DatabaseStarting,
+  EngineRedis,
+} from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
@@ -31,7 +36,7 @@ import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/
 import { DatabaseLog } from "@/databases/DatabaseLog";
 import { DeleteDatabaseButton } from "@/databases/DeleteDatabaseButton";
 import { SizePanel } from "@/databases/SizePanel";
-import { engines, sizeLabel } from "@/databases/engines";
+import { engineLabel, engines, sizeLabel } from "@/databases/engines";
 import { formatBytes, formatUTCDateTime, secretMask } from "@/lib/format";
 import { ActionsReserve, MetaReserve, NotFoundPage, Page } from "@/shell/Page";
 import { TabLink, Tabs } from "@/shell/Tabs";
@@ -141,7 +146,7 @@ function About({ db }: { db: Database }) {
       <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
         {(
           [
-            ["Engine", `${engines[db.engine]?.label ?? db.engine} ${db.version}`],
+            ["Engine", engineLabel(db)],
             ["Size", sizeLabel(db.size)],
             ["Internal name", <Mono>{db.internal_name}</Mono>],
             ["Storage", <StorageUsed id={db.id} />],
@@ -165,11 +170,12 @@ function StorageUsed({ id }: { id: string }) {
 }
 
 // Stop and Restart while it runs (or starts), Start otherwise, all
-// disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin) while it
-// runs. A refusal shows under them.
+// disabled while a Backup runs, and Open pgAdmin (or phpMyAdmin; Redis has
+// none) while it runs. A refusal shows under them.
 function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean }) {
   const action = useDatabaseAction(db.id);
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
+  const adminTool = engines[db.engine]?.adminTool;
   return (
     <StateButtons
       actions={runs ? ["stop", "restart"] : ["start"]}
@@ -177,7 +183,7 @@ function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean 
       error={action.error}
       onAction={(name) => action.mutate(name)}
     >
-      {db.state === DatabaseRunning && (
+      {db.state === DatabaseRunning && adminTool && (
         // A new tab: the API sends it on to the tool's Starting page.
         <a
           href={databasePaths.adminTool(db.id)}
@@ -185,7 +191,7 @@ function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean 
           rel="noopener"
           className={buttonClass.secondary}
         >
-          Open {engines[db.engine]?.adminTool}
+          Open {adminTool}
         </a>
       )}
     </StateButtons>
@@ -280,8 +286,12 @@ function Connection({ db }: { db: Database }) {
           ],
           ["Host", <Mono>{db.internal_name}</Mono>],
           ["Port", <Mono>{engines[db.engine]?.port ?? "–"}</Mono>],
-          ["Database", <Mono>{db.database_name}</Mono>],
-          ["Username", <Mono>{db.username}</Mono>],
+          ...(db.engine === EngineRedis
+            ? []
+            : ([
+                ["Database", <Mono>{db.database_name}</Mono>],
+                ["Username", <Mono>{db.username}</Mono>],
+              ] as [string, ReactNode][])),
           ["Password", secret(connection.data?.password)],
           ["Linked Apps", <LinkedApps db={db} />],
         ]}
@@ -322,7 +332,8 @@ export function DatabaseLogsTab() {
 
 /**
  * The Usage tab: the Database's CPU, memory and connections over a range,
- * against its Size, and the size of its data.
+ * against its Size, and the size of its data. A Redis Database's
+ * connections and data size aren't read yet.
  */
 export function DatabaseUsageTab() {
   const db = useDb();
@@ -332,14 +343,16 @@ export function DatabaseUsageTab() {
       query={useDatabaseUsage(db.id, range)}
       range={range}
       onRange={setRange}
-      more={(usage) => (
-        <DatabaseCharts
-          buckets={usage.buckets}
-          step={usage.step_seconds}
-          maxConnections={usage.max_connections}
-          crashes={usage.crashes}
-        />
-      )}
+      more={(usage) =>
+        db.engine !== EngineRedis && (
+          <DatabaseCharts
+            buckets={usage.buckets}
+            step={usage.step_seconds}
+            maxConnections={usage.max_connections}
+            crashes={usage.crashes}
+          />
+        )
+      }
     />
   );
 }
