@@ -1,36 +1,12 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
-
-// An added App Node's Node agent serves the Domains of the Apps live on
-// it with a proxy of its own, and gets their Certificates there (ADR
-// 0006). Pantalan sends it all of them at once, on each change and each
-// time it connects: the Node agent keeps them in memory only.
-
-// serve has the first Node's proxy route each of app's serving Domains
-// that's on to upstream and each redirect that's on to its target, and
-// remembers that it serves app, then returns the serving hostnames it
-// routed. A Domain that's off gets no route. The caller holds changing.
-func (s *Serving) serve(app domain.App, upstream string) (hostnames []string) {
-	s.set(app.ID, liveRoute{node: domain.FirstNodeID, upstream: upstream})
-	for _, dom := range app.Domains {
-		if !dom.Enabled {
-			continue
-		}
-		if !dom.Serves() {
-			s.deps.Router.SetRedirect(dom.Hostname, dom.RedirectTo)
-			continue
-		}
-		s.deps.Router.SetRoute(dom.Hostname, app.ID, upstream)
-		hostnames = append(hostnames, dom.Hostname)
-	}
-	return hostnames
-}
 
 // appWithDomain is the App with Domain hostname, and that Domain;
 // domain.ErrNotFound when no App has it.
@@ -66,39 +42,51 @@ type liveRoute struct {
 	node, upstream string
 }
 
-// pushDomains sends added App Node node's proxy every Domain it serves.
-// One that isn't connected gets them when it connects (Reached). The
-// caller holds changing.
-func (s *Serving) pushDomains(ctx context.Context, node string) {
-	if domain.IsFirstNode(node) || s.deps.Nodes == nil || !s.deps.Nodes.Connected(node) {
+// liveAt is where an App is served with dep live; one that names no App
+// Node is on the first.
+func liveAt(dep domain.Deployment) liveRoute {
+	return liveRoute{node: cmp.Or(dep.NodeID, domain.FirstNodeID), upstream: dep.Upstream}
+}
+
+// readApps reads every App again, for the tables handed over next. When
+// they can't be listed, each stays as last read, but for changed, which
+// the caller has read itself: what it changed is served right all the
+// same. The caller holds changing.
+func (s *Serving) readApps(ctx context.Context, changed ...domain.App) {
+	// Read even once ctx has ended: what changed is stored already.
+	apps, err := s.deps.Apps.ListApps(context.WithoutCancel(ctx))
+	if err != nil {
+		s.deps.Log.Warn("list the Apps to serve, keeping the others as last read", "err", err)
+		apps = changed
+	} else {
+		clear(s.apps)
+	}
+	for _, app := range apps {
+		s.apps[app.ID] = app
+	}
+}
+
+// handOver hands App Node node the table of every Domain it serves, of
+// the Apps as last read (readApps). One whose Node agent isn't connected
+// gets it when it connects (Reached). The caller holds changing.
+func (s *Serving) handOver(ctx context.Context, node string) {
+	n, err := s.deps.AppNodes.Reach(node)
+	if err != nil {
 		return
 	}
-	table, err := s.nodeDomains(ctx, node)
-	var link NodeLink
-	if err == nil {
-		link, err = s.deps.Nodes.link(node)
-	}
-	if err == nil {
-		sendCtx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-		err = link.ServeDomains(sendCtx, table)
-		cancel()
-	}
-	if err != nil {
+	// As in readApps, ctx may have ended.
+	if err := n.ServeDomains(ctx, s.table(context.WithoutCancel(ctx), node)); err != nil {
 		s.deps.Log.Warn("send an App Node its Domains", "node", node, "err", err)
 	}
 }
 
-// nodeDomains is every Domain added App Node node serves (Node): those
-// of the Apps live there, routed, and those of the Apps not live
-// anywhere whose Project is there, for their Certificates only. The
-// caller holds changing.
-func (s *Serving) nodeDomains(ctx context.Context, node string) ([]NodeDomain, error) {
-	apps, err := s.deps.Apps.ListApps(ctx)
-	if err != nil {
-		return nil, err
-	}
+// table is every Domain App Node node serves (Node): those of the Apps
+// live there, routed, and those of the Apps not live anywhere whose
+// Project is there, for their Certificates only. A Domain that's off gets
+// no route. The caller holds changing.
+func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	table := []NodeDomain{}
-	for _, app := range apps {
+	for _, app := range s.apps {
 		if s.Node(ctx, app) != node {
 			continue
 		}
@@ -118,7 +106,7 @@ func (s *Serving) nodeDomains(ctx context.Context, node string) ([]NodeDomain, e
 			table = append(table, nd)
 		}
 	}
-	return table, nil
+	return table
 }
 
 // Reached serves added App Node id's Domains once its Node agent has

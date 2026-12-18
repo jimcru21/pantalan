@@ -158,6 +158,12 @@ func (noCertificates) Discard(context.Context, string, domain.CertificateAuthori
 	return "", nil
 }
 
+// appNodes is the lookup of the only App Node here, the first one.
+func (h *harness) appNodes() *service.AppNodes {
+	nodes := service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After))
+	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}, Health: h.health, Router: h.router, Certificates: noCertificates{}})
+}
+
 func (h *harness) wire() {
 	h.router = &fakeRouter{routes: map[string]string{}}
 	h.scheduler = &fakeScheduler{}
@@ -165,9 +171,9 @@ func (h *harness) wire() {
 	if h.builder != nil {
 		builder = h.builder
 	}
-	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, Router: h.router, Log: slog.New(slog.DiscardHandler)})
-	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, Certificates: noCertificates{}, Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
-	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
+	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, AppNodes: h.appNodes(), Log: slog.New(slog.DiscardHandler)})
+	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
+	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.serving.Follow(h.certs, h.dns)
 	h.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        h.store,
@@ -175,9 +181,9 @@ func (h *harness) wire() {
 		Source:      fakeSource{},
 		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
 		Runtime:     h.runtime,
-		Runtimes:    service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil), h.store, service.NodeDocker{Runtime: h.runtime}, nil),
+		AppNodes:    h.appNodes(),
 		Projects:    h.store,
-		Health:      h.health,
+		Turns:       service.NewTurns(time.Now, time.After),
 		Serving:     h.serving,
 		Scheduler:   h.scheduler,
 		DataDir:     h.dataDir,
@@ -218,8 +224,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	runtimes := service.NewRuntimes(service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil), h.store, service.NodeDocker{Runtime: h.runtime}, nil)
-	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, runtimes, nil).Create(context.Background(), name, "")
+	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, h.appNodes(), nil).Create(context.Background(), name, "")
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -395,7 +400,6 @@ type fakeRouter struct{ routes map[string]string }
 func (r *fakeRouter) SetRoute(host, _, upstream string)     { r.routes[host] = upstream }
 func (r *fakeRouter) SetRedirect(host, target string)       { r.routes[host] = "redirect:" + target }
 func (r *fakeRouter) RemoveRoute(host string)               { delete(r.routes, host) }
-func (*fakeRouter) RemoveRoutesTo(string)                   {}
 func (r *fakeRouter) ServeDashboard(host string)            { r.routes[host] = "dashboard" }
 func (*fakeRouter) TakeTraffic() map[string]service.Traffic { return nil }
 

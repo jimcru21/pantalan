@@ -212,7 +212,7 @@ type NodeLink interface {
 	Certificates
 }
 
-// NodeDomain is one Domain an added App Node serves: it routes to
+// NodeDomain is one Domain an App Node serves: it routes to
 // Upstream, or redirects to RedirectTo, or neither while its App isn't
 // live there or it is off; and gets its Certificate from Authority,
 // AuthorityNone when it gets none.
@@ -365,24 +365,12 @@ type BuildRequest struct {
 	// build on the Build Node has it pulled there.
 	Node    domain.Node
 	Runtime Runtime
-	// takeShare, when set, is called before Node's Docker is first used: it
-	// waits out a Node refresh there, and holds the next one off until the
-	// Deployment's run ends.
-	takeShare func(context.Context) error
+	// turns are the Deployment's: a build on the Build Node takes its own
+	// there, and the Deployment's on Node before it uses Node's Docker. The
+	// test build of a Node's setup has none.
+	turns *DeploymentTurns
 	// pulled, when set, is called once Node has the image, pulled there.
 	pulled func()
-	// pause stops the build time limit's clock until resume; nil stops
-	// none.
-	pause func() (resume func())
-}
-
-// waiting stops the build time limit's clock while the build waits,
-// until resume.
-func (r BuildRequest) waiting() (resume func()) {
-	if r.pause == nil {
-		return func() {}
-	}
-	return r.pause()
 }
 
 type Builder interface {
@@ -569,9 +557,6 @@ type Router interface {
 	SetRedirect(host, target string)
 	// RemoveRoute removes host's route, whether it proxies or redirects.
 	RemoveRoute(host string)
-	// RemoveRoutesTo removes every route to upstream, whatever its host.
-	// Redirects stay.
-	RemoveRoutesTo(upstream string)
 	// ServeDashboard serves the Dashboard at host, the Dashboard Domain:
 	// over HTTPS, and plain HTTP with a 308 to HTTPS. RemoveRoute stops it.
 	ServeDashboard(host string)

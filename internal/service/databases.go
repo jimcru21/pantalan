@@ -37,10 +37,10 @@ type DatabaseDeps struct {
 	Apps interface {
 		ListApps(ctx context.Context) ([]domain.App, error)
 	}
-	// Runtime is the first Node's, and Runtimes every App Node's: a
+	// Runtime is the first Node's, and AppNodes every App Node's: a
 	// Database runs on its Project's.
 	Runtime  Runtime
-	Runtimes *Runtimes
+	AppNodes *AppNodes
 	// AdminTools is told of each Database created, deleted or given a
 	// new password, so its Project's admin tool lists it as it is.
 	AdminTools *AdminToolService
@@ -51,12 +51,12 @@ type DatabaseDeps struct {
 	// Notifications records a Notification for each scheduled Backup that
 	// fails or can't start, and each out-of-memory kill; nil records none.
 	Notifications *NotificationService
-	// Upgrades waits for the Backups and restores running, and refuses
-	// new ones while an Upgrade runs; nil does neither.
-	Upgrades *UpgradeService
-	// Nodes has a Node refresh of an added App Node wait for the work on
-	// its Databases, and refuses new work there meanwhile.
+	// Nodes keep the App Nodes the Databases run on.
 	Nodes *NodeService
+	// Turns has a Node refresh of an added App Node wait for the work on
+	// its Databases, and an Upgrade for the Backups and restores running,
+	// and refuses new work meanwhile.
+	Turns *Turns
 	Log   *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
@@ -110,14 +110,14 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Database{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", db.ProjectID))
 	}
 	if err != nil {
 		return domain.Database{}, err
 	}
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -151,7 +151,7 @@ func (s *DatabaseService) runtimeOf(ctx context.Context, db domain.Database) (Ru
 // dockerOf is the Docker of the App Node db's Project runs on, as
 // runtimeOf.
 func (s *DatabaseService) dockerOf(ctx context.Context, db domain.Database) (NodeDocker, error) {
-	_, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	_, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	return d, err
 }
 
@@ -180,7 +180,7 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		release, err := s.deps.Nodes.tryShare(node) // no Node refresh runs yet
+		release, err := s.deps.Turns.DatabaseWork(node) // no Node refresh runs yet
 		if err != nil {
 			return err
 		}
@@ -239,11 +239,11 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -276,14 +276,14 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if size == db.Size {
 		return db, nil
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
 	if db.State == domain.DatabaseStopped {
 		return s.setSize(ctx, d.Runtime, db, size)
 	}
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -373,8 +373,8 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 }
 
 // launch runs run in the background as db's start, until it ends or an
-// action halts it, then calls release, which gives back the start's share
-// of its App Node's gate. s.runs.mu must be held.
+// action halts it, then calls release, which gives back the start's turn
+// on its App Node. s.runs.mu must be held.
 func (s *DatabaseService) launch(ctx context.Context, db domain.Database, release func(), run func(context.Context)) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
@@ -595,7 +595,7 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 	} else if err != nil {
 		return c, err
 	}
-	_, d, err := s.deps.Runtimes.Docker(ctx, p.NodeID)
+	_, d, err := s.deps.AppNodes.Docker(ctx, p.NodeID)
 	if err != nil {
 		return c, err
 	}

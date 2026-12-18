@@ -57,11 +57,11 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	done, err := s.beginWork(node, workBackup)
+	done, err := s.deps.Turns.Backup(node)
 	if err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
@@ -74,24 +74,6 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	return db, b, func() {
 		defer done()
 		s.takeBackup(d.Runtime, db, b)
-	}, nil
-}
-
-// beginWork starts work k, a Backup or a restore, on App Node n: an Upgrade
-// and a Node refresh of n wait for it until done. It is refused while
-// either runs, and while the Node refresh waits.
-func (s *DatabaseService) beginWork(n domain.Node, k work) (done func(), err error) {
-	release, err := s.deps.Nodes.tryShare(n)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.deps.Upgrades.begin(k); err != nil {
-		release()
-		return nil, err
-	}
-	return func() {
-		s.deps.Upgrades.end(k)
-		release()
 	}, nil
 }
 

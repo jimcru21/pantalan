@@ -15,10 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
-
-	"github.com/dustin/go-humanize"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -31,14 +28,17 @@ type DeployerDeps struct {
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
-	// Runtime is the first Node's, which builds when there is no Build
-	// Node; Runtimes every App Node's.
+	// Runtime is the first Node's, whose out-of-memory kills
+	// WatchOutOfMemory watches; AppNodes reach the App Node a Deployment
+	// runs on.
 	Runtime  Runtime
-	Runtimes *Runtimes
-	Health   HealthChecker
-	// Nodes reach an added App Node and run its health checks; nil runs
-	// everything on the first Node.
+	AppNodes *AppNodes
+	// Nodes say whether a Node whose Node agent connects is an App Node
+	// (Reached).
 	Nodes *NodeService
+	// Turns has a Deployment wait for an Upgrade and for a Node refresh of
+	// its App Node, and each of them for it.
+	Turns *Turns
 	// Serving is where each App's Domains are served: the Deployer tells
 	// it when an App goes live, moves with nothing live or is deleted.
 	Serving   *Serving
@@ -49,11 +49,8 @@ type DeployerDeps struct {
 	// Notifications records a Notification for each failed Deployment;
 	// nil records none.
 	Notifications *NotificationService
-	// Upgrades holds Deployments while an Upgrade waits or runs; nil
-	// holds none.
-	Upgrades *UpgradeService
-	DataDir  string // holds builds/ (scratch checkouts) and logs/
-	Log      *slog.Logger
+	DataDir       string // holds builds/ (scratch checkouts) and logs/
+	Log           *slog.Logger
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 	// BuildLimit is how long a Deployment may build, fetching and
@@ -180,7 +177,7 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	if err != nil {
 		return d.finish(ctx, &dep, err)
 	}
-	done, runErr := d.deps.Upgrades.deploying(ctx, logs)
+	done, runErr := d.deps.Turns.BuildAndStart(ctx, logs)
 	if runErr == nil {
 		defer done()
 		runErr = d.run(ctx, app, &dep, logs)
@@ -208,7 +205,7 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
 	// Still queued while it waits, so the wait isn't part of the build.
-	node, docker, err := d.deps.Runtimes.awaitProject(ctx, app.ProjectID, logs)
+	node, docker, err := d.deps.AppNodes.awaitProject(ctx, app.ProjectID, logs)
 	if err != nil {
 		return err
 	}
@@ -222,29 +219,19 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	release := func() {}
-	defer func() { release() }()
-	// takeShare takes a share of an added App Node's gate, just before its
-	// Docker is first used, so a Node refresh there waits for the run's end.
-	takeShare := func(ctx context.Context) error {
-		if !node.Added() {
-			return nil
-		}
-		done, err := d.deps.Nodes.takeShare(ctx, node.ID, "the App Node "+node.Name, logs)
-		if err == nil {
-			release = done
-		}
-		return err
-	}
-	pulled, err := d.building(ctx, app, dep, node, rt, logs, takeShare)
+	// It takes its turn on its App Node just before its Docker is first used,
+	// so a Node refresh there waits for the run's end.
+	turns := d.deps.Turns.OfDeployment(logs)
+	defer turns.Done()
+	pulled, err := d.building(ctx, app, dep, node, rt, logs, turns)
 	if err != nil {
 		return err
 	}
-	if !pulled && node.Added() {
-		if err := takeShare(ctx); err != nil {
+	if !pulled {
+		if err := turns.AppNode(ctx, node); err != nil {
 			return err
 		}
-		if err := d.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
+		if err := d.deps.AppNodes.sendImage(ctx, node, dep.Image, logs); err != nil {
 			return err
 		}
 	}
@@ -420,19 +407,14 @@ var errBuildLimit = errors.New("the build time limit passed")
 // builds its repository, within BuildLimit: one that runs longer is
 // stopped and fails with the time-limit message. pulled says rt has the
 // image: it pulled it, from the Image's registry or the Build Node's,
-// having called takeShare first, whose wait BuildLimit doesn't count.
-func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, takeShare func(context.Context) error) (pulled bool, err error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	clock := startBuildClock(d.deps.BuildLimit, func() { cancel(errBuildLimit) })
-	defer clock.timer.Stop()
-	take := func(ctx context.Context) error {
-		defer clock.pause()()
-		return takeShare(ctx)
-	}
+// having taken the turn on node first. BuildLimit doesn't count the time
+// the Deployment waits for its turns.
+func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, turns *DeploymentTurns) (pulled bool, err error) {
+	ctx, stop := turns.Limit(ctx, d.deps.BuildLimit, errBuildLimit)
+	defer stop()
 	if dep.BuildType != domain.BuildImage {
-		pulled, err = d.build(ctx, app, dep, node, rt, logs, clock, take)
-	} else if err = take(ctx); err == nil {
+		pulled, err = d.build(ctx, app, dep, node, rt, logs, turns)
+	} else if err = turns.AppNode(ctx, node); err == nil {
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
 		var digest string
@@ -461,86 +443,16 @@ func limitText(limit time.Duration) string {
 	return s
 }
 
-// buildClock times a Deployment's building stage against BuildLimit,
-// not counting the time it is paused: while it waits for the Build Node
-// or its App Node to be brought up to date, which is queueing, not
-// building.
-type buildClock struct {
-	timer *time.Timer
-
-	mu     sync.Mutex
-	left   time.Duration // of the limit, as of since
-	since  time.Time
-	paused time.Duration // in all
-}
-
-// startBuildClock starts a clock that calls out once limit has run.
-func startBuildClock(limit time.Duration, out func()) *buildClock {
-	return &buildClock{timer: time.AfterFunc(limit, out), left: limit, since: time.Now()}
-}
-
-// pause stops the clock until resume.
-func (c *buildClock) pause() (resume func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.timer.Stop() {
-		return func() {} // the limit has passed
-	}
-	at := time.Now()
-	c.left -= at.Sub(c.since)
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.since = time.Now()
-		c.paused += c.since.Sub(at)
-		c.timer.Reset(c.left)
-	}
-}
-
-// pausedFor is how long the clock has been paused, in all.
-func (c *buildClock) pausedFor() time.Duration {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.paused
-}
-
 // appRuntime is the Runtime of the App Node app's Project runs on.
 func (d *Deployer) appRuntime(ctx context.Context, app domain.App) (Runtime, error) {
-	_, docker, err := d.deps.Runtimes.Project(ctx, app.ProjectID)
+	_, docker, err := d.deps.AppNodes.Project(ctx, app.ProjectID)
 	return docker.Runtime, err
 }
 
 // runtimeOn is the Runtime of App Node id, "" being the first Node.
 func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
-	_, docker, err := d.deps.Runtimes.Docker(ctx, id)
+	_, docker, err := d.deps.AppNodes.Docker(ctx, id)
 	return docker.Runtime, err
-}
-
-// sendImage moves image, built into the first Node's Docker, to added App
-// Node node's, through Pantalan and its Node agent's link.
-func (d *Deployer) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
-	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
-	start := time.Now()
-	r, w := io.Pipe()
-	saved := make(chan error, 1)
-	go func() {
-		err := d.deps.Runtime.SaveImage(ctx, image, w)
-		w.CloseWithError(err)
-		saved <- err
-	}()
-	var sent atomic.Int64
-	err := to.LoadImage(ctx, counted{r, &sent})
-	r.CloseWithError(err) // a load that stopped early stops the save
-	if err := errors.Join(<-saved, err); err != nil {
-		return fmt.Errorf("send the image to the App Node %s: %w", node.Name, err)
-	}
-	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
-		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
-	// A rollback builds again, so the first Node has no use for its copy.
-	if err := d.deps.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
-		d.deps.Log.Warn("remove the image sent to an App Node", "image", image, "err", err)
-	}
-	return nil
 }
 
 // settlePeriod is how long the container of an App with no serving
@@ -559,7 +471,11 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	}
 	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
 		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
-		if err := d.waitHealthy(ctx, dep); err != nil {
+		node, err := d.deps.AppNodes.Reach(dep.NodeID)
+		if err == nil {
+			err = node.WaitHealthy(ctx, dep.Upstream)
+		}
+		if err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 		}
 		return nil
@@ -582,25 +498,11 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	return nil
 }
 
-// waitHealthy waits until dep's upstream answers HTTP: on the first Node
-// from here, and on an added App Node by its Node agent, since the
-// upstream is on that Node's loopback.
-func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error {
-	if domain.IsFirstNode(dep.NodeID) {
-		return d.deps.Health.Wait(ctx, dep.Upstream)
-	}
-	link, err := d.deps.Nodes.link(dep.NodeID)
-	if err != nil {
-		return err
-	}
-	return link.WaitHealthy(ctx, dep.Upstream)
-}
-
 // build fetches dep.Ref of dep's repository and builds it into
 // dep.Image as dep's Source says, recording the commit it built. pulled
 // says rt, node's Docker, has pulled it from the Build Node's registry,
-// having called takeShare first.
-func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, clock *buildClock, takeShare func(context.Context) error) (pulled bool, err error) {
+// having taken the turn on node first.
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, turns *DeploymentTurns) (pulled bool, err error) {
 	builder, ok := d.deps.Builders[dep.BuildType]
 	if !ok {
 		return false, fmt.Errorf("no builder for build type %q", dep.BuildType)
@@ -625,11 +527,11 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	req := BuildRequest{
 		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
-		Node: node, Runtime: rt, takeShare: takeShare, pulled: func() { pulled = true }, pause: clock.pause,
+		Node: node, Runtime: rt, turns: turns, pulled: func() { pulled = true },
 	}
-	start, paused := time.Now(), clock.pausedFor()
+	before := turns.Worked()
 	err = builder.Build(ctx, req)
-	took := time.Since(start) - (clock.pausedFor() - paused)
+	took := turns.Worked() - before
 	fmt.Fprintf(logs, "==> the build took %s\n", took.Round(100*time.Millisecond))
 	if err != nil {
 		return false, fmt.Errorf("build: %w", err)

@@ -32,8 +32,9 @@ type Deps struct {
 	// Databases runs the Projects' Databases.
 	Databases *service.DatabaseService
 	Deployer  *service.Deployer
-	// Runtimes are the App Nodes' Docker, for their containers' stats.
-	Runtimes *service.Runtimes
+	// AppNodes reach the App Nodes' Docker, for their containers' stats,
+	// and give each one's Public IP, for its Apps' A records.
+	AppNodes *service.AppNodes
 	AppLogs  *service.AppLogs
 	GitHub   *service.GitHubService
 	// Cloudflare is the Cloudflare Connection.

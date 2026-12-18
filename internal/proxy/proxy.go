@@ -115,18 +115,6 @@ func (p *Proxy) RemoveRoute(host string) {
 	delete(p.routes, strings.ToLower(host))
 }
 
-// RemoveRoutesTo removes every route to upstream, whatever its host.
-// Redirects stay.
-func (p *Proxy) RemoveRoutesTo(upstream string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for host, r := range p.routes {
-		if r.proxy != nil && r.upstream == upstream {
-			delete(p.routes, host)
-		}
-	}
-}
-
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {

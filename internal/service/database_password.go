@@ -29,13 +29,13 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	if err := s.refuseBusy(id); err != nil {
 		return err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return err
 	}
 	// A Node refresh cutting it off could leave the engine with a password
 	// Pantalan doesn't have.
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return err
 	}

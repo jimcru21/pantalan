@@ -1270,16 +1270,6 @@ func (r *fakeRouter) RemoveRoute(host string) {
 	delete(r.routes, host)
 }
 
-func (r *fakeRouter) RemoveRoutesTo(upstream string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for host, u := range r.routes {
-		if u == upstream {
-			delete(r.routes, host)
-		}
-	}
-}
-
 // ServeDashboard writes the Dashboard's route as "dashboard".
 func (r *fakeRouter) ServeDashboard(host string) {
 	r.mu.Lock()

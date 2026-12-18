@@ -120,11 +120,12 @@ hour, while it lasts.
    which kills the docker CLI and so the build on the Build Node too, and
    the Deployment fails with `the build took longer than 1h, its time
    limit`, its Notification sent and its build directory removed as for
-   any failure. Time queued doesn't count, in the queue or at a Node's
-   gate: the clock pauses while a build waits at the Build Node's behind
-   a Node refresh or a replacement of the pinned containers, or a
-   Deployment at its added App Node's behind a Node refresh, and the
-   took line leaves those waits out too.
+   any failure. Time queued doesn't count, in the queue or for a turn on a
+   Node: a build's wait for its turn on the Build Node behind a Node
+   refresh or a replacement of the pinned containers, or a Deployment's
+   for its turn on its added App Node behind a Node refresh. The limit and
+   the took line both read the time worked from the Deployment's turns
+   (`DeploymentTurns`, see Turns on a Node), which leaves those waits out.
    The Admin can cancel a Deployment while it is queued or building
    (`Deployer.Cancel`). A building one is stopped through the same
    context as the limit, with its own cause, so its build stops on the
@@ -155,7 +156,7 @@ hour, while it lasts.
    Deployer's clock and ask the Runtime whether it is still running. On
    failure, remove it. The old one keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
-   remove every route to the previous one, then mark the previous
+   which leaves no route to the previous one, then mark the previous
    deployment **superseded** and remove its container. Last, delete the
    files of each Volume that was removed when the new container started
    and still is.
@@ -209,7 +210,8 @@ the queue starts, so a restart never leaves a deployment stuck:
 - **queued** deployments are re-enqueued, oldest `created_at` first.
 - Each **live** deployment's upstream is re-read from Docker
   (`Runtime.Upstream`, i.e. `docker port`), saved if it changed, and its
-  route restored. If Docker can't say, the stored upstream is kept.
+  route restored. If Docker can't say, the stored upstream is kept. One on
+  an added App Node waits for its Node agent to connect (see App Nodes).
   That rebuilds where each App's Domains are served (`Serving`, see
   App Nodes), which `CertificateService.Recover` and then
   `DNSService.Recover` follow.
@@ -704,7 +706,7 @@ Dashboard shows as where to point its Domains' DNS.
   while a Node refresh upgrades its Docker.
 - **Waiting for the Node agent.** A Deployment to an added App Node first
   waits, still `queued`, for its agent as a build does for the Build
-  Node's (`NodeService.awaitAgent`, through `Runtimes.awaitProject`): up
+  Node's (`NodeService.awaitAgent`, through `AppNodes.awaitProject`): up
   to 30 s to connect, logging `==> waiting for the App Node <name>'s Node
   agent to connect`, then up to 2 minutes to replace itself with
   Pantalan's version, as both happen after an Upgrade. Otherwise it fails
@@ -713,52 +715,100 @@ Dashboard shows as where to point its Domains' DNS.
   limit doesn't count it. A cancel ends it at once, and a stop of Pantalan
   leaves the Deployment `queued` for the restart, as while an Upgrade
   holds it. Only Deployments wait.
-- **Waiting for a Node refresh.** A Deployment to an added App Node takes a
-  share of that Node's gate (`NodeService.takeShare`) just before it first
+- **Turns on a Node.** `service.Turns` alone knows who may work on each
+  Node, and when. Work that runs alone on its Node (a Node refresh, and the
+  replacement of the Build Node's pinned containers) starts once the work
+  already there has ended. Until it ends, a Deployment to that Node and a
+  build on it wait, and Database work is refused. A Node's turns are first
+  come, first served, so that holds from when the work that runs alone
+  starts to wait, and Nodes don't hold each other up. Callers say their kind
+  of work and its Node and get back a `done`. Nothing ever runs alone on the
+  Node Pantalan is installed on, so work there always starts at once and no
+  caller checks for it. A Deployment takes its turns on Nodes through one
+  `DeploymentTurns` (`Turns.OfDeployment`), which its build request carries
+  to the builder that builds on the Build Node. It measures the time the
+  Deployment has worked, which stands still while it waits for a turn, but
+  not while it waits for a Node agent: that wait is about reaching the Node.
+- **An Upgrade's turn.** `Turns` also knows who may work on the install: an
+  Upgrade runs alone on all of it. It starts once no Deployment builds or
+  starts and no Backup or restore runs (`Turns.Upgrade`); `UpgradeService`
+  only asks, and the Upgrades panel reads what a waiting one waits for from
+  the same counts (`Turns.UpgradeState`). From when it waits, a Deployment
+  waits before it builds (`Turns.BuildAndStart`), still `queued`, logging
+  `==> waiting for the Upgrade of Pantalan to end`. A Backup or a restore
+  takes its Node's turn and the Upgrade's in one call (`Turns.Backup`,
+  `Turns.Restore`): a waiting Upgrade waits for it too, and a running one
+  refuses it with a conflict. Other Database work is neither waited for nor
+  refused. Whether an Upgrade runs is the root runner's to say (its request
+  file is there), also after a restart, so a Deployment held by one looks
+  again every 10 s and goes on when a failed Upgrade leaves Pantalan up.
+- **Waiting for a Node refresh.** A Deployment takes its turn on its App
+  Node (`DeploymentTurns.AppNode`) just before it first
   uses its Docker: before the built image is sent or pulled there, or
-  before an Image App's pull. It gives the share back when its run ends,
+  before an Image App's pull. It gives the turn back when its run ends,
   however it ends. So a Node refresh there waits for the Deployments
   pulling, loading, starting or being health checked, but never for one
   still building elsewhere, and a Deployment that arrives while one runs or
   waits to waits behind it, logging `==> waiting for the App Node <name> to
   be brought up to date`. It waits while `building`, so a cancel ends the
-  wait at once. A Deployment may wait for its App Node's gate while its
-  build holds a share of the Build Node's, never the other way round, and a
-  Node refresh holds one Node's gate at a time, so they can't deadlock.
+  wait at once. A Deployment may wait for its turn on its App Node while its
+  build has one on the Build Node, never the other way round, and a
+  Node refresh runs on one Node at a time, so they can't deadlock.
 - **Databases and a Node refresh.** Work on a Database on an added App Node
-  holds a share of the same gate until it ends, however it ends: a Backup;
+  takes its turn there until it ends, however it ends: a Backup;
   a restore, its "Before restore" Backup included; a start (create, Start,
   Restart, a Size change, or one `Recover` watches again) until the
   Database is running or failed or another action ends the start; and a
   password change, which cut off could leave the engine with a password
-  Pantalan doesn't have. Unlike a Deployment it never waits for the gate,
+  Pantalan doesn't have. Unlike a Deployment it never waits for its turn,
   since Database actions run under one lock shared by every Database:
-  `NodeService.tryShare` refuses it with a conflict naming the Node while
+  `Turns.DatabaseWork` refuses it with a conflict naming the Node while
   a Node refresh runs or waits to, before anything is stored or a start
   already running is ended. `RunSchedule` skips a Backup so refused with a
   log line, as during an Upgrade, and its next check takes it. Letting new
   work in past a waiting Node refresh could put that off forever, so one
   behind a long Backup refuses work there for as long. Stop, Delete and the
-  admin tools take no share: each can be repeated.
-- **Runtimes.** `service.Runtimes` gives each App Node's `Runtime` (and
-  Usage reader): the first Node's Docker, or an added Node's Docker
-  reached through its Node agent's link (`Link.DialDocker`), made once
-  per Node. `Runtimes.Project` is a Project's. The Deployer, the
-  Databases, the admin tools, Usage and live stats all go through it; a
-  Node whose agent isn't connected fails at once with `ErrNotConnected`.
+  admin tools take no turn: each can be repeated.
+- **Reaching an App Node.** `service.AppNodes` is the one lookup of an App
+  Node, by ID (`Reach`), and alone picks between two adapters of `AppNode`
+  ([ADR 0020](adr/0020-modules-reach-an-app-node-through-one-seam.md)):
+  `localNode`, the ports of the Node Pantalan is installed on, and
+  `linkNode`, an added App Node through its Node agent's link. Behind it are
+  its Docker, the taking of an image built on the first Node, its
+  Certificates, the wait for a new Deployment's upstream
+  to answer, a connection to its loopback (for an admin tool), the serving
+  of its Domains, the Traffic its proxy counted and its Public IP. The Public IP the Admin set for an added App Node counts
+  while its Node agent isn't connected too, so it is asked through
+  `AppNodes.PublicIP`, not `Reach`. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
+  and Usage reader) with the Node as stored, and `AppNodes.Project` a
+  Project's; an added one's is reached through `Link.DialDocker` and made
+  once per Node. The Deployer, the Databases, the admin tools, Usage and
+  live stats all go through it. A Node whose agent isn't connected fails at
+  once with `ErrNotConnected`. `linkNode` gives its short calls
+  (`nodeReadTimeout`) 10 s, as both adapters do a read of all the App
+  Node's containers for Usage; waiting for an upstream, taking an image
+  and obtaining or requesting a Certificate have no such limit.
 - **Images.** Builds stay where they are (the first Node or the Build
   Node). An added App Node pulls an image built on the Build Node itself
   (see Pulls on an added App Node). One built on the first Node is sent to
   it: `docker save` there piped into `docker load` on the App Node, logged
   as `==> sending the image to the App Node <name>`, and removed from the
-  first Node.
-- **Domains.** Each added App Node's Node agent runs a proxy of its own on
-  ports 80 and 443 and gets its Domains' Certificates itself. Pantalan
-  sends it its whole table (`NodeDomain`s: the Domains of the Apps live
-  there, and those of its Projects' Apps not live anywhere, for their
-  Certificates) on each change and each time it connects, since it keeps
-  them in memory only. Health checks run on the Node, where the
-  upstream is on its loopback.
+  first Node (`AppNode.TakeImage`, which does nothing for that one).
+- **Domains.** `Serving` hands an App Node its whole table
+  (`NodeDomain`s: the Domains of the Apps live there, and those of its
+  Projects' Apps not live anywhere, for their Certificates) on each
+  change, the same way whichever Node it is (`AppNode.ServeDomains`).
+  It reads every App again for that; when they can't be listed, it makes
+  the table from the Apps as last read and the one that changed.
+  On the first Node, `localNode` turns the table into the proxy's routes
+  and redirects, and removes the ones of the table before that aren't in
+  it. It removes no other route, so the Dashboard Domain's, which
+  `DashboardDomainService` sets on the same proxy, stays. Each added App
+  Node's Node agent runs a proxy of its own on ports 80 and 443 and gets
+  its Domains' Certificates itself. `linkNode` sends it the table, and it
+  gets it again each time it connects, since it keeps it in memory only;
+  one that isn't connected is skipped until then. Health checks run on
+  the Node, where the upstream is on its loopback.
 - **Where a Domain is served.** `service.Serving` is the module that
   answers it, and updates what follows when it changes. Callers say
   what happened to an App: its Domains changed (`ChangeDomains`, from
@@ -849,7 +899,7 @@ they are its own), only the layers Pantalan's Node lacked. A failed push
 (BuildKit's error says `failed to push`) fails the build with `push the
 image to the Build Node's registry: ...`; a failed pull fails it with
 `pull the image from the Build Node <name>'s registry: ...`; neither
-falls back to `--load`. The pull runs inside the build's gate, and a
+falls back to `--load`. The pull runs inside the build's turn, and a
 Build Node removed while it builds takes no new connection, so that
 Deployment fails at its pull. Once the App Node has the image, every step
 is the same wherever it was built, so rollbacks, redeploys, deleting an
@@ -920,17 +970,18 @@ App Node as before.
   pinned, as buildx creates it on its pin; no registry container doesn't).
   When one differs from its pin, the build logs `==> bringing BuildKit and
   the registry on the Build Node <name> to Pantalan's versions, once the
-  builds running there end`, takes the Build Node's whole gate (the
-  one a Node refresh takes: running builds end first, new ones wait, logging `==> waiting for
+  builds running there end`, and then, alone on the Build Node as a Node
+  refresh is (running builds end first, new ones wait, logging `==> waiting for
   the Build Node to be brought up to date`), runs `buildx rm --keep-state`
   and creates the builder again with the same name, so the next build
   starts BuildKit on the pin with the cache volume it had; the registry's
   container is removed and created again, keeping its volume. A failed
   replacement fails the build.
 - **Node refresh** (`NodeService.RunRefreshes`). On its own daily tick
-  each ready, connected added Node, one at a time, takes its whole gate
-  (builds on the Build Node, and Deployments and Database work using an App
-  Node's Docker, each hold a share), has its Node agent upgrade Docker's packages (`/upgrade-docker`)
+  each ready, connected added Node, one at a time, waits its turn to run
+  alone there (`Turns.Alone`, once the builds on the Build Node, or the
+  Deployments and Database work using an App Node's Docker, have ended),
+  has its Node agent upgrade Docker's packages (`/upgrade-docker`)
   and, on the Build Node, then replaces the pinned containers that differ
   from their pins as above. `POST /api/v1/nodes/{id}/refresh` queues the
   same for the Build Node on that worker, so it never runs twice at once.
@@ -1263,7 +1314,7 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `AppNodes` (the lookup of an App Node, the one Pantalan is installed on or an added one, to do there all that Pantalan does on one: see "Reaching an App Node"), `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |

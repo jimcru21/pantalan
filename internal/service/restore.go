@@ -36,11 +36,11 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.Runtimes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
 	if err != nil {
 		return domain.Database{}, err
 	}
-	done, err := s.beginWork(node, workRestore)
+	done, err := s.deps.Turns.Restore(node)
 	if err != nil {
 		return domain.Database{}, err
 	}

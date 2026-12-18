@@ -3,7 +3,9 @@ package httpapi_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,6 +136,61 @@ func TestChangingOrRemovingTheDashboardDomainStopsServingTheOldHostnameAndDelete
 	if _, held, _ := s.certs.Held(t.Context(), "new.test", domain.AuthorityLetsEncrypt); held {
 		t.Error("the removed hostname's Certificate is still held")
 	}
+}
+
+func TestTheDashboardDomainStaysServedWhileAnAppOnTheFirstNodeChangesGoesLiveAndIsDeleted(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("shop")
+	live := func(when string) {
+		t.Helper()
+		if _, status, failure := s.deployed(app); status != "live" {
+			t.Fatalf("%s: the Deployment = %s %q, want live", when, status, failure)
+		}
+	}
+	// The App had the hostname first: its route is the Dashboard's from
+	// then on, and no change of the App's may take it along.
+	s.mustAddDomain(app, "dash.test")
+	live("with dash.test the App's")
+	if route := s.router.table()["dash.test"]; route == "" || route == "dashboard" {
+		t.Fatalf("route of dash.test while it is the App's = %q, want the App", route)
+	}
+	if got := s.removeDomain(app, "dash.test"); got.status != http.StatusOK {
+		t.Fatalf("remove dash.test from the App = %d %q, want 200", got.status, got.body)
+	}
+	if got := s.setDashboardDomain("dash.test"); got.status != http.StatusOK {
+		t.Fatalf("set the Dashboard Domain = %d %q, want 200", got.status, got.body)
+	}
+
+	// wantRoutes checks that the proxy serves the Dashboard and, beside
+	// it, the hostnames given and nothing else.
+	wantRoutes := func(when string, hostnames ...string) {
+		t.Helper()
+		routes := s.router.table()
+		if routes["dash.test"] != "dashboard" {
+			t.Errorf("%s: route of the Dashboard Domain = %q, want the Dashboard", when, routes["dash.test"])
+		}
+		delete(routes, "dash.test")
+		if got := slices.Sorted(maps.Keys(routes)); !slices.Equal(got, hostnames) {
+			t.Errorf("%s: the proxy routes %v beside it, want %v", when, got, hostnames)
+		}
+	}
+	s.mustAddDomain(app, "www.test")
+	wantRoutes("after adding a Domain", "shop.example.test", "www.test")
+	if got := s.setEnabled(app, "www.test", false); got.status != http.StatusOK {
+		t.Fatalf("turn www.test off = %d %q, want 200", got.status, got.body)
+	}
+	wantRoutes("after turning a Domain off", "shop.example.test")
+	live("again")
+	wantRoutes("after going live", "shop.example.test")
+	if got := s.removeDomain(app, "shop.example.test"); got.status != http.StatusOK {
+		t.Fatalf("remove shop.example.test = %d %q, want 200", got.status, got.body)
+	}
+	wantRoutes("after removing a Domain")
+	s.mustAddDomain(app, "shop.example.test")
+	if got := s.do(http.MethodDelete, "/api/v1/apps/"+app, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("delete the App = %d %q, want 204", got.status, got.body)
+	}
+	wantRoutes("after deleting the App")
 }
 
 func TestAFailedDashboardCertificateShowsItsErrorCanBeRetriedAndNotifiesOnceAnHour(t *testing.T) {

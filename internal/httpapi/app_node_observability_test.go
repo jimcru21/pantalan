@@ -7,6 +7,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // What the Dashboard shows about running Apps and Databases comes back
@@ -84,6 +85,33 @@ func TestTheTrafficAnAddedAppNodesProxyCountsIsTakenFromItEachMinute(t *testing.
 	u := s.usage("/api/v1/apps/"+app+"/usage", "1h")
 	if first, second := u.Buckets[58], u.Buckets[59]; val(first.Requests) != 2 || val(first.Errors) != 0 || val(second.Requests) != 1 {
 		t.Errorf("requests = %v then %v (%v 5xx), want 2 then 1, as node-b's proxy counted them", val(first.Requests), val(second.Requests), val(first.Errors))
+	}
+}
+
+func TestAnAppsTrafficOnTwoAppNodesInAMinuteAddsUpWithTheSlowestP95(t *testing.T) {
+	s := newSeam(t)
+	node, _, agent := s.readyAppNode("node-b")
+	s.onNode(node)
+	s.backendOn(node)
+	app := s.createApp("shop")
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	}
+	agent.waitServes("shop.example.test", http.StatusOK)
+	s.usageMinute() // takes what waiting for it counted
+	agent.request("shop.example.test")
+	s.router.served(app, service.Traffic{Requests: 3, Errors: 1, P95: time.Hour})
+	s.usageMinute()
+	agent.cut() // node-b's is not taken: only the first Node's counts
+	s.router.served(app, service.Traffic{Requests: 2, P95: time.Second})
+	s.usageMinute()
+
+	u := s.usage("/api/v1/apps/"+app+"/usage", "1h")
+	if both := u.Buckets[58]; val(both.Requests) != 4 || val(both.Errors) != 1 || val(both.P95Ms) != 3600000 {
+		t.Errorf("the minute on both Nodes = %v requests, %v 5xx, p95 %v ms, want 4, 1 and the first Node's hour", val(both.Requests), val(both.Errors), val(both.P95Ms))
+	}
+	if first := u.Buckets[59]; val(first.Requests) != 2 || val(first.Errors) != 0 || val(first.P95Ms) != 1000 {
+		t.Errorf("the minute node-b couldn't be reached = %v requests, %v 5xx, p95 %v ms, want the first Node's 2, 0 and 1000", val(first.Requests), val(first.Errors), val(first.P95Ms))
 	}
 }
 
