@@ -275,7 +275,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
-	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
@@ -308,14 +308,13 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Scheduler:     e.Queue,
 		Projects:      store,
 		Notifications: notifications,
-		Upgrades:      upgrades,
 		DataDir:       e.DataDir,
 		Log:           log,
 		After:         e.SettleAfter,
 		BuildLimit:    e.BuildLimit,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, Runtimes: runtimes, Nodes: nodes, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Upgrades: upgrades, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, Runtimes: runtimes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and

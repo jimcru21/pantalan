@@ -51,13 +51,11 @@ type DatabaseDeps struct {
 	// Notifications records a Notification for each scheduled Backup that
 	// fails or can't start, and each out-of-memory kill; nil records none.
 	Notifications *NotificationService
-	// Upgrades waits for the Backups and restores running, and refuses
-	// new ones while an Upgrade runs; nil does neither.
-	Upgrades *UpgradeService
 	// Nodes keep the App Nodes the Databases run on.
 	Nodes *NodeService
 	// Turns has a Node refresh of an added App Node wait for the work on
-	// its Databases, and refuses new work there meanwhile.
+	// its Databases, and an Upgrade for the Backups and restores running,
+	// and refuses new work meanwhile.
 	Turns *Turns
 	Log   *slog.Logger
 	// Now and After are the clock a start is watched by; nil means

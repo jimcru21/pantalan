@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -82,11 +81,12 @@ const requestPoll = 10 * time.Second
 const upgradeTimeout = 30 * time.Minute
 
 // UpgradeService knows the newest Release, kept in memory, and asks the
-// root runner for an Upgrade once the work it waits for has ended.
+// root runner for an Upgrade when its turn comes, which Turns knows.
 type UpgradeService struct {
 	releases      Releases
 	settings      UpgradeSettings
 	notifications *NotificationService
+	turns         *Turns
 	// version is the running binary's: a Release, or (devel).
 	version string
 	now     func() time.Time
@@ -99,22 +99,19 @@ type UpgradeService struct {
 
 	mu   sync.Mutex
 	last ReleaseCheck
-	// waiting is the Release an Upgrade waits to go to, "" when none
-	// waits; work is what runs now.
-	waiting string
-	work    UpgradeWork
-	// changed is closed, and replaced, when waiting ends.
-	changed chan struct{}
 }
 
 type UpgradeDeps struct {
 	Releases      Releases
 	Settings      UpgradeSettings
 	Notifications *NotificationService
+	// Turns has an Upgrade wait for the work a restart would cut short,
+	// and hold or refuse new work; it is told here whether one runs.
+	Turns *Turns
 	// Version is the running binary's: a Release, or (devel).
 	Version string
 	Now     func() time.Time
-	// After times a held Deployment's look at the request; nil is
+	// After times the looks at whether the root runner is done; nil is
 	// time.After.
 	After   func(time.Duration) <-chan time.Time
 	Log     *slog.Logger
@@ -128,7 +125,9 @@ func NewUpgradeService(d UpgradeDeps) *UpgradeService {
 	if d.After == nil {
 		d.After = time.After
 	}
-	return &UpgradeService{releases: d.Releases, settings: d.Settings, notifications: d.Notifications, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir, unit: d.Unit, changed: make(chan struct{})}
+	s := &UpgradeService{releases: d.Releases, settings: d.Settings, notifications: d.Notifications, turns: d.Turns, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir, unit: d.Unit}
+	s.turns.FollowUpgrades(s.running, s.after)
+	return s
 }
 
 // cantUpgrade says why this install can't Upgrade from the Dashboard, ""
@@ -145,15 +144,11 @@ func (s *UpgradeService) cantUpgrade() domain.CantUpgrade {
 
 // Status is what the Upgrades panel shows.
 func (s *UpgradeService) Status(ctx context.Context) (UpgradeStatus, error) {
-	st := UpgradeStatus{Running: s.version, CantUpgrade: s.cantUpgrade(), State: domain.UpgradeIdle}
+	st := UpgradeStatus{Running: s.version, CantUpgrade: s.cantUpgrade()}
 	s.mu.Lock()
-	st.Check, st.WaitingFor = s.last, s.work
-	if s.waiting != "" {
-		st.State = domain.UpgradeWaiting
-	} else if s.running() {
-		st.State = domain.UpgradeRunning
-	}
+	st.Check = s.last
 	s.mu.Unlock()
+	st.State, st.WaitingFor = s.turns.UpgradeState()
 	st.Newer = domain.NewerRelease(st.Check.Latest, s.version)
 	var err error
 	if st.Last, err = s.lastUpgrade(); err != nil {
@@ -176,7 +171,8 @@ func (s *UpgradeService) hasRunner() bool {
 // running says whether an Upgrade is asked for and not yet done: the
 // request is there until the root runner ends. A request older than
 // upgradeTimeout the runner will never end: it is dropped, and the
-// Upgrade recorded as failed, so it holds nothing up.
+// Upgrade recorded as failed, so it holds nothing up. Only s.turns calls
+// it, one call at a time.
 func (s *UpgradeService) running() bool {
 	path := filepath.Join(s.dataDir, UpgradeRequestFile)
 	fi, err := os.Lstat(path)
@@ -205,104 +201,32 @@ func (s *UpgradeService) running() bool {
 // RequestUpgrade Upgrades to the newest Release found once no Deployment
 // builds or starts and no Backup or restore runs: until then it waits,
 // and Deployments queue behind it. It returns domain.ErrConflict when it
-// can't: see refuse.
+// can't: see upgradeTo and Turns.Upgrade.
 func (s *UpgradeService) RequestUpgrade() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.refuse(); err != nil {
+	release, err := s.upgradeTo()
+	if err != nil {
 		return err
 	}
-	s.waiting = s.last.Latest
-	return s.startIfIdle()
+	return s.turns.Upgrade(
+		func() error { return s.writeRequest(release) },
+		func(err error) { s.log.Error("request the Upgrade", "err", err) })
 }
 
-// refuse says why no Upgrade can start now, nil when one can. s.mu must
-// be held.
-func (s *UpgradeService) refuse() error {
+// upgradeTo is the Release an Upgrade would go to, or why this install
+// can't Upgrade or has none to go to.
+func (s *UpgradeService) upgradeTo() (string, error) {
 	switch s.cantUpgrade() {
 	case domain.CantUpgradeDevel:
-		return fmt.Errorf("%w: a development build can't be Upgraded", domain.ErrConflict)
+		return "", fmt.Errorf("%w: a development build can't be Upgraded", domain.ErrConflict)
 	case domain.CantUpgradeNoUnit:
-		return fmt.Errorf("%w: this install can't Upgrade from the Dashboard until the installer runs once by hand", domain.ErrConflict)
-	}
-	switch {
-	case !domain.NewerRelease(s.last.Latest, s.version):
-		return fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
-	case s.waiting != "" || s.running():
-		return fmt.Errorf("%w: an Upgrade is waiting or running already", domain.ErrConflict)
-	}
-	return nil
-}
-
-// startIfIdle asks the root runner for the waiting Upgrade once nothing
-// it waits for runs. s.mu must be held.
-func (s *UpgradeService) startIfIdle() error {
-	if s.waiting == "" || s.work != (UpgradeWork{}) {
-		return nil
-	}
-	release := s.waiting
-	s.waiting = ""
-	close(s.changed)
-	s.changed = make(chan struct{})
-	return s.writeRequest(release)
-}
-
-// deploying holds a Deployment while an Upgrade waits or runs, saying so
-// in logs, then counts it as building until done. It returns ctx's error
-// if ctx ends first. A nil s holds nothing.
-func (s *UpgradeService) deploying(ctx context.Context, logs io.Writer) (done func(), err error) {
-	if s == nil {
-		return func() {}, nil
-	}
-	for said := false; ; said = true {
-		s.mu.Lock()
-		if s.waiting == "" && !s.running() {
-			s.work.Builds++
-			s.mu.Unlock()
-			return func() { s.end(workBuild) }, nil
-		}
-		changed := s.changed
-		s.mu.Unlock()
-		if !said {
-			fmt.Fprintln(logs, "==> waiting for the Upgrade of Pantalan to end")
-		}
-		select {
-		case <-changed:
-		case <-s.after(requestPoll):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
-// begin counts work k starting; it returns errUpgrading once an Upgrade
-// runs, since the restart would cut the work short. A nil s counts
-// nothing.
-func (s *UpgradeService) begin(k work) error {
-	if s == nil {
-		return nil
+		return "", fmt.Errorf("%w: this install can't Upgrade from the Dashboard until the installer runs once by hand", domain.ErrConflict)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.running() {
-		return errUpgrading
+	if !domain.NewerRelease(s.last.Latest, s.version) {
+		return "", fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
 	}
-	*s.work.count(k)++
-	return nil
-}
-
-// end counts work k ended, and starts a waiting Upgrade if that was the
-// last work it waited for. A nil s counts nothing.
-func (s *UpgradeService) end(k work) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	*s.work.count(k)--
-	if err := s.startIfIdle(); err != nil {
-		s.log.Error("request the Upgrade", "err", err)
-	}
+	return s.last.Latest, nil
 }
 
 // writeRequest writes the request the root runner watches for.
@@ -416,18 +340,14 @@ func (s *UpgradeService) RunChecks(ctx context.Context, ticks <-chan time.Time) 
 
 // busy says whether an Upgrade waits or runs.
 func (s *UpgradeService) busy() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.waiting != "" || s.running()
+	state, _ := s.turns.UpgradeState()
+	return state != domain.UpgradeIdle
 }
 
 // upgradeAutomatically asks for an Upgrade to the newest Release found,
 // when automatic Upgrades are on and it can.
 func (s *UpgradeService) upgradeAutomatically(ctx context.Context, check ReleaseCheck) {
-	s.mu.Lock()
-	refused := s.refuse()
-	s.mu.Unlock()
-	if check.Error != "" || refused != nil {
+	if _, err := s.upgradeTo(); check.Error != "" || err != nil || s.busy() {
 		return
 	}
 	on, err := s.settings.AutomaticUpgrades(ctx)

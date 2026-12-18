@@ -21,13 +21,14 @@ import (
 // waited for too, until the Upgrade runs, which refuses it. An Upgrade
 // neither waits for other Database work nor refuses it.
 //
-// Other work runs alone on its Node: a Node refresh, and putting the Build Node's pinned containers
-// back on their pins. It starts once the work already there has ended, and
-// until it ends new work on that Node waits (a Deployment, a build) or is
-// refused (Database work). A Node's turns are first come, first served, so
-// that holds from when the work that runs alone starts to wait; Nodes don't
-// hold each other up. Nothing ever runs alone on the Node Pantalan is
-// installed on, so work there always starts at once.
+// Other work runs alone on its Node: a Node refresh, and putting the Build
+// Node's pinned containers back on their pins. It starts once the work
+// already there has ended, and until it ends new work on that Node waits (a
+// Deployment, a build) or is refused (Database work). A Node's turns are
+// first come, first served, so that holds from when the work that runs alone
+// starts to wait; Nodes don't hold each other up. Nothing but an Upgrade
+// ever runs alone on the Node Pantalan is installed on, so no Node refresh
+// holds work there.
 type Turns struct {
 	mu    sync.Mutex
 	gates map[string]*semaphore.Weighted // by Node ID; see wholeGate
