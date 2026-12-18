@@ -796,6 +796,8 @@ Dashboard shows as where to point its Domains' DNS.
   (`NodeDomain`s: the Domains of the Apps live there, and those of its
   Projects' Apps not live anywhere, for their Certificates) on each
   change, the same way whichever Node it is (`AppNode.ServeDomains`).
+  It reads every App again for that; when they can't be listed, it makes
+  the table from the Apps as last read and the one that changed.
   On the first Node, `localNode` turns the table into the proxy's routes
   and redirects, and removes the ones of the table before that aren't in
   it. It removes no other route, so the Dashboard Domain's, which
