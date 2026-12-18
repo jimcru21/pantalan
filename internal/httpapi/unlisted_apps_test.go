@@ -92,6 +92,28 @@ func TestADeletedAppIsNoLongerServedWhileTheAppsCantBeListed(t *testing.T) {
 	s.wantRoutes("after deleting shop", map[string]string{"blog.example.test": blogUp})
 }
 
+func TestAStartListsTheAppsNoMoreOftenForMoreLiveApps(t *testing.T) {
+	s := newSeam(t)
+	store := s.onListedApps()
+	s.liveApp("one")
+	startLists := func() int64 {
+		before := store.lists.Load()
+		s.restart()
+		return store.lists.Load() - before
+	}
+	forOne := startLists()
+
+	s.liveApp("two")
+	s.liveApp("three")
+
+	if forThree := startLists(); forThree != forOne {
+		t.Errorf("a start with 3 live Apps listed the Apps %d times, one with 1 listed them %d times: want the same", forThree, forOne)
+	}
+	if routes := s.router.table(); len(routes) != 3 {
+		t.Errorf("routes after the start = %v, want the 3 Apps'", routes)
+	}
+}
+
 // A hostname an App gave up while the Apps couldn't be listed is free to
 // be the Dashboard's: no later change of an App's takes its route along.
 func TestAHostnameRemovedWhileTheAppsCantBeListedStaysTheDashboardsOnceItIs(t *testing.T) {

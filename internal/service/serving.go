@@ -243,8 +243,7 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	defer s.changing.Unlock()
 	now := liveAt(dep)
 	s.set(app.ID, now)
-	s.readApps(context.Background(), app)
-	// shortcut: reads every App again for each one restored; hand the table over once, after the last, if startup gets slow with hundreds of Apps.
+	s.apps[app.ID] = app // just read: listing every App for each one would add up
 	s.handOver(context.Background(), now.node)
 }
 
