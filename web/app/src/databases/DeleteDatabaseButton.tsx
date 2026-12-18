@@ -59,7 +59,10 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
             <ul className="m-0 grid list-disc gap-1 pl-5">
               <li>its container, so Apps can no longer reach it,</li>
               <li>
-                its volume, and with it all its data, and its settings{hasBackups ? "," : "."}
+                {db.persistence === false
+                  ? "its data and its settings"
+                  : "its volume, and with it all its data, and its settings"}
+                {hasBackups ? "," : "."}
               </li>
               {hasBackups && (
                 <li>

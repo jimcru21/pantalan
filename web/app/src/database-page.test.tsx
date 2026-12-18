@@ -404,6 +404,18 @@ describe("deleting a Database", () => {
     expect(calls.some((c) => c.path.endsWith("/backups"))).toBe(false);
   });
 
+  it("names no volume for a Database with Persistence off, which has none", async () => {
+    const { user } = await openPage(
+      "/databases/db1/settings",
+      databasePageApi(aRedisDatabase({ persistence: false })),
+    );
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete main-db?" });
+
+    expect(dialog).toHaveAccessibleDescription(/its data and its settings\./);
+    expect(dialog).not.toHaveAccessibleDescription(/volume/);
+  });
+
   it("deletes it and returns to its Project's page", async () => {
     const { user, dialog, calls } = await openDialog();
 
