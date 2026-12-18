@@ -88,11 +88,10 @@ type CertificateService struct {
 	apps          AppRepository
 	projects      ProjectRepository
 	notifications *NotificationService
-	certs         Certificates
 	connections   CloudflareConnections
 	cloudflare    Cloudflare
 	dns           *DNSService
-	nodes         *NodeService
+	appNodes      *AppNodes
 	serving       *Serving
 	log           *slog.Logger
 	now           func() time.Time
@@ -145,11 +144,9 @@ type certificateRequest struct {
 
 type CertificateDeps struct {
 	Apps AppRepository
-	// Certificates are the first Node's; Nodes reach an added App Node's,
-	// through its Node agent.
-	Certificates Certificates
-	Nodes        *NodeService
-	Log          *slog.Logger
+	// AppNodes reach each App Node's Certificates.
+	AppNodes *AppNodes
+	Log      *slog.Logger
 	// Now and After are the clock retries and expiry are timed by; nil
 	// means time.Now and time.After.
 	Now   func() time.Time
@@ -177,7 +174,7 @@ type CertificateDeps struct {
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, certs: deps.Certificates, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, nodes: deps.Nodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, stopping: deps.Stopping, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, appNodes: deps.AppNodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, stopping: deps.Stopping, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -256,13 +253,11 @@ func (c *CertificateService) queue(hostname string) (start, done func()) {
 // certificatesOn is App Node node's Certificates, nil while it can't be
 // reached.
 func (c *CertificateService) certificatesOn(node string) Certificates {
-	if domain.IsFirstNode(node) {
-		return c.certs
-	}
-	if !c.nodes.Connected(node) {
+	n, err := c.appNodes.Reach(node)
+	if err != nil {
 		return nil
 	}
-	return nodeCertificates{nodes: c.nodes, id: node}
+	return n
 }
 
 // Track takes up d, a Domain of app, as it is stored now, on the App
@@ -845,67 +840,4 @@ func (c *CertificateService) fill(app *domain.App) {
 			app.Domains[i].Certificate = domain.Certificate{Status: domain.CertificateNone}
 		}
 	}
-}
-
-// nodeCertificates are added App Node id's Certificates, reached through
-// its Node agent's link while it is connected.
-type nodeCertificates struct {
-	nodes *NodeService
-	id    string
-}
-
-func (c nodeCertificates) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
-	link, err := c.nodes.link(c.id)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return link.Obtain(ctx, hostname, authority)
-}
-
-func (c nodeCertificates) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
-	link, err := c.nodes.link(c.id)
-	if err != nil {
-		return time.Time{}, false, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Held(ctx, hostname, authority)
-}
-
-func (c nodeCertificates) Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
-	link, err := c.nodes.link(c.id)
-	if err != nil {
-		return nil, err
-	}
-	return link.Request(ctx, hostname, authority)
-}
-
-func (c nodeCertificates) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
-	link, err := c.nodes.link(c.id)
-	if err != nil {
-		return time.Time{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Install(ctx, hostname, authority, chain)
-}
-
-func (c nodeCertificates) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
-	link, err := c.nodes.link(c.id)
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Discard(ctx, hostname, authority)
-}
-
-func (c nodeCertificates) Forget(ctx context.Context, hostname string) error {
-	link, err := c.nodes.link(c.id)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-	defer cancel()
-	return link.Forget(ctx, hostname)
 }

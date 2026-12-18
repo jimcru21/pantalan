@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -17,6 +18,9 @@ type AppNode interface {
 	// Docker is its Docker; an error when an added App Node's couldn't be
 	// made.
 	Docker() (NodeDocker, error)
+	// Certificates are its own (ADR 0006): requested, held and forgotten
+	// there.
+	Certificates
 }
 
 // NodeDocker is an App Node's Docker as the services use it: the
@@ -46,8 +50,9 @@ type AppNodeDeps struct {
 	Nodes *NodeService
 	// Projects say which App Node a Project runs on.
 	Projects ProjectRepository
-	// Docker is the first Node's.
-	Docker NodeDocker
+	// Docker and Certificates are the first Node's.
+	Docker       NodeDocker
+	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
 }
@@ -55,7 +60,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker},
+		local:       localNode{docker: deps.Docker, Certificates: deps.Certificates},
 		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
 	}
 }
@@ -132,13 +137,16 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 // from here.
 type localNode struct {
 	docker NodeDocker
+	Certificates
 }
 
 func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
 
 // linkNode is added App Node id, reached through its Node agent's link
 // as it is at each call: one made while the Node agent isn't connected
-// fails at once (ErrNotConnected).
+// fails at once (ErrNotConnected). A short call is given up after
+// nodeReadTimeout, set here and by no caller; obtaining a Certificate or
+// requesting its key is not one, and runs until its caller's ctx ends.
 type linkNode struct {
 	appNodes *AppNodes
 	id       string
@@ -165,4 +173,60 @@ func (n linkNode) Docker() (NodeDocker, error) {
 		a.made[n.id] = d
 	}
 	return d, nil
+}
+
+func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {
+	link, err := n.link()
+	if err != nil {
+		return time.Time{}, err
+	}
+	return link.Obtain(ctx, hostname, authority)
+}
+
+func (n linkNode) Held(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, bool, error) {
+	link, err := n.link()
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Held(ctx, hostname, authority)
+}
+
+func (n linkNode) Request(ctx context.Context, hostname string, authority domain.CertificateAuthority) ([]byte, error) {
+	link, err := n.link()
+	if err != nil {
+		return nil, err
+	}
+	return link.Request(ctx, hostname, authority)
+}
+
+func (n linkNode) Install(ctx context.Context, hostname string, authority domain.CertificateAuthority, chain []byte) (time.Time, error) {
+	link, err := n.link()
+	if err != nil {
+		return time.Time{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Install(ctx, hostname, authority, chain)
+}
+
+func (n linkNode) Discard(ctx context.Context, hostname string, authority domain.CertificateAuthority) (string, error) {
+	link, err := n.link()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Discard(ctx, hostname, authority)
+}
+
+func (n linkNode) Forget(ctx context.Context, hostname string) error {
+	link, err := n.link()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.Forget(ctx, hostname)
 }
