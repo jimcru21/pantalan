@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// Change password: an SQL statement run inside the Database's container,
-// then the new value stored.
+// Change password: a command run inside the Database's container, then the
+// new value stored.
 
 // changePassword POSTs password to the Database's password route.
 func (s *seam) changePassword(id, password string) response {

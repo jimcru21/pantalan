@@ -1094,11 +1094,16 @@ network or a read of its volume.
   with it. RDB snapshots are off either way, and `maxmemory` is 75% of the
   Size's memory, the rest being Redis's own overhead. `redis-cli` exits 0
   even when Redis refuses it or is still loading its data, so the health check passes only on the
-  answer `PONG`. It has no Backups: their routes refuse it
-  (`databaseWithBackups`) and `RunSchedule` skips it. It has no admin tool
-  either, and no password change yet. `maxclients` is the Size's
-  connections, Pantalan's own commands included, so at the limit its usage
-  query is refused too and the minute has no connections or data size.
+  answer `PONG`. A password change is `CONFIG SET requirepass`, with no
+  restart; the container's command line keeps the password it was started
+  with, so the command also writes the new one to a file inside the
+  container, which Redis includes when Docker starts that container again
+  (a Crash, a restart of the Node). The next container has the stored
+  password on its command line and no such file. It has no Backups: their
+  routes refuse it (`databaseWithBackups`) and `RunSchedule` skips it. It
+  has no admin tool either. `maxclients` is the Size's connections,
+  Pantalan's own commands included, so at the limit its usage query is
+  refused too and the minute has no connections or data size.
 - **States.** Starting, running, stopped and failed are stored. A start
   runs in the background on the service's clock: the health check every
   second until it passes, failed with the last 20 Database Log lines once

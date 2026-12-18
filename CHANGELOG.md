@@ -19,8 +19,9 @@ a minor release may break the API.
   (every Backup route answers `409`), no admin tool, no username and no
   database name. `POST /api/v1/databases` takes `persistence`
   (`true` or `false`), required for Redis and refused for the other
-  engines. Its Usage shows its open connections and, as its data size,
-  the memory its data takes. Changing its password isn't available yet.
+  engines. Changing its password doesn't restart it, so with Persistence
+  off it keeps its data. Its Usage shows its open connections and, as its
+  data size, the memory its data takes.
 - The Admin can cancel a Deployment while it is queued or building,
   from its Deployment Log or its page, or with
   `POST /api/v1/apps/{id}/deployments/{deployment-id}/cancel`. Its
