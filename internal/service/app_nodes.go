@@ -3,11 +3,17 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/dustin/go-humanize"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -23,6 +29,9 @@ type AppNode interface {
 	// WaitHealthy waits until upstream, on its loopback, answers HTTP
 	// (HealthChecker).
 	WaitHealthy(ctx context.Context, upstream string) error
+	// DialLoopback opens a connection to upstream, on its loopback, which
+	// lasts until it is closed; ctx only dials it.
+	DialLoopback(ctx context.Context, upstream string) (net.Conn, error)
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
@@ -53,6 +62,7 @@ type AppNodes struct {
 	projects    ProjectRepository
 	local       localNode
 	addedDocker func(id string) (NodeDocker, error)
+	log         *slog.Logger
 
 	mu   sync.Mutex
 	made map[string]NodeDocker // added App Nodes', by Node ID
@@ -73,13 +83,14 @@ type AppNodeDeps struct {
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
+	Log         *slog.Logger
 }
 
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
 		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
-		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
+		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
 
@@ -161,6 +172,37 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 	return n, d, nil
 }
 
+// sendImage has App Node node's Docker, to, hold image, built into the
+// first Node's: it is sent to an added one, through Pantalan and its Node
+// agent's link, and taken from the first Node.
+func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, to Runtime, image string, logs io.Writer) error {
+	if !node.Added() {
+		return nil // it is there already
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s\n", node.Name)
+	start := time.Now()
+	r, w := io.Pipe()
+	saved := make(chan error, 1)
+	go func() {
+		err := a.local.docker.Runtime.SaveImage(ctx, image, w)
+		w.CloseWithError(err)
+		saved <- err
+	}()
+	var sent atomic.Int64
+	err := to.LoadImage(ctx, counted{r, &sent})
+	r.CloseWithError(err) // a load that stopped early stops the save
+	if err := errors.Join(<-saved, err); err != nil {
+		return fmt.Errorf("send the image to the App Node %s: %w", node.Name, err)
+	}
+	fmt.Fprintf(logs, "==> sending the image to the App Node %s took %s: %s\n", node.Name,
+		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(sent.Load())))
+	// A rollback builds again, so the first Node has no use for its copy.
+	if err := a.local.docker.Runtime.RemoveImage(context.WithoutCancel(ctx), image); err != nil {
+		a.log.Warn("remove the image sent to an App Node", "image", image, "err", err)
+	}
+	return nil
+}
+
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
@@ -178,6 +220,10 @@ func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
 
 func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 	return n.health.Wait(ctx, upstream)
+}
+
+func (n localNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "tcp", upstream)
 }
 
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
@@ -223,19 +269,14 @@ func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
 // fails at once (ErrNotConnected). A short call is given up after
 // nodeReadTimeout, set here and by no caller. Waiting for an upstream, and
 // obtaining or requesting a Certificate, may take long: they run until
-// their caller's ctx ends.
+// their caller's ctx ends. A connection to its loopback lasts until it is
+// closed.
 type linkNode struct {
 	appNodes *AppNodes
 	id       string
 }
 
-func (n linkNode) link() (NodeLink, error) {
-	link, err := n.appNodes.nodes.link(n.id)
-	if err != nil {
-		return nil, fmt.Errorf("Node %s can't be reached: %w", n.id, ErrNotConnected)
-	}
-	return link, nil
-}
+func (n linkNode) link() (NodeLink, error) { return n.appNodes.nodes.link(n.id) }
 
 func (n linkNode) Docker() (NodeDocker, error) {
 	a := n.appNodes
@@ -258,6 +299,10 @@ func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
 		return err
 	}
 	return link.WaitHealthy(ctx, upstream)
+}
+
+func (n linkNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
+	return n.appNodes.nodes.DialLoopback(ctx, n.id, upstream)
 }
 
 func (n linkNode) TakeTraffic(ctx context.Context) (map[string]Traffic, error) {
