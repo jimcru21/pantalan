@@ -299,24 +299,31 @@ describe("the Database's Usage tab", () => {
     );
   });
 
-  it("charts its open connections against its Size's maximum, and its data size", async () => {
-    const usage: DatabaseUsage = {
-      range: "1h",
-      step_seconds: 60,
-      buckets: withQueries(buckets(60, 60, { 50: [0.1, 2 ** 20], 58: [0.1, 2 ** 20] }), {
-        50: [12, 3 * 2 ** 20],
-        58: [7, 5 * 2 ** 20],
-      }),
-      max_connections: 50,
-      crashes: [],
-    };
-    renderApp("/databases/db1/usage", { api: databaseApi(usage) });
+  it.each([
+    ["PostgreSQL", aDatabase()],
+    ["Redis, Persistence on,", aRedisDatabase()],
+    ["Redis, Persistence off,", aRedisDatabase({ persistence: false })],
+  ])(
+    "charts a %s Database's open connections against its Size's maximum, and its data size",
+    async (_, db) => {
+      const usage: DatabaseUsage = {
+        range: "1h",
+        step_seconds: 60,
+        buckets: withQueries(buckets(60, 60, { 50: [0.1, 2 ** 20], 58: [0.1, 2 ** 20] }), {
+          50: [12, 3 * 2 ** 20],
+          58: [7, 5 * 2 ** 20],
+        }),
+        max_connections: 50,
+        crashes: [],
+      };
+      renderApp("/databases/db1/usage", { api: databaseApi(usage, db) });
 
-    const connections = await chart("Connections");
-    expect(connections.region).toHaveTextContent("Highest 12 of 50");
-    expect(connections.region).toHaveTextContent("Dashed: the most its Size accepts");
-    expect((await chart("Data size")).region).toHaveTextContent("Latest 5.0 MiB");
-  });
+      const connections = await chart("Connections");
+      expect(connections.region).toHaveTextContent("Highest 12 of 50");
+      expect(connections.region).toHaveTextContent("Dashed: the most its Size accepts");
+      expect((await chart("Data size")).region).toHaveTextContent("Latest 5.0 MiB");
+    },
+  );
 
   it("leaves both out of the summaries while no query has answered", async () => {
     const usage: DatabaseUsage = {
@@ -330,22 +337,6 @@ describe("the Database's Usage tab", () => {
 
     expect((await chart("Connections")).region).toHaveTextContent("No reading yet");
     expect((await chart("Data size")).region).toHaveTextContent("No reading yet");
-  });
-
-  it("charts a Redis Database's memory and CPU only", async () => {
-    const usage: DatabaseUsage = {
-      range: "1h",
-      step_seconds: 60,
-      buckets: withQueries(buckets(60, 60, { 59: [0.1, 200 * 2 ** 20] }), {}),
-      max_connections: 30,
-      crashes: [],
-    };
-    renderApp("/databases/db1/usage", { api: databaseApi(usage, aRedisDatabase()) });
-
-    expect((await chart("Memory")).region).toHaveTextContent("Highest 200.0 MiB of 1.0 GiB");
-    expect((await chart("CPU")).region).toHaveTextContent("Average 10.0%");
-    expect(screen.queryByRole("region", { name: "Connections" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Data size" })).not.toBeInTheDocument();
   });
 });
 

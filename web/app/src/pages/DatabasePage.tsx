@@ -351,8 +351,7 @@ export function DatabaseLogsTab() {
 
 /**
  * The Usage tab: the Database's CPU, memory and connections over a range,
- * against its Size, and the size of its data. A Redis Database's
- * connections and data size aren't read yet.
+ * against its Size, and the size of its data.
  */
 export function DatabaseUsageTab() {
   const db = useDb();
@@ -362,16 +361,14 @@ export function DatabaseUsageTab() {
       query={useDatabaseUsage(db.id, range)}
       range={range}
       onRange={setRange}
-      more={(usage) =>
-        db.engine !== EngineRedis && (
-          <DatabaseCharts
-            buckets={usage.buckets}
-            step={usage.step_seconds}
-            maxConnections={usage.max_connections}
-            crashes={usage.crashes}
-          />
-        )
-      }
+      more={(usage) => (
+        <DatabaseCharts
+          buckets={usage.buckets}
+          step={usage.step_seconds}
+          maxConnections={usage.max_connections}
+          crashes={usage.crashes}
+        />
+      )}
     />
   );
 }

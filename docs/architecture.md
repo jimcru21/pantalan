@@ -509,8 +509,9 @@ bytes its data takes, from one query a minute in its container through
 `Runtime.Exec` (ADR 0008): `service.DatabaseUsageCommand` (PostgreSQL:
 client backends in `pg_stat_activity` and `pg_database_size` summed;
 MariaDB: `Threads_connected` and data plus index length from
-`information_schema`; the query's own connection left out; none for
-Redis yet), parsed by
+`information_schema`; Redis: `connected_clients` and, as its data is in
+memory, `used_memory` beyond `used_memory_startup` from `INFO`; the
+query's own connection left out), parsed by
 `service.ParseDatabaseUsage`. A failed query is logged, not notified,
 and leaves both empty; one exec costs about 70 ms of the Database's CPU,
 so it runs every minute.
@@ -1100,7 +1101,9 @@ network or a read of its volume.
   (a Crash, a restart of the Node). The next container has the stored
   password on its command line and no such file. It has no Backups: their
   routes refuse it (`databaseWithBackups`) and `RunSchedule` skips it. It
-  has no admin tool either, and no usage query yet.
+  has no admin tool either. `maxclients` is the Size's connections,
+  Pantalan's own commands included, so at the limit its usage query is
+  refused too and the minute has no connections or data size.
 - **States.** Starting, running, stopped and failed are stored. A start
   runs in the background on the service's clock: the health check every
   second until it passes, failed with the last 20 Database Log lines once

@@ -160,9 +160,9 @@ func TestPersistenceIsAbsentFromThePostgreSQLAndMariaDBDatabasesJSON(t *testing.
 }
 
 // runningRedis creates a Redis Database named main and waits for it to run.
-func (s *seam) runningRedis() string {
+func (s *seam) runningRedis(overrides ...string) string {
 	s.t.Helper()
-	return s.runningDatabaseFrom(redisBody(s.project(), "main"))
+	return s.runningDatabaseFrom(redisBody(s.project(), "main", overrides...))
 }
 
 func TestARedisDatabaseStopsStartsRestartsAndChangesSizeOnItsVolumeAndIsDeletedWithIt(t *testing.T) {
@@ -412,18 +412,34 @@ func TestARedisDatabasesPasswordChangeIsRefusedUnlessItRunsAndRedisTakesIt(t *te
 	}
 }
 
-func TestARedisDatabasesUsageIsItsCPUAndMemoryOnly(t *testing.T) {
-	s := newSeam(t)
-	id := s.runningRedis()
-	s.docker.change(func(d *fakeDocker) {
-		d.summary.Containers = []nodeinfo.Container{{ID: "c-db", State: "running", Labels: map[string]string{domain.DatabaseLabel: id}}}
-		d.stats = map[string]nodeinfo.ContainerStats{"c-db": {MemUsed: 50 << 20, MemLimit: 256 << 20}}
-	})
-	s.runtime.execAnswers(0, "12 3000000\n")
-	s.usageMinute()
+func TestARedisDatabasesUsageHasItsOpenConnectionsAndDataSizeWithPersistenceOnAndOff(t *testing.T) {
+	for _, persistence := range []string{"true", "false"} {
+		t.Run(persistence, func(t *testing.T) {
+			s := newSeam(t)
+			id := s.runningRedis("persistence", persistence, "size", `"medium"`)
+			s.docker.change(func(d *fakeDocker) {
+				d.summary.Containers = []nodeinfo.Container{{ID: "c-db", State: "running", Labels: map[string]string{domain.DatabaseLabel: id}}}
+				d.stats = map[string]nodeinfo.ContainerStats{"c-db": {MemUsed: 50 << 20, MemLimit: 512 << 20}}
+			})
+			s.runtime.execAnswers(0, "12 3000000\n")
+			s.usageMinute()
 
-	b := s.usage("/api/v1/databases/"+id+"/usage", "1h").Buckets[59]
-	if val(b.MemoryUsed) != 50<<20 || val(b.Connections) != -1 || val(b.DataBytes) != -1 {
-		t.Errorf("the minute = %v memory, %v connections, %v bytes; want 50 MiB and neither of the others", val(b.MemoryUsed), val(b.Connections), val(b.DataBytes))
+			for _, rng := range []string{"1h", "7d"} {
+				u := s.usage("/api/v1/databases/"+id+"/usage", rng)
+				b := u.Buckets[len(u.Buckets)-1]
+				if u.MaxConnections != 50 || val(b.Connections) != 12 || val(b.DataBytes) != 3000000 || val(b.MemoryUsed) != 50<<20 {
+					t.Errorf("%s: the last group = %v of %d connections, %v bytes, %v memory; want 12 of 50, 3000000 and 50 MiB",
+						rng, val(b.Connections), u.MaxConnections, val(b.DataBytes), val(b.MemoryUsed))
+				}
+			}
+		})
+	}
+}
+
+func TestARedisDatabasesSizeCountsInItsNodesCommittedMemory(t *testing.T) {
+	s := newSeam(t)
+	s.runningRedis("size", `"medium"`)
+	if got := s.get(capacityOf(s.project()), withToken(adminToken)); field(t, got, "committed_memory") != float64(512<<20) {
+		t.Errorf("GET capacity = %d %q, want the Medium Redis Database's 512 MB committed", got.status, got.body)
 	}
 }
