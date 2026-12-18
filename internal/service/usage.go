@@ -283,13 +283,16 @@ func (u *UsageService) readAddedNodes(ctx context.Context, at time.Time, nodes [
 // up the minute's points.
 const nodeReadTimeout = 10 * time.Second
 
-// readsOn are the IDs of the App Nodes to read Usage on: the first Node,
-// and each of nodes that is an added App Node whose Node agent is
-// connected.
+// readsOn are the IDs of the App Nodes to read Usage on: each of nodes
+// that can be reached, and the first Node even when they couldn't be
+// listed.
 func (u *UsageService) readsOn(nodes []domain.Node) []string {
 	ids := []string{domain.FirstNodeID}
 	for _, n := range nodes {
-		if n.Added() && n.Role == domain.NodeRoleApp && u.deps.Nodes.Connected(n.ID) {
+		if n.Role != domain.NodeRoleApp || slices.Contains(ids, n.ID) {
+			continue
+		}
+		if _, err := u.appNodes.Reach(n.ID); err == nil {
 			ids = append(ids, n.ID)
 		}
 	}
