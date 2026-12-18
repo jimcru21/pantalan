@@ -2,11 +2,14 @@ package docker
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -17,7 +20,8 @@ const busyboxDigest = "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d
 // call per line, to calls in the returned directory, and the entries of
 // the --config directory it was given, if any, to config. A pull prints
 // what docker pull does and fails, as the registry would, when
-// FAKE_PULL_ERROR is set; image inspect answers busybox's RepoDigests. A
+// FAKE_PULL_ERROR is set, once the file FAKE_PULL_HELD names, if any,
+// exists; image inspect answers busybox's RepoDigests. A
 // login saves its stdin to stdin and writes a config.json into the
 // --config directory, or fails when FAKE_LOGIN_ERROR is set.
 func fakeDocker(t *testing.T) (r *Runtime, dir string) {
@@ -34,6 +38,7 @@ if [ "$3" = login ]; then
 fi
 case "$3 $4" in
 "pull "*)
+	while [ -n "$FAKE_PULL_HELD" ] && [ ! -e "$FAKE_PULL_HELD" ]; do sleep 0.02; done
 	echo "latest: Pulling from library/busybox"
 	[ -n "$FAKE_PULL_ERROR" ] && { echo "$FAKE_PULL_ERROR" >&2; exit 1; }
 	echo "Digest: ` + busyboxDigest + `"
@@ -47,8 +52,9 @@ esac
 	}
 	t.Setenv("FAKE_DIR", dir)
 	t.Setenv("FAKE_PULL_ERROR", "")
+	t.Setenv("FAKE_PULL_HELD", "")
 	t.Setenv("FAKE_LOGIN_ERROR", "")
-	return &Runtime{bin: bin}, dir
+	return &Runtime{bin: bin, pulling: make(chan struct{}, 1)}, dir
 }
 
 func read(t *testing.T, path string) string {
@@ -109,6 +115,45 @@ func TestAPullIsAnonymousWithAThrowawayConfigThenTaggedAndTheSourceUntagged(t *t
 	}
 	if !strings.Contains(logs.String(), "Digest: "+busyboxDigest) {
 		t.Errorf("logs = %q, want the pull's output", logs.String())
+	}
+}
+
+func TestAPullWaitingForAnotherStopsWhenItsContextEnds(t *testing.T) {
+	r, dir := fakeDocker(t)
+	gate := filepath.Join(dir, "gate")
+	t.Setenv("FAKE_PULL_HELD", gate)
+	first := make(chan error, 1)
+	go func() {
+		_, err := r.Pull(t.Context(), "busybox", service.RegistryLogin{}, "pantalan/app1:dep1", &bytes.Buffer{})
+		first <- err
+	}()
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(read(t, filepath.Join(dir, "calls")), " pull busybox"); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first pull never started")
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	second := make(chan error, 1)
+	go func() {
+		_, err := r.Pull(ctx, "nginx", service.RegistryLogin{}, "pantalan/app2:dep2", &bytes.Buffer{})
+		second <- err
+	}()
+	cancel()
+
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the second Pull = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the second pull still waits for the first 5s after its context ended")
+	}
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; err != nil {
+		t.Errorf("the first Pull = %v, want it done", err)
 	}
 }
 

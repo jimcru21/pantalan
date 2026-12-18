@@ -80,6 +80,15 @@ func recordingRegistry(t *testing.T) (addr string, asked func() []registryReques
 	}
 }
 
+// nodeBAndItsSecret is readyAppNode for node-b, with its Node's secret.
+func (s *seam) nodeBAndItsSecret() (id, secret string) {
+	s.t.Helper()
+	id, secret = s.addAppNode()
+	s.startNodeAgent(secret, "node-b", withDocker(newFakeNodeDocker(s.t).socket))
+	s.nodeInList(id, `{"id":"`+id+`","name":"node-b"}`)
+	return id, secret
+}
+
 // askRegistry sends method path to Pantalan's registry route with a Node's
 // secret, as its Node agent passes its Docker's requests on.
 func (s *seam) askRegistry(method, path, secret string) response {
@@ -93,9 +102,7 @@ func TestPantalanPassesOnOnlyReadsOfTheAppBeingPulledFromItsAppNodeWhileThePullR
 	buildID, buildSecret := s.addBuildNode()
 	s.startNodeAgent(buildSecret, "build-1", withDocker(newFakeNodeDocker(t).socket))
 	s.nodeInList(buildID, readyNode(buildID, "build-1"))
-	node, secret := s.addAppNode()
-	s.startNodeAgent(secret, "node-b", withDocker(newFakeNodeDocker(t).socket))
-	s.nodeInList(node, `{"id":"`+node+`","name":"node-b"}`)
+	node, secret := s.nodeBAndItsSecret()
 	_, otherSecret := s.addAppNode()
 	s.onNode(node)
 	app, other := s.createApp("shop"), s.createApp("blog")
@@ -405,9 +412,7 @@ func TestAReadOfTheRegistryStillRunningWhenItsPullEndsIsCutOff(t *testing.T) {
 	t.Cleanup(zot.Close)
 	s := newSeam(t, withBuildNodeRegistry(zot.Listener.Addr().String(), freeLoopbackAddr(t)))
 	s.readyBuildNode("build-1")
-	node, secret := s.addAppNode()
-	s.startNodeAgent(secret, "node-b", withDocker(newFakeNodeDocker(t).socket))
-	s.nodeInList(node, `{"id":"`+node+`","name":"node-b"}`)
+	node, secret := s.nodeBAndItsSecret()
 	s.onNode(node)
 	held := s.appNode(node).holdPulls()
 	app := s.createApp("shop")

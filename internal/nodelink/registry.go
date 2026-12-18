@@ -76,7 +76,7 @@ func (a *Agent) relayRegistry(w http.ResponseWriter, r *http.Request) {
 // registry passes r, a request of node's Docker for path, on to the Build
 // Node's registry, as part of a pull running there.
 func (e Endpoint) registry(w http.ResponseWriter, r *http.Request, node domain.Node, path string) {
-	pull, ok := e.Nodes.RegistryPull(node, r.Method, path)
+	pull, ok := e.Nodes.AuthorizePull(node, r.Method, path)
 	if !ok {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return

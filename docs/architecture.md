@@ -808,10 +808,10 @@ image to the Build Node's registry: ...`; a failed pull fails it with
 `pull the image from the Build Node <name>'s registry: ...`; neither
 falls back to `--load`. The pull runs inside the build's gate, and a
 Build Node removed while it builds takes no new connection, so that
-Deployment fails at its pull. The Deployer and its steps after the
-build are unchanged, so rollbacks, redeploys, deleting an App and
-`PANTALAN_WORKERS` behave as before; an Image is pulled on the App Node
-as before.
+Deployment fails at its pull. Once the App Node has the image, every step
+is the same wherever it was built, so rollbacks, redeploys, deleting an
+App and `PANTALAN_WORKERS` behave as before; an Image is pulled on the
+App Node as before.
 
 - **Pulls on an added App Node.** Its Docker pulls the image itself, so it
   never lands on Pantalan's Node. The pull first waits for the App Node's
@@ -823,7 +823,7 @@ as before.
   each request on to `/node-agent/registry/v2/...` on the Dashboard
   listener, over HTTPS with the pinned key and its Node's secret, and
   `nodelink.Endpoint` passes it to the registry through the Build Node's
-  link, without the secret. `NodeService.RegistryPull` decides what may
+  link, without the secret. `NodeService.AuthorizePull` decides what may
   pass, as the registry has no auth: only `GET` and `HEAD`, only from a
   ready App Node a pull is running on, only that App's repository and the
   version check (`/v2/`); the rest gets 403, and what still runs when the

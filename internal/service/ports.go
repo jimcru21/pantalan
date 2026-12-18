@@ -182,7 +182,7 @@ type NodeLink interface {
 	// RelayRegistry has an added App Node's Node agent listen at addr, a
 	// free port of its Node's loopback, until ctx ends, and pass each
 	// request there on to Pantalan, for the Build Node's registry (see
-	// RegistryPull).
+	// NodeService.AuthorizePull).
 	RelayRegistry(ctx context.Context) (addr string, err error)
 	// Read is what the Node agent reads of its Node now.
 	Read(ctx context.Context) (NodeAgentReading, error)
