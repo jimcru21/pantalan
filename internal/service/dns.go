@@ -31,9 +31,8 @@ type DNSService struct {
 	projects      ProjectRepository
 	connections   CloudflareConnections
 	cloudflare    Cloudflare
-	nodes         *NodeService
+	appNodes      *AppNodes
 	serving       *Serving
-	firstNodeIP   func() string
 	notifications *NotificationService
 	after         func(time.Duration) <-chan time.Time
 	stopping      <-chan struct{}
@@ -67,10 +66,8 @@ type DNSDeps struct {
 	Projects    ProjectRepository
 	Connections CloudflareConnections
 	Cloudflare  Cloudflare
-	// Nodes read an added App Node's Public IP; FirstNodeIP is the first
-	// Node's, "" while unknown.
-	Nodes       *NodeService
-	FirstNodeIP func() string
+	// AppNodes are asked for their Public IPs.
+	AppNodes *AppNodes
 	// Serving says which App Node serves a Domain.
 	Serving *Serving
 	// Notifications records a Notification for each failed write; nil
@@ -88,7 +85,7 @@ func NewDNSService(deps DNSDeps) *DNSService {
 		deps.After = time.After
 	}
 	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
-		nodes: deps.Nodes, serving: deps.Serving, firstNodeIP: deps.FirstNodeIP, notifications: deps.Notifications, after: deps.After,
+		appNodes: deps.AppNodes, serving: deps.Serving, notifications: deps.Notifications, after: deps.After,
 		stopping: deps.Stopping, log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{}}
 }
 
@@ -104,7 +101,7 @@ func (s *DNSService) Recover(ctx context.Context) error {
 	return s.keepEach(ctx, func(app domain.App, d domain.Domain) {
 		switch {
 		case d.ManualDNSRecord:
-		case s.publicIP(ctx, s.serving.Node(ctx, app)) != "":
+		case s.appNodes.PublicIP(ctx, s.serving.Node(ctx, app)) != "":
 			s.Keep(ctx, d.Hostname)
 		case s.marked(ctx, d.Hostname):
 			s.set(d.Hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
@@ -243,7 +240,7 @@ func (s *DNSService) plan(ctx context.Context, node, hostname string) (dnsPlan, 
 	if !ok || err != nil {
 		return dnsPlan{}, ok, err
 	}
-	p := dnsPlan{conn: conn, zone: zone, ip: s.publicIP(ctx, node)}
+	p := dnsPlan{conn: conn, zone: zone, ip: s.appNodes.PublicIP(ctx, node)}
 	if p.ip == "" {
 		return dnsPlan{}, true, errors.New("its App Node's Public IP is unknown")
 	}
@@ -597,22 +594,6 @@ func (s *DNSService) zone(ctx context.Context, hostname string) (domain.Cloudfla
 	}
 	zone, ok := conn.Zone(hostname)
 	return conn, zone, ok, nil
-}
-
-// publicIP is the Public IP of App Node node, "" while it is unknown.
-func (s *DNSService) publicIP(ctx context.Context, node string) string {
-	if domain.IsFirstNode(node) {
-		if s.firstNodeIP == nil {
-			return ""
-		}
-		return s.firstNodeIP()
-	}
-	n, err := s.nodes.Get(ctx, node)
-	if err != nil {
-		return ""
-	}
-	_, read := s.nodes.Status(ctx, n)
-	return cmp.Or(n.PublicIPOverride, read.PublicIP)
 }
 
 // set records how hostname's record stands; nil when it is the Admin's.

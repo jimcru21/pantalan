@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -23,6 +24,9 @@ type AppNode interface {
 	WaitHealthy(ctx context.Context, upstream string) error
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
+	// PublicIP is its Public IP, "" while it is unknown; ask it through
+	// AppNodes.PublicIP.
+	PublicIP(ctx context.Context) string
 	// Certificates are its own (ADR 0006): requested, held and forgotten
 	// there.
 	Certificates
@@ -55,11 +59,12 @@ type AppNodeDeps struct {
 	Nodes *NodeService
 	// Projects say which App Node a Project runs on.
 	Projects ProjectRepository
-	// Docker, Health, Traffic and Certificates are the first Node's,
-	// which its adapter is built from.
+	// Docker, Health, Traffic, PublicIP and Certificates are the first
+	// Node's, which its adapter is built from; a nil PublicIP is unknown.
 	Docker       NodeDocker
 	Health       HealthChecker
 	Traffic      TrafficCounter
+	PublicIP     interface{ IP() string }
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
@@ -68,7 +73,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, health: deps.Health, traffic: deps.Traffic, Certificates: deps.Certificates},
+		local:       localNode{docker: deps.Docker, health: deps.Health, traffic: deps.Traffic, publicIP: deps.PublicIP, Certificates: deps.Certificates},
 		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
 	}
 }
@@ -86,6 +91,16 @@ func (a *AppNodes) Reach(id string) (AppNode, error) {
 		return nil, err
 	}
 	return n, nil
+}
+
+// PublicIP is App Node id's Public IP, "" while it is unknown. Unlike
+// what Reach gives, it is asked of an added App Node whose Node agent
+// isn't connected too: the one the Admin set counts all the same.
+func (a *AppNodes) PublicIP(ctx context.Context, id string) string {
+	if domain.IsFirstNode(id) {
+		return a.local.PublicIP(ctx)
+	}
+	return linkNode{appNodes: a, id: id}.PublicIP(ctx)
 }
 
 // Project is the App Node the Project with ID projectID runs on, and its
@@ -144,9 +159,10 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
-	docker  NodeDocker
-	health  HealthChecker
-	traffic TrafficCounter
+	docker   NodeDocker
+	health   HealthChecker
+	traffic  TrafficCounter
+	publicIP interface{ IP() string }
 	Certificates
 }
 
@@ -158,6 +174,13 @@ func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
 	return n.traffic.TakeTraffic(), nil
+}
+
+func (n localNode) PublicIP(context.Context) string {
+	if n.publicIP == nil {
+		return ""
+	}
+	return n.publicIP.IP()
 }
 
 // linkNode is added App Node id, reached through its Node agent's link
@@ -210,6 +233,19 @@ func (n linkNode) TakeTraffic(ctx context.Context) (map[string]Traffic, error) {
 	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
 	defer cancel()
 	return link.TakeTraffic(ctx)
+}
+
+// PublicIP is the one the Admin set, or else the one its Node agent
+// reports: unknown while it isn't connected or replaces itself. Status
+// gives the reading up after nodeReadTimeout.
+func (n linkNode) PublicIP(ctx context.Context) string {
+	nodes := n.appNodes.nodes
+	node, err := nodes.Get(ctx, n.id)
+	if err != nil {
+		return ""
+	}
+	_, read := nodes.Status(ctx, node)
+	return cmp.Or(node.PublicIPOverride, read.PublicIP)
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {

@@ -173,7 +173,7 @@ func (h *harness) wire() {
 	}
 	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, Router: h.router, Log: slog.New(slog.DiscardHandler)})
 	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
-	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
+	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.serving.Follow(h.certs, h.dns)
 	h.deployer = service.NewDeployer(service.DeployerDeps{
 		Apps:        h.store,
