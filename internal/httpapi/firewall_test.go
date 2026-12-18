@@ -106,6 +106,31 @@ func (u *fakeUFW) Add(ctx context.Context, rule, note string) error {
 	return nil
 }
 
+// Insert adds a rule as ufw insert does: before the one place counts to, or
+// after the rest for 0. ufw leaves it out, without failing, when one that
+// differs only in its action or note is there.
+func (u *fakeUFW) Insert(ctx context.Context, place int, rule, note string) error {
+	if place == 0 {
+		return u.Add(ctx, rule, note)
+	}
+	if err := u.start(ctx, rule); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if place > len(u.rules) {
+		return fmt.Errorf("ufw insert %d %s: exit status 1: ERROR: Invalid position '%d'", place, rule, place)
+	}
+	printed := "ufw " + rule
+	if note != "" {
+		printed += " comment '" + note + "'"
+	}
+	if !slices.ContainsFunc(u.rules, func(r string) bool { return whatItIsAbout(r) == whatItIsAbout(printed) }) {
+		u.rules = slices.Insert(u.rules, place-1, printed)
+	}
+	return nil
+}
+
 // Delete deletes a rule as ufw does, which says nothing of one that isn't there.
 func (u *fakeUFW) Delete(ctx context.Context, rule string) error {
 	if err := u.start(ctx, rule); err != nil {

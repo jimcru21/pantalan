@@ -1,7 +1,13 @@
-// What changes a Node's Firewall: opening a port, and closing a rule.
-import { useRef, useState, type FormEvent } from "react";
-import type { FirewallRule, RequiredPort } from "@/api/generated/domain";
-import { useCloseRule, useOpenPort } from "@/api/nodes";
+// What changes a Node's Firewall: opening a port, and editing and closing a rule.
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  PantalanNote,
+  PantalanSSHNote,
+  type FirewallRule,
+  type PortRule,
+  type RequiredPort,
+} from "@/api/generated/domain";
+import { useCloseRule, useEditRule, useOpenPort } from "@/api/nodes";
 import { Dialog, Modal, type DialogParts } from "@/components/dialog";
 import {
   buttonClass,
@@ -29,26 +35,96 @@ export function OpenPortButton({ nodeId }: { nodeId: string }) {
       lazy
       onOpen={() => open.reset()}
     >
-      {(parts) => <OpenPortForm open={open} {...parts} />}
+      {(parts) => (
+        <PortForm
+          {...parts}
+          title="Open port"
+          submitLabel={["Open port", "Opening…"]}
+          change={open}
+          onSubmit={open.mutate}
+        />
+      )}
     </Dialog>
   );
 }
 
-function OpenPortForm({
-  open,
+/**
+ * Edits `rule`, a simple one, while there is one. It belongs to the panel,
+ * not to the rule's row: an edited rule is another row.
+ */
+export function EditRuleDialog({
+  nodeId,
+  rule,
+  onClose,
+}: {
+  nodeId: string;
+  rule?: FirewallRule;
+  onClose: () => void;
+}) {
+  const edit = useEditRule(nodeId);
+  return (
+    <Modal
+      open={!!rule}
+      onClose={() => {
+        edit.reset();
+        onClose();
+      }}
+      width="md"
+      lazy
+    >
+      {(parts) =>
+        rule && (
+          <PortForm
+            {...parts}
+            title={`Edit port ${rule.port}`}
+            submitLabel={["Save", "Saving…"]}
+            change={edit}
+            onSubmit={(port, then) => edit.mutate({ ruleId: rule.id, port }, then)}
+            rule={rule}
+          />
+        )
+      }
+    </Modal>
+  );
+}
+
+/** The form of a port to open, or of `rule`, whose Required port stays open to anyone. */
+function PortForm({
+  title,
+  submitLabel,
+  change,
+  onSubmit,
+  rule,
   titleId,
   close,
-}: { open: ReturnType<typeof useOpenPort> } & DialogParts) {
+}: {
+  title: string;
+  submitLabel: [idle: string, pending: string];
+  change: { error: Error | null; isPending: boolean };
+  onSubmit: (
+    port: PortRule,
+    then: { onSuccess: () => void; onError: (err: Error) => void },
+  ) => void;
+  rule?: FirewallRule;
+} & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
-  const [port, setPort] = useState("");
-  const [protocol, setProtocol] = useState("tcp");
-  const [source, setSource] = useState("");
-  const [note, setNote] = useState("");
-  const { byField, other } = errorsFor(open.error, fields);
+  const [port, setPort] = useState(rule?.port ?? "");
+  const [protocol, setProtocol] = useState(rule?.protocol ?? "tcp");
+  const [source, setSource] = useState(rule?.source ?? "");
+  // Pantalan's own notes are refused: an edited rule is the Admin's.
+  const pantalans = rule?.note === PantalanNote || rule?.note === PantalanSSHNote;
+  const [note, setNote] = useState(pantalans ? "" : (rule?.note ?? ""));
+  const { byField, other } = errorsFor(change.error, fields);
+  const required = !!rule?.required;
+  const limitsSSH =
+    rule?.ssh &&
+    (port.trim() !== rule.port ||
+      protocol === "udp" ||
+      (source.trim() !== "" && source.trim() !== rule.source));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    open.mutate(
+    onSubmit(
       { port, protocol, source, note },
       { onSuccess: close, onError: (err) => focusFieldOf(form.current, err) },
     );
@@ -57,16 +133,25 @@ function OpenPortForm({
   return (
     <form ref={form} onSubmit={submit} className="grid gap-5 p-5">
       <h2 id={titleId} className="m-0 text-base font-semibold">
-        Open port
+        {title}
       </h2>
       {other && <FormAlert>{other}</FormAlert>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Port" error={byField.port} hint="One port, or a range such as 6000:6010.">
+        <Field
+          label="Port"
+          error={byField.port}
+          hint={
+            required
+              ? "Pantalan needs this rule's port open to anyone, so only its protocol and note can change."
+              : "One port, or a range such as 6000:6010."
+          }
+        >
           {(c) => (
             <input
               {...c}
               name="port"
               required
+              readOnly={required}
               autoComplete="off"
               value={port}
               onChange={(e) => setPort(e.target.value)}
@@ -83,11 +168,13 @@ function OpenPortForm({
               onChange={(e) => setProtocol(e.target.value)}
               className={inputClass}
             >
-              {Object.entries(protocols).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
+              {Object.entries(protocols)
+                .filter(([value]) => !required || value !== "udp")
+                .map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
             </select>
           )}
         </Field>
@@ -101,6 +188,7 @@ function OpenPortForm({
           <input
             {...c}
             name="source"
+            readOnly={required}
             autoComplete="off"
             spellCheck={false}
             value={source}
@@ -112,7 +200,11 @@ function OpenPortForm({
       <Field
         label="Note (optional)"
         error={byField.note}
-        hint="Why it is open, kept with the rule."
+        hint={
+          pantalans
+            ? `Why it is open, kept with the rule. Saving takes ${rule.note} away: the rule is then yours, not Pantalan's.`
+            : "Why it is open, kept with the rule."
+        }
       >
         {(c) => (
           <input
@@ -125,16 +217,33 @@ function OpenPortForm({
           />
         )}
       </Field>
+      <div role="status" className="empty:hidden">
+        {limitsSSH && (
+          <SSHWarning>
+            This rule lets SSH in. Once it is changed, you can sign in to this Node over SSH only as
+            the new one allows, unless another rule lets you in.
+          </SSHWarning>
+        )}
+      </div>
       <div className="flex justify-end gap-2">
         <button type="button" onClick={close} className={buttonClass.secondary}>
           Cancel
         </button>
-        <button type="submit" disabled={open.isPending} className={buttonClass.primary}>
-          {open.isPending && <Spinner />}
-          {open.isPending ? "Opening…" : "Open port"}
+        <button type="submit" disabled={change.isPending} className={buttonClass.primary}>
+          {change.isPending && <Spinner />}
+          {submitLabel[change.isPending ? 1 : 0]}
         </button>
       </div>
     </form>
+  );
+}
+
+/** The warning before SSH is closed or limited, which `children` says. */
+function SSHWarning({ children }: { children: ReactNode }) {
+  return (
+    <p className="m-0 rounded-sm bg-warn-soft px-3 py-2.5 text-meta text-warn">
+      {children} If Pantalan is down too, only your server provider's console gets you back in.
+    </p>
   );
 }
 
@@ -217,11 +326,10 @@ export function CloseRuleDialog({
                 </p>
               )}
               {rule.ssh && (
-                <p className="m-0 rounded-sm bg-warn-soft px-3 py-2.5 text-warn">
+                <SSHWarning>
                   This rule lets SSH in. Without it, you can't sign in to this Node over SSH unless
-                  another rule lets you in. If Pantalan is down too, only your server provider's
-                  console gets you back in.
-                </p>
+                  another rule lets you in.
+                </SSHWarning>
               )}
             </div>
             {remove.error && (

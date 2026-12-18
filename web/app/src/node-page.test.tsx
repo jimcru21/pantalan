@@ -316,7 +316,7 @@ describe("an added Node's Firewall", () => {
     expect(screen.queryByRole("table", { name: "Required ports" })).toBeNull();
   });
 
-  it("opens and closes ports in that Node's own Firewall", async () => {
+  it("opens, edits and closes ports in that Node's own Firewall", async () => {
     const firewall = aFirewall();
     const { user } = renderApp("/nodes/b1", {
       api: {
@@ -337,12 +337,22 @@ describe("an added Node's Firewall", () => {
           firewall.rules = [];
           return status(204);
         },
+        "PUT /api/v1/nodes/b1/firewall/rules/r1": () => {
+          firewall.rules[0]!.source = "10.0.0.0/8";
+          return status(204);
+        },
       },
     });
     await user.click(await screen.findByRole("button", { name: "Open port" }));
     const open = screen.getByRole("dialog", { name: "Open port" });
     await user.type(within(open).getByLabelText("Port"), "9000");
     await user.click(within(open).getByRole("button", { name: "Open port" }));
+
+    await user.click(await screen.findByRole("button", { name: "Edit allow 9000/tcp" }));
+    const edit = screen.getByRole("dialog", { name: "Edit port 9000" });
+    await user.type(within(edit).getByLabelText("Source (optional)"), "10.0.0.0/8");
+    await user.click(within(edit).getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("cell", { name: "10.0.0.0/8" })).toBeVisible();
 
     await user.click(await screen.findByRole("button", { name: "Close allow 9000/tcp" }));
     const close = screen.getByRole("dialog", { name: "Close port 9000?" });

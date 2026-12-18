@@ -24,6 +24,10 @@ a minor release may break the API.
   ones included. A Required port with no rule is opened with one click. The
   API has `POST /api/v1/nodes/{id}/firewall/rules` and `DELETE
   /api/v1/nodes/{id}/firewall/rules/{rule}`.
+- A port's rule, whoever made it, has **Edit**, which changes its port,
+  protocol, source and note. The new rule is in place before the old one
+  goes, so SSH can be limited to one address without ever being closed. The
+  API has `PUT /api/v1/nodes/{id}/firewall/rules/{rule}`.
 - Where a Node's Firewall isn't the whole story, its page says so: it lists
   the containers whose ports Docker publishes on every address, which
   Docker forwards ahead of ufw, and warns when ufw's default lets in ports

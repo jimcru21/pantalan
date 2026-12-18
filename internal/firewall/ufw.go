@@ -105,8 +105,15 @@ func (System) Rules(ctx context.Context) ([]string, error) {
 	return rules, nil
 }
 
-func (System) Add(ctx context.Context, rule, note string) error {
+func (s System) Add(ctx context.Context, rule, note string) error {
+	return s.Insert(ctx, 0, rule, note)
+}
+
+func (System) Insert(ctx context.Context, place int, rule, note string) error {
 	args := words(rule)
+	if place > 0 {
+		args = append([]string{"insert", strconv.Itoa(place)}, args...)
+	}
 	if note != "" {
 		args = append(args, "comment", note)
 	}

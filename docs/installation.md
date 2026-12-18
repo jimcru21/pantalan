@@ -258,7 +258,7 @@ units (and rewrites them on every run) for the Dashboard's
 - `pantalan-firewall@.service`, which runs `pantalan firewall` as root: it
   answers one request and exits, and nothing of it runs in between. It can
   read the Firewall and the containers it doesn't cover, open a port, and
-  close a rule, though never a Required port's.
+  edit or close a rule, though it never closes or limits a Required port.
 
 The installer stops when the socket doesn't start. When the Security page
 can't read or change the Firewall,

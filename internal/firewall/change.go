@@ -134,15 +134,24 @@ func deniedBefore(rules []domain.FirewallRule, text, port string) string {
 // CloseRule deletes the rule with ID id, whoever made it.
 func (f *Firewall) CloseRule(ctx context.Context, id string) error {
 	return f.change(ctx, func(ctx context.Context, fw domain.Firewall) error {
-		i := slices.IndexFunc(fw.Rules, func(r domain.FirewallRule) bool { return r.ID == id })
-		if i < 0 {
-			return fmt.Errorf("%w: the rule is no longer in this Node's Firewall", domain.ErrNotFound)
+		i, err := find(fw, id)
+		if err != nil {
+			return err
 		}
 		if fw.Rules[i].Required {
 			return fmt.Errorf("%w: this rule opens a Required port, which Pantalan needs open", domain.ErrConflict)
 		}
 		return f.close(ctx, fw.Rules[i])
 	})
+}
+
+// find is the index of the rule with ID id in fw.
+func find(fw domain.Firewall, id string) (int, error) {
+	i := slices.IndexFunc(fw.Rules, func(r domain.FirewallRule) bool { return r.ID == id })
+	if i < 0 {
+		return 0, fmt.Errorf("%w: the rule is no longer in this Node's Firewall", domain.ErrNotFound)
+	}
+	return i, nil
 }
 
 // close deletes r, and checks it is gone: ufw doesn't fail when it finds

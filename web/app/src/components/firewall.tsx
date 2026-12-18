@@ -18,6 +18,7 @@ import { CopyButton } from "@/components/copy-button";
 import {
   CloseRuleDialog,
   closing,
+  EditRuleDialog,
   OpenPortButton,
   OpenRequiredPortButton,
   protocols,
@@ -61,6 +62,7 @@ export function FirewallPanel({ nodeId }: { nodeId: string }) {
 }
 
 function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
+  const [toEdit, setToEdit] = useState<FirewallRule>();
   const [toClose, setToClose] = useState<FirewallRule>();
   const { state, rules, required_ports, ssh_ports } = firewall;
   if (state !== FirewallOn && state !== FirewallOff) {
@@ -115,10 +117,16 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
         empty={rules.length === 0 && "The Firewall has no rules."}
       >
         {rules.map((rule) => (
-          <RuleRow key={rule.id} rule={rule} onClose={() => setToClose(rule)} />
+          <RuleRow
+            key={rule.id}
+            rule={rule}
+            onEdit={() => setToEdit(rule)}
+            onClose={() => setToClose(rule)}
+          />
         ))}
       </Table>
       <PublishedContainers firewall={firewall} />
+      <EditRuleDialog nodeId={nodeId} rule={toEdit} onClose={() => setToEdit(undefined)} />
       <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
     </>
   );
@@ -188,10 +196,18 @@ const requiredFor: Record<string, string> = {
 };
 
 /**
- * A simple rule in its parts; any other as ufw prints it, across them. One
- * that opens a Required port can't be closed.
+ * A simple rule in its parts, which can be edited; any other as ufw prints
+ * it, across them. One that opens a Required port can't be closed.
  */
-function RuleRow({ rule, onClose }: { rule: FirewallRule; onClose: () => void }) {
+function RuleRow({
+  rule,
+  onEdit,
+  onClose,
+}: {
+  rule: FirewallRule;
+  onEdit: () => void;
+  onClose: () => void;
+}) {
   const marks = (
     <>
       {rule.required && <Mark>Required port</Mark>}
@@ -219,16 +235,28 @@ function RuleRow({ rule, onClose }: { rule: FirewallRule; onClose: () => void })
         {rule.note}
       </Td>
       <Td>
-        {!rule.required && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={`${closing(rule)} ${rule.text}`}
-            className={buttonClass.dangerSmall}
-          >
-            {closing(rule)}
-          </button>
-        )}
+        <span className="flex gap-2">
+          {rule.port && (
+            <button
+              type="button"
+              onClick={onEdit}
+              aria-label={`Edit ${rule.text}`}
+              className={buttonClass.small}
+            >
+              Edit
+            </button>
+          )}
+          {!rule.required && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={`${closing(rule)} ${rule.text}`}
+              className={buttonClass.dangerSmall}
+            >
+              {closing(rule)}
+            </button>
+          )}
+        </span>
       </Td>
     </tr>
   );

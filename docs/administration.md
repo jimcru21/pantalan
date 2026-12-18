@@ -453,20 +453,32 @@ You can change it there too, on any Node:
   source. A note says why; `pantalan` and `pantalan-ssh` are taken, as the
   installer knows its own rules by them. ufw needs a rule for each protocol
   of a range, so one for both becomes two rows.
+- **Edit** changes a port's rule, whoever made it: its port, protocol,
+  source and note. The new rule is added before the old one is removed, so
+  limiting SSH to your address never closes it in between. If ufw can't
+  remove the old one, both stay and the message says so. SSH then lets in
+  only that address: if it changes and Pantalan is down too, only your
+  server provider's console is left. The edited rule takes the old one's
+  place among the others, as ufw goes by the first rule about a port; when a
+  deny before it would keep the port closed, the edit is refused and names
+  that rule. One that gets an IPv6 source, or had one, or goes from one
+  source to anyone, comes after the others instead. A rule with the note
+  `pantalan` or `pantalan-ssh` becomes yours once you save it, and loses
+  that note. Any other kind of rule, such as a deny, can't be edited.
 - **Close** deletes a port's rule, and **Remove** any other rule, hand-made
   ones included. Before you close SSH's, make sure you have another way in:
   if Pantalan is down too, only your server provider's console is left. The
   port may stay open through another rule, or by what the next paragraphs
   describe.
-- **A Required port's rule can't be closed**, as Pantalan needs it. One with
-  no rule has **Open** beside it, or **Add rule** when only ufw's default
+- **A Required port's rule can't be closed**, nor edited so that the port
+  isn't open to anyone over TCP, as Pantalan needs it. One with no rule has **Open** beside it, or **Add rule** when only ufw's default
   lets it in (the API's `by_rule` is false); it opens the port to anyone,
   with the note `pantalan`. When a deny of yours comes before it, remove
   that first: ufw goes by the first rule about a port.
 
 Changes are made one at a time, and the page reads the rules again after
-each. The API does the same with `POST /api/v1/nodes/{id}/firewall/rules` and
-`DELETE /api/v1/nodes/{id}/firewall/rules/{rule}`. Ports you opened stay open
+each. The API does the same with `POST /api/v1/nodes/{id}/firewall/rules`, and
+`PUT` and `DELETE /api/v1/nodes/{id}/firewall/rules/{rule}`. Ports you opened stay open
 when Pantalan is uninstalled.
 
 Two things can make a port reachable whatever the rules say, and the page

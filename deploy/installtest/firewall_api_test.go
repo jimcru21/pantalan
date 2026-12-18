@@ -329,6 +329,142 @@ func TestUfwTakesEveryRuleTheAPIOpensAndCloses(t *testing.T) {
 	})
 }
 
+// editRule makes the rule ufw prints as text into body's.
+func editRule(t *testing.T, n Node, text, body string) {
+	t.Helper()
+	if status, answer := changeFirewall(t, n, "PUT", "/rules/"+ruleID(t, n, text), body); status != 204 {
+		t.Fatalf("edit %q to %s = %d %s, want 204\n%s", text, body, status, answer, sh(t, n, "ufw status numbered; ufw show added"))
+	}
+}
+
+// alwaysReachable connects to n's port over and over until the function it
+// returns is called, which fails t if one of them couldn't.
+func alwaysReachable(t *testing.T, n Node, port int) (stop func()) {
+	done, failed := make(chan struct{}), make(chan int)
+	go func() {
+		tries, count := 0, 0
+		for {
+			select {
+			case <-done:
+				if tries == 0 {
+					count = -1
+				}
+				failed <- count
+				return
+			default:
+			}
+			tries++
+			if !reachable(n, port) {
+				count++
+			}
+		}
+	}()
+	return func() {
+		t.Helper()
+		close(done)
+		if count := <-failed; count != 0 {
+			t.Errorf("port %d couldn't be reached %d times while its rule was edited, want always (-1 is never tried)", port, count)
+		}
+	}
+}
+
+// SSH is limited by editing its rule, and is never closed on the way.
+func TestEditingSSHsRuleLimitsItToOneSource(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+		if !reachable(n, 22) {
+			t.Fatal("SSH isn't reachable after the install")
+		}
+		office := substrate.HostAddr()
+		from := func(source string) string { return "allow from " + source + " to any port 22 proto tcp" }
+		sshRules := func() string {
+			return sh(t, n, "ufw show added | grep -w -e 22 -e 22/tcp || true")
+		}
+
+		stop := alwaysReachable(t, n, 22)
+		editRule(t, n, "allow 22/tcp", `{"port": "22", "protocol": "tcp", "note": "café"}`)
+		if got := sshRules(); got != "ufw allow 22/tcp comment 'café'" {
+			t.Errorf("with its note edited, SSH's rules are\n%s", got)
+		}
+		editRule(t, n, "allow 22/tcp", `{"port": "22", "protocol": "tcp"}`)
+		if got := sshRules(); got != "ufw allow 22/tcp" {
+			t.Errorf("with its note taken away, SSH's rules are\n%s", got)
+		}
+		editRule(t, n, "allow 22/tcp", `{"port": "22", "protocol": "tcp", "source": "`+office+`", "note": "office"}`)
+		stop()
+		if got := sshRules(); got != "ufw "+from(office)+" comment 'office'" {
+			t.Errorf("limited to %s, SSH's rules are\n%s", office, got)
+		}
+		if !reachable(n, 22) {
+			t.Error("SSH limited to this machine's address isn't reachable from it")
+		}
+
+		// ufw goes by the first rule about a port: one edited keeps its place.
+		sh(t, n, "ufw deny 22")
+		editRule(t, n, from(office), `{"port": "22", "protocol": "tcp", "source": "192.0.2.1"}`)
+		if reachable(n, 22) {
+			t.Error("SSH limited to 192.0.2.1 is reachable from elsewhere")
+		}
+		editRule(t, n, from("192.0.2.1"), `{"port": "22", "protocol": "tcp", "source": "`+office+`"}`)
+		if !reachable(n, 22) {
+			t.Errorf("SSH, limited to this machine's address ahead of a deny, isn't reachable from it:\n%s", sh(t, n, "ufw status numbered"))
+		}
+		// One for IPv6 can't: it would come after the deny.
+		before := sh(t, n, "ufw show added")
+		status, body := changeFirewall(t, n, "PUT", "/rules/"+ruleID(t, n, from(office)), `{"port": "22", "protocol": "tcp", "source": "2001:db8::7"}`)
+		if status != 409 || !strings.Contains(body, "deny 22") {
+			t.Errorf("limit SSH to an IPv6 address behind deny 22 = %d %s, want 409 naming it", status, body)
+		}
+		if after := sh(t, n, "ufw show added"); after != before {
+			t.Errorf("the refused edit changed ufw's rules from\n%s\nto\n%s", before, after)
+		}
+	})
+}
+
+// What ufw does with each kind of edit, on and off.
+func TestUfwTakesEveryEditTheAPIMakes(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+		for _, state := range []string{"--force enable", "disable"} {
+			sh(t, n, "ufw "+state)
+			for _, c := range []struct{ rules, old, body, want string }{
+				// The two overlap.
+				{"allow 9000 comment 'a'", "allow 9000", `{"port": "9000", "protocol": "tcp", "note": "a"}`, "ufw allow 9000/tcp comment 'a'"},
+				{"allow 9000/tcp", "allow 9000/tcp", `{"port": "8999:9001", "protocol": "tcp"}`, "ufw allow 8999:9001/tcp"},
+				// A range of both protocols is two rules.
+				{"allow 9000:9001/tcp", "allow 9000:9001/tcp", `{"port": "9000:9001", "protocol": "both", "note": "r"}`, "ufw allow 9000:9001/udp comment 'r'\nufw allow 9000:9001/tcp comment 'r'"},
+				{"allow 9000/udp", "allow 9000/udp", `{"port": "9000:9001", "protocol": "both"}`, "ufw allow 9000:9001/udp\nufw allow 9000:9001/tcp"},
+				// To and from IPv6.
+				{"allow 9000/tcp", "allow 9000/tcp", `{"port": "9000", "protocol": "tcp", "source": "2001:db8::/32"}`, "ufw allow from 2001:db8::/32 to any port 9000 proto tcp"},
+				{"allow from 2001:db8::/32 to any port 9000 proto tcp", "allow from 2001:db8::/32 to any port 9000 proto tcp", `{"port": "9000", "protocol": "udp"}`, "ufw allow 9000/udp"},
+				{"allow from 10.0.0.0/8 to any port 9000", "allow from 10.0.0.0/8 to any port 9000", `{"port": "9000", "protocol": "both"}`, "ufw allow 9000"},
+			} {
+				sh(t, n, "ufw "+c.rules)
+				editRule(t, n, c.old, c.body)
+				if got := sh(t, n, "ufw show added | grep -e 9000 -e 9001"); got != c.want {
+					t.Errorf("after ufw %s, editing %q to %s left\n%s\nwant\n%s", state, c.old, c.body, got, c.want)
+				}
+				for _, r := range readFirewall(t, n).Rules {
+					if strings.Contains(r.Text, "900") {
+						changeFirewall(t, n, "DELETE", "/rules/"+r.ID, "")
+					}
+				}
+			}
+		}
+
+		// A rule for both IPv4 and IPv6 keeps its place in each.
+		sh(t, n, "ufw --force enable; ufw allow 9000/tcp; ufw deny 9001; ufw allow from 2001:db8::1 to any port 9002")
+		editRule(t, n, "allow 9000/tcp", `{"port": "9001", "protocol": "tcp"}`)
+		if got := sh(t, n, "ufw status numbered | sed -n 's/^\\[ *[0-9]*\\] \\(900[0-9].*[^ ]\\) *$/\\1/p' | tr -s ' '"); got != "9001/tcp ALLOW IN Anywhere\n9001 DENY IN Anywhere\n9001/tcp (v6) ALLOW IN Anywhere (v6)\n9001 (v6) DENY IN Anywhere (v6)\n9002 ALLOW IN 2001:db8::1" {
+			t.Errorf("with 9000/tcp edited to 9001/tcp ahead of deny 9001 ufw has\n%s\nwant it ahead for IPv4 and IPv6", got)
+		}
+	})
+}
+
 // The root helper is what runs as root, so it doesn't count on the service
 // having checked anything, and its processes change the Firewall in turn.
 func TestTheRootHelperRefusesWhatTheServiceMustAndChangesInTurn(t *testing.T) {
@@ -339,11 +475,15 @@ func TestTheRootHelperRefusesWhatTheServiceMustAndChangesInTurn(t *testing.T) {
 		before := sh(t, n, "ufw show added")
 		required := ruleID(t, n, "allow 443/tcp")
 		for request, why := range map[string]string{
-			`{"do": "close", "close": "` + required + `"}`:                                         "Required port",
-			`{"do": "close", "close": "443"}`:                                                      "no longer",
-			`{"do": "open", "open": {"port": "9000; id", "protocol": "tcp"}}`:                      "port must be",
-			`{"do": "open", "open": {"port": "9000", "protocol": "tcp", "source": "any port 22"}}`: "source must be",
-			`{"do": "open", "open": {"port": "9000", "protocol": "tcp", "note": "pantalan"}}`:      "Pantalan's own",
+			`{"do": "close", "close": "` + required + `"}`:                                                                   "Required port",
+			`{"do": "close", "close": "443"}`:                                                                                "no longer",
+			`{"do": "open", "open": {"port": "9000; id", "protocol": "tcp"}}`:                                                "port must be",
+			`{"do": "open", "open": {"port": "9000", "protocol": "tcp", "source": "any port 22"}}`:                           "source must be",
+			`{"do": "open", "open": {"port": "9000", "protocol": "tcp", "note": "pantalan"}}`:                                "Pantalan's own",
+			`{"do": "edit", "edit": "` + required + `", "open": {"port": "443", "protocol": "tcp", "source": "10.0.0.0/8"}}`: "Required port",
+			`{"do": "edit", "edit": "443", "open": {"port": "9000", "protocol": "tcp"}}`:                                     "no longer",
+			`{"do": "edit", "edit": "` + required + `", "open": {"port": "443", "protocol": "tcp", "note": "a'b"}}`:          "note",
+			`{"do": "edit", "edit": "` + required + `"}`:                                                                     "can't do",
 			`{"do": "open"}`:  "can't do",
 			`{"do": "reset"}`: "can't do",
 		} {

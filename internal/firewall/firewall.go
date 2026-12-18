@@ -34,6 +34,14 @@ type UFW interface {
 	// note, with note as its comment, "" for none. As in ufw, it takes the
 	// place of one that differs only in its action or note.
 	Add(ctx context.Context, rule, note string) error
+	// Insert is Add before the rule that place, from 1, counts to in Rules,
+	// which is to have an IPv4 half; place 0 is after the rest. As in ufw,
+	// it may say nothing of adding none, when one that differs only in its
+	// action or note is there.
+	// shortcut: after an app profile for both TCP and UDP, ufw can put it
+	// some places earlier; number the rules from /etc/ufw/user.rules if
+	// that order comes to matter.
+	Insert(ctx context.Context, place int, rule, note string) error
 	// Delete deletes rule, written as for Add, both its IPv4 and IPv6
 	// halves. It may say nothing of one that isn't there.
 	Delete(ctx context.Context, rule string) error

@@ -57,6 +57,13 @@ export function useOpenPort(nodeId: string) {
   );
 }
 
+/** PUT /api/v1/nodes/:id/firewall/rules/:rule: edits a simple rule. Refused as useOpenPort is. */
+export function useEditRule(nodeId: string) {
+  return useFirewallChange(nodeId, ({ ruleId, port }: { ruleId: string; port: PortRule }) =>
+    request<void>(nodePaths.firewallRule(nodeId, ruleId), { method: "PUT", json: port }),
+  );
+}
+
 /** DELETE /api/v1/nodes/:id/firewall/rules/:rule: closes a rule by its ID. */
 export function useCloseRule(nodeId: string) {
   return useFirewallChange(nodeId, (ruleId: string) =>
