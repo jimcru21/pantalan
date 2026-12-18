@@ -365,24 +365,12 @@ type BuildRequest struct {
 	// build on the Build Node has it pulled there.
 	Node    domain.Node
 	Runtime Runtime
-	// takeTurn, when set, is called before Node's Docker is first used: it
-	// takes the Deployment's turn there (Turns.Deployment), which the
-	// Deployer gives back when the run ends.
-	takeTurn func(context.Context) error
+	// turns are the Deployment's: a build on the Build Node takes its own
+	// there, and the Deployment's on Node before it uses Node's Docker. The
+	// test build of a Node's setup has none.
+	turns *DeploymentTurns
 	// pulled, when set, is called once Node has the image, pulled there.
 	pulled func()
-	// pause stops the build time limit's clock until resume; nil stops
-	// none.
-	pause func() (resume func())
-}
-
-// waiting stops the build time limit's clock while the build waits,
-// until resume.
-func (r BuildRequest) waiting() (resume func()) {
-	if r.pause == nil {
-		return func() {}
-	}
-	return r.pause()
 }
 
 type Builder interface {

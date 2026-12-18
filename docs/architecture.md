@@ -121,10 +121,11 @@ hour, while it lasts.
    the Deployment fails with `the build took longer than 1h, its time
    limit`, its Notification sent and its build directory removed as for
    any failure. Time queued doesn't count, in the queue or for a turn on a
-   Node: the clock pauses while a build waits for its turn on the Build
-   Node behind a Node refresh or a replacement of the pinned containers,
-   or a Deployment for its turn on its added App Node behind a Node
-   refresh, and the took line leaves those waits out too.
+   Node: a build's wait for its turn on the Build Node behind a Node
+   refresh or a replacement of the pinned containers, or a Deployment's
+   for its turn on its added App Node behind a Node refresh. The limit and
+   the took line both read the time worked from the Deployment's turns
+   (`DeploymentTurns`, see Turns on a Node), which leaves those waits out.
    The Admin can cancel a Deployment while it is queued or building
    (`Deployer.Cancel`). A building one is stopped through the same
    context as the limit, with its own cause, so its build stops on the
@@ -722,7 +723,11 @@ Dashboard shows as where to point its Domains' DNS.
   starts to wait, and Nodes don't hold each other up. Callers say their kind
   of work and its Node and get back a `done`. Nothing ever runs alone on the
   Node Pantalan is installed on, so work there always starts at once and no
-  caller checks for it.
+  caller checks for it. A Deployment takes its turns on Nodes through one
+  `DeploymentTurns` (`Turns.OfDeployment`), which its build request carries
+  to the builder that builds on the Build Node. It measures the time the
+  Deployment has worked, which stands still while it waits for a turn, but
+  not while it waits for a Node agent: that wait is about reaching the Node.
 - **An Upgrade's turn.** `Turns` also knows who may work on the install: an
   Upgrade runs alone on all of it. It starts once no Deployment builds or
   starts and no Backup or restore runs (`Turns.Upgrade`); `UpgradeService`
@@ -737,7 +742,7 @@ Dashboard shows as where to point its Domains' DNS.
   file is there), also after a restart, so a Deployment held by one looks
   again every 10 s and goes on when a failed Upgrade leaves Pantalan up.
 - **Waiting for a Node refresh.** A Deployment takes its turn on its App
-  Node (`Turns.Deployment`) just before it first
+  Node (`DeploymentTurns.AppNode`) just before it first
   uses its Docker: before the built image is sent or pulled there, or
   before an Image App's pull. It gives the turn back when its run ends,
   however it ends. So a Node refresh there waits for the Deployments

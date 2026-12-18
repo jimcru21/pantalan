@@ -30,6 +30,8 @@ import (
 // ever runs alone on the Node Pantalan is installed on, so no Node refresh
 // holds work there.
 type Turns struct {
+	now   func() time.Time
+	after func(time.Duration) <-chan time.Time
 	mu    sync.Mutex
 	gates map[string]*semaphore.Weighted // by Node ID; see wholeGate
 
@@ -39,21 +41,24 @@ type Turns struct {
 	startUpgrade func()
 	// upgradeStarted is closed, and replaced, when startUpgrade is called.
 	upgradeStarted chan struct{}
-	// upgradeRuns and after are FollowUpgrades's.
-	upgradeRuns func() bool
-	after       func(time.Duration) <-chan time.Time
+	// upgradeRuns and upgradeAfter are FollowUpgrades's.
+	upgradeRuns  func() bool
+	upgradeAfter func(time.Duration) <-chan time.Time
 }
 
 // wholeGate is the weight of a Node's gate: work that runs alone takes all
 // of it, any other work one share.
 const wholeGate = math.MaxInt32
 
-func NewTurns() *Turns {
+// NewTurns measures how long each Deployment works and waits on now, and
+// times its build time limit with after.
+func NewTurns(now func() time.Time, after func(time.Duration) <-chan time.Time) *Turns {
 	return &Turns{
+		now:            now,
+		after:          after,
 		gates:          map[string]*semaphore.Weighted{},
 		upgradeStarted: make(chan struct{}),
 		upgradeRuns:    func() bool { return false },
-		after:          time.After,
 	}
 }
 
@@ -90,7 +95,7 @@ func (w *UpgradeWork) count(k work) *int {
 func (t *Turns) FollowUpgrades(running func() bool, after func(time.Duration) <-chan time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.upgradeRuns, t.after = running, after
+	t.upgradeRuns, t.upgradeAfter = running, after
 }
 
 // Upgrade has start ask for an Upgrade once no work it waits for is under
@@ -136,7 +141,8 @@ func (t *Turns) upgradeState() domain.UpgradeState {
 // BuildAndStart takes the turn of a Deployment that is about to build, until
 // done, once it has started or failed. While an Upgrade waits or runs it
 // waits, saying so once in logs; it returns ctx's error, holding nothing,
-// when ctx ends first.
+// when ctx ends first. The wait comes before the Deployment starts to work,
+// so before its OfDeployment.
 func (t *Turns) BuildAndStart(ctx context.Context, logs io.Writer) (done func(), err error) {
 	for said := false; ; said = true {
 		t.mu.Lock()
@@ -144,7 +150,7 @@ func (t *Turns) BuildAndStart(ctx context.Context, logs io.Writer) (done func(),
 			defer t.mu.Unlock()
 			return t.begin(workBuild), nil
 		}
-		started, after := t.upgradeStarted, t.after
+		started, after := t.upgradeStarted, t.upgradeAfter
 		t.mu.Unlock()
 		if !said {
 			fmt.Fprintln(logs, "==> waiting for the Upgrade of Pantalan to end")
@@ -188,18 +194,6 @@ func (t *Turns) Alone(ctx context.Context, id string, f func() error) error {
 	}
 	defer gate.Release(wholeGate)
 	return f()
-}
-
-// Deployment takes the turn of a Deployment that is about to use the Docker
-// of App Node n, until done; see share.
-func (t *Turns) Deployment(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error) {
-	return t.share(ctx, n.ID, "the App Node "+n.Name, logs)
-}
-
-// Build takes the turn of a build on the Build Node n, until done; see
-// share.
-func (t *Turns) Build(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error) {
-	return t.share(ctx, n.ID, "the Build Node", logs)
 }
 
 // errNodeRefreshing refuses Database work on an added App Node while a Node
@@ -278,4 +272,111 @@ func (t *Turns) gate(id string) *semaphore.Weighted {
 		t.gates[id] = g
 	}
 	return g
+}
+
+// DeploymentTurns are the turns one Deployment takes, and the time it has
+// worked: its time so far, less what it waited for those turns. Waiting is
+// queueing, so neither the build time limit nor the "took" line counts it.
+type DeploymentTurns struct {
+	turns *Turns
+	logs  io.Writer
+	done  func() // gives back its turn on its App Node; nil before it has one
+
+	mu      sync.Mutex
+	worked  time.Duration // as of since
+	since   time.Time
+	waiting bool // its time worked stands still
+	// changed is closed, and replaced, when waiting changes.
+	changed chan struct{}
+}
+
+// OfDeployment are the turns of a Deployment that starts to work now, and
+// says in logs what it waits for. Call Done when its run ends.
+func (t *Turns) OfDeployment(logs io.Writer) *DeploymentTurns {
+	return &DeploymentTurns{turns: t, logs: logs, since: t.now(), changed: make(chan struct{})}
+}
+
+// AppNode takes the Deployment's turn on its App Node n, whose Docker it is
+// about to use, until Done; see share. Call it once.
+func (d *DeploymentTurns) AppNode(ctx context.Context, n domain.Node) error {
+	defer d.wait()()
+	done, err := d.turns.share(ctx, n.ID, "the App Node "+n.Name, d.logs)
+	d.done = done
+	return err
+}
+
+// Build takes the turn of the Deployment's build on the Build Node n, until
+// done; see share. ready runs first and gets the Build Node ready to build:
+// it may wait there for a turn of its own, so it counts as waiting too.
+func (d *DeploymentTurns) Build(ctx context.Context, n domain.Node, ready func() error) (done func(), err error) {
+	defer d.wait()()
+	if err := ready(); err != nil {
+		return nil, err
+	}
+	return d.turns.share(ctx, n.ID, "the Build Node", d.logs)
+}
+
+// Done gives back the turn on the App Node, if the Deployment has one.
+func (d *DeploymentTurns) Done() {
+	if d.done != nil {
+		d.done()
+	}
+}
+
+// Worked is how long the Deployment has worked.
+func (d *DeploymentTurns) Worked() time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.workedLocked()
+}
+
+// Limit is ctx until the Deployment has worked for limit from now on, which
+// ends it with cause passed. Call stop once the limit no longer holds.
+func (d *DeploymentTurns) Limit(ctx context.Context, limit time.Duration, passed error) (limited context.Context, stop func()) {
+	limited, cancel := context.WithCancelCause(ctx)
+	end := d.Worked() + limit
+	go func() {
+		for {
+			d.mu.Lock()
+			left, waiting, changed := end-d.workedLocked(), d.waiting, d.changed
+			d.mu.Unlock()
+			if left <= 0 {
+				cancel(passed)
+				return
+			}
+			var out <-chan time.Time // never, while it waits
+			if !waiting {
+				out = d.turns.after(left)
+			}
+			select {
+			case <-out:
+			case <-changed:
+			case <-limited.Done():
+				return
+			}
+		}
+	}()
+	return limited, func() { cancel(nil) }
+}
+
+func (d *DeploymentTurns) workedLocked() time.Duration {
+	if d.waiting {
+		return d.worked
+	}
+	return d.worked + d.turns.now().Sub(d.since)
+}
+
+// wait has the time worked stand still until resume.
+func (d *DeploymentTurns) wait() (resume func()) {
+	d.setWaiting(true)
+	return func() { d.setWaiting(false) }
+}
+
+func (d *DeploymentTurns) setWaiting(waiting bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.worked, d.since = d.workedLocked(), d.turns.now()
+	d.waiting = waiting
+	close(d.changed)
+	d.changed = make(chan struct{})
 }

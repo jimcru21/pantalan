@@ -222,23 +222,16 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.transition(ctx, dep, domain.DeploymentBuilding); err != nil {
 		return err
 	}
-	release := func() {}
-	defer func() { release() }()
-	// takeTurn takes the Deployment's turn on its App Node, just before its
-	// Docker is first used, so a Node refresh there waits for the run's end.
-	takeTurn := func(ctx context.Context) error {
-		done, err := d.deps.Turns.Deployment(ctx, node, logs)
-		if err == nil {
-			release = done
-		}
-		return err
-	}
-	pulled, err := d.building(ctx, app, dep, node, rt, logs, takeTurn)
+	// It takes its turn on its App Node just before its Docker is first used,
+	// so a Node refresh there waits for the run's end.
+	turns := d.deps.Turns.OfDeployment(logs)
+	defer turns.Done()
+	pulled, err := d.building(ctx, app, dep, node, rt, logs, turns)
 	if err != nil {
 		return err
 	}
 	if !pulled {
-		if err := takeTurn(ctx); err != nil {
+		if err := turns.AppNode(ctx, node); err != nil {
 			return err
 		}
 		if node.Added() {
@@ -419,19 +412,14 @@ var errBuildLimit = errors.New("the build time limit passed")
 // builds its repository, within BuildLimit: one that runs longer is
 // stopped and fails with the time-limit message. pulled says rt has the
 // image: it pulled it, from the Image's registry or the Build Node's,
-// having called takeTurn first, whose wait BuildLimit doesn't count.
-func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, takeTurn func(context.Context) error) (pulled bool, err error) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	clock := startBuildClock(d.deps.BuildLimit, func() { cancel(errBuildLimit) })
-	defer clock.timer.Stop()
-	take := func(ctx context.Context) error {
-		defer clock.pause()()
-		return takeTurn(ctx)
-	}
+// having taken the turn on node first. BuildLimit doesn't count the time
+// the Deployment waits for its turns.
+func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, turns *DeploymentTurns) (pulled bool, err error) {
+	ctx, stop := turns.Limit(ctx, d.deps.BuildLimit, errBuildLimit)
+	defer stop()
 	if dep.BuildType != domain.BuildImage {
-		pulled, err = d.build(ctx, app, dep, node, rt, logs, clock, take)
-	} else if err = take(ctx); err == nil {
+		pulled, err = d.build(ctx, app, dep, node, rt, logs, turns)
+	} else if err = turns.AppNode(ctx, node); err == nil {
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
 		var digest string
@@ -458,49 +446,6 @@ func limitText(limit time.Duration) string {
 		s = strings.TrimSuffix(s, "0m")
 	}
 	return s
-}
-
-// buildClock times a Deployment's building stage against BuildLimit,
-// not counting the time it is paused: while it waits for the Build Node
-// or its App Node to be brought up to date, which is queueing, not
-// building.
-type buildClock struct {
-	timer *time.Timer
-
-	mu     sync.Mutex
-	left   time.Duration // of the limit, as of since
-	since  time.Time
-	paused time.Duration // in all
-}
-
-// startBuildClock starts a clock that calls out once limit has run.
-func startBuildClock(limit time.Duration, out func()) *buildClock {
-	return &buildClock{timer: time.AfterFunc(limit, out), left: limit, since: time.Now()}
-}
-
-// pause stops the clock until resume.
-func (c *buildClock) pause() (resume func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.timer.Stop() {
-		return func() {} // the limit has passed
-	}
-	at := time.Now()
-	c.left -= at.Sub(c.since)
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		c.since = time.Now()
-		c.paused += c.since.Sub(at)
-		c.timer.Reset(c.left)
-	}
-}
-
-// pausedFor is how long the clock has been paused, in all.
-func (c *buildClock) pausedFor() time.Duration {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.paused
 }
 
 // appRuntime is the Runtime of the App Node app's Project runs on.
@@ -598,8 +543,8 @@ func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error
 // build fetches dep.Ref of dep's repository and builds it into
 // dep.Image as dep's Source says, recording the commit it built. pulled
 // says rt, node's Docker, has pulled it from the Build Node's registry,
-// having called takeTurn first.
-func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, clock *buildClock, takeTurn func(context.Context) error) (pulled bool, err error) {
+// having taken the turn on node first.
+func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, turns *DeploymentTurns) (pulled bool, err error) {
 	builder, ok := d.deps.Builders[dep.BuildType]
 	if !ok {
 		return false, fmt.Errorf("no builder for build type %q", dep.BuildType)
@@ -624,11 +569,11 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	req := BuildRequest{
 		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
-		Node: node, Runtime: rt, takeTurn: takeTurn, pulled: func() { pulled = true }, pause: clock.pause,
+		Node: node, Runtime: rt, turns: turns, pulled: func() { pulled = true },
 	}
-	start, paused := time.Now(), clock.pausedFor()
+	before := turns.Worked()
 	err = builder.Build(ctx, req)
-	took := time.Since(start) - (clock.pausedFor() - paused)
+	took := turns.Worked() - before
 	fmt.Fprintf(logs, "==> the build took %s\n", took.Round(100*time.Millisecond))
 	if err != nil {
 		return false, fmt.Errorf("build: %w", err)
