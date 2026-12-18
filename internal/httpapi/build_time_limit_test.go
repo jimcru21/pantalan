@@ -57,8 +57,9 @@ func TestWaitingForTheBuildNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *
 	if m == nil {
 		t.Fatalf("the Deployment Log doesn't say how long the build took:\n%s", s.plainLog(app, dep))
 	}
-	if took, err := time.ParseDuration(m[1]); err != nil || took >= buildLimit {
-		t.Errorf("the build took %s, want less than %s: the wait for the Build Node doesn't count", m[1], buildLimit)
+	// Not under buildLimit: the log rounds to 100ms, so 50ms reads as the limit.
+	if took, err := time.ParseDuration(m[1]); err != nil || took >= 3*buildLimit {
+		t.Errorf("the build took %s, want less than the %s the gate was held: the wait for the Build Node doesn't count", m[1], 3*buildLimit)
 	}
 }
 

@@ -126,8 +126,9 @@ func TestAnAppBuiltOnTheBuildNodeIsntPulledDuringItsAppNodesRefreshAndTheWaitIsn
 		if m == nil {
 			t.Fatalf("the Deployment Log doesn't say how long %q took:\n%s", line, log)
 		}
-		if took, err := time.ParseDuration(m[1]); err != nil || took >= buildLimit {
-			t.Errorf("%s took %s, want less than %s: the wait for the App Node doesn't count", line, m[1], buildLimit)
+		// Not under buildLimit: the log rounds to 100ms, so 50ms reads as the limit.
+		if took, err := time.ParseDuration(m[1]); err != nil || took >= 3*buildLimit {
+			t.Errorf("%s took %s, want less than the refresh's %s: the wait for the App Node doesn't count", line, m[1], 3*buildLimit)
 		}
 	}
 }
