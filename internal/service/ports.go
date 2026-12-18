@@ -557,9 +557,6 @@ type Router interface {
 	SetRedirect(host, target string)
 	// RemoveRoute removes host's route, whether it proxies or redirects.
 	RemoveRoute(host string)
-	// RemoveRoutesTo removes every route to upstream, whatever its host.
-	// Redirects stay.
-	RemoveRoutesTo(upstream string)
 	// ServeDashboard serves the Dashboard at host, the Dashboard Domain:
 	// over HTTPS, and plain HTTP with a 308 to HTTPS. RemoveRoute stops it.
 	ServeDashboard(host string)
