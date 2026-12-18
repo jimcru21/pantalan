@@ -42,6 +42,14 @@ _Avoid_: Docker upgrade, Node update
 The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A Domain's DNS A record points at the Public IP of the App Node serving it: the one its App's **Project** runs on, except while a moved App is not yet live there, when it is the App Node it was live on.
 _Avoid_: Node IP, server IP, external IP
 
+**Firewall**:
+What decides which ports of one **Node** can be reached from outside it, and from where. The **Admin** turns it on or off and opens and closes ports in it. It covers neither the ports Docker publishes on that Node nor a firewall the server's provider puts in front of it.
+_Avoid_: Security group, ufw (for the concept), port settings
+
+**Required port**:
+A port Pantalan needs open in a **Node**'s **Firewall**, which the **Admin** can't close: those the **Domains** are served on at every **App Node**, and the **Dashboard**'s on the Node Pantalan is installed on. A **Build Node** has none, and SSH is not one.
+_Avoid_: Locked port, system port, default port
+
 ### Apps
 
 **Project**:
