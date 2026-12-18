@@ -95,6 +95,10 @@ func TestEveryEngineAtEverySizeGetsHealthyWithTheSizesLimitsAndSettings(t *testi
 					t.Parallel()
 					db := domain.Database{ID: domain.NewID(), ProjectID: project, Name: "main", Engine: engine, Version: version, Size: size,
 						Username: "shop", DatabaseName: "shop", Password: "Secret123abc", RootPassword: "Root123abc"}
+					if engine == domain.EngineRedis {
+						persistence := true
+						db.Persistence = &persistence
+					}
 					spec := service.DatabaseContainer(db)
 					cleanup := context.WithoutCancel(t.Context())
 					t.Cleanup(func() {

@@ -10,13 +10,16 @@ a minor release may break the API.
 ### Added
 
 - Redis is a third Database engine, versions 8.4 to 8.12, with a Size, a
-  generated password and a Connection URL like the others. It is created
-  with **Persistence** on: its data survives restarts, and writes fail
-  once the data fills the memory its Size gives it. A Redis Database has
-  no Backups, no username and no database name. `POST /api/v1/databases`
-  takes `persistence` (`true`), required for Redis and refused for the
-  other engines. Changing its password isn't available yet, and its Usage
-  shows CPU and memory only.
+  generated password and a Connection URL like the others. The Admin
+  picks its **Persistence** at creation, for good. On: its data survives
+  restarts, and writes fail once the data fills the memory its Size gives
+  it. Off: nothing is kept on disk, its data is gone whenever it stops,
+  restarts, is resized or Crashes, and the least recently used data is
+  dropped once the memory is full. A Redis Database has no Backups, no
+  username and no database name. `POST /api/v1/databases` takes
+  `persistence` (`true` or `false`), required for Redis and refused for
+  the other engines. Changing its password isn't available yet, and its
+  Usage shows CPU and memory only.
 - The Admin can cancel a Deployment while it is queued or building,
   from its Deployment Log or its page, or with
   `POST /api/v1/apps/{id}/deployments/{deployment-id}/cancel`. Its

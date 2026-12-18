@@ -206,8 +206,6 @@ func (d Database) checkEngineFields() error {
 			return InvalidField("database_name", "a Redis Database has no database name")
 		case d.Persistence == nil:
 			return InvalidField("persistence", "persistence is required for a Redis Database")
-		case !*d.Persistence:
-			return InvalidField("persistence", "a Redis Database with persistence off isn't available yet")
 		}
 		return nil
 	}

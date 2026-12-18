@@ -656,6 +656,13 @@ describe("a Project's page", () => {
     expect(screen.getByRole("img", { name: "Redis logo" })).toBeInTheDocument();
   });
 
+  it("says on a Redis Database's card that its Persistence is off", async () => {
+    renderApp("/projects/p1", {
+      api: projectPageApi(shop, [], [aRedisDatabase({ persistence: false })]),
+    });
+    expect(await screen.findByText("Redis 8.12 · Persistence off")).toBeInTheDocument();
+  });
+
   it("offers no Upload limit without a MariaDB Database", async () => {
     renderApp("/projects/p1", {
       api: projectPageApi(shop, [], [aDatabase({ engine: EnginePostgreSQL })]),
