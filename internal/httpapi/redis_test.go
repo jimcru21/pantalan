@@ -1,0 +1,209 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
+)
+
+// Redis Databases: the same create path as the other engines, with
+// Persistence, and no username or database name.
+
+func redisBody(project, name string, overrides ...string) string {
+	return databaseBody(project, name, append([]string{"engine", `"redis"`, "version", `"8.12"`, "username", "", "database_name", "", "persistence", "true"}, overrides...)...)
+}
+
+func TestARedisDatabaseWithPersistenceRunsTheOfficialImageAtEverySize(t *testing.T) {
+	for _, size := range []struct {
+		name, maxMemory, clients string
+		memory                   int64
+	}{
+		{"small", "192mb", "30", 256 << 20},
+		{"medium", "384mb", "50", 512 << 20},
+		{"large", "768mb", "100", 1 << 30},
+		{"xlarge", "1536mb", "150", 2 << 30},
+		{"2xlarge", "3072mb", "200", 4 << 30},
+	} {
+		t.Run(size.name, func(t *testing.T) {
+			s := newSeam(t)
+			created := s.do(http.MethodPost, "/api/v1/databases", redisBody(s.project(), "Shop Cache", "size", fmt.Sprintf("%q", size.name)), withToken(adminToken))
+			if created.status != http.StatusCreated || field(t, created, "state") != "starting" || field(t, created, "persistence") != true {
+				t.Fatalf("POST = %d %q, want 201, starting, persistence true", created.status, created.body)
+			}
+			id := field(t, created, "id").(string)
+			got := s.waitForDatabase(id)
+			if field(t, got, "state") != "running" || field(t, got, "engine") != "redis" || field(t, got, "version") != "8.12" || field(t, got, "persistence") != true {
+				t.Errorf("GET = %q, want a running redis 8.12, persistence true", got.body)
+			}
+			c, ok := s.runtime.databaseContainer(id)
+			switch {
+			case !ok:
+				t.Fatalf("no container runs Database %s", id)
+			case c.image != "redis:8.12":
+				t.Errorf("image = %q, want redis:8.12", c.image)
+			case c.port != 0:
+				t.Errorf("published port %d, want none", c.port)
+			case c.network != "pantalan-"+s.project() || c.alias != "shop-cache":
+				t.Errorf("on %q as %q, want the Project's network as shop-cache", c.network, c.alias)
+			case len(c.mounts) != 1 || c.mounts[0].Path != "/data" || c.mounts[0].Volume == "":
+				t.Errorf("mounts = %+v, want one named volume at /data", c.mounts)
+			case c.memory != size.memory:
+				t.Errorf("memory = %d, want %d", c.memory, size.memory)
+			}
+			for _, want := range [][]string{
+				{"--requirepass", "Secret123abc"},
+				{"--appendonly", "yes"},
+				{"--appendfsync", "everysec"},
+				{"--save", ""},
+				{"--maxmemory", size.maxMemory},
+				{"--maxmemory-policy", "noeviction"},
+				{"--maxclients", size.clients},
+			} {
+				if !containsRun(c.args, want) {
+					t.Errorf("args = %q, want %q among them", c.args, want)
+				}
+			}
+			conn := s.get("/api/v1/databases/"+id+"/connection", withToken(adminToken))
+			if field(t, conn, "url") != "redis://default:Secret123abc@shop-cache:6379" || field(t, conn, "password") != "Secret123abc" {
+				t.Errorf("GET connection = %q, want the redis URL on port 6379", conn.body)
+			}
+		})
+	}
+}
+
+func TestARedisDatabasesSettingsAreChecked(t *testing.T) {
+	s := newSeam(t)
+	for _, tc := range []struct{ desc, body, field, says string }{
+		{"no persistence", redisBody(s.project(), "main", "persistence", ""), "persistence", "required"},
+		{"a null persistence", redisBody(s.project(), "main", "persistence", "null"), "persistence", "required"},
+		// Until Persistence off is built.
+		{"persistence off", redisBody(s.project(), "main", "persistence", "false"), "persistence", "isn't available yet"},
+		{"a username", redisBody(s.project(), "main", "username", `"shop"`), "username", "Redis"},
+		{"a database name", redisBody(s.project(), "main", "database_name", `"shop"`), "database_name", "Redis"},
+		{"Redis 7.4", redisBody(s.project(), "main", "version", `"7.4"`), "version", "8.4, 8.6, 8.8, 8.10, 8.12"},
+		{"a PostgreSQL version", redisBody(s.project(), "main", "version", `"17"`), "version", "8.4, 8.6, 8.8, 8.10, 8.12"},
+		{"a password with a quote", redisBody(s.project(), "main", "password", `"Secret123'"`), "password", "letters and digits"},
+		{"no password", redisBody(s.project(), "main", "password", ""), "password", "letters and digits"},
+		{"persistence on PostgreSQL", databaseBody(s.project(), "main", "persistence", "true"), "persistence", "Redis"},
+		{"persistence off on PostgreSQL", databaseBody(s.project(), "main", "persistence", "false"), "persistence", "Redis"},
+		{"persistence on MariaDB", mariaDBBody(s.project(), "main", "persistence", "true"), "persistence", "Redis"},
+		{"an unknown engine", databaseBody(s.project(), "main", "engine", `"valkey"`), "engine", "redis"},
+	} {
+		t.Run(tc.desc, func(t *testing.T) {
+			got := s.do(http.MethodPost, "/api/v1/databases", tc.body, withToken(adminToken))
+			if got.status != http.StatusBadRequest || fieldOf(t, got) != tc.field || !strings.Contains(field(t, got, "error").(string), tc.says) {
+				t.Errorf("POST with %s = %d %q, want 400 about %s saying %q", tc.desc, got.status, got.body, tc.field, tc.says)
+			}
+		})
+	}
+	if got := s.get("/api/v1/databases", withToken(adminToken)); got.body != "[]\n" {
+		t.Errorf("GET /api/v1/databases after refusals = %q, want []", got.body)
+	}
+}
+
+func TestPersistenceIsAbsentFromThePostgreSQLAndMariaDBDatabasesJSON(t *testing.T) {
+	s := newSeam(t)
+	for engine, body := range map[string]string{"postgresql": databaseBody(s.project(), "pg"), "mariadb": mariaDBBody(s.project(), "maria")} {
+		created := s.do(http.MethodPost, "/api/v1/databases", body, withToken(adminToken))
+		got := s.waitForDatabase(field(t, created, "id").(string))
+		if strings.Contains(created.body+got.body, "persistence") {
+			t.Errorf("a %s Database's JSON = %q, want no persistence", engine, got.body)
+		}
+	}
+}
+
+// runningRedis creates a Redis Database named main and waits for it to run.
+func (s *seam) runningRedis() string {
+	s.t.Helper()
+	return s.runningDatabaseFrom(redisBody(s.project(), "main"))
+}
+
+func TestARedisDatabaseStopsStartsRestartsAndChangesSizeOnItsVolumeAndIsDeletedWithIt(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningRedis()
+	volume := s.volumeOf(id)
+	s.runtime.writeVolume(volume, "orders")
+
+	s.databaseAction(id, "stop")
+	s.databaseAction(id, "start")
+	s.waitForDatabase(id)
+	s.databaseAction(id, "restart")
+	s.waitForDatabase(id)
+	if got := s.changeSize(id, "medium"); got.status != http.StatusOK {
+		t.Fatalf("PUT size = %d %q, want 200", got.status, got.body)
+	}
+	if got := s.waitForDatabase(id); field(t, got, "state") != "running" || field(t, got, "persistence") != true {
+		t.Errorf("GET after all of them = %q, want running, persistence true", got.body)
+	}
+	if c, _ := s.runtime.databaseContainer(id); !containsRun(c.args, []string{"--maxmemory", "384mb"}) || s.volumeOf(id) != volume {
+		t.Errorf("args = %q on %q, want Medium's memory limit on the same volume", c.args, s.volumeOf(id))
+	}
+	if data := s.runtime.volume(volume); data != "orders" {
+		t.Errorf("volume = %q, want the data kept", data)
+	}
+
+	if got := s.do(http.MethodDelete, "/api/v1/databases/"+id, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE = %d %q, want 204", got.status, got.body)
+	}
+	if data := s.runtime.volume(volume); data != "" {
+		t.Errorf("volume after Delete = %q, want it removed", data)
+	}
+}
+
+func TestARedisDatabaseThatNeverAnswersFailsWithItsLogsLastLines(t *testing.T) {
+	s := newSeam(t)
+	s.runtime.execAnswers(1, "")
+	created := s.do(http.MethodPost, "/api/v1/databases", redisBody(s.project(), "main"), withToken(adminToken))
+	id := field(t, created, "id").(string)
+	s.clock.waitForTimer(t)
+	s.runtime.printErr("pantalan-db-"+id, "Loading DB in memory...\n")
+	s.clock.advance(2 * time.Minute)
+	if got := s.waitForDatabase(id); field(t, got, "state") != "failed" || !strings.Contains(field(t, got, "error").(string), "Loading DB in memory...") {
+		t.Errorf("GET after 2 minutes = %q, want failed with the log's last lines", got.body)
+	}
+}
+
+func TestARedisDatabaseHasNoBackupsNoAdminToolAndNoPasswordChangeYet(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningRedis()
+	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "daily_backups") != false {
+		t.Errorf("GET = %q, want daily_backups false", got.body)
+	}
+	for _, tc := range []struct {
+		what, says string
+		got        response
+	}{
+		{"POST backups", "no Backups", s.do(http.MethodPost, "/api/v1/databases/"+id+"/backups", "", withToken(adminToken))},
+		{"PUT backup-schedule", "no Backups", s.setBackupSchedule(id, `{"daily_backups":true,"keep_backups":7}`)},
+		{"POST password", "isn't available yet", s.changePassword(id, "N3wPassword")},
+		{"GET admin-tool", "no admin tool", s.get("/api/v1/databases/"+id+"/admin-tool", withToken(adminToken))},
+	} {
+		if tc.got.status != http.StatusConflict || !strings.Contains(tc.got.body, tc.says) {
+			t.Errorf("%s = %d %q, want 409 saying %q", tc.what, tc.got.status, tc.got.body, tc.says)
+		}
+	}
+	if got := s.passwordOf(id); got != "Secret123abc" {
+		t.Errorf("password after the refused change = %q, want it as it was", got)
+	}
+}
+
+func TestARedisDatabasesUsageIsItsCPUAndMemoryOnly(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningRedis()
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{{ID: "c-db", State: "running", Labels: map[string]string{domain.DatabaseLabel: id}}}
+		d.stats = map[string]nodeinfo.ContainerStats{"c-db": {MemUsed: 50 << 20, MemLimit: 256 << 20}}
+	})
+	s.runtime.execAnswers(0, "12 3000000\n")
+	s.usageMinute()
+
+	b := s.usage("/api/v1/databases/"+id+"/usage", "1h").Buckets[59]
+	if val(b.MemoryUsed) != 50<<20 || val(b.Connections) != -1 || val(b.DataBytes) != -1 {
+		t.Errorf("the minute = %v memory, %v connections, %v bytes; want 50 MiB and neither of the others", val(b.MemoryUsed), val(b.Connections), val(b.DataBytes))
+	}
+}

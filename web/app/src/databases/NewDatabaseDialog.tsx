@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { useCreateDatabase, useNodeCapacity, useDatabaseConnection } from "@/api/databases";
-import type { NodeCapacity } from "@/api/generated/domain";
+import { EngineRedis, type NodeCapacity } from "@/api/generated/domain";
 import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
@@ -23,8 +23,9 @@ import { cn } from "@/lib/utils";
 /**
  * The Project's New Database: engine, version and Size on one side, the
  * name and credentials on the other, the credentials generated as it
- * opens. Once created, it shows the connection URL to copy. Mounted only
- * while open, so each opening starts afresh.
+ * opens; a Redis Database's is its password alone. Once created, it shows
+ * the connection URL to copy. Mounted only while open, so each opening
+ * starts afresh.
  */
 export function NewDatabaseDialog({
   projectId,
@@ -95,9 +96,14 @@ function Settings({
       );
     };
 
+  const redis = values.engine === EngineRedis;
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    create.mutateAsync(values).catch((err: unknown) => focusFieldOf(form.current, err));
+    const settings = redis
+      ? { ...values, username: undefined, database_name: undefined, persistence: true }
+      : values;
+    create.mutateAsync(settings).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
   return (
@@ -109,7 +115,7 @@ function Settings({
       <div className="grid gap-6 sm:grid-cols-2">
         <div className="grid content-start gap-4">
           <Choices legend="Engine" error={byField.engine}>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {Object.entries(engines).map(([engine, { label, Logo }]) => (
                 <label key={engine} className={cn(choice, "grid gap-1 p-3")}>
                   <input
@@ -160,22 +166,26 @@ function Settings({
           </Field>
           <div className="flex items-center justify-between gap-2">
             <p className="m-0 text-meta font-medium">Credentials</p>
-            <button
-              type="button"
-              className={buttonClass.small}
-              onClick={() => set({ username: generateUsername(), password: generatePassword() })}
-            >
-              <RefreshCw aria-hidden className="size-3.5" /> Regenerate both
-            </button>
-          </div>
-          <Field label="Username" error={byField.username}>
-            {(c) => (
-              <div className="flex gap-2">
-                {text("username")(c)}
-                <Generate what="username" onClick={() => set({ username: generateUsername() })} />
-              </div>
+            {!redis && (
+              <button
+                type="button"
+                className={buttonClass.small}
+                onClick={() => set({ username: generateUsername(), password: generatePassword() })}
+              >
+                <RefreshCw aria-hidden className="size-3.5" /> Regenerate both
+              </button>
             )}
-          </Field>
+          </div>
+          {!redis && (
+            <Field label="Username" error={byField.username}>
+              {(c) => (
+                <div className="flex gap-2">
+                  {text("username")(c)}
+                  <Generate what="username" onClick={() => set({ username: generateUsername() })} />
+                </div>
+              )}
+            </Field>
+          )}
           <Field label="Password" error={byField.password} hint="Letters and digits only.">
             {(c) => (
               <div className="flex gap-2">
@@ -184,9 +194,11 @@ function Settings({
               </div>
             )}
           </Field>
-          <Field label="Database name" error={byField.database_name}>
-            {text("database_name")}
-          </Field>
+          {!redis && (
+            <Field label="Database name" error={byField.database_name}>
+              {text("database_name")}
+            </Field>
+          )}
         </div>
       </div>
       <div className="flex gap-2.5">

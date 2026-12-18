@@ -55,7 +55,8 @@ run.
 - 🗂️ **Projects.** Group apps and databases on a private network, where
   they reach each other by name.
 - 🐘 **Databases.** PostgreSQL and MariaDB, with daily backups, restore,
-  and pgAdmin or phpMyAdmin a click away.
+  and pgAdmin or phpMyAdmin a click away, and Redis that keeps its data
+  across restarts.
 - 💾 **Volumes and limits.** Keep an app's files across deploys, and cap
   its CPU and memory.
 - 🔔 **Notifications.** Hear when a deploy, backup or certificate fails,
@@ -276,9 +277,9 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `POST` | `/apps/{id}/stop`, `/start`, `/restart` | Stop the live container (it stays stopped across restarts of Pantalan), start it again, or restart it with no new Deployment |
 | `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
 | `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
-| `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL or MariaDB one at a Size; `/databases/capacity` says which Sizes the Node fits |
+| `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL, MariaDB or Redis one at a Size (Redis takes `persistence`, `true`, and no `username` or `database_name`); `/databases/capacity` says which Sizes the Node fits |
 | `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats`, `/usage?range=` and `/log/stream` under it read its Connection URL, disk use, usage now, Usage history (as an App's, with open connections (highest) and data size (last) per group, and its Size's `max_connections`) and Database Log |
-| `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password |
+| `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password (not a Redis one's yet) |
 | `PUT` | `/databases/{id}/size`, `/backup-schedule` | Change its Size, or its daily Backup and how many to keep |
 | `GET` `POST` | `/databases/{id}/backups` | List Backups, or back up now; under `/backups/{backup-id}`: `GET /download`, `DELETE`, `POST /restore` |
 | `GET` | `/databases/{id}/admin-tool` | Redirect to the Project's pgAdmin or phpMyAdmin on the admin tools' port, which lets in only a signed-in Dashboard session |

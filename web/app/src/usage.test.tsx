@@ -15,7 +15,7 @@ import type {
   UsageBucket,
 } from "@/api/generated/httpapi";
 import { appPageApi } from "@/test/app-fixtures";
-import { aDatabase, aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDatabase, aDeployment, anApp, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -262,8 +262,7 @@ function withQueries(
 }
 
 // The Database page's API, its Usage answering usage.
-function databaseApi(usage: DatabaseUsage): Api {
-  const db = aDatabase({ id: "db1", name: "main-db" });
+function databaseApi(usage: DatabaseUsage, db = aDatabase()): Api {
   return {
     "GET /api/v1/databases/db1": () => json<Database>(db),
     "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 1 }),
@@ -331,6 +330,22 @@ describe("the Database's Usage tab", () => {
 
     expect((await chart("Connections")).region).toHaveTextContent("No reading yet");
     expect((await chart("Data size")).region).toHaveTextContent("No reading yet");
+  });
+
+  it("charts a Redis Database's memory and CPU only", async () => {
+    const usage: DatabaseUsage = {
+      range: "1h",
+      step_seconds: 60,
+      buckets: withQueries(buckets(60, 60, { 59: [0.1, 200 * 2 ** 20] }), {}),
+      max_connections: 30,
+      crashes: [],
+    };
+    renderApp("/databases/db1/usage", { api: databaseApi(usage, aRedisDatabase()) });
+
+    expect((await chart("Memory")).region).toHaveTextContent("Highest 200.0 MiB of 1.0 GiB");
+    expect((await chart("CPU")).region).toHaveTextContent("Average 10.0%");
+    expect(screen.queryByRole("region", { name: "Connections" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Data size" })).not.toBeInTheDocument();
   });
 });
 

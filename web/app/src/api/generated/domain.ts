@@ -396,6 +396,7 @@ export const PhpMyAdminLabel = "pantalan.phpmyadmin";
 export type Engine = string;
 export const EnginePostgreSQL: Engine = "postgresql";
 export const EngineMariaDB: Engine = "mariadb";
+export const EngineRedis: Engine = "redis";
 /**
  * Size is how much CPU and memory a Database may use and how many
  * connections it accepts.
@@ -449,7 +450,7 @@ export type DatabaseActivity = string;
 export const DatabaseBackingUp: DatabaseActivity = "backing_up";
 export const DatabaseRestoring: DatabaseActivity = "restoring";
 /**
- * Database is a PostgreSQL or MariaDB server Pantalan runs for one Project, reached
+ * Database is a PostgreSQL, MariaDB or Redis server Pantalan runs for one Project, reached
  * by the Project's Apps at its Internal name. Everything but its Size
  * and its password is fixed once it exists.
  */
@@ -462,10 +463,15 @@ export interface Database {
   size: Size;
   /**
    * Username and DatabaseName are the user and database the engine
-   * creates at its first start.
+   * creates at its first start; a Redis Database has neither.
    */
   username: string;
   database_name: string;
+  /**
+   * Persistence is whether a Redis Database keeps its data across
+   * restarts; nil for the other engines, which always do.
+   */
+  persistence?: boolean;
   state: DatabaseState;
   /**
    * Error is why the Database failed, with the last lines of its

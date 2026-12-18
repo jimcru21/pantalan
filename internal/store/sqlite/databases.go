@@ -10,7 +10,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, root_password, state, error, created_at, ran, restore_error, daily_backups, keep_backups`
+const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, root_password, state, error, created_at, ran, restore_error, daily_backups, keep_backups, persistence`
 
 // selectDatabases reads databaseColumns, out_of_memory_at and whether the last scheduled
 // Backup that ended failed.
@@ -20,9 +20,9 @@ const selectDatabases = `SELECT ` + databaseColumns + `, out_of_memory_at, COALE
 
 func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
 	name := domain.InternalName(db.Name)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password, db.RootPassword,
-		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, db.RestoreError, db.DailyBackups, db.KeepBackups, name)
+		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, db.RestoreError, db.DailyBackups, db.KeepBackups, db.Persistence, name)
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, db.ProjectID, name)
 	}
@@ -129,7 +129,7 @@ func scanDatabase(row scanner) (domain.Database, error) {
 		engine, size, state, at string
 		outOfMemoryAt           string
 	)
-	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &db.Persistence, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
 		return domain.Database{}, err
 	}
 	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)

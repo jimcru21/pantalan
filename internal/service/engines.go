@@ -10,7 +10,9 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// engineSpec is everything Pantalan does differently for one engine.
+// engineSpec is everything Pantalan does differently for one engine. An
+// engine it doesn't back up has none of the backup and restore fields,
+// and nil password or usage means it can't do that yet.
 type engineSpec struct {
 	// scheme and port are what a connection URL names.
 	scheme string
@@ -46,12 +48,14 @@ type engineSpec struct {
 	usage func(db domain.Database) []string
 }
 
-func engineOf(engine domain.Engine) engineSpec {
-	if engine == domain.EngineMariaDB {
-		return mariadb
-	}
-	return postgres
+// engines are the engines' specs: one for each of domain.DatabaseVersions.
+var engines = map[domain.Engine]engineSpec{
+	domain.EnginePostgreSQL: postgres,
+	domain.EngineMariaDB:    mariadb,
+	domain.EngineRedis:      redis,
 }
+
+func engineOf(engine domain.Engine) engineSpec { return engines[engine] }
 
 var postgres = engineSpec{
 	scheme: "postgresql", port: 5432, backupExt: ".dump",
@@ -150,6 +154,30 @@ var mariadb = engineSpec{
 	usage: func(domain.Database) []string {
 		return asMariaDBRoot(`mariadb --user=root -NBe "$1"`, "SELECT (SELECT VARIABLE_VALUE - 1 FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'THREADS_CONNECTED'), "+
 			"(SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema'))")
+	},
+}
+
+var redis = engineSpec{
+	scheme: "redis", port: 6379,
+	container: func(db domain.Database, spec *ContainerSpec) {
+		limits := domain.DatabaseSizes[db.Size]
+		spec.Image = "redis:" + db.Version
+		spec.Args = []string{
+			"--requirepass", db.Password,
+			"--maxclients", strconv.Itoa(limits.Connections),
+			// The rest of the Size's memory is for Redis's own overhead,
+			// so the container isn't killed.
+			"--maxmemory", fmt.Sprintf("%dmb", limits.Memory*3/4>>20),
+			"--maxmemory-policy", "noeviction",
+			"--appendonly", "yes", "--appendfsync", "everysec",
+			"--save", "", // no RDB snapshots
+		}
+		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/data"}}
+	},
+	// redis-cli exits 0 even when Redis refuses it or is still loading its
+	// data, so only the answer tells.
+	healthCheck: func(db domain.Database) []string {
+		return []string{"sh", "-c", `[ "$(REDISCLI_AUTH="$1" redis-cli ping)" = PONG ]`, "sh", db.Password}
 	},
 }
 

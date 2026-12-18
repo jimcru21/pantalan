@@ -15,7 +15,7 @@ import type {
   NodeListItem,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDatabase, aProject } from "@/test/fixtures";
+import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, status, type Api, type FakeEventSource } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -177,6 +177,22 @@ describe("the Database page", () => {
     expect(open).toHaveAttribute("href", "/api/v1/databases/db1/admin-tool");
     expect(open).toHaveAttribute("target", "_blank");
     expect(screen.queryByRole("link", { name: "Open pgAdmin" })).not.toBeInTheDocument();
+  });
+
+  it("shows a Redis Database's engine, version and Persistence, with no username, database name or admin tool", async () => {
+    const { user } = await openPage("/databases/db1", databasePageApi(aRedisDatabase()));
+
+    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent(
+      "Redis 8.12 · Persistence on",
+    );
+    expect(screen.queryByRole("link", { name: /^Open .*(Admin|undefined)/ })).toBeNull();
+    const connection = screen.getByRole("region", { name: "Connection" });
+    expect(connection).toHaveTextContent("6379");
+    expect(within(connection).queryByText("Username")).not.toBeInTheDocument();
+    expect(within(connection).queryByText("Database")).not.toBeInTheDocument();
+    await user.click(within(connection).getByRole("button", { name: "Reveal" }));
+    expect(await within(connection).findByText(password)).toBeInTheDocument();
+    expect(within(connection).getByText(url)).toBeInTheDocument();
   });
 
   it("offers no pgAdmin while the Database starts", async () => {
