@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -22,6 +23,11 @@ type AppNode interface {
 	// WaitHealthy waits until upstream, on its loopback, answers HTTP
 	// (HealthChecker).
 	WaitHealthy(ctx context.Context, upstream string) error
+	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
+	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
+	// PublicIP is its Public IP, "" while it is unknown; ask it through
+	// AppNodes.PublicIP.
+	PublicIP(ctx context.Context) string
 	// ServeDomains has its proxy serve table, all the Domains it serves,
 	// in place of the table before. The caller hands over one at a time.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
@@ -57,11 +63,13 @@ type AppNodeDeps struct {
 	Nodes *NodeService
 	// Projects say which App Node a Project runs on.
 	Projects ProjectRepository
-	// Docker, Health, Router (its proxy) and Certificates are the first
-	// Node's, which its adapter is built from.
+	// Docker, Health, Router (its proxy), PublicIP and Certificates are
+	// the first Node's, which its adapter is built from; a nil PublicIP is
+	// unknown.
 	Docker       NodeDocker
 	Health       HealthChecker
 	Router       Router
+	PublicIP     interface{ IP() string }
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
@@ -70,7 +78,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, Certificates: deps.Certificates},
+		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
 		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
 	}
 }
@@ -88,6 +96,16 @@ func (a *AppNodes) Reach(id string) (AppNode, error) {
 		return nil, err
 	}
 	return n, nil
+}
+
+// PublicIP is App Node id's Public IP, "" while it is unknown. Unlike
+// what Reach gives, it is asked of an added App Node whose Node agent
+// isn't connected too: the one the Admin set counts all the same.
+func (a *AppNodes) PublicIP(ctx context.Context, id string) string {
+	if domain.IsFirstNode(id) {
+		return a.local.PublicIP(ctx)
+	}
+	return linkNode{appNodes: a, id: id}.PublicIP(ctx)
 }
 
 // Project is the App Node the Project with ID projectID runs on, and its
@@ -151,7 +169,8 @@ type localNode struct {
 	router Router
 	// routed is the hostnames the latest table has routes for: the ones
 	// ServeDomains may remove.
-	routed map[string]bool
+	routed   map[string]bool
+	publicIP interface{ IP() string }
 	Certificates
 }
 
@@ -159,6 +178,17 @@ func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
 
 func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 	return n.health.Wait(ctx, upstream)
+}
+
+func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
+	return n.router.TakeTraffic(), nil
+}
+
+func (n localNode) PublicIP(context.Context) string {
+	if n.publicIP == nil {
+		return ""
+	}
+	return n.publicIP.IP()
 }
 
 // ServeDomains sets every route and redirect of table, then removes those
@@ -228,6 +258,29 @@ func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
 		return err
 	}
 	return link.WaitHealthy(ctx, upstream)
+}
+
+func (n linkNode) TakeTraffic(ctx context.Context) (map[string]Traffic, error) {
+	link, err := n.link()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.TakeTraffic(ctx)
+}
+
+// PublicIP is the one the Admin set, or else the one its Node agent
+// reports: unknown while it isn't connected or replaces itself. Status
+// gives the reading up after nodeReadTimeout.
+func (n linkNode) PublicIP(ctx context.Context) string {
+	nodes := n.appNodes.nodes
+	node, err := nodes.Get(ctx, n.id)
+	if err != nil {
+		return ""
+	}
+	_, read := nodes.Status(ctx, node)
+	return cmp.Or(node.PublicIPOverride, read.PublicIP)
 }
 
 func (n linkNode) ServeDomains(ctx context.Context, table []NodeDomain) error {

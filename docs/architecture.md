@@ -774,7 +774,10 @@ Dashboard shows as where to point its Domains' DNS.
   `localNode`, the ports of the Node Pantalan is installed on, and
   `linkNode`, an added App Node through its Node agent's link. Behind it are
   its Docker, its Certificates, the wait for a new Deployment's upstream
-  to answer and the serving of its Domains. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
+  to answer, the serving of its Domains, the Traffic its proxy counted and
+  its Public IP. The Public IP the Admin set for an added App Node counts
+  while its Node agent isn't connected too, so it is asked through
+  `AppNodes.PublicIP`, not `Reach`. `AppNodes.Docker` is an App Node's Docker (its `Runtime`, Logs
   and Usage reader) with the Node as stored, and `AppNodes.Project` a
   Project's; an added one's is reached through `Link.DialDocker` and made
   once per Node. The Deployer, the Databases, the admin tools, Usage and
