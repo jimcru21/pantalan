@@ -231,7 +231,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		if err := turns.AppNode(ctx, node); err != nil {
 			return err
 		}
-		if err := d.deps.AppNodes.sendImage(ctx, node, rt, dep.Image, logs); err != nil {
+		if err := d.deps.AppNodes.sendImage(ctx, node, dep.Image, logs); err != nil {
 			return err
 		}
 	}

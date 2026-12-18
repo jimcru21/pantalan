@@ -13,7 +13,7 @@ What Pantalan does on an **App Node** (use its Docker, wait for an upstream to a
 
 ## Consequences
 
-- An added App Node whose Node agent isn't connected fails at once with one error, `ErrNotConnected`, from the lookup and from each call. The local adapter never returns it. What to do then (fail, wait, skip) stays the caller's.
-- Only the link adapter sets how long a short call to an added App Node may take.
+- An added App Node whose Node agent isn't connected fails at once with one error, `ErrNotConnected`, from the lookup and from each call on the link. Two methods of the link adapter don't fail that way: its Docker is given all the same and fails once used, and its Public IP is then the one the Admin set, or unknown. The local adapter never returns it. What to do then (fail, wait, skip) stays the caller's.
+- Only the adapters set how long a short call may take: the link one for each of its own, and both for reading all the App Node's containers for **Usage**, so that no Node holds up the others' there.
 - The **Build Node** runs no **Apps**, so it isn't behind this seam: builds, its registry and its **Node refresh** use its link directly.
 - Rules about a Node itself, such as that Pantalan's own can't be removed, still ask which Node it is. So do the Domains Pantalan's own HTTPS listener serves, and the Deployment Log lines that name an added App Node: neither does anything on a Node.

@@ -42,6 +42,9 @@ type Serving struct {
 	// live is, by App ID, its live Deployment's App Node and upstream.
 	// Guarded by mu.
 	live map[string]liveRoute
+	// apps is, by ID, the Apps as last read, which each App Node's table
+	// is worked out from (readApps). Guarded by changing.
+	apps map[string]domain.App
 }
 
 // ServingDeps is what Serving routes Domains with.
@@ -56,7 +59,7 @@ type ServingDeps struct {
 }
 
 func NewServing(deps ServingDeps) *Serving {
-	return &Serving{deps: deps, live: map[string]liveRoute{}}
+	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving
@@ -112,6 +115,7 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bo
 	if err != nil {
 		return nil, fmt.Errorf("read the app's domains: %w", err)
 	}
+	s.readApps(ctx, after)
 	s.handOver(ctx, s.Node(ctx, after)) // with nothing live too, for its Certificates
 	for _, b := range before.Domains {
 		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
@@ -170,6 +174,7 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 	now := liveAt(dep)
 	moved = wasServing && before.node != now.node
 	s.set(app.ID, now)
+	s.readApps(ctx, app)
 	s.handOver(ctx, now.node)
 	if moved {
 		s.handOver(ctx, before.node)
@@ -218,7 +223,9 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deploy
 	s.changing.Lock()
 	node := s.Node(ctx, app) // where its Certificates are
 	s.set(app.ID, liveRoute{})
+	s.readApps(ctx, app)
 	s.handOver(ctx, node)
+	delete(s.apps, app.ID) // another App may take its hostnames
 	s.changing.Unlock()
 	for _, dom := range app.Domains {
 		if err := s.certs.drop(ctx, node, dom.Hostname); err != nil {
@@ -236,7 +243,7 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	defer s.changing.Unlock()
 	now := liveAt(dep)
 	s.set(app.ID, now)
-	// shortcut: reads every App again for each one restored; hand the table over once, after the last, if startup gets slow with hundreds of Apps.
+	s.apps[app.ID] = app // just read: listing every App for each one would add up
 	s.handOver(context.Background(), now.node)
 }
 
@@ -254,6 +261,7 @@ func (s *Serving) Reached(ctx context.Context, node string, refresh func(appID s
 			s.set(appID, liveRoute{node: node, upstream: upstream})
 		}
 	}
+	s.readApps(ctx)
 	s.handOver(ctx, node)
 }
 

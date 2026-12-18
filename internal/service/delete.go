@@ -43,8 +43,8 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		}
 	}
 
-	// Stop serving first: each Domain's route and HTTPS, and any other
-	// route to the live container; then its Certificates and DNS records.
+	// Stop serving first: each Domain's route and HTTPS, then its
+	// Certificates and DNS records.
 	if err := d.deps.Serving.Deleted(ctx, app, deps); err != nil {
 		return err
 	}

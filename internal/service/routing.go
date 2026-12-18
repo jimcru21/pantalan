@@ -48,20 +48,34 @@ func liveAt(dep domain.Deployment) liveRoute {
 	return liveRoute{node: cmp.Or(dep.NodeID, domain.FirstNodeID), upstream: dep.Upstream}
 }
 
-// handOver hands App Node node the table of every Domain it serves. One
-// whose Node agent isn't connected gets it when it connects (Reached).
-// The caller holds changing.
+// readApps reads every App again, for the tables handed over next. When
+// they can't be listed, each stays as last read, but for changed, which
+// the caller has read itself: what it changed is served right all the
+// same. The caller holds changing.
+func (s *Serving) readApps(ctx context.Context, changed ...domain.App) {
+	// Read even once ctx has ended: what changed is stored already.
+	apps, err := s.deps.Apps.ListApps(context.WithoutCancel(ctx))
+	if err != nil {
+		s.deps.Log.Warn("list the Apps to serve, keeping the others as last read", "err", err)
+		apps = changed
+	} else {
+		clear(s.apps)
+	}
+	for _, app := range apps {
+		s.apps[app.ID] = app
+	}
+}
+
+// handOver hands App Node node the table of every Domain it serves, of
+// the Apps as last read (readApps). One whose Node agent isn't connected
+// gets it when it connects (Reached). The caller holds changing.
 func (s *Serving) handOver(ctx context.Context, node string) {
 	n, err := s.deps.AppNodes.Reach(node)
 	if err != nil {
 		return
 	}
-	// Read even once ctx has ended: what changed is stored already.
-	table, err := s.table(context.WithoutCancel(ctx), node)
-	if err == nil {
-		err = n.ServeDomains(ctx, table)
-	}
-	if err != nil {
+	// As in readApps, ctx may have ended.
+	if err := n.ServeDomains(ctx, s.table(context.WithoutCancel(ctx), node)); err != nil {
 		s.deps.Log.Warn("send an App Node its Domains", "node", node, "err", err)
 	}
 }
@@ -70,13 +84,9 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 // live there, routed, and those of the Apps not live anywhere whose
 // Project is there, for their Certificates only. A Domain that's off gets
 // no route. The caller holds changing.
-func (s *Serving) table(ctx context.Context, node string) ([]NodeDomain, error) {
-	apps, err := s.deps.Apps.ListApps(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	table := []NodeDomain{}
-	for _, app := range apps {
+	for _, app := range s.apps {
 		if s.Node(ctx, app) != node {
 			continue
 		}
@@ -96,7 +106,7 @@ func (s *Serving) table(ctx context.Context, node string) ([]NodeDomain, error) 
 			table = append(table, nd)
 		}
 	}
-	return table, nil
+	return table
 }
 
 // Reached serves added App Node id's Domains once its Node agent has

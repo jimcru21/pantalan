@@ -774,7 +774,8 @@ Dashboard shows as where to point its Domains' DNS.
   ([ADR 0020](adr/0020-modules-reach-an-app-node-through-one-seam.md)):
   `localNode`, the ports of the Node Pantalan is installed on, and
   `linkNode`, an added App Node through its Node agent's link. Behind it are
-  its Docker, its Certificates, the wait for a new Deployment's upstream
+  its Docker, the taking of an image built on the first Node, its
+  Certificates, the wait for a new Deployment's upstream
   to answer, a connection to its loopback (for an admin tool), the serving
   of its Domains, the Traffic its proxy counted and its Public IP. The Public IP the Admin set for an added App Node counts
   while its Node agent isn't connected too, so it is asked through
@@ -784,18 +785,21 @@ Dashboard shows as where to point its Domains' DNS.
   once per Node. The Deployer, the Databases, the admin tools, Usage and
   live stats all go through it. A Node whose agent isn't connected fails at
   once with `ErrNotConnected`. `linkNode` gives its short calls
-  (`nodeReadTimeout`) 10 s; waiting for an upstream and obtaining or
-  requesting a Certificate have no such limit.
+  (`nodeReadTimeout`) 10 s, as both adapters do a read of all the App
+  Node's containers for Usage; waiting for an upstream, taking an image
+  and obtaining or requesting a Certificate have no such limit.
 - **Images.** Builds stay where they are (the first Node or the Build
   Node). An added App Node pulls an image built on the Build Node itself
   (see Pulls on an added App Node). One built on the first Node is sent to
   it: `docker save` there piped into `docker load` on the App Node, logged
   as `==> sending the image to the App Node <name>`, and removed from the
-  first Node (`AppNodes.sendImage`, which does nothing for that one).
+  first Node (`AppNode.TakeImage`, which does nothing for that one).
 - **Domains.** `Serving` hands an App Node its whole table
   (`NodeDomain`s: the Domains of the Apps live there, and those of its
   Projects' Apps not live anywhere, for their Certificates) on each
   change, the same way whichever Node it is (`AppNode.ServeDomains`).
+  It reads every App again for that; when they can't be listed, it makes
+  the table from the Apps as last read and the one that changed.
   On the first Node, `localNode` turns the table into the proxy's routes
   and redirects, and removes the ones of the table before that aren't in
   it. It removes no other route, so the Dashboard Domain's, which
@@ -1310,7 +1314,7 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `AppNodes` (the lookup of an App Node, the one Pantalan is installed on or an added one, to use its Docker and Certificates and check its upstreams), `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `AppNodes` (the lookup of an App Node, the one Pantalan is installed on or an added one, to do there all that Pantalan does on one: see "Reaching an App Node"), `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
