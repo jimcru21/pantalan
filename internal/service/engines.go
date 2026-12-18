@@ -16,6 +16,9 @@ type engineSpec struct {
 	// scheme and port are what a connection URL names.
 	scheme string
 	port   int
+	// builtInUser is whom a connection URL logs in as when the engine's
+	// Databases have no username of their own.
+	builtInUser string
 	// rootPassword: the Database gets a root password Pantalan generates
 	// and keeps, for the statements it runs inside the container.
 	rootPassword bool
@@ -157,7 +160,7 @@ var mariadb = engineSpec{
 }
 
 var redis = engineSpec{
-	scheme: "redis", port: 6379,
+	scheme: "redis", port: 6379, builtInUser: "default",
 	container: func(db domain.Database, spec *ContainerSpec) {
 		limits := domain.DatabaseSizes[db.Size]
 		// No RDB snapshots either way: the append-only file is all it

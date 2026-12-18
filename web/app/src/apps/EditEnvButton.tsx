@@ -292,7 +292,8 @@ function ProjectDatabases({ projectId, edit }: { projectId: string; edit?: Edit 
               // An engine this UI doesn't know has no port to show, nor to add.
               const address = engine ? `${db.internal_name}:${engine.port}` : db.internal_name;
               // A Redis Database has only its built-in user and no database name.
-              const url = `${engine?.scheme ?? db.engine}://${db.username || "default"}:${secretMask}@${address}${db.database_name && `/${db.database_name}`}`;
+              const user = db.username || (engine?.builtInUser ?? "");
+              const url = `${engine?.scheme ?? db.engine}://${user}:${secretMask}@${address}${db.database_name && `/${db.database_name}`}`;
               return (
                 <li
                   key={db.id}

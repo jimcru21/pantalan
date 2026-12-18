@@ -2,11 +2,11 @@ import { useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { forgetDatabase, useDatabaseBackups, useDeleteDatabase } from "@/api/databases";
-import { EngineRedis } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { engines } from "@/databases/engines";
 
 /**
  * The Database page's Delete, disabled while a Backup runs: a modal
@@ -16,7 +16,7 @@ import { Spinner } from "@/components/spinner";
  */
 export function DeleteDatabaseButton({ db }: { db: Database }) {
   const del = useDeleteDatabase(db.id);
-  const hasBackups = db.engine !== EngineRedis;
+  const hasBackups = !engines[db.engine]?.noBackups;
   const backups = useDatabaseBackups(db.id, hasBackups).data?.length;
   const client = useQueryClient();
   const navigate = useNavigate();
