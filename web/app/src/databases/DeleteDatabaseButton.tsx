@@ -11,8 +11,9 @@ import { engines } from "@/databases/engines";
 /**
  * The Database page's Delete, disabled while a Backup runs: a modal
  * dialog that says the data and its Backups (Redis has none) go and makes
- * the Admin type the Database's name, exactly, before its button works. Success lands on the Database's Project. A refusal shows in the
- * dialog, which stays open.
+ * the Admin type the Database's name, exactly, before its button works.
+ * Success lands on the Database's Project. A refusal shows in the dialog,
+ * which stays open.
  */
 export function DeleteDatabaseButton({ db }: { db: Database }) {
   const del = useDeleteDatabase(db.id);

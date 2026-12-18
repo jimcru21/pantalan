@@ -24,8 +24,8 @@ import { cn } from "@/lib/utils";
  * The Project's New Database: engine, version and Size on one side, the
  * name and credentials on the other, the credentials generated as it
  * opens; a Redis Database's is its password alone, and it has Persistence
- * to choose. Once created, it shows the connection URL to copy. Mounted only while open, so each opening
- * starts afresh.
+ * to choose. Once created, it shows the connection URL to copy. Mounted
+ * only while open, so each opening starts afresh.
  */
 export function NewDatabaseDialog({
   projectId,
