@@ -54,9 +54,11 @@ type DatabaseDeps struct {
 	// Upgrades waits for the Backups and restores running, and refuses
 	// new ones while an Upgrade runs; nil does neither.
 	Upgrades *UpgradeService
-	// Nodes has a Node refresh of an added App Node wait for the work on
-	// its Databases, and refuses new work there meanwhile.
+	// Nodes keep the App Nodes the Databases run on.
 	Nodes *NodeService
+	// Turns has a Node refresh of an added App Node wait for the work on
+	// its Databases, and refuses new work there meanwhile.
+	Turns *Turns
 	Log   *slog.Logger
 	// Now and After are the clock a start is watched by; nil means
 	// time.Now and time.After.
@@ -117,7 +119,7 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err != nil {
 		return domain.Database{}, err
 	}
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -180,7 +182,7 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		release, err := s.deps.Nodes.tryShare(node) // no Node refresh runs yet
+		release, err := s.deps.Turns.DatabaseWork(node) // no Node refresh runs yet
 		if err != nil {
 			return err
 		}
@@ -243,7 +245,7 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err != nil {
 		return domain.Database{}, err
 	}
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -283,7 +285,7 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if db.State == domain.DatabaseStopped {
 		return s.setSize(ctx, d.Runtime, db, size)
 	}
-	release, err := s.deps.Nodes.tryShare(node)
+	release, err := s.deps.Turns.DatabaseWork(node)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -373,8 +375,8 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 }
 
 // launch runs run in the background as db's start, until it ends or an
-// action halts it, then calls release, which gives back the start's share
-// of its App Node's gate. s.runs.mu must be held.
+// action halts it, then calls release, which gives back the start's turn
+// on its App Node. s.runs.mu must be held.
 func (s *DatabaseService) launch(ctx context.Context, db domain.Database, release func(), run func(context.Context)) {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})

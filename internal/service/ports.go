@@ -365,10 +365,10 @@ type BuildRequest struct {
 	// build on the Build Node has it pulled there.
 	Node    domain.Node
 	Runtime Runtime
-	// takeShare, when set, is called before Node's Docker is first used: it
-	// waits out a Node refresh there, and holds the next one off until the
-	// Deployment's run ends.
-	takeShare func(context.Context) error
+	// takeTurn, when set, is called before Node's Docker is first used: it
+	// takes the Deployment's turn there (Turns.Deployment), which the
+	// Deployer gives back when the run ends.
+	takeTurn func(context.Context) error
 	// pulled, when set, is called once Node has the image, pulled there.
 	pulled func()
 	// pause stops the build time limit's clock until resume; nil stops

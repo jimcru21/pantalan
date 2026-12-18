@@ -81,7 +81,7 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 // and a Node refresh of n wait for it until done. It is refused while
 // either runs, and while the Node refresh waits.
 func (s *DatabaseService) beginWork(n domain.Node, k work) (done func(), err error) {
-	release, err := s.deps.Nodes.tryShare(n)
+	release, err := s.deps.Turns.DatabaseWork(n)
 	if err != nil {
 		return nil, err
 	}
