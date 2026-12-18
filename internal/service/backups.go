@@ -47,12 +47,10 @@ func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup,
 func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (db domain.Database, b domain.Backup, take func(), err error) {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
-	db, err = s.deps.Databases.GetDatabase(ctx, id)
+	db, err = s.databaseWithBackups(ctx, id)
 	switch {
 	case err != nil:
 		return domain.Database{}, domain.Backup{}, nil, err
-	case !hasBackups(db):
-		return domain.Database{}, domain.Backup{}, nil, errNoBackups
 	case db.State != domain.DatabaseRunning:
 		return domain.Database{}, domain.Backup{}, nil, errNotUp
 	}
@@ -101,15 +99,11 @@ func (s *DatabaseService) beginWork(n domain.Node, k work) (done func(), err err
 // sets how many scheduled Backups it keeps; fewer are pruned at its next
 // scheduled Backup.
 func (s *DatabaseService) SetBackupSchedule(ctx context.Context, id string, daily bool, keep int) (domain.Database, error) {
+	if _, err := s.databaseWithBackups(ctx, id); err != nil {
+		return domain.Database{}, err
+	}
 	if err := domain.CheckKeepBackups(keep); err != nil {
 		return domain.Database{}, err
-	}
-	db, err := s.deps.Databases.GetDatabase(ctx, id)
-	if err != nil {
-		return domain.Database{}, err
-	}
-	if !hasBackups(db) {
-		return domain.Database{}, errNoBackups
 	}
 	if err := s.deps.Databases.SetDatabaseBackupSchedule(ctx, id, daily, keep); err != nil {
 		return domain.Database{}, err
@@ -119,7 +113,7 @@ func (s *DatabaseService) SetBackupSchedule(ctx context.Context, id string, dail
 
 // Backups lists the Database's Backups, newest first.
 func (s *DatabaseService) Backups(ctx context.Context, id string) ([]domain.Backup, error) {
-	if _, err := s.deps.Databases.GetDatabase(ctx, id); err != nil {
+	if _, err := s.databaseWithBackups(ctx, id); err != nil {
 		return nil, err
 	}
 	return s.deps.Databases.ListBackups(ctx, id)
@@ -163,7 +157,7 @@ func (s *DatabaseService) DeleteBackup(ctx context.Context, id, backupID string)
 // backupOf reads the Database with ID id and its Backup backupID; a
 // Backup of another Database is not found.
 func (s *DatabaseService) backupOf(ctx context.Context, id, backupID string) (domain.Database, domain.Backup, error) {
-	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	db, err := s.databaseWithBackups(ctx, id)
 	if err != nil {
 		return domain.Database{}, domain.Backup{}, err
 	}
@@ -340,6 +334,19 @@ func withLastLines(reason, output string) string {
 
 // hasBackups reports whether db's engine can be backed up.
 func hasBackups(db domain.Database) bool { return engineOf(db.Engine).backup != nil }
+
+// databaseWithBackups reads the Database with ID id, and refuses one whose
+// engine has no Backups.
+func (s *DatabaseService) databaseWithBackups(ctx context.Context, id string) (domain.Database, error) {
+	db, err := s.deps.Databases.GetDatabase(ctx, id)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if !hasBackups(db) {
+		return domain.Database{}, errNoBackups
+	}
+	return db, nil
+}
 
 // BackupCommand is the command that writes the engine's dump of db's
 // database to stdout inside its container: pg_dump's custom format, or

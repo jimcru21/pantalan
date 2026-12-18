@@ -262,18 +262,88 @@ func TestARedisDatabaseThatNeverAnswersFailsWithItsLogsLastLines(t *testing.T) {
 	}
 }
 
-func TestARedisDatabaseHasNoBackupsNoAdminToolAndNoPasswordChangeYet(t *testing.T) {
+func TestEveryBackupRouteRefusesARedisDatabase(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningRedis()
-	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "daily_backups") != false {
-		t.Errorf("GET = %q, want daily_backups false", got.body)
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodPost, "/backups", ""},
+		{http.MethodGet, "/backups", ""},
+		{http.MethodGet, "/backups/b1/download", ""},
+		{http.MethodPost, "/backups/b1/restore", ""},
+		{http.MethodDelete, "/backups/b1", ""},
+		{http.MethodPut, "/backup-schedule", `{"daily_backups":true,"keep_backups":7}`},
+		{http.MethodPut, "/backup-schedule", `{"daily_backups":false,"keep_backups":0}`},
+	} {
+		got := s.do(tc.method, "/api/v1/databases/"+id+tc.path, tc.body, withToken(adminToken))
+		if got.status != http.StatusConflict || !strings.Contains(got.body, "a Redis Database has no Backups") {
+			t.Errorf("%s %s %s = %d %q, want 409 saying a Redis Database has no Backups", tc.method, tc.path, tc.body, got.status, got.body)
+		}
 	}
+	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); field(t, got, "daily_backups") != false {
+		t.Errorf("GET after the refusals = %q, want daily_backups false", got.body)
+	}
+}
+
+func TestTheDailyScheduleSkipsARedisDatabaseWithNoNotification(t *testing.T) {
+	s := newSeam(t)
+	redis, pg := s.runningRedis(), s.runningDatabaseID("pg")
+	// No route switches it on, so the store does.
+	if err := s.store.SetDatabaseBackupSchedule(t.Context(), redis, true, 7); err != nil {
+		t.Fatal(err)
+	}
+	tick(s.backupTicks)
+	s.databaseAction(redis, "stop")
+	s.advanceTo(3, 2, 0)
+	tick(s.backupTicks)
+
+	s.wantScheduled(pg, "beside a Redis Database", "2026-01-03T02:00:00Z done", "2026-01-02T03:04:05Z done")
+	if ns := s.listNotifications(); len(ns) != 0 {
+		t.Errorf("Notifications = %+v, want none", ns)
+	}
+	if bs, err := s.store.ListBackups(t.Context(), redis); err != nil || len(bs) != 0 {
+		t.Errorf("the Redis Database's Backups = %+v, %v; want none", bs, err)
+	}
+}
+
+func TestAProjectWithOnlyRedisDatabasesHasNoAdminTool(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningRedis()
+	for _, path := range []string{pgAdminPath(s.project()), phpMyAdminPath(s.project())} {
+		if got := s.toolGet(path, session); got.status != http.StatusNotFound {
+			t.Errorf("GET %s = %d %q, want 404", path, got.status, got.body)
+		}
+	}
+}
+
+func TestTheAdminToolsLeaveOutTheProjectsRedisDatabases(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabaseFrom(databaseBody(s.project(), "orders"))
+	s.runningDatabaseFrom(mariaDBBody(s.project(), "blog"))
+	s.runningDatabaseFrom(redisBody(s.project(), "cache", "password", `"Redis789ghi"`))
+
+	for _, tool := range []struct{ path, label, lists string }{
+		{pgAdminPath(s.project()), "pantalan.pgadmin", "orders"},
+		{phpMyAdminPath(s.project()), "pantalan.phpmyadmin", "blog"},
+	} {
+		s.openedTool(tool.path, session)
+		config := s.toolConfig(tool.label)
+		if !strings.Contains(config, tool.lists) || strings.Contains(config, "cache") || strings.Contains(config, "Redis789ghi") {
+			t.Errorf("%s's config = %s, want %s and no Redis Database", tool.label, config, tool.lists)
+		}
+	}
+}
+
+func TestARedisDatabaseHasNoAdminToolAndNoPasswordChangeYet(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningRedis()
 	for _, tc := range []struct {
 		what, says string
 		got        response
 	}{
-		{"POST backups", "no Backups", s.do(http.MethodPost, "/api/v1/databases/"+id+"/backups", "", withToken(adminToken))},
-		{"PUT backup-schedule", "no Backups", s.setBackupSchedule(id, `{"daily_backups":true,"keep_backups":7}`)},
 		{"POST password", "isn't available yet", s.changePassword(id, "N3wPassword")},
 		{"GET admin-tool", "no admin tool", s.get("/api/v1/databases/"+id+"/admin-tool", withToken(adminToken))},
 	} {
