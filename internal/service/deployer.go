@@ -39,8 +39,8 @@ type DeployerDeps struct {
 	// Nodes reach an added App Node and run its health checks; nil runs
 	// everything on the first Node.
 	Nodes *NodeService
-	// Turns has a Deployment wait for a Node refresh of its App Node, and
-	// a Node refresh for it.
+	// Turns has a Deployment wait for an Upgrade and for a Node refresh of
+	// its App Node, and each of them for it.
 	Turns *Turns
 	// Serving is where each App's Domains are served: the Deployer tells
 	// it when an App goes live, moves with nothing live or is deleted.
@@ -52,11 +52,8 @@ type DeployerDeps struct {
 	// Notifications records a Notification for each failed Deployment;
 	// nil records none.
 	Notifications *NotificationService
-	// Upgrades holds Deployments while an Upgrade waits or runs; nil
-	// holds none.
-	Upgrades *UpgradeService
-	DataDir  string // holds builds/ (scratch checkouts) and logs/
-	Log      *slog.Logger
+	DataDir       string // holds builds/ (scratch checkouts) and logs/
+	Log           *slog.Logger
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 	// BuildLimit is how long a Deployment may build, fetching and
@@ -183,7 +180,7 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 	if err != nil {
 		return d.finish(ctx, &dep, err)
 	}
-	done, runErr := d.deps.Upgrades.deploying(ctx, logs)
+	done, runErr := d.deps.Turns.BuildAndStart(ctx, logs)
 	if runErr == nil {
 		defer done()
 		runErr = d.run(ctx, app, &dep, logs)

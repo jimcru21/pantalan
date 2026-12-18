@@ -723,11 +723,24 @@ Dashboard shows as where to point its Domains' DNS.
   starts to wait, and Nodes don't hold each other up. Callers say their kind
   of work and its Node and get back a `done`. Nothing ever runs alone on the
   Node Pantalan is installed on, so work there always starts at once and no
-  caller checks for it. A Deployment takes all its turns through one
+  caller checks for it. A Deployment takes its turns on Nodes through one
   `DeploymentTurns` (`Turns.OfDeployment`), which its build request carries
   to the builder that builds on the Build Node. It measures the time the
   Deployment has worked, which stands still while it waits for a turn, but
   not while it waits for a Node agent: that wait is about reaching the Node.
+- **An Upgrade's turn.** `Turns` also knows who may work on the install: an
+  Upgrade runs alone on all of it. It starts once no Deployment builds or
+  starts and no Backup or restore runs (`Turns.Upgrade`); `UpgradeService`
+  only asks, and the Upgrades panel reads what a waiting one waits for from
+  the same counts (`Turns.UpgradeState`). From when it waits, a Deployment
+  waits before it builds (`Turns.BuildAndStart`), still `queued`, logging
+  `==> waiting for the Upgrade of Pantalan to end`. A Backup or a restore
+  takes its Node's turn and the Upgrade's in one call (`Turns.Backup`,
+  `Turns.Restore`): a waiting Upgrade waits for it too, and a running one
+  refuses it with a conflict. Other Database work is neither waited for nor
+  refused. Whether an Upgrade runs is the root runner's to say (its request
+  file is there), also after a restart, so a Deployment held by one looks
+  again every 10 s and goes on when a failed Upgrade leaves Pantalan up.
 - **Waiting for a Node refresh.** A Deployment takes its turn on its App
   Node (`DeploymentTurns.AppNode`) just before it first
   uses its Docker: before the built image is sent or pulled there, or
@@ -1279,7 +1292,7 @@ uploads and publishes last.
 | `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
-| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `Turns` (which work may run on each Node, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
+| `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
 | `internal/httpapi` | REST API (Admin Token or session cookie), sign-in and the session cookie, the Node overview's JSON, GitHub webhook, `/healthz`; mounts the Dashboard at `/`; the admin tools' proxy on the second port |
 | `internal/dashtls` | Dashboard certificate (generate, load, renew, key pin) and the listener that redirects plain HTTP |
 | `internal/sshclient` | The `SSH` port over `golang.org/x/crypto/ssh`: Pantalan's ed25519 key, signing in to a server it adds as a Node and running setup's commands there |
