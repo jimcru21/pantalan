@@ -46,12 +46,13 @@ type engineSpec struct {
 	usage func(db domain.Database) []string
 }
 
-func engineOf(engine domain.Engine) engineSpec {
-	if engine == domain.EngineMariaDB {
-		return mariadb
-	}
-	return postgres
+// engines are the engines' specs: one for each of domain.DatabaseVersions.
+var engines = map[domain.Engine]engineSpec{
+	domain.EnginePostgreSQL: postgres,
+	domain.EngineMariaDB:    mariadb,
 }
+
+func engineOf(engine domain.Engine) engineSpec { return engines[engine] }
 
 var postgres = engineSpec{
 	scheme: "postgresql", port: 5432, backupExt: ".dump",

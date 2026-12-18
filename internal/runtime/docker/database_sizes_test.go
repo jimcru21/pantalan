@@ -74,7 +74,7 @@ func TestBothEnginesAtEverySizeGetHealthyWithTheSizesLimitsAndSettings(t *testin
 	}
 	// One Project for them all: each Project takes two of Docker's networks.
 	r, project := New(), "test-"+domain.NewID()
-	ensureNetworks(t, r, service.DatabaseContainer(domain.Database{ProjectID: project}))
+	ensureNetworks(t, r, service.DatabaseContainer(domain.Database{ProjectID: project, Engine: domain.EnginePostgreSQL}))
 	everySize := map[string]bool{"17": true, "18": true, "10.11": true, "13.1": true}
 	for engine, versions := range domain.DatabaseVersions {
 		for _, version := range versions {

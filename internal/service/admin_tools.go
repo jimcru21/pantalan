@@ -90,12 +90,19 @@ type adminToolKind struct {
 	container                        func(p domain.Project, dbs []domain.Database) ContainerSpec
 }
 
+// adminToolOf is engine's admin tool, zero for one without (HasAdminTool).
 func adminToolOf(engine domain.Engine) adminToolKind {
-	if engine == domain.EngineMariaDB {
+	switch engine {
+	case domain.EnginePostgreSQL:
+		return adminToolKind{"pgAdmin", "PostgreSQL", "pgadmin", domain.PgAdminLabel, PgAdminContainer}
+	case domain.EngineMariaDB:
 		return adminToolKind{"phpMyAdmin", "MariaDB", "phpmyadmin", domain.PhpMyAdminLabel, PhpMyAdminContainer}
 	}
-	return adminToolKind{"pgAdmin", "PostgreSQL", "pgadmin", domain.PgAdminLabel, PgAdminContainer}
+	return adminToolKind{}
 }
+
+// HasAdminTool reports whether engine's Databases have an admin tool.
+func HasAdminTool(engine domain.Engine) bool { return adminToolOf(engine).name != "" }
 
 func (k adminToolKind) containerName(projectID string) string {
 	return "pantalan-" + k.segment + "-" + projectID
@@ -213,8 +220,12 @@ func (s *AdminToolService) Forget(projectID string, engine domain.Engine) {
 // Changed removes the Project's tool for engine, as a Database of that
 // engine was created, deleted or given a new password: the next Open
 // creates one listing the Databases as they are now, and with the
-// Project's last such Database the tool is gone.
+// Project's last such Database the tool is gone. An engine without one
+// has nothing to remove.
 func (s *AdminToolService) Changed(ctx context.Context, projectID string, engine domain.Engine) {
+	if !HasAdminTool(engine) {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := toolKey{projectID, engine}
@@ -269,7 +280,7 @@ func (s *AdminToolService) adopt(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, db := range dbs {
-		if key := (toolKey{db.ProjectID, db.Engine}); s.tools[key] == nil {
+		if key := (toolKey{db.ProjectID, db.Engine}); HasAdminTool(db.Engine) && s.tools[key] == nil {
 			s.tools[key] = &adminTool{used: s.deps.Now()}
 		}
 	}

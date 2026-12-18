@@ -27,6 +27,9 @@ func (h *handler) openAdminTool(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.writeError(w, err)
 		return
+	case !service.HasAdminTool(db.Engine):
+		h.writeError(w, fmt.Errorf("%w: a Redis Database has no admin tool", domain.ErrConflict))
+		return
 	case db.State != domain.DatabaseRunning:
 		h.writeError(w, service.ErrDatabaseNotRunning)
 		return
