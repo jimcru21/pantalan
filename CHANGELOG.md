@@ -9,6 +9,11 @@ a minor release may break the API.
 
 ### Added
 
+- The Admin can cancel a Deployment while it is queued or building,
+  from its Deployment Log or its page, or with
+  `POST /api/v1/apps/{id}/deployments/{deployment-id}/cancel`. Its
+  build stops, on the Build Node too, and it ends `cancelled`: no
+  Notification, and the App's live Deployment goes on serving.
 - The Build Node's page has **Refresh now**, which runs its Node refresh
   at once: Docker's packages, then BuildKit and the Build Node's
   registry back on Pantalan's versions.

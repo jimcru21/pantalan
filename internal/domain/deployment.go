@@ -8,8 +8,10 @@ import (
 // DeploymentStatus is a deployment's position in its lifecycle:
 //
 //	queued → building → starting → live → superseded
-//	                 ↘          ↘
-//	                  failed     failed
+//	   ↘         ↘   ↘          ↘
+//	 cancelled cancelled failed  failed
+//
+// The Admin cancels a Deployment while it is queued or building.
 type DeploymentStatus string
 
 const (
@@ -19,6 +21,7 @@ const (
 	DeploymentLive       DeploymentStatus = "live"
 	DeploymentFailed     DeploymentStatus = "failed"
 	DeploymentSuperseded DeploymentStatus = "superseded"
+	DeploymentCancelled  DeploymentStatus = "cancelled"
 )
 
 // Deployment is one attempt to put a specific revision of an App live.

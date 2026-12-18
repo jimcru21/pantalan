@@ -226,6 +226,9 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		cfg.registry, cfg.registryRelay = fakeRegistry(t), "127.0.0.1:0"
 	}
 	storeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(storeDir, sqlite.FileName), migratedStore(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	store, err := sqlite.Open(t.Context(), storeDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -603,3 +606,32 @@ func upgradeUnit(t *testing.T, installed bool) string {
 	}
 	return path
 }
+
+// migratedStore is an empty store's file with the schema current, which
+// each seam starts from a copy of: running every migration for every test
+// took over half of this package's time under the race detector.
+func migratedStore(t *testing.T) []byte {
+	t.Helper()
+	content, err := migrateOnce()
+	if err != nil {
+		t.Fatalf("migrate the store the seams start from: %v", err)
+	}
+	return content
+}
+
+var migrateOnce = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "pantalan-seam-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	store, err := sqlite.Open(context.Background(), dir)
+	if err != nil {
+		return nil, err
+	}
+	// Closing it moves the WAL into the file.
+	if err := store.Close(); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(filepath.Join(dir, sqlite.FileName))
+})

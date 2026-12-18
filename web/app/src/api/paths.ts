@@ -82,6 +82,8 @@ export const appPaths = {
   deployment,
   /** POST: a new Deployment of that Deployment's commit. */
   redeploy: (appId: string, deploymentId: string) => `${deployment(appId, deploymentId)}/redeploy`,
+  /** POST: cancels that Deployment while it's queued or building. */
+  cancel: (appId: string, deploymentId: string) => `${deployment(appId, deploymentId)}/cancel`,
   /** The whole Deployment Log as plain text. */
   deploymentLog,
   /** The Deployment Log as Server-Sent Events. */

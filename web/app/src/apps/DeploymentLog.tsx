@@ -3,8 +3,10 @@ import { Link } from "react-router";
 import { isEarlier, liveOf, useDeployments } from "@/api/apps";
 import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
+import { isCancellable } from "@/api/deployments";
 import { appPaths } from "@/api/paths";
 import { useLogStream } from "@/api/streams";
+import { CancelButton } from "@/apps/CancelButton";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Dialog } from "@/components/dialog";
@@ -66,7 +68,8 @@ export function PlainLogLink({ appId, deploymentId }: { appId: string; deploymen
 /**
  * A Deployment's ID that opens its Deployment Log in a modal dialog, over
  * the page: a failed one's error first, then what was deployed and when,
- * the log filling the rest, and ways to redeploy it or open its own page.
+ * the log filling the rest, and ways to redeploy or cancel it or open its
+ * own page.
  */
 export function DeploymentLink({
   deployment: d,
@@ -132,6 +135,9 @@ export function DeploymentLink({
                   revision={revisionLabel(d)}
                   className={buttonClass.primary}
                 />
+              )}
+              {isCancellable(d) && (
+                <CancelButton appId={d.app_id} deploymentId={d.id} className={buttonClass.danger} />
               )}
               <Link to={page} className={buttonClass.secondary}>
                 Open Deployment page

@@ -124,6 +124,15 @@ hour, while it lasts.
    Node's build gate: the clock pauses while a build waits there behind
    a Node refresh or a replacement of the pinned containers, and the
    took line leaves that wait out too.
+   The Admin can cancel a Deployment while it is queued or building
+   (`Deployer.Cancel`). A building one is stopped through the same
+   context as the limit, with its own cause, so its build stops on the
+   Build Node too, but it ends **cancelled**, not failed: its log ends
+   `==> cancelled by the Admin`, no Notification is sent, and its build
+   directory is removed. A queued one is marked cancelled at once and
+   skipped when the queue reaches it, so it has no log. Once starting, a
+   cancel is refused (409); a cancelled Deployment is final, so startup
+   recovery leaves it alone.
    A `https://github.com/owner/repo` whose owner has an installed GitHub
    Connection is fetched with a fresh installation token, which reaches
    git only through its environment (`GIT_CONFIG_*`, as an

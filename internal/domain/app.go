@@ -114,7 +114,7 @@ func (a App) State(newest *Deployment, live bool) AppState {
 		return AppStateStopped
 	case live:
 		return AppStateRunning
-	case newest == nil:
+	case newest == nil, newest.Status == DeploymentCancelled:
 		return AppStateNotDeployed
 	case newest.Status == DeploymentFailed:
 		return AppStateFailed

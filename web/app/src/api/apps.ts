@@ -9,6 +9,7 @@ import {
   CertificatePending,
   type Deployment,
   DeploymentBuilding,
+  DeploymentCancelled,
   DeploymentFailed,
   DeploymentLive,
   DeploymentQueued,
@@ -154,11 +155,16 @@ export function isInProgress(status: Deployment["status"]): boolean {
 
 /**
  * An earlier Deployment, which the App can go back to: one that was
- * replaced or failed, and resolved a commit to deploy again. Not the live
- * one (it's serving already), nor one still on its way.
+ * replaced, failed or cancelled, and resolved a commit to deploy again.
+ * Not the live one (it's serving already), nor one still on its way.
  */
 export function isEarlier(d: Deployment): boolean {
-  return (d.status === DeploymentSuperseded || d.status === DeploymentFailed) && d.commit !== "";
+  return (
+    (d.status === DeploymentSuperseded ||
+      d.status === DeploymentFailed ||
+      d.status === DeploymentCancelled) &&
+    d.commit !== ""
+  );
 }
 
 /** The App's live Deployment, the one serving it, among its Deployments. */

@@ -11,7 +11,8 @@ import {
   useApp,
   useDeployments,
 } from "@/api/apps";
-import { useDeployment } from "@/api/deployments";
+import { isCancellable, useDeployment } from "@/api/deployments";
+import { CancelButton } from "@/apps/CancelButton";
 import { DeploymentLog, PlainLogLink, StillServing } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
@@ -78,12 +79,16 @@ export function DeploymentPage() {
       <Panel
         title="Deployment"
         action={
-          isEarlier(deployment.data) && (
+          isEarlier(deployment.data) ? (
             <RedeployButton
               appId={appId}
               deploymentId={deploymentId}
               revision={revisionLabel(deployment.data)}
             />
+          ) : (
+            isCancellable(deployment.data) && (
+              <CancelButton appId={appId} deploymentId={deploymentId} />
+            )
           )
         }
       >
