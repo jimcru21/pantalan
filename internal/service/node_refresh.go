@@ -3,11 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"time"
-
-	"golang.org/x/sync/semaphore"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -123,14 +120,14 @@ func (s *NodeService) refreshAndRecord(ctx context.Context, id string, now func(
 
 // refresh upgrades Docker's packages on Node id and, on the Build Node,
 // then puts its pinned containers that run another image than their pin
-// back on it, holding the Node's whole gate.
+// back on it, running alone on the Node.
 func (s *NodeService) refresh(ctx context.Context, id string) (string, error) {
 	n, err := s.nodes.GetNode(ctx, id)
 	if err != nil {
 		return "", err
 	}
 	var version string
-	err = s.holdingGate(ctx, id, func() error {
+	err = s.turns.Alone(ctx, id, func() error {
 		link, err := s.link(id)
 		if err != nil {
 			return err
@@ -157,60 +154,7 @@ func (s *NodeService) toPins(ctx context.Context, id string, replacing func()) e
 		return err
 	}
 	replacing()
-	return s.holdingGate(ctx, id, func() error {
+	return s.turns.Alone(ctx, id, func() error {
 		return s.pinned.Replace(ctx) // a no-op when another build's replaced them meanwhile
 	})
-}
-
-// holdingGate runs f holding Node id's whole gate: once the builds,
-// Deployments and Database work holding a share have ended, holding or
-// refusing new ones until f has.
-func (s *NodeService) holdingGate(ctx context.Context, id string, f func() error) error {
-	gate := s.gate(id)
-	if err := gate.Acquire(ctx, wholeGate); err != nil {
-		return err
-	}
-	defer gate.Release(wholeGate)
-	return f()
-}
-
-// takeShare takes a share of the gate of Node id, what, for one build or
-// Deployment, first waiting out a Node refresh or a replacement of its
-// pinned containers, which it says in logs. done gives the share back.
-func (s *NodeService) takeShare(ctx context.Context, id, what string, logs io.Writer) (done func(), err error) {
-	gate := s.gate(id)
-	if !gate.TryAcquire(1) {
-		fmt.Fprintf(logs, "==> waiting for %s to be brought up to date\n", what)
-		if err := gate.Acquire(ctx, 1); err != nil {
-			return nil, err
-		}
-	}
-	return func() { gate.Release(1) }, nil
-}
-
-// tryShare takes a share of the gate of App Node n for Database work, as
-// takeShare does for a Deployment, but never waits: it returns
-// errNodeRefreshing while a Node refresh of n runs or waits to. The Node
-// Pantalan is installed on is never refreshed, so it has no shares.
-func (s *NodeService) tryShare(n domain.Node) (done func(), err error) {
-	if !n.Added() {
-		return func() {}, nil
-	}
-	gate := s.gate(n.ID)
-	if !gate.TryAcquire(1) {
-		return nil, fmt.Errorf("%w: Docker on the App Node %s is being brought up to date; try again once that has ended", errNodeRefreshing, n.Name)
-	}
-	return func() { gate.Release(1) }, nil
-}
-
-// gate is Node id's gate; see wholeGate.
-func (s *NodeService) gate(id string) *semaphore.Weighted {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, ok := s.gates[id]
-	if !ok {
-		g = semaphore.NewWeighted(wholeGate)
-		s.gates[id] = g
-	}
-	return g
 }

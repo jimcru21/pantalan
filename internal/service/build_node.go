@@ -54,7 +54,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return fmt.Errorf("the Build Node %s can't be reached: %w. Nothing was built on the App Node", name, err)
 	}
 	resume := req.waiting() // queued behind a Node refresh or a replacement, not building
-	done, err := b.waitForGate(ctx, n.ID, name, req.Logs)
+	done, err := b.takeTurn(ctx, n, req.Logs)
 	resume()
 	if err != nil {
 		return err
@@ -72,17 +72,17 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	return b.pull(ctx, n, req)
 }
 
-// waitForGate puts the Build Node id's pinned containers back on their
-// pins, when set, then takes a share of its gate; done gives it back.
-func (b whereBuilt) waitForGate(ctx context.Context, id, name string, logs io.Writer) (done func(), err error) {
+// takeTurn puts the Build Node n's pinned containers back on their pins,
+// when set, then takes the turn of a build there, until done.
+func (b whereBuilt) takeTurn(ctx context.Context, n domain.Node, logs io.Writer) (done func(), err error) {
 	if b.nodes.pinned != nil {
-		if err := b.nodes.toPins(ctx, id, func() {
-			fmt.Fprintf(logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", name)
+		if err := b.nodes.toPins(ctx, n.ID, func() {
+			fmt.Fprintf(logs, "==> bringing BuildKit and the registry on the Build Node %s to Pantalan's versions, once the builds running there end\n", n.Name)
 		}); err != nil {
-			return nil, fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", name, err)
+			return nil, fmt.Errorf("bringing BuildKit and the registry on the Build Node %s to Pantalan's versions: %w", n.Name, err)
 		}
 	}
-	return b.nodes.takeShare(ctx, id, "the Build Node", logs)
+	return b.nodes.turns.Build(ctx, n, logs)
 }
 
 // pull pulls req's image, which a build on the Build Node from pushed to
@@ -93,14 +93,16 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	// Pantalan's Node pulls through its relay. Those pulls run one at a
 	// time, as its Runtime pulls, so the bytes are the pull's own.
 	addr, received := b.relay, &b.nodes.registryReceived
+	there := "the App Node " + req.Node.Name
 	if req.Node.Added() {
-		there := "the App Node " + req.Node.Name
 		what += " on " + there
-		if req.takeShare != nil {
-			if err := req.takeShare(ctx); err != nil {
-				return fmt.Errorf("pull %s: %w", what, err)
-			}
+	}
+	if req.takeTurn != nil {
+		if err := req.takeTurn(ctx); err != nil {
+			return fmt.Errorf("pull %s: %w", what, err)
 		}
+	}
+	if req.Node.Added() {
 		if err := b.nodes.awaitAgent(ctx, req.Node.ID, there, req.Logs); err != nil {
 			return fmt.Errorf("pull %s: %w", what, err)
 		}
