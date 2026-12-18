@@ -336,6 +336,62 @@ describe("creating a Database", () => {
     } satisfies DatabaseSettings);
   });
 
+  it("asks for Persistence for Redis only, on unless the Admin picks off, and sends the choice", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aRedisDatabase({ state: "starting", persistence: false }), {
+          status: 201,
+        });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "redis://default:x@main-db:6379" }),
+    });
+    const d = within(dialog);
+    expect(d.queryByRole("group", { name: "Persistence" })).not.toBeInTheDocument();
+    await user.click(d.getByRole("radio", { name: "MariaDB" }));
+    expect(d.queryByRole("group", { name: "Persistence" })).not.toBeInTheDocument();
+
+    await user.click(d.getByRole("radio", { name: "Redis" }));
+    const persistence = within(d.getByRole("group", { name: "Persistence" }));
+    expect(persistence.getByRole("radio", { name: /^On/ })).toBeChecked();
+    expect(persistence.getByRole("radio", { name: /^On/ })).toHaveAccessibleName(
+      "On Its data survives restarts. Once its memory is full, writes fail.",
+    );
+    expect(persistence.getByRole("radio", { name: /^Off/ })).toHaveAccessibleName(
+      "Off A cache: its data is lost when it stops, restarts or is resized. Once its memory is full, the least recently used data is dropped.",
+    );
+    await user.click(persistence.getByRole("radio", { name: /^Off/ }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    await d.findByLabelText("Connection URL");
+    expect(sent).toMatchObject({ engine: "redis", persistence: false });
+  });
+
+  it("sends no Persistence for another engine picked after Redis", async () => {
+    let sent: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "POST /api/v1/databases": async (req) => {
+        sent = (await req.json()) as DatabaseSettings;
+        return json<Database>(aDatabase({ state: "starting" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "postgresql://shop:x@main-db:5432/app" }),
+    });
+    const d = within(dialog);
+    await user.click(d.getByRole("radio", { name: "Redis" }));
+    await user.click(d.getByRole("radio", { name: /^Off/ }));
+    await user.click(d.getByRole("radio", { name: "PostgreSQL" }));
+    await user.type(d.getByLabelText("Name"), "main-db");
+    await user.click(d.getByRole("button", { name: "Create Database" }));
+
+    await d.findByLabelText("Connection URL");
+    expect(sent).toMatchObject({ engine: "postgresql" });
+    expect(sent).not.toHaveProperty("persistence");
+  });
+
   it.each([
     ["name", "Name", 409, "app main-db in this Project has the Internal name main-db"],
     [

@@ -195,6 +195,37 @@ describe("the Database page", () => {
     expect(within(connection).getByText(url)).toBeInTheDocument();
   });
 
+  it("says on every tab that a Database with Persistence off loses its data, and stops it without asking", async () => {
+    const line = "Persistence is off: its data is lost when it stops, restarts or is resized.";
+    const { user, calls } = await openPage(
+      "/databases/db1",
+      databasePageApi(aRedisDatabase({ persistence: false })),
+    );
+    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent(
+      "Redis 8.12 · Persistence off",
+    );
+    expect(screen.getByText(line)).toBeInTheDocument();
+    const tabs = screen.getByRole("navigation", { name: "Database" });
+    await user.click(within(tabs).getByRole("link", { name: "Settings" }));
+    expect(screen.getByText(line)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Stopped")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/stop",
+    ]);
+  });
+
+  it.each([
+    ["a Redis Database with Persistence on", aRedisDatabase()],
+    ["a PostgreSQL Database", aDatabase()],
+  ])("says nothing of lost data for %s", async (_, fields) => {
+    await openPage("/databases/db1/settings", databasePageApi(fields));
+
+    expect(screen.queryByText(/data is lost/)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Size" })).not.toHaveTextContent(/empties/);
+  });
+
   it("offers no pgAdmin while the Database starts", async () => {
     await openPage("/databases/db1", databasePageApi({ state: "starting" }));
 
@@ -771,6 +802,12 @@ describe("changing the Size", () => {
     expect(await screen.findByText("Starting")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent("Large");
     expect(sizes.getByRole("radio", { name: /^Large/ })).toBeChecked();
+  });
+
+  it("says a change restarts and empties a Database with Persistence off", async () => {
+    const { panel } = await openSettings(sizeApi(aRedisDatabase({ persistence: false })));
+
+    expect(panel).toHaveTextContent("A change restarts and empties this Database.");
   });
 
   it("notes the lower connection limit when shrinking, and Cancel keeps the Size", async () => {

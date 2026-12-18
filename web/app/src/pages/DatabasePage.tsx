@@ -48,8 +48,8 @@ const useDb = () => useOutletContext<Database>();
 /**
  * A Database's page, shaped like an App's: a header band with its state,
  * what it runs, its Size, Internal name and storage used, Stop and Restart
- * (or Start), then its tabs at their own addresses: Overview, Backups,
- * Logs, Usage and Settings.
+ * (or Start), a standing line when its Persistence is off, then its tabs at
+ * their own addresses: Overview, Backups, Logs, Usage and Settings.
  */
 export function DatabasePage() {
   const { databaseId = "" } = useParams();
@@ -128,6 +128,11 @@ export function DatabasePage() {
       tabs={tabs}
     >
       <ReadError query={db} what="the Database" every="5 s" />
+      {db.data.persistence === false && (
+        <p className="m-0 rounded-md border bg-card px-4 py-3 text-meta shadow-card">
+          Persistence is off: its data is lost when it stops, restarts or is resized.
+        </p>
+      )}
       <Arrive>
         <Outlet context={db.data satisfies Database} />
       </Arrive>
