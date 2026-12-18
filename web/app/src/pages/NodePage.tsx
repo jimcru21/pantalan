@@ -13,6 +13,7 @@ import {
   useSetNodePublicIP,
 } from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
+import { FirewallPanel } from "@/components/firewall";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 import { NameButton } from "@/components/name-button";
 import { ReadError, staleSince } from "@/components/read-error";
@@ -34,7 +35,8 @@ const toList = { to: "/nodes", label: "Nodes" };
 /**
  * An added Node's page: its Node name, which the Admin can rename, the
  * address the Admin typed beneath, its role, status, an App Node's Public
- * IP and its Docker version, then its Usage over the Overview's ranges.
+ * IP and its Docker version, then its Usage over the Overview's ranges
+ * and its Firewall.
  */
 export function NodePage() {
   const { nodeId = "" } = useParams();
@@ -95,6 +97,7 @@ export function NodePage() {
       <Arrive>
         <NodeUsageHistory nodeId={node.data.id} />
         {node.data.role === NodeRoleApp && <NodeProjects nodeId={node.data.id} />}
+        {node.data.status.level !== StatusSettingUp && <FirewallPanel nodeId={node.data.id} />}
         <section
           aria-label="Remove this Node"
           className="rounded-md border border-destructive/30 bg-card shadow-card"

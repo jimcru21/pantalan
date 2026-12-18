@@ -32,8 +32,15 @@ type apiRule struct {
 
 func readFirewall(t *testing.T, n Node) apiFirewall {
 	t.Helper()
+	return readFirewallOf(t, n, "node")
+}
+
+// readFirewallOf is readFirewall for the Node with ID id, asked of the
+// Pantalan on n.
+func readFirewallOf(t *testing.T, n Node, id string) apiFirewall {
+	t.Helper()
 	var fw apiFirewall
-	if err := json.Unmarshal([]byte(apiGet(t, n, "/api/v1/nodes/node/firewall")), &fw); err != nil {
+	if err := json.Unmarshal([]byte(apiGet(t, n, "/api/v1/nodes/"+id+"/firewall")), &fw); err != nil {
 		t.Fatal(err)
 	}
 	return fw

@@ -603,7 +603,8 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   Node Pantalan is installed on (`PANTALAN_PUBLIC_IP` sets it) and for a
   Build Node.
 - `GET /api/v1/nodes/{id}/firewall`: the Node's Firewall, read from ufw on
-  each request (see [Firewall](#firewall)).
+  each request (see [Firewall](#firewall)); 503 for an added Node whose Node
+  agent isn't connected.
 - `POST /api/v1/nodes/{id}/refresh`: starts a Node refresh of the Build
   Node and answers 202 with it, `refreshing` true, before it ends; 409,
   saying why, for any other Node, one not `ready`, one whose Node agent
@@ -851,7 +852,8 @@ Dashboard shows as where to point its Domains' DNS.
   the Usage history), `/loopback?port=` (a connection to a port on the
   Node's loopback, which the admin tools' proxy dials),
   `/relay-registry` (a port of the Node's loopback for one pull),
-  `/remove`, `/replace` and `/upgrade-docker`.
+  `/firewall` (read the Node's Firewall), `/remove`, `/replace` and
+  `/upgrade-docker`.
 - **A dropped link.** A Certificate request cut off by it waits for the
   Node to connect again rather than failing. Deployments a restart cut
   off there are failed at startup, and their containers removed once the
@@ -1132,8 +1134,14 @@ the root helper for it: `firewall.Helper` connects to
 `/run/pantalan-firewall.sock`, systemd starts `pantalan firewall` as root
 for that connection, and it answers one JSON request with one JSON answer.
 The socket's mode (`0600`, owned by `pantalan`) is what keeps other users
-out. With no socket, as in the dev stack, the Firewall is `unavailable`, as
-an added Node's is. `service.FirewallService` picks the Node's.
+out. With no socket, as in the dev stack, the Firewall is `unavailable`.
+
+On an added Node the Node agent, already root, has a `firewall.Firewall` of
+its own and answers over its link (`/firewall`), with the Required ports of
+its role (`firewall.RolePorts`). `service.FirewallService` picks the Node's
+by its ID: `service.Firewall` is one interface, met by `firewall.Helper` and
+by the Node agent's link. It isn't behind the App Node seam (ADR 0020), as
+the Build Node has a Firewall too.
 
 ## Databases
 

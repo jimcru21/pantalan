@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -241,9 +243,10 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 		if after := sh(t, b, serverState); after != before {
 			t.Errorf("setup changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
+		id := a.addedNodes(t)[0]["id"].(string)
+		wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
 
 		t.Run("removing it", func(t *testing.T) {
-			id := a.addedNodes(t)[0]["id"].(string)
 			a.api(t, "DELETE", "/api/v1/nodes/"+id, "")
 
 			if nodes := a.addedNodes(t); len(nodes) != 0 {
@@ -251,8 +254,48 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 			}
 			assertNodeAgentGone(t, b)
 			assertDockerStillRuns(t, b)
+			if after := sh(t, b, serverState); after != before {
+				t.Errorf("the removal changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+		})
+
+		t.Run("adding it as an App Node reads its Required ports", func(t *testing.T) {
+			if _, done := a.addNode(t, b, "app", "root", ""); done != "ready" {
+				t.Fatalf("setup ended %q, want ready", done)
+			}
+			sh(t, b, `ufw allow 443/tcp
+				ufw allow from 10.0.0.0/8 to any port 9000 proto tcp comment 'office only'
+				ufw deny 3306/tcp
+				ufw disable`)
+			wantFirewall(t, readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string)), "off", []apiRule{
+				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
+				{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: true},
+				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
+				{Text: "deny 3306/tcp"},
+			}, "80 closed, 443 open")
 		})
 	})
+}
+
+// wantFirewall fails unless fw is in state, has rules, whatever their
+// identifiers, and the Required ports spelled as "80 closed, 443 open",
+// with SSH found on port 22.
+func wantFirewall(t *testing.T, fw apiFirewall, state string, rules []apiRule, required string) {
+	t.Helper()
+	for i := range fw.Rules {
+		fw.Rules[i].ID = ""
+	}
+	var ports []string
+	for _, p := range fw.RequiredPorts {
+		is := " closed"
+		if p.Open {
+			is = " open"
+		}
+		ports = append(ports, strconv.Itoa(p.Port)+is)
+	}
+	if got := strings.Join(ports, ", "); fw.State != state || !slices.Equal(fw.Rules, rules) || got != required || !slices.Equal(fw.SSHPorts, []int{22}) {
+		t.Errorf("the Firewall is %+v, want %s, the rules %+v, the Required ports %q and SSH on 22", fw, state, rules, required)
+	}
 }
 
 // assertNodeAgentGone waits until the Node agent has taken itself off b:
@@ -326,6 +369,7 @@ func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
 			if after := sh(t, b, docker); after != before {
 				t.Errorf("setup changed the server's Docker:\nbefore:\n%s\nafter:\n%s", before, after)
 			}
+			wantFirewall(t, readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string)), "not_installed", nil, "")
 		})
 	})
 }

@@ -48,6 +48,8 @@ const (
 	// upgradeDockerPath is where Pantalan has the Node agent upgrade its
 	// Node's Docker packages.
 	upgradeDockerPath = "/upgrade-docker"
+	// firewallPath is where Pantalan reads the Node's Firewall.
+	firewallPath = "/firewall"
 	// domainsPath is where Pantalan sends an App Node the Domains its
 	// proxy serves; healthPath where it has it check a container's
 	// health; certificatePath where it has it request (POST), read (GET)
@@ -327,6 +329,19 @@ func (l *Link) Refresh(ctx context.Context) (string, error) {
 		return "", errors.New(strings.TrimSpace(string(body)))
 	}
 	return strings.TrimSpace(string(body)), nil
+}
+
+// ReadFirewall has the Node agent read its Node's Firewall.
+func (l *Link) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
+	body, err := l.call(ctx, http.MethodGet, firewallPath, nil, nil, http.StatusOK)
+	if err != nil {
+		return domain.Firewall{}, fmt.Errorf("read the Node's Firewall: %w", err)
+	}
+	var fw domain.Firewall
+	if err := json.Unmarshal(body, &fw); err != nil {
+		return domain.Firewall{}, fmt.Errorf("read the Node's Firewall: %w", err)
+	}
+	return fw, nil
 }
 
 // ServeDomains has the App Node's proxy serve table in place of what it

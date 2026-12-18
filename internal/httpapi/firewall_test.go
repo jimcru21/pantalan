@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -339,5 +340,62 @@ func TestANodeWithNoUFWToReadSaysWhy(t *testing.T) {
 	s = newSeam(t, withoutFirewallHelper())
 	if got := s.firewallOf("node"); got.State != "unavailable" || got.Rules == nil || len(got.Rules) != 0 {
 		t.Errorf("with no root helper: %+v, want unavailable and no rules", got)
+	}
+}
+
+func TestAnAddedNodesFirewallIsReadThroughItsNodeAgent(t *testing.T) {
+	s := newSeam(t)
+	app, _, appAgent := s.readyAppNode("node-b")
+	build, _, buildAgent := s.readyBuildNode("build-1")
+	for _, u := range []*fakeUFW{appAgent.ufw, buildAgent.ufw} {
+		u.change(func(u *fakeUFW) {
+			u.rules = []string{"ufw allow 443/tcp", "ufw allow from 203.0.113.7 to any port 22 proto tcp comment 'office'", "ufw deny 3306/tcp"}
+		})
+	}
+
+	onApp, onBuild := s.firewallOf(app), s.firewallOf(build)
+
+	if fmt.Sprint(onApp.RequiredPorts) != "[{80 domains false} {443 domains true}]" {
+		t.Errorf("an App Node's Required ports are %v, want 80 closed and 443 open, for its Domains", onApp.RequiredPorts)
+	}
+	if onBuild.RequiredPorts == nil || len(onBuild.RequiredPorts) != 0 {
+		t.Errorf("the Build Node's Required ports are %v, want an empty list", onBuild.RequiredPorts)
+	}
+	for role, got := range map[string]firewallBody{"App": onApp, "Build": onBuild} {
+		want := []firewallRule{
+			{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: role == "App"},
+			{Text: "allow from 203.0.113.7 to any port 22 proto tcp", Port: "22", Protocol: "tcp", Source: "203.0.113.7", Note: "office", SSH: true},
+			{Text: "deny 3306/tcp"},
+		}
+		for i := range got.Rules {
+			got.Rules[i].ID = ""
+		}
+		if got.State != "on" || !slices.Equal(got.SSHPorts, []int{22}) || !slices.Equal(got.Rules, want) {
+			t.Errorf("the %s Node's Firewall is %+v, want on, SSH on 22 and the rules %+v", role, got, want)
+		}
+	}
+	if first := s.firewallOf("node"); len(first.Rules) != 0 {
+		t.Errorf("the first Node's rules are %v, want its own, none", first.Rules)
+	}
+
+	buildAgent.ufw.change(func(u *fakeUFW) { u.installed, u.on = false, false })
+	if got := s.firewallOf(build); got.State != "not_installed" {
+		t.Errorf("the Firewall of a Node without ufw is %q, want not_installed", got.State)
+	}
+}
+
+func TestTheFirewallOfANodeWhoseNodeAgentIsntConnectedCantBeRead(t *testing.T) {
+	s := newSeam(t)
+	id, _, agent := s.readyBuildNode("build-1")
+	agent.cut()
+
+	if got := s.get("/api/v1/nodes/"+id+"/firewall", withToken(adminToken)); got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, "its Node agent isn't connected") {
+		t.Errorf("GET its Firewall = %d %s, want 503 saying its Node agent isn't connected", got.status, got.body)
+	}
+
+	agent.reconnect()
+	s.nodeInList(id, readyNode(id, "build-1"))
+	if got := s.firewallOf(id); got.State != "on" {
+		t.Errorf("once it is connected again its Firewall is %q, want on", got.State)
 	}
 }
