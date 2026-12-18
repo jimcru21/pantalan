@@ -161,7 +161,7 @@ func (noCertificates) Discard(context.Context, string, domain.CertificateAuthori
 // appNodes is the lookup of the only App Node here, the first one.
 func (h *harness) appNodes() *service.AppNodes {
 	nodes := service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After))
-	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}, Certificates: noCertificates{}})
+	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}, Health: h.health, Certificates: noCertificates{}})
 }
 
 func (h *harness) wire() {
@@ -183,7 +183,6 @@ func (h *harness) wire() {
 		Runtime:     h.runtime,
 		AppNodes:    h.appNodes(),
 		Projects:    h.store,
-		Health:      h.health,
 		Turns:       service.NewTurns(time.Now, time.After),
 		Serving:     h.serving,
 		Scheduler:   h.scheduler,

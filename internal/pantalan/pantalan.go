@@ -247,7 +247,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}
-	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, Health: e.Health, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -303,7 +303,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
 		Runtime:       runtime,
 		AppNodes:      appNodes,
-		Health:        e.Health,
 		Nodes:         nodes,
 		Turns:         turns,
 		Serving:       serving,

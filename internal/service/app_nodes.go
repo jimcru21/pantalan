@@ -18,6 +18,9 @@ type AppNode interface {
 	// Docker is its Docker; an error when an added App Node's couldn't be
 	// made.
 	Docker() (NodeDocker, error)
+	// WaitHealthy waits until upstream, on its loopback, answers HTTP
+	// (HealthChecker).
+	WaitHealthy(ctx context.Context, upstream string) error
 	// Certificates are its own (ADR 0006): requested, held and forgotten
 	// there.
 	Certificates
@@ -50,8 +53,10 @@ type AppNodeDeps struct {
 	Nodes *NodeService
 	// Projects say which App Node a Project runs on.
 	Projects ProjectRepository
-	// Docker and Certificates are the first Node's.
+	// Docker, Health and Certificates are the first Node's, which its
+	// adapter is built from.
 	Docker       NodeDocker
+	Health       HealthChecker
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
@@ -60,7 +65,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, Certificates: deps.Certificates},
+		local:       localNode{docker: deps.Docker, health: deps.Health, Certificates: deps.Certificates},
 		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
 	}
 }
@@ -137,16 +142,22 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 // from here.
 type localNode struct {
 	docker NodeDocker
+	health HealthChecker
 	Certificates
 }
 
 func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
 
+func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
+	return n.health.Wait(ctx, upstream)
+}
+
 // linkNode is added App Node id, reached through its Node agent's link
 // as it is at each call: one made while the Node agent isn't connected
 // fails at once (ErrNotConnected). A short call is given up after
-// nodeReadTimeout, set here and by no caller; obtaining a Certificate or
-// requesting its key is not one, and runs until its caller's ctx ends.
+// nodeReadTimeout, set here and by no caller. Waiting for an upstream, and
+// obtaining or requesting a Certificate, may take long: they run until
+// their caller's ctx ends.
 type linkNode struct {
 	appNodes *AppNodes
 	id       string
@@ -173,6 +184,14 @@ func (n linkNode) Docker() (NodeDocker, error) {
 		a.made[n.id] = d
 	}
 	return d, nil
+}
+
+func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
+	link, err := n.link()
+	if err != nil {
+		return err
+	}
+	return link.WaitHealthy(ctx, upstream)
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {

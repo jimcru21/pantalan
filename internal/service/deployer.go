@@ -32,12 +32,11 @@ type DeployerDeps struct {
 	GitHub   *GitHubService
 	Builders map[domain.BuildType]Builder
 	// Runtime is the first Node's, which builds when there is no Build
-	// Node; AppNodes every App Node's.
+	// Node; AppNodes reach the App Node a Deployment runs on.
 	Runtime  Runtime
 	AppNodes *AppNodes
-	Health   HealthChecker
-	// Nodes reach an added App Node and run its health checks; nil runs
-	// everything on the first Node.
+	// Nodes say whether a Node whose Node agent connects is an App Node
+	// (Reached).
 	Nodes *NodeService
 	// Turns has a Deployment wait for an Upgrade and for a Node refresh of
 	// its App Node, and each of them for it.
@@ -503,7 +502,11 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	}
 	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
 		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
-		if err := d.waitHealthy(ctx, dep); err != nil {
+		node, err := d.deps.AppNodes.Reach(dep.NodeID)
+		if err == nil {
+			err = node.WaitHealthy(ctx, dep.Upstream)
+		}
+		if err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 		}
 		return nil
@@ -524,20 +527,6 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 		return fmt.Errorf("the container stopped within %s of starting", settlePeriod)
 	}
 	return nil
-}
-
-// waitHealthy waits until dep's upstream answers HTTP: on the first Node
-// from here, and on an added App Node by its Node agent, since the
-// upstream is on that Node's loopback.
-func (d *Deployer) waitHealthy(ctx context.Context, dep domain.Deployment) error {
-	if domain.IsFirstNode(dep.NodeID) {
-		return d.deps.Health.Wait(ctx, dep.Upstream)
-	}
-	link, err := d.deps.Nodes.link(dep.NodeID)
-	if err != nil {
-		return err
-	}
-	return link.WaitHealthy(ctx, dep.Upstream)
 }
 
 // build fetches dep.Ref of dep's repository and builds it into
