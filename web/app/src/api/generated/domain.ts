@@ -617,6 +617,108 @@ export interface Deployment {
 }
 
 //////////
+// source: firewall.go
+
+/**
+ * FirewallState is whether a Node's Firewall is on, or why there is none
+ * to show.
+ */
+export type FirewallState = string;
+export const FirewallOn: FirewallState = "on";
+export const FirewallOff: FirewallState = "off";
+/**
+ * FirewallNotInstalled is a Node without ufw.
+ */
+export const FirewallNotInstalled: FirewallState = "not_installed";
+/**
+ * FirewallManagedElsewhere is a Node whose firewall something other
+ * than ufw manages, which Firewall's Manager names.
+ */
+export const FirewallManagedElsewhere: FirewallState = "managed_elsewhere";
+/**
+ * FirewallUnavailable is a Pantalan that can't read the Node's
+ * Firewall at all, such as the dev stack's, which has no root helper.
+ */
+export const FirewallUnavailable: FirewallState = "unavailable";
+/**
+ * Firewall is a Node's Firewall as ufw has it now.
+ */
+export interface Firewall {
+  state: FirewallState;
+  /**
+   * Manager is what manages the Node's firewall, e.g. "firewalld";
+   * missing unless State is FirewallManagedElsewhere.
+   */
+  manager?: string;
+  /**
+   * Rules are in the order ufw applies them, read while it is off too.
+   * They, the Required ports and the SSH ports are empty while the Node
+   * is managed elsewhere or its Firewall is unavailable.
+   */
+  rules: FirewallRule[];
+  required_ports: RequiredPort[];
+  /**
+   * SSHPorts are the ports an SSH server was found on.
+   */
+  ssh_ports: number /* int */[];
+}
+/**
+ * FirewallRule is one of ufw's rules, whoever made it; one for both IPv4
+ * and IPv6 is one FirewallRule.
+ */
+export interface FirewallRule {
+  /**
+   * ID is made from what the rule is, so it stays the same as other
+   * rules come and go.
+   */
+  id: string;
+  /**
+   * Text is the rule as ufw prints it, without its note.
+   */
+  text: string;
+  /**
+   * Port, Protocol and Source are a simple rule's: an incoming allow for
+   * one port or range. They are missing for any other, which only Text
+   * describes. Port is "443", or "6000:6010" for a range; Protocol
+   * "tcp", "udp" or "both"; Source an IP address or CIDR, missing for
+   * anyone.
+   */
+  port?: string;
+  protocol?: string;
+  source?: string;
+  /**
+   * Note is ufw's comment.
+   */
+  note?: string;
+  /**
+   * Required is whether it opens a Required port to anyone.
+   */
+  required: boolean;
+  /**
+   * SSH is whether it lets SSH in, from anyone or its source.
+   */
+  ssh: boolean;
+}
+/**
+ * RequiredPort is one of a Node's Required ports, a TCP port.
+ */
+export interface RequiredPort {
+  port: number /* int */;
+  for: RequiredPortFor;
+  /**
+   * Open is whether ufw's rules let anyone in on it.
+   */
+  open: boolean;
+}
+/**
+ * RequiredPortFor is what Pantalan needs a Required port for.
+ */
+export type RequiredPortFor = string;
+export const RequiredForDomains: RequiredPortFor = "domains";
+export const RequiredForDashboard: RequiredPortFor = "dashboard";
+export const RequiredForAdminTools: RequiredPortFor = "admin_tools";
+
+//////////
 // source: github.go
 
 /**

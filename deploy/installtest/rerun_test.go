@@ -73,10 +73,18 @@ func TestUpgradeKeepsTheAdminSessionsAndData(t *testing.T) {
 		dashboard := net.JoinHostPort(n.Addr(), "8443")
 		session := signIn(t, dashboard, first.Fingerprint, "alice", first.AdminPassword)
 		envBefore := sh(t, n, "cat /etc/pantalan/pantalan.env")
+		// As a Release from before the Firewall's root helper left it.
+		sh(t, n, "systemctl disable --now --quiet pantalan-firewall.socket && rm /etc/systemd/system/pantalan-firewall* && systemctl daemon-reload")
+		if fw := readFirewall(t, n); fw.State != "unavailable" {
+			t.Errorf("with no root helper the Firewall is %+v, want unavailable", fw)
+		}
 
 		r := installer{release: newerTag}.run(t, n)
 		if r.Code != 0 {
 			t.Fatalf("upgrade exited %d", r.Code)
+		}
+		if fw := readFirewall(t, n); fw.State != "on" {
+			t.Errorf("after the upgrade the Firewall is %+v, want on", fw)
 		}
 		from, to := parseUpgradeSummary(t, r.Output())
 		if from != tag || to != newerTag {

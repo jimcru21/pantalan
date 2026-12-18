@@ -1,0 +1,117 @@
+//go:build installtest
+
+package installtest
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The Firewall through the API (ADR 0021): the service asks the root helper
+// the installer sets up, which reads the real ufw.
+
+const firewallSocket = "/run/pantalan-firewall.sock"
+
+// apiFirewall is what the API answers about the Firewall.
+type apiFirewall struct {
+	State, Manager string
+	Rules          []apiRule
+	RequiredPorts  []struct {
+		Port int
+		Open bool
+	} `json:"required_ports"`
+	SSHPorts []int `json:"ssh_ports"`
+}
+
+type apiRule struct {
+	ID, Text, Port, Protocol, Source, Note string
+	Required, SSH                          bool
+}
+
+func readFirewall(t *testing.T, n Node) apiFirewall {
+	t.Helper()
+	var fw apiFirewall
+	if err := json.Unmarshal([]byte(apiGet(t, n, "/api/v1/nodes/node/firewall")), &fw); err != nil {
+		t.Fatal(err)
+	}
+	return fw
+}
+
+func TestTheAPIReadsTheFirewallFromUfw(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+
+		fw := readFirewall(t, n)
+		if fw.State != "on" || !slices.Equal(fw.SSHPorts, []int{22}) || len(fw.Rules) != 5 || len(fw.RequiredPorts) != 4 {
+			t.Errorf("after the install the Firewall is %+v, want on, SSH on 22, the installer's five rules and four Required ports", fw)
+		}
+		for _, p := range fw.RequiredPorts {
+			if !p.Open {
+				t.Errorf("after the install the Required port %d is closed", p.Port)
+			}
+		}
+
+		// The Admin's own rules, made over SSH.
+		sh(t, n, `ufw delete allow 443/tcp
+			ufw allow OpenSSH
+			ufw deny 3306/tcp
+			ufw allow from 10.0.0.0/8 to any port 9000 proto tcp comment 'office only'
+			ufw allow from 2001:db8::/32 to any port 9001
+			ufw allow 6000:6010/udp comment 'café "x"'`)
+		on := readFirewall(t, n)
+		for i := range on.Rules {
+			if on.Rules[i].ID == "" {
+				t.Errorf("%s has no identifier", on.Rules[i].Text)
+			}
+			on.Rules[i].ID = ""
+		}
+		want := []apiRule{
+			{Text: "allow 80/tcp", Port: "80", Protocol: "tcp", Note: "pantalan", Required: true},
+			{Text: "allow 8443/tcp", Port: "8443", Protocol: "tcp", Note: "pantalan", Required: true},
+			{Text: "allow 8444/tcp", Port: "8444", Protocol: "tcp", Note: "pantalan", Required: true},
+			{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", Note: "pantalan-ssh", SSH: true},
+			{Text: "allow OpenSSH", SSH: true},
+			{Text: "deny 3306/tcp"},
+			{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
+			{Text: "allow 6000:6010/udp", Port: "6000:6010", Protocol: "udp", Note: `café "x"`},
+			{Text: "allow from 2001:db8::/32 to any port 9001", Port: "9001", Protocol: "both", Source: "2001:db8::/32"},
+		}
+		if !slices.Equal(on.Rules, want) {
+			t.Errorf("the API's rules are\n%+v\nwant\n%+v\nufw show added:\n%s", on.Rules, want, sh(t, n, "ufw show added"))
+		}
+		for _, p := range on.RequiredPorts {
+			if p.Open != (p.Port != 443) {
+				t.Errorf("with 443's rule gone, the Required port %d is open: %v", p.Port, p.Open)
+			}
+		}
+
+		sh(t, n, "ufw disable")
+		off := readFirewall(t, n)
+		for i := range off.Rules {
+			off.Rules[i].ID = ""
+		}
+		if off.State != "off" || !slices.Equal(off.Rules, want) {
+			t.Errorf("with ufw disabled the Firewall is %+v, want off with the same rules", off)
+		}
+
+		// Another user of the Node can't ask the helper; the service's can.
+		ask := func(user string) Result {
+			return n.Run(t, Cmd{Script: "runuser -u " + user + ` -- python3 -c '
+import socket
+s = socket.socket(socket.AF_UNIX)
+s.connect("` + firewallSocket + `")
+s.sendall(b"{\"do\": \"read\"}\n")
+print(s.makefile().read())'`})
+		}
+		if r := ask("nobody"); r.Code == 0 || !strings.Contains(r.Output(), "Permission denied") {
+			t.Errorf("nobody asked the root helper and got exit %d: %s", r.Code, r.Output())
+		}
+		if r := ask("pantalan"); r.Code != 0 || !strings.Contains(r.Stdout, `"state":"off"`) {
+			t.Errorf("the service's user asked the root helper and got exit %d: %s", r.Code, r.Output())
+		}
+	})
+}

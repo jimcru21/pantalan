@@ -38,6 +38,7 @@ import { ProjectPage } from "@/pages/ProjectPage";
 import { ProjectsPage } from "@/pages/ProjectsPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { SignInPage } from "@/pages/SignInPage";
+import { SecurityPage } from "@/pages/SecurityPage";
 import { SSHKeysPage } from "@/pages/SSHKeysPage";
 import { NotFoundPage } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
@@ -54,6 +55,7 @@ const routes = [
       { path: "nodes/:nodeId", element: <NodePage /> },
       { path: "nodes/:nodeId/setup", element: <NodeSetupPage /> },
       { path: "nodes/:nodeId/setup-again", element: <SetUpAgainPage /> },
+      { path: "security", element: <SecurityPage /> },
       { path: "ssh-keys", element: <SSHKeysPage /> },
       { path: "dns", element: <DNSPage /> },
       { path: "projects", element: <ProjectsPage /> },

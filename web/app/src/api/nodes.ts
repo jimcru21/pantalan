@@ -2,7 +2,7 @@
 // cadence so its readings agree with the Overview's, and one Node's page.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Node } from "@/api/generated/domain";
+import type { Firewall, Node } from "@/api/generated/domain";
 import type {
   AddNode,
   NewBuildNode,
@@ -37,6 +37,14 @@ export function useNodeDetail(nodeId: string) {
       retry: false,
     }),
   );
+}
+
+/** A Node's Firewall, read from the Node when shown and when the browser tab comes back; not polled. */
+export function useNodeFirewall(nodeId: string) {
+  return useQuery({
+    queryKey: ["nodes", nodeId, "firewall"],
+    queryFn: () => request<Firewall>(nodePaths.firewall(nodeId)),
+  });
 }
 
 /**

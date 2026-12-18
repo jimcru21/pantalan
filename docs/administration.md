@@ -425,6 +425,29 @@ nothing is left running to send one: as with a manual upgrade, see
 [Rolling back](installation.md#rolling-back) and the installer's log,
 `/var/log/pantalan-install.log`.
 
+## Firewall
+
+The Dashboard's **Security** page shows the Firewall of the Node Pantalan
+is installed on, as ufw has it now; the API answers the same at
+`GET /api/v1/nodes/node/firewall`. It reads ufw when you open the page and
+when you come back to its browser tab, so a rule you changed over SSH shows
+then.
+
+- **On or off.** Its rules show while it is off too, but block nothing
+  until it is on.
+- **The Required ports**: 80 and 443, the Dashboard's and the admin tools'.
+  One is closed while no rule lets anyone in on it.
+- **Every rule**, whoever made it. One that allows a port, or a range,
+  shows its port, protocol, source and note (ufw's comment); any other,
+  such as a deny or an app profile, shows as ufw prints it. A rule for both
+  IPv4 and IPv6 is one row. The rules that open a Required port or let SSH
+  in are marked.
+
+When firewalld or an nftables ruleset of your own manages the Node's
+firewall, the page names it instead. Without the installer's root helper
+([The Firewall's root helper](installation.md#the-firewalls-root-helper)),
+as in the dev stack, it says the Firewall isn't available.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env

@@ -28,6 +28,8 @@ export const nodePaths = {
   setup: (nodeId: string) => `${node(nodeId)}/setup`,
   /** A Node's setup log as Server-Sent Events. */
   setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
+  /** GET a Node's Firewall. */
+  firewall: (nodeId: string) => `${node(nodeId)}/firewall`,
   /** PUT an added App Node's Public IP. */
   publicIP: (nodeId: string) => `${node(nodeId)}/public-ip`,
   /** POST to start a Node refresh of the Build Node. */

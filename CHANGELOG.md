@@ -7,6 +7,15 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- The Dashboard's new **Security** page shows the Firewall of the Node
+  Pantalan is installed on: whether it is on, whether each Required port is
+  open, and every ufw rule, yours included. `GET
+  /api/v1/nodes/node/firewall` answers the same. The installer, an Upgrade
+  included, sets up a root helper for it that only the `pantalan` user can
+  reach, `pantalan-firewall.socket`; `--uninstall` removes it.
+
 ### Changed
 
 - Running the installer again, an Upgrade included, leaves the Firewall of

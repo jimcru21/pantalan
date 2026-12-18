@@ -10,6 +10,7 @@ import {
   LogOut,
   Server,
   Settings,
+  ShieldCheck,
   Tag,
   type LucideIcon,
 } from "lucide-react";
@@ -42,6 +43,7 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
   { to: "/projects", label: "Projects", icon: Boxes, under: ["/projects/", "/apps", "/databases"] },
   { to: "/github-connections", label: "GitHub", icon: GitBranch, under: ["/github-connections/"] },
   { to: "/nodes", label: "Nodes", icon: Server, under: ["/nodes/"] },
+  { to: "/security", label: "Security", icon: ShieldCheck, under: [] },
   { to: "/dns", label: "DNS", icon: Globe, under: [] },
   { to: "/ssh-keys", label: "SSH keys", icon: KeyRound, under: [] },
 ];

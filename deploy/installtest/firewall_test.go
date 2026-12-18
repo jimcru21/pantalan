@@ -42,6 +42,9 @@ func TestNoFirewallIsStoredAndKeptOnReRuns(t *testing.T) {
 			AdminPassword: s.AdminPassword,
 			Firewall:      firewall{State: noUfw},
 		})
+		if fw := readFirewall(t, n); fw.State != "not_installed" {
+			t.Errorf("with no ufw the API's Firewall is %+v, want not_installed", fw)
+		}
 		assertEnvFirewall(t, n, "off")
 	})
 }
@@ -317,7 +320,7 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 		// Docker forwards it ahead of the other firewall too. Started
 		// first: a firewall coming up after it may flush Docker's rules.
 		runPublishedContainer(t, n)
-		var reason, open string
+		var reason, open, manager string
 		if strings.HasPrefix(d.Name, "debian") {
 			// The operator's own ruleset (the package's stock one, which
 			// Docker CE's dependencies enable, doesn't count).
@@ -325,10 +328,12 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 				printf 'table inet operator {\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t}\n}\n' > /etc/nftables.conf
 				systemctl enable --now --quiet nftables.service`)
 			reason = "nftables.service is enabled with its own ruleset"
+			manager = "nftables"
 		} else {
 			sh(t, n, `{ apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends firewalld; } >/dev/null
 				firewall-cmd --state`)
 			reason = "firewalld is active"
+			manager = "firewalld"
 			open = "firewall-cmd --add-port=80/tcp --add-port=443/tcp --add-port=8443/tcp --add-port=8444/tcp"
 		}
 
@@ -353,6 +358,9 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 			AdminPassword: s.AdminPassword,
 			Firewall:      firewall{State: noUfw},
 		})
+		if fw := readFirewall(t, n); fw.State != "managed_elsewhere" || fw.Manager != manager {
+			t.Errorf("the API's Firewall is %+v, want managed elsewhere, by %s", fw, manager)
+		}
 	})
 }
 
