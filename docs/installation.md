@@ -226,6 +226,24 @@ Then fix the cause and run the install command again by hand, which
 resumes where the Upgrade stopped; or roll back as below. Nothing is
 rolled back for you.
 
+### The Firewall's root helper
+
+Reading ufw takes root, and the service runs as the unprivileged
+`pantalan` user. So the installer, with `--no-firewall` too, writes two
+units (and rewrites them on every run) for the Dashboard's
+[Security page](administration.md#firewall):
+
+- `pantalan-firewall.socket` listens on `/run/pantalan-firewall.sock`,
+  which only the `pantalan` user may connect to, and starts for each
+  connection
+- `pantalan-firewall@.service`, which runs `pantalan firewall` as root: it
+  answers one request, to read the Firewall, and exits. Nothing of it runs
+  in between.
+
+The installer stops when the socket doesn't start. When the Security page
+can't read the Firewall, `sudo journalctl -u 'pantalan-firewall@*'` and
+`sudo journalctl -u pantalan` say why.
+
 ### Rolling back
 
 The installer doesn't downgrade, because a newer release may have migrated
@@ -262,7 +280,7 @@ sudo sh install.sh --uninstall
 ```
 
 `--uninstall` stops and disables the service and removes its units (the
-Upgrade units too) and `/usr/local/bin/pantalan`. It keeps everything else and lists what it kept:
+Upgrade's and the Firewall's root helper's too) and `/usr/local/bin/pantalan`. It keeps everything else and lists what it kept:
 `/etc/pantalan/` (settings and the Admin Token), `/var/lib/pantalan/` (the
 database, TLS certificate and builds), your `pantalan.service.d/` drop-ins,
 the app containers (`label=pantalan.app`, which listen only on loopback),

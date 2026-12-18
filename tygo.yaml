@@ -14,6 +14,7 @@ packages:
       - cloudflare.go
       - database.go
       - deployment.go
+      - firewall.go
       - github.go
       - node.go
       - notification.go

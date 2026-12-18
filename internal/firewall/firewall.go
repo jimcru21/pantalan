@@ -1,0 +1,137 @@
+// Package firewall is a Node's Firewall (ADR 0021). It runs as root on the
+// Node it is about, and keeps nothing: ufw alone holds the rules, so each
+// call asks ufw again.
+package firewall
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// UFW is the Node's ufw, and what the Firewall needs to know of the Node
+// around it: System on a real Node.
+type UFW interface {
+	// Manager names what manages the Node's firewall instead of ufw, ""
+	// when nothing does.
+	Manager(ctx context.Context) (string, error)
+	Status(ctx context.Context) (installed, on bool, err error)
+	// Rules are ufw's rules as `ufw show added` prints them, one for both
+	// IPv4 and IPv6, whether ufw is on or off.
+	Rules(ctx context.Context) ([]string, error)
+	// ProfilePorts are the ports of ufw's app profile name, as ufw prints
+	// them ("80,443/tcp"); none for a profile ufw no longer has.
+	ProfilePorts(ctx context.Context, name string) ([]string, error)
+	// SSHPorts are the ports an SSH server was found on, sorted.
+	SSHPorts(ctx context.Context) []int
+}
+
+// Firewall is one Node's Firewall.
+type Firewall struct {
+	UFW UFW
+	// Required are the Node's Required ports; their Open is ignored.
+	Required []domain.RequiredPort
+}
+
+// FirstNodePorts are the Required ports of the Node Pantalan is installed
+// on: its Domains', and those of the addresses the Dashboard and the admin
+// tools listen on.
+func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort, error) {
+	ports := []domain.RequiredPort{{Port: 80, For: domain.RequiredForDomains}, {Port: 443, For: domain.RequiredForDomains}}
+	for _, l := range []struct {
+		addr string
+		what domain.RequiredPortFor
+	}{{dashboardAddr, domain.RequiredForDashboard}, {adminToolsAddr, domain.RequiredForAdminTools}} {
+		_, port, err := net.SplitHostPort(l.addr)
+		if err != nil {
+			return nil, err
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			return nil, fmt.Errorf("the port of %s: %w", l.addr, err)
+		}
+		ports = append(ports, domain.RequiredPort{Port: n, For: l.what})
+	}
+	return ports, nil
+}
+
+// Read reads the Firewall from ufw.
+func (f *Firewall) Read(ctx context.Context) (domain.Firewall, error) {
+	manager, err := f.UFW.Manager(ctx)
+	if err != nil {
+		return domain.Firewall{}, err
+	}
+	if manager != "" {
+		fw := domain.EmptyFirewall(domain.FirewallManagedElsewhere)
+		fw.Manager = manager
+		return fw, nil
+	}
+	installed, on, err := f.UFW.Status(ctx)
+	if err != nil {
+		return domain.Firewall{}, err
+	}
+	fw := domain.EmptyFirewall(domain.FirewallOff)
+	fw.SSHPorts = append(fw.SSHPorts, f.UFW.SSHPorts(ctx)...)
+	var rules []rule
+	if !installed {
+		fw.State = domain.FirewallNotInstalled
+	} else if rules, err = f.rules(ctx); err != nil {
+		return domain.Firewall{}, err
+	}
+	if on {
+		fw.State = domain.FirewallOn
+	}
+	for _, p := range f.Required {
+		p.Open = opened(rules, p.Port)
+		fw.RequiredPorts = append(fw.RequiredPorts, p)
+	}
+	for _, r := range rules {
+		for _, p := range f.Required {
+			r.Required = r.Required || r.letsIn && r.fromAnyone && r.about(p.Port)
+		}
+		for _, p := range fw.SSHPorts {
+			r.SSH = r.SSH || r.letsIn && r.about(p)
+		}
+		fw.Rules = append(fw.Rules, r.FirewallRule)
+	}
+	return fw, nil
+}
+
+// rules are ufw's, parsed, each once: ufw prints one whose IPv4 and IPv6
+// halves have different notes twice.
+func (f *Firewall) rules(ctx context.Context) ([]rule, error) {
+	lines, err := f.UFW.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rules []rule
+	seen := map[string]bool{}
+	for _, line := range lines {
+		r := parse(line)
+		if seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		if r.profile != "" {
+			if r.ports, err = f.UFW.ProfilePorts(ctx, r.profile); err != nil {
+				return nil, err
+			}
+		}
+		rules = append(rules, r)
+	}
+	return rules, nil
+}
+
+// opened is whether rules let anyone in on TCP port: as in ufw, the first
+// one about it decides. Rules about one source leave it open to the rest.
+func opened(rules []rule, port int) bool {
+	for _, r := range rules {
+		if r.fromAnyone && r.about(port) {
+			return r.letsIn
+		}
+	}
+	return false
+}

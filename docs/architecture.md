@@ -602,6 +602,8 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   agent reports), the target of its Domains' DNS A records; 409 for the
   Node Pantalan is installed on (`PANTALAN_PUBLIC_IP` sets it) and for a
   Build Node.
+- `GET /api/v1/nodes/{id}/firewall`: the Node's Firewall, read from ufw on
+  each request (see [Firewall](#firewall)).
 - `POST /api/v1/nodes/{id}/refresh`: starts a Node refresh of the Build
   Node and answers 202 with it, `refreshing` true, before it ends; 409,
   saying why, for any other Node, one not `ready`, one whose Node agent
@@ -1115,6 +1117,24 @@ The page:
   "Docker unreachable" and every tab but Events shows one error card with a
   `systemctl status docker` hint; the open tab's next poll recovers.
 
+### Firewall
+
+ufw alone holds a Node's rules (ADR 0021), so `internal/firewall` asks it
+each time and keeps nothing. `firewall.Firewall` is the module: it parses
+what `ufw show added` prints (which, unlike `ufw status`, has the rules
+while ufw is off), names each rule by a hash of its text, works out which
+Required ports are open and marks the rules that open them or let SSH in.
+It sits on the `UFW` interface, whose `System` runs the commands, with
+argument lists and never a shell; the API tests put a fake there.
+
+It must run as root. On the Node Pantalan is installed on the service asks
+the root helper for it: `firewall.Helper` connects to
+`/run/pantalan-firewall.sock`, systemd starts `pantalan firewall` as root
+for that connection, and it answers one JSON request with one JSON answer.
+The socket's mode (`0600`, owned by `pantalan`) is what keeps other users
+out. With no socket, as in the dev stack, the Firewall is `unavailable`, as
+an added Node's is. `service.FirewallService` picks the Node's.
+
 ## Databases
 
 `service.DatabaseService` runs each Project's Databases. Pantalan reaches
@@ -1311,7 +1331,7 @@ uploads and publishes last.
 
 | Path | Role |
 |---|---|
-| `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)) |
+| `cmd/pantalan` | Entrypoint and config; builds the adapters and hands them to `pantalan.Start`; `pantalan upgrade` is the root runner of an Upgrade ([ADR 0013](adr/0013-an-upgrade-runs-the-new-releases-installer-as-root.md)), `pantalan firewall` the Firewall's root helper ([ADR 0021](adr/0021-a-root-helper-changes-the-firewall-ufw-holds.md)) |
 | `internal/pantalan` | The wiring (ADR 0010): `Start` builds the services and HTTP handlers from the adapters in `Edges`, runs startup recovery in order and starts the background workers; `cmd/pantalan` and the httpapi test seam both call it |
 | `internal/domain` | Entities (`App`, `Deployment`, `Admin`, `Database`, `Backup`), the Sizes, the Limits, validation, sentinel errors |
 | `internal/service` | Use cases (`AppService`, `AdminService`, `Deployer`, `AppLogs`, `CertificateService`, `Serving` (where each App's Domains are served: told by `AppService` and the Deployer what happened to an App, it updates the routes, then the Certificates, then the DNS records), `DatabaseService` with its Backups, restores and schedule, `AdminToolService`, `NodeService`, `AppNodes` (the lookup of an App Node, the one Pantalan is installed on or an added one, to do there all that Pantalan does on one: see "Reaching an App Node"), `Turns` (which work may run on each Node and, beside an Upgrade, on the install, and which waits or is refused), `UpgradeService`, which checks for a newer Release and asks the root runner for an Upgrade once `Turns` says the builds, Backups and restores have ended) and the port interfaces; `AdminService` owns every rule about the Admin, for both the Dashboard and `pantalan admin` (`admin show` only reads the store). `AppLogs` follows an App Log through the `ContainerLogs` port. Deleting an App is `Deployer.DeleteApp`, not `AppService`'s: it removes the containers, images and Deployment Logs (`Serving.Deleted` the routes, Certificates and DNS records), so it needs the runtime and the data dir that only the Deployer has, and it takes the lock `Start` read-locks, so no Deployment can be queued between its in-flight check and the removal |
@@ -1331,6 +1351,7 @@ uploads and publishes last.
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |
 | `internal/queue` | In-process job queue |
 | `internal/execx` | Shared helpers for running external commands |
+| `internal/firewall` | A Node's Firewall: reads ufw as root, the root helper's one-request protocol, and the `service.Firewall` port that asks it over the helper's socket |
 | `internal/sessioncookie` | The Dashboard's session cookie (name, attributes, read, set, clear), shared by `httpapi` and `dashboard` so neither imports the other |
 | `internal/dashboard` | Serves the embedded SPA: `index.html` for every page behind the session gate, the hashed assets (their brotli copies to a client that accepts `br`), the "frontend not built" page, and the security and cache headers |
 | `internal/nodeinfo` | Read-only Node information: host health from `/proc` and `statfs`, the background sampler's ring, Docker through the Engine API on its unix socket, and the container event ring fed by its `/events` stream. It also follows a container's output for the App Log (`Docker.FollowLogs`, the `service.ContainerLogs` port), and reads an added Node for its Node agent (`AgentReader`) |

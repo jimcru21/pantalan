@@ -110,6 +110,8 @@ type seam struct {
 	github      *fakeGitHub
 	cloudflare  *fakeCloudflare
 	source      *fakeSource
+	// ufw is the first Node's.
+	ufw *fakeUFW
 	// ssh reaches the servers Pantalan adds as Nodes.
 	ssh *fakeSSH
 	// ownBinary is Pantalan's own binary.
@@ -153,13 +155,15 @@ func builtFrontend() fs.FS {
 type seamOption func(*seamConfig)
 
 type seamConfig struct {
-	frontend      fs.FS         // the Dashboard's built SPA
-	webhookSecret string        // the Node's PANTALAN_WEBHOOK_SECRET
-	noHTTPS       error         // why the HTTPS listener isn't up; nil when it is
-	proxy         bool          // run on the real proxy, not the fake router
-	version       string        // the running binary's version
-	noUpgradeUnit bool          // an install without the root runner's units
-	buildLimit    time.Duration // how long a Deployment may build; 0 is an hour
+	frontend      fs.FS  // the Dashboard's built SPA
+	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
+	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
+	proxy         bool   // run on the real proxy, not the fake router
+	version       string // the running binary's version
+	noUpgradeUnit bool   // an install without the root runner's units
+	// noFirewallHelper is an install without the Firewall's root helper.
+	noFirewallHelper bool
+	buildLimit       time.Duration // how long a Deployment may build; 0 is an hour
 	// registry is the Build Node's registry's address on its loopback,
 	// relayed on registryRelay, an address on Pantalan's Node's.
 	registry, registryRelay string
@@ -250,6 +254,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		scheduler:    &fakeScheduler{},
 		host:         &fakeHost{},
 		publicIP:     &fakePublicIP{},
+		ufw:          newFakeUFW(),
 		events:       &fakeEvents{},
 		github:       newFakeGitHub(),
 		cloudflare:   newFakeCloudflare(),
@@ -299,6 +304,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Releases:               s.github,
 		Cloudflare:             s.cloudflare,
 		UpgradeUnit:            upgradeUnit(t, !cfg.noUpgradeUnit),
+		Firewall:               firstNodeFirewall(t, s.ufw, !cfg.noFirewallHelper),
 		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:                 s.hasher,
 		Containers:             s.runtime,

@@ -1,0 +1,343 @@
+package httpapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/pantalan/pantalan/internal/firewall"
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+// fakeUFW is a Node's ufw: whether it is installed and on, and its rules
+// as `ufw show added` prints them.
+type fakeUFW struct {
+	mu sync.Mutex
+	// manager is what manages the Node's firewall instead of ufw.
+	manager       string
+	installed, on bool
+	rules         []string
+	// profiles are the ports of ufw's app profiles, by name.
+	profiles map[string][]string
+	sshPorts []int
+}
+
+func newFakeUFW() *fakeUFW {
+	return &fakeUFW{installed: true, on: true, sshPorts: []int{22},
+		profiles: map[string][]string{"OpenSSH": {"22/tcp"}, "WWW Full": {"80,443/tcp"}}}
+}
+
+func (u *fakeUFW) change(f func(*fakeUFW)) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	f(u)
+}
+
+func (u *fakeUFW) Manager(context.Context) (string, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.manager, nil
+}
+
+func (u *fakeUFW) Status(context.Context) (installed, on bool, err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.installed, u.on, nil
+}
+
+func (u *fakeUFW) Rules(context.Context) ([]string, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.rules), nil
+}
+
+func (u *fakeUFW) ProfilePorts(_ context.Context, name string) ([]string, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.profiles[name], nil
+}
+
+func (u *fakeUFW) SSHPorts(context.Context) []int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.sshPorts
+}
+
+// withoutFirewallHelper runs Pantalan where the installer set no root
+// helper up, as in the dev stack.
+func withoutFirewallHelper() seamOption {
+	return func(c *seamConfig) { c.noFirewallHelper = true }
+}
+
+// firstNodeFirewall is the first Node's Firewall, on ufw, with the ports
+// the installer gives the Dashboard and the admin tools; without the root
+// helper, it is asked for at a socket that isn't there.
+func firstNodeFirewall(t *testing.T, ufw *fakeUFW, helper bool) service.Firewall {
+	if !helper {
+		return firewall.Helper{Socket: filepath.Join(t.TempDir(), "no-helper.sock")}
+	}
+	required, err := firewall.FirstNodePorts(":8443", ":8444")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &firewall.Firewall{UFW: ufw, Required: required}
+}
+
+// firewallBody is GET /api/v1/nodes/{id}/firewall's answer.
+type firewallBody struct {
+	State, Manager string
+	Rules          []firewallRule
+	RequiredPorts  []struct {
+		Port int
+		For  string
+		Open bool
+	} `json:"required_ports"`
+	SSHPorts []int `json:"ssh_ports"`
+}
+
+type firewallRule struct {
+	ID, Text, Port, Protocol, Source, Note string
+	Required, SSH                          bool
+}
+
+// openPorts are the Required ports that are open.
+func (b firewallBody) openPorts() []int {
+	var open []int
+	for _, p := range b.RequiredPorts {
+		if p.Open {
+			open = append(open, p.Port)
+		}
+	}
+	return open
+}
+
+// firewallOf reads Node id's Firewall.
+func (s *seam) firewallOf(id string) firewallBody {
+	s.t.Helper()
+	got := s.get("/api/v1/nodes/"+id+"/firewall", withToken(adminToken))
+	if got.status != http.StatusOK {
+		s.t.Fatalf("GET the Firewall of Node %s = %d %s, want 200", id, got.status, got.body)
+	}
+	var b firewallBody
+	if err := json.Unmarshal([]byte(got.body), &b); err != nil {
+		s.t.Fatal(err)
+	}
+	return b
+}
+
+// firewallWith is the first Node's Firewall with these ufw rules.
+func (s *seam) firewallWith(rules ...string) firewallBody {
+	s.t.Helper()
+	s.ufw.change(func(u *fakeUFW) { u.rules = rules })
+	return s.firewallOf("node")
+}
+
+func TestTheFirstNodesFirewallIsRead(t *testing.T) {
+	s := newSeam(t)
+	s.ufw.change(func(u *fakeUFW) {
+		u.rules = []string{
+			"ufw allow 80/tcp comment 'pantalan'",
+			"ufw allow 8443/tcp comment 'pantalan'",
+			"ufw allow 22/tcp comment 'pantalan-ssh'",
+			"ufw deny 3306/tcp",
+		}
+	})
+
+	for name, cred := range map[string]option{
+		"the Admin Token":     withToken(adminToken),
+		"the Admin's session": withSession(s.signedIn()),
+	} {
+		got := s.get("/api/v1/nodes/node/firewall", cred)
+		var ids firewallBody
+		json.Unmarshal([]byte(got.body), &ids)
+		if len(ids.Rules) != 4 {
+			t.Fatalf("with %s: %d %s, want four rules", name, got.status, got.body)
+		}
+		assertJSON(t, "GET the Firewall with "+name, got, http.StatusOK, `{
+			"state": "on",
+			"rules": [
+				{"id": "`+ids.Rules[0].ID+`", "text": "allow 80/tcp", "port": "80", "protocol": "tcp", "note": "pantalan", "required": true, "ssh": false},
+				{"id": "`+ids.Rules[1].ID+`", "text": "allow 8443/tcp", "port": "8443", "protocol": "tcp", "note": "pantalan", "required": true, "ssh": false},
+				{"id": "`+ids.Rules[2].ID+`", "text": "allow 22/tcp", "port": "22", "protocol": "tcp", "note": "pantalan-ssh", "required": false, "ssh": true},
+				{"id": "`+ids.Rules[3].ID+`", "text": "deny 3306/tcp", "required": false, "ssh": false}
+			],
+			"required_ports": [
+				{"port": 80, "for": "domains", "open": true},
+				{"port": 443, "for": "domains", "open": false},
+				{"port": 8443, "for": "dashboard", "open": true},
+				{"port": 8444, "for": "admin_tools", "open": false}
+			],
+			"ssh_ports": [22]
+		}`)
+	}
+
+	if got := s.get("/api/v1/nodes/node/firewall"); got.status != http.StatusUnauthorized {
+		t.Errorf("with no credential: %d, want 401", got.status)
+	}
+	if got := s.get("/api/v1/nodes/nope/firewall", withToken(adminToken)); got.status != http.StatusNotFound {
+		t.Errorf("an unknown Node's Firewall: %d %s, want 404", got.status, got.body)
+	}
+}
+
+// A simple rule, an incoming allow for a port or range, is broken into its
+// parts; any other shows as ufw prints it. The lines are ones ufw 0.36.2
+// printed.
+func TestOnlyASimpleRuleIsBrokenIntoItsParts(t *testing.T) {
+	s := newSeam(t)
+	simple := map[string]firewallRule{
+		"ufw allow 6000:6010/udp comment 'range é \"q\"'": {Port: "6000:6010", Protocol: "udp", Note: `range é "q"`},
+		"ufw allow 5000": {Port: "5000", Protocol: "both"},
+		"ufw allow from 10.0.0.0/8 to any port 9000 proto tcp comment 'office only'": {Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
+		"ufw allow from 203.0.113.7 to any port 9001":                                {Port: "9001", Protocol: "both", Source: "203.0.113.7"},
+		"ufw allow from 2001:db8::/32 to any port 9002 proto tcp":                    {Port: "9002", Protocol: "tcp", Source: "2001:db8::/32"},
+	}
+	for line, want := range simple {
+		got := s.firewallWith(line).Rules[0]
+		got.ID, got.Text = "", ""
+		if got != want {
+			t.Errorf("%s is %+v, want %+v", line, got, want)
+		}
+	}
+	for _, line := range []string{
+		"ufw allow Samba",
+		"ufw allow 'Apache Full'",
+		"ufw deny 25",
+		"ufw reject 4444/tcp",
+		"ufw limit 2222/tcp",
+		"ufw allow 8080,8081/tcp",
+		"ufw allow out 53",
+		"ufw allow log 4003/tcp",
+		"ufw allow in on eth0 to any port 7000 proto tcp",
+		"ufw allow from 10.0.0.1",
+		"ufw allow to 192.0.2.1 port 8080",
+		"ufw allow from any port 99 to any port 4002 proto tcp",
+		"ufw allow from 10.2.0.0/16 to any app Samba",
+		"ufw allow to any proto esp",
+		"ufw route allow in on eth0 out on docker0",
+		"ufw something new from a later ufw",
+	} {
+		got := s.firewallWith(line + " comment 'why'").Rules[0]
+		want := firewallRule{ID: got.ID, Text: strings.TrimPrefix(line, "ufw "), Note: "why"}
+		if line == "ufw allow from 10.0.0.1" {
+			want.SSH = true // it lets that address in on every port, SSH's too
+		}
+		if got != want {
+			t.Errorf("%s is %+v, want only its text and note: %+v", line, got, want)
+		}
+	}
+}
+
+// A rule's identifier is made from what the rule is: it stays the same as
+// other rules come and go and its note changes, and no two rules share it.
+func TestARulesIdentifierIsMadeFromTheRule(t *testing.T) {
+	s := newSeam(t)
+	before := s.firewallWith("ufw allow 80/tcp", "ufw allow 9000/tcp", "ufw allow 9000/udp", "ufw allow from 10.0.0.1 to any port 9000 proto tcp").Rules
+	ids := map[string]bool{}
+	for _, r := range before {
+		ids[r.ID] = true
+	}
+	if len(ids) != 4 || ids[""] {
+		t.Errorf("four rules have the identifiers %v, want four different ones", ids)
+	}
+	after := s.firewallWith("ufw deny 25", "ufw allow 9000/tcp comment 'mine'").Rules
+	if after[1].ID != before[1].ID {
+		t.Errorf("allow 9000/tcp is %s, then %s once another rule came first and it got a note", before[1].ID, after[1].ID)
+	}
+}
+
+// ufw prints a rule for both IPv4 and IPv6 once, unless the two have
+// different notes.
+func TestARuleForIPv4AndIPv6IsOneRow(t *testing.T) {
+	s := newSeam(t)
+	if got := s.firewallWith("ufw allow 9000/tcp comment 'mine'", "ufw allow 9000/tcp").Rules; len(got) != 1 {
+		t.Errorf("allow 9000/tcp, printed twice, is %d rows, want 1", len(got))
+	}
+}
+
+// A Required port is open while the first of ufw's rules about it lets
+// anyone in over TCP.
+func TestARequiredPortIsOpenWhileARuleLetsAnyoneIn(t *testing.T) {
+	s := newSeam(t)
+	for _, c := range []struct {
+		name  string
+		rules []string
+		open  []int
+		// marked are the rules, by index, marked as a Required port's.
+		marked []int
+	}{
+		{"no rule", nil, nil, nil},
+		{"one port", []string{"ufw allow 443/tcp"}, []int{443}, []int{0}},
+		{"both protocols", []string{"ufw allow 443"}, []int{443}, []int{0}},
+		{"UDP only", []string{"ufw allow 443/udp"}, nil, nil},
+		{"a range", []string{"ufw allow 8000:8443/tcp"}, []int{8443}, []int{0}},
+		{"a list", []string{"ufw allow 80,443/tcp"}, []int{80, 443}, []int{0}},
+		{"an app profile", []string{"ufw allow 'WWW Full'"}, []int{80, 443}, []int{0}},
+		{"a rate limit", []string{"ufw limit 80/tcp"}, []int{80}, []int{0}},
+		{"everything", []string{"ufw allow to any"}, []int{80, 443, 8443, 8444}, []int{0}},
+		{"one source only", []string{"ufw allow from 10.0.0.0/8 to any port 443 proto tcp"}, nil, nil},
+		{"outgoing", []string{"ufw allow out 443/tcp"}, nil, nil},
+		{"a deny first", []string{"ufw deny 443", "ufw allow 443/tcp"}, nil, []int{1}},
+		{"a deny after", []string{"ufw allow 443/tcp", "ufw deny 443"}, []int{443}, []int{0}},
+		{"a deny of one source", []string{"ufw deny from 198.51.100.4", "ufw allow 443/tcp"}, []int{443}, []int{1}},
+	} {
+		got := s.firewallWith(c.rules...)
+		if open := got.openPorts(); !slices.Equal(open, c.open) {
+			t.Errorf("%s: the open Required ports are %v, want %v", c.name, open, c.open)
+		}
+		var marked []int
+		for i, r := range got.Rules {
+			if r.Required {
+				marked = append(marked, i)
+			}
+		}
+		if !slices.Equal(marked, c.marked) {
+			t.Errorf("%s: the rules marked Required are %v, want %v", c.name, marked, c.marked)
+		}
+	}
+}
+
+func TestTheRulesThatLetSSHInAreMarked(t *testing.T) {
+	s := newSeam(t)
+	s.ufw.change(func(u *fakeUFW) { u.sshPorts = []int{22, 2222} })
+	got := s.firewallWith("ufw allow OpenSSH", "ufw limit 2222/tcp", "ufw allow from 203.0.113.7 to any port 22", "ufw allow 22/udp", "ufw deny 22/tcp", "ufw allow 2200/tcp")
+	if !slices.Equal(got.SSHPorts, []int{22, 2222}) {
+		t.Errorf("the SSH ports are %v, want 22 and 2222", got.SSHPorts)
+	}
+	for i, want := range []bool{true, true, true, false, false, false} {
+		if got.Rules[i].SSH != want {
+			t.Errorf("%s is marked SSH: %v, want %v", got.Rules[i].Text, got.Rules[i].SSH, want)
+		}
+	}
+}
+
+func TestTheRulesShowWhileTheFirewallIsOff(t *testing.T) {
+	s := newSeam(t)
+	s.ufw.change(func(u *fakeUFW) { u.on = false })
+	got := s.firewallWith("ufw allow 443/tcp comment 'pantalan'")
+	if got.State != "off" || len(got.Rules) != 1 || !slices.Equal(got.openPorts(), []int{443}) {
+		t.Errorf("a Firewall that is off reads as %+v, want off with its rule", got)
+	}
+}
+
+func TestANodeWithNoUFWToReadSaysWhy(t *testing.T) {
+	s := newSeam(t)
+	s.ufw.change(func(u *fakeUFW) { u.installed, u.on = false, false })
+	if got := s.firewallOf("node"); got.State != "not_installed" || got.Rules == nil || len(got.Rules) != 0 {
+		t.Errorf("with no ufw: %+v, want not_installed and no rules", got)
+	}
+	// Another manager is named whether or not ufw is there too.
+	s.ufw.change(func(u *fakeUFW) { u.manager, u.installed = "firewalld", true })
+	if got := s.firewallWith("ufw allow 443/tcp"); got.State != "managed_elsewhere" || got.Manager != "firewalld" || len(got.Rules) != 0 {
+		t.Errorf("with firewalld: %+v, want managed_elsewhere, firewalld and no rules", got)
+	}
+
+	s = newSeam(t, withoutFirewallHelper())
+	if got := s.firewallOf("node"); got.State != "unavailable" || got.Rules == nil || len(got.Rules) != 0 {
+		t.Errorf("with no root helper: %+v, want unavailable and no rules", got)
+	}
+}

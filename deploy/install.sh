@@ -40,6 +40,10 @@ DROPIN_DIR=$UNIT_FILE.d
 # starts the oneshot when the service writes the request file.
 UPGRADE_PATH_UNIT=/etc/systemd/system/pantalan-upgrade.path
 UPGRADE_UNIT=/etc/systemd/system/pantalan-upgrade.service
+# The Firewall's root helper (ADR 0021): the socket starts the service, once
+# per connection, when the service's user connects to it.
+FIREWALL_SOCKET_UNIT=/etc/systemd/system/pantalan-firewall.socket
+FIREWALL_UNIT=/etc/systemd/system/pantalan-firewall@.service
 LOG_FILE=/var/log/pantalan-install.log
 SERVICE_USER=pantalan
 DEFAULT_DASHBOARD_PORT=8443
@@ -944,11 +948,16 @@ ensure_admin() {
 start_service() {
 	write_unit
 	write_upgrade_units
+	write_firewall_units
 	systemctl daemon-reload
 	systemctl enable --quiet pantalan.service
 	# Without it an Upgrade from the Dashboard would wait for nothing.
 	systemctl enable --quiet --now pantalan-upgrade.path ||
 		die "pantalan-upgrade.path didn't start: see systemctl status pantalan-upgrade.path"
+	systemctl enable --quiet pantalan-firewall.socket
+	# Restarted, so that a unit this run changed takes effect.
+	systemctl restart pantalan-firewall.socket ||
+		die "pantalan-firewall.socket didn't start: see systemctl status pantalan-firewall.socket"
 	systemctl restart pantalan.service
 	wait_for_dashboard
 	FINGERPRINT=$("$BIN" tls fingerprint)
@@ -1019,6 +1028,47 @@ EOF
 	chmod 0644 "$UPGRADE_PATH_UNIT.new" "$UPGRADE_UNIT.new"
 	mv -f "$UPGRADE_PATH_UNIT.new" "$UPGRADE_PATH_UNIT"
 	mv -f "$UPGRADE_UNIT.new" "$UPGRADE_UNIT"
+}
+
+# write_firewall_units overwrites, on every run like the service's unit, the
+# units of the Firewall's root helper. Only $SERVICE_USER may connect; each
+# connection is one request, answered by a `pantalan firewall` of its own,
+# which reads the Required ports from $ENV_FILE as it is then.
+write_firewall_units() {
+	cat >"$FIREWALL_SOCKET_UNIT.new" <<EOF
+# Written by the Pantalan installer and replaced on every run.
+[Unit]
+Description=Pantalan's root helper for the Firewall
+Documentation=$REPO_URL
+
+[Socket]
+ListenStream=/run/pantalan-firewall.sock
+SocketUser=$SERVICE_USER
+SocketGroup=$SERVICE_USER
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+	cat >"$FIREWALL_UNIT.new" <<EOF
+# Written by the Pantalan installer and replaced on every run.
+[Unit]
+Description=Pantalan's root helper for the Firewall, answering the service
+Documentation=$REPO_URL
+CollectMode=inactive-or-failed
+
+[Service]
+EnvironmentFile=$ENV_FILE
+ExecStart=$BIN firewall
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+EOF
+	chmod 0644 "$FIREWALL_SOCKET_UNIT.new" "$FIREWALL_UNIT.new"
+	mv -f "$FIREWALL_SOCKET_UNIT.new" "$FIREWALL_SOCKET_UNIT"
+	mv -f "$FIREWALL_UNIT.new" "$FIREWALL_UNIT"
 }
 
 wait_for_dashboard() {
@@ -1436,6 +1486,12 @@ remove_service() {
 		rm -f "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT"
 		systemctl daemon-reload
 		say "Removed the Upgrade units $UPGRADE_PATH_UNIT and $UPGRADE_UNIT."
+	fi
+	if [ -e "$FIREWALL_SOCKET_UNIT" ] || [ -e "$FIREWALL_UNIT" ]; then
+		systemctl disable --now --quiet pantalan-firewall.socket 2>/dev/null || :
+		rm -f "$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT"
+		systemctl daemon-reload
+		say "Removed the Firewall's root helper $FIREWALL_SOCKET_UNIT and $FIREWALL_UNIT."
 	fi
 	if [ -e "$UNIT_FILE" ]; then
 		systemctl disable --now --quiet pantalan.service
