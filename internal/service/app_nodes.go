@@ -21,6 +21,8 @@ type AppNode interface {
 	// WaitHealthy waits until upstream, on its loopback, answers HTTP
 	// (HealthChecker).
 	WaitHealthy(ctx context.Context, upstream string) error
+	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
+	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// Certificates are its own (ADR 0006): requested, held and forgotten
 	// there.
 	Certificates
@@ -53,10 +55,11 @@ type AppNodeDeps struct {
 	Nodes *NodeService
 	// Projects say which App Node a Project runs on.
 	Projects ProjectRepository
-	// Docker, Health and Certificates are the first Node's, which its
-	// adapter is built from.
+	// Docker, Health, Traffic and Certificates are the first Node's,
+	// which its adapter is built from.
 	Docker       NodeDocker
 	Health       HealthChecker
+	Traffic      TrafficCounter
 	Certificates Certificates
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
@@ -65,7 +68,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, health: deps.Health, Certificates: deps.Certificates},
+		local:       localNode{docker: deps.Docker, health: deps.Health, traffic: deps.Traffic, Certificates: deps.Certificates},
 		addedDocker: deps.AddedDocker, made: map[string]NodeDocker{},
 	}
 }
@@ -141,8 +144,9 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
-	docker NodeDocker
-	health HealthChecker
+	docker  NodeDocker
+	health  HealthChecker
+	traffic TrafficCounter
 	Certificates
 }
 
@@ -150,6 +154,10 @@ func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
 
 func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 	return n.health.Wait(ctx, upstream)
+}
+
+func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
+	return n.traffic.TakeTraffic(), nil
 }
 
 // linkNode is added App Node id, reached through its Node agent's link
@@ -192,6 +200,16 @@ func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
 		return err
 	}
 	return link.WaitHealthy(ctx, upstream)
+}
+
+func (n linkNode) TakeTraffic(ctx context.Context) (map[string]Traffic, error) {
+	link, err := n.link()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return link.TakeTraffic(ctx)
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {

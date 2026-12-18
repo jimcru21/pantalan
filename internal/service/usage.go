@@ -142,15 +142,12 @@ type UsageNodes interface {
 	Connected(id string) bool
 	// Read is what Node id's Node agent reads of its Node now.
 	Read(ctx context.Context, id string) (NodeAgentReading, error)
-	// link is Node id's Node agent's, while it is connected.
-	link(id string) (NodeLink, error)
 }
 
 type UsageDeps struct {
 	Points      UsageRepository
 	Reader      UsageReader
 	Nodes       UsageNodes
-	Traffic     TrafficCounter
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	Databases   DatabaseRepository
@@ -172,8 +169,9 @@ type UsageService struct {
 	before           map[string]ContainerUsage
 	recorded, pruned time.Time
 
-	// appNodes read the containers on each App Node, and run each
-	// Database's usage query in its container there (ADR 0008).
+	// appNodes read the containers on each App Node, take its Traffic,
+	// and run each Database's usage query in its container there
+	// (ADR 0008).
 	appNodes *AppNodes
 	stops    *expectedStops
 	// crashed is ObserveContainer's: the last Crash of each container,
@@ -186,8 +184,8 @@ func NewUsageService(deps UsageDeps) *UsageService {
 	return &UsageService{deps: deps, stops: &expectedStops{now: deps.Now}, crashed: map[string]Crash{}}
 }
 
-// UseAppNodes has Run read the containers on the App Nodes of
-// appNodes, which are made after u, as they expect its stops
+// UseAppNodes has Run read the containers and take the Traffic on the
+// App Nodes of appNodes, which are made after u, as they expect its stops
 // (ExpectingStops). Call it before Run.
 func (u *UsageService) UseAppNodes(appNodes *AppNodes) { u.appNodes = appNodes }
 
@@ -221,19 +219,11 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 			u.pruned = at
 		}
 	}
-	traffic := u.deps.Traffic.TakeTraffic()
-	if traffic == nil {
-		traffic = map[string]Traffic{}
-	}
 	nodes, err := u.deps.Nodes.List(ctx)
 	if err != nil {
 		u.deps.Log.Error("read usage: list nodes", "err", err)
 	}
-	for _, n := range nodes {
-		if u.readsOn(n) {
-			u.takeTraffic(ctx, n.ID, traffic)
-		}
-	}
+	traffic := u.takeTraffic(ctx, nodes)
 	points := u.read(ctx, at, nodes)
 	if n, ok := u.deps.Reader.ReadNode(ctx, at.Add(-time.Minute), at); ok {
 		points = append(points, nodePoints(NodeSubject, at, n)...)
@@ -293,33 +283,40 @@ func (u *UsageService) readAddedNodes(ctx context.Context, at time.Time, nodes [
 // up the minute's points.
 const nodeReadTimeout = 10 * time.Second
 
-// readsOn reports whether n is an added App Node whose Node agent is
-// connected, to read Usage on.
-func (u *UsageService) readsOn(n domain.Node) bool {
-	return n.Added() && n.Role == domain.NodeRoleApp && u.deps.Nodes.Connected(n.ID)
+// readsOn are the IDs of the App Nodes to read Usage on: the first Node,
+// and each of nodes that is an added App Node whose Node agent is
+// connected.
+func (u *UsageService) readsOn(nodes []domain.Node) []string {
+	ids := []string{domain.FirstNodeID}
+	for _, n := range nodes {
+		if n.Added() && n.Role == domain.NodeRoleApp && u.deps.Nodes.Connected(n.ID) {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
 }
 
-// takeTraffic adds the Traffic added App Node id's proxy counted to
-// traffic: an App moved mid-minute has some on each Node. A Node whose
-// take fails adds none: a gap.
-func (u *UsageService) takeTraffic(ctx context.Context, id string, traffic map[string]Traffic) {
-	link, err := u.deps.Nodes.link(id)
-	var taken map[string]Traffic
-	if err == nil {
-		takeCtx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-		taken, err = link.TakeTraffic(takeCtx)
-		cancel()
-	}
-	if err != nil {
-		u.deps.Log.Warn("take an App Node's traffic", "node", id, "err", err)
-		return
-	}
-	for app, t := range taken {
-		if had, ok := traffic[app]; ok {
-			t = Traffic{Requests: had.Requests + t.Requests, Errors: had.Errors + t.Errors, P95: max(had.P95, t.P95)}
+// takeTraffic is each App's Traffic, as the proxies of the App Nodes
+// among nodes (readsOn) counted it: an App moved mid-minute has some on
+// each Node. A Node whose take fails adds none: a gap.
+func (u *UsageService) takeTraffic(ctx context.Context, nodes []domain.Node) map[string]Traffic {
+	traffic := map[string]Traffic{}
+	for _, id := range u.readsOn(nodes) {
+		var taken map[string]Traffic
+		node, err := u.appNodes.Reach(id)
+		if err == nil {
+			taken, err = node.TakeTraffic(ctx)
 		}
-		traffic[app] = t
+		if err != nil {
+			u.deps.Log.Warn("take an App Node's traffic", "node", id, "err", err)
+			continue
+		}
+		for app, t := range taken {
+			had := traffic[app]
+			traffic[app] = Traffic{Requests: had.Requests + t.Requests, Errors: had.Errors + t.Errors, P95: max(had.P95, t.P95)}
+		}
 	}
+	return traffic
 }
 
 // nodeContainer is a container's read and the Runtime of the App Node
@@ -329,18 +326,11 @@ type nodeContainer struct {
 	rt Runtime
 }
 
-// readContainers reads the containers on the first Node and on each of
-// nodes that is an added App Node whose Node agent is connected. A Node
-// whose read fails is left out: a gap.
+// readContainers reads the containers on the App Nodes among nodes
+// (readsOn). A Node whose read fails is left out: a gap.
 func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) []nodeContainer {
-	ids := []string{domain.FirstNodeID}
-	for _, n := range nodes {
-		if u.readsOn(n) {
-			ids = append(ids, n.ID)
-		}
-	}
 	var read []nodeContainer
-	for _, id := range ids {
+	for _, id := range u.readsOn(nodes) {
 		_, d, err := u.appNodes.Docker(ctx, id)
 		if err != nil {
 			u.deps.Log.Warn("read usage", "node", id, "err", err)

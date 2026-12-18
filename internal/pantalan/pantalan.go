@@ -240,14 +240,14 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	turns := service.NewTurns(time.Now, time.After)
 	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
-	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Traffic: e.Router, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
+	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}
-	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, Health: e.Health, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Docker: firstDocker, Health: e.Health, Traffic: e.Router, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
