@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -67,14 +68,21 @@ func arrive(ctx context.Context, take func(context.Context, domain.Node, io.Writ
 	return a
 }
 
-// mustShare takes a share of n for Database work, which must not be refused.
-func mustShare(t *testing.T, turns *service.Turns, n domain.Node) (done func()) {
+// mustBegin takes a turn on n for work that never waits, which must not be
+// refused.
+func mustBegin(t *testing.T, take func(domain.Node) (func(), error), n domain.Node) (done func()) {
 	t.Helper()
-	done, err := turns.DatabaseWork(n)
+	done, err := take(n)
 	if err != nil {
 		t.Fatalf("Database work on %s was refused: %v", n.Name, err)
 	}
 	return done
+}
+
+// mustShare takes a share of n for Database work, which must not be refused.
+func mustShare(t *testing.T, turns *service.Turns, n domain.Node) (done func()) {
+	t.Helper()
+	return mustBegin(t, turns.DatabaseWork, n)
 }
 
 func TestDeploymentsAndBuildsWaitForANodeRefresh(t *testing.T) {
@@ -274,5 +282,248 @@ func TestANodeRefreshCancelledWhileItWaitsHoldsNothing(t *testing.T) {
 		}
 		first.done()
 		behind.done()
+	})
+}
+
+// upgradeRunner stands for the root runner: an Upgrade asked of it runs
+// until end is called.
+type upgradeRunner struct {
+	running bool
+	refuses error          // what asking it for an Upgrade returns
+	failed  error          // why an Upgrade that had waited couldn't be asked for
+	timer   chan time.Time // what a Deployment the Upgrade holds looks again on
+}
+
+// followUpgrades has turns follow the Upgrades of a new runner.
+func followUpgrades(turns *service.Turns) *upgradeRunner {
+	u := &upgradeRunner{timer: make(chan time.Time)}
+	turns.FollowUpgrades(func() bool { return u.running }, func(time.Duration) <-chan time.Time { return u.timer })
+	return u
+}
+
+// ask asks for an Upgrade, which must not be refused.
+func (u *upgradeRunner) ask(t *testing.T, turns *service.Turns) {
+	t.Helper()
+	if err := turns.Upgrade(u.start, func(err error) { u.failed = err }); err != nil {
+		t.Fatalf("the Upgrade was refused: %v", err)
+	}
+}
+
+func (u *upgradeRunner) start() error {
+	u.running = u.refuses == nil
+	return u.refuses
+}
+
+// end ends the Upgrade with Pantalan still up, as a failed one can, and
+// returns once the work it held has seen it.
+func (u *upgradeRunner) end() {
+	u.running = false
+	u.timeGoesBy()
+}
+
+// timeGoesBy has the Deployments an Upgrade holds look whether it runs.
+func (u *upgradeRunner) timeGoesBy() {
+	fired := u.timer
+	u.timer = make(chan time.Time)
+	close(fired)
+	synctest.Wait()
+}
+
+// deploys is the turn a Deployment takes before it builds, as arrive takes
+// it: it is the same for every Node.
+func deploys(turns *service.Turns) func(context.Context, domain.Node, io.Writer) (func(), error) {
+	return func(ctx context.Context, _ domain.Node, logs io.Writer) (func(), error) {
+		return turns.BuildAndStart(ctx, logs)
+	}
+}
+
+// wantUpgrade checks where an Upgrade is, and the work it waits for.
+func wantUpgrade(t *testing.T, turns *service.Turns, state domain.UpgradeState, work service.UpgradeWork) {
+	t.Helper()
+	if gotState, gotWork := turns.UpgradeState(); gotState != state || gotWork != work {
+		t.Fatalf("the Upgrade is %s with %+v under way, want %s with %+v", gotState, gotWork, state, work)
+	}
+}
+
+func TestADeploymentWaitsForAnUpgradeThatWaitsOrRuns(t *testing.T) {
+	const line = "==> waiting for the Upgrade of Pantalan to end\n"
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		u := followUpgrades(turns)
+		first := arrive(t.Context(), deploys(turns), appNode)
+		if !first.started {
+			t.Fatal("a Deployment waits with no Upgrade asked for")
+		}
+		u.ask(t, turns)
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Builds: 1})
+		behindWaiting := arrive(t.Context(), deploys(turns), appNode)
+
+		first.done()
+		synctest.Wait()
+		wantUpgrade(t, turns, domain.UpgradeRunning, service.UpgradeWork{})
+		behindRunning := arrive(t.Context(), deploys(turns), firstNode)
+		u.timeGoesBy()
+		if behindWaiting.started || behindRunning.started {
+			t.Fatalf("started during the Upgrade: the Deployment that came while it waited %t, while it ran %t; want neither", behindWaiting.started, behindRunning.started)
+		}
+
+		u.end() // it failed: Pantalan is still up
+		for _, d := range []*arrival{behindWaiting, behindRunning} {
+			if !d.started {
+				t.Fatal("a Deployment still waits after the Upgrade ended")
+			}
+			if got := d.logs.String(); got != line {
+				t.Errorf("logged %q, want %q", got, line)
+			}
+			d.done()
+		}
+		if got := first.logs.String(); got != "" {
+			t.Errorf("a Deployment that didn't wait logged %q", got)
+		}
+		wantUpgrade(t, turns, domain.UpgradeIdle, service.UpgradeWork{})
+	})
+}
+
+func TestAnUpgradeStartsWhenTheLastWorkItWaitsForEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		u := followUpgrades(turns)
+		build := arrive(t.Context(), deploys(turns), appNode)
+		backup := mustBegin(t, turns.Backup, appNode)
+		u.ask(t, turns)
+		if err := turns.Upgrade(u.start, nil); !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("a second Upgrade while one waits got %v, want a conflict", err)
+		}
+		// They still start while it waits, and it waits for them too.
+		restore := mustBegin(t, turns.Restore, firstNode)
+		second := mustBegin(t, turns.Backup, firstNode)
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Builds: 1, Backups: 2, Restores: 1})
+
+		backup()
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Builds: 1, Backups: 1, Restores: 1})
+		build.done()
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Backups: 1, Restores: 1})
+		second()
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Restores: 1})
+		restore()
+		wantUpgrade(t, turns, domain.UpgradeRunning, service.UpgradeWork{})
+		if err := turns.Upgrade(u.start, nil); !errors.Is(err, domain.ErrConflict) {
+			t.Errorf("a second Upgrade while one runs got %v, want a conflict", err)
+		}
+	})
+}
+
+func TestABackupAndARestoreAreRefusedWhileAnUpgradeRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		u := followUpgrades(turns)
+		u.ask(t, turns)
+		takes := []func(domain.Node) (func(), error){turns.Backup, turns.Restore}
+		for _, take := range takes {
+			_, err := take(appNode)
+			if !errors.Is(err, domain.ErrConflict) {
+				t.Fatalf("a Backup or a restore got %v, want a conflict", err)
+			}
+			if want := "an Upgrade of Pantalan is running; wait for it to end"; !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("refused with %q, want it to end %q", err, want)
+			}
+		}
+		wantUpgrade(t, turns, domain.UpgradeRunning, service.UpgradeWork{})
+		// Refused, they hold nothing of their Node either.
+		r := startRefresh(t.Context(), turns, appNode)
+		if !r.started {
+			t.Fatal("a Node refresh waits for work that was refused")
+		}
+		r.end(nil)
+
+		u.end()
+		for _, take := range takes {
+			mustBegin(t, take, appNode)()
+		}
+	})
+}
+
+func TestABackupAndARestoreTakeTheirNodesTurnToo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		for _, take := range []func(domain.Node) (func(), error){turns.Backup, turns.Restore} {
+			refused := func() {
+				t.Helper()
+				if _, err := take(appNode); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "Docker on the App Node singapore is being brought up to date") {
+					t.Fatalf("during a Node refresh a Backup or a restore got %v, want a conflict about it", err)
+				}
+			}
+			done := mustBegin(t, take, appNode)
+			r := startRefresh(t.Context(), turns, appNode)
+			if r.started {
+				t.Fatal("the Node refresh started beside a Backup or a restore")
+			}
+			refused() // it waits
+			done()
+			synctest.Wait()
+			if !r.started {
+				t.Fatal("the Node refresh still waits after the work ended")
+			}
+			refused() // it runs
+			r.end(nil)
+			wantUpgrade(t, turns, domain.UpgradeIdle, service.UpgradeWork{})
+		}
+	})
+}
+
+func TestAnUpgradeNeitherWaitsForNorRefusesOtherDatabaseWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		u := followUpgrades(turns)
+		build := arrive(t.Context(), deploys(turns), appNode)
+		u.ask(t, turns)
+		whileWaiting := mustShare(t, turns, appNode)
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Builds: 1})
+		build.done()
+		wantUpgrade(t, turns, domain.UpgradeRunning, service.UpgradeWork{})
+		mustShare(t, turns, appNode)()
+		whileWaiting()
+	})
+}
+
+func TestAnUpgradeThatCantBeAskedForLetsTheDeploymentsWaitingGoOn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		u := followUpgrades(turns)
+		u.refuses = errors.New("no space left on device")
+		if err := turns.Upgrade(u.start, nil); err != u.refuses {
+			t.Errorf("asked for at once, the Upgrade returned %v, want %v", err, u.refuses)
+		}
+		backup := mustBegin(t, turns.Backup, appNode)
+		u.ask(t, turns)
+		d := arrive(t.Context(), deploys(turns), appNode)
+		backup()
+		synctest.Wait()
+		if u.failed != u.refuses {
+			t.Errorf("asked for after a wait, the Upgrade failed with %v, want %v", u.failed, u.refuses)
+		}
+		if !d.started {
+			t.Fatal("the Deployment still waits for an Upgrade that couldn't be asked for")
+		}
+		d.done()
+	})
+}
+
+func TestADeploymentCancelledWhileItWaitsForAnUpgradeIsNotCounted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns()
+		u := followUpgrades(turns)
+		backup := mustBegin(t, turns.Backup, appNode)
+		u.ask(t, turns)
+		ctx, cancel := context.WithCancel(t.Context())
+		d := arrive(ctx, deploys(turns), appNode)
+		cancel()
+		synctest.Wait()
+		if !errors.Is(d.err, context.Canceled) {
+			t.Fatalf("a cancelled Deployment got %v, want the context's error", d.err)
+		}
+		wantUpgrade(t, turns, domain.UpgradeWaiting, service.UpgradeWork{Backups: 1})
+		backup()
+		wantUpgrade(t, turns, domain.UpgradeRunning, service.UpgradeWork{})
 	})
 }

@@ -56,31 +56,6 @@ type ReleaseCheck struct {
 	Error     string
 }
 
-// UpgradeWork is the work an Upgrade waits for: the Deployments
-// building or starting, and the Backups and restores running.
-type UpgradeWork struct {
-	Builds, Backups, Restores int
-}
-
-// work is a kind of work an Upgrade waits for, counted in UpgradeWork.
-type work int
-
-const (
-	workBuild work = iota
-	workBackup
-	workRestore
-)
-
-func (w *UpgradeWork) count(k work) *int {
-	switch k {
-	case workBuild:
-		return &w.Builds
-	case workBackup:
-		return &w.Backups
-	}
-	return &w.Restores
-}
-
 // UpgradeStatus is what the Upgrades panel shows.
 type UpgradeStatus struct {
 	// Running is the running binary's version: a Release, or (devel).
@@ -105,8 +80,6 @@ const requestPoll = 10 * time.Second
 // upgradeTimeout is pantalan-upgrade.service's TimeoutStartSec
 // (install.sh): a request older than that, the root runner never ends.
 const upgradeTimeout = 30 * time.Minute
-
-var errUpgrading = fmt.Errorf("%w: an Upgrade of Pantalan is running; wait for it to end", domain.ErrConflict)
 
 // UpgradeService knows the newest Release, kept in memory, and asks the
 // root runner for an Upgrade once the work it waits for has ended.

@@ -6,14 +6,22 @@ import (
 	"io"
 	"math"
 	"sync"
+	"time"
 
 	"golang.org/x/sync/semaphore"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// Turns is who may work on each Node, and when. Some work runs alone on
-// its Node: a Node refresh, and putting the Build Node's pinned containers
+// Turns is who may work on the install and on each of its Nodes, and when.
+//
+// An Upgrade runs alone on the whole install. It starts once no Deployment
+// builds or starts and no Backup or restore runs. From when it waits,
+// Deployments wait behind it; a Backup or a restore still starts, and is
+// waited for too, until the Upgrade runs, which refuses it. An Upgrade
+// neither waits for other Database work nor refuses it.
+//
+// Other work runs alone on its Node: a Node refresh, and putting the Build Node's pinned containers
 // back on their pins. It starts once the work already there has ended, and
 // until it ends new work on that Node waits (a Deployment, a build) or is
 // refused (Database work). A Node's turns are first come, first served, so
@@ -23,6 +31,16 @@ import (
 type Turns struct {
 	mu    sync.Mutex
 	gates map[string]*semaphore.Weighted // by Node ID; see wholeGate
+
+	// work is the work under way that an Upgrade waits for.
+	work UpgradeWork
+	// startUpgrade starts the Upgrade that waits; nil when none waits.
+	startUpgrade func()
+	// upgradeStarted is closed, and replaced, when startUpgrade is called.
+	upgradeStarted chan struct{}
+	// upgradeRuns and after are FollowUpgrades's.
+	upgradeRuns func() bool
+	after       func(time.Duration) <-chan time.Time
 }
 
 // wholeGate is the weight of a Node's gate: work that runs alone takes all
@@ -30,7 +48,133 @@ type Turns struct {
 const wholeGate = math.MaxInt32
 
 func NewTurns() *Turns {
-	return &Turns{gates: map[string]*semaphore.Weighted{}}
+	return &Turns{
+		gates:          map[string]*semaphore.Weighted{},
+		upgradeStarted: make(chan struct{}),
+		upgradeRuns:    func() bool { return false },
+		after:          time.After,
+	}
+}
+
+// UpgradeWork is the work an Upgrade waits for: the Deployments
+// building or starting, and the Backups and restores running.
+type UpgradeWork struct {
+	Builds, Backups, Restores int
+}
+
+// work is a kind of work an Upgrade waits for, counted in UpgradeWork.
+type work int
+
+const (
+	workBuild work = iota
+	workBackup
+	workRestore
+)
+
+func (w *UpgradeWork) count(k work) *int {
+	switch k {
+	case workBuild:
+		return &w.Builds
+	case workBackup:
+		return &w.Backups
+	}
+	return &w.Restores
+}
+
+// FollowUpgrades has t ask running whether an Upgrade runs; until it is
+// called, none does. Only the root runner knows: an Upgrade outlives the
+// Pantalan that asked for it, and can fail and leave Pantalan up. So a
+// Deployment it holds asks again every requestPoll, timed by after. running
+// is called one call at a time, and must not use t.
+func (t *Turns) FollowUpgrades(running func() bool, after func(time.Duration) <-chan time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.upgradeRuns, t.after = running, after
+}
+
+// Upgrade has start ask for an Upgrade once no work it waits for is under
+// way. It returns start's error when that is at once; an Upgrade that has
+// to wait gives it to failed instead. It returns domain.ErrConflict while
+// another Upgrade waits or runs. Neither start nor failed may use t.
+func (t *Turns) Upgrade(start func() error, failed func(error)) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.upgradeState() != domain.UpgradeIdle {
+		return fmt.Errorf("%w: an Upgrade is waiting or running already", domain.ErrConflict)
+	}
+	if t.work == (UpgradeWork{}) {
+		return start()
+	}
+	t.startUpgrade = func() {
+		if err := start(); err != nil {
+			failed(err)
+		}
+	}
+	return nil
+}
+
+// UpgradeState is where an Upgrade is, and the work under way that one
+// waits for.
+func (t *Turns) UpgradeState() (domain.UpgradeState, UpgradeWork) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.upgradeState(), t.work
+}
+
+// upgradeState is UpgradeState's, with t.mu held.
+func (t *Turns) upgradeState() domain.UpgradeState {
+	switch {
+	case t.startUpgrade != nil:
+		return domain.UpgradeWaiting
+	case t.upgradeRuns():
+		return domain.UpgradeRunning
+	}
+	return domain.UpgradeIdle
+}
+
+// BuildAndStart takes the turn of a Deployment that is about to build, until
+// done, once it has started or failed. While an Upgrade waits or runs it
+// waits, saying so once in logs; it returns ctx's error, holding nothing,
+// when ctx ends first.
+func (t *Turns) BuildAndStart(ctx context.Context, logs io.Writer) (done func(), err error) {
+	for said := false; ; said = true {
+		t.mu.Lock()
+		if t.upgradeState() == domain.UpgradeIdle {
+			defer t.mu.Unlock()
+			return t.begin(workBuild), nil
+		}
+		started, after := t.upgradeStarted, t.after
+		t.mu.Unlock()
+		if !said {
+			fmt.Fprintln(logs, "==> waiting for the Upgrade of Pantalan to end")
+		}
+		select {
+		case <-started: // or it couldn't be asked for
+		case <-after(requestPoll):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// begin counts work k as under way until done, which starts a waiting
+// Upgrade if k was the last work it waited for. t.mu must be held, and not
+// by done's caller.
+func (t *Turns) begin(k work) (done func()) {
+	*t.work.count(k)++
+	return func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		*t.work.count(k)--
+		if t.startUpgrade == nil || t.work != (UpgradeWork{}) {
+			return
+		}
+		start := t.startUpgrade
+		t.startUpgrade = nil
+		start()
+		close(t.upgradeStarted)
+		t.upgradeStarted = make(chan struct{})
+	}
 }
 
 // Alone runs f alone on Node id: once the work there has ended, holding or
@@ -70,6 +214,44 @@ func (t *Turns) DatabaseWork(n domain.Node) (done func(), err error) {
 		return nil, fmt.Errorf("%w: Docker on the App Node %s is being brought up to date; try again once that has ended", errNodeRefreshing, n.Name)
 	}
 	return func() { gate.Release(1) }, nil
+}
+
+// errUpgrading refuses a Backup or a restore once an Upgrade runs, since the
+// restart would cut it short.
+var errUpgrading = fmt.Errorf("%w: an Upgrade of Pantalan is running; wait for it to end", domain.ErrConflict)
+
+// Backup takes the turn of a Backup on App Node n, until done: its Node's, as
+// DatabaseWork does, and the Upgrade's. It never waits: it returns
+// DatabaseWork's error, or errUpgrading while an Upgrade runs, and holds
+// nothing then.
+func (t *Turns) Backup(n domain.Node) (done func(), err error) {
+	return t.countedDatabaseWork(n, workBackup)
+}
+
+// Restore takes the turn of a restore on App Node n, until done, as Backup
+// does a Backup's.
+func (t *Turns) Restore(n domain.Node) (done func(), err error) {
+	return t.countedDatabaseWork(n, workRestore)
+}
+
+// countedDatabaseWork is Backup and Restore: DatabaseWork that an Upgrade
+// counts as k.
+func (t *Turns) countedDatabaseWork(n domain.Node, k work) (done func(), err error) {
+	release, err := t.DatabaseWork(n)
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.upgradeState() == domain.UpgradeRunning {
+		release()
+		return nil, errUpgrading
+	}
+	end := t.begin(k)
+	return func() {
+		end()
+		release()
+	}, nil
 }
 
 // share takes a share of the gate of Node id, what, until done. While other
