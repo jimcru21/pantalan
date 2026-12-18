@@ -272,12 +272,12 @@ copies Pantalan's binary over SSH.
 
 Once a day, on a timer of its own so that waiting for builds,
 Deployments and Databases never holds up the rest of the daily
-maintenance, Pantalan runs a **Node refresh** of each added Node whose Node agent is connected,
-so you never sign in to patch it. It upgrades Docker's packages, and on
-the Build Node it then replaces BuildKit and the registry when either runs
-another version than the one Pantalan pins (keeping BuildKit's build cache
-and the registry's storage). For Docker's packages the Node agent runs, as
-root:
+maintenance, Pantalan runs a **Node refresh** of each added Node whose
+Node agent is connected, so you never sign in to patch it. It upgrades
+Docker's packages, and on the Build Node it then replaces BuildKit and the
+registry when either runs another version than the one Pantalan pins
+(keeping BuildKit's build cache and the registry's storage). For Docker's
+packages the Node agent runs, as root:
 
 ```sh
 apt-get update && apt-get install --only-upgrade --allow-change-held-packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
@@ -304,8 +304,10 @@ apt-get update && apt-get install --only-upgrade --allow-change-held-packages do
   long Backup or restore they can be refused for an hour and the upgrade
   after it. A refused action changes nothing. A scheduled Backup due then
   is skipped, said in Pantalan's log, and taken by the first check after
-  it (one a minute). Stopping and deleting a Database, and changing the Size
-  of a stopped one, are never refused for a Node refresh.
+  it (one a minute). Stopping and deleting a Database, changing the Size
+  of a stopped one, and what changes nothing (starting one that runs or is
+  starting, or setting the Size it has) are never refused for a Node
+  refresh.
 - **Refresh now.** The Build Node's page has a **Refresh now** button
   (`POST /api/v1/nodes/{id}/refresh`) that runs a Node refresh of it at
   once, waiting for builds the same way; the page shows it running, then

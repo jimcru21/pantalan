@@ -33,8 +33,8 @@ func (s *DatabaseService) ChangePassword(ctx context.Context, id, password strin
 	if err != nil {
 		return err
 	}
-	// A Docker upgrade cutting it off could leave the engine with a
-	// password Pantalan doesn't have.
+	// A Node refresh cutting it off could leave the engine with a password
+	// Pantalan doesn't have.
 	release, err := s.deps.Nodes.tryShare(node)
 	if err != nil {
 		return err

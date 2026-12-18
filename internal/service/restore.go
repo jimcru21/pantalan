@@ -40,7 +40,7 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	if err != nil {
 		return domain.Database{}, err
 	}
-	done, err := s.begin(node, workRestore)
+	done, err := s.beginWork(node, workRestore)
 	if err != nil {
 		return domain.Database{}, err
 	}
