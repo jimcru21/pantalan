@@ -168,6 +168,10 @@ func TestAnOriginCADomainsRecordSwitchesOnlyOnceTheAppNodeItWentLiveOnHoldsItsCe
 			s.reconnected(node, agent)
 
 			s.waitPointing(map[string]string{shop: publicIP, "other.example.com": newIP})
+			got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+			if got.status != http.StatusOK || field(t, got, "serving_public_ip") != newIP {
+				t.Errorf("GET should show the Serving App Node while Origin CA holds DNS at the old one: %d %q", got.status, got.body)
+			}
 			answer()
 			s.clock.advance(firstRetryDelay)
 			s.waitPointing(map[string]string{shop: newIP, "other.example.com": newIP})

@@ -31,29 +31,43 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	live, err := h.deps.Deployer.LiveApps(r.Context())
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
 	items := make([]AppListItem, len(apps))
 	for i, app := range apps {
-		var newest *domain.Deployment
-		if dep, ok := latest[app.ID]; ok {
-			newest = &dep
-		}
-		items[i] = AppListItem{App: appOf(app, app.State(newest, live[app.ID])), Links: domain.Links(app, apps, dbs), LatestDeployment: newest}
+		facts := latest[app.ID]
+		app.RunState = facts.RunState
+		items[i] = AppListItem{App: appOf(app, app.State(facts.Newest, facts.HasLive)), Links: domain.Links(app, apps, dbs), LatestDeployment: facts.Newest}
 	}
 	h.writeJSON(w, http.StatusOK, items)
 }
 
 func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
-	app, err := h.deps.Apps.Get(r.Context(), r.PathValue("id"))
+	ctx := r.Context()
+	app, err := h.deps.Apps.Get(ctx, r.PathValue("id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	h.writeApp(w, r, http.StatusOK, app)
+	current, err := h.deps.Deployer.Current(ctx, app.ID)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	var newest *domain.Deployment
+	if len(current.Recent) > 0 {
+		newest = &current.Recent[0]
+	}
+	app.RunState = current.RunState
+	out := appOf(app, app.State(newest, current.Live != nil))
+	out.DeploymentSummary = &current
+	servingNode := h.deps.Serving.Node(ctx, app)
+	out.ServingPublicIP = h.deps.AppNodes.PublicIP(ctx, servingNode)
+	if p, err := h.deps.Projects.Get(ctx, app.ProjectID); err == nil {
+		out.PublicIP = out.ServingPublicIP
+		if p.NodeID != servingNode {
+			out.PublicIP = h.deps.AppNodes.PublicIP(ctx, p.NodeID)
+		}
+	}
+	h.writeJSON(w, http.StatusOK, out)
 }
 
 // writeApp answers app as every App response shows it, with its state
@@ -77,7 +91,12 @@ func (h *handler) appAction(action func(ctx context.Context, id string) error) h
 			h.writeError(w, err)
 			return
 		}
-		h.getApp(w, r)
+		app, err := h.deps.Apps.Get(r.Context(), r.PathValue("id"))
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		h.writeApp(w, r, http.StatusOK, app)
 	}
 }
 

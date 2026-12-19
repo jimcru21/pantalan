@@ -747,6 +747,11 @@ func (d *Deployer) List(ctx context.Context, appID string) ([]domain.Deployment,
 	return d.deps.Deployments.ListDeployments(ctx, appID)
 }
 
+// Current reads the newest, live and active Deployments and total in one snapshot.
+func (d *Deployer) Current(ctx context.Context, appID string) (domain.AppDeployments, error) {
+	return d.deps.Deployments.CurrentDeployments(ctx, appID)
+}
+
 // Live returns the live Deployment of an existing App, if any.
 func (d *Deployer) Live(ctx context.Context, appID string) (domain.Deployment, bool, error) {
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
@@ -834,18 +839,9 @@ func (d *Deployer) LiveApps(ctx context.Context) (map[string]bool, error) {
 	return live, nil
 }
 
-// Latest returns every App's newest Deployment, by App ID. An App with no
-// Deployments has no entry.
-func (d *Deployer) Latest(ctx context.Context) (map[string]domain.Deployment, error) {
-	deps, err := d.deps.Deployments.LatestDeployments(ctx)
-	if err != nil {
-		return nil, err
-	}
-	latest := make(map[string]domain.Deployment, len(deps))
-	for _, dep := range deps {
-		latest[dep.AppID] = dep
-	}
-	return latest, nil
+// Latest returns each deployed App's newest attempt, live presence and run state, by App ID.
+func (d *Deployer) Latest(ctx context.Context) (map[string]domain.AppDeploymentFacts, error) {
+	return d.deps.Deployments.LatestDeployments(ctx)
 }
 
 // OpenLog opens a deployment's build log. Looking the deployment up first

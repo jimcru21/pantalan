@@ -46,6 +46,58 @@ func (s *Store) ListDeployments(ctx context.Context, appID string) ([]domain.Dep
 		WHERE app_id = ? ORDER BY created_at DESC, id DESC`, appID)
 }
 
+// DeploymentsLiveSince returns revisions that went live since from, newest attempt first.
+func (s *Store) DeploymentsLiveSince(ctx context.Context, appID string, from time.Time) ([]domain.Deployment, error) {
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments INDEXED BY deployments_live_since
+		WHERE app_id = ? AND status IN ('live', 'superseded') AND finished_at >= ?
+		ORDER BY created_at DESC, id DESC`, appID, formatTime(from))
+}
+
+// CurrentDeployments reads only the indexed recent, live and active rows.
+func (s *Store) CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH
+		recent AS (
+			SELECT id FROM deployments WHERE app_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 3
+		),
+		live AS (
+			SELECT id FROM deployments WHERE app_id = ?1 AND status = 'live'
+			ORDER BY created_at DESC, id DESC LIMIT 1
+		),
+		current AS (
+			SELECT id, 0 AS kind FROM recent
+			UNION ALL SELECT id, 1 FROM live
+			UNION ALL SELECT id, 2 FROM deployments INDEXED BY active_deployments_by_app
+				WHERE app_id = ?1 AND status IN ('queued', 'building', 'starting')
+		)
+		SELECT `+deploymentColumns+`, kind,
+			(SELECT deployment_count FROM apps WHERE id = ?1),
+			(SELECT run_state FROM apps WHERE id = ?1)
+		FROM current JOIN deployments USING (id)
+		ORDER BY kind, created_at DESC, id DESC`, appID)
+	if err != nil {
+		return domain.AppDeployments{}, err
+	}
+	defer rows.Close()
+
+	out := domain.AppDeployments{Recent: []domain.Deployment{}, Active: []domain.Deployment{}}
+	for rows.Next() {
+		var kind int
+		dep, err := scanDeployment(rows, &kind, &out.Total, &out.RunState)
+		if err != nil {
+			return domain.AppDeployments{}, err
+		}
+		switch kind {
+		case 0:
+			out.Recent = append(out.Recent, dep)
+		case 1:
+			out.Live = &dep
+		case 2:
+			out.Active = append(out.Active, dep)
+		}
+	}
+	return out, rows.Err()
+}
+
 // DeploymentState reads the newest attempt and live presence in one snapshot.
 func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.DeploymentStatus, bool, error) {
 	var newest domain.DeploymentStatus
@@ -59,15 +111,30 @@ func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.Deplo
 	return newest, live, err
 }
 
-// LatestDeployments returns the newest deployment of every app that has
-// one, in one query, ordered as ListDeployments would put them first.
-func (s *Store) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
-	// shortcut: the all-status index ends at created_at, so the newest
-	// timestamp's ties are scanned until a migration can add id to the index.
-	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments WHERE id IN (
-		SELECT (SELECT id FROM deployments WHERE app_id = apps.id
-			ORDER BY created_at DESC, id DESC LIMIT 1)
-		FROM apps)`)
+// LatestDeployments reads each deployed App's newest attempt, live presence and run state in one snapshot.
+func (s *Store) LatestDeployments(ctx context.Context) (map[string]domain.AppDeploymentFacts, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+deploymentColumns+`,
+		EXISTS (SELECT 1 FROM deployments AS live WHERE live.app_id = deployments.app_id AND live.status = 'live'),
+		(SELECT run_state FROM apps WHERE apps.id = deployments.app_id)
+		FROM deployments WHERE id IN (
+			SELECT (SELECT id FROM deployments WHERE app_id = apps.id
+				ORDER BY created_at DESC, id DESC LIMIT 1)
+			FROM apps)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facts := make(map[string]domain.AppDeploymentFacts)
+	for rows.Next() {
+		var fact domain.AppDeploymentFacts
+		dep, err := scanDeployment(rows, &fact.HasLive, &fact.RunState)
+		if err != nil {
+			return nil, err
+		}
+		fact.Newest = &dep
+		facts[dep.AppID] = fact
+	}
+	return facts, rows.Err()
 }
 
 // LiveDeployments returns the live deployment of every app that has one,
@@ -103,7 +170,7 @@ func (s *Store) LiveDeployment(ctx context.Context, appID string) (domain.Deploy
 	return dep, err
 }
 
-func scanDeployment(row scanner) (domain.Deployment, error) {
+func scanDeployment(row scanner, extra ...any) (domain.Deployment, error) {
 	var (
 		dep        domain.Deployment
 		status     string
@@ -112,9 +179,11 @@ func scanDeployment(row scanner) (domain.Deployment, error) {
 		startedAt  sql.NullString
 		finishedAt sql.NullString
 	)
-	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
+	const extraColumns = 3
+	dest := [...]any{&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID); err != nil {
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, nil, nil, nil}
+	if err := row.Scan(append(dest[:len(dest)-extraColumns], extra...)...); err != nil {
 		return domain.Deployment{}, err
 	}
 	dep.Status = domain.DeploymentStatus(status)

@@ -2,7 +2,7 @@
 // a hand on each Deployment's status so a test can move it along.
 import type { Deployment, DeploymentStatus, Project } from "@/api/generated/domain";
 import type { App, ContainerStats } from "@/api/generated/httpapi";
-import { anApp, aProject } from "./fixtures";
+import { anApp, aProject, appWithDeployments } from "./fixtures";
 import { json, type Api } from "./network";
 
 export type DeploymentsServer = {
@@ -33,7 +33,20 @@ export function deploymentsServer(
   const held: Promise<void>[] = [];
   let deploys = 0;
   const api: Api = {
-    [`GET ${base}`]: () => json<App>(app),
+    [`GET ${base}`]: () => {
+      const current = appWithDeployments(app, [...deployments].reverse());
+      const newest = current.deployment_summary?.recent[0];
+      current.state = current.deployment_summary?.live
+        ? app.state === "stopped"
+          ? "stopped"
+          : "running"
+        : !newest || newest.status === "cancelled"
+          ? "not_deployed"
+          : newest.status === "failed"
+            ? "failed"
+            : "deploying";
+      return json<App>(current);
+    },
     [`GET /api/v1/projects/${app.project_id}`]: () =>
       json<Project>(aProject({ id: app.project_id })),
     [`GET ${base}/deployments`]: () => json<Deployment[]>([...deployments].reverse()),

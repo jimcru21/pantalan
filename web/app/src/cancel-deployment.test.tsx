@@ -1,5 +1,5 @@
-import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { DeploymentStatus } from "@/api/generated/domain";
 import { anAppListItem, appsListApi } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
@@ -37,6 +37,32 @@ describe("Cancel Deployment", () => {
     const facts = screen.getByRole("region", { name: "Deployment" });
     expect(await within(facts).findByText("Cancelled")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel Deployment" })).not.toBeInTheDocument();
+    expect(calls.filter(({ path }) => path === "/api/v1/apps/app7/deployments")).toHaveLength(0);
+  });
+
+  it("does not restore Building when an earlier status read returns after Cancel", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const path = "/api/v1/apps/app7/deployments/dep-building";
+    const { api } = deploymentsServer(app, [building]);
+    const stale = Promise.withResolvers<Response>();
+    const { user, calls } = renderApp("/apps/app7/deployments/dep-building", { api });
+    const button = await cancelButton();
+    const read = api[`GET ${path}`]!;
+    api[`GET ${path}`] = () => stale.promise;
+    const reads = () => calls.filter((c) => c.path === path && c.method === "GET").length;
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(reads()).toBe(2);
+    api[`GET ${path}`] = read;
+
+    await user.click(button);
+    const facts = within(screen.getByRole("region", { name: "Deployment" }));
+    expect(await facts.findByText("Cancelled")).toBeInTheDocument();
+    await act(async () => stale.resolve(json(building)));
+    expect(facts.getByText("Cancelled")).toBeInTheDocument();
+    expect(facts.queryByText("Building")).not.toBeInTheDocument();
+    const settled = reads();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(reads()).toBe(settled);
   });
 
   it("is offered only while the Deployment is queued or building", async () => {

@@ -57,6 +57,22 @@ export function anApp(fields: Partial<App> = {}): App {
   };
 }
 
+/** An App read, with its current Deployment facts from newest-first rows. */
+export function appWithDeployments(app: App, rows: Deployment[]): App {
+  return {
+    ...app,
+    serving_public_ip: app.serving_public_ip ?? app.public_ip,
+    deployment_summary: {
+      recent: rows.slice(0, 3),
+      live: rows.find((d) => d.status === "live"),
+      active: rows.filter(
+        (d) => d.status === "queued" || d.status === "building" || d.status === "starting",
+      ),
+      total: rows.length,
+    },
+  };
+}
+
 export function aDatabase(fields: Partial<Database> = {}): Database {
   return {
     id: "db1",

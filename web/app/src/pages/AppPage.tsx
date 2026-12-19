@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
 import {
+  type AppDeployments,
   AppStateRunning,
   AppStateStopped,
   BuildImage,
@@ -12,10 +13,10 @@ import type { App } from "@/api/generated/httpapi";
 import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import {
+  appPollMs,
   hasLiveDeployment,
   isEarlier,
   isNotFound,
-  liveOf,
   useApp,
   useAppStats,
   useAppUsage,
@@ -68,10 +69,8 @@ import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
 
-// What the App page hands its tabs: the App, and its Deployments (newest
-// first) once they've loaded.
 // offline: Pantalan can't be reached, so nothing it would act on can be asked for.
-type AppTab = { app: App; deployments?: Deployment[]; offline: boolean };
+type AppTab = { app: App; offline: boolean };
 
 const useTab = () => useOutletContext<AppTab>();
 
@@ -84,8 +83,8 @@ const useTab = () => useOutletContext<AppTab>();
 export function AppPage() {
   const { appId = "" } = useParams();
   const app = useApp(appId);
-  const deployments = useDeployments(appId);
   const project = useProject(app.data?.project_id ?? "");
+  const every = `${appPollMs(app.data) / 1_000} s`;
 
   if (isNotFound(app.error)) {
     return <AppNotFound appId={appId} />;
@@ -100,7 +99,7 @@ export function AppPage() {
         tabs={<Tabs label="App" tabs={appTabs(appId)} />}
       >
         {app.error ? (
-          <ReadError query={app} what="the App" every="5 s" />
+          <ReadError query={app} what="the App" every={every} />
         ) : (
           <Loading what="the App" />
         )}
@@ -108,6 +107,7 @@ export function AppPage() {
     );
   }
 
+  const deployments = app.data.deployment_summary;
   const state = app.data.state;
   const since = staleSince(app);
   const off = offline(app);
@@ -127,7 +127,7 @@ export function AppPage() {
           {since ? (
             <UnknownSince what="the App" was={appLooks[state]?.label ?? state} since={since} />
           ) : (
-            <AppStatus state={state} newest={deployments.data?.[0]} large />
+            <AppStatus state={state} newest={deployments?.recent[0]} large />
           )}
           {!since &&
             app.data.domains.some(
@@ -147,8 +147,8 @@ export function AppPage() {
         </span>
       }
       meta={
-        deployments.data ? (
-          <LiveDeployment app={app.data} deployment={liveOf(deployments.data)} />
+        deployments ? (
+          <LiveDeployment app={app.data} deployment={deployments.live} />
         ) : (
           <MetaReserve phone="app" />
         )
@@ -162,17 +162,11 @@ export function AppPage() {
           <DeployButton appId={appId} what={deployWhat(app.data)} offline={off} />
         )
       }
-      tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments.data)} />}
+      tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments)} />}
     >
-      {app.error ? (
-        <ReadError query={app} what="the App" every="5 s" />
-      ) : (
-        <ReadError query={deployments} what="the Deployments" />
-      )}
+      <ReadError query={app} what="the App" every={every} />
       <Arrive>
-        <Outlet
-          context={{ app: app.data, deployments: deployments.data, offline: off } satisfies AppTab}
-        />
+        <Outlet context={{ app: app.data, offline: off } satisfies AppTab} />
       </Arrive>
     </Page>
   );
@@ -296,12 +290,12 @@ function AppStateButtons({
 }
 
 // The App's tabs, with their counts once the App and its Deployments are read.
-function appTabs(appId: string, app?: App, deployments?: Deployment[]): Tab[] {
+function appTabs(appId: string, app?: App, deployments?: AppDeployments): Tab[] {
   const base = `/apps/${encodeURIComponent(appId)}`;
   return [
     [base, "Overview"],
     // null: the count is still loading, and its place is held.
-    [`${base}/deployments`, "Deployments", deployments ? deployments.length : null],
+    [`${base}/deployments`, "Deployments", deployments?.total ?? null],
     [`${base}/logs`, "Logs"],
     [`${base}/usage`, "Usage"],
     [`${base}/env`, "Env vars", app ? app.env_names.length : null],
@@ -381,19 +375,20 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
  * and CPU are in the header, on every tab.
  */
 export function AppOverviewTab() {
-  const { app, deployments } = useTab();
+  const { app } = useTab();
+  const deployments = app.deployment_summary;
   if (!deployments) return <Loading what="Deployments" />;
   const base = `/apps/${encodeURIComponent(app.id)}`;
-  const live = liveOf(deployments);
-  const newest = deployments[0];
+  const { live, recent, active, total } = deployments;
+  const newest = recent[0];
   return (
     <>
       {newest?.status === DeploymentFailed && app.state !== AppStateStopped && (
         <NewestFailed app={app} deployment={newest} live={!!live} />
       )}
       {app.out_of_memory_at && <OutOfMemory app={app} at={app.out_of_memory_at} />}
-      <DeploymentsInProgress deployments={deployments} />
-      {deployments.length === 0 ? (
+      <DeploymentsInProgress deployments={active} />
+      {total === 0 ? (
         <FirstDeploy app={app} base={base} />
       ) : (
         <>
@@ -401,13 +396,13 @@ export function AppOverviewTab() {
           {live && (
             <AppLog
               app={app}
-              liveID={live?.id}
+              liveID={live.id}
               // The last few lines; the Logs tab has the rest.
               logClass="max-h-40"
               action={<TabLink to={`${base}/logs`}>Open Logs</TabLink>}
             />
           )}
-          <Recent deployments={deployments} all={`${base}/deployments`} />
+          <Recent deployments={recent} older={total - recent.length} all={`${base}/deployments`} />
         </>
       )}
     </>
@@ -548,18 +543,28 @@ function Usage({ app }: { app: App }) {
 
 /** The Deployments tab: every Deployment, newest first. */
 export function AppDeploymentsTab() {
-  const { deployments } = useTab();
-  return deployments ? <History deployments={deployments} /> : <Loading what="Deployments" />;
+  const { app } = useTab();
+  const history = useDeployments(app.id);
+  return (
+    <>
+      <ReadError query={history} what="the Deployments" />
+      {history.data ? (
+        <History deployments={history.data} />
+      ) : (
+        !history.error && <Loading what="Deployments" />
+      )}
+    </>
+  );
 }
 
 /** The Logs tab: the App Log, as tall as the window allows. */
 export function AppLogsTab() {
-  const { app, deployments } = useTab();
-  if (!deployments) return <Loading what="Deployments" />;
+  const { app } = useTab();
+  if (!app.deployment_summary) return <Loading what="Deployments" />;
   return (
     <AppLog
       app={app}
-      liveID={liveOf(deployments)?.id}
+      liveID={app.deployment_summary.live?.id}
       logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
     />
   );
@@ -611,9 +616,8 @@ export function AppEnvTab() {
 
 /** The Domains tab: where the App is served, and adding and removing Domains. */
 export function AppDomainsTab() {
-  const { app, deployments } = useTab();
-  const live = liveOf(deployments);
-  return <DomainsPanel app={app} port={app.port || live?.port} />;
+  const { app } = useTab();
+  return <DomainsPanel app={app} port={app.deployment_summary?.live?.port || app.port} />;
 }
 
 /** The Volumes tab: the paths whose files the App keeps across Deployments. */
@@ -628,9 +632,9 @@ export function AppVolumesTab() {
  * focuses its first field.
  */
 export function AppSettingsTab() {
-  const { app, deployments, offline } = useTab();
+  const { app, offline } = useTab();
   useFocusAnchor();
-  const live = liveOf(deployments);
+  const live = app.deployment_summary?.live;
   return (
     <>
       <GeneralPanel app={app} offline={offline} />
@@ -651,7 +655,7 @@ export function AppSettingsTab() {
             Removes its container, images, routes, Domains, Volumes and their files, Deployment
             Logs, history, settings and env vars from this Node. This can't be undone.
           </p>
-          <DeleteAppButton app={app} deployments={deployments?.length} />
+          <DeleteAppButton app={app} deployments={app.deployment_summary?.total} />
         </div>
       </section>
     </>
@@ -688,20 +692,20 @@ function revisionHeading(deployments: Deployment[]) {
   return kind && others.length === 0 ? kind : "Revision";
 }
 
-const recentCount = 3;
-
 // The newest Deployments, with a way to the rest.
-function Recent({ deployments, all }: { deployments: Deployment[]; all: string }) {
-  const shown = deployments.slice(0, recentCount);
-  const older = deployments.length - shown.length;
+function Recent({
+  deployments,
+  older,
+  all,
+}: {
+  deployments: Deployment[];
+  older: number;
+  all: string;
+}) {
   return (
     <Panel title="Recent Deployments">
-      <Table
-        bare
-        head={["Status", "Deployment", revisionHeading(shown), "Started", "Took"]}
-        empty={deployments.length === 0 && "Not deployed yet."}
-      >
-        {shown.map((d) => (
+      <Table bare head={["Status", "Deployment", revisionHeading(deployments), "Started", "Took"]}>
+        {deployments.map((d) => (
           <tr key={d.id}>
             <Td>
               <DeploymentStatus status={d.status} />

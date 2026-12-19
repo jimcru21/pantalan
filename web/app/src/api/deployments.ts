@@ -2,11 +2,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { type Deployment, DeploymentBuilding, DeploymentQueued } from "@/api/generated/domain";
-import { appKeys, isInProgress, retryUnlessAnswered, statusPollMs } from "@/api/apps";
+import {
+  appKeys,
+  isInProgress,
+  refreshAppDeployments,
+  retryUnlessAnswered,
+  statusPollMs,
+} from "@/api/apps";
 import { appPaths } from "@/api/paths";
-
-export const deploymentKey = (appId: string, id: string) =>
-  [...appKeys.deployments(appId), id] as const;
 
 /**
  * One of an App's Deployments, by ID. Polled every 2 s while it's queued,
@@ -15,9 +18,20 @@ export const deploymentKey = (appId: string, id: string) =>
  * fails at once with a 404 (isNotFound).
  */
 export function useDeployment(appId: string, id: string) {
+  const client = useQueryClient();
+  const key = appKeys.deployment(appId, id);
   return useQuery({
-    queryKey: deploymentKey(appId, id),
-    queryFn: () => request<Deployment>(appPaths.deployment(appId, id)),
+    queryKey: key,
+    queryFn: async ({ signal }) => {
+      const result = await request<Deployment>(appPaths.deployment(appId, id), { signal });
+      if (!signal.aborted && !isInProgress(result.status)) {
+        const before = client.getQueryData<Deployment>(key);
+        if (before && isInProgress(before.status)) {
+          refreshAppDeployments(client, appId, { deploymentId: id });
+        }
+      }
+      return result;
+    },
     retry: retryUnlessAnswered,
     refetchInterval: (query) =>
       query.state.data && isInProgress(query.state.data.status) ? statusPollMs : false,
@@ -29,9 +43,7 @@ export function useDeployment(appId: string, id: string) {
  * commit); `mutate({ redeployOf: id })` deploys the exact commit an earlier
  * Deployment resolved instead, which is how an App rolls back (the earlier
  * Deployment stays as it was). Each call queues its own Deployment: two
- * quick clicks are two Deployments, run in turn by the server. The answer
- * goes into the App's Deployments at once, so neither click's Deployment
- * waits for (or is lost to) the other's refetch.
+ * quick clicks are two Deployments, run in turn by the server.
  */
 export function useDeploy(appId: string) {
   const client = useQueryClient();
@@ -42,11 +54,8 @@ export function useDeploy(appId: string) {
         { method: "POST" },
       ),
     onSuccess: (dep) => {
-      client.setQueryData<Deployment[]>(appKeys.deployments(appId), (old = []) =>
-        newestFirst([dep, ...old.filter((d) => d.id !== dep.id)]),
-      );
-      void client.invalidateQueries({ queryKey: appKeys.deployments(appId) });
-      void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
+      client.setQueryData(appKeys.deployment(appId, dep.id), dep);
+      refreshAppDeployments(client, appId, { deploymentId: dep.id });
     },
   });
 }
@@ -65,16 +74,11 @@ export function useCancelDeployment(appId: string, id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => request<Deployment>(appPaths.cancel(appId, id), { method: "POST" }),
-    onSuccess: (dep) => {
-      client.setQueryData(deploymentKey(appId, id), dep);
-      void client.invalidateQueries({ queryKey: appKeys.deployments(appId) });
-      void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
+    onSuccess: async (dep) => {
+      const queryKey = appKeys.deployment(appId, id);
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, dep);
+      refreshAppDeployments(client, appId, { deploymentId: id });
     },
   });
-}
-
-// The server's order; its times have trimmed fractions, so compare them as
-// times, not strings.
-function newestFirst(deps: Deployment[]): Deployment[] {
-  return deps.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
 }

@@ -494,20 +494,11 @@ func (u *UsageService) App(ctx context.Context, id, rangeName string) (AppUsage,
 	if err != nil {
 		return AppUsage{}, err
 	}
-	deps, err := u.deps.Deployments.ListDeployments(ctx, id)
+	deps, err := u.deps.Deployments.DeploymentsLiveSince(ctx, id, usage.Buckets[0].At)
 	if err != nil {
 		return AppUsage{}, err
 	}
-	out := AppUsage{Usage: usage, NoLimit: app.MemoryLimitMB == nil, Deployments: []domain.Deployment{}}
-	from := usage.Buckets[0].At
-	for _, d := range deps {
-		// Superseded means it was live; it went live when it finished.
-		wentLive := d.Status == domain.DeploymentLive || d.Status == domain.DeploymentSuperseded
-		if wentLive && d.FinishedAt != nil && !d.FinishedAt.Before(from) {
-			out.Deployments = append(out.Deployments, d)
-		}
-	}
-	return out, nil
+	return AppUsage{Usage: usage, NoLimit: app.MemoryLimitMB == nil, Deployments: deps}, nil
 }
 
 // DatabaseUsage is a Database's Usage and the most connections its Size

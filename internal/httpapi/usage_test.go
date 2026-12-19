@@ -258,6 +258,7 @@ func TestTheDeploymentsThatWentLiveInTheRangeAreListedWithTheirRevision(t *testi
 	wentLive(early, 2*time.Hour)
 	wentLive(later, 10*time.Minute)
 
+	before := s.deploymentReads.historyReads.Load()
 	u := s.usage("/api/v1/apps/"+app+"/usage", "1h")
 	if len(u.Deployments) != 1 || u.Deployments[0].ID != later || u.Deployments[0].Revision != "commit-of-v2" || u.Deployments[0].LiveAt != "2026-01-02T02:54:05Z" {
 		t.Errorf("1h deployments = %+v, want only %s, commit-of-v2, live at 02:54:05", u.Deployments, later)
@@ -268,6 +269,15 @@ func TestTheDeploymentsThatWentLiveInTheRangeAreListedWithTheirRevision(t *testi
 	}
 	if !u.NoLimit {
 		t.Errorf("no_limit = false, want true for an App with no memory Limit")
+	}
+	cutoff := s.clock.Now().Truncate(time.Minute).Add(-59 * time.Minute)
+	wentLive(early, s.clock.Now().Sub(cutoff))
+	u = s.usage("/api/v1/apps/"+app+"/usage", "1h")
+	if len(u.Deployments) != 2 || u.Deployments[0].ID != later || u.Deployments[1].ID != early {
+		t.Errorf("Deployments including the exact first bucket boundary = %+v, want %s then %s", u.Deployments, later, early)
+	}
+	if reads := s.deploymentReads.historyReads.Load() - before; reads != 0 {
+		t.Errorf("Usage read full Deployment history %d times", reads)
 	}
 }
 

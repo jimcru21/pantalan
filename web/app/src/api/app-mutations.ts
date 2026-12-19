@@ -21,6 +21,15 @@ import type {
 import { appPaths } from "@/api/paths";
 import type { StateAction } from "@/components/state-buttons";
 
+// Mutation responses have settings and state, but no current Deployment snapshot.
+export function cacheApp(client: QueryClient, app: App) {
+  client.setQueryData<App>(appKeys.app(app.id), (before) => ({
+    ...app,
+    deployment_summary: before?.deployment_summary,
+    serving_public_ip: before?.deployment_summary?.live ? before.serving_public_ip : app.public_ip,
+  }));
+}
+
 /** POST /api/v1/apps. Resolves to the new App, already in the cache. */
 export function useCreateApp() {
   const client = useQueryClient();
@@ -28,7 +37,7 @@ export function useCreateApp() {
     mutationFn: (req: CreateAppRequest) =>
       request<App>(appPaths.apps, { method: "POST", json: req }),
     onSuccess: (app) => {
-      client.setQueryData(appKeys.app(app.id), app);
+      cacheApp(client, app);
       void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
     },
   });
@@ -69,7 +78,7 @@ export function useAppAction(appId: string) {
     mutationFn: (action: StateAction) =>
       request<App>(appPaths.action(appId, action), { method: "POST" }),
     onSuccess: (app) => {
-      client.setQueryData(appKeys.app(appId), app);
+      cacheApp(client, app);
       void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
     },
   });
@@ -96,7 +105,7 @@ export function useUpdateApp(appId: string) {
     mutationFn: (settings: AppSettings) =>
       request<UpdatedApp>(appPaths.app(appId), { method: "PUT", json: settings }),
     onSuccess: (app) => {
-      client.setQueryData(appKeys.app(app.id), app);
+      cacheApp(client, app);
       void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
     },
   });

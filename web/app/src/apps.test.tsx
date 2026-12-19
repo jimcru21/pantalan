@@ -3,7 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { App, AppListItem } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
-import { aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDeployment, anApp, aProject, appWithDeployments } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
@@ -198,7 +198,7 @@ describe("an Image App", () => {
 
     const live = await screen.findByRole("region", { name: "Live Deployment" });
     expect(live).toHaveTextContent(/Revision\s*\S+ @ 9f86d08/);
-    const history = screen.getByRole("region", { name: "Deployments" });
+    const history = await screen.findByRole("region", { name: "Deployments" });
     expect(within(history).getByRole("columnheader", { name: "Revision" })).toBeInTheDocument();
   });
 
@@ -319,7 +319,7 @@ describe("an App's page", () => {
   it("says it was killed for running out of memory, when, suggests a higher Limit, and dismisses that", async () => {
     const api = appPageApi({ ...app, out_of_memory_at: "2026-11-02T03:04:05Z" }, [failed, live]);
     api["DELETE /api/v1/apps/app7/out-of-memory"] = () => {
-      api["GET /api/v1/apps/app7"] = () => json<App>(app);
+      api["GET /api/v1/apps/app7"] = () => json<App>(appWithDeployments(app, [failed, live]));
       return status(204);
     };
     const { user, calls } = renderApp("/apps/app7", { api });
@@ -444,6 +444,7 @@ describe("an App's page", () => {
     expect(screen.queryByRole("region", { name: "Recent Deployments" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "App Log" })).not.toBeInTheDocument();
     expect(screen.getByText("Not deployed")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Deployments 0" })).toBeInTheDocument();
     expect(
       screen.queryByRole("region", { name: "Deployment in progress" }),
     ).not.toBeInTheDocument();

@@ -615,6 +615,22 @@ export interface Deployment {
    */
   node_id?: string;
 }
+/**
+ * AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.
+ */
+export interface AppDeploymentFacts {
+  Newest?: Deployment;
+  HasLive: boolean;
+}
+/**
+ * AppDeployments is the current view of an App's Deployments, without its history.
+ */
+export interface AppDeployments {
+  recent: Deployment[]; // At most three, newest first; first is the newest attempt.
+  live?: Deployment;
+  active: Deployment[]; // Every queued, building or starting attempt, newest first.
+  total: number /* int */;
+}
 
 //////////
 // source: firewall.go

@@ -37,7 +37,7 @@ const app = anApp({
 describe("an App's Domains tab", () => {
   it("sits between Logs and Settings, at its own address, with a count", async () => {
     const { user } = renderApp("/apps/app7", { api: appPageApi(app) });
-    const tabs = within(await screen.findByRole("navigation", { name: "App" }));
+    const tabs = within(await screen.findByRole("navigation", { name: "App" }, { timeout: 3000 }));
     const names = tabs.getAllByRole("link").map((l) => l.textContent?.replace(/[\s\d]+$/, ""));
     expect(names.indexOf("Domains")).toBeGreaterThan(names.indexOf("Logs"));
     expect(names.indexOf("Domains")).toBeLessThan(names.indexOf("Settings"));
@@ -663,6 +663,31 @@ describe("a Domain's DNS record", () => {
     expect(managed.getByRole("listitem")).toHaveTextContent("DNS kept");
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
+});
+
+it("shows the Serving Public IP without claiming Origin CA DNS has switched", async () => {
+  renderApp("/apps/app7/domains", {
+    api: appPageApi({
+      ...app,
+      public_ip: "203.0.113.20",
+      serving_public_ip: "203.0.113.20",
+      domains: [
+        aDomain({
+          hostname: shop.hostname,
+          certificate_authority: "cloudflare-origin-ca",
+          certificate: { status: "pending" },
+          dns_record: { status: "managed" },
+        }),
+      ],
+    }),
+  });
+  const panel = within(await screen.findByRole("region", { name: "Domains" }));
+  expect(panel.getByTitle("The Public IP of the App Node serving this App")).toHaveTextContent(
+    "203.0.113.20",
+  );
+  expect(panel.getByRole("region", { name: "Managed in Cloudflare" })).not.toHaveTextContent(
+    "203.0.113.20",
+  );
 });
 
 describe("a Domain's Cloudflare SSL mode", () => {

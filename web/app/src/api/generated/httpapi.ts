@@ -83,6 +83,11 @@ export interface App extends domain.App {
    * in the list of Apps.
    */
   public_ip?: string;
+  /**
+   * DeploymentSummary and ServingPublicIP are supplied by GET of one App.
+   */
+  deployment_summary?: domain.AppDeployments;
+  serving_public_ip?: string;
 }
 /**
  * UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when
