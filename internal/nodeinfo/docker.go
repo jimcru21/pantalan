@@ -174,6 +174,20 @@ func (d *Docker) summary(ctx context.Context) (DockerSummary, error) {
 	return s, err
 }
 
+// RunningContainers lists the running containers with the given label value.
+func (d *Docker) RunningContainers(ctx context.Context, label, value string) ([]Container, string, error) {
+	version, _, err := d.ping(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	filters, _ := json.Marshal(map[string][]string{
+		"label": {label + "=" + value}, "status": {"running"},
+	})
+	var containers []Container
+	err = d.get(ctx, version, "/containers/json", url.Values{"filters": {string(filters)}}, &containers)
+	return containers, version, err
+}
+
 // Image is one entry of GET /images/json.
 type Image struct {
 	ID       string `json:"Id"`

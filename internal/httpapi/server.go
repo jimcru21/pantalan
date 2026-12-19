@@ -78,8 +78,9 @@ type Deps struct {
 }
 
 type handler struct {
-	deps      Deps
-	diskUsage sharedDiskUsage
+	deps          Deps
+	diskUsage     sharedDiskUsage
+	dockerSummary sharedDockerSummary
 }
 
 func NewHandler(deps Deps) http.Handler {

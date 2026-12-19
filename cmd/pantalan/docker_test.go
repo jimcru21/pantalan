@@ -34,7 +34,8 @@ func byID(cs []httpapi.NodeContainer) map[string]httpapi.NodeContainer {
 
 func TestTheNodeEndpointCountsContainersAndGivesDockersRootDisk(t *testing.T) {
 	fp := newFakeProc(t)
-	_, b, fe := serveWithEngine(t, fp)
+	clock := newFakeClock()
+	_, b, fe := serveWithEngineAt(t, fp, clock)
 
 	n := b.node()
 	if want := (httpapi.ContainerCounts{Running: 2, Total: 3}); !n.Docker.Reachable || n.Docker.Version != "28.5.1" || n.Docker.Containers == nil || *n.Docker.Containers != want {
@@ -58,6 +59,7 @@ func TestTheNodeEndpointCountsContainersAndGivesDockersRootDisk(t *testing.T) {
 			*s = defaultEngineState()
 			c.makeUnhealthy(&s.Containers[1])
 		})
+		clock.advance(time.Second)
 		if got := b.node().Docker.Containers; got == nil || got.Unhealthy != 1 {
 			t.Errorf("unhealthy %s: containers = %s, want 1 unhealthy", c.name, asJSON(got))
 		}
@@ -65,6 +67,7 @@ func TestTheNodeEndpointCountsContainersAndGivesDockersRootDisk(t *testing.T) {
 
 	// Docker's data on the filesystem holding /: one tile for both.
 	fp.set(func(h *hostState) { h.DockerOnRoot = true })
+	clock.advance(time.Second)
 	wantDisks = []httpapi.DiskTile{{Path: "/var/lib/docker", Total: 100 << 30, Free: 50 << 30}}
 	if got := b.node().Host.Disks; !slices.Equal(got, wantDisks) {
 		t.Errorf("disks with Docker's root dir on / = %s, want %s", asJSON(got), asJSON(wantDisks))
@@ -94,7 +97,8 @@ func createApp(t *testing.T, s *running, name string) string {
 
 func TestTheContainersEndpointListsEveryContainerWithItsApp(t *testing.T) {
 	fp := newFakeProc(t)
-	s, b, fe := serveWithEngine(t, fp)
+	clock := newFakeClock()
+	s, b, fe := serveWithEngineAt(t, fp, clock)
 	appID := createApp(t, s, "shop")
 	created := time.Date(2026, 11, 6, 9, 30, 0, 0, time.UTC)
 	fe.set(func(st *engineState) {
@@ -130,6 +134,7 @@ func TestTheContainersEndpointListsEveryContainerWithItsApp(t *testing.T) {
 		{ID: "c4", Name: "legacy", Image: "pantalan/gone:d0", Created: at, State: "created", Status: "Created", Ports: []httpapi.ContainerPort{},
 			App: &httpapi.ContainerApp{ID: "gone"}},
 	}
+	clock.advance(time.Second)
 	if got := b.containers(); !reflect.DeepEqual(got, want) {
 		t.Errorf("containers =\n%s\nwant\n%s", asJSON(got), asJSON(want))
 	}
@@ -190,7 +195,8 @@ func TestContainerCPUIsADeltaFromTheFirstReadAndMemoryLeavesOutInactiveFile(t *t
 
 func TestNoMoreThan8StatsRequestsRunAtOnce(t *testing.T) {
 	fp := newFakeProc(t)
-	_, b, fe := serveWithEngine(t, fp)
+	clock := newFakeClock()
+	_, b, fe := serveWithEngineAt(t, fp, clock)
 	gate := make(chan struct{})
 	fe.set(func(st *engineState) {
 		st.Containers = nil
@@ -204,6 +210,7 @@ func TestNoMoreThan8StatsRequestsRunAtOnce(t *testing.T) {
 	fe.statsGate = gate
 	fe.mu.Unlock()
 
+	clock.advance(time.Second)
 	done := make(chan page)
 	go func() { done <- b.get("/api/v1/node/containers") }()
 	inFlight := func() int {
@@ -272,8 +279,10 @@ func TestTheImagesEndpointListsImagesWithSizeCreatedAndUse(t *testing.T) {
 
 func TestWithDockerDownTheNodeEndpointKeepsTheHostAndTheDockerTabsAnswer503(t *testing.T) {
 	fp := newFakeProc(t)
-	_, b, fe := serveWithEngine(t, fp)
+	clock := newFakeClock()
+	_, b, fe := serveWithEngineAt(t, fp, clock)
 	fe.close()
+	clock.advance(time.Second)
 
 	fp.set(func(h *hostState) { h.CPUBusy, h.CPUIdle = h.CPUBusy+250, h.CPUIdle+750 })
 	fp.sample(b) // the host keeps updating
@@ -329,7 +338,8 @@ func (b *browser) dockerInfo() httpapi.NodeDockerInfo {
 
 func TestTheAPIVersionIsWhatPingReportsCappedAtTheNewestPantalanKnows(t *testing.T) {
 	fp := newFakeProc(t)
-	_, b, fe := serveWithEngine(t, fp)
+	clock := newFakeClock()
+	_, b, fe := serveWithEngineAt(t, fp, clock)
 	visit := func() httpapi.NodeDockerInfo {
 		t.Helper()
 		b.node()
@@ -352,6 +362,7 @@ func TestTheAPIVersionIsWhatPingReportsCappedAtTheNewestPantalanKnows(t *testing
 		{name: "an older daemon", daemon: "1.48", want: "1.48"},
 	} {
 		fe.set(func(st *engineState) { st.APIVersion = c.daemon })
+		clock.advance(time.Second)
 		info := visit()
 		if got := fe.usedVersions(); !slices.Equal(got, []string{c.want}) {
 			t.Errorf("with %s at API %s, requests used versions %q, want only %s", c.name, c.daemon, got, c.want)

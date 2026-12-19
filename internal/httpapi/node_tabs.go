@@ -57,7 +57,7 @@ func (h *handler) dockerUnreachable(w http.ResponseWriter, err error) {
 
 func (h *handler) nodeContainers(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	n := h.readNode(ctx)
+	n := h.readNode(ctx, true)
 	if n.dockerErr != nil {
 		h.dockerUnreachable(w, n.dockerErr)
 		return
@@ -105,7 +105,7 @@ func containerStats(s nodeinfo.ContainerStats) *ContainerStats {
 
 func (h *handler) nodeImages(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	n := h.readNode(ctx)
+	n := h.readNode(ctx, false)
 	var images []nodeinfo.Image
 	if n.dockerErr == nil {
 		images, n.dockerErr = h.deps.Docker.Images(ctx, n.docker.APIVersion)
@@ -137,7 +137,7 @@ func (h *handler) nodeImages(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) nodeDocker(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	n := h.readNode(ctx)
+	n := h.readNode(ctx, false)
 	var v nodeinfo.DockerVersion
 	if n.dockerErr == nil {
 		v, n.dockerErr = h.deps.Docker.Version(ctx, n.docker.APIVersion)

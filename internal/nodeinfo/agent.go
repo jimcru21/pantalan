@@ -18,7 +18,6 @@ type AgentReader struct {
 	Host   interface{ Snapshot() Snapshot }
 	Docker interface {
 		Summary(ctx context.Context) (DockerSummary, error)
-		Stats(ctx context.Context, apiVersion string, ids []string) map[string]ContainerStats
 	}
 	// PublicIP finds the Node's Public IP (publicip.Resolver); nil reads
 	// none.
@@ -35,7 +34,7 @@ type AgentReader struct {
 func (a *AgentReader) Read(ctx context.Context) service.NodeAgentReading {
 	var out service.NodeAgentReading
 	now := a.Now()
-	if u, ok := (UsageReader{Host: a.Host, Docker: minuteSummary{a}}).ReadNode(ctx, now.Add(-time.Minute), now); ok {
+	if u, ok := readNodeUsage(ctx, a.Host.Snapshot(), now.Add(-time.Minute), now, a); ok {
 		out.Usage = &u
 	}
 	summary, err := a.Summary(ctx)
@@ -73,14 +72,4 @@ func (a *AgentReader) Summary(ctx context.Context) (DockerSummary, error) {
 		a.readAt = now
 	}
 	return a.summary, a.err
-}
-
-// minuteSummary is the Docker of a's Usage read: a's summary, and
-// Docker's stats.
-type minuteSummary struct{ a *AgentReader }
-
-func (m minuteSummary) Summary(ctx context.Context) (DockerSummary, error) { return m.a.Summary(ctx) }
-
-func (m minuteSummary) Stats(ctx context.Context, apiVersion string, ids []string) map[string]ContainerStats {
-	return m.a.Docker.Stats(ctx, apiVersion, ids)
 }

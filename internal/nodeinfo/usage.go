@@ -16,6 +16,7 @@ type UsageReader struct {
 	Host   interface{ Snapshot() Snapshot }
 	Docker interface {
 		Summary(ctx context.Context) (DockerSummary, error)
+		RunningContainers(ctx context.Context, label, value string) ([]Container, string, error)
 		Stats(ctx context.Context, apiVersion string, ids []string) map[string]ContainerStats
 	}
 }
@@ -42,15 +43,15 @@ func (r UsageReader) ReadContainers(ctx context.Context) ([]service.ContainerUsa
 }
 
 func (r UsageReader) ReadContainer(ctx context.Context, label, value string) (service.ContainerUsage, bool, error) {
-	summary, err := r.Docker.Summary(ctx)
+	containers, version, err := r.Docker.RunningContainers(ctx, label, value)
 	if err != nil {
 		return service.ContainerUsage{}, false, err
 	}
-	for _, c := range summary.Containers {
+	for _, c := range containers {
 		if c.Labels[label] != value || !c.Running() {
 			continue
 		}
-		if s, ok := r.Docker.Stats(ctx, summary.APIVersion, []string{c.ID})[c.ID]; ok {
+		if s, ok := r.Docker.Stats(ctx, version, []string{c.ID})[c.ID]; ok {
 			return containerUsage(c, s), true, nil
 		}
 	}
@@ -79,11 +80,17 @@ func containerUsage(c Container, s ContainerStats) service.ContainerUsage {
 // not including, to: their average CPU, their highest memory used, and
 // the load and the Node health panel's disks at the last of them.
 func (r UsageReader) ReadNode(ctx context.Context, from, to time.Time) (service.NodeUsage, bool) {
+	return readNodeUsage(ctx, r.Host.Snapshot(), from, to, r.Docker)
+}
+
+func readNodeUsage(ctx context.Context, snap Snapshot, from, to time.Time, docker interface {
+	Summary(context.Context) (DockerSummary, error)
+}) (service.NodeUsage, bool) {
 	var out service.NodeUsage
 	var last *Sample
 	var cpu float64
 	var cpus int
-	for _, s := range r.Host.Snapshot().History {
+	for _, s := range snap.History {
 		if s.At.Before(from) || !s.At.Before(to) {
 			continue
 		}
@@ -101,7 +108,7 @@ func (r UsageReader) ReadNode(ctx context.Context, from, to time.Time) (service.
 		out.CPU = new(cpu / float64(cpus))
 	}
 	out.Load = last.Load[0]
-	summary, err := r.Docker.Summary(ctx)
+	summary, err := docker.Summary(ctx)
 	for _, d := range Disks(last.Disk, summary, err) {
 		out.Disks = append(out.Disks, service.NodeDisk{Path: d.Path, Total: d.Total, Free: d.Free})
 	}

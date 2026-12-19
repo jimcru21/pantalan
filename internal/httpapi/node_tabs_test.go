@@ -1,13 +1,20 @@
 package httpapi_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/httpapi"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // The Node overview's tabs: one endpoint each.
@@ -82,6 +89,109 @@ func TestTheContainersEndpointListsEveryContainerWithItsAppAndStats(t *testing.T
 			"app": {"id": "no-such-app"}
 		}
 	]`)
+}
+
+func TestOverviewAndContainersShareOnlySuccessfulDockerSummaries(t *testing.T) {
+	for _, name := range []string{"success", "failure"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				docker := &overviewDocker{release: release, failFirst: name == "failure"}
+				h := overviewHandler(docker)
+				overview := make(chan response, 1)
+				go func() { overview <- getOverview(t.Context(), h, "/api/v1/node") }()
+				synctest.Wait()
+
+				containers := make(chan response, 1)
+				go func() { containers <- getOverview(t.Context(), h, "/api/v1/node/containers") }()
+				synctest.Wait()
+				if docker.reads != 1 {
+					t.Errorf("%d reads before the first finished, want 1", docker.reads)
+				}
+
+				other := &fakeDocker{summary: nodeinfo.DockerSummary{
+					Containers: []nodeinfo.Container{{ID: "different-node"}},
+				}}
+				otherContainers := getOverview(t.Context(), overviewHandler(other), "/api/v1/node/containers")
+				var list []httpapi.NodeContainer
+				if err := json.Unmarshal([]byte(otherContainers.body), &list); err != nil ||
+					otherContainers.status != http.StatusOK || len(list) != 1 || list[0].ID != "different-node" {
+					t.Errorf("the other Node's containers = %d %s", otherContainers.status, otherContainers.body)
+				}
+
+				time.Sleep(2 * time.Second) // the TTL starts when the read succeeds
+				close(release)
+				first, second := <-overview, <-containers
+				wantReads := 1
+				if docker.failFirst {
+					wantReads = 2
+				}
+				if first.status != http.StatusOK || field(t, first, "docker.reachable") != !docker.failFirst {
+					t.Errorf("overview = %d %s, want 200 with Docker reachable = %v", first.status, first.body, !docker.failFirst)
+				}
+				if second.status != http.StatusOK || docker.reads != wantReads {
+					t.Errorf("Containers = %d %s after %d reads, want 200 after %d reads", second.status, second.body, docker.reads, wantReads)
+				}
+
+				time.Sleep(999 * time.Millisecond)
+				getOverview(t.Context(), h, "/api/v1/node")
+				if docker.reads != wantReads {
+					t.Errorf("summary reread before expiry: %d reads, want %d", docker.reads, wantReads)
+				}
+				time.Sleep(time.Millisecond)
+				getOverview(t.Context(), h, "/api/v1/node")
+				if docker.reads != wantReads+1 {
+					t.Errorf("summary not reread at expiry: %d reads, want %d", docker.reads, wantReads+1)
+				}
+			})
+		})
+	}
+}
+
+type overviewDocker struct {
+	fakeDocker
+	release   <-chan struct{}
+	failFirst bool
+	reads     int
+}
+
+func (d *overviewDocker) Summary(context.Context) (nodeinfo.DockerSummary, error) {
+	d.mu.Lock()
+	d.reads++
+	first := d.reads == 1
+	d.mu.Unlock()
+	if first {
+		<-d.release
+		if d.failFirst {
+			return nodeinfo.DockerSummary{}, errors.New("Docker failed the first read")
+		}
+	}
+	return nodeinfo.DockerSummary{}, nil
+}
+
+type overviewNodeStore struct{ service.NodeRepository }
+
+func (overviewNodeStore) GetNode(_ context.Context, id string) (domain.Node, error) {
+	return domain.Node{ID: id, Name: "local"}, nil
+}
+
+func overviewHandler(docker httpapi.NodeDocker) http.Handler {
+	return httpapi.NewHandler(httpapi.Deps{
+		Nodes:      service.NewNodeService(overviewNodeStore{}, nil, service.NodeAgentVersion{}, nil, nil),
+		Docker:     docker,
+		AdminToken: adminToken,
+		Dashboard:  http.NotFoundHandler(),
+		NodeAgents: http.NotFoundHandler(),
+		Log:        slog.New(slog.DiscardHandler),
+	})
+}
+
+func getOverview(ctx context.Context, h http.Handler, path string) response {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	r.Header.Set("Authorization", "Bearer "+adminToken)
+	h.ServeHTTP(w, r)
+	return response{status: w.Code, body: w.Body.String()}
 }
 
 func TestTheImagesEndpointListsTagsSizeCreationAndUse(t *testing.T) {

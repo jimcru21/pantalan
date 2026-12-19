@@ -103,6 +103,24 @@ func (d *fakeDocker) FirewallInfo(context.Context) (string, []domain.PublishedCo
 	return d.summary.Info.FirewallBackend.Driver, d.summary.PublishedPorts(), nil
 }
 
+func (d *fakeDocker) RunningContainers(_ context.Context, label, value string) ([]nodeinfo.Container, string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down != nil {
+		return nil, "", d.down
+	}
+	if d.listErr != nil {
+		return nil, "", d.listErr
+	}
+	var out []nodeinfo.Container
+	for _, c := range d.summary.Containers {
+		if c.Running() && c.Labels[label] == value {
+			out = append(out, c)
+		}
+	}
+	return out, d.summary.APIVersion, nil
+}
+
 func (d *fakeDocker) summaryReads() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
