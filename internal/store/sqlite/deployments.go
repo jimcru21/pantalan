@@ -62,7 +62,8 @@ func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.Deplo
 // LatestDeployments returns the newest deployment of every app that has
 // one, in one query, ordered as ListDeployments would put them first.
 func (s *Store) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
-	// deployments_by_app supplies the newest timestamp first; only its ties need sorting.
+	// shortcut: the all-status index ends at created_at, so the newest
+	// timestamp's ties are scanned until a migration can add id to the index.
 	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments WHERE id IN (
 		SELECT (SELECT id FROM deployments WHERE app_id = apps.id
 			ORDER BY created_at DESC, id DESC LIMIT 1)

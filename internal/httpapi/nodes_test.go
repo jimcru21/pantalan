@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -87,14 +85,6 @@ func TestTheNodePantalanIsInstalledOnCantBeRemoved(t *testing.T) {
 	}
 }
 
-type pollingNodeStore struct {
-	service.NodeRepository
-	nodes []domain.Node
-}
-
-func (s pollingNodeStore) ListNodes(context.Context) ([]domain.Node, error)    { return s.nodes, nil }
-func (pollingNodeStore) SetNodeHostname(context.Context, string, string) error { return nil }
-
 type pollingNodeLink struct {
 	service.NodeLink
 	done <-chan struct{}
@@ -103,41 +93,45 @@ type pollingNodeLink struct {
 
 func (l *pollingNodeLink) Done() <-chan struct{} { return l.done }
 
+func (*pollingNodeLink) ServeDomains(context.Context, []service.NodeDomain) error { return nil }
+
 func (l *pollingNodeLink) Read(ctx context.Context) (service.NodeAgentReading, error) {
 	return l.read(ctx)
 }
 
 func TestTheNodesListBoundsSlowReadsAndKeepsUnavailableNodesInOrder(t *testing.T) {
+	s := newSeam(t)
+	ids := []string{"slow-a", "healthy", "slow-b"}
+	connectPollingNodes(t, s, ids, func(id string, ctx context.Context) (service.NodeAgentReading, error) {
+		if id == "healthy" {
+			return service.NodeAgentReading{Node: service.NodeReading{Sampled: true}}, nil
+		}
+		<-ctx.Done()
+		return service.NodeAgentReading{}, ctx.Err()
+	})
 	synctest.Test(t, func(t *testing.T) {
-		store := pollingNodeStore{nodes: []domain.Node{
-			{ID: "slow-a", Role: domain.NodeRoleApp},
-			{ID: "healthy", Role: domain.NodeRoleApp},
-			{ID: "slow-b", Role: domain.NodeRoleApp},
-		}}
-		h := pollingNodesHandler(t, store, func(id string, ctx context.Context) (service.NodeAgentReading, error) {
-			if id == "healthy" {
-				return service.NodeAgentReading{Node: service.NodeReading{Sampled: true}}, nil
-			}
-			<-ctx.Done()
-			return service.NodeAgentReading{}, ctx.Err()
-		})
 		start := time.Now()
-		items := readPollingNodes(t, h, t.Context())
+		got := s.inProcessGET(t.Context(), "/api/v1/nodes")
 		if elapsed := time.Since(start); elapsed != 10*time.Second {
 			t.Errorf("two stalled Nodes took %s, want one 10s read timeout", elapsed)
 		}
-		if len(items) != 3 {
-			t.Fatalf("got %d entries, want all three Nodes", len(items))
+		var items []httpapi.NodeListItem
+		if err := json.Unmarshal([]byte(got.body), &items); err != nil || got.status != http.StatusOK {
+			t.Fatalf("GET /api/v1/nodes = %d: %s (%v)", got.status, got.body, err)
+		}
+		wantIDs := append([]string{domain.FirstNodeID}, ids...)
+		if len(items) != len(wantIDs) {
+			t.Fatalf("got %d entries, want all %d Nodes", len(items), len(wantIDs))
 		}
 		for i, item := range items {
-			if want := store.nodes[i].ID; item.ID != want {
+			if want := wantIDs[i]; item.ID != want {
 				t.Errorf("entry %d = %q, want %q", i, item.ID, want)
 			}
 			if item.ID == "healthy" {
 				if item.Host == nil {
 					t.Errorf("healthy Node lost its host reading: %+v", item)
 				}
-			} else if item.Status.Level != "unreachable" || item.Host != nil {
+			} else if item.ID != domain.FirstNodeID && (item.Status.Level != "unreachable" || item.Host != nil) {
 				t.Errorf("stalled Node = %+v, want an unavailable entry", item)
 			}
 		}
@@ -145,29 +139,28 @@ func TestTheNodesListBoundsSlowReadsAndKeepsUnavailableNodesInOrder(t *testing.T
 }
 
 func TestTheNodesListCancelsInFlightReadsWithoutStartingQueuedReads(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		store := pollingNodeStore{}
-		for i := range 12 {
-			store.nodes = append(store.nodes, domain.Node{ID: fmt.Sprintf("node-%d", i), Role: domain.NodeRoleApp})
+	s := newSeam(t)
+	ids := make([]string, 12)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("node-%d", i)
+	}
+	started := make(chan struct{}, len(ids))
+	stopped := make(chan struct{}, len(ids))
+	connectPollingNodes(t, s, ids, func(_ string, ctx context.Context) (service.NodeAgentReading, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		if ctx.Err() == context.Canceled {
+			stopped <- struct{}{}
 		}
-		started := make(chan struct{}, len(store.nodes))
-		stopped := make(chan struct{}, len(store.nodes))
-		h := pollingNodesHandler(t, store, func(_ string, ctx context.Context) (service.NodeAgentReading, error) {
-			started <- struct{}{}
-			<-ctx.Done()
-			if ctx.Err() == context.Canceled {
-				stopped <- struct{}{}
-			}
-			return service.NodeAgentReading{}, ctx.Err()
-		})
+		return service.NodeAgentReading{}, ctx.Err()
+	})
+	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/nodes", nil)
-			r.Header.Set("Authorization", "Bearer "+adminToken)
-			h.ServeHTTP(httptest.NewRecorder(), r)
+			s.inProcessGET(ctx, "/api/v1/nodes")
 		}()
 		synctest.Wait()
 		if got := len(started); got != 8 {
@@ -181,39 +174,22 @@ func TestTheNodesListCancelsInFlightReadsWithoutStartingQueuedReads(t *testing.T
 	})
 }
 
-func pollingNodesHandler(t *testing.T, store pollingNodeStore, read func(string, context.Context) (service.NodeAgentReading, error)) http.Handler {
+func connectPollingNodes(t *testing.T, s *seam, ids []string, read func(string, context.Context) (service.NodeAgentReading, error)) {
 	t.Helper()
-	nodes := service.NewNodeService(store, nil, service.NodeAgentVersion{}, nil, nil)
-	for _, node := range store.nodes {
+	for _, id := range ids {
+		node := domain.Node{ID: id, Name: id, Role: domain.NodeRoleApp, State: domain.NodeReady}
+		if err := s.store.AddNode(t.Context(), node, id); err != nil {
+			t.Fatal(err)
+		}
 		done := make(chan struct{})
 		t.Cleanup(func() { close(done) })
 		link := &pollingNodeLink{done: done, read: func(ctx context.Context) (service.NodeAgentReading, error) {
-			return read(node.ID, ctx)
+			return read(id, ctx)
 		}}
-		if err := nodes.Connect(t.Context(), node.ID, node.ID, "", link); err != nil {
+		if err := s.nodes.Connect(t.Context(), id, id, s.edges.Version, link); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return httpapi.NewHandler(httpapi.Deps{
-		Nodes: nodes, AdminToken: adminToken, Log: slog.New(slog.DiscardHandler),
-		NodeAgents: http.NotFoundHandler(), Dashboard: http.NotFoundHandler(),
-	})
-}
-
-func readPollingNodes(t *testing.T, h http.Handler, ctx context.Context) []httpapi.NodeListItem {
-	t.Helper()
-	w := httptest.NewRecorder()
-	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/nodes", nil)
-	r.Header.Set("Authorization", "Bearer "+adminToken)
-	h.ServeHTTP(w, r)
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/nodes = %d: %s", w.Code, w.Body)
-	}
-	var items []httpapi.NodeListItem
-	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
-		t.Fatal(err)
-	}
-	return items
 }
 
 // wrapped is got with its body as the "list" field of an object, so

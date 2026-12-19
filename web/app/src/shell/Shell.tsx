@@ -62,6 +62,7 @@ export function Shell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const loadingPage = useNavigation().state === "loading";
+  const mainId = loadingPage ? "pending-main" : "main";
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
   const upgrade = useUpgrade().data;
   const version =
@@ -93,10 +94,10 @@ export function Shell() {
       )}
     >
       <a
-        href="#main"
+        href={`#${mainId}`}
         onClick={(e) => {
           e.preventDefault();
-          document.getElementById("main")?.focus();
+          document.getElementById(mainId)?.focus();
         }}
         className="sr-only rounded-sm bg-card px-3 py-2 font-medium shadow-dialog focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:outline-2 focus:outline-ring"
       >
@@ -205,7 +206,7 @@ export function Shell() {
         </div>
       </aside>
       <div className="min-w-0">
-        {loadingPage && <PagePending />}
+        {loadingPage && <PagePending mainId={mainId} />}
         <div hidden={loadingPage}>
           <Outlet />
         </div>

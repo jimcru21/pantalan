@@ -61,7 +61,14 @@ type nodeRead struct {
 	dockerErr error
 }
 
-func (h *handler) readNode(ctx context.Context, shareDocker bool) nodeRead {
+type dockerSummaryPolicy uint8
+
+const (
+	freshDockerSummary dockerSummaryPolicy = iota
+	reuseDockerSummary
+)
+
+func (h *handler) readNode(ctx context.Context, policy dockerSummaryPolicy) nodeRead {
 	var n nodeRead
 	if h.deps.Host != nil {
 		n.host = h.deps.Host.Snapshot()
@@ -69,7 +76,7 @@ func (h *handler) readNode(ctx context.Context, shareDocker bool) nodeRead {
 	switch {
 	case h.deps.Docker == nil:
 		n.dockerErr = errors.New("no Docker configured")
-	case shareDocker:
+	case policy == reuseDockerSummary:
 		n.docker, n.dockerErr = h.dockerSummary.get(ctx, h.deps.Docker, h.deps.Now)
 	default:
 		n.docker, n.dockerErr = h.deps.Docker.Summary(ctx)
@@ -138,7 +145,7 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	n := h.readNode(r.Context(), true)
+	n := h.readNode(r.Context(), reuseDockerSummary)
 	out := Node{
 		Name:   first.Name,
 		IP:     localIP(r),

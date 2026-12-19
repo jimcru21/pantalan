@@ -20,6 +20,7 @@ export type Crumb = { to: string; label: string };
  * its bottom edge.
  */
 export function Page({
+  mainId = "main",
   title,
   loading,
   mono,
@@ -31,6 +32,7 @@ export function Page({
   tabs,
   children,
 }: {
+  mainId?: string;
   title?: string;
   loading?: string;
   mono?: boolean;
@@ -72,9 +74,9 @@ export function Page({
   );
   return (
     <main
-      id="main"
+      id={mainId}
       tabIndex={-1}
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start outline-none"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start -outline-offset-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-ring"
     >
       <div
         className={cn(
@@ -140,11 +142,11 @@ export function ActionsReserve() {
   return <div aria-hidden className="h-[2.375rem] w-[22rem] max-w-full" />;
 }
 
-export function PagePending() {
+export function PagePending({ mainId }: { mainId?: string }) {
   return (
-    <main className="p-6 max-sm:p-4">
+    <Page mainId={mainId}>
       <Loading what="this page" />
-    </main>
+    </Page>
   );
 }
 

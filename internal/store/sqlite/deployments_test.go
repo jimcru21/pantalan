@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -27,9 +28,15 @@ func TestLatestDeploymentsPicksOneNewestDeploymentPerApp(t *testing.T) {
 	for _, dep := range []domain.Deployment{
 		{ID: "z-older", AppID: "web", CreatedAt: at, Status: domain.DeploymentLive},
 		{ID: "b-winner", AppID: "web", CreatedAt: at.Add(time.Second), Status: domain.DeploymentFailed},
-		{ID: "a-tied", AppID: "web", CreatedAt: at.Add(time.Second), Status: domain.DeploymentQueued},
 		{ID: "only-api", AppID: "api", CreatedAt: at, Status: domain.DeploymentQueued},
 	} {
+		if err := s.SaveDeployment(ctx, dep); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for i := range 499 {
+		dep := domain.Deployment{ID: fmt.Sprintf("a-%03d", i), AppID: "web", CreatedAt: at.Add(time.Second), Status: domain.DeploymentQueued}
 		if err := s.SaveDeployment(ctx, dep); err != nil {
 			t.Fatal(err)
 		}

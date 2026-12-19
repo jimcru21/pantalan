@@ -97,7 +97,7 @@ func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, 
 		if h.deps.PublicIP != nil {
 			item.PublicIP = h.deps.PublicIP.IP()
 		}
-		read := h.readNode(ctx, false)
+		read := h.readNode(ctx, freshDockerSummary)
 		item.Status = read.status()
 		item.Host, item.HostError = read.hostInfo()
 		if item.Host != nil {

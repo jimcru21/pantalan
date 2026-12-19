@@ -224,12 +224,7 @@ func (u *UsageService) record(ctx context.Context, at time.Time) {
 	if err != nil {
 		u.deps.Log.Error("read usage: list nodes", "err", err)
 	}
-	traffic := u.takeTraffic(ctx, nodes)
-	points := u.read(ctx, at, nodes)
-	if n, ok := u.deps.Reader.ReadNode(ctx, at.Add(-time.Minute), at); ok {
-		points = append(points, nodePoints(NodeSubject, at, n)...)
-	}
-	points = append(points, u.readAddedNodes(ctx, at, nodes)...)
+	points, traffic := u.sample(ctx, at, nodes)
 	for i := range points {
 		if t, ok := traffic[points[i].Subject]; ok {
 			points[i].Traffic = &t
@@ -256,130 +251,101 @@ func nodePoints(id string, at time.Time, n NodeUsage) []UsagePoint {
 	return points
 }
 
-// readAddedNodes are the points of the minute at of each added Node whose
-// Node agent is connected and read its Usage; the others get none: a gap.
-// An added Node's points have its ID as their subject, as the first
-// Node's have NodeSubject, its ID.
-func (u *UsageService) readAddedNodes(ctx context.Context, at time.Time, nodes []domain.Node) []UsagePoint {
-	reads := make([]*NodeUsage, len(nodes))
-	poll.For(ctx, len(nodes), func(i int) {
-		n := nodes[i]
-		if !n.Added() || !u.deps.Nodes.Connected(n.ID) {
-			return
-		}
-		rctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-		r, err := u.deps.Nodes.Read(rctx, n.ID)
-		cancel()
-		if err != nil {
-			u.deps.Log.Warn("read a Node's usage", "node", n.ID, "err", err)
-			return
-		}
-		reads[i] = r.Usage
-	})
-	var points []UsagePoint
-	for i, r := range reads {
-		if r != nil {
-			points = append(points, nodePoints(nodes[i].ID, at, *r)...)
-		}
-	}
-	return points
-}
-
-// nodeReadTimeout bounds one added Node's read, so a slow link can't hold
-// up the minute's points.
+// nodeReadTimeout bounds one added Node's read, not its wait in the queue.
 const nodeReadTimeout = 10 * time.Second
 
-// readsOn are the IDs of the App Nodes to read Usage on: each of nodes
-// that can be reached, and the first Node even when they couldn't be
-// listed.
-func (u *UsageService) readsOn(nodes []domain.Node) []string {
-	ids := []string{domain.FirstNodeID}
-	for _, n := range nodes {
-		if n.Role != domain.NodeRoleApp || slices.Contains(ids, n.ID) {
-			continue
-		}
-		if _, err := u.appNodes.Reach(n.ID); err == nil {
-			ids = append(ids, n.ID)
-		}
+func (u *UsageService) readAddedNode(ctx context.Context, at time.Time, id string) []UsagePoint {
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	r, err := u.deps.Nodes.Read(ctx, id)
+	if err != nil {
+		u.deps.Log.Warn("read a Node's usage", "node", id, "err", err)
+		return nil
 	}
-	return ids
+	if r.Usage == nil {
+		return nil
+	}
+	return nodePoints(id, at, *r.Usage)
 }
 
-// takeTraffic is each App's Traffic, as the proxies of the App Nodes
-// among nodes (readsOn) counted it: an App moved mid-minute has some on
-// each Node. A Node whose take fails adds none: a gap.
-func (u *UsageService) takeTraffic(ctx context.Context, nodes []domain.Node) map[string]Traffic {
-	ids := u.readsOn(nodes)
-	taken := make([]map[string]Traffic, len(ids))
-	poll.For(ctx, len(ids), func(i int) {
-		id := ids[i]
+type usageSample struct {
+	traffic    map[string]Traffic
+	host       []UsagePoint
+	containers []ContainerUsage
+	points     []UsagePoint
+}
+
+// The only dependency between remote reads is a Database's query on
+// finding its container. A slow Node need not finish any read before
+// another Node can start its own, subject to the shared cap.
+func (u *UsageService) sample(ctx context.Context, at time.Time, nodes []domain.Node) ([]UsagePoint, map[string]Traffic) {
+	live, dbs := u.containerSubjects(ctx)
+	samples := make([]usageSample, len(nodes)+1)
+	jobs := make([]poll.Job, 0, 3*len(nodes)+2)
+	addAppNode := func(sample *usageSample, id string) {
 		node, err := u.appNodes.Reach(id)
-		if err == nil {
-			taken[i], err = node.TakeTraffic(ctx)
-		}
 		if err != nil {
-			u.deps.Log.Warn("take an App Node's traffic", "node", id, "err", err)
-			taken[i] = nil
+			return
 		}
-	})
+		jobs = append(jobs, func() []poll.Job {
+			taken, err := node.TakeTraffic(ctx)
+			if err != nil {
+				u.deps.Log.Warn("take an App Node's traffic", "node", id, "err", err)
+			} else {
+				sample.traffic = taken
+			}
+			return nil
+		})
+		if live != nil {
+			jobs = append(jobs, func() []poll.Job {
+				return u.readContainers(ctx, at, id, live, dbs, sample)
+			})
+		}
+	}
+	addAppNode(&samples[0], NodeSubject)
+	if n, ok := u.deps.Reader.ReadNode(ctx, at.Add(-time.Minute), at); ok {
+		samples[0].host = nodePoints(NodeSubject, at, n)
+	}
+	for i, n := range nodes {
+		if !n.Added() || !u.deps.Nodes.Connected(n.ID) {
+			continue
+		}
+		sample := &samples[i+1]
+		if n.Role == domain.NodeRoleApp {
+			addAppNode(sample, n.ID)
+		}
+		jobs = append(jobs, func() []poll.Job {
+			sample.host = u.readAddedNode(ctx, at, n.ID)
+			return nil
+		})
+	}
+	poll.Run(ctx, jobs)
+
+	var points []UsagePoint
 	traffic := map[string]Traffic{}
-	for _, readings := range taken {
-		for app, t := range readings {
+	if live != nil {
+		u.before = make(map[string]ContainerUsage)
+	}
+	for _, sample := range samples {
+		for _, c := range sample.containers {
+			u.before[c.ID] = c
+		}
+		points = append(points, sample.points...)
+		points = append(points, sample.host...)
+		// An App moved mid-minute can have Traffic on more than one Node.
+		for app, t := range sample.traffic {
 			had := traffic[app]
 			traffic[app] = Traffic{Requests: had.Requests + t.Requests, Errors: had.Errors + t.Errors, P95: max(had.P95, t.P95)}
 		}
 	}
-	return traffic
+	return points, traffic
 }
 
-// nodeContainer is a container's read and the Runtime of the App Node
-// it runs on.
-type nodeContainer struct {
-	ContainerUsage
-	rt Runtime
-}
-
-// readContainers reads the containers on the App Nodes among nodes
-// (readsOn). A Node whose read fails is left out: a gap.
-func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) []nodeContainer {
-	ids := u.readsOn(nodes)
-	type reading struct {
-		containers []ContainerUsage
-		rt         Runtime
-	}
-	reads := make([]reading, len(ids))
-	poll.For(ctx, len(ids), func(i int) {
-		id := ids[i]
-		_, d, err := u.appNodes.Docker(ctx, id)
-		if err != nil {
-			u.deps.Log.Warn("read usage", "node", id, "err", err)
-			return
-		}
-		cs, err := d.Usage.ReadContainers(ctx)
-		if err != nil {
-			u.deps.Log.Warn("read usage", "node", id, "err", err)
-			return
-		}
-		reads[i] = reading{cs, d.Runtime}
-	})
-	var read []nodeContainer
-	for _, r := range reads {
-		for _, c := range r.containers {
-			read = append(read, nodeContainer{c, r.rt})
-		}
-	}
-	return read
-}
-
-// read is a point of the minute at for each App's and Database's
-// running container, on the first Node or on one of nodes, that could
-// be read.
-func (u *UsageService) read(ctx context.Context, at time.Time, nodes []domain.Node) []UsagePoint {
-	read := u.readContainers(ctx, nodes)
+func (u *UsageService) containerSubjects(ctx context.Context) (map[string]string, []domain.Database) {
 	live, err := u.deps.Deployments.LiveDeployments(ctx)
 	if err != nil {
 		u.deps.Log.Error("read usage: list live deployments", "err", err)
-		return nil
+		return nil, nil
 	}
 	liveOf := make(map[string]string, len(live))
 	for _, d := range live {
@@ -388,16 +354,25 @@ func (u *UsageService) read(ctx context.Context, at time.Time, nodes []domain.No
 	dbs, err := u.deps.Databases.ListDatabases(ctx)
 	if err != nil {
 		u.deps.Log.Error("read usage: list databases", "err", err)
+		return nil, nil
+	}
+	return liveOf, dbs
+}
+
+func (u *UsageService) readContainers(ctx context.Context, at time.Time, id string, liveOf map[string]string, dbs []domain.Database, sample *usageSample) []poll.Job {
+	_, d, err := u.appNodes.Docker(ctx, id)
+	if err != nil {
+		u.deps.Log.Warn("read usage", "node", id, "err", err)
 		return nil
 	}
-	before := u.before
-	u.before = make(map[string]ContainerUsage, len(read))
-	type query struct {
-		point, db int
-		rt        Runtime
+	read, err := d.Usage.ReadContainers(ctx)
+	if err != nil {
+		u.deps.Log.Warn("read usage", "node", id, "err", err)
+		return nil
 	}
-	var queries []query
-	points := make([]UsagePoint, 0, len(read))
+	var queries []poll.Job
+	sample.points = make([]UsagePoint, 0, len(read))
+	sample.containers = make([]ContainerUsage, 0, len(read))
 	for _, c := range read {
 		subject := c.Database
 		if c.App != "" {
@@ -409,23 +384,23 @@ func (u *UsageService) read(ctx context.Context, at time.Time, nodes []domain.No
 		if subject == "" {
 			continue
 		}
-		u.before[c.ID] = c.ContainerUsage
+		sample.containers = append(sample.containers, c)
 		p := UsagePoint{Subject: subject, At: at, MemoryUsed: &c.MemoryUsed, MemoryLimit: &c.MemoryLimit}
-		if b, ok := before[c.ID]; ok && c.SystemCPUTotal > b.SystemCPUTotal && c.CPUTotal >= b.CPUTotal {
+		if b, ok := u.before[c.ID]; ok && c.SystemCPUTotal > b.SystemCPUTotal && c.CPUTotal >= b.CPUTotal {
 			cpu := float64(c.CPUTotal-b.CPUTotal) / float64(c.SystemCPUTotal-b.SystemCPUTotal) * float64(max(c.CPUs, 1))
 			p.CPU = &cpu
 		}
-		if i := slices.IndexFunc(dbs, func(db domain.Database) bool { return db.ID == c.Database }); i >= 0 {
-			queries = append(queries, query{point: len(points), db: i, rt: c.rt})
+		i := len(sample.points)
+		sample.points = append(sample.points, p)
+		if j := slices.IndexFunc(dbs, func(db domain.Database) bool { return db.ID == c.Database }); j >= 0 {
+			queries = append(queries, func() []poll.Job {
+				p := &sample.points[i]
+				p.Connections, p.DataBytes = u.queryDatabase(ctx, d.Runtime, dbs[j])
+				return nil
+			})
 		}
-		points = append(points, p)
 	}
-	poll.For(ctx, len(queries), func(i int) {
-		q := queries[i]
-		p := &points[q.point]
-		p.Connections, p.DataBytes = u.queryDatabase(ctx, q.rt, dbs[q.db])
-	})
-	return points
+	return queries
 }
 
 // queryDatabase runs db's usage query, answering its open connections and

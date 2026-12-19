@@ -53,9 +53,9 @@ a minor release may break the API.
   downloads charts or other pages, and a tab left open across an Upgrade
   offers a reload if it can no longer load a page.
 - The Apps list and App pages poll without reading entire Deployment
-  histories. Live App and Database stats ask Docker only for matching
-  containers, and the Node overview and its Containers tab share a
-  recent Docker summary.
+  histories. The Dashboard asks Docker only for matching containers
+  when reading an App's or Database's current Usage. The Node overview
+  and its Containers tab share a recent Docker summary.
 - The Nodes list and Usage collection read several Nodes and Databases
   at once, so slow responses are less likely to delay other results
   or cost them Usage points.
