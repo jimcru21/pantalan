@@ -730,6 +730,19 @@ type Releases interface {
 	LatestRelease(ctx context.Context) (string, error)
 }
 
+// UpgradeRunner is the handoff to the root runner (ADR 0013).
+type UpgradeRunner interface {
+	Available() bool
+	// Request publishes a Release without replacing a pending request.
+	Request(release string) error
+	PendingSince() (time.Time, bool)
+	// DropRequest clears a stale request and returns its Release, if readable.
+	DropRequest() (string, error)
+	// Result returns nil before an Upgrade has ended.
+	Result() (*UpgradeResult, error)
+	WriteResult(UpgradeResult) error
+}
+
 // DashboardDomainSettings stores the Dashboard Domain, which shares one
 // hostname space with the Apps' Domains, case aside.
 type DashboardDomainSettings interface {

@@ -1,13 +1,11 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
-import { idle, pillClass, spinning } from "@/apps/DeploymentStatus";
 import {
   AuthorityCloudflareOriginCA,
   AuthorityLetsEncrypt,
   AuthorityLetsEncryptStaging,
   AuthorityNone,
   CertificateFailed,
-  CertificateIssued,
   CertificatePending,
   CloudflareSSLEdit,
   DNSRecordConflict,
@@ -15,7 +13,6 @@ import {
   DNSRecordManaged,
   SSLModeStrict,
   SSLModeUnchecked,
-  type Certificate,
   type DNSRecordStatus,
   type Domain,
 } from "@/api/generated/domain";
@@ -30,6 +27,7 @@ import {
 import { ApiError } from "@/api/client";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
+import { CertificateBadge, DNSRecordBadge } from "@/components/domain-badges";
 import { Pick } from "@/components/pick";
 import { Dialog, Modal } from "@/components/dialog";
 import { Panel } from "@/components/panel";
@@ -43,7 +41,7 @@ import {
   inputClass,
   type FieldControl,
 } from "@/components/form";
-import { formatUTCDate } from "@/lib/format";
+import { zoneOf } from "@/dns/zone";
 import { explainCertificateError } from "@/lib/explain";
 import { docs } from "@/lib/docs";
 import { Time } from "@/components/time";
@@ -803,64 +801,6 @@ function effectOf(hostname: string, c: UpdateDomainRequest): string {
   return said.join(" ");
 }
 
-/**
- * How a Domain's Certificate stands; nothing when it gets none. One from
- * Let's Encrypt staging is marked: browsers don't trust it.
- */
-export function CertificateBadge({
-  certificate,
-  staging,
-}: {
-  certificate: Certificate;
-  staging: boolean;
-}) {
-  // The plain status badge, as every other state on the board.
-  const badge = cn(pillClass, "shrink-0");
-  switch (certificate.status) {
-    case CertificatePending:
-      return (
-        <span className={cn(badge, spinning, "text-progress")}>
-          <Spinner className="size-3" />
-          Getting Certificate…
-        </span>
-      );
-    case CertificateIssued:
-      return (
-        <span className={cn(badge, staging ? "text-warn" : "text-ok")}>
-          HTTPS{certificate.expires_at && ` until ${formatUTCDate(certificate.expires_at)}`}
-          {staging && ", untrusted by browsers"}
-        </span>
-      );
-    case CertificateFailed:
-      return <span className={cn(badge, "text-destructive")}>Certificate failed</span>;
-    default:
-      return null;
-  }
-}
-
-/** Who keeps a Domain's DNS record, as a plain status badge. */
-export function DNSRecordBadge({ status }: { status: DNSRecordStatus }) {
-  const badge = cn(pillClass, "shrink-0");
-  switch (status) {
-    case DNSRecordManaged:
-      return (
-        <span className={cn(badge, "text-ok")} title="Pantalan keeps its A record in Cloudflare">
-          DNS kept
-        </span>
-      );
-    case DNSRecordFailed:
-      return <span className={cn(badge, "text-destructive")}>DNS failed</span>;
-    case DNSRecordConflict:
-      return <span className={cn(badge, "text-warn")}>DNS conflict</span>;
-    default:
-      return (
-        <span className={cn(badge, idle)} title="You set its DNS record by hand">
-          DNS set by hand
-        </span>
-      );
-  }
-}
-
 function Tag({ children }: { children: string }) {
   return (
     <span className="shrink-0 rounded-sm bg-foreground/8 px-2 py-0.5 font-mono text-2xs text-muted-foreground">
@@ -1122,16 +1062,4 @@ function originCAUnavailable(
   if (connection?.missing_permissions.includes(CloudflareSSLEdit))
     return "the Cloudflare token lacks SSL and Certificates Edit";
   return "";
-}
-
-/**
- * The name of the zone hostname is in, of zones: the longest that is a
- * suffix of it, as Pantalan picks it; "" when none is.
- */
-export function zoneOf(zones: { name: string }[], hostname: string) {
-  const h = hostname.trim().toLowerCase();
-  return zones
-    .map((z) => z.name.toLowerCase())
-    .filter((name) => h === name || h.endsWith(`.${name}`))
-    .reduce((longest, name) => (name.length > longest.length ? name : longest), "");
 }

@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { DatabaseFailed, DatabaseStarting } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
-import { idle, largePill, pillClass, spinning } from "@/apps/DeploymentStatus";
+import { idle, largePill, pillClass, spinning } from "@/components/status-pill";
 import { Spinner } from "@/components/spinner";
 import { engineLabel, engines, sizeLabel } from "@/databases/engines";
 import { cn } from "@/lib/utils";

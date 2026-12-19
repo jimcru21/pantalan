@@ -11,7 +11,7 @@ import {
 } from "@/api/generated/domain";
 import { ApiError } from "@/api/client";
 import { useNodeFirewall, useTurnFirewall } from "@/api/nodes";
-import { idle, pillClass } from "@/apps/DeploymentStatus";
+import { idle, pillClass } from "@/components/status-pill";
 import { CopyButton } from "@/components/copy-button";
 import {
   CloseRuleDialog,

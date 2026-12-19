@@ -555,12 +555,18 @@ describe("a Deployment's page", () => {
     expect(page).not.toHaveTextContent(/still|serving/);
   });
 
-  it("is reached from the App's Deployment history", async () => {
-    const { user } = renderApp("/apps/app7/deployments", {
+  it("keeps focus on App tabs but moves it to the standalone Deployment page", async () => {
+    const { user } = renderApp("/apps/app7", {
       api: deploymentsServer(app, [live, failed]).api,
     });
 
+    const tabs = await screen.findByRole("navigation", { name: "App" });
+    const deployments = within(tabs).getByRole("link", { name: "Deployments" });
+    deployments.focus();
+    await user.keyboard("{Enter}");
+
     const history = await screen.findByRole("region", { name: "Deployments" });
+    expect(deployments).toHaveFocus();
     await user.click(within(history).getByRole("button", { name: "dep-bad" }));
     const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
     expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
@@ -571,8 +577,27 @@ describe("a Deployment's page", () => {
       await screen.findByRole("heading", { level: 1, name: "Deployment dep-bad" }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe("/apps/app7/deployments/dep-bad");
+    expect(screen.getByRole("main")).toHaveFocus();
     window.history.back();
     expect(await screen.findByRole("heading", { level: 1, name: "shop" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("focuses main when browser history opens a different Deployment on the same route", async () => {
+    window.history.replaceState({ idx: 0 }, "", "/apps/app7/deployments/dep-live");
+    window.history.pushState({ idx: 1 }, "", "/apps/app7/deployments/dep-bad");
+    renderApp("/apps/app7/deployments/dep-bad", {
+      api: deploymentsServer(app, [live, failed]).api,
+    });
+    const appLink = await screen.findByRole("link", { name: "shop" });
+    appLink.focus();
+
+    window.history.back();
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Deployment dep-live" }),
+    ).toBeVisible();
+    expect(screen.getByRole("main")).toHaveFocus();
   });
 
   it.each(["nosuch", "other-app-deployment"])(

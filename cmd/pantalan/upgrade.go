@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,12 +13,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/config"
-	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
+	"github.com/pantalan/pantalan/internal/upgrader"
 )
 
 // upgradeCmd is the root runner of an Upgrade from the Dashboard (ADR
@@ -29,10 +27,13 @@ import (
 // the result file and clears the request. It stays root: the installer
 // needs it.
 func upgradeCmd(ctx context.Context, inv invocation) int {
-	dir := config.DataDir(inv.getenv)
-	request := filepath.Join(dir, service.UpgradeRequestFile)
-	res := service.UpgradeResult{StartedAt: inv.world.now().UTC(), From: buildInfo().Version}
-	to, err := requestedRelease(request, res.From)
+	return runUpgrade(ctx, inv, buildInfo().Version)
+}
+
+func runUpgrade(ctx context.Context, inv invocation, installed string) int {
+	runner := upgrader.Files{Dir: config.DataDir(inv.getenv)}
+	res := service.UpgradeResult{StartedAt: inv.world.now().UTC(), From: installed}
+	to, err := runner.RequestedRelease(installed)
 	if err == nil {
 		res.To = to
 		res.Log, res.Step, err = runInstaller(ctx, inv, to)
@@ -44,46 +45,16 @@ func upgradeCmd(ctx context.Context, inv invocation) int {
 	}
 	// The result first: the service reports an Upgrade running for as long
 	// as the request is there.
-	if err := service.WriteUpgradeResult(dir, res); err != nil {
+	if err := runner.WriteResult(res); err != nil {
 		fmt.Fprintln(inv.stdio.Err, "pantalan upgrade: write the result:", err)
 	}
-	if err := os.Remove(request); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := runner.RemoveRequest(); err != nil {
 		fmt.Fprintln(inv.stdio.Err, "pantalan upgrade:", err)
 	}
 	if !res.OK {
 		return 1
 	}
 	return 0
-}
-
-// requestedRelease reads the request, which the unprivileged service
-// writes, and accepts only a plain vX.Y.Z newer than installed: the trust
-// boundary, checked before anything is downloaded.
-func requestedRelease(path, installed string) (string, error) {
-	// No symlink, FIFO or device: the service owns the directory.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return "", fmt.Errorf("refused: can't read the request: %w", err)
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return "", errors.New("refused: the request isn't a plain file")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, 64))
-	if err != nil {
-		return "", fmt.Errorf("refused: can't read the request: %w", err)
-	}
-	to := strings.TrimSpace(string(b))
-	switch {
-	case !domain.IsRelease(to):
-		// Not echoed: it is anything the service wrote.
-		return "", errors.New("refused: the request names no Release like v1.2.3")
-	case !domain.IsRelease(installed):
-		return "", fmt.Errorf("refused: the installed Pantalan is %s, not a Release", installed)
-	case !domain.NewerRelease(to, installed):
-		return "", fmt.Errorf("refused: %s isn't newer than the installed %s", to, installed)
-	}
-	return to, nil
 }
 
 // runInstaller downloads release's install.sh, checks it against that

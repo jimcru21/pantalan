@@ -101,9 +101,7 @@ type Edges struct {
 	GitHub         service.GitHub
 	Releases       service.Releases // Pantalan's own, on GitHub
 	Cloudflare     service.Cloudflare
-	// UpgradeUnit is the path unit the installer sets up for the root
-	// runner (ADR 0013); without it the Dashboard can't Upgrade.
-	UpgradeUnit string
+	UpgradeRunner  service.UpgradeRunner
 	// Firewall is the Firewall of the Node Pantalan is installed on.
 	Firewall service.Firewall
 	Webhook  service.WebhookSender
@@ -275,7 +273,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
-	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Notifications: notifications, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, Unit: e.UpgradeUnit})
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir})
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener

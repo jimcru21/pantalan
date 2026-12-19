@@ -8,8 +8,8 @@ import {
 } from "@/api/dashboard-domain";
 import { CertificateFailed, CertificatePending } from "@/api/generated/domain";
 import type { DashboardDomain } from "@/api/generated/httpapi";
-import { CertificateBadge } from "@/apps/Domains";
 import { Modal } from "@/components/dialog";
+import { CertificateBadge } from "@/components/domain-badges";
 import {
   buttonClass,
   errorsFor,

@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import { ApiError } from "@/api/client";
 import { DNSRecordManaged, type Domain, type ZoneRecord } from "@/api/generated/domain";
 import { useDeleteZoneRecord, useSaveZoneRecord, useZoneRecords } from "@/api/zones";
-import { DNSRecordBadge } from "@/apps/Domains";
+import { DNSRecordBadge } from "@/components/domain-badges";
 import { CopyButton } from "@/components/copy-button";
 import { Dialog } from "@/components/dialog";
 import {

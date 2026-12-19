@@ -3,11 +3,13 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // The running Release and whether this install can Upgrade, as the
@@ -138,7 +140,7 @@ func TestAnInstallWithoutTheUnitsStillSeesANewerRelease(t *testing.T) {
 	}
 	tick(s.releaseTicks)
 	if req := s.requestedUpgrade(); req != "" {
-		t.Errorf("without the units, the daily check wrote the request %q, want none", req)
+		t.Errorf("without the units, the daily check asked for %q, want no request", req)
 	}
 }
 
@@ -153,21 +155,60 @@ func TestADevelopmentBuildHasNoNewerRelease(t *testing.T) {
 	}
 }
 
-// An Upgrade asks the root runner (ADR 0013): the service writes the
-// Release to Upgrade to into the request file, in the data directory, that
-// the installer's path unit watches.
+// The fake keeps the handoff across simulated restarts, as the root runner does.
+type fakeUpgradeRunner struct {
+	available bool
+	now       func() time.Time
 
-// requestedUpgrade is what the request file holds, "" when there is none.
+	mu      sync.Mutex
+	release string
+	since   time.Time
+	result  *service.UpgradeResult
+}
+
+func (r *fakeUpgradeRunner) Available() bool { return r.available }
+
+func (r *fakeUpgradeRunner) Request(release string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.release != "" {
+		return domain.ErrConflict
+	}
+	r.release, r.since = release, r.now()
+	return nil
+}
+
+func (r *fakeUpgradeRunner) PendingSince() (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.since, r.release != ""
+}
+
+func (r *fakeUpgradeRunner) DropRequest() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	release := r.release
+	r.release = ""
+	return release, nil
+}
+
+func (r *fakeUpgradeRunner) Result() (*service.UpgradeResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.result, nil
+}
+
+func (r *fakeUpgradeRunner) WriteResult(result service.UpgradeResult) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.result = &result
+	return nil
+}
+
 func (s *seam) requestedUpgrade() string {
-	s.t.Helper()
-	b, err := os.ReadFile(filepath.Join(s.dataDir, "upgrade-request"))
-	if os.IsNotExist(err) {
-		return ""
-	}
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return string(b)
+	s.upgrader.mu.Lock()
+	defer s.upgrader.mu.Unlock()
+	return s.upgrader.release
 }
 
 func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
@@ -180,8 +221,8 @@ func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
 	if got.status != http.StatusAccepted || decode[upgradeState](t, got).State != "running" {
 		t.Errorf("POST /api/v1/upgrade = %d %s, want 202 running", got.status, got.body)
 	}
-	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
-		t.Errorf("the request file holds %q, want v1.3.0", req)
+	if req := s.requestedUpgrade(); req != "v1.3.0" {
+		t.Errorf("the runner was asked for %q, want v1.3.0", req)
 	}
 	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.State != "running" {
 		t.Errorf("after the request, the Upgrade state is %q, want running", got.State)
@@ -201,8 +242,8 @@ func TestASecondUpgradeIsRefusedWhileOneRuns(t *testing.T) {
 	if got.status != http.StatusConflict {
 		t.Errorf("a second POST /api/v1/upgrade = %d %s, want 409", got.status, got.body)
 	}
-	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
-		t.Errorf("the request file holds %q, want the first request's v1.3.0", req)
+	if req := s.requestedUpgrade(); req != "v1.3.0" {
+		t.Errorf("the runner was asked for %q, want the first request's v1.3.0", req)
 	}
 }
 
@@ -230,7 +271,7 @@ func TestAnUpgradeIsRefusedWhenItCantRun(t *testing.T) {
 				t.Errorf("POST /api/v1/upgrade = %d %s, want 409", got.status, got.body)
 			}
 			if req := s.requestedUpgrade(); req != "" {
-				t.Errorf("the request file holds %q, want none", req)
+				t.Errorf("the runner was asked for %q, want no request", req)
 			}
 			state := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken)))
 			if state.CantUpgradeReason != c.reason || state.State != "idle" {
@@ -266,9 +307,11 @@ func TestTheLastUpgradeIsWhatTheRootRunnerLeft(t *testing.T) {
 		`{"started_at":"2026-12-14T10:00:00Z","ended_at":"2026-12-14T10:02:00Z","from":"v1.1.0","to":"v1.2.0","ok":true,"error":"","step":"","log":"Upgraded v1.1.0 → v1.2.0\n"}`,
 		`{"started_at":"2026-12-14T10:00:00Z","ended_at":"2026-12-14T10:01:00Z","from":"v1.2.0","to":"v1.3.0","ok":false,"error":"the installer exited 1","step":"Installing packages","log":"E: Unable to locate package\n"}`,
 	} {
-		if err := os.WriteFile(filepath.Join(s.dataDir, "upgrade-result.json"), []byte(result), 0o644); err != nil {
+		var outcome service.UpgradeResult
+		if err := json.Unmarshal([]byte(result), &outcome); err != nil {
 			t.Fatal(err)
 		}
+		s.upgrader.WriteResult(outcome)
 		s.restart()
 
 		got := s.get("/api/v1/upgrade", withToken(adminToken))
@@ -302,20 +345,17 @@ func (s *seam) setAutomaticUpgrades(on bool, opt option) response {
 // its result, started now, and clears the request.
 func (s *seam) runnerEnds(ok bool) {
 	s.t.Helper()
-	to := strings.TrimSpace(s.requestedUpgrade())
+	to := s.requestedUpgrade()
 	if to == "" {
 		s.t.Fatal("no Upgrade asked for")
 	}
-	result, _ := json.Marshal(map[string]any{
-		"started_at": s.clock.Now().UTC(), "ended_at": s.clock.Now().UTC(), "from": "v1.2.0", "to": to,
-		"ok": ok, "error": map[bool]string{true: "", false: "the installer exited 1"}[ok], "step": map[bool]string{true: "", false: "Installing packages"}[ok], "log": "",
-	})
-	if err := os.WriteFile(filepath.Join(s.dataDir, "upgrade-result.json"), result, 0o644); err != nil {
-		s.t.Fatal(err)
+	now := s.clock.Now().UTC()
+	result := service.UpgradeResult{StartedAt: now, EndedAt: now, From: "v1.2.0", To: to, OK: ok}
+	if !ok {
+		result.Error, result.Step = "the installer exited 1", "Installing packages"
 	}
-	if err := os.Remove(filepath.Join(s.dataDir, "upgrade-request")); err != nil {
-		s.t.Fatal(err)
-	}
+	s.upgrader.WriteResult(result)
+	s.upgrader.DropRequest()
 }
 
 func TestAutomaticUpgradesAreOffUntilTheAdminTurnsThemOn(t *testing.T) {
@@ -350,7 +390,7 @@ func TestWithAutomaticUpgradesOffTheDailyCheckOnlyChecks(t *testing.T) {
 	tick(s.releaseTicks)
 
 	if req := s.requestedUpgrade(); req != "" {
-		t.Errorf("the request file holds %q, want none", req)
+		t.Errorf("the runner was asked for %q, want no request", req)
 	}
 	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.Latest != "v1.3.0" || got.State != "idle" {
 		t.Errorf("the Upgrade state = %+v, want v1.3.0 found, idle", got)
@@ -365,14 +405,14 @@ func TestWithAutomaticUpgradesOnTheDailyCheckUpgradesToTheNewestRelease(t *testi
 	tick(s.releaseTicks)
 
 	if req := s.requestedUpgrade(); req != "" {
-		t.Fatalf("up to date, the request file holds %q, want none", req)
+		t.Fatalf("up to date, the runner was asked for %q, want no request", req)
 	}
 
 	s.github.publish("v1.5.0") // skipping v1.3.0 and v1.4.0
 	tick(s.releaseTicks)
 
-	if req := s.requestedUpgrade(); req != "v1.5.0\n" {
-		t.Errorf("the request file holds %q, want the newest, v1.5.0", req)
+	if req := s.requestedUpgrade(); req != "v1.5.0" {
+		t.Errorf("the runner was asked for %q, want the newest, v1.5.0", req)
 	}
 	if got := decode[upgradeState](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.State != "running" {
 		t.Errorf("the Upgrade state = %+v, want running", got)
@@ -387,7 +427,7 @@ func TestADevelopmentBuildDoesntUpgradeAutomatically(t *testing.T) {
 	tick(s.releaseTicks)
 
 	if req := s.requestedUpgrade(); req != "" {
-		t.Errorf("the request file holds %q, want none", req)
+		t.Errorf("the runner was asked for %q, want no request", req)
 	}
 }
 
@@ -429,8 +469,8 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 	if n := s.onlyNotification("after the check read the failed automatic Upgrade"); n.Kind != "upgrade_failed" {
 		t.Errorf("Notification = %+v, want an upgrade_failed", n)
 	}
-	if req := s.requestedUpgrade(); req != "v1.3.0\n" {
-		t.Errorf("the request file holds %q, want v1.3.0 asked for again", req)
+	if req := s.requestedUpgrade(); req != "v1.3.0" {
+		t.Errorf("the runner was asked for %q, want v1.3.0 asked for again", req)
 	}
 }
 
@@ -469,10 +509,11 @@ func TestARequestTheRootRunnerNeverEndsGoesStale(t *testing.T) {
 	if got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusAccepted {
 		t.Fatalf("POST /api/v1/upgrade = %d %s, want 202", got.status, got.body)
 	}
-	asked := s.clock.Now().Add(-31 * time.Minute)
-	if err := os.Chtimes(filepath.Join(s.dataDir, "upgrade-request"), asked, asked); err != nil {
-		t.Fatal(err)
+	s.clock.advance(30*time.Minute - time.Second)
+	if got := decode[lastUpgrade](t, s.get("/api/v1/upgrade", withToken(adminToken))); got.State != "running" || got.LastUpgrade != nil {
+		t.Fatalf("just before 30 minutes, the Upgrade state = %+v, want running with no result", got)
 	}
+	s.clock.advance(time.Second)
 
 	got := decode[lastUpgrade](t, s.get("/api/v1/upgrade", withToken(adminToken)))
 
@@ -480,7 +521,7 @@ func TestARequestTheRootRunnerNeverEndsGoesStale(t *testing.T) {
 		t.Errorf("the Upgrade state = %+v, want idle, the last Upgrade to v1.3.0 failed after 30 minutes", got)
 	}
 	if req := s.requestedUpgrade(); req != "" {
-		t.Errorf("the request file holds %q, want it removed", req)
+		t.Errorf("the runner was asked for %q, want the stale request removed", req)
 	}
 	if got := s.do(http.MethodPost, "/api/v1/databases/"+id+"/backups", "", withToken(adminToken)); got.status != http.StatusCreated {
 		t.Errorf("POST a Backup after the stale request = %d %s, want 201", got.status, got.body)

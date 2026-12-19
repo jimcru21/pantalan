@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,20 +14,11 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// The root runner's files in the data directory (ADR 0013): the service
-// writes the Release to Upgrade to into the request, which the
-// installer's pantalan-upgrade.path unit watches; `pantalan upgrade`, as
-// root, clears it once done and leaves how it went in the result.
-const (
-	UpgradeRequestFile = "upgrade-request"
-	UpgradeResultFile  = "upgrade-result.json"
-	// automaticUpgradeFile holds when the service asked for an automatic
-	// Upgrade, until it has read how that Upgrade ended.
-	automaticUpgradeFile = "upgrade-automatic"
-)
+// Only the service uses this marker. It holds when it asked for an
+// automatic Upgrade, until it has read how that Upgrade ended.
+const automaticUpgradeFile = "upgrade-automatic"
 
-// UpgradeResult is how the last Upgrade ended, as the root runner leaves
-// it in UpgradeResultFile.
+// UpgradeResult is how the last Upgrade ended.
 type UpgradeResult struct {
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at"`
@@ -85,6 +75,7 @@ const upgradeTimeout = 30 * time.Minute
 type UpgradeService struct {
 	releases      Releases
 	settings      UpgradeSettings
+	runner        UpgradeRunner
 	notifications *NotificationService
 	turns         *Turns
 	// version is the running binary's: a Release, or (devel).
@@ -93,9 +84,6 @@ type UpgradeService struct {
 	after   func(time.Duration) <-chan time.Time
 	log     *slog.Logger
 	dataDir string
-	// unit is the installer's path unit; an install without it can't be
-	// Upgraded from the Dashboard.
-	unit string
 
 	mu   sync.Mutex
 	last ReleaseCheck
@@ -104,6 +92,7 @@ type UpgradeService struct {
 type UpgradeDeps struct {
 	Releases      Releases
 	Settings      UpgradeSettings
+	Runner        UpgradeRunner
 	Notifications *NotificationService
 	// Turns has an Upgrade wait for the work a restart would cut short,
 	// and hold or refuse new work; it is told here whether one runs.
@@ -115,17 +104,14 @@ type UpgradeDeps struct {
 	// time.After.
 	After   func(time.Duration) <-chan time.Time
 	Log     *slog.Logger
-	DataDir string
-	// Unit is the installer's path unit; an install without it can't be
-	// Upgraded from the Dashboard.
-	Unit string
+	DataDir string // keeps the automatic Upgrade marker across restarts
 }
 
 func NewUpgradeService(d UpgradeDeps) *UpgradeService {
 	if d.After == nil {
 		d.After = time.After
 	}
-	s := &UpgradeService{releases: d.Releases, settings: d.Settings, notifications: d.Notifications, turns: d.Turns, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir, unit: d.Unit}
+	s := &UpgradeService{releases: d.Releases, settings: d.Settings, runner: d.Runner, notifications: d.Notifications, turns: d.Turns, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir}
 	s.turns.FollowUpgrades(s.running, s.after)
 	return s
 }
@@ -136,7 +122,7 @@ func (s *UpgradeService) cantUpgrade() domain.CantUpgrade {
 	switch {
 	case !domain.IsRelease(s.version):
 		return domain.CantUpgradeDevel
-	case !s.hasRunner():
+	case !s.runner.Available():
 		return domain.CantUpgradeNoUnit
 	}
 	return ""
@@ -151,7 +137,7 @@ func (s *UpgradeService) Status(ctx context.Context) (UpgradeStatus, error) {
 	st.State, st.WaitingFor = s.turns.UpgradeState()
 	st.Newer = domain.NewerRelease(st.Check.Latest, s.version)
 	var err error
-	if st.Last, err = s.lastUpgrade(); err != nil {
+	if st.Last, err = s.runner.Result(); err != nil {
 		return st, err
 	}
 	st.Automatic, err = s.settings.AutomaticUpgrades(ctx)
@@ -162,37 +148,30 @@ func (s *UpgradeService) SetAutomatic(ctx context.Context, on bool) error {
 	return s.settings.SetAutomaticUpgrades(ctx, on)
 }
 
-// hasRunner says whether the installer set up the root runner's units.
-func (s *UpgradeService) hasRunner() bool {
-	_, err := os.Stat(s.unit)
-	return err == nil
-}
-
 // running says whether an Upgrade is asked for and not yet done: the
 // request is there until the root runner ends. A request older than
 // upgradeTimeout the runner will never end: it is dropped, and the
 // Upgrade recorded as failed, so it holds nothing up. Only s.turns calls
 // it, one call at a time.
 func (s *UpgradeService) running() bool {
-	path := filepath.Join(s.dataDir, UpgradeRequestFile)
-	fi, err := os.Lstat(path)
-	if err != nil {
+	since, pending := s.runner.PendingSince()
+	if !pending {
 		return false
 	}
-	if s.now().Sub(fi.ModTime()) < upgradeTimeout {
+	if s.now().Sub(since) < upgradeTimeout {
 		return true
 	}
-	b, _ := os.ReadFile(path)
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	to, err := s.runner.DropRequest()
+	if err != nil {
 		s.log.Error("drop the stale Upgrade request", "err", err)
 		return true
 	}
-	r := UpgradeResult{StartedAt: fi.ModTime().UTC(), EndedAt: s.now().UTC(), From: s.version,
+	r := UpgradeResult{StartedAt: since.UTC(), EndedAt: s.now().UTC(), From: s.version,
 		Error: "the root runner didn't end the Upgrade within 30 minutes: see systemctl status pantalan-upgrade.path pantalan-upgrade.service"}
-	if to := strings.TrimSpace(string(b)); domain.IsRelease(to) {
+	if domain.IsRelease(to) {
 		r.To = to
 	}
-	if err := WriteUpgradeResult(s.dataDir, r); err != nil {
+	if err := s.runner.WriteResult(r); err != nil {
 		s.log.Error("record the stale Upgrade request", "err", err)
 	}
 	return false
@@ -208,7 +187,7 @@ func (s *UpgradeService) RequestUpgrade() error {
 		return err
 	}
 	return s.turns.Upgrade(
-		func() error { return s.writeRequest(release) },
+		func() error { return s.runner.Request(release) },
 		func(err error) { s.log.Error("request the Upgrade", "err", err) })
 }
 
@@ -227,77 +206,6 @@ func (s *UpgradeService) upgradeTo() (string, error) {
 		return "", fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
 	}
 	return s.last.Latest, nil
-}
-
-// writeRequest writes the request the root runner watches for.
-func (s *UpgradeService) writeRequest(release string) error {
-	tmp, err := writeTemp(s.dataDir, UpgradeRequestFile, []byte(release+"\n"))
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp)
-	// A link appears whole, and fails when a request is there already.
-	if err := os.Link(tmp, filepath.Join(s.dataDir, UpgradeRequestFile)); errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%w: an Upgrade is running already", domain.ErrConflict)
-	} else if err != nil {
-		return err
-	}
-	return nil
-}
-
-// WriteUpgradeResult replaces the result file whole, under a new name
-// first: the directory is the service's, so the root runner never writes
-// through a name it planted (a symlink, say).
-func WriteUpgradeResult(dir string, r UpgradeResult) error {
-	b, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	tmp, err := writeTemp(dir, UpgradeResultFile, b)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp)
-	return os.Rename(tmp, filepath.Join(dir, UpgradeResultFile))
-}
-
-// writeTemp writes b to a new file in dir named after name, readable by
-// all (the root runner and the service are different users), and returns
-// its path, for the caller to put in place whole.
-func writeTemp(dir, name string, b []byte) (string, error) {
-	f, err := os.CreateTemp(dir, name+".*")
-	if err != nil {
-		return "", err
-	}
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Chmod(0o644)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
-}
-
-// lastUpgrade is how the last Upgrade ended, nil before any: what the
-// root runner left in its result file.
-func (s *UpgradeService) lastUpgrade() (*UpgradeResult, error) {
-	b, err := os.ReadFile(filepath.Join(s.dataDir, UpgradeResultFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var r UpgradeResult
-	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, fmt.Errorf("read %s: %w", UpgradeResultFile, err)
-	}
-	return &r, nil
 }
 
 // CheckReleases asks for the newest Release now. A failed check keeps the
@@ -388,7 +296,7 @@ func (s *UpgradeService) ReadAutomaticUpgrade(ctx context.Context) {
 		s.log.Error("automatic Upgrade: read when it was asked for", "err", err)
 		return
 	}
-	r, err := s.lastUpgrade()
+	r, err := s.runner.Result()
 	if err != nil {
 		s.log.Error("automatic Upgrade: read its result", "err", err)
 		return
