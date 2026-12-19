@@ -59,15 +59,28 @@ func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.Deplo
 	return newest, live, err
 }
 
-// LatestDeployments returns the newest deployment of every app that has
-// one, in one query, ordered as ListDeployments would put them first.
-func (s *Store) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
-	// shortcut: the all-status index ends at created_at, so the newest
-	// timestamp's ties are scanned until a migration can add id to the index.
-	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments WHERE id IN (
-		SELECT (SELECT id FROM deployments WHERE app_id = apps.id
-			ORDER BY created_at DESC, id DESC LIMIT 1)
-		FROM apps)`)
+// LatestDeployments reads each App's newest attempt and live presence in one snapshot.
+func (s *Store) LatestDeployments(ctx context.Context) (map[string]domain.AppDeploymentFacts, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+deploymentColumns+`,
+		EXISTS (SELECT 1 FROM deployments AS live WHERE live.app_id = deployments.app_id AND live.status = 'live')
+		FROM deployments WHERE id IN (
+			SELECT (SELECT id FROM deployments WHERE app_id = apps.id
+				ORDER BY created_at DESC, id DESC LIMIT 1)
+			FROM apps)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	facts := make(map[string]domain.AppDeploymentFacts)
+	for rows.Next() {
+		var live bool
+		dep, err := scanDeployment(rows, &live)
+		if err != nil {
+			return nil, err
+		}
+		facts[dep.AppID] = domain.AppDeploymentFacts{Newest: &dep, HasLive: live}
+	}
+	return facts, rows.Err()
 }
 
 // LiveDeployments returns the live deployment of every app that has one,
@@ -103,7 +116,7 @@ func (s *Store) LiveDeployment(ctx context.Context, appID string) (domain.Deploy
 	return dep, err
 }
 
-func scanDeployment(row scanner) (domain.Deployment, error) {
+func scanDeployment(row scanner, extra ...any) (domain.Deployment, error) {
 	var (
 		dep        domain.Deployment
 		status     string
@@ -112,9 +125,10 @@ func scanDeployment(row scanner) (domain.Deployment, error) {
 		startedAt  sql.NullString
 		finishedAt sql.NullString
 	)
-	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
+	dest := [...]any{&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID); err != nil {
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, nil}
+	if err := row.Scan(append(dest[:len(dest)-1], extra...)...); err != nil {
 		return domain.Deployment{}, err
 	}
 	dep.Status = domain.DeploymentStatus(status)

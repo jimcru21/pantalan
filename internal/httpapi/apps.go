@@ -31,18 +31,10 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	live, err := h.deps.Deployer.LiveApps(r.Context())
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
 	items := make([]AppListItem, len(apps))
 	for i, app := range apps {
-		var newest *domain.Deployment
-		if dep, ok := latest[app.ID]; ok {
-			newest = &dep
-		}
-		items[i] = AppListItem{App: appOf(app, app.State(newest, live[app.ID])), Links: domain.Links(app, apps, dbs), LatestDeployment: newest}
+		facts := latest[app.ID]
+		items[i] = AppListItem{App: appOf(app, app.State(facts.Newest, facts.HasLive)), Links: domain.Links(app, apps, dbs), LatestDeployment: facts.Newest}
 	}
 	h.writeJSON(w, http.StatusOK, items)
 }

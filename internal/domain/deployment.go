@@ -53,6 +53,12 @@ type Deployment struct {
 	NodeID string `json:"node_id,omitempty"`
 }
 
+// AppDeploymentFacts holds the newest attempt and live presence from one snapshot.
+type AppDeploymentFacts struct {
+	Newest  *Deployment
+	HasLive bool
+}
+
 // ValidateRef rejects refs that git would parse as a flag.
 func ValidateRef(ref string) error {
 	if ref == "" || strings.HasPrefix(ref, "-") {

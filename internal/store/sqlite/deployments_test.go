@@ -47,11 +47,14 @@ func TestLatestDeploymentsPicksOneNewestDeploymentPerApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
-	for _, dep := range latest {
-		got[dep.AppID] = dep.ID
+	for appID, facts := range latest {
+		got[appID] = facts.Newest.ID
 	}
 	want := map[string]string{"web": "b-winner", "api": "only-api"}
 	if len(latest) != len(want) || !maps.Equal(got, want) {
 		t.Errorf("latest Deployments = %+v, want %v", latest, want)
+	}
+	if !latest["web"].HasLive || latest["api"].HasLive {
+		t.Errorf("live presence: web = %v, api = %v; want live only for web", latest["web"].HasLive, latest["api"].HasLive)
 	}
 }
