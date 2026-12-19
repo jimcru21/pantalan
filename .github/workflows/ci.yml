@@ -36,15 +36,41 @@ jobs:
 
       - id: diff
         name: Classify changed paths
+        shell: bash
         env:
           CHECKOUT: ${{ steps.checkout.outcome }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: |
+          classify() {
+            local paths="$RUNNER_TEMP/changed-paths"
+            [[ $BASE =~ ^[0-9a-f]{40}$ && $BASE != 0000000000000000000000000000000000000000 ]] || return 1
+            case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+              pull_request:refs/pull/*/merge)
+                # The event base must be the synthetic merge's first parent.
+                [[ $(git rev-parse --verify HEAD^1) == "$BASE" ]] || return 1
+                ;;
+              push:refs/heads/main)
+                # A push can span commits. Fetch only the prior endpoint.
+                if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+                  timeout 20s git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE" >&2 || return 1
+                fi
+                ;;
+              *) return 1 ;;
+            esac
+
+            # Treat moves as deletion plus addition. Don't run a classifier
+            # that could hide a change to itself or restore the old helper.
+            git diff --no-renames --name-only -z "$BASE" HEAD -- > "$paths" || return 1
+            local guard=0
+            grep -Fzxq -e .github/scripts/changed-paths.sh -e .github/scripts/classify-changes.sh "$paths" || guard=$?
+            # Only a definite non-match permits a skip.
+            [[ $guard == 1 ]] || return 1
+            bash .github/scripts/classify-changes.sh < "$paths"
+          }
+
           class=full
-          paths="$RUNNER_TEMP/changed-paths"
-          if [[ "$CHECKOUT" == success ]] &&
-            bash .github/scripts/changed-paths.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BASE" > "$paths"; then
-            class=$(bash .github/scripts/classify-changes.sh < "$paths")
+          if [[ "$CHECKOUT" == success ]]; then
+            class=$(classify) || class=full
           fi
           echo "class=$class" >> "$GITHUB_OUTPUT"
 
@@ -161,6 +187,11 @@ jobs:
         run: |
           shellcheck --version
           make shellcheck
+
+      - name: Test CI change detection
+        run: |
+          bash .github/scripts/test-classify-changes.sh
+          bash .github/scripts/changed-paths.test.sh
 
   installer-fixtures:
     name: prepare installer fixtures
