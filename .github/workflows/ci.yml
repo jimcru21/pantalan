@@ -28,21 +28,31 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - id: diff
         name: Anything besides docs changed
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: |
           code=true
-          # An unknown base (a tag, a new branch, a force push) runs everything.
-          if [ -n "$BASE" ] && files=$(git diff --name-only "$BASE...HEAD"); then
-            printf '%s\n' "$files"
-            printf '%s\n' "$files" | grep -qvE '^docs/|\.md$' || code=false
+          paths="$RUNNER_TEMP/changed-paths"
+          if [[ "$CHECKOUT" == success ]] &&
+            bash .github/scripts/changed-paths.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BASE" > "$paths"; then
+            code=false
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                docs/*|*.md) ;;
+                *) code=true; break ;;
+              esac
+            done < "$paths"
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
