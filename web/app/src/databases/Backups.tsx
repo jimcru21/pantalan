@@ -18,7 +18,7 @@ import {
   type Backup,
 } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
-import { largePill, pillClass, spinning } from "@/apps/DeploymentStatus";
+import { largePill, pillClass, spinning } from "@/components/status-pill";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";

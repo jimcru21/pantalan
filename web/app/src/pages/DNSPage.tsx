@@ -13,8 +13,9 @@ import {
 } from "@/api/generated/domain";
 import { useNodes } from "@/api/nodes";
 import { useProjects } from "@/api/projects";
-import { DNSRecordBadge, zoneOf } from "@/apps/Domains";
 import { CopyButton } from "@/components/copy-button";
+import { DNSRecordBadge } from "@/components/domain-badges";
+import { zoneOf } from "@/dns/zone";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert, inputClass } from "@/components/form";
 import { Panel, Table, Td } from "@/components/panel";

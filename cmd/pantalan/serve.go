@@ -36,6 +36,7 @@ import (
 	"github.com/pantalan/pantalan/internal/source"
 	"github.com/pantalan/pantalan/internal/sshclient"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"github.com/pantalan/pantalan/internal/upgrader"
 	"github.com/pantalan/pantalan/internal/webhook"
 	"github.com/pantalan/pantalan/web"
 )
@@ -183,7 +184,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		GitHub:                 github.New(),
 		Releases:               releases,
 		Cloudflare:             cloudflare.New(),
-		UpgradeUnit:            "/etc/systemd/system/pantalan-upgrade.path",
+		UpgradeRunner:          upgrader.Files{Dir: cfg.DataDir, PathUnit: "/etc/systemd/system/pantalan-upgrade.path"},
 		Firewall:               firewall.Helper{Socket: firewall.Socket},
 		Webhook:                webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:                 password.Hasher{},

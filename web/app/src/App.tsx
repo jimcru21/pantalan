@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter, Navigate, type RouteObject } from "react-router";
+import { createBrowserRouter, matchRoutes, Navigate, type RouteObject } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { retryUnlessAnswered } from "@/api/apps";
 import { onSignedOut } from "@/api/client";
@@ -36,13 +36,14 @@ const dashboardPages: RouteObject[] = [
   },
   {
     path: "apps/:appId",
+    handle: "tabbed-page",
     lazy: loadPage(loadApp, "AppPage"),
     children: [
       { index: true, lazy: loadPage(loadApp, "AppOverviewTab") },
       { path: "env", lazy: loadPage(loadApp, "AppEnvTab") },
       { path: "deployments", lazy: loadPage(loadApp, "AppDeploymentsTab") },
       { path: "logs", lazy: loadPage(loadApp, "AppLogsTab") },
-      { path: "usage", lazy: loadPage(loadApp, "AppUsageTab") },
+      { path: "usage", lazy: loadPage(() => import("@/pages/AppUsageTab"), "AppUsageTab") },
       { path: "domains", lazy: loadPage(loadApp, "AppDomainsTab") },
       { path: "volumes", lazy: loadPage(loadApp, "AppVolumesTab") },
       { path: "settings", lazy: loadPage(loadApp, "AppSettingsTab") },
@@ -54,12 +55,16 @@ const dashboardPages: RouteObject[] = [
   },
   {
     path: "databases/:databaseId",
+    handle: "tabbed-page",
     lazy: loadPage(loadDatabase, "DatabasePage"),
     children: [
       { index: true, lazy: loadPage(loadDatabase, "DatabaseOverviewTab") },
       { path: "backups", lazy: loadPage(loadDatabase, "DatabaseBackupsTab") },
       { path: "logs", lazy: loadPage(loadDatabase, "DatabaseLogsTab") },
-      { path: "usage", lazy: loadPage(loadDatabase, "DatabaseUsageTab") },
+      {
+        path: "usage",
+        lazy: loadPage(() => import("@/pages/DatabaseUsageTab"), "DatabaseUsageTab"),
+      },
       { path: "settings", lazy: loadPage(loadDatabase, "DatabaseSettingsTab") },
     ],
   },
@@ -89,10 +94,16 @@ const dashboardPages: RouteObject[] = [
   },
 ];
 
+function pageKey(pathname: string) {
+  const matches = matchRoutes(dashboardPages, pathname);
+  const page = matches?.find(({ route }) => route.handle === "tabbed-page") ?? matches?.at(-1);
+  return `${page?.route.path ?? ""}:${(page?.pathname ?? pathname).replace(/\/+$/, "")}`;
+}
+
 const routes: RouteObject[] = [
   { path: "login", element: <SignInPage /> },
   {
-    element: <Shell />,
+    element: <Shell pageKey={pageKey} />,
     children: [
       {
         HydrateFallback: PagePending,
@@ -104,6 +115,10 @@ const routes: RouteObject[] = [
 ];
 
 function PageLoadError() {
+  // A failed tab load replaces the whole page, including its focused tab.
+  useEffect(() => {
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, []);
   return (
     <Page
       title="Couldn't load this page"

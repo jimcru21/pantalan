@@ -3,8 +3,6 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,21 +41,21 @@ func (s *seam) requestUpgradeWaitingFor(want upgradeWork) {
 		s.t.Errorf("GET /api/v1/upgrade = %+v, want waiting for %+v", w, want)
 	}
 	if req := s.requestedUpgrade(); req != "" {
-		s.t.Errorf("while the Upgrade waits, the request file holds %q, want none", req)
+		s.t.Errorf("while the Upgrade waits, the runner was asked for %q, want no request", req)
 	}
 }
 
-// waitForUpgradeRequest waits up to 5s for the request file to hold
+// waitForUpgradeRequest waits up to 5s for the runner to be asked for
 // release, and wants the Upgrade running.
 func (s *seam) waitForUpgradeRequest(release string) {
 	s.t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); s.requestedUpgrade() != release+"\n"; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); s.requestedUpgrade() != release; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
-			s.t.Fatalf("the request file holds %q after 5s, want %s", s.requestedUpgrade(), release)
+			s.t.Fatalf("the runner was asked for %q after 5s, want %s", s.requestedUpgrade(), release)
 		}
 	}
 	if w := decode[upgradeWait](s.t, s.get("/api/v1/upgrade", withToken(adminToken))); w.State != "running" || w.WaitingFor != nil {
-		s.t.Errorf("once the request is written, the Upgrade state = %+v, want running", w)
+		s.t.Errorf("once the runner is asked, the Upgrade state = %+v, want running", w)
 	}
 }
 
@@ -136,19 +134,6 @@ func (s *seam) runQueuedUntilStopped() (stop func()) {
 	return stop
 }
 
-// upgradeEnds does what the root runner does when the Upgrade ends: it
-// leaves the result and clears the request.
-func (s *seam) upgradeEnds(ok bool) {
-	s.t.Helper()
-	result := `{"started_at":"2026-01-02T03:04:05Z","ended_at":"2026-01-02T03:06:05Z","from":"v1.2.0","to":"v1.3.0","ok":` + map[bool]string{true: "true", false: "false"}[ok] + `}`
-	if err := os.WriteFile(filepath.Join(s.dataDir, "upgrade-result.json"), []byte(result), 0o644); err != nil {
-		s.t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(s.dataDir, "upgrade-request")); err != nil {
-		s.t.Fatal(err)
-	}
-}
-
 func TestADeploymentStartedWhileAnUpgradeWaitsQueuesBehindItAndGoesOnAfterTheRestart(t *testing.T) {
 	s := newSeam(t)
 	s.findRelease("v1.3.0")
@@ -177,7 +162,7 @@ func TestADeploymentStartedWhileAnUpgradeWaitsQueuesBehindItAndGoesOnAfterTheRes
 	}
 
 	stop() // the installer restarts Pantalan
-	s.upgradeEnds(true)
+	s.runnerEnds(true)
 	s.restart()
 	s.runQueued()
 
@@ -197,7 +182,7 @@ func TestADeploymentHeldByAFailedUpgradeGoesOnWhilePantalanStaysUp(t *testing.T)
 	deployed := s.runQueuedInBackground()
 	s.waitForDeploymentLog(app, dep, "==> waiting for the Upgrade of Pantalan to end")
 
-	s.upgradeEnds(false)
+	s.runnerEnds(false)
 	s.clock.waitForTimer(t)
 	s.clock.advance(time.Minute)
 

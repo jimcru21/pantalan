@@ -7,7 +7,6 @@ import {
   useDatabaseConnection,
   useDatabaseStats,
   useDatabaseStorage,
-  useDatabaseUsage,
   useDismissOutOfMemory,
   useLinkedApps,
 } from "@/api/databases";
@@ -29,7 +28,6 @@ import { UnknownSince } from "@/overview/NodeSummary";
 import { Arrive, Loading, Pending } from "@/components/spinner";
 import { StateButtons } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
-import { DatabaseCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { databaseLooks, DatabaseState } from "@/databases/DatabaseCard";
 import { BackupsPanel, DatabaseActivity, RecentBackups, RestoreFailed } from "@/databases/Backups";
@@ -347,30 +345,6 @@ export function DatabaseBackupsTab() {
 /** The Logs tab: the Database Log, as tall as the window allows. */
 export function DatabaseLogsTab() {
   return <DatabaseLog db={useDb()} logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none" />;
-}
-
-/**
- * The Usage tab: the Database's CPU, memory and connections over a range,
- * against its Size, and the size of its data.
- */
-export function DatabaseUsageTab() {
-  const db = useDb();
-  const [range, setRange] = useUsageRange();
-  return (
-    <UsageHistory
-      query={useDatabaseUsage(db.id, range)}
-      range={range}
-      onRange={setRange}
-      more={(usage) => (
-        <DatabaseCharts
-          buckets={usage.buckets}
-          step={usage.step_seconds}
-          maxConnections={usage.max_connections}
-          crashes={usage.crashes}
-        />
-      )}
-    />
-  );
 }
 
 /** The Settings tab: its Size, its details, then deleting it, set apart. */

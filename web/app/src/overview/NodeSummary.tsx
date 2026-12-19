@@ -1,6 +1,6 @@
 import { type Node, type NodeStatus, StatusOff } from "@/api/generated/httpapi";
 import { clock } from "@/components/read-error";
-import { pillClass, spinning } from "@/apps/DeploymentStatus";
+import { pillClass, spinning } from "@/components/status-pill";
 import { focusRing } from "@/components/form";
 import { nodeLevels } from "@/components/node-level";
 import { Spinner } from "@/components/spinner";

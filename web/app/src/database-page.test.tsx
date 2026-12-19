@@ -88,8 +88,12 @@ describe("the Database page", () => {
     const tabs = screen.getByRole("navigation", { name: "Database" });
     expect(screen.getByRole("region", { name: "Connection" })).toBeInTheDocument();
 
-    await user.click(within(tabs).getByRole("link", { name: "Logs" }));
-    expect(await screen.findByRole("log", { name: "Database Log" })).toBeInTheDocument();
+    const logs = within(tabs).getByRole("link", { name: "Logs" });
+    logs.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(logs).toHaveAttribute("aria-current", "page"));
+    expect(logs).toHaveFocus();
+    expect(screen.getByRole("log", { name: "Database Log" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/databases/db1/logs");
     expect(screen.queryByRole("region", { name: "Connection" })).not.toBeInTheDocument();
 

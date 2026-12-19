@@ -110,6 +110,7 @@ type seam struct {
 	github      *fakeGitHub
 	cloudflare  *fakeCloudflare
 	source      *fakeSource
+	upgrader    *fakeUpgradeRunner
 	// ufw is the first Node's.
 	ufw *fakeUFW
 	// ssh reaches the servers Pantalan adds as Nodes.
@@ -271,6 +272,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		cancel:       func() {},
 	}
 	s.deploymentReads = &countedDeployments{Store: store}
+	s.upgrader = &fakeUpgradeRunner{available: !cfg.noUpgradeUnit, now: s.clock.Now}
 	s.ssh = newFakeSSH(s)
 	s.ownBinary = &fakeOwnBinary{content: fakeBinary}
 	s.builder = &fakeBuilder{docker: s.runtime}
@@ -303,7 +305,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		GitHub:                 s.github,
 		Releases:               s.github,
 		Cloudflare:             s.cloudflare,
-		UpgradeUnit:            upgradeUnit(t, !cfg.noUpgradeUnit),
+		UpgradeRunner:          s.upgrader,
 		Firewall:               firstNodeFirewall(t, s.ufw, s.docker, !cfg.noFirewallHelper),
 		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:                 s.hasher,
@@ -608,18 +610,6 @@ func (s *seam) runQueuedInBackground() (done <-chan struct{}) {
 	// Before the store closes: cleanups run last registered first.
 	s.t.Cleanup(func() { <-ch })
 	return ch
-}
-
-// upgradeUnit is the path of the root runner's path unit, there when
-// installed.
-func upgradeUnit(t *testing.T, installed bool) string {
-	path := filepath.Join(t.TempDir(), "pantalan-upgrade.path")
-	if installed {
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return path
 }
 
 // migratedStore is an empty store's file with the schema current, which

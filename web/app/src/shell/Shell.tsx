@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   Boxes,
@@ -55,13 +55,17 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
  * also holds Notifications, so there is no bar above the page. Below the small
  * breakpoint it is always the rail, so a phone has room for the page.
  */
-export function Shell() {
+export function Shell({ pageKey }: { pageKey: (pathname: string) => string }) {
   useSessionCheck();
   useLiveNotifications();
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const loadingPage = useNavigation().state === "loading";
+  const navigation = useNavigation();
+  const page = useMemo(() => pageKey(pathname), [pathname, pageKey]);
+  // Hiding the outlet while a tab loads would blur its focused link.
+  const loadingPage =
+    navigation.state === "loading" && pageKey(navigation.location.pathname) !== page;
   const mainId = loadingPage ? "pending-main" : "main";
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
   const upgrade = useUpgrade().data;
@@ -70,7 +74,6 @@ export function Shell() {
     (upgrade.newer ? `${upgrade.running}, ${upgrade.latest} available` : upgrade.running);
   // On a new page (not a tab of the same one), focus it, so a screen reader
   // starts there and keyboard users don't tab through the sidebar again.
-  const page = pathname.split("/").slice(0, 3).join("/");
   const lastPage = useRef(page);
   useEffect(() => {
     if (page === lastPage.current) return;

@@ -19,7 +19,6 @@ import {
   isNotFound,
   useApp,
   useAppStats,
-  useAppUsage,
   useDeployments,
 } from "@/api/apps";
 import { useProject } from "@/api/projects";
@@ -37,17 +36,12 @@ import { BuildPanel } from "@/apps/BuildPanel";
 import { PortPanel } from "@/apps/PortPanel";
 import { SourcePanel } from "@/apps/SourcePanel";
 import { EnvVars } from "@/apps/EnvVars";
-import {
-  appLooks,
-  AppStatus,
-  DeploymentStatus,
-  largePill,
-  pillClass,
-} from "@/apps/DeploymentStatus";
+import { appLooks, AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
+import { largePill, pillClass } from "@/components/status-pill";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Panel, Table, Td } from "@/components/panel";
@@ -61,7 +55,6 @@ import { useFocusAnchor } from "@/lib/focus-anchor";
 import { CopyButton } from "@/components/copy-button";
 import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
-import { TrafficCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
@@ -70,7 +63,7 @@ import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 const toList = { to: "/projects", label: "Projects" };
 
 // offline: Pantalan can't be reached, so nothing it would act on can be asked for.
-type AppTab = { app: App; offline: boolean };
+export type AppTab = { app: App; offline: boolean };
 
 const useTab = () => useOutletContext<AppTab>();
 
@@ -566,37 +559,6 @@ export function AppLogsTab() {
       app={app}
       liveID={app.deployment_summary.live?.id}
       logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
-    />
-  );
-}
-
-/**
- * The Usage tab: the App's CPU and memory over a range, then its Traffic
- * unless it has no Domain (no Traffic, not zeros), its Deployments marked.
- */
-export function AppUsageTab() {
-  const { app } = useTab();
-  const [range, setRange] = useUsageRange();
-  const usage = useAppUsage(app.id, range);
-  return (
-    <UsageHistory
-      query={usage}
-      range={range}
-      onRange={setRange}
-      noLimit={usage.data?.no_limit}
-      deployments={usage.data?.deployments}
-      more={
-        app.domains.length > 0
-          ? (u) => (
-              <TrafficCharts
-                buckets={u.buckets}
-                step={u.step_seconds}
-                deployments={u.deployments}
-                crashes={u.crashes}
-              />
-            )
-          : undefined
-      }
     />
   );
 }

@@ -12,8 +12,9 @@ import {
 import { useRetryCertificate } from "@/api/domains";
 import { useProjectName } from "@/api/projects";
 import { DeploymentLink } from "@/apps/DeploymentLog";
-import { DeploymentStatus, pillClass } from "@/apps/DeploymentStatus";
+import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
+import { pillClass } from "@/components/status-pill";
 import { nodeLevels } from "@/components/node-level";
 import { formatAge, revisionLabel } from "@/lib/format";
 import { buttonClass } from "@/components/form";

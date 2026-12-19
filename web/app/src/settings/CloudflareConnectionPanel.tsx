@@ -13,8 +13,8 @@ import {
   type CloudflarePermission,
 } from "@/api/generated/domain";
 import { ChevronRight } from "lucide-react";
-import { pillClass } from "@/apps/DeploymentStatus";
-import { zoneOf } from "@/apps/Domains";
+import { pillClass } from "@/components/status-pill";
+import { zoneOf } from "@/dns/zone";
 import { Dialog } from "@/components/dialog";
 import {
   buttonClass,
