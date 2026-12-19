@@ -57,7 +57,7 @@ describe("setting a Node up again", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Set up again" })).toBeVisible();
     expect(window.location.pathname).toBe("/nodes/b1/setup-again");
-    expect(screen.getByLabelText("Host")).toHaveValue("10.0.0.5");
+    expect(await screen.findByLabelText("Host")).toHaveValue("10.0.0.5");
     expect(screen.getByLabelText("SSH port")).toHaveValue("2222");
     expect(screen.getByLabelText("SSH user")).toHaveValue("alice");
     const address = screen.getByLabelText("Address the Node agent connects to");
@@ -87,6 +87,7 @@ describe("setting a Node up again", () => {
 
   it("says a failed setup again left the Node as it was", async () => {
     const view = renderApp("/nodes/b1/setup?again", { api: againApi });
+    await screen.findByRole("log", { name: "Setup log" });
     const stream = view.eventSources.latest("/api/v1/nodes/b1/setup/stream");
     if (!stream) throw new Error("no setup stream opened");
     act(() => stream.open());

@@ -9,23 +9,26 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/poll"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
 // listNodes lists the stored Nodes, each with its status and current
 // host reading, read as the Node overview reads them.
 func (h *handler) listNodes(w http.ResponseWriter, r *http.Request) {
-	nodes, err := h.deps.Nodes.List(r.Context())
+	ctx := r.Context()
+	nodes, err := h.deps.Nodes.List(ctx)
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	out := make([]NodeListItem, 0, len(nodes))
-	for _, n := range nodes {
-		item, _ := h.nodeItem(r.Context(), n)
-		out = append(out, item)
+	out := make([]NodeListItem, len(nodes))
+	poll.For(ctx, len(nodes), func(i int) {
+		out[i], _ = h.nodeItem(ctx, nodes[i])
+	})
+	if ctx.Err() == nil {
+		h.writeJSON(w, http.StatusOK, out)
 	}
-	h.writeJSON(w, http.StatusOK, out)
 }
 
 // getNode reads one Node as the Nodes list has it, with its Docker
@@ -94,7 +97,7 @@ func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, 
 		if h.deps.PublicIP != nil {
 			item.PublicIP = h.deps.PublicIP.IP()
 		}
-		read := h.readNode(ctx)
+		read := h.readNode(ctx, freshDockerSummary)
 		item.Status = read.status()
 		item.Host, item.HostError = read.hostInfo()
 		if item.Host != nil {

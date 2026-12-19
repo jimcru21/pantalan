@@ -375,10 +375,10 @@ describe("an App's page", () => {
     expect(await tabs.findByRole("link", { name: "Deployments 2" })).toBeInTheDocument();
     await user.click(tabs.getByRole("link", { name: "Settings" }));
 
+    expect(await screen.findByRole("region", { name: "General" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/apps/app7/settings");
     expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     expect(tabs.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
-    expect(await screen.findByRole("region", { name: "General" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Recent Deployments" })).not.toBeInTheDocument();
   });
 

@@ -370,6 +370,15 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	return s
 }
 
+// inProcessGET keeps the handler in the test's virtual-time bubble.
+func (s *seam) inProcessGET(ctx context.Context, path string) response {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	r.Header.Set("Authorization", "Bearer "+adminToken)
+	(*s.handler.Load()).ServeHTTP(w, r)
+	return response{status: w.Code, body: w.Body.String()}
+}
+
 // appNode is the Docker of the added App Node with ID id: a fakeRuntime
 // that runs each container through the socket Pantalan serves that
 // Node's Docker on, so through its Node agent's link.

@@ -18,17 +18,13 @@ import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/componen
 import { NameButton } from "@/components/name-button";
 import { ReadError, staleSince } from "@/components/read-error";
 import { Arrive, Loading, Spinner } from "@/components/spinner";
+import { nodeRoles } from "@/lib/node-role";
 import { cn } from "@/lib/utils";
 import { NodeCharts, UsageHistory, useUsageRange } from "@/components/usage-history";
 import { Time } from "@/components/time";
 import { StatusDot, UnknownSince } from "@/overview/NodeSummary";
 import { nodeLevels } from "@/components/node-level";
 import { MetaReserve, NotFoundPage, Page } from "@/shell/Page";
-
-export const nodeRoles: Record<string, string> = {
-  [NodeRoleApp]: "App Node",
-  [NodeRoleBuild]: "Build Node",
-};
 
 const toList = { to: "/nodes", label: "Nodes" };
 

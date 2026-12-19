@@ -98,18 +98,16 @@ var errAppNotRunning = fmt.Errorf("%w: the App isn't running", domain.ErrConflic
 // appStats answers the memory and CPU of the App's live Deployment's
 // container, read as the Database's are.
 func (h *handler) appStats(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	deps, err := h.deps.Deployer.List(ctx, r.PathValue("id"))
+	dep, live, err := h.deps.Deployer.Live(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	live := slices.IndexFunc(deps, func(d domain.Deployment) bool { return d.Status == domain.DeploymentLive })
-	if live < 0 {
+	if !live {
 		h.writeError(w, errAppNotRunning)
 		return
 	}
-	h.writeContainerStats(w, r, deps[live].NodeID, domain.DeploymentLabel, deps[live].ID, errAppNotRunning)
+	h.writeContainerStats(w, r, dep.NodeID, domain.DeploymentLabel, dep.ID, errAppNotRunning)
 }
 
 // writeContainerStats answers the memory and CPU of the running

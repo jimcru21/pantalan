@@ -46,14 +46,28 @@ func (s *Store) ListDeployments(ctx context.Context, appID string) ([]domain.Dep
 		WHERE app_id = ? ORDER BY created_at DESC, id DESC`, appID)
 }
 
+// DeploymentState reads the newest attempt and live presence in one snapshot.
+func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.DeploymentStatus, bool, error) {
+	var newest domain.DeploymentStatus
+	var live bool
+	err := s.db.QueryRowContext(ctx, `SELECT status,
+		EXISTS (SELECT 1 FROM deployments WHERE app_id = ?1 AND status = 'live')
+		FROM deployments WHERE app_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1`, appID).Scan(&newest, &live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, domain.ErrNotFound
+	}
+	return newest, live, err
+}
+
 // LatestDeployments returns the newest deployment of every app that has
 // one, in one query, ordered as ListDeployments would put them first.
 func (s *Store) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
-	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM (
-		SELECT `+deploymentColumns+`, ROW_NUMBER() OVER (
-			PARTITION BY app_id ORDER BY created_at DESC, id DESC) AS newest
-		FROM deployments)
-		WHERE newest = 1`)
+	// shortcut: the all-status index ends at created_at, so the newest
+	// timestamp's ties are scanned until a migration can add id to the index.
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments WHERE id IN (
+		SELECT (SELECT id FROM deployments WHERE app_id = apps.id
+			ORDER BY created_at DESC, id DESC LIMIT 1)
+		FROM apps)`)
 }
 
 // LiveDeployments returns the live deployment of every app that has one,
@@ -82,8 +96,7 @@ func (s *Store) queryDeployments(ctx context.Context, query string, args ...any)
 
 func (s *Store) LiveDeployment(ctx context.Context, appID string) (domain.Deployment, error) {
 	dep, err := scanDeployment(s.db.QueryRowContext(ctx, `SELECT `+deploymentColumns+` FROM deployments
-		WHERE app_id = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
-		appID, string(domain.DeploymentLive)))
+		WHERE app_id = ? AND status = 'live' ORDER BY created_at DESC, id DESC LIMIT 1`, appID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Deployment{}, fmt.Errorf("live deployment for %s: %w", appID, domain.ErrNotFound)
 	}

@@ -49,6 +49,16 @@ a minor release may break the API.
   added back, including on the first Upgrade to this Release. The rules
   for the app proxy, Dashboard and admin tools still follow the settings.
   An Admin who moves SSH to another port opens that port themselves.
+- The Dashboard downloads each page when opened. Sign-in no longer
+  downloads charts or other pages, and a tab left open across an Upgrade
+  offers a reload if it can no longer load a page.
+- The Apps list and App pages poll without reading entire Deployment
+  histories. The Dashboard asks Docker only for matching containers
+  when reading an App's or Database's current Usage. The Node overview
+  and its Containers tab share a recent Docker summary.
+- The Nodes list and Usage collection read several Nodes and Databases
+  at once, so slow responses are less likely to delay other results
+  or cost them Usage points.
 
 ## [0.11.0] - 2026-12-18
 

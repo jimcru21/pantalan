@@ -14,13 +14,14 @@ import {
   Tag,
   type LucideIcon,
 } from "lucide-react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate, useNavigation } from "react-router";
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
 import { Release } from "@/components/release";
 import { Connection } from "@/shell/Connection";
+import { PagePending } from "@/shell/Page";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
@@ -60,6 +61,8 @@ export function Shell() {
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const loadingPage = useNavigation().state === "loading";
+  const mainId = loadingPage ? "pending-main" : "main";
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
   const upgrade = useUpgrade().data;
   const version =
@@ -91,10 +94,10 @@ export function Shell() {
       )}
     >
       <a
-        href="#main"
+        href={`#${mainId}`}
         onClick={(e) => {
           e.preventDefault();
-          document.getElementById("main")?.focus();
+          document.getElementById(mainId)?.focus();
         }}
         className="sr-only rounded-sm bg-card px-3 py-2 font-medium shadow-dialog focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:outline-2 focus:outline-ring"
       >
@@ -203,7 +206,10 @@ export function Shell() {
         </div>
       </aside>
       <div className="min-w-0">
-        <Outlet />
+        {loadingPage && <PagePending mainId={mainId} />}
+        <div hidden={loadingPage}>
+          <Outlet />
+        </div>
       </div>
       {signOut.isError && (
         <div

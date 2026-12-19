@@ -31,7 +31,9 @@ describe("the Node overview", () => {
   it("names the Node in the Overview's header", async () => {
     renderApp("/", { api: overviewApi() });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Overview" }, { timeout: 3000 }),
+    ).toBeVisible();
     const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText("node-1")).toBeInTheDocument();
     expect(top).toHaveTextContent("203.0.113.10 · Linux 6.12.38 · amd64");
@@ -453,7 +455,7 @@ describe("the overview's tabs", () => {
       },
     });
 
-    const tab = screen.getByRole("tab", { name: "Containers" });
+    const tab = await screen.findByRole("tab", { name: "Containers" });
     expect(tab).toHaveAttribute("aria-selected", "true");
     const panel = await screen.findByRole("tabpanel", { name: "Containers" });
     const app = await within(panel).findByRole("row", { name: /pantalan-app1-dep7/ });

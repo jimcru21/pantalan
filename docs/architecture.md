@@ -29,8 +29,9 @@ Inside, the code follows ports & adapters (hexagonal):
                  └───────────────────────────────────────────────────────┘
 ```
 
-Dependency rule: `domain` imports nothing internal. `service` imports only
-`domain`. Adapters import `service` and `domain`, never each other.
+Dependency rule: `domain` imports nothing internal. `service` imports
+`domain` and may use small stdlib-only helpers with no internal imports
+(such as `poll`). Adapters import `service` and `domain`, never each other.
 `internal/pantalan` wires the services and the HTTP handlers from ports,
 runs startup recovery and starts the background workers (ADR 0010); it
 imports `domain`, `service`, `httpapi` and `dashboard`, never an adapter.
@@ -1049,9 +1050,11 @@ The Dashboard's home page shows the Node's health, read by
   Deployment's build runs in Docker, outside Pantalan's cgroup, so its
   heavy work shows in the Node's figures, not Pantalan's.
 - **Docker**: the Engine API on the unix socket (`nodeinfo.Docker`,
-  `net/http` with a unix dialer, no SDK), read on demand per request. Each
-  read starts with `/_ping`, whose `Api-Version` is the version the
-  following calls use, capped at `nodeinfo.MaxAPIVersion`; a failed ping
+  `net/http` with a unix dialer, no SDK), read on demand. The Overview and
+  Containers requests can reuse a successful Docker summary for one
+  second; failed summaries and current container stats aren't reused.
+  Each fresh read starts with `/_ping`, whose `Api-Version` the following
+  calls use, capped at `nodeinfo.MaxAPIVersion`; a failed ping
   is "Docker unreachable". It uses `info`, `containers/json`, one-shot
   `containers/{id}/stats` (at most 8 in flight across all requests),
   `images/json`, `version` and `system/df`, and follows

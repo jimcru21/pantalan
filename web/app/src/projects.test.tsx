@@ -778,11 +778,12 @@ describe("a Project's page", () => {
   });
 
   it("shows a spinner on Delete while it is pending and ignores a second press", async () => {
-    let answer: (r: Response) => void = () => {};
+    const { promise, resolve } = Promise.withResolvers<Response>();
     const { user, calls } = renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, []),
-        "DELETE /api/v1/projects/p1": () => new Promise<Response>((resolve) => (answer = resolve)),
+        "GET /api/v1/projects": () => json<Project[]>([]),
+        "DELETE /api/v1/projects/p1": () => promise,
       },
     });
 
@@ -795,7 +796,8 @@ describe("a Project's page", () => {
     expect(pending).toBeDisabled();
     await user.click(pending);
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);
-    answer(status(204));
+    resolve(status(204));
+    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeVisible();
   });
 
   it("shows why a Project that still has Apps can't be deleted", async () => {

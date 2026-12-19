@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useNavigation } from "react-router";
 import { ApiError } from "@/api/client";
 import { fetchLoginInfo, signIn } from "@/api/sessions";
 import { Spinner } from "@/components/spinner";
@@ -67,6 +67,7 @@ export function SignInPage() {
 function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const opening = useNavigation().state === "loading";
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -82,13 +83,14 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
     onSuccess: () => {
       // Forget what the pages cached before the session ended.
       queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 });
-      void navigate(returnPath(location.search), { replace: true });
+      return navigate(returnPath(location.search), { replace: true });
     },
   });
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    mutation.mutate({ username, password });
+    if (!mutation.isPending && !opening && throttledFor === 0)
+      mutation.mutate({ username, password });
   }
 
   return (
@@ -112,6 +114,7 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
           spellCheck={false}
           required
           autoFocus
+          disabled={opening}
           value={username}
           onChange={(e) => setUsername(e.target.value)}
         />
@@ -124,18 +127,24 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
           className={inputClass}
           autoComplete="current-password"
           required
+          disabled={opening}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
       </Field>
       <button
         type="submit"
-        disabled={mutation.isPending || throttledFor > 0}
+        disabled={mutation.isPending || opening || throttledFor > 0}
         className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-primary px-3.5 py-2.5 font-semibold text-primary-foreground transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70"
       >
         {mutation.isPending && <Spinner />}
         Sign in
       </button>
+      {opening && (
+        <p role="status" className="text-meta text-muted-foreground">
+          Opening the Dashboard…
+        </p>
+      )}
     </form>
   );
 }

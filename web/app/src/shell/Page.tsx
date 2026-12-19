@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { Loading } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { UpgradeBanner } from "@/shell/UpgradeBanner";
 
@@ -19,6 +20,7 @@ export type Crumb = { to: string; label: string };
  * its bottom edge.
  */
 export function Page({
+  mainId = "main",
   title,
   loading,
   mono,
@@ -30,6 +32,7 @@ export function Page({
   tabs,
   children,
 }: {
+  mainId?: string;
   title?: string;
   loading?: string;
   mono?: boolean;
@@ -71,9 +74,9 @@ export function Page({
   );
   return (
     <main
-      id="main"
+      id={mainId}
       tabIndex={-1}
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start outline-none"
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start -outline-offset-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-ring"
     >
       <div
         className={cn(
@@ -137,6 +140,14 @@ function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
  */
 export function ActionsReserve() {
   return <div aria-hidden className="h-[2.375rem] w-[22rem] max-w-full" />;
+}
+
+export function PagePending({ mainId }: { mainId?: string }) {
+  return (
+    <Page mainId={mainId}>
+      <Loading what="this page" />
+    </Page>
+  );
 }
 
 /** The page for an address that names nothing: a heading, why, and a way back. */

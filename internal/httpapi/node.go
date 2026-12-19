@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -60,17 +61,76 @@ type nodeRead struct {
 	dockerErr error
 }
 
-func (h *handler) readNode(ctx context.Context) nodeRead {
+type dockerSummaryPolicy uint8
+
+const (
+	freshDockerSummary dockerSummaryPolicy = iota
+	reuseDockerSummary
+)
+
+func (h *handler) readNode(ctx context.Context, policy dockerSummaryPolicy) nodeRead {
 	var n nodeRead
 	if h.deps.Host != nil {
 		n.host = h.deps.Host.Snapshot()
 	}
-	if h.deps.Docker == nil {
+	switch {
+	case h.deps.Docker == nil:
 		n.dockerErr = errors.New("no Docker configured")
-	} else {
+	case policy == reuseDockerSummary:
+		n.docker, n.dockerErr = h.dockerSummary.get(ctx, h.deps.Docker, h.deps.Now)
+	default:
 		n.docker, n.dockerErr = h.deps.Docker.Summary(ctx)
 	}
 	return n
+}
+
+// sharedDockerSummary belongs to one handler's local Node. Only a
+// successful read satisfies waiters; a failure lets one try again.
+type sharedDockerSummary struct {
+	mu      sync.Mutex
+	pending chan struct{}
+	last    nodeinfo.DockerSummary
+	expires time.Time
+}
+
+func (s *sharedDockerSummary) get(ctx context.Context, docker NodeDocker, now func() time.Time) (nodeinfo.DockerSummary, error) {
+	for {
+		s.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			s.mu.Unlock()
+			return nodeinfo.DockerSummary{}, err
+		}
+		if now().Before(s.expires) {
+			last := s.last
+			s.mu.Unlock()
+			return last, nil
+		}
+		if pending := s.pending; pending != nil {
+			s.mu.Unlock()
+			select {
+			case <-pending:
+				continue
+			case <-ctx.Done():
+				return nodeinfo.DockerSummary{}, ctx.Err()
+			}
+		}
+
+		s.pending = make(chan struct{})
+		s.mu.Unlock()
+		summary, err := docker.Summary(ctx)
+		s.mu.Lock()
+		if err == nil {
+			s.last = summary
+			s.expires = now().Add(time.Second)
+		} else {
+			s.last = nodeinfo.DockerSummary{}
+			s.expires = time.Time{}
+		}
+		close(s.pending)
+		s.pending = nil
+		s.mu.Unlock()
+		return summary, err
+	}
 }
 
 // status is the Node's status as n reads it, by service's rule.
@@ -85,7 +145,7 @@ func (h *handler) node(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	n := h.readNode(r.Context())
+	n := h.readNode(r.Context(), reuseDockerSummary)
 	out := Node{
 		Name:   first.Name,
 		IP:     localIP(r),
