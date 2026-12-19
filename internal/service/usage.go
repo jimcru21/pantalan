@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/poll"
 )
 
 // Usage (see GLOSSARY.md): once a minute, a point for each App and
@@ -260,20 +261,25 @@ func nodePoints(id string, at time.Time, n NodeUsage) []UsagePoint {
 // An added Node's points have its ID as their subject, as the first
 // Node's have NodeSubject, its ID.
 func (u *UsageService) readAddedNodes(ctx context.Context, at time.Time, nodes []domain.Node) []UsagePoint {
-	var points []UsagePoint
-	for _, n := range nodes {
+	reads := make([]*NodeUsage, len(nodes))
+	poll.For(ctx, len(nodes), func(i int) {
+		n := nodes[i]
 		if !n.Added() || !u.deps.Nodes.Connected(n.ID) {
-			continue
+			return
 		}
 		rctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
 		r, err := u.deps.Nodes.Read(rctx, n.ID)
 		cancel()
 		if err != nil {
 			u.deps.Log.Warn("read a Node's usage", "node", n.ID, "err", err)
-			continue
+			return
 		}
-		if r.Usage != nil {
-			points = append(points, nodePoints(n.ID, at, *r.Usage)...)
+		reads[i] = r.Usage
+	})
+	var points []UsagePoint
+	for i, r := range reads {
+		if r != nil {
+			points = append(points, nodePoints(nodes[i].ID, at, *r)...)
 		}
 	}
 	return points
@@ -303,18 +309,22 @@ func (u *UsageService) readsOn(nodes []domain.Node) []string {
 // among nodes (readsOn) counted it: an App moved mid-minute has some on
 // each Node. A Node whose take fails adds none: a gap.
 func (u *UsageService) takeTraffic(ctx context.Context, nodes []domain.Node) map[string]Traffic {
-	traffic := map[string]Traffic{}
-	for _, id := range u.readsOn(nodes) {
-		var taken map[string]Traffic
+	ids := u.readsOn(nodes)
+	taken := make([]map[string]Traffic, len(ids))
+	poll.For(ctx, len(ids), func(i int) {
+		id := ids[i]
 		node, err := u.appNodes.Reach(id)
 		if err == nil {
-			taken, err = node.TakeTraffic(ctx)
+			taken[i], err = node.TakeTraffic(ctx)
 		}
 		if err != nil {
 			u.deps.Log.Warn("take an App Node's traffic", "node", id, "err", err)
-			continue
+			taken[i] = nil
 		}
-		for app, t := range taken {
+	})
+	traffic := map[string]Traffic{}
+	for _, readings := range taken {
+		for app, t := range readings {
 			had := traffic[app]
 			traffic[app] = Traffic{Requests: had.Requests + t.Requests, Errors: had.Errors + t.Errors, P95: max(had.P95, t.P95)}
 		}
@@ -332,20 +342,30 @@ type nodeContainer struct {
 // readContainers reads the containers on the App Nodes among nodes
 // (readsOn). A Node whose read fails is left out: a gap.
 func (u *UsageService) readContainers(ctx context.Context, nodes []domain.Node) []nodeContainer {
-	var read []nodeContainer
-	for _, id := range u.readsOn(nodes) {
+	ids := u.readsOn(nodes)
+	type reading struct {
+		containers []ContainerUsage
+		rt         Runtime
+	}
+	reads := make([]reading, len(ids))
+	poll.For(ctx, len(ids), func(i int) {
+		id := ids[i]
 		_, d, err := u.appNodes.Docker(ctx, id)
 		if err != nil {
 			u.deps.Log.Warn("read usage", "node", id, "err", err)
-			continue
+			return
 		}
 		cs, err := d.Usage.ReadContainers(ctx)
 		if err != nil {
 			u.deps.Log.Warn("read usage", "node", id, "err", err)
-			continue
+			return
 		}
-		for _, c := range cs {
-			read = append(read, nodeContainer{c, d.Runtime})
+		reads[i] = reading{cs, d.Runtime}
+	})
+	var read []nodeContainer
+	for _, r := range reads {
+		for _, c := range r.containers {
+			read = append(read, nodeContainer{c, r.rt})
 		}
 	}
 	return read
@@ -372,7 +392,12 @@ func (u *UsageService) read(ctx context.Context, at time.Time, nodes []domain.No
 	}
 	before := u.before
 	u.before = make(map[string]ContainerUsage, len(read))
-	var points []UsagePoint
+	type query struct {
+		point, db int
+		rt        Runtime
+	}
+	var queries []query
+	points := make([]UsagePoint, 0, len(read))
 	for _, c := range read {
 		subject := c.Database
 		if c.App != "" {
@@ -391,10 +416,15 @@ func (u *UsageService) read(ctx context.Context, at time.Time, nodes []domain.No
 			p.CPU = &cpu
 		}
 		if i := slices.IndexFunc(dbs, func(db domain.Database) bool { return db.ID == c.Database }); i >= 0 {
-			p.Connections, p.DataBytes = u.queryDatabase(ctx, c.rt, dbs[i])
+			queries = append(queries, query{point: len(points), db: i, rt: c.rt})
 		}
 		points = append(points, p)
 	}
+	poll.For(ctx, len(queries), func(i int) {
+		q := queries[i]
+		p := &points[q.point]
+		p.Connections, p.DataBytes = u.queryDatabase(ctx, q.rt, dbs[q.db])
+	})
 	return points
 }
 
