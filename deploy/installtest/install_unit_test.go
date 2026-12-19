@@ -13,6 +13,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,6 +145,90 @@ func assertPrints(t *testing.T, r decisionResult, call, want string) {
 	t.Helper()
 	if got := strings.TrimSuffix(r.Stdout, "\n"); r.Code != 0 || got != want {
 		t.Errorf("%s printed %q and exited %d, want %q; stderr:\n%s", call, got, r.Code, want, r.Stderr)
+	}
+}
+
+func TestExplicitReleaseUsesItsInstallerBeforeChangingTheNode(t *testing.T) {
+	source, err := os.ReadFile(installScript(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const selected = "v1.2.0"
+	const olderInstaller = `#!/bin/sh
+DEFAULT_VERSION=v1.2.0
+printf 'Selected release installer: <%s>\n' "$@"
+`
+	sum := sha256.Sum256([]byte(olderInstaller))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + selected + "/install.sh":
+			fmt.Fprintf(w, "%s", olderInstaller)
+		case "/" + selected + "/SHA256SUMS":
+			fmt.Fprintf(w, "%x  install.sh\n", sum)
+		case "/bad/" + selected + "/install.sh":
+			fmt.Fprintf(w, "%s\necho corrupt installer ran\n", olderInstaller)
+		case "/bad/" + selected + "/SHA256SUMS":
+			fmt.Fprintf(w, "%x  install.sh\n", sum)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	stubs := t.TempDir()
+	for name, stub := range map[string]string{
+		"id":     "#!/bin/sh\necho 0\n",
+		"chown":  "#!/bin/sh\necho 'local installer reached install log' >&2\nexit 97\n",
+		"mktemp": "#!/bin/sh\nexec /usr/bin/mktemp -d \"$TEST_ROOT/pantalan-install.XXXXXX\"\n",
+	} {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, builtIn, origin string
+		piped                 bool
+		want                  string
+		code                  int
+	}{
+		{name: "piped newer installer", builtIn: "v1.3.0", piped: true, want: "Selected release installer: <--admin-user>\nSelected release installer: <Alice>\nSelected release installer: <--version=v1.2.0>\nSelected release installer: <--no-firewall>"},
+		{name: "downloaded newer installer", builtIn: "v1.3.0", want: "Selected release installer: <--version=v1.2.0>"},
+		{name: "downloaded older installer", builtIn: "v1.1.0", want: "Selected release installer: <--version=v1.2.0>"},
+		{name: "matching release doesn't delegate", builtIn: selected, want: "local installer reached install log", code: 97},
+		{name: "unverified installer doesn't run", builtIn: "v1.3.0", origin: "/bad", want: "checksum mismatch for install.sh", code: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := strings.Replace(string(source), "@VERSION@", c.builtIn, 1)
+			script = strings.Replace(script, "LOG_FILE=/var/log/pantalan-install.log", "LOG_FILE="+filepath.Join(dir, "test.log"), 1)
+			flags := []string{"--admin-user", "Alice", "--version=" + selected, "--no-firewall"}
+			args := []string{"-s", "--"}
+			if !c.piped {
+				path := filepath.Join(dir, "install.sh")
+				if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = []string{path}
+			}
+			cmd := exec.Command("dash", append(args, flags...)...)
+			cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"), "TEST_ROOT="+dir, "PANTALAN_RELEASE_BASE_URL="+server.URL+c.origin)
+			if c.piped {
+				cmd.Stdin = strings.NewReader(script)
+			}
+			out, err := cmd.CombinedOutput()
+			code := 0
+			if err != nil {
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) {
+					t.Fatal(err)
+				}
+				code = exit.ExitCode()
+			}
+			assertDecision(t, decisionResult{Stdout: string(out), Code: code}, c.code, c.want)
+			if c.builtIn != selected && (strings.Contains(string(out), "Selected release installer:") != (c.code == 0) ||
+				strings.Contains(string(out), "local installer reached install log")) {
+				t.Errorf("the wrong installer reached execution:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -681,6 +768,8 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 			line:  "ufw active: allows 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443"},
 		{name: "re-run with SSH moved", action: "add", finished: true, ssh: "22 2222", rules: earlierRun,
 			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
+		{name: "re-run with SSH on the old Dashboard port", action: "add", finished: true, dashboard: "9443", ssh: "8443", rules: earlierRun,
+			line: "ufw active: allows SSH 8443, 80, 443, 8444, 9443; added 9443", plan: "9443||"},
 		{name: "re-run with ufw off", action: "leave", finished: true, rules: earlierRun,
 			line: "off, and left so (ufw is inactive); rules unchanged", plan: "||"},
 		{name: "re-run with ufw off and SSH closed, on a new Dashboard port", action: "leave", finished: true, dashboard: "9443", rules: withoutSSH,
@@ -719,6 +808,43 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 			assertDecision(t, r, 0, "FW_LINE="+c.line+"\n")
 			if c.plan != "" {
 				assertDecision(t, r, 0, "PLAN="+c.plan+"\n")
+			}
+		})
+	}
+}
+
+func TestInstallerRefusesToFinishIfAnSSHAllowDisappearsDuringActivation(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing allow=%v", existing), func(t *testing.T) {
+			initial := ""
+			if existing {
+				initial = "ufw allow 22/tcp comment 'admin'"
+			}
+			r := runSourced(t, map[string]string{"/run/.keep": ""}, `
+				DASHBOARD_PORT=8443 SSH_PORTS=22
+				ssh_allow="`+initial+`"
+				flock() { :; }
+				ufw_active() { return 1; }
+				pkg_installed() { return 0; }
+				required_ports_to_open() { :; }
+				ufw_show_added() { printf '%s\n' "$ssh_allow"; }
+				quietly() {
+					case "$*" in
+					"ufw allow 22/tcp comment pantalan-ssh")
+						ssh_allow="ufw allow 22/tcp comment 'pantalan-ssh'" ;;
+					"ufw --force enable")
+						ssh_allow=
+						echo 'ufw is now active' ;;
+					esac
+				}
+				ufw() { echo 'Status: active'; }
+				if (configure_firewall); then
+					echo 'installer reported success'
+				fi
+				test ! -e "$HOST_ROOT$FINISHED_FILE"`)
+			assertDecision(t, r, 0, "ufw is now active", "SSH allow for 22/tcp", "run the installer again")
+			if strings.Contains(r.Stdout, "installer reported success") {
+				t.Error("installer accepted the lost SSH rule")
 			}
 		})
 	}

@@ -737,7 +737,25 @@ check_port() {
 }
 
 # ---------------------------------------------------------------------------
-# Step 2: download and verify the release binary into TMP_DIR.
+# Step 2: download and verify release assets.
+
+# A different Release may not speak this installer's helper protocol.
+# Run its own verified installer before touching the host (even the log).
+run_release_installer() (
+	check_tools
+	ri_dir=$(mktemp -d /tmp/pantalan-install.XXXXXX)
+	trap 'rm -rf "$ri_dir"' EXIT
+	ri_base=$RELEASE_BASE_URL/$VERSION
+	fetch "$ri_base/install.sh" "$ri_dir/install.sh"
+	fetch "$ri_base/SHA256SUMS" "$ri_dir/SHA256SUMS"
+	ri_sum=$(cd "$ri_dir" && sha256sum install.sh)
+	grep -Fxq "$ri_sum" "$ri_dir/SHA256SUMS" ||
+		die "checksum mismatch for install.sh in $VERSION. Nothing was installed."
+	grep -Fxq "DEFAULT_VERSION=$VERSION" "$ri_dir/install.sh" ||
+		die "install.sh from $VERSION doesn't declare that release. Nothing was installed."
+	# Use stdin so the script doesn't suggest retrying from our temporary file.
+	sh -s -- "$@" <"$ri_dir/install.sh"
+)
 
 download_release() {
 	dr_asset=pantalan_${VERSION}_linux_${ARCH}
@@ -1342,6 +1360,15 @@ configure_firewall() {
 # The installed binary shares the Dashboard's ordered rule decision.
 required_ports_to_open() { "$HOST_ROOT$BIN" firewall required-ports "$@"; }
 
+checked_ufw_rules() {
+	ufw_show_added || die "could not read ufw rules; see the error above, then run the installer again."
+}
+
+missing_required_ports() {
+	# shellcheck disable=SC2086 # one word per Required port
+	required_ports_to_open $FW_TARGETS || die "could not verify Required ports; see the error above, then run the installer again."
+}
+
 # plan_firewall works out, from ufw's rules, the changes apply_firewall
 # makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE), the SSH ports then
 # allowed (FW_SSH) and the summary's FW_LINE. It changes nothing.
@@ -1365,10 +1392,9 @@ plan_firewall() {
 		;;
 	esac
 	FW_TARGETS=$(required_firewall_ports)
-	# shellcheck disable=SC2086 # one word per Required port
-	FW_ADD=$(required_ports_to_open $FW_TARGETS) || die "could not verify Required ports; see the error above, then run the installer again."
+	FW_ADD=$(missing_required_ports)
 	FW_ADD=$(port_set "$FW_ADD")
-	pf_rules=$(ufw_show_added) || die "could not read ufw rules; see the error above, then run the installer again."
+	pf_rules=$(checked_ufw_rules)
 	# Rules from an earlier run make this an upgrade or repair, whose
 	# summary says what changed.
 	pf_ours=$(port_set "$(printf '%s\n' "$pf_rules" | rule_ports pantalan)")
@@ -1389,7 +1415,8 @@ plan_firewall() {
 		FW_SSH="$FW_SSH $pf_port"
 	done
 	for pf_port in $pf_ours; do
-		in_list "$pf_port" "$FW_TARGETS" && continue
+		# An old Dashboard port may now be carrying SSH.
+		in_list "$pf_port" "$FW_TARGETS $SSH_PORTS" && continue
 		FW_REMOVE="$FW_REMOVE $pf_port"
 	done
 
@@ -1436,11 +1463,9 @@ apply_firewall() {
 	if [ -n "$FW_REMOVE" ] || [ "$FW_ACTION" = enable ]; then
 		verify_required_ports
 	fi
-	if [ -n "$FW_ADD_SSH" ]; then
-		af_rules=$(ufw_show_added) || die "could not read ufw rules; see the error above, then run the installer again."
-		for af_port in $FW_ADD_SSH; do
-			has_rule "$af_port" "$af_rules" || die "ufw did not add the SSH allow for $af_port/tcp; check ufw's rules, then run the installer again."
-		done
+	if [ -n "$FW_ADD_SSH" ] || { [ "$FW_ACTION" = enable ] && [ -n "$FW_SSH" ]; }; then
+		af_rules=$(checked_ufw_rules)
+		verify_ssh_allows "$af_rules"
 	fi
 	for af_port in $FW_REMOVE; do
 		quietly ufw --force delete allow "$af_port/tcp" comment pantalan
@@ -1452,8 +1477,11 @@ apply_firewall() {
 	fi
 
 	verify_required_ports
+	if [ -n "$FW_REMOVE$FW_SSH" ]; then
+		af_rules=$(checked_ufw_rules)
+		verify_ssh_allows "$af_rules"
+	fi
 	if [ -n "$FW_REMOVE" ]; then
-		af_rules=$(ufw_show_added) || die "could not read ufw rules; see the error above, then run the installer again."
 		af_managed=$(port_set "$(printf '%s\n' "$af_rules" | rule_ports pantalan)")
 		for af_port in $FW_REMOVE; do
 			if in_list "$af_port" "$af_managed"; then
@@ -1468,9 +1496,14 @@ apply_firewall() {
 }
 
 verify_required_ports() {
-	# shellcheck disable=SC2086 # one word per Required port
-	vr_missing=$(required_ports_to_open $FW_TARGETS) || die "could not verify Required ports; see the error above, then run the installer again."
+	vr_missing=$(missing_required_ports)
 	[ -z "$vr_missing" ] || die "ufw still lacks a public allow for Required port(s) $(comma_list "$vr_missing") (TCP); check ufw's rules, then run the installer again."
+}
+
+verify_ssh_allows() {
+	for vs_port in $FW_SSH; do
+		has_rule "$vs_port" "$1" || die "ufw is missing the SSH allow for $vs_port/tcp; check ufw's rules, then run the installer again."
+	done
 }
 
 # in_list WORD LIST: is WORD one of LIST's space-separated words?
@@ -1789,6 +1822,11 @@ main() {
 	exec </dev/null
 	parse_args "$@"
 	require_root "$@"
+	if [ -n "$OPT_VERSION" ] && [ "$OPT_VERSION" != "$DEFAULT_VERSION" ]; then
+		resolve_version
+		run_release_installer "$@"
+		return
+	fi
 	start_log "$@"
 	trap on_exit EXIT
 	trap 'exit 130' INT

@@ -218,10 +218,13 @@ func (System) Delete(ctx context.Context, rule string) error {
 }
 
 // ProfilePorts are the indented lines under "Port:" or "Ports:" in `ufw
-// app info`, which fails for a profile that isn't there.
+// app info`, or none for a profile ufw no longer has.
 func (System) ProfilePorts(ctx context.Context, name string) ([]string, error) {
 	out, err := run(ctx, "ufw", "app", "info", name)
 	if err != nil {
+		if strings.HasSuffix(err.Error(), ": ERROR: Could not find profile '"+name+"'") {
+			return nil, nil
+		}
 		return nil, err
 	}
 	_, list, _ := strings.Cut(strings.Replace(out, "\nPort:\n", "\nPorts:\n", 1), "\nPorts:\n")

@@ -40,8 +40,9 @@ type fakeUFW struct {
 	// envFile is the first Node's pantalan.env, "" on an added one.
 	envFile string
 	// profiles are the ports of ufw's app profiles, by name.
-	profiles map[string][]string
-	sshPorts []int
+	profiles     map[string][]string
+	profileError map[string]error
+	sshPorts     []int
 	// hold, when set, is called as each change starts, and holds it until
 	// it returns.
 	hold func()
@@ -125,7 +126,7 @@ func (u *fakeUFW) Rules(context.Context) ([]string, error) {
 func (u *fakeUFW) ProfilePorts(_ context.Context, name string) ([]string, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.profiles[name], nil
+	return u.profiles[name], u.profileError[name]
 }
 
 func (u *fakeUFW) SSHPorts(context.Context) []int {
@@ -538,6 +539,28 @@ func TestTheRulesThatLetSSHInAreMarked(t *testing.T) {
 		if got.Rules[i].SSH != want {
 			t.Errorf("%s is marked SSH: %v, want %v", got.Rules[i].Text, got.Rules[i].SSH, want)
 		}
+	}
+}
+
+func TestAnUnreadableProfileDoesNotBreakOtherDashboardRules(t *testing.T) {
+	s := newSeam(t)
+	const profile = "deny WebProfile"
+	s.ufw.change(func(u *fakeUFW) {
+		u.profileError = map[string]error{"WebProfile": fmt.Errorf("cannot read profile")}
+	})
+	got := s.firewallWith("ufw "+profile, "ufw allow 443/tcp")
+	if len(got.Rules) != 2 || got.Rules[0].Text != profile || !slices.Equal(got.openPorts(), []int{443}) {
+		t.Fatalf("Firewall lost its rules or known Required access: %+v", got)
+	}
+	if got := s.openPort("node", `{"port":"9000","protocol":"tcp"}`); got.status != http.StatusNoContent {
+		t.Fatalf("opening an unrelated port returned %d %s", got.status, got.body)
+	}
+	if got := s.closeRule("node", got.Rules[0].ID); got.status != http.StatusNoContent {
+		t.Fatalf("removing the unresolved profile rule returned %d %s", got.status, got.body)
+	}
+	got = s.firewallOf("node")
+	if len(got.Rules) != 2 || got.Rules[1].Text != "allow 9000/tcp" {
+		t.Fatalf("Firewall after the changes: %+v", got.Rules)
 	}
 }
 

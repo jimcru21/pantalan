@@ -84,9 +84,7 @@ if [ "$*" = "`+command+`" ]; then
 	exit 1
 fi`)
 				assertFailedNaming(t, r, command, "cannot read ufw rules", "run the installer again")
-				if strings.Contains(r.Output(), "  Install log:") {
-					t.Error("the failed repair reported completion")
-				}
+				assertNoInstallSummary(t, r)
 				assertUfwUnchanged(t, n, before)
 			})
 		}
@@ -98,9 +96,7 @@ fi`)
 			before := sh(t, n, "ufw status; ufw show added")
 			r := installer{}.run(t, n)
 			assertFailedNaming(t, r, "Required port 9443/tcp", deny, "remove that rule")
-			if strings.Contains(r.Output(), "  Install log:") {
-				t.Error("the failed repair reported completion")
-			}
+			assertNoInstallSummary(t, r)
 			assertUfwUnchanged(t, n, before) // includes the old managed Dashboard rule
 			sh(t, n, "ufw delete "+deny+" && ufw delete allow 9443/tcp")
 			operatorBefore := operatorRules(t, n)
@@ -143,6 +139,17 @@ case "$*" in "--force delete allow 8443/tcp"*) exit 0 ;; esac`)
 			if got := operatorRules(t, n); got != operatorBefore {
 				t.Errorf("the repair changed the Admin's rules from\n%s\nto\n%s", operatorBefore, got)
 			}
+
+			// SSH now uses the old Dashboard port. Keep 22 on the fixture's
+			// live SSH listener, and let the installer discover 9443 via sshd -T.
+			sh(t, n, `printf 'Port 22\nPort 9443\n' >/etc/ssh/sshd_config.d/pantalan-test.conf
+				sed -i 's/^PANTALAN_DASHBOARD_ADDR=.*/PANTALAN_DASHBOARD_ADDR=:9445/' /etc/pantalan/pantalan.env`)
+			r = installer{}.run(t, n)
+			if r.Code != 0 {
+				t.Fatalf("the repair with SSH on the old Dashboard port exited %d", r.Code)
+			}
+			assertFirewallLine(t, r.Output(), "ufw active: allows SSH 22, 9443, 80, 443, 8444, 9445; added 9445")
+			assertFirewall(t, n, firewall{Pantalan: []int{80, 8444, 9443, 9445}}, 9445)
 		})
 	})
 }
