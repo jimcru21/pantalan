@@ -1,4 +1,3 @@
-import { isInProgress } from "@/api/apps";
 import type { Deployment } from "@/api/generated/domain";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
@@ -18,7 +17,7 @@ const stepOf = { queued: 0, building: 1, starting: 2 } as Partial<
  * behind it as a list. Nothing shows when none is on its way.
  */
 export function DeploymentsInProgress({ deployments }: { deployments: Deployment[] }) {
-  const [running, ...queue] = deployments.filter((d) => isInProgress(d.status)).reverse();
+  const [running, ...queue] = [...deployments].reverse();
   if (!running) return null;
   const current = stepOf[running.status] ?? 0;
   return (

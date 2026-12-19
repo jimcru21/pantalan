@@ -162,7 +162,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
 
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
   // the Public IP of the App's App Node needs no DNS setup.
-  const ip = app.public_ip;
+  const ip = app.serving_public_ip;
 
   function addDomain(json: AddDomainRequest) {
     add.mutate(json, {
@@ -995,12 +995,12 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
               <Box className="size-4" />
             </span>
             <span className="truncate">{app.name}</span>
-            {app.public_ip && (
+            {app.serving_public_ip && (
               <span
                 title="The Public IP of its App Node, where DNS A records point"
                 className="ml-auto font-mono text-2xs font-normal text-muted-foreground"
               >
-                {app.public_ip}
+                {app.serving_public_ip}
               </span>
             )}
           </div>

@@ -332,6 +332,7 @@ type DeploymentRepository interface {
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
 	GetDeployment(ctx context.Context, id string) (domain.Deployment, error)
 	ListDeployments(ctx context.Context, appID string) ([]domain.Deployment, error)
+	CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error)
 	// DeploymentState returns the latest attempt's status and whether any
 	// deployment is live. It returns domain.ErrNotFound for an empty history.
 	DeploymentState(ctx context.Context, appID string) (newest domain.DeploymentStatus, live bool, err error)

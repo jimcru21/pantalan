@@ -5,6 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { appKeys, retryUnlessAnswered } from "@/api/apps";
+import { cacheApp } from "@/api/app-mutations";
 import type {
   AddVolumeRequest,
   App,
@@ -28,7 +29,7 @@ function useVolumeMutation<T>(appId: string, send: (arg: T) => Promise<App>) {
   return useMutation({
     mutationFn: send,
     onSuccess: (app) => {
-      client.setQueryData(appKeys.app(appId), app);
+      cacheApp(client, app);
       void client.invalidateQueries({ queryKey: appKeys.volumes(appId) });
     },
   });

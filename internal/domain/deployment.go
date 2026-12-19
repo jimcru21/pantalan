@@ -60,3 +60,12 @@ func ValidateRef(ref string) error {
 	}
 	return nil
 }
+
+// AppDeployments is the current view of an App's Deployments, without its history.
+type AppDeployments struct {
+	Recent   []Deployment `json:"recent"` // At most three, newest first; first is the newest attempt.
+	Live     *Deployment  `json:"live,omitempty"`
+	Active   []Deployment `json:"active"` // Every queued, building or starting attempt, newest first.
+	Total    int          `json:"total"`
+	RunState AppRunState  `json:"-"`
+}

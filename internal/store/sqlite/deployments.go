@@ -46,6 +46,51 @@ func (s *Store) ListDeployments(ctx context.Context, appID string) ([]domain.Dep
 		WHERE app_id = ? ORDER BY created_at DESC, id DESC`, appID)
 }
 
+// CurrentDeployments reads only the indexed recent, live and active rows.
+func (s *Store) CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH
+		recent AS (
+			SELECT id FROM deployments WHERE app_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 3
+		),
+		live AS (
+			SELECT id FROM deployments WHERE app_id = ?1 AND status = 'live'
+			ORDER BY created_at DESC, id DESC LIMIT 1
+		),
+		current AS (
+			SELECT id, 0 AS kind FROM recent
+			UNION ALL SELECT id, 1 FROM live
+			UNION ALL SELECT id, 2 FROM deployments INDEXED BY active_deployments_by_app
+				WHERE app_id = ?1 AND status IN ('queued', 'building', 'starting')
+		)
+		SELECT `+deploymentColumns+`, kind,
+			(SELECT deployment_count FROM apps WHERE id = ?1),
+			(SELECT run_state FROM apps WHERE id = ?1)
+		FROM current JOIN deployments USING (id)
+		ORDER BY kind, created_at DESC, id DESC`, appID)
+	if err != nil {
+		return domain.AppDeployments{}, err
+	}
+	defer rows.Close()
+
+	out := domain.AppDeployments{Recent: []domain.Deployment{}, Active: []domain.Deployment{}}
+	for rows.Next() {
+		var kind int
+		dep, err := scanDeployment(rows, &kind, &out.Total, &out.RunState)
+		if err != nil {
+			return domain.AppDeployments{}, err
+		}
+		switch kind {
+		case 0:
+			out.Recent = append(out.Recent, dep)
+		case 1:
+			out.Live = &dep
+		case 2:
+			out.Active = append(out.Active, dep)
+		}
+	}
+	return out, rows.Err()
+}
+
 // DeploymentState reads the newest attempt and live presence in one snapshot.
 func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.DeploymentStatus, bool, error) {
 	var newest domain.DeploymentStatus
@@ -103,7 +148,7 @@ func (s *Store) LiveDeployment(ctx context.Context, appID string) (domain.Deploy
 	return dep, err
 }
 
-func scanDeployment(row scanner) (domain.Deployment, error) {
+func scanDeployment(row scanner, extra ...any) (domain.Deployment, error) {
 	var (
 		dep        domain.Deployment
 		status     string
@@ -112,9 +157,10 @@ func scanDeployment(row scanner) (domain.Deployment, error) {
 		startedAt  sql.NullString
 		finishedAt sql.NullString
 	)
-	if err := row.Scan(&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
+	dest := [...]any{&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID); err != nil {
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, nil}
+	if err := row.Scan(append(dest[:len(dest)-1], extra...)...); err != nil {
 		return domain.Deployment{}, err
 	}
 	dep.Status = domain.DeploymentStatus(status)

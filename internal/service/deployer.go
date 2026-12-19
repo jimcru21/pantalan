@@ -747,6 +747,11 @@ func (d *Deployer) List(ctx context.Context, appID string) ([]domain.Deployment,
 	return d.deps.Deployments.ListDeployments(ctx, appID)
 }
 
+// Current reads the newest, live and active Deployments and total in one snapshot.
+func (d *Deployer) Current(ctx context.Context, appID string) (domain.AppDeployments, error) {
+	return d.deps.Deployments.CurrentDeployments(ctx, appID)
+}
+
 // Live returns the live Deployment of an existing App, if any.
 func (d *Deployer) Live(ctx context.Context, appID string) (domain.Deployment, bool, error) {
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {

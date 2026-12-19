@@ -1,6 +1,11 @@
 // The Apps API (GET /api/v1/apps and an App's own routes), as TanStack
 // queries. Apps are addressed by ID: names aren't unique.
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  replaceEqualDeep,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
 import {
   type AppState,
@@ -65,9 +70,8 @@ export function retryUnlessAnswered(failures: number, err: Error): boolean {
 
 /**
  * One App, by ID. An unknown ID fails at once with a 404 (isNotFound).
- * Polled every 5 s, like a Database, so its page notices when Pantalan
- * can't be reached; every 3 s while a Domain's Certificate is pending, so
- * it turns issued or failed on screen. No retries: the next poll is the retry.
+ * Polled every 2 s while any Deployment is active, otherwise every 3 s
+ * for pending Certificates or 5 s. The next poll retries a failed read.
  */
 export function useApp(appId: string) {
   const client = useQueryClient();
@@ -77,42 +81,57 @@ export function useApp(appId: string) {
     initialData: () =>
       client.getQueryData<AppListItem[]>(appKeys.list)?.find((a) => a.id === appId),
     initialDataUpdatedAt: () => client.getQueryState(appKeys.list)?.dataUpdatedAt,
-    queryFn: () => request<App>(appPaths.app(appId)),
+    queryFn: async ({ signal }) => {
+      const result = await request<App>(appPaths.app(appId), { signal });
+      if (signal.aborted) return result;
+      const before = client.getQueryData<App>(appKeys.app(appId))?.deployment_summary;
+      const after = replaceEqualDeep(before, result.deployment_summary);
+      if (before && after && before !== after) {
+        const active = new Set(after.active.map((d) => d.id));
+        const liveChanged = before.live?.id !== after.live?.id;
+        if (liveChanged || before.active.some((d) => !active.has(d.id))) {
+          refreshAppDeployments(client, appId, { fromApp: true });
+        } else {
+          void client.invalidateQueries({ queryKey: appKeys.deployments(appId), exact: true });
+        }
+        if (liveChanged) {
+          void client.invalidateQueries({ queryKey: appKeys.stats(appId), exact: true });
+        }
+      }
+      return result;
+    },
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.domains.some((d) => d.certificate.status === CertificatePending)
+    refetchInterval: (query) => {
+      if (query.state.data?.deployment_summary?.active.length) return statusPollMs;
+      return query.state.data?.domains.some((d) => d.certificate.status === CertificatePending)
         ? 3_000
-        : 5_000,
+        : 5_000;
+    },
   });
   return useKeptError(query);
 }
 
-/**
- * An App's Deployments, newest first. Polled every 2 s while any of them is
- * on its way (queued, building or starting), so status moves on screen;
- * once all are final the polling stops. When one that was on its way
- * finishes, the App and the Apps list are read again, as their state may
- * have changed with it.
- */
+// Refresh the observers affected by a Deployment action or completion, without
+// fetching inactive history. Skip the observer that already saw the change.
+export function refreshAppDeployments(
+  client: QueryClient,
+  appId: string,
+  { fromApp = false, deploymentId }: { fromApp?: boolean; deploymentId?: string } = {},
+) {
+  if (!fromApp) void client.invalidateQueries({ queryKey: appKeys.app(appId), exact: true });
+  void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
+  void client.invalidateQueries({
+    queryKey: appKeys.deployments(appId),
+    predicate: ({ queryKey }) => !deploymentId || queryKey[3] !== deploymentId,
+  });
+}
+
+// Full history is observed only on the Deployments tab, not used as current state.
 export function useDeployments(appId: string) {
-  const queryClient = useQueryClient();
   return useQuery({
     queryKey: appKeys.deployments(appId),
-    queryFn: async () => {
-      const before = queryClient.getQueryData<Deployment[]>(appKeys.deployments(appId));
-      const deployments = await request<Deployment[]>(appPaths.deployments(appId));
-      const finished = (d: Deployment) =>
-        !isInProgress(d.status) &&
-        before?.some((b) => b.id === d.id && isInProgress(b.status)) === true;
-      if (deployments.some(finished)) {
-        void queryClient.invalidateQueries({ queryKey: appKeys.app(appId), exact: true });
-        void queryClient.invalidateQueries({ queryKey: appKeys.list, exact: true });
-      }
-      return deployments;
-    },
+    queryFn: ({ signal }) => request<Deployment[]>(appPaths.deployments(appId), { signal }),
     retry: retryUnlessAnswered,
-    refetchInterval: (query) =>
-      query.state.data?.some((d) => isInProgress(d.status)) ? statusPollMs : false,
   });
 }
 

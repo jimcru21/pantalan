@@ -18,6 +18,9 @@ type App struct {
 	// Domains' A records must point at; missing while it is unknown, and
 	// in the list of Apps.
 	PublicIP string `json:"public_ip,omitempty"`
+	// DeploymentSummary and ServingPublicIP are supplied by GET of one App.
+	DeploymentSummary *domain.AppDeployments `json:"deployment_summary,omitempty" tstype:"domain.AppDeployments"`
+	ServingPublicIP   string                 `json:"serving_public_ip,omitempty"`
 }
 
 func appOf(a domain.App, state domain.AppState) App {

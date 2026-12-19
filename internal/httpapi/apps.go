@@ -48,12 +48,33 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
-	app, err := h.deps.Apps.Get(r.Context(), r.PathValue("id"))
+	ctx := r.Context()
+	app, err := h.deps.Apps.Get(ctx, r.PathValue("id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	h.writeApp(w, r, http.StatusOK, app)
+	current, err := h.deps.Deployer.Current(ctx, app.ID)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	var newest *domain.Deployment
+	if len(current.Recent) > 0 {
+		newest = &current.Recent[0]
+	}
+	app.RunState = current.RunState
+	out := appOf(app, app.State(newest, current.Live != nil))
+	out.DeploymentSummary = &current
+	p, err := h.deps.Projects.Get(ctx, app.ProjectID)
+	if err == nil {
+		out.PublicIP = h.deps.AppNodes.PublicIP(ctx, p.NodeID)
+	}
+	out.ServingPublicIP = out.PublicIP
+	if current.Live != nil && (err != nil || current.Live.NodeID != p.NodeID) {
+		out.ServingPublicIP = h.deps.AppNodes.PublicIP(ctx, current.Live.NodeID)
+	}
+	h.writeJSON(w, http.StatusOK, out)
 }
 
 // writeApp answers app as every App response shows it, with its state
@@ -77,7 +98,12 @@ func (h *handler) appAction(action func(ctx context.Context, id string) error) h
 			h.writeError(w, err)
 			return
 		}
-		h.getApp(w, r)
+		app, err := h.deps.Apps.Get(r.Context(), r.PathValue("id"))
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		h.writeApp(w, r, http.StatusOK, app)
 	}
 }
 

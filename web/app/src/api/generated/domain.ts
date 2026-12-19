@@ -615,6 +615,15 @@ export interface Deployment {
    */
   node_id?: string;
 }
+/**
+ * AppDeployments is the current view of an App's Deployments, without its history.
+ */
+export interface AppDeployments {
+  recent: Deployment[]; // At most three, newest first; first is the newest attempt.
+  live?: Deployment;
+  active: Deployment[]; // Every queued, building or starting attempt, newest first.
+  total: number /* int */;
+}
 
 //////////
 // source: firewall.go

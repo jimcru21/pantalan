@@ -104,7 +104,8 @@ describe("the Deploy button", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const server = deploymentsServer(app, [live]);
     const { user, calls } = renderApp("/apps/app7", { api: server.api });
-    const listed = () => calls.filter((c) => c.path === "/api/v1/apps/app7/deployments").length;
+    const historyReads = () =>
+      calls.filter((c) => c.method === "GET" && c.path === "/api/v1/apps/app7/deployments").length;
 
     await user.click(await screen.findByRole("button", { name: "Deploy" }));
     await screen.findByRole("region", { name: "Deployment in progress" });
@@ -130,10 +131,8 @@ describe("the Deploy button", () => {
     expect(rows("Recent Deployments")[1]).toHaveTextContent(/dep-1.*Live|Live.*dep-1/);
     expect(screen.getByRole("region", { name: "Live Deployment" })).toHaveTextContent("2222222");
 
-    // Every Deployment is final: no more polling.
-    const settled = listed();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(listed()).toBe(settled);
+    expect(historyReads()).toBe(0);
   });
 
   it("says why when the server refuses the deploy", async () => {

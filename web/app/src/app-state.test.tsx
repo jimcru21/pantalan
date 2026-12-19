@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { App } from "@/api/generated/httpapi";
 import { appPageApi } from "@/test/app-fixtures";
-import { aDeployment, anApp } from "@/test/fixtures";
+import { aDeployment, anApp, appWithDeployments } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { renderApp } from "@/test/render";
 
@@ -17,7 +17,7 @@ const live = aDeployment({ id: "dep1", app_id: "app7" });
 function stateApi(fields: Partial<App> = {}, deployments = [live]): Api {
   let current: App = { ...app, ...fields };
   const api = appPageApi(current, deployments);
-  api["GET /api/v1/apps/app7"] = () => json<App>(current);
+  api["GET /api/v1/apps/app7"] = () => json<App>(appWithDeployments(current, deployments));
   const action = (state: App["state"]) => () => json<App>((current = { ...current, state }));
   api["POST /api/v1/apps/app7/stop"] = action("stopped");
   api["POST /api/v1/apps/app7/start"] = action("running");
@@ -203,7 +203,7 @@ describe("an App's Stop and Start", () => {
   it("still marks the live Deployment Live in the history while stopped", async () => {
     await openPage("/apps/app7/deployments", stateApi({ state: "stopped" }));
 
-    const history = screen.getByRole("region", { name: "Deployments" });
+    const history = await screen.findByRole("region", { name: "Deployments" });
     expect(within(history).getAllByRole("row")[1]).toHaveTextContent("Live");
   });
 

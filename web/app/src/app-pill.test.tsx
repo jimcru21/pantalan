@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Deployment, DeploymentStatus } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
-import { aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDeployment, anApp, aProject, appWithDeployments } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { projectPageApi } from "@/test/project-fixtures";
@@ -96,8 +96,8 @@ describe("an App's pill", () => {
         deployments: [aDeployment({ id: "dep1", app_id: "app7", status: "building" })],
       };
       const api = appPageApi(current.app, current.deployments);
-      api["GET /api/v1/apps/app7"] = () => json<App>(current.app);
-      api["GET /api/v1/apps/app7/deployments"] = () => json<Deployment[]>(current.deployments);
+      api["GET /api/v1/apps/app7"] = () =>
+        json<App>(appWithDeployments(current.app, current.deployments));
       renderApp("/apps/app7", { api });
       const title = await screen.findByRole("heading", { level: 1, name: "shop" });
       await waitFor(() => expect(pills(title.parentElement!)).toEqual(["Deploying"]));

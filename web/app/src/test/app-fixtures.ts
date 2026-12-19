@@ -11,7 +11,7 @@ import type {
   Node,
   NodeListItem,
 } from "@/api/generated/httpapi";
-import { aDeployment, anApp, aProject } from "./fixtures";
+import { aDeployment, anApp, aProject, appWithDeployments } from "./fixtures";
 import { json, type Api } from "./network";
 import { aNode, anAppNode } from "./node-fixtures";
 import { renderApp } from "./render";
@@ -47,7 +47,7 @@ export function appPageApi(
   return {
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
     "GET /api/v1/projects": () => json<Project[]>([project]),
-    [`GET /api/v1/apps/${app.id}`]: () => json<App>(app),
+    [`GET /api/v1/apps/${app.id}`]: () => json<App>(appWithDeployments(app, deployments)),
     [`GET /api/v1/apps/${app.id}/deployments`]: () => json<Deployment[]>(deployments),
     [`GET /api/v1/apps/${app.id}/stats`]: () =>
       json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20, cpu: 0.125 }),
