@@ -34,6 +34,7 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 	items := make([]AppListItem, len(apps))
 	for i, app := range apps {
 		facts := latest[app.ID]
+		app.RunState = facts.RunState
 		items[i] = AppListItem{App: appOf(app, app.State(facts.Newest, facts.HasLive)), Links: domain.Links(app, apps, dbs), LatestDeployment: facts.Newest}
 	}
 	h.writeJSON(w, http.StatusOK, items)
@@ -58,13 +59,13 @@ func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
 	app.RunState = current.RunState
 	out := appOf(app, app.State(newest, current.Live != nil))
 	out.DeploymentSummary = &current
-	p, err := h.deps.Projects.Get(ctx, app.ProjectID)
-	if err == nil {
-		out.PublicIP = h.deps.AppNodes.PublicIP(ctx, p.NodeID)
-	}
-	out.ServingPublicIP = out.PublicIP
-	if current.Live != nil && (err != nil || current.Live.NodeID != p.NodeID) {
-		out.ServingPublicIP = h.deps.AppNodes.PublicIP(ctx, current.Live.NodeID)
+	servingNode := h.deps.Serving.Node(ctx, app)
+	out.ServingPublicIP = h.deps.AppNodes.PublicIP(ctx, servingNode)
+	if p, err := h.deps.Projects.Get(ctx, app.ProjectID); err == nil {
+		out.PublicIP = out.ServingPublicIP
+		if p.NodeID != servingNode {
+			out.PublicIP = h.deps.AppNodes.PublicIP(ctx, p.NodeID)
+		}
 	}
 	h.writeJSON(w, http.StatusOK, out)
 }

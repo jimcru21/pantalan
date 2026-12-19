@@ -4,7 +4,6 @@ import {
   BuildImage,
   EngineMariaDB,
   EnginePostgreSQL,
-  type Deployment,
   type DeploymentStatus,
   type Project,
 } from "@/api/generated/domain";
@@ -17,7 +16,14 @@ import type {
   ProjectSettings,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
-import { aDatabase, aDeployment, aDomain, aProject, aRedisDatabase } from "@/test/fixtures";
+import {
+  aDatabase,
+  aDeployment,
+  aDomain,
+  aProject,
+  aRedisDatabase,
+  appWithDeployments,
+} from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { openAddChoice, projectPageApi, projectsListApi } from "@/test/project-fixtures";
@@ -416,25 +422,27 @@ describe("a Project's page", () => {
   });
 
   it("says what a failed App's error means on its card, and opens its Deployment Log from there", async () => {
+    const failed = aDeployment({
+      id: "dep-bad",
+      app_id: "a2",
+      status: "failed",
+      error:
+        "build: docker buildx build --tag pantalan/a2:dep-bad --load /var/lib/pantalan/builds/dep-bad: exit status 1",
+    });
+    const workerApp = anAppListItem({
+      id: "a2",
+      project_id: "p1",
+      name: "worker",
+      state: "failed",
+      latest_deployment: failed,
+    });
     const { user } = renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, [
           anAppListItem({ id: "a1", project_id: "p1", name: "web" }),
-          anAppListItem({
-            id: "a2",
-            project_id: "p1",
-            name: "worker",
-            latest_deployment: aDeployment({
-              id: "dep-bad",
-              app_id: "a2",
-              status: "failed",
-              error:
-                "build: docker buildx build --tag pantalan/a2:dep-bad --load /var/lib/pantalan/builds/dep-bad: exit status 1",
-            }),
-          }),
+          workerApp,
         ]),
-        // The dialog asks the App's Deployments whether one is still live.
-        "GET /api/v1/apps/a2/deployments": () => json<Deployment[]>([]),
+        "GET /api/v1/apps/a2": () => json(appWithDeployments(workerApp, [failed])),
       },
     });
 
@@ -449,6 +457,7 @@ describe("a Project's page", () => {
 
     const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
     expect(within(dialog).getByRole("log", { name: "Deployment Log" })).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent(/The App is still up/);
   });
 
   it("shows an Image App's card: its Source, Internal name, Image and digest", async () => {

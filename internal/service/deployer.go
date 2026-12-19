@@ -839,7 +839,7 @@ func (d *Deployer) LiveApps(ctx context.Context) (map[string]bool, error) {
 	return live, nil
 }
 
-// Latest returns each deployed App's newest attempt and live presence, by App ID.
+// Latest returns each deployed App's newest attempt, live presence and run state, by App ID.
 func (d *Deployer) Latest(ctx context.Context) (map[string]domain.AppDeploymentFacts, error) {
 	return d.deps.Deployments.LatestDeployments(ctx)
 }

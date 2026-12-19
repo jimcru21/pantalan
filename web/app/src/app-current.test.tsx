@@ -2,7 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Deployment } from "@/api/generated/domain";
 import { appPageApi } from "@/test/app-fixtures";
-import { aDeployment, anApp, appWithDeployments } from "@/test/fixtures";
+import { aDeployment, aDomain, anApp, appWithDeployments } from "@/test/fixtures";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
 
@@ -103,6 +103,46 @@ describe("reading the current App", () => {
     await act(() => vi.advanceTimersByTimeAsync(1_100));
     expect(await screen.findByRole("alert")).toHaveTextContent("storage unavailable");
     expect(screen.queryByText("Not deployed yet.")).not.toBeInTheDocument();
+  });
+
+  it("replaces a slow first history response when a Deployment ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const queued = attempt("queued", "queued");
+    let rows = [queued, live];
+    const stale = Promise.withResolvers<Response>();
+    let first = true;
+    const api = appPageApi(app, rows);
+    api[`GET ${base}`] = () => json(appWithDeployments(app, rows));
+    api[`GET ${historyPath}`] = () => {
+      if (!first) return json(rows);
+      first = false;
+      return stale.promise;
+    };
+    const { calls } = renderApp("/apps/app7/deployments", { api });
+    await screen.findByRole("link", { name: "Deployments 2" });
+    expect(calls.filter(({ path }) => path === historyPath)).toHaveLength(1);
+
+    rows = [{ ...queued, status: "cancelled" }, live];
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await act(async () => stale.resolve(json([queued, live])));
+    const history = await screen.findByRole("region", { name: "Deployments" });
+    expect(within(history).getByText("Cancelled")).toBeInTheDocument();
+    expect(within(history).queryByText("Queued")).not.toBeInTheDocument();
+  });
+
+  it("reports the three-second retry cadence while a Certificate is pending", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const current = {
+      ...app,
+      domains: [aDomain({ certificate: { status: "pending" } })],
+    };
+    const api = appPageApi(current);
+    renderApp("/apps/app7", { api });
+    await screen.findByRole("region", { name: "Recent Deployments" });
+
+    api[`GET ${base}`] = () => json({ error: "storage unavailable" }, { status: 500 });
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByText(/every 3 s/)).toBeInTheDocument();
   });
 
   it("refreshes visible history after work ends and leaves it alone after leaving the tab", async () => {

@@ -89,6 +89,33 @@ func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 	checkNode(replacement, ip, "203.0.113.20", s.appNodeDocker(node), s.appNode(node), 256, "replacement Node\n")
 }
 
+func (c *countedDeployments) SaveDeployment(ctx context.Context, d domain.Deployment) error {
+	if d.Status == domain.DeploymentSuperseded {
+		if f := c.beforeRetireSave.Swap(nil); f != nil {
+			(*f)()
+		}
+	}
+	return c.Store.SaveDeployment(ctx, d)
+}
+
+func TestCurrentAppShowsTheServingNodeBeforeTheReplacementIsRecordedLive(t *testing.T) {
+	s := newSeam(t)
+	s.publicIP.set("198.51.100.7")
+	app, _, agent, _ := s.midMove()
+	agent.publicIP.set("203.0.113.20")
+	check := func() {
+		got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+		if got.status != http.StatusOK || field(t, got, "serving_public_ip") != "203.0.113.20" {
+			t.Errorf("GET after Serving switched but before the replacement was recorded live = %d %q", got.status, got.body)
+		}
+	}
+	s.deploymentReads.beforeRetireSave.Store(&check)
+	s.runQueued()
+	if s.deploymentReads.beforeRetireSave.Load() != nil {
+		t.Fatal("the previous Deployment was never retired")
+	}
+}
+
 func TestCurrentAppKeepsRecentLiveAndActiveFactsWithoutReadingHistory(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("shop")

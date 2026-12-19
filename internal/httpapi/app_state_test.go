@@ -150,7 +150,9 @@ type countedDeployments struct {
 	// afterProjectRead, when set, runs once, just after the next Project
 	// read: a test's way in to a request under way.
 	afterProjectRead atomic.Pointer[func()]
+	beforeLatestRead atomic.Pointer[func()]
 	afterLatestRead  atomic.Pointer[func()]
+	beforeRetireSave atomic.Pointer[func()]
 }
 
 func (c *countedDeployments) GetProject(ctx context.Context, id string) (domain.Project, error) {
@@ -184,6 +186,9 @@ func (c *countedDeployments) LatestDeployments(ctx context.Context) (map[string]
 	c.reads.Add(1)
 	if c.failPolling.Load() {
 		return nil, errors.New("deployment storage unavailable")
+	}
+	if f := c.beforeLatestRead.Swap(nil); f != nil {
+		(*f)()
 	}
 	facts, err := c.Store.LatestDeployments(ctx)
 	if f := c.afterLatestRead.Swap(nil); f != nil {
@@ -266,6 +271,27 @@ func TestListingAppsKeepsNewestAndLivePresenceTogether(t *testing.T) {
 	}
 	check(s.listApps(withToken(adminToken)), false)
 	check(s.listApps(withToken(adminToken)), true)
+}
+
+func TestListingAppsDoesNotPairAReplacementWithTheOldStoppedState(t *testing.T) {
+	s := newSeam(t)
+	app, _ := s.liveApp("shop")
+	s.appAction(app, "stop")
+	s.clock.advance(time.Second)
+	replacement := s.deploy(app, "")
+	transition := s.runQueued
+	s.deploymentReads.beforeLatestRead.Store(&transition)
+
+	got := s.listApps(withToken(adminToken))
+	if len(got) != 1 || got[0].LatestDeployment == nil {
+		t.Fatalf("GET during replacement = %+v, want the App and its newest Deployment", got)
+	}
+	a, latest := got[0], got[0].LatestDeployment
+	if latest.ID != replacement ||
+		!(latest.Status == "queued" && a.State == "stopped" ||
+			latest.Status == "live" && a.State == "running") {
+		t.Errorf("GET during replacement = %s/%s/%s; want queued/stopped or live/running for %s", latest.ID, latest.Status, a.State, replacement)
+	}
 }
 
 func TestListingAppsDoesNotReadFinishedHistory(t *testing.T) {

@@ -616,7 +616,7 @@ export interface Deployment {
   node_id?: string;
 }
 /**
- * AppDeploymentFacts holds the newest attempt and live presence from one snapshot.
+ * AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.
  */
 export interface AppDeploymentFacts {
   Newest?: Deployment;

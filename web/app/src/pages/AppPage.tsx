@@ -13,6 +13,7 @@ import type { App } from "@/api/generated/httpapi";
 import { useAppAction, useDismissAppOutOfMemory } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import {
+  appPollMs,
   hasLiveDeployment,
   isEarlier,
   isNotFound,
@@ -83,6 +84,7 @@ export function AppPage() {
   const { appId = "" } = useParams();
   const app = useApp(appId);
   const project = useProject(app.data?.project_id ?? "");
+  const every = `${appPollMs(app.data) / 1_000} s`;
 
   if (isNotFound(app.error)) {
     return <AppNotFound appId={appId} />;
@@ -97,7 +99,7 @@ export function AppPage() {
         tabs={<Tabs label="App" tabs={appTabs(appId)} />}
       >
         {app.error ? (
-          <ReadError query={app} what="the App" every="5 s" />
+          <ReadError query={app} what="the App" every={every} />
         ) : (
           <Loading what="the App" />
         )}
@@ -162,7 +164,7 @@ export function AppPage() {
       }
       tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments)} />}
     >
-      <ReadError query={app} what="the App" every={deployments?.active.length ? "2 s" : "5 s"} />
+      <ReadError query={app} what="the App" every={every} />
       <Arrive>
         <Outlet context={{ app: app.data, offline: off } satisfies AppTab} />
       </Arrive>

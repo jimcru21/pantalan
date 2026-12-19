@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { isEarlier, useApp } from "@/api/apps";
 import { AppStateRunning, type Deployment, DeploymentFailed } from "@/api/generated/domain";
+import type { App } from "@/api/generated/httpapi";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { isCancellable } from "@/api/deployments";
 import { appPaths } from "@/api/paths";
@@ -154,19 +155,14 @@ export function DeploymentLink({
 }
 
 function Failure({ id, deployment: d }: { id: string; deployment: Deployment }) {
-  const app = useApp(d.app_id).data;
-  const live = app?.state === AppStateRunning ? app.deployment_summary?.live : undefined;
+  const app = useApp(d.app_id, { fastPoll: false });
   return (
     <div
       id={id}
       className="mx-5 mb-3.5 rounded-sm border border-destructive/40 bg-destructive-soft px-3.5 py-3"
     >
       <b className="block font-semibold text-destructive">{d.error || "The Deployment failed."}</b>
-      {live && (
-        <span className="mt-0.5 block">
-          <StillServing live={live} />
-        </span>
-      )}
+      <ServingAfterFailure app={app} className="mt-0.5 block" />
     </div>
   );
 }
@@ -185,10 +181,20 @@ function NotYet() {
   return <span className="text-muted-foreground">–</span>;
 }
 
-// A failed Deployment never takes the App down: the live one keeps serving.
-export function StillServing({ live }: { live: Deployment }) {
+export function ServingAfterFailure({
+  app,
+  className,
+}: {
+  app: { data: App | undefined; error: Error | null };
+  className: string;
+}) {
+  if (app.error) {
+    return <span className={className}>Couldn't check whether the App is still up.</span>;
+  }
+  const live = app.data?.state === AppStateRunning ? app.data.deployment_summary?.live : undefined;
+  if (!live) return null;
   return (
-    <>
+    <span className={className}>
       The App is still up: Deployment{" "}
       <Link
         to={`/apps/${encodeURIComponent(live.app_id)}/deployments/${encodeURIComponent(live.id)}`}
@@ -197,6 +203,6 @@ export function StillServing({ live }: { live: Deployment }) {
       </Link>{" "}
       ({live.ref}
       {live.commit && <> at {formatRevision(live.commit)}</>}) is still live.
-    </>
+    </span>
   );
 }

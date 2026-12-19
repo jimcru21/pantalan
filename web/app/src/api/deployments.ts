@@ -11,9 +11,6 @@ import {
 } from "@/api/apps";
 import { appPaths } from "@/api/paths";
 
-export const deploymentKey = (appId: string, id: string) =>
-  [...appKeys.deployments(appId), id] as const;
-
 /**
  * One of an App's Deployments, by ID. Polled every 2 s while it's queued,
  * building or starting; the polling stops once it's live, failed,
@@ -22,7 +19,7 @@ export const deploymentKey = (appId: string, id: string) =>
  */
 export function useDeployment(appId: string, id: string) {
   const client = useQueryClient();
-  const key = deploymentKey(appId, id);
+  const key = appKeys.deployment(appId, id);
   return useQuery({
     queryKey: key,
     queryFn: async ({ signal }) => {
@@ -57,7 +54,7 @@ export function useDeploy(appId: string) {
         { method: "POST" },
       ),
     onSuccess: (dep) => {
-      client.setQueryData(deploymentKey(appId, dep.id), dep);
+      client.setQueryData(appKeys.deployment(appId, dep.id), dep);
       refreshAppDeployments(client, appId, { deploymentId: dep.id });
     },
   });
@@ -77,8 +74,10 @@ export function useCancelDeployment(appId: string, id: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: () => request<Deployment>(appPaths.cancel(appId, id), { method: "POST" }),
-    onSuccess: (dep) => {
-      client.setQueryData(deploymentKey(appId, id), dep);
+    onSuccess: async (dep) => {
+      const queryKey = appKeys.deployment(appId, id);
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, dep);
       refreshAppDeployments(client, appId, { deploymentId: id });
     },
   });

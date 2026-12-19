@@ -405,6 +405,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Databases:       databases,
 		Deployer:        deployer,
 		AppNodes:        appNodes,
+		Serving:         serving,
 		AppLogs:         service.NewAppLogs(service.AppLogDeps{Apps: store, Deployments: store, AppNodes: appNodes}),
 		GitHub:          github,
 		Cloudflare:      service.NewCloudflareService(store, store, e.Cloudflare, dns),

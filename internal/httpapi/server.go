@@ -37,6 +37,7 @@ type Deps struct {
 	// AppNodes reach the App Nodes' Docker, for their containers' stats,
 	// and give each one's Public IP, for its Apps' A records.
 	AppNodes *service.AppNodes
+	Serving  *service.Serving
 	AppLogs  *service.AppLogs
 	GitHub   *service.GitHubService
 	// Cloudflare is the Cloudflare Connection.

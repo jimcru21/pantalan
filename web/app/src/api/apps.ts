@@ -1,7 +1,9 @@
 // The Apps API (GET /api/v1/apps and an App's own routes), as TanStack
 // queries. Apps are addressed by ID: names aren't unique.
 import {
+  matchQuery,
   type QueryClient,
+  type QueryFilters,
   replaceEqualDeep,
   useQuery,
   useQueryClient,
@@ -24,11 +26,14 @@ import type { App, AppListItem, AppUsage, ContainerStats } from "@/api/generated
 import { appPaths } from "@/api/paths";
 import { useKeptError } from "@/api/read";
 
+const deploymentsKey = (appId: string) => ["apps", appId, "deployments"] as const;
+
 /** Query keys, so mutations can invalidate what they change. */
 export const appKeys = {
   list: ["apps"] as const,
   app: (appId: string) => ["apps", appId] as const,
-  deployments: (appId: string) => ["apps", appId, "deployments"] as const,
+  deployments: deploymentsKey,
+  deployment: (appId: string, id: string) => [...deploymentsKey(appId), id] as const,
   volumes: (appId: string) => ["apps", appId, "volumes"] as const,
   stats: (appId: string) => ["apps", appId, "stats"] as const,
 };
@@ -49,7 +54,7 @@ export function useApps({ poll = true } = {}) {
   return useKeptError(
     useQuery({
       queryKey: appKeys.list,
-      queryFn: () => request<AppListItem[]>(appPaths.apps),
+      queryFn: ({ signal }) => request<AppListItem[]>(appPaths.apps, { signal }),
       refetchInterval: poll && 5_000,
       retry: false,
     }),
@@ -67,12 +72,15 @@ export function retryUnlessAnswered(failures: number, err: Error): boolean {
   return failures < 1;
 }
 
-/**
- * One App, by ID. An unknown ID fails at once with a 404 (isNotFound).
- * Polled every 2 s while any Deployment is active, otherwise every 3 s
- * for pending Certificates or 5 s. The next poll retries a failed read.
- */
-export function useApp(appId: string) {
+export function appPollMs(app: App | undefined, fastPoll = true): number {
+  if (fastPoll && app?.deployment_summary?.active.length) return statusPollMs;
+  if (fastPoll && app?.domains.some((d) => d.certificate.status === CertificatePending))
+    return 3_000;
+  return 5_000;
+}
+
+// Detail keeps the ordinary App refresh; its selected Deployment has its own fast poll.
+export function useApp(appId: string, { fastPoll = true } = {}) {
   const client = useQueryClient();
   const query = useQuery({
     queryKey: appKeys.app(appId),
@@ -91,7 +99,7 @@ export function useApp(appId: string) {
         if (liveChanged || before.active.some((d) => !active.has(d.id))) {
           refreshAppDeployments(client, appId, { fromApp: true });
         } else {
-          void client.invalidateQueries({ queryKey: appKeys.deployments(appId), exact: true });
+          void refreshQueries(client, { queryKey: appKeys.deployments(appId), exact: true });
         }
         if (liveChanged) {
           void client.invalidateQueries({ queryKey: appKeys.stats(appId), exact: true });
@@ -100,12 +108,7 @@ export function useApp(appId: string) {
       return result;
     },
     retry: false,
-    refetchInterval: (query) => {
-      if (query.state.data?.deployment_summary?.active.length) return statusPollMs;
-      return query.state.data?.domains.some((d) => d.certificate.status === CertificatePending)
-        ? 3_000
-        : 5_000;
-    },
+    refetchInterval: (query) => appPollMs(query.state.data, fastPoll),
   });
   return useKeptError(query);
 }
@@ -117,12 +120,19 @@ export function refreshAppDeployments(
   appId: string,
   { fromApp = false, deploymentId }: { fromApp?: boolean; deploymentId?: string } = {},
 ) {
-  if (!fromApp) void client.invalidateQueries({ queryKey: appKeys.app(appId), exact: true });
-  void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
-  void client.invalidateQueries({
+  if (!fromApp) void refreshQueries(client, { queryKey: appKeys.app(appId), exact: true });
+  void refreshQueries(client, { queryKey: appKeys.list, exact: true });
+  const selected = deploymentId && appKeys.deployment(appId, deploymentId);
+  void refreshQueries(client, {
     queryKey: appKeys.deployments(appId),
-    predicate: ({ queryKey }) => !deploymentId || queryKey[3] !== deploymentId,
+    predicate: (query) => !selected || !matchQuery({ queryKey: selected, exact: true }, query),
   });
+}
+
+async function refreshQueries(client: QueryClient, filters: QueryFilters) {
+  // Invalidation alone reuses an in-flight first read, even if it predates the change.
+  await client.cancelQueries(filters);
+  await client.invalidateQueries(filters);
 }
 
 // Full history is observed only on the Deployments tab, not used as current state.

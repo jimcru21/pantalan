@@ -46,6 +46,13 @@ func (s *Store) ListDeployments(ctx context.Context, appID string) ([]domain.Dep
 		WHERE app_id = ? ORDER BY created_at DESC, id DESC`, appID)
 }
 
+// DeploymentsLiveSince returns revisions that went live since from, newest attempt first.
+func (s *Store) DeploymentsLiveSince(ctx context.Context, appID string, from time.Time) ([]domain.Deployment, error) {
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments INDEXED BY deployments_live_since
+		WHERE app_id = ? AND status IN ('live', 'superseded') AND finished_at >= ?
+		ORDER BY created_at DESC, id DESC`, appID, formatTime(from))
+}
+
 // CurrentDeployments reads only the indexed recent, live and active rows.
 func (s *Store) CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error) {
 	rows, err := s.db.QueryContext(ctx, `WITH
@@ -104,10 +111,11 @@ func (s *Store) DeploymentState(ctx context.Context, appID string) (domain.Deplo
 	return newest, live, err
 }
 
-// LatestDeployments reads each App's newest attempt and live presence in one snapshot.
+// LatestDeployments reads each deployed App's newest attempt, live presence and run state in one snapshot.
 func (s *Store) LatestDeployments(ctx context.Context) (map[string]domain.AppDeploymentFacts, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+deploymentColumns+`,
-		EXISTS (SELECT 1 FROM deployments AS live WHERE live.app_id = deployments.app_id AND live.status = 'live')
+		EXISTS (SELECT 1 FROM deployments AS live WHERE live.app_id = deployments.app_id AND live.status = 'live'),
+		(SELECT run_state FROM apps WHERE apps.id = deployments.app_id)
 		FROM deployments WHERE id IN (
 			SELECT (SELECT id FROM deployments WHERE app_id = apps.id
 				ORDER BY created_at DESC, id DESC LIMIT 1)
@@ -118,12 +126,13 @@ func (s *Store) LatestDeployments(ctx context.Context) (map[string]domain.AppDep
 	defer rows.Close()
 	facts := make(map[string]domain.AppDeploymentFacts)
 	for rows.Next() {
-		var live bool
-		dep, err := scanDeployment(rows, &live)
+		var fact domain.AppDeploymentFacts
+		dep, err := scanDeployment(rows, &fact.HasLive, &fact.RunState)
 		if err != nil {
 			return nil, err
 		}
-		facts[dep.AppID] = domain.AppDeploymentFacts{Newest: &dep, HasLive: live}
+		fact.Newest = &dep
+		facts[dep.AppID] = fact
 	}
 	return facts, rows.Err()
 }

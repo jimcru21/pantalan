@@ -337,8 +337,10 @@ type DeploymentRepository interface {
 	// deployment is live. It returns domain.ErrNotFound for an empty history.
 	DeploymentState(ctx context.Context, appID string) (newest domain.DeploymentStatus, live bool, err error)
 	// LatestDeployments returns the newest attempt and live presence for each
-	// App with Deployments, together in one snapshot.
+	// App with Deployments, along with its run state, in one snapshot.
 	LatestDeployments(ctx context.Context) (map[string]domain.AppDeploymentFacts, error)
+	// DeploymentsLiveSince lists current and former live revisions that went live since from.
+	DeploymentsLiveSince(ctx context.Context, appID string, from time.Time) ([]domain.Deployment, error)
 	// LiveDeployments returns the live deployment of each app that has
 	// one, all at once.
 	LiveDeployments(ctx context.Context) ([]domain.Deployment, error)

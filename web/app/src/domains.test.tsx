@@ -665,6 +665,31 @@ describe("a Domain's DNS record", () => {
   });
 });
 
+it("shows the Serving Public IP without claiming Origin CA DNS has switched", async () => {
+  renderApp("/apps/app7/domains", {
+    api: appPageApi({
+      ...app,
+      public_ip: "203.0.113.20",
+      serving_public_ip: "203.0.113.20",
+      domains: [
+        aDomain({
+          hostname: shop.hostname,
+          certificate_authority: "cloudflare-origin-ca",
+          certificate: { status: "pending" },
+          dns_record: { status: "managed" },
+        }),
+      ],
+    }),
+  });
+  const panel = within(await screen.findByRole("region", { name: "Domains" }));
+  expect(panel.getByTitle("The Public IP of the App Node serving this App")).toHaveTextContent(
+    "203.0.113.20",
+  );
+  expect(panel.getByRole("region", { name: "Managed in Cloudflare" })).not.toHaveTextContent(
+    "203.0.113.20",
+  );
+});
+
 describe("a Domain's Cloudflare SSL mode", () => {
   const originCA = (hostname: string, mode?: string) =>
     aDomain({

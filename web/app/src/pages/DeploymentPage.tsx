@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { useParams } from "react-router";
-import { AppStateRunning, type Deployment, DeploymentFailed } from "@/api/generated/domain";
+import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
 import { isEarlier, isNotFound, useApp } from "@/api/apps";
 import { isCancellable, useDeployment } from "@/api/deployments";
 import { CancelButton } from "@/apps/CancelButton";
-import { DeploymentLog, PlainLogLink, StillServing } from "@/apps/DeploymentLog";
+import { DeploymentLog, PlainLogLink, ServingAfterFailure } from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Facts, Panel } from "@/components/panel";
@@ -21,7 +21,7 @@ import { NotFoundPage, Page } from "@/shell/Page";
  */
 export function DeploymentPage() {
   const { appId = "", deploymentId = "" } = useParams();
-  const app = useApp(appId);
+  const app = useApp(appId, { fastPoll: false });
   const deployment = useDeployment(appId, deploymentId);
 
   const up = { to: `/apps/${encodeURIComponent(appId)}`, label: app.data?.name ?? "App" };
@@ -54,7 +54,6 @@ export function DeploymentPage() {
     );
   }
 
-  const live = app.data?.state === AppStateRunning ? app.data.deployment_summary?.live : undefined;
   return (
     <Page title={title} up={up}>
       <Panel
@@ -74,10 +73,8 @@ export function DeploymentPage() {
         }
       >
         <Facts facts={facts(deployment.data)} />
-        {deployment.data.status === DeploymentFailed && live && (
-          <p className="m-0 border-t px-4 py-3">
-            <StillServing live={live} />
-          </p>
+        {deployment.data.status === DeploymentFailed && (
+          <ServingAfterFailure app={app} className="block border-t px-4 py-3" />
         )}
       </Panel>
       <DeploymentLogPanel appId={appId} deploymentId={deploymentId} />

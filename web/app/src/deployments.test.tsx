@@ -427,6 +427,7 @@ describe("a Deployment's page", () => {
     const read = () =>
       calls.filter((c) => c.path === "/api/v1/apps/app7/deployments/dep-new").length;
     const status = () => screen.getByRole("region", { name: "Deployment" });
+    const appReads = () => calls.filter(({ path }) => path === appPath).length;
     await screen.findByRole("region", { name: "Deployment" });
     expect(status()).toHaveTextContent("Queued");
 
@@ -437,10 +438,12 @@ describe("a Deployment's page", () => {
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(status()).toHaveTextContent("Building");
     expect(status()).toHaveTextContent("3333333ccccccccccccccccccccccccccccccccc");
+    expect(appReads()).toBe(1);
 
     server.set("dep-new", { status: "starting", image: "pantalan/app7:dep-new" });
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(status()).toHaveTextContent("Starting");
+    expect(appReads()).toBe(1);
 
     server.set("dep-new", { status: "live", finished_at: "2026-11-01T09:01:04Z" });
     server.set(live.id, { status: "superseded" });
@@ -510,7 +513,7 @@ describe("a Deployment's page", () => {
     const failedReads = read();
     server.set(original.id, { status: "superseded" });
     server.set(replacement.id, { status: "live" });
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(within(page).getByText(/still live/)).toHaveTextContent(
       "Deployment dep-replacement (v3",
     );
@@ -521,6 +524,20 @@ describe("a Deployment's page", () => {
     const settled = read();
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(read()).toBe(settled);
+    expect(calls.filter(({ path }) => path === historyPath)).toHaveLength(0);
+  });
+
+  it("reports a failed App read without hiding the selected failure or its log", async () => {
+    const { api } = deploymentsServer(app, [live, failed]);
+    api[`GET ${appPath}`] = () => json({ error: "storage unavailable" }, { status: 500 });
+    const { calls } = renderApp("/apps/app7/deployments/dep-bad", { api });
+
+    const page = await screen.findByRole("region", { name: "Deployment" });
+    expect(
+      await within(page).findByText(/couldn't check whether the App is still up/i),
+    ).toBeVisible();
+    expect(page).toHaveTextContent("build: exit status 1");
+    expect(screen.getByRole("log", { name: "Deployment Log" })).toBeVisible();
     expect(calls.filter(({ path }) => path === historyPath)).toHaveLength(0);
   });
 
@@ -653,6 +670,21 @@ describe("the Deployment Log dialog", () => {
     expect(dialog.textContent).toMatch(/build: exit status 1.*Ref/);
     expect(dialog.textContent?.match(/build: exit status 1/g)).toHaveLength(1);
     expect(calls.filter(({ path }) => path === historyPath)).toHaveLength(0);
+  });
+
+  it("withdraws a stale serving claim in the Log when the App read fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { api } = deploymentsServer(app, [live, failed]);
+    const { user } = renderApp("/apps/app7", { api });
+    const recent = await screen.findByRole("region", { name: "Recent Deployments" });
+    await user.click(within(recent).getByRole("button", { name: "dep-bad" }));
+    const dialog = await screen.findByRole("dialog", { name: /Deployment dep-bad/ });
+    expect(await within(dialog).findByText(/The App is still up/)).toBeVisible();
+
+    api[`GET ${appPath}`] = () => json({ error: "storage unavailable" }, { status: 500 });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(dialog).toHaveAccessibleDescription(/couldn't check whether the App is still up/i);
+    expect(dialog).not.toHaveTextContent(/Deployment dep-live .* is still live/);
   });
 
   it("doesn't say the App is up when nothing is live", async () => {

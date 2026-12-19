@@ -201,7 +201,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
     {
       title: "Managed in Cloudflare",
       domains: app.domains.filter((d) => d.dns_record.status === DNSRecordManaged),
-      note: `Pantalan keeps their A records pointing at ${ip ? `${ip}, ` : ""}the Public IP of the App Node.`,
+      note: "Pantalan manages these DNS A records in Cloudflare.",
     },
     {
       title: "Set by hand",
@@ -997,7 +997,7 @@ function RouteMap({ app, port }: { app: App; port?: number }) {
             <span className="truncate">{app.name}</span>
             {app.serving_public_ip && (
               <span
-                title="The Public IP of its App Node, where DNS A records point"
+                title="The Public IP of the App Node serving this App"
                 className="ml-auto font-mono text-2xs font-normal text-muted-foreground"
               >
                 {app.serving_public_ip}

@@ -53,10 +53,11 @@ type Deployment struct {
 	NodeID string `json:"node_id,omitempty"`
 }
 
-// AppDeploymentFacts holds the newest attempt and live presence from one snapshot.
+// AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.
 type AppDeploymentFacts struct {
-	Newest  *Deployment
-	HasLive bool
+	Newest   *Deployment
+	HasLive  bool
+	RunState AppRunState `json:"-"`
 }
 
 // ValidateRef rejects refs that git would parse as a flag.
