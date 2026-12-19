@@ -1,0 +1,38 @@
+name: Playwright provisioning benchmark (#499)
+
+on:
+  push:
+    branches: [ci/experiment-499-playwright]
+
+permissions:
+  contents: read
+
+jobs:
+  cold:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [host, image]
+    uses: ./.github/workflows/experiment-499-smoke.yml
+    with:
+      mode: ${{ matrix.mode }}
+      phase: cold
+  warm:
+    needs: cold
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [host, image]
+    uses: ./.github/workflows/experiment-499-smoke.yml
+    with:
+      mode: ${{ matrix.mode }}
+      phase: warm
+  trace:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [host, image]
+    uses: ./.github/workflows/experiment-499-smoke.yml
+    with:
+      mode: ${{ matrix.mode }}
+      phase: trace

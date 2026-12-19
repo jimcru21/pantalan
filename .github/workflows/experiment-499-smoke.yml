@@ -1,0 +1,95 @@
+name: Playwright benchmark smoke
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      phase:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ inputs.phase }} ${{ inputs.mode }} smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MODE: ${{ inputs.mode }}
+      PHASE: ${{ inputs.phase }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/app/.nvmrc
+          package-manager-cache: false
+      - name: Restore dependency and build caches
+        id: cache
+        if: inputs.phase != 'trace'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.npm
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: benchmark-499-${{ github.run_id }}-${{ inputs.mode }}
+      - name: Verify cache state
+        if: inputs.phase != 'trace'
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          printf 'phase=%s cache_hit=%s\n' "$PHASE" "$CACHE_HIT"
+          case "$PHASE" in
+            cold) test "$CACHE_HIT" != true ;;
+            warm) test "$CACHE_HIT" = true ;;
+          esac
+      - name: npm ci --ignore-scripts
+        working-directory: web/app
+        run: npm ci --ignore-scripts
+      - name: Provision Chromium
+        working-directory: web/app
+        run: |
+          if [ "$MODE" = image ]; then
+            version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")
+            image="mcr.microsoft.com/playwright:v$version-noble"
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              echo 'Unexpected pre-existing image on this runner' >&2
+              exit 1
+            fi
+            docker pull "$image"
+          else
+            npx playwright install --with-deps chromium
+          fi
+      - name: Add an intentional assertion failure for the trace check
+        if: inputs.phase == 'trace'
+        working-directory: web/app/e2e
+        run: |
+          printf '%s\n' 'import { test, expect } from "./fixtures";' \
+            'test("trace upload probe", async ({ page }) => {' \
+            '  await page.goto("/");' \
+            '  await expect(page).toHaveTitle("Intentional trace probe failure", { timeout: 100 });' \
+            '});' > trace-probe.spec.ts
+      - name: Smoke tests
+        run: |
+          if [ "$MODE" = image ]; then
+            make smoke-docker
+          else
+            make smoke
+          fi
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-test-results-${{ inputs.phase }}-${{ inputs.mode }}
+          path: web/app/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
