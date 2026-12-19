@@ -159,12 +159,44 @@ jobs:
           shellcheck --version
           make shellcheck
 
+  installer-fixtures:
+    name: prepare installer fixtures
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build both installer fixtures
+        env:
+          INSTALLTEST_BUILD_FIXTURES_DIR: ${{ runner.temp }}/installer-fixtures
+        run: go test -tags installtest -count=1 -v -run '^$' ./deploy/installtest/
+
+      - id: upload
+        name: Upload installer fixtures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-fixtures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installer-fixtures/
+          if-no-files-found: error
+          retention-days: 7
+
   # The installer, end to end, in privileged systemd containers: each distro
   # natively on each arch (see deploy/installtest). No retries: a flake here
   # is a convergence bug until shown otherwise.
   installer:
     name: installer (${{ matrix.distro }}, ${{ matrix.arch }})
-    needs: changes
+    needs: [changes, installer-fixtures]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
@@ -181,6 +213,13 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+
+      - name: Download installer fixtures
+        if: needs.installer-fixtures.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.installer-fixtures.outputs.artifact-id }}
+          path: ${{ runner.temp }}/installer-fixtures
 
       # The harness saves the Node images it builds here as tarballs, named
       # by the hash of their Dockerfiles, and loads them on the next run.
@@ -199,19 +238,26 @@ jobs:
         env:
           INSTALLTEST_DISTROS: ${{ matrix.distro }}
           INSTALLTEST_IMAGE_CACHE: ${{ runner.temp }}/installtest-images
+          INSTALLTEST_FIXTURES_DIR: ${{ runner.temp }}/installer-fixtures
         run: make installtest
 
-  # One stable name for the branch ruleset to require, whatever the matrix
-  # holds. Passes when the matrix passed, or was skipped as docs-only.
+  # The required check passes only when the classifier and installer jobs
+  # agree on whether to run the matrix.
   installer-matrix:
     name: installer matrix
     if: always()
-    needs: [changes, installer]
+    needs: [changes, installer-fixtures, installer]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Every installer job passed
+      - name: Check installer results
         env:
+          CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
-          RESULT: ${{ needs.installer.result }}
-        run: test "$RESULT" = success || test "$CODE/$RESULT" = false/skipped
+          FIXTURES: ${{ needs.installer-fixtures.result }}
+          INSTALLER: ${{ needs.installer.result }}
+        run: |
+          case "$CHANGES/$CODE/$FIXTURES/$INSTALLER" in
+            success/true/success/success | success/false/skipped/skipped) ;;
+            *) echo "::error::unexpected installer results: changes=$CHANGES code=$CODE fixtures=$FIXTURES installer=$INSTALLER"; exit 1 ;;
+          esac

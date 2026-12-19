@@ -41,7 +41,6 @@ var nodeArch = runtime.GOARCH
 
 // releaseServer serves the fake release origins over plain HTTP.
 type releaseServer struct {
-	root string
 	addr string // host:port, as Nodes reach it
 	srv  *http.Server
 }
@@ -61,25 +60,23 @@ func (s *releaseServer) baseURL(origin string) string {
 // listenIP, the address Nodes reach the test machine on. It returns the
 // tags the good origin serves, oldest first.
 //
-// The working tree, uncommitted changes included, is built as the releases
-// tags (N and N+1, see fakeReleaseTags), the second tagged on an empty
-// commit after the first, so upgrades and downgrades can be tested; Go
-// stamps each tag into its binary from the tag on a clean checkout, the way
-// release.yml's builds get theirs. Unless INSTALLTEST_RELEASE_DIR names a
-// directory that already holds the assets for INSTALLTEST_RELEASE_TAG (the
-// release gate tests the exact artifacts release.yml built), which is then
-// the only release served.
-func startReleaseServer(root, listenIP string, tags []string) (*releaseServer, []string, error) {
-	if dir := os.Getenv("INSTALLTEST_RELEASE_DIR"); dir != "" {
-		tags = []string{os.Getenv("INSTALLTEST_RELEASE_TAG")}
-		if tags[0] == "" {
-			return nil, nil, errors.New("INSTALLTEST_RELEASE_DIR needs INSTALLTEST_RELEASE_TAG")
-		}
-		if err := copyDir(dir, filepath.Join(root, goodOrigin, tags[0])); err != nil {
+// Shared fixtures are served as downloaded. Otherwise build the working
+// tree locally, or serve only the exact candidate from the Release gate.
+func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string) (*releaseServer, []string, error) {
+	goodDir := fixtureOrigin
+	if goodDir == "" {
+		goodDir = filepath.Join(root, goodOrigin)
+		if dir := os.Getenv("INSTALLTEST_RELEASE_DIR"); dir != "" {
+			tags = []string{os.Getenv("INSTALLTEST_RELEASE_TAG")}
+			if tags[0] == "" {
+				return nil, nil, errors.New("INSTALLTEST_RELEASE_DIR needs INSTALLTEST_RELEASE_TAG")
+			}
+			if err := copyDir(dir, filepath.Join(goodDir, tags[0])); err != nil {
+				return nil, nil, err
+			}
+		} else if err := buildReleases(filepath.Join(root, "src"), goodDir, tags); err != nil {
 			return nil, nil, err
 		}
-	} else if err := buildReleases(filepath.Join(root, "src"), filepath.Join(root, goodOrigin), tags); err != nil {
-		return nil, nil, err
 	}
 	latest := filepath.Join(root, "api", "repos", "jimcru21", "pantalan", "releases", "latest")
 	if err := os.MkdirAll(filepath.Dir(latest), 0o755); err != nil {
@@ -88,8 +85,7 @@ func startReleaseServer(root, listenIP string, tags []string) (*releaseServer, [
 	if err := os.WriteFile(latest, []byte(`{"tag_name":"`+tags[len(tags)-1]+`"}`), 0o644); err != nil {
 		return nil, nil, err
 	}
-	good := filepath.Join(root, goodOrigin, tags[0])
-	if err := corruptRelease(good, filepath.Join(root, corruptOrigin, tags[0]), tags[0]); err != nil {
+	if err := corruptRelease(filepath.Join(goodDir, tags[0]), filepath.Join(root, corruptOrigin, tags[0]), tags[0]); err != nil {
 		return nil, nil, err
 	}
 
@@ -97,16 +93,83 @@ func startReleaseServer(root, listenIP string, tags []string) (*releaseServer, [
 	if err != nil {
 		return nil, nil, fmt.Errorf("release server: %w", err)
 	}
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServer(http.Dir(root)))
+	if fixtureOrigin != "" {
+		prefix := "/" + goodOrigin + "/"
+		mux.Handle(prefix, http.StripPrefix(prefix, http.FileServer(http.Dir(goodDir))))
+	}
 	s := &releaseServer{
-		root: root,
 		addr: ln.Addr().String(),
-		srv:  &http.Server{Handler: http.FileServer(http.Dir(root)), ReadHeaderTimeout: 10 * time.Second},
+		srv:  &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second},
 	}
 	go s.srv.Serve(ln)
 	return s, tags, nil
 }
 
 func (s *releaseServer) Close() { s.srv.Close() }
+
+func prepareFixtures(dir string, tags []string) error {
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	scratch, err := os.MkdirTemp("", "pantalan-fixture-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(scratch)
+	if err := buildReleases(filepath.Join(scratch, "src"), filepath.Join(dir, goodOrigin), tags); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "versions"), []byte(strings.Join(tags, "\n")+"\n"), 0o644)
+}
+
+func validateFixtures(dir string, tags []string) error {
+	if dir == "" {
+		return errors.New("INSTALLTEST_FIXTURES_DIR is empty")
+	}
+	versions, err := os.ReadFile(filepath.Join(dir, "versions"))
+	if err != nil {
+		return err
+	}
+	if string(versions) != strings.Join(tags, "\n")+"\n" {
+		return fmt.Errorf("fixture versions %q, want %s in order", versions, strings.Join(tags, ", "))
+	}
+	for _, tag := range tags {
+		releaseDir := filepath.Join(dir, goodOrigin, tag)
+		names := []string{"install.sh"}
+		for _, arch := range arches {
+			names = append(names, "pantalan_"+tag+"_linux_"+arch)
+		}
+		manifest, err := os.ReadFile(filepath.Join(releaseDir, "SHA256SUMS"))
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			info, err := os.Lstat(filepath.Join(releaseDir, name))
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				return fmt.Errorf("fixture %s/%s is not a nonempty regular file", tag, name)
+			}
+		}
+		// release.sh writes exactly these entries in order. Checking the
+		// complete manifest also rejects checksums that omit an asset.
+		sums, err := run(context.Background(), releaseDir, nil, "sha256sum", names...)
+		if err != nil {
+			return err
+		}
+		if sums != string(manifest) {
+			return fmt.Errorf("fixture %s: SHA256SUMS does not match the installer and both binaries", tag)
+		}
+	}
+	return nil
+}
 
 // buildReleases builds the release assets for each of tags into dir/<tag>
 // from a copy of the working tree committed in a scratch repo under src,

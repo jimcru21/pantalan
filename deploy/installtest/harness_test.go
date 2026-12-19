@@ -5,6 +5,7 @@ package installtest
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,6 +30,36 @@ var (
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
+		// VM tests can upgrade from the latest published release to a fake one.
+		published, publishedKnown := os.LookupEnv("INSTALLTEST_PUBLISHED_TAGS")
+		publishedTags := strings.Fields(published)
+		tags := fakeReleaseTags(publishedTags)
+		fixtureDir, useFixtures := os.LookupEnv("INSTALLTEST_FIXTURES_DIR")
+		buildDir, buildFixtures := os.LookupEnv("INSTALLTEST_BUILD_FIXTURES_DIR")
+		if (useFixtures || buildFixtures) && os.Getenv("INSTALLTEST_RELEASE_DIR") != "" || useFixtures && buildFixtures {
+			fmt.Fprintln(os.Stderr, "installtest: choose one fixture mode")
+			return 1
+		}
+		if buildFixtures {
+			start := time.Now()
+			if err := prepareFixtures(buildDir, tags); err != nil {
+				fmt.Fprintln(os.Stderr, "installtest: prepare fixtures:", err)
+				return 1
+			}
+			fmt.Fprintf(os.Stderr, "installtest: built fixtures %s for %s in %s\n",
+				strings.Join(tags, ", "), strings.Join(arches, "+"), time.Since(start).Round(time.Second))
+			return 0
+		}
+		var fixtureOrigin string
+		if useFixtures {
+			if err := validateFixtures(fixtureDir, tags); err != nil {
+				fmt.Fprintln(os.Stderr, "installtest: validate fixtures:", err)
+				return 1
+			}
+			fixtureOrigin = filepath.Join(fixtureDir, goodOrigin)
+			fmt.Fprintf(os.Stderr, "installtest: using shared fixtures %s on %s\n", strings.Join(tags, ", "), nodeArch)
+		}
+
 		switch name := os.Getenv("INSTALLTEST_SUBSTRATE"); name {
 		case "", "containers":
 			c, err := newContainers()
@@ -61,13 +92,8 @@ func TestMain(m *testing.M) {
 			return 1
 		}
 		defer os.RemoveAll(root)
-		// INSTALLTEST_PUBLISHED_TAGS lists the published releases
-		// (space-separated; CI asks GitHub). The fake releases are tagged
-		// after the newest of them, so there's one to upgrade from.
-		published, publishedKnown := os.LookupEnv("INSTALLTEST_PUBLISHED_TAGS")
 		start := time.Now()
-		var tags []string
-		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fakeReleaseTags(strings.Fields(published)))
+		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "installtest: fake release:", err)
 			return 1
@@ -77,7 +103,7 @@ func TestMain(m *testing.M) {
 		if len(tags) > 1 {
 			newerTag = tags[1]
 		}
-		previousTag = previousRelease(strings.Fields(published), tag)
+		previousTag = previousRelease(publishedTags, tag)
 		switch {
 		case !publishedKnown:
 			noPreviousReason = "INSTALLTEST_PUBLISHED_TAGS is unset, so no published release is known to upgrade from"
