@@ -39,6 +39,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
+      actions: read
 
   build:
     name: build release assets
