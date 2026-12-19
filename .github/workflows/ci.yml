@@ -5,7 +5,7 @@ on:
     branches: [main]
   # Experiment only; the production triggers are unchanged on the worker branch.
   push:
-    branches: [ci/experiment-497-fixture-failure, ci/experiment-497-fixture-skipped, ci/experiment-497-docs]
+    branches: [ci/experiment-497-fixture-cancelled]
   # release.yml runs this whole workflow as its gate.
   workflow_call:
 
@@ -73,7 +73,7 @@ jobs:
         env:
           INSTALLTEST_BUILD_FIXTURES_DIR: ${{ runner.temp }}/installer-fixtures
         run: |
-          mkdir "$INSTALLTEST_BUILD_FIXTURES_DIR"
+          sleep 240
           go test -tags installtest -count=1 -v -run '^$' ./deploy/installtest/
 
       - id: upload
