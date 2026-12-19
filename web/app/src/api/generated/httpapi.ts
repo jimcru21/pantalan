@@ -279,6 +279,16 @@ export interface AppEnv {
 }
 
 //////////
+// source: firewall.go
+
+/**
+ * FirewallSwitch is the body of PUT /api/v1/nodes/{id}/firewall.
+ */
+export interface FirewallSwitch {
+  on: boolean;
+}
+
+//////////
 // source: github_connections.go
 
 /**

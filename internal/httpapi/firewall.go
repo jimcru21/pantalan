@@ -16,6 +16,38 @@ func (h *handler) nodeFirewall(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, fw)
 }
 
+// FirewallSwitch is the body of PUT /api/v1/nodes/{id}/firewall.
+type FirewallSwitch struct {
+	On *bool `json:"on" tstype:"boolean,required"`
+}
+
+// turnFirewall turns a Node's Firewall on or off. Turning it on may take
+// minutes, so it is answered, with what was asked, once that has begun.
+func (h *handler) turnFirewall(w http.ResponseWriter, r *http.Request) {
+	var req FirewallSwitch
+	err := decodeJSON(w, r, &req)
+	if err == nil && req.On == nil {
+		err = domain.InvalidField("on", "on must be true or false")
+	}
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	turn := h.deps.Firewalls.TurnOff
+	if *req.On {
+		turn = h.deps.Firewalls.TurnOn
+	}
+	if err := turn(r.Context(), r.PathValue("id")); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if *req.On {
+		h.writeJSON(w, http.StatusAccepted, req)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // openPort adds a simple rule to a Node's Firewall.
 func (h *handler) openPort(w http.ResponseWriter, r *http.Request) {
 	var req domain.PortRule

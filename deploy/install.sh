@@ -1303,7 +1303,8 @@ has_rule() {
 configure_firewall() {
 	# The Admin may be changing the same rules from the Dashboard.
 	exec 9>"$FIREWALL_LOCK"
-	flock -w 600 9 || die "a change to the Firewall made from the Dashboard hasn't ended: see systemctl status 'pantalan-firewall@*', then run this again"
+	# Longer than it waits for apt itself while it installs ufw (aptWait).
+	flock -w 900 9 || die "a change to the Firewall made from the Dashboard hasn't ended: see systemctl status 'pantalan-firewall@*', then run this again"
 	plan_firewall
 	apply_firewall
 	exec 9>&-

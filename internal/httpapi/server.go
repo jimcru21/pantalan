@@ -102,6 +102,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("GET /api/v1/nodes/{id}/firewall", h.nodeFirewall)
+	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall", h.turnFirewall)
 	api.HandleFunc("POST /api/v1/nodes/{id}/firewall/rules", h.openPort)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall/rules/{rule}", h.editRule)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}/firewall/rules/{rule}", h.closeRule)

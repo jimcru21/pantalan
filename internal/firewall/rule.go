@@ -76,11 +76,11 @@ func parse(printed string) rule {
 		return r // a route, or what this doesn't know
 	}
 	plain := action == "allow" // a simple rule, as far as it is read
-	anyInterface := true
 	if len(words) > 0 && words[0] == "out" {
 		r.denies = false
 		return r
 	}
+	anyInterface := true
 	if len(words) > 2 && words[0] == "in" { // in on IFACE
 		words, anyInterface = words[3:], false
 	}
@@ -154,7 +154,17 @@ func ruleID(text string) string {
 
 // about is whether the rule decides on what comes in on TCP port p.
 func (r rule) about(p int) bool {
-	return r.incoming && slices.ContainsFunc(r.spans(), func(s span) bool {
+	return r.incoming && r.coversTCP(p)
+}
+
+// decidesSSH also respects an allow limited to a source, interface or
+// destination if it names the SSH port, not just all ports.
+func (r rule) decidesSSH(p int) bool {
+	return r.fromAnyone && r.about(p) || r.letsIn && len(r.ports) > 0 && r.coversTCP(p)
+}
+
+func (r rule) coversTCP(p int) bool {
+	return slices.ContainsFunc(r.spans(), func(s span) bool {
 		return (s.protocol == "" || s.protocol == "tcp") && s.first <= p && p <= s.last
 	})
 }

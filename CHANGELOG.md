@@ -28,6 +28,14 @@ a minor release may break the API.
   protocol, source and note. The new rule is in place before the old one
   goes, so SSH can be limited to one address without ever being closed. The
   API has `PUT /api/v1/nodes/{id}/firewall/rules/{rule}`.
+- The Firewall panel's switch turns a Node's Firewall on and off, on any
+  Node. Turning it on lists what stays reachable, installs ufw if it is
+  missing, and opens the Required ports and SSH before ufw goes on; an SSH
+  rule of yours is left as it is. It is refused where it could break Docker
+  or cut off IPv6. Turning it off keeps the rules. After an install with
+  `--no-firewall`, turning it on sets `PANTALAN_FIREWALL` to `ufw`, so later
+  runs of the installer keep Pantalan's rules. The API has `PUT
+  /api/v1/nodes/{id}/firewall`.
 - Where a Node's Firewall isn't the whole story, its page says so: it lists
   the containers whose ports Docker publishes on every address, which
   Docker forwards ahead of ufw, and warns when ufw's default lets in ports

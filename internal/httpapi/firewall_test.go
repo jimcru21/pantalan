@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,13 +30,23 @@ type fakeUFW struct {
 	// policy is its default for what comes in, as /etc/default/ufw has it.
 	policy string
 	rules  []string
+	// conf is what else /etc/default/ufw sets, by name.
+	conf map[string]string
+	// globalIPv6 is whether the Node has a global IPv6 address, and
+	// dockerNftables whether its Docker is set up for nftables.
+	globalIPv6, dockerNftables bool
+	// onWith are the rules it had as it was last turned on.
+	onWith []string
+	// envFile is the first Node's pantalan.env, "" on an added one.
+	envFile string
 	// profiles are the ports of ufw's app profiles, by name.
 	profiles map[string][]string
 	sshPorts []int
 	// hold, when set, is called as each change starts, and holds it until
 	// it returns.
 	hold func()
-	// fail is why a change to the rule it is given fails, nil when it doesn't.
+	// fail is why a change fails, nil when it doesn't: to the rule it is
+	// given, or "install", "enable" or "disable".
 	fail func(rule string) error
 }
 
@@ -62,10 +73,47 @@ func (u *fakeUFW) Status(context.Context) (installed, on bool, err error) {
 	return u.installed, u.on, nil
 }
 
-func (u *fakeUFW) DefaultPolicy(context.Context) (string, error) {
+func (u *fakeUFW) Default(_ context.Context, name string) (string, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.policy, nil
+	if name == "DEFAULT_INPUT_POLICY" {
+		return u.policy, nil
+	}
+	return u.conf[name], nil
+}
+
+func (u *fakeUFW) GlobalIPv6() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.globalIPv6
+}
+
+func (u *fakeUFW) DockerNftables() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.dockerNftables
+}
+
+func (u *fakeUFW) Install(ctx context.Context) error {
+	return u.startThen(ctx, "install", func() { u.installed = true })
+}
+
+func (u *fakeUFW) Enable(ctx context.Context) error {
+	return u.startThen(ctx, "enable", func() { u.on, u.onWith = true, slices.Clone(u.rules) })
+}
+
+func (u *fakeUFW) Disable(ctx context.Context) error {
+	return u.startThen(ctx, "disable", func() { u.on = false })
+}
+
+func (u *fakeUFW) startThen(ctx context.Context, what string, do func()) error {
+	if err := u.start(ctx, what); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	do()
+	return nil
 }
 
 func (u *fakeUFW) Rules(context.Context) ([]string, error) {
@@ -217,6 +265,10 @@ func firstNodeFirewall(t *testing.T, ufw *fakeUFW, docker *fakeDocker, helper bo
 	if err != nil {
 		t.Fatal(err)
 	}
+	ufw.envFile = filepath.Join(dir, "pantalan.env")
+	if err := os.WriteFile(ufw.envFile, []byte("PANTALAN_FIREWALL=ufw\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
 	ln, err := net.Listen("unix", h.Socket)
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +282,7 @@ func firstNodeFirewall(t *testing.T, ufw *fakeUFW, docker *fakeDocker, helper bo
 			}
 			go func() {
 				defer conn.Close()
-				fw := firewall.Firewall{UFW: ufw, Docker: docker, Required: required, Lock: filepath.Join(dir, "firewall.lock")}
+				fw := firewall.Firewall{UFW: ufw, Docker: docker, Required: required, Lock: filepath.Join(dir, "firewall.lock"), EnvFile: ufw.envFile}
 				fw.Answer(context.Background(), conn, conn)
 			}()
 		}
@@ -252,6 +304,10 @@ type firewallBody struct {
 	DefaultAllows       bool                 `json:"default_allows"`
 	PublishedContainers []publishedContainer `json:"published_containers"`
 	ContainersError     string               `json:"containers_error"`
+	SSHToOpen           []int                `json:"ssh_to_open"`
+	CantTurnOn          string               `json:"cant_turn_on"`
+	TurningOn           bool                 `json:"turning_on"`
+	TurnOnError         string               `json:"turn_on_error"`
 }
 
 type publishedContainer struct {
@@ -336,7 +392,9 @@ func TestTheFirstNodesFirewallIsRead(t *testing.T) {
 			],
 			"ssh_ports": [22],
 			"default_allows": false,
-			"published_containers": []
+			"published_containers": [],
+			"ssh_to_open": [],
+			"turning_on": false
 		}`)
 	}
 

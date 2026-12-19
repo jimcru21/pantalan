@@ -9,6 +9,9 @@ import (
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 )
 
+// envFile is the service's settings, as the installer writes them.
+const envFile = "/etc/pantalan/pantalan.env"
+
 // firewallCmd is the Firewall's root helper (ADR 0021): what systemd runs
 // as root for each connection the service makes to firewall.Socket, as its
 // stdin and stdout. It takes one request and answers it. The Required
@@ -32,6 +35,6 @@ func answerFirewall(ctx context.Context, inv invocation) error {
 	if err != nil {
 		return err
 	}
-	fw := firewall.Firewall{UFW: firewall.System{}, Docker: nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil), Required: required, Lock: firewall.LockFile}
+	fw := firewall.Firewall{UFW: firewall.System{}, Docker: nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil), Required: required, Lock: firewall.LockFile, EnvFile: envFile}
 	return fw.Answer(ctx, inv.stdio.In, inv.stdio.Out)
 }

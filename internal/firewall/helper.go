@@ -21,7 +21,7 @@ const Socket = "/run/pantalan-firewall.sock"
 // Request is what the root helper is asked, one to a connection, as JSON.
 // A Node agent is asked to change its Node's Firewall with the same.
 type Request struct {
-	Do string `json:"do"` // "read", "open", "edit" or "close"
+	Do string `json:"do"` // "read", "open", "edit", "close", "on" or "off"
 	// Open is the port to open, or what to make the rule Edit into.
 	Open *domain.PortRule `json:"open,omitempty"`
 	// Edit is the ID of the rule to edit.
@@ -75,6 +75,8 @@ func (r Reply) Err() error {
 }
 
 // Answer reads one request from in, does it, and writes the answer to out.
+// Turning the Firewall on is answered once it has begun, and Answer returns
+// once it has ended, whoever still listens.
 func (f *Firewall) Answer(ctx context.Context, in io.Reader, out io.Writer) error {
 	var req Request
 	if err := json.NewDecoder(io.LimitReader(in, 64<<10)).Decode(&req); err != nil {
@@ -82,6 +84,7 @@ func (f *Firewall) Answer(ctx context.Context, in io.Reader, out io.Writer) erro
 	}
 	var r Reply
 	var err error
+	var finish func() error
 	switch {
 	case req.Do == "read":
 		var fw domain.Firewall
@@ -94,13 +97,21 @@ func (f *Firewall) Answer(ctx context.Context, in io.Reader, out io.Writer) erro
 		err = f.EditRule(ctx, req.Edit, *req.Open)
 	case req.Do == "close":
 		err = f.CloseRule(ctx, req.Close)
+	case req.Do == "on":
+		finish, err = f.BeginTurningOn(ctx)
+	case req.Do == "off":
+		err = f.TurnOff(ctx)
 	default:
 		err = fmt.Errorf("can't do %q", req.Do)
 	}
 	if err != nil {
 		r.fail(err)
 	}
-	return json.NewEncoder(out).Encode(r)
+	err = json.NewEncoder(out).Encode(r)
+	if finish != nil {
+		err = errors.Join(err, finish())
+	}
+	return err
 }
 
 // Helper is the Firewall of the Node Pantalan is installed on, asked for
@@ -138,6 +149,16 @@ func (h Helper) EditRule(ctx context.Context, id string, p domain.PortRule) erro
 // CloseRule has the root helper delete the rule with ID id.
 func (h Helper) CloseRule(ctx context.Context, id string) error {
 	return h.change(ctx, Request{Do: "close", Close: id})
+}
+
+// TurnOn has the root helper turn the Firewall on.
+func (h Helper) TurnOn(ctx context.Context) error {
+	return h.change(ctx, Request{Do: "on"})
+}
+
+// TurnOff has the root helper turn the Firewall off.
+func (h Helper) TurnOff(ctx context.Context) error {
+	return h.change(ctx, Request{Do: "off"})
 }
 
 func (h Helper) change(ctx context.Context, req Request) error {

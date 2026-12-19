@@ -362,6 +362,16 @@ func (l *Link) CloseRule(ctx context.Context, id string) error {
 	return l.changeFirewall(ctx, firewall.Request{Do: "close", Close: id})
 }
 
+// TurnOn has the Node agent turn its Node's Firewall on.
+func (l *Link) TurnOn(ctx context.Context) error {
+	return l.changeFirewall(ctx, firewall.Request{Do: "on"})
+}
+
+// TurnOff has the Node agent turn its Node's Firewall off.
+func (l *Link) TurnOff(ctx context.Context) error {
+	return l.changeFirewall(ctx, firewall.Request{Do: "off"})
+}
+
 func (l *Link) changeFirewall(ctx context.Context, req firewall.Request) error {
 	body, err := json.Marshal(req)
 	if err != nil {

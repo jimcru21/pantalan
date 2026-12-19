@@ -1,13 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   FirewallManagedElsewhere,
   FirewallNotInstalled,
   FirewallOff,
   FirewallOn,
   FirewallUnavailable,
-  RequiredForAdminTools,
-  RequiredForDashboard,
-  RequiredForDomains,
   type Firewall,
   type FirewallRule,
 } from "@/api/generated/domain";
@@ -23,6 +20,7 @@ import {
   OpenRequiredPortButton,
   protocols,
 } from "@/components/firewall-changes";
+import { FirewallSwitch, requiredFor } from "@/components/firewall-switch";
 import { buttonClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { ReadError } from "@/components/read-error";
@@ -64,8 +62,10 @@ export function FirewallPanel({ nodeId }: { nodeId: string }) {
 function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
   const [toEdit, setToEdit] = useState<FirewallRule>();
   const [toClose, setToClose] = useState<FirewallRule>();
-  const { state, rules, required_ports, ssh_ports } = firewall;
-  if (state !== FirewallOn && state !== FirewallOff) {
+  const cantId = useId();
+  const { state, rules, required_ports, ssh_ports, turning_on } = firewall;
+  const installed = state !== FirewallNotInstalled;
+  if (state !== FirewallOn && state !== FirewallOff && installed) {
     return (
       <Panel title="Firewall">
         <p className="m-0 max-w-[70ch] p-4">{whyNone(firewall)}</p>
@@ -79,21 +79,47 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
         title="Firewall"
         action={
           <span className="flex items-center gap-3">
-            <span className={cn(pillClass, on ? "text-ok" : idle)}>{on ? "On" : "Off"}</span>
-            <OpenPortButton nodeId={nodeId} />
+            <span className={cn(pillClass, on ? "text-ok" : idle)}>
+              {turning_on ? "Turning on…" : on ? "On" : "Off"}
+            </span>
+            <FirewallSwitch nodeId={nodeId} firewall={firewall} describedBy={cantId} />
+            {installed && !turning_on && <OpenPortButton nodeId={nodeId} />}
           </span>
         }
       >
+        {turning_on && (
+          <p role="status" className="m-0 flex max-w-[70ch] items-center gap-2 px-4 pt-4">
+            <span aria-hidden className="contents">
+              <Spinner />
+            </span>
+            The Firewall is being turned on.{" "}
+            {!installed && "Installing ufw can take a few minutes. "}
+            It goes on if you leave this page.
+          </p>
+        )}
+        {firewall.turn_on_error && (
+          <Alert>The Firewall couldn't be turned on: {firewall.turn_on_error}</Alert>
+        )}
+        {firewall.cant_turn_on && (
+          <p
+            id={cantId}
+            className="mx-4 mt-4 mb-0 max-w-[70ch] rounded-sm bg-warn-soft px-3 py-2.5 text-meta text-warn"
+          >
+            The Firewall can't be turned on: {firewall.cant_turn_on}.
+          </p>
+        )}
         <p className="m-0 max-w-[70ch] p-4">
-          {on
-            ? `The Firewall lets in what its rules ${firewall.default_allows ? "don't block" : "allow"}. `
-            : "The Firewall is off, so it blocks nothing. Its rules apply once it is on. "}
+          {!installed
+            ? "ufw isn't installed on this Node, so it has no Firewall and nothing is blocked. Turning it on installs ufw. "
+            : on
+              ? `The Firewall lets in what its rules ${firewall.default_allows ? "don't block" : "allow"}. `
+              : "The Firewall is off, so it blocks nothing. Its rules apply once it is on. "}
           {ssh_ports.length > 0 && `SSH listens on port ${ssh_ports.join(", ")}. `}
           <a href={docs.firewallPage}>Learn more</a>
         </p>
         {firewall.default_allows && <DefaultAllows required={required_ports.length > 0} />}
       </Panel>
-      {required_ports.length > 0 && (
+      {installed && required_ports.length > 0 && (
         <Table label="Required ports" head={["Required port", "For", "Firewall", "Actions"]}>
           {required_ports.map((p) => (
             <tr key={`${p.for} ${p.port}`}>
@@ -111,20 +137,22 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
           ))}
         </Table>
       )}
-      <Table
-        label="Firewall rules"
-        head={["Allowed port", "Protocol", "Source", "Note", "Actions"]}
-        empty={rules.length === 0 && "The Firewall has no rules."}
-      >
-        {rules.map((rule) => (
-          <RuleRow
-            key={rule.id}
-            rule={rule}
-            onEdit={() => setToEdit(rule)}
-            onClose={() => setToClose(rule)}
-          />
-        ))}
-      </Table>
+      {installed && (
+        <Table
+          label="Firewall rules"
+          head={["Allowed port", "Protocol", "Source", "Note", "Actions"]}
+          empty={rules.length === 0 && "The Firewall has no rules."}
+        >
+          {rules.map((rule) => (
+            <RuleRow
+              key={rule.id}
+              rule={rule}
+              onEdit={() => setToEdit(rule)}
+              onClose={() => setToClose(rule)}
+            />
+          ))}
+        </Table>
+      )}
       <PublishedContainers firewall={firewall} />
       <EditRuleDialog nodeId={nodeId} rule={toEdit} onClose={() => setToEdit(undefined)} />
       <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
@@ -188,12 +216,6 @@ function PublishedContainers({ firewall }: { firewall: Firewall }) {
     </Panel>
   );
 }
-
-const requiredFor: Record<string, string> = {
-  [RequiredForDomains]: "Domains and their Certificates",
-  [RequiredForDashboard]: "The Dashboard",
-  [RequiredForAdminTools]: "The databases' admin tools",
-};
 
 /**
  * A simple rule in its parts, which can be edited; any other as ufw prints
@@ -273,8 +295,6 @@ function Mark({ children }: { children: string }) {
 /** Why there are no rules to show. */
 function whyNone({ state, manager }: Firewall): ReactNode {
   switch (state) {
-    case FirewallNotInstalled:
-      return "ufw isn't installed on this Node, so it has no Firewall.";
     case FirewallManagedElsewhere:
       return `${manager === "nftables" ? "A custom nftables ruleset" : manager} manages this Node's firewall, so Pantalan leaves it alone. Look at its rules on the Node.`;
     case FirewallUnavailable:

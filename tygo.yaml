@@ -35,6 +35,7 @@ packages:
       - databases.go
       - domains.go
       - env.go
+      - firewall.go
       - github_connections.go
       - node_types.go
       - notifications.go

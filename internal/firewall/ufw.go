@@ -7,11 +7,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -69,24 +73,97 @@ func (System) Status(ctx context.Context) (installed, on bool, err error) {
 	return true, strings.HasPrefix(out, "Status: active\n"), nil
 }
 
-// DefaultPolicy is read where ufw itself reads it: `ufw status verbose`
-// prints it only while ufw is on.
-func (System) DefaultPolicy(context.Context) (string, error) {
-	const path = "/etc/default/ufw"
-	conf, err := os.ReadFile(path)
-	if err != nil {
+// Default is read where ufw itself reads it: `ufw status verbose` prints
+// the default policy only while ufw is on.
+func (System) Default(_ context.Context, name string) (string, error) {
+	conf, err := os.ReadFile("/etc/default/ufw")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	policy := ""
+	value := ""
 	for l := range strings.Lines(string(conf)) {
-		if v, ok := strings.CutPrefix(l, "DEFAULT_INPUT_POLICY="); ok {
-			policy = strings.ToUpper(strings.Trim(strings.TrimSpace(v), `"'`))
+		if v, ok := strings.CutPrefix(l, name+"="); ok {
+			value = strings.Trim(strings.TrimSpace(v), `"'`)
 		}
 	}
-	if policy == "" {
-		return "", fmt.Errorf("%s has no DEFAULT_INPUT_POLICY", path)
+	return value, nil
+}
+
+// aptWait is how long installing ufw waits for whatever else uses apt, such
+// as a Node refresh or the system's own upgrades. The installer waits longer
+// than this for the Firewall's lock.
+const aptWait = 10 * time.Minute
+
+// Install installs ufw with apt. A package list that can't be updated,
+// maybe for another repository's sake, doesn't stop it.
+func (System) Install(ctx context.Context) error {
+	if err := stayOff("/etc/ufw/ufw.conf"); err != nil {
+		return err
 	}
-	return policy, nil
+	giveUp := time.Now().Add(aptWait)
+	update := aptGet(ctx, giveUp, "update", "-q")
+	if err := aptGet(ctx, giveUp, "install", "-q", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", "ufw"); err != nil {
+		return errors.Join(err, update)
+	}
+	return nil
+}
+
+// stayOff has a ufw that was removed while it was on, and left its settings
+// at path, not come back on as it is installed again: SSH isn't open yet.
+func stayOff(path string) error {
+	conf, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strings.ReplaceAll(string(conf), "ENABLED=yes", "ENABLED=no")), 0o644)
+}
+
+// aptGet runs apt-get, again and again until giveUp while something else
+// holds one of apt's locks: its own option to wait doesn't cover update's.
+// Its error ends with the last lines apt wrote.
+func aptGet(ctx context.Context, giveUp time.Time, args ...string) error {
+	for {
+		cmd := exec.CommandContext(ctx, "apt-get", args...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8", "DEBIAN_FRONTEND=noninteractive"}
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		if !strings.Contains(string(out), "Could not get lock") || time.Now().After(giveUp) {
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			return fmt.Errorf("apt-get %s: %w: %s", args[0], err, strings.Join(lines[max(0, len(lines)-3):], " "))
+		}
+		time.Sleep(2 * time.Second)
+	}
+}
+
+// Enable forces it, as ufw would ask first.
+func (System) Enable(ctx context.Context) error {
+	_, err := run(ctx, "ufw", "--force", "enable")
+	return err
+}
+
+func (System) Disable(ctx context.Context) error {
+	_, err := run(ctx, "ufw", "disable")
+	return err
+}
+
+func (System) GlobalIPv6() bool {
+	addrs, _ := net.InterfaceAddrs()
+	return slices.ContainsFunc(addrs, func(a net.Addr) bool {
+		n, ok := a.(*net.IPNet)
+		return ok && n.IP.To4() == nil && n.IP.IsGlobalUnicast()
+	})
+}
+
+var nftablesBackend = regexp.MustCompile(`"firewall-backend"\s*:\s*"nftables"`)
+
+func (System) DockerNftables() bool {
+	conf, _ := os.ReadFile("/etc/docker/daemon.json")
+	return nftablesBackend.Match(conf)
 }
 
 // Rules are `ufw show added`'s, which prints them while ufw is off too;
