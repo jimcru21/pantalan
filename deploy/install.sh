@@ -1339,6 +1339,9 @@ configure_firewall() {
 	say "Firewall: $FW_LINE"
 }
 
+# The installed binary shares the Dashboard's ordered rule decision.
+required_ports_to_open() { "$HOST_ROOT$BIN" firewall required-ports "$@"; }
+
 # plan_firewall works out, from ufw's rules, the changes apply_firewall
 # makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE), the SSH ports then
 # allowed (FW_SSH) and the summary's FW_LINE. It changes nothing.
@@ -1361,27 +1364,24 @@ plan_firewall() {
 		fi
 		;;
 	esac
-	pf_rules=$(ufw_show_added) || pf_rules=
+	# shellcheck disable=SC2086 # one word per Required port
+	FW_ADD=$(required_ports_to_open $FW_TARGETS) || die "could not verify Required ports; see the error above, then run the installer again."
+	FW_ADD=$(port_set "$FW_ADD")
+	pf_rules=$(ufw_show_added) || die "could not read ufw rules; see the error above, then run the installer again."
 	# Rules from an earlier run make this an upgrade or repair, whose
 	# summary says what changed.
 	pf_ours=$(port_set "$(printf '%s\n' "$pf_rules" | rule_ports pantalan)")
 	pf_had=$(port_set "$pf_ours $(printf '%s\n' "$pf_rules" | rule_ports pantalan-ssh)")
 	pf_taken=
 	for pf_port in $FW_TARGETS; do
-		# Adding an exact match can replace its action, not just its note.
-		if in_list "$pf_port" "$pf_ours"; then
-			continue
-		elif has_rule "$pf_port" "$pf_rules"; then
+		if ! in_list "$pf_port" "$FW_ADD" && ! in_list "$pf_port" "$pf_ours"; then
 			pf_taken="$pf_taken $pf_port"
-		elif printf '%s\n' "$pf_rules" | grep -Eq "^ufw (deny|reject|limit) (log(-all)? )?$pf_port/tcp( comment '.*')?\$"; then
-			die "ufw has a rule restricting Required port $pf_port/tcp. Remove that rule before running the installer again."
-		else
-			FW_ADD="$FW_ADD $pf_port"
 		fi
 	done
 	for pf_port in $SSH_PORTS; do
-		# An SSH port among the targets gets the pantalan rule only.
-		if ! in_list "$pf_port" "$FW_ADD" && ! has_rule "$pf_port" "$pf_rules"; then
+		# A Required port has already been checked and is only managed once.
+		in_list "$pf_port" "$FW_TARGETS" && continue
+		if ! has_rule "$pf_port" "$pf_rules"; then
 			! install_finished || continue
 			FW_ADD_SSH="$FW_ADD_SSH $pf_port"
 		fi
@@ -1435,14 +1435,15 @@ apply_firewall() {
 	for af_port in $FW_REMOVE; do
 		quietly ufw --force delete allow "$af_port/tcp"
 	done
+	# Existing public allows can be ranges or profiles, not exact entries.
 	case $FW_ACTION in
 	enable)
 		# --force: without it ufw asks y/n on stdin, which under curl | sh
 		# is the script.
 		quietly ufw --force enable
-		confirm_ufw_active "$FW_TARGETS $FW_SSH"
+		confirm_ufw_active "$FW_ADD $FW_SSH"
 		;;
-	add) confirm_ufw_active "$FW_TARGETS $FW_SSH" ;;
+	add) confirm_ufw_active "$FW_ADD $FW_SSH" ;;
 	esac
 }
 

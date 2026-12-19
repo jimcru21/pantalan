@@ -220,6 +220,26 @@ func (f *Firewall) rules(ctx context.Context) ([]rule, error) {
 	return rules, nil
 }
 
+// MissingRequiredPorts reports ports that need an allow, or refuses if any
+// port has a blocking rule. The caller holds the Firewall lock.
+func (f *Firewall) MissingRequiredPorts(ctx context.Context, ports []int) ([]int, error) {
+	rules, err := f.rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var missing []int
+	for _, port := range ports {
+		open, blocker := requiredAccess(rules, port)
+		if blocker != "" {
+			return nil, blockedRequired(port, blocker)
+		}
+		if !open {
+			missing = append(missing, port)
+		}
+	}
+	return missing, nil
+}
+
 // requiredAccess only promises public access if no earlier restriction can
 // match. A previous allow can shadow a restriction if it covers its scope.
 func requiredAccess(rules []rule, port int) (byRule bool, blocker string) {

@@ -221,10 +221,6 @@ func (System) Delete(ctx context.Context, rule string) error {
 // app info`, which fails for a profile that isn't there.
 func (System) ProfilePorts(ctx context.Context, name string) ([]string, error) {
 	out, err := run(ctx, "ufw", "app", "info", name)
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return nil, ctx.Err()
-	}
 	if err != nil {
 		return nil, err
 	}

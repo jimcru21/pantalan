@@ -704,8 +704,10 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 			if c.noUfw {
 				ufw = "1"
 			}
+			missing, _, _ := strings.Cut(c.plan, "|")
 			r := runSourced(t, files, `
 				pkg_installed() { return `+ufw+`; }
+				required_ports_to_open() { printf '%s\n' "`+missing+`"; }
 				FW_ACTION=`+c.action+`
 				FW_REASON="`+c.reason+`"
 				DASHBOARD_PORT=`+dashboard+`
@@ -746,6 +748,7 @@ func TestInstallerUsesLegacyCompletionAndClassifiesAgainUnderTheFirewallLock(t *
 				flock() { echo "locked"; }
 				ufw_active() { return 1; }
 				pkg_installed() { return 0; }
+				required_ports_to_open() { printf '%s\n' 4443 8080 8443 8444; }
 				ufw_show_added() {
 					printf '%s\n' "ufw allow 80/tcp comment 'pantalan'" "ufw allow 443/tcp comment 'pantalan'" "`+c.ssh+`"
 				}
@@ -772,8 +775,7 @@ func TestInstallerUsesLegacyCompletionAndClassifiesAgainUnderTheFirewallLock(t *
 func TestApplyFirewallAddsBeforeRemovingAndEnablesLast(t *testing.T) {
 	r := runSourced(t, nil, `
 		FW_ACTION=enable
-		FW_TARGETS="80 443 9443"
-		FW_ADD=" 9443"
+		FW_ADD=9443
 		FW_ADD_SSH=" 2222"
 		FW_REMOVE=" 8443"
 		FW_SSH="22 2222"
@@ -784,7 +786,7 @@ func TestApplyFirewallAddsBeforeRemovingAndEnablesLast(t *testing.T) {
 		"ufw allow 2222/tcp comment pantalan-ssh\n" +
 		"ufw --force delete allow 8443/tcp\n" +
 		"ufw --force enable\n" +
-		"confirm 80 443 9443 22 2222\n"
+		"confirm 9443 22 2222\n"
 	if r.Code != 0 || r.Stdout != want {
 		t.Errorf("apply_firewall ran (exit %d):\n%s\nwant:\n%s", r.Code, r.Stdout, want)
 	}
