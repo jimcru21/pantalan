@@ -195,9 +195,15 @@ func (f *Firewall) read(ctx context.Context) (domain.Firewall, error) {
 	return fw, nil
 }
 
-// rules are ufw's, parsed, each once: ufw prints one whose IPv4 and IPv6
-// halves have different notes twice.
+// rules keeps profile rules visible and manageable even when their ports
+// can't be resolved.
 func (f *Firewall) rules(ctx context.Context) ([]rule, error) {
+	return f.readRules(ctx, false)
+}
+
+// readRules parses each rule once: ufw prints rules whose IPv4 and IPv6
+// halves have different notes twice.
+func (f *Firewall) readRules(ctx context.Context, verifyProfiles bool) ([]rule, error) {
 	lines, err := f.UFW.Rules(ctx)
 	if err != nil {
 		return nil, err
@@ -211,13 +217,40 @@ func (f *Firewall) rules(ctx context.Context) ([]rule, error) {
 		}
 		seen[r.ID] = true
 		if r.profile != "" {
-			if r.ports, err = f.UFW.ProfilePorts(ctx, r.profile); err != nil {
-				return nil, err
+			ports, err := f.UFW.ProfilePorts(ctx, r.profile)
+			if verifyProfiles && r.inbound {
+				if err != nil {
+					return nil, err
+				}
+				if len(ports) == 0 {
+					return nil, fmt.Errorf("cannot verify ufw profile %q in %q: no ports found", r.profile, r.Text)
+				}
 			}
+			r.ports = ports
 		}
 		rules = append(rules, r)
 	}
 	return rules, nil
+}
+
+// MissingRequiredPorts reports ports that need an allow, or refuses if any
+// port has a blocking rule. The caller holds the Firewall lock.
+func (f *Firewall) MissingRequiredPorts(ctx context.Context, ports []int) ([]int, error) {
+	rules, err := f.readRules(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	var missing []int
+	for _, port := range ports {
+		open, blocker := requiredAccess(rules, port)
+		if blocker != "" {
+			return nil, blockedRequired(port, blocker)
+		}
+		if !open {
+			missing = append(missing, port)
+		}
+	}
+	return missing, nil
 }
 
 // requiredAccess only promises public access if no earlier restriction can

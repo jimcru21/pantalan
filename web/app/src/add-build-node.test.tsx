@@ -1,5 +1,5 @@
 import { act, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, ErrorResponse, NewBuildNode, NodeListItem } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
@@ -42,8 +42,7 @@ const addApi = (post = () => json<Node>(settingUp, { status: 202 })) => ({
 async function openSetup() {
   const { eventSources } = renderApp("/nodes/b1/setup", { api: addApi() });
   const log = await screen.findByRole("log", { name: "Setup log" });
-  const stream = eventSources.latest(setupURL);
-  if (!stream) throw new Error(`no stream opened on ${setupURL}`);
+  const stream = await vi.waitUntil(() => eventSources.latest(setupURL));
   act(() => stream.open());
   return { log, stream };
 }

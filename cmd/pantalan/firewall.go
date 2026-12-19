@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/domain"
@@ -20,12 +21,43 @@ const envFile = "/etc/pantalan/pantalan.env"
 // ports come from pantalan.env, which systemd reads anew each time. It
 // stays root: ufw needs it.
 func firewallCmd(ctx context.Context, inv invocation) int {
-	err := answerFirewall(ctx, inv)
+	var err error
+	switch {
+	case len(inv.args) == 0:
+		err = answerFirewall(ctx, inv)
+	case inv.args[0] == "required-ports" && len(inv.args) > 1:
+		err = printMissingRequiredPorts(ctx, inv)
+	default:
+		fmt.Fprintln(inv.stdio.Err, "Usage: pantalan firewall [required-ports PORT...]")
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintln(inv.stdio.Err, "pantalan firewall:", err)
 		return 1
 	}
 	return 0
+}
+
+// printMissingRequiredPorts is used by the installer, which already holds
+// the Firewall lock. It only reads ufw's rules.
+func printMissingRequiredPorts(ctx context.Context, inv invocation) error {
+	var ports []int
+	for _, arg := range inv.args[1:] {
+		port, err := strconv.Atoi(arg)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("invalid Required port %q", arg)
+		}
+		ports = append(ports, port)
+	}
+	fw := firewall.Firewall{UFW: firewall.System{}}
+	missing, err := fw.MissingRequiredPorts(ctx, ports)
+	if err != nil {
+		return err
+	}
+	for _, port := range missing {
+		fmt.Fprintln(inv.stdio.Out, port)
+	}
+	return nil
 }
 
 func answerFirewall(ctx context.Context, inv invocation) error {

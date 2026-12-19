@@ -1,5 +1,5 @@
 import { act, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Firewall, Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
@@ -86,10 +86,9 @@ describe("setting a Node up again", () => {
   });
 
   it("says a failed setup again left the Node as it was", async () => {
-    const view = renderApp("/nodes/b1/setup?again", { api: againApi });
+    const { eventSources } = renderApp("/nodes/b1/setup?again", { api: againApi });
     await screen.findByRole("log", { name: "Setup log" });
-    const stream = view.eventSources.latest("/api/v1/nodes/b1/setup/stream");
-    if (!stream) throw new Error("no setup stream opened");
+    const stream = await vi.waitUntil(() => eventSources.latest("/api/v1/nodes/b1/setup/stream"));
     act(() => stream.open());
 
     act(() => {
