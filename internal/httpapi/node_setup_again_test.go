@@ -202,6 +202,8 @@ func TestOnlyAnAddedNodeWhoseSetupIsntRunningIsSetUpAgain(t *testing.T) {
 	if got := s.setUpAgainWith(id, body); got.status != http.StatusAccepted {
 		t.Fatalf("POST /api/v1/nodes/%s/setup = %d %q, want 202", id, got.status, got.body)
 	}
+	es := s.stream("/api/v1/nodes/"+id+"/setup/stream", withToken(adminToken))
+	textUntil(t, es, "==> Waiting for the Node agent to connect")
 	if got := s.setUpAgainWith(id, body); got.status != http.StatusConflict || !strings.Contains(got.body, "setup is running") {
 		t.Errorf("POST /api/v1/nodes/%s/setup while its setup runs = %d %q, want 409", id, got.status, got.body)
 	}
