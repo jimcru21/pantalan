@@ -91,8 +91,8 @@ describe("the App's Usage tab", () => {
     const tabs = await screen.findByRole("navigation", { name: "App" });
     await user.click(within(tabs).getByRole("link", { name: "Usage" }));
 
-    expect(window.location.pathname).toBe("/apps/app1/usage");
     const cpu = await chart("CPU");
+    expect(window.location.pathname).toBe("/apps/app1/usage");
     expect(cpu.region).toHaveTextContent("Average 37.5%, highest 50.0%");
     const memory = await chart("Memory");
     expect(memory.region).toHaveTextContent("Highest 300.0 MiB of 1.0 GiB");
@@ -290,8 +290,8 @@ describe("the Database's Usage tab", () => {
     const tabs = await screen.findByRole("navigation", { name: "Database" });
     await user.click(within(tabs).getByRole("link", { name: "Usage" }));
 
-    expect(window.location.pathname).toBe("/databases/db1/usage");
     expect((await chart("Memory")).region).toHaveTextContent("Highest 200.0 MiB of 1.0 GiB");
+    expect(window.location.pathname).toBe("/databases/db1/usage");
     expect((await chart("CPU")).region).toHaveTextContent("Average 10.0%");
     expect(calls.map((c) => c.path)).toContain("/api/v1/databases/db1/usage?range=1h");
     expect(await screen.findByRole("region", { name: "Crashes" })).toHaveTextContent(

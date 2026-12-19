@@ -1,109 +1,128 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter, Navigate } from "react-router";
+import { createBrowserRouter, Navigate, type RouteObject } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { retryUnlessAnswered } from "@/api/apps";
 import { onSignedOut } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
+import { buttonClass } from "@/components/form";
 import { loginPath } from "@/lib/return-to";
-import {
-  AppDeploymentsTab,
-  AppDomainsTab,
-  AppVolumesTab,
-  AppEnvTab,
-  AppLogsTab,
-  AppOverviewTab,
-  AppPage,
-  AppSettingsTab,
-  AppUsageTab,
-} from "@/pages/AppPage";
-import {
-  DatabaseBackupsTab,
-  DatabaseLogsTab,
-  DatabaseOverviewTab,
-  DatabasePage,
-  DatabaseSettingsTab,
-  DatabaseUsageTab,
-} from "@/pages/DatabasePage";
-import { NodeSetupPage, SetUpAgainPage } from "@/pages/AddBuildNodePage";
-import { DeploymentPage } from "@/pages/DeploymentPage";
-import { DNSPage } from "@/pages/DNSPage";
-import { GitHubConnectedPage } from "@/pages/GitHubConnectedPage";
-import { GitHubConnectionsPage } from "@/pages/GitHubConnectionsPage";
-import { NodePage } from "@/pages/NodePage";
-import { NodesPage } from "@/pages/NodesPage";
-import { NotificationsPage } from "@/pages/NotificationsPage";
-import { OverviewPage } from "@/pages/OverviewPage";
-import { ProjectPage } from "@/pages/ProjectPage";
-import { ProjectsPage } from "@/pages/ProjectsPage";
-import { SettingsPage } from "@/pages/SettingsPage";
 import { SignInPage } from "@/pages/SignInPage";
-import { SecurityPage } from "@/pages/SecurityPage";
-import { SSHKeysPage } from "@/pages/SSHKeysPage";
-import { NotFoundPage } from "@/shell/Page";
+import { NotFoundPage, Page, PagePending } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
 import { applyTheme, savedTheme } from "@/theme";
 
-/** The Dashboard's pages, by address. */
-const routes = [
+function loadPage<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
+  return async () => ({ Component: (await load())[name] });
+}
+
+const loadApp = () => import("@/pages/AppPage");
+const loadDatabase = () => import("@/pages/DatabasePage");
+const loadNodeSetup = () => import("@/pages/AddBuildNodePage");
+
+const dashboardPages: RouteObject[] = [
+  { index: true, lazy: loadPage(() => import("@/pages/OverviewPage"), "OverviewPage") },
+  { path: "nodes", lazy: loadPage(() => import("@/pages/NodesPage"), "NodesPage") },
+  { path: "nodes/:nodeId", lazy: loadPage(() => import("@/pages/NodePage"), "NodePage") },
+  { path: "nodes/:nodeId/setup", lazy: loadPage(loadNodeSetup, "NodeSetupPage") },
+  { path: "nodes/:nodeId/setup-again", lazy: loadPage(loadNodeSetup, "SetUpAgainPage") },
+  { path: "security", lazy: loadPage(() => import("@/pages/SecurityPage"), "SecurityPage") },
+  { path: "ssh-keys", lazy: loadPage(() => import("@/pages/SSHKeysPage"), "SSHKeysPage") },
+  { path: "dns", lazy: loadPage(() => import("@/pages/DNSPage"), "DNSPage") },
+  { path: "projects", lazy: loadPage(() => import("@/pages/ProjectsPage"), "ProjectsPage") },
+  {
+    path: "projects/:projectId",
+    lazy: loadPage(() => import("@/pages/ProjectPage"), "ProjectPage"),
+  },
+  {
+    path: "apps/:appId",
+    lazy: loadPage(loadApp, "AppPage"),
+    children: [
+      { index: true, lazy: loadPage(loadApp, "AppOverviewTab") },
+      { path: "env", lazy: loadPage(loadApp, "AppEnvTab") },
+      { path: "deployments", lazy: loadPage(loadApp, "AppDeploymentsTab") },
+      { path: "logs", lazy: loadPage(loadApp, "AppLogsTab") },
+      { path: "usage", lazy: loadPage(loadApp, "AppUsageTab") },
+      { path: "domains", lazy: loadPage(loadApp, "AppDomainsTab") },
+      { path: "volumes", lazy: loadPage(loadApp, "AppVolumesTab") },
+      { path: "settings", lazy: loadPage(loadApp, "AppSettingsTab") },
+    ],
+  },
+  {
+    path: "apps/:appId/deployments/:deploymentId",
+    lazy: loadPage(() => import("@/pages/DeploymentPage"), "DeploymentPage"),
+  },
+  {
+    path: "databases/:databaseId",
+    lazy: loadPage(loadDatabase, "DatabasePage"),
+    children: [
+      { index: true, lazy: loadPage(loadDatabase, "DatabaseOverviewTab") },
+      { path: "backups", lazy: loadPage(loadDatabase, "DatabaseBackupsTab") },
+      { path: "logs", lazy: loadPage(loadDatabase, "DatabaseLogsTab") },
+      { path: "usage", lazy: loadPage(loadDatabase, "DatabaseUsageTab") },
+      { path: "settings", lazy: loadPage(loadDatabase, "DatabaseSettingsTab") },
+    ],
+  },
+  // Apps are listed, and new ones started, on their Project's page.
+  { path: "apps", element: <Navigate to="/projects" replace /> },
+  { path: "apps/new", element: <Navigate to="/projects" replace /> },
+  {
+    path: "github-connections",
+    lazy: loadPage(() => import("@/pages/GitHubConnectionsPage"), "GitHubConnectionsPage"),
+  },
+  {
+    path: "github-connections/created",
+    lazy: loadPage(() => import("@/pages/GitHubConnectedPage"), "GitHubConnectedPage"),
+  },
+  {
+    path: "notifications",
+    lazy: loadPage(() => import("@/pages/NotificationsPage"), "NotificationsPage"),
+  },
+  { path: "settings", lazy: loadPage(() => import("@/pages/SettingsPage"), "SettingsPage") },
+  {
+    path: "*",
+    element: (
+      <NotFoundPage title="Page not found" back={{ to: "/", label: "Back to the Overview" }}>
+        No Dashboard page has this address.
+      </NotFoundPage>
+    ),
+  },
+];
+
+const routes: RouteObject[] = [
   { path: "login", element: <SignInPage /> },
   {
     element: <Shell />,
     children: [
-      { index: true, element: <OverviewPage /> },
-      { path: "nodes", element: <NodesPage /> },
-      { path: "nodes/:nodeId", element: <NodePage /> },
-      { path: "nodes/:nodeId/setup", element: <NodeSetupPage /> },
-      { path: "nodes/:nodeId/setup-again", element: <SetUpAgainPage /> },
-      { path: "security", element: <SecurityPage /> },
-      { path: "ssh-keys", element: <SSHKeysPage /> },
-      { path: "dns", element: <DNSPage /> },
-      { path: "projects", element: <ProjectsPage /> },
-      { path: "projects/:projectId", element: <ProjectPage /> },
       {
-        path: "apps/:appId",
-        element: <AppPage />,
-        children: [
-          { index: true, element: <AppOverviewTab /> },
-          { path: "env", element: <AppEnvTab /> },
-          { path: "deployments", element: <AppDeploymentsTab /> },
-          { path: "logs", element: <AppLogsTab /> },
-          { path: "usage", element: <AppUsageTab /> },
-          { path: "domains", element: <AppDomainsTab /> },
-          { path: "volumes", element: <AppVolumesTab /> },
-          { path: "settings", element: <AppSettingsTab /> },
-        ],
-      },
-      { path: "apps/:appId/deployments/:deploymentId", element: <DeploymentPage /> },
-      {
-        path: "databases/:databaseId",
-        element: <DatabasePage />,
-        children: [
-          { index: true, element: <DatabaseOverviewTab /> },
-          { path: "backups", element: <DatabaseBackupsTab /> },
-          { path: "logs", element: <DatabaseLogsTab /> },
-          { path: "usage", element: <DatabaseUsageTab /> },
-          { path: "settings", element: <DatabaseSettingsTab /> },
-        ],
-      },
-      // Apps are listed, and new ones started, on their Project's page.
-      { path: "apps", element: <Navigate to="/projects" replace /> },
-      { path: "apps/new", element: <Navigate to="/projects" replace /> },
-      { path: "github-connections", element: <GitHubConnectionsPage /> },
-      { path: "github-connections/created", element: <GitHubConnectedPage /> },
-      { path: "notifications", element: <NotificationsPage /> },
-      { path: "settings", element: <SettingsPage /> },
-      {
-        path: "*",
-        element: (
-          <NotFoundPage title="Page not found" back={{ to: "/", label: "Back to the Overview" }}>
-            No Dashboard page has this address.
-          </NotFoundPage>
-        ),
+        HydrateFallback: PagePending,
+        ErrorBoundary: PageLoadError,
+        children: dashboardPages,
       },
     ],
   },
 ];
+
+function PageLoadError() {
+  return (
+    <Page
+      title="Couldn't load this page"
+      actions={
+        <button
+          type="button"
+          className={buttonClass.primary}
+          onClick={() => window.location.reload()}
+        >
+          Reload page
+        </button>
+      }
+    >
+      <p role="alert" className="text-muted-foreground">
+        Pantalan may have been upgraded. Reload this page to try again.
+      </p>
+    </Page>
+  );
+}
 
 /**
  * The whole Dashboard. Tests render it as it is, passing their own

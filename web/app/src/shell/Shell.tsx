@@ -14,13 +14,14 @@ import {
   Tag,
   type LucideIcon,
 } from "lucide-react";
-import { Link, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, Outlet, useLocation, useNavigate, useNavigation } from "react-router";
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
 import { Release } from "@/components/release";
 import { Connection } from "@/shell/Connection";
+import { PagePending } from "@/shell/Page";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
@@ -60,6 +61,7 @@ export function Shell() {
   const [collapsed, setCollapsed] = useRememberedCollapse();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const loadingPage = useNavigation().state === "loading";
   const { other, switchTheme, name: themeName, Icon: ThemeIcon } = useTheme();
   const upgrade = useUpgrade().data;
   const version =
@@ -203,7 +205,10 @@ export function Shell() {
         </div>
       </aside>
       <div className="min-w-0">
-        <Outlet />
+        {loadingPage && <PagePending />}
+        <div hidden={loadingPage}>
+          <Outlet />
+        </div>
       </div>
       {signOut.isError && (
         <div

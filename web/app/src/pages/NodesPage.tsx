@@ -11,10 +11,10 @@ import { clock, ReadError, staleSince } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { docs } from "@/lib/docs";
 import { formatAge, formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
+import { nodeRoles } from "@/lib/node-role";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "@/overview/NodeSummary";
 import { AddNodeButton, NodeNeeds } from "@/pages/AddBuildNodePage";
-import { nodeRoles } from "@/pages/NodePage";
 import { MetaReserve, Page } from "@/shell/Page";
 
 /**

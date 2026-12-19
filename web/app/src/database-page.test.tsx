@@ -89,13 +89,13 @@ describe("the Database page", () => {
     expect(screen.getByRole("region", { name: "Connection" })).toBeInTheDocument();
 
     await user.click(within(tabs).getByRole("link", { name: "Logs" }));
+    expect(await screen.findByRole("log", { name: "Database Log" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/databases/db1/logs");
-    expect(screen.getByRole("log", { name: "Database Log" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Connection" })).not.toBeInTheDocument();
 
     await user.click(within(tabs).getByRole("link", { name: "Settings" }));
+    const details = await screen.findByRole("region", { name: "Details" });
     expect(window.location.pathname).toBe("/databases/db1/settings");
-    const details = screen.getByRole("region", { name: "Details" });
     expect(details).toHaveTextContent("PostgreSQL");
     expect(details).toHaveTextContent("17");
     expect(details).toHaveTextContent("Nov 1, 2026");
@@ -103,6 +103,7 @@ describe("the Database page", () => {
     expect(screen.getByRole("region", { name: "Delete this Database" })).toBeInTheDocument();
 
     await user.click(within(tabs).getByRole("link", { name: "Overview" }));
+    expect(await screen.findByRole("region", { name: "Connection" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/databases/db1");
   });
 
@@ -227,7 +228,8 @@ describe("the Database page", () => {
     expect(screen.getByText(line)).toBeInTheDocument();
     const tabs = screen.getByRole("navigation", { name: "Database" });
     await user.click(within(tabs).getByRole("link", { name: "Settings" }));
-    expect(screen.getByText(line)).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Details" });
+    expect(screen.getByText(line)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(await screen.findByText("Stopped")).toBeInTheDocument();

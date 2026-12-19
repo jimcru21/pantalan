@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { Loading } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { UpgradeBanner } from "@/shell/UpgradeBanner";
 
@@ -137,6 +138,14 @@ function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
  */
 export function ActionsReserve() {
   return <div aria-hidden className="h-[2.375rem] w-[22rem] max-w-full" />;
+}
+
+export function PagePending() {
+  return (
+    <main className="p-6 max-sm:p-4">
+      <Loading what="this page" />
+    </main>
+  );
 }
 
 /** The page for an address that names nothing: a heading, why, and a way back. */
