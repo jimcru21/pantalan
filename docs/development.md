@@ -276,11 +276,11 @@ INSTALLTEST_VM_DIR=/var/lib/libvirt/images/pantalan-installtest make installtest
 Move the `Unreleased` changes in `CHANGELOG.md` under the new version,
 with the date and an upgrade note for anything that breaks, and merge
 that first. Then push a `vX.Y.Z` tag. `.github/workflows/release.yml` refuses any other tag
-(no pre-releases), runs the same checks as a PR, builds the assets with
-`deploy/release.sh`, runs the installer's VM tier on exactly those assets,
-attests the binaries' provenance, and creates a draft release, uploads
-every asset and publishes it last, with generated notes. If the VM tier
-fails, no draft is created.
+(no pre-releases), then starts regular CI and a clean asset build in parallel.
+The installer's VM tier starts as soon as the build finishes and tests the
+exact assets that will be published. Only after the build, regular CI and VM
+tier succeed does the workflow attest the binaries' provenance, create a
+draft, upload the assets and publish the Release with generated notes.
 To build the same assets locally, from a clean checkout of the tag:
 
 ```sh

@@ -26,20 +26,24 @@ jobs:
     outputs:
       class: ${{ steps.diff.outputs.class }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - id: diff
         name: Classify changed paths
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: |
           class=full
           paths="$RUNNER_TEMP/changed-paths"
-          # Disabling rename detection includes both the deleted and added paths.
-          if [ -n "$BASE" ] && git diff --name-only --no-renames -z "$BASE...HEAD" -- > "$paths"; then
+          if [[ "$CHECKOUT" == success ]] &&
+            bash .github/scripts/changed-paths.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BASE" > "$paths"; then
             class=$(bash .github/scripts/classify-changes.sh < "$paths")
           fi
           echo "class=$class" >> "$GITHUB_OUTPUT"
