@@ -34,11 +34,10 @@ type Firewall interface {
 	// returns domain.ErrNotFound when there is no such rule any more, and
 	// domain.ErrConflict when it opens a Required port.
 	CloseRule(ctx context.Context, id string) error
-	// TurnOn begins to turn it on, first installing ufw if it is missing
-	// and opening the Required ports and SSH, and returns before that has
-	// ended: reading the Firewall says how it goes. It returns
-	// domain.ErrConflict when that could break the Node. One that is on
-	// stays as it is.
+	// TurnOn installs ufw if needed, opens the Required ports and SSH,
+	// then enables ufw. Once started it finishes even if ctx is canceled.
+	// Reading the Firewall meanwhile shows progress. It returns
+	// domain.ErrConflict when enabling could break the Node.
 	TurnOn(ctx context.Context) error
 	// TurnOff turns it off and keeps its rules.
 	TurnOff(ctx context.Context) error
@@ -104,9 +103,13 @@ func (s *FirewallService) CloseRule(ctx context.Context, id, rule string) error 
 	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.CloseRule(ctx, rule) })
 }
 
-// TurnOn begins to turn Node id's Firewall on.
+// TurnOn turns Node id's Firewall on, including waiting for apt if needed.
 func (s *FirewallService) TurnOn(ctx context.Context, id string) error {
-	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.TurnOn(ctx) })
+	fw, err := s.reach(ctx, id)
+	if err != nil {
+		return err
+	}
+	return fw.TurnOn(ctx)
 }
 
 // TurnOff turns Node id's Firewall off.

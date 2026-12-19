@@ -149,15 +149,8 @@ func (c Container) HealthStatus() string {
 // and container list, and statfs on its root dir. Any error means Docker
 // is unreachable or not answering, and the summary is empty.
 func (d *Docker) Summary(ctx context.Context) (DockerSummary, error) {
-	var s DockerSummary
-	var err error
-	if s.APIVersion, s.DaemonAPIVersion, err = d.ping(ctx); err != nil {
-		return DockerSummary{}, err
-	}
-	if err := d.get(ctx, s.APIVersion, "/info", nil, &s.Info); err != nil {
-		return DockerSummary{}, err
-	}
-	if err := d.get(ctx, s.APIVersion, "/containers/json", url.Values{"all": {"1"}}, &s.Containers); err != nil {
+	s, err := d.summary(ctx)
+	if err != nil {
 		return DockerSummary{}, err
 	}
 	if s.Info.DockerRootDir != "" {
@@ -166,6 +159,19 @@ func (d *Docker) Summary(ctx context.Context) (DockerSummary, error) {
 		s.RootDiskErr = errors.New("docker reports no DockerRootDir")
 	}
 	return s, nil
+}
+
+func (d *Docker) summary(ctx context.Context) (DockerSummary, error) {
+	var s DockerSummary
+	var err error
+	if s.APIVersion, s.DaemonAPIVersion, err = d.ping(ctx); err != nil {
+		return DockerSummary{}, err
+	}
+	if err := d.get(ctx, s.APIVersion, "/info", nil, &s.Info); err != nil {
+		return DockerSummary{}, err
+	}
+	err = d.get(ctx, s.APIVersion, "/containers/json", url.Values{"all": {"1"}}, &s.Containers)
+	return s, err
 }
 
 // Image is one entry of GET /images/json.

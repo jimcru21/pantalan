@@ -13,6 +13,16 @@ import (
 // to show.
 type FirewallState string
 
+// Firewall rule protocols shared by the API and Dashboard.
+const (
+	FirewallTCP  = "tcp"
+	FirewallUDP  = "udp"
+	FirewallBoth = "both"
+)
+
+// FirewallNftables is the manager name for a custom nftables ruleset.
+const FirewallNftables = "nftables"
+
 const (
 	FirewallOn  FirewallState = "on"
 	FirewallOff FirewallState = "off"
@@ -33,8 +43,8 @@ type Firewall struct {
 	// missing unless State is FirewallManagedElsewhere.
 	Manager string `json:"manager,omitempty"`
 	// Rules are in the order ufw applies them, read while it is off too.
-	// They and the other lists are empty while the Node is managed
-	// elsewhere or its Firewall is unavailable.
+	// Rules, Required ports and SSH ports are empty while the Node is
+	// managed elsewhere or its Firewall is unavailable.
 	Rules         []FirewallRule `json:"rules"`
 	RequiredPorts []RequiredPort `json:"required_ports"`
 	// SSHPorts are the ports an SSH server was found on.
@@ -156,7 +166,7 @@ func (r PortRule) Normalize() (PortRule, error) {
 	if r.Port, ok = normalPort(strings.TrimSpace(r.Port)); !ok {
 		return r, InvalidField("port", "port must be from 1 to 65535, or a range such as 6000:6010")
 	}
-	if r.Protocol != "tcp" && r.Protocol != "udp" && r.Protocol != "both" {
+	if r.Protocol != FirewallTCP && r.Protocol != FirewallUDP && r.Protocol != FirewallBoth {
 		return r, InvalidField("protocol", "protocol must be tcp, udp or both")
 	}
 	if r.Source = strings.TrimSpace(r.Source); r.Source != "" {

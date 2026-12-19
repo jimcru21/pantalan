@@ -42,23 +42,23 @@ export function useNodeDetail(nodeId: string) {
 
 /**
  * A Node's Firewall, read from the Node when shown and when the browser tab
- * comes back; polled only while it is being turned on, to see that end.
+ * comes back. Changes refresh it when they finish.
  */
 export function useNodeFirewall(nodeId: string) {
   return useQuery({
     queryKey: ["nodes", nodeId, "firewall"],
     queryFn: () => request<Firewall>(nodePaths.firewall(nodeId)),
-    refetchInterval: (query) => query.state.data?.turning_on && 2_000,
+    refetchOnWindowFocus: "always",
+    retry: false,
   });
 }
 
 /**
- * PUT /api/v1/nodes/:id/firewall: turns it on or off. Turning it on resolves
- * once that has begun; the Firewall's turning_on says when it has ended.
+ * PUT /api/v1/nodes/:id/firewall: waits until the switch has finished.
  */
 export function useTurnFirewall(nodeId: string) {
   return useFirewallChange(nodeId, (on: boolean) =>
-    request<unknown>(nodePaths.firewall(nodeId), {
+    request<void>(nodePaths.firewall(nodeId), {
       method: "PUT",
       json: { on } satisfies FirewallSwitch,
     }),
@@ -90,11 +90,11 @@ export function useCloseRule(nodeId: string) {
 }
 
 /** A change to a Node's Firewall, which is read again after it, failed or not: a rule may be gone. */
-function useFirewallChange<T>(nodeId: string, mutationFn: (change: T) => Promise<unknown>) {
+function useFirewallChange<T>(nodeId: string, mutationFn: (change: T) => Promise<void>) {
   const client = useQueryClient();
   return useMutation({
     mutationFn,
-    onSettled: () => void client.invalidateQueries({ queryKey: ["nodes", nodeId, "firewall"] }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["nodes", nodeId, "firewall"] }),
   });
 }
 

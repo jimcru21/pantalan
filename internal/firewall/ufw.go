@@ -43,8 +43,13 @@ func (System) Manager(ctx context.Context) (string, error) {
 	if _, err := run(ctx, "systemctl", "is-active", "--quiet", "firewalld.service"); err == nil {
 		return "firewalld", nil
 	}
-	if _, err := run(ctx, "systemctl", "is-enabled", "--quiet", "nftables.service"); err == nil && !stockNftables(ctx) {
-		return "nftables", nil
+	for _, action := range []string{"is-active", "is-enabled"} {
+		if _, err := run(ctx, "systemctl", action, "--quiet", "nftables.service"); err == nil {
+			if !stockNftables(ctx) {
+				return domain.FirewallNftables, nil
+			}
+			break
+		}
 	}
 	return "", ctx.Err()
 }

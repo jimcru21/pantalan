@@ -5,8 +5,10 @@ import (
 	"fmt"
 
 	"github.com/pantalan/pantalan/internal/config"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // envFile is the service's settings, as the installer writes them.
@@ -31,10 +33,15 @@ func answerFirewall(ctx context.Context, inv invocation) error {
 	if err != nil {
 		return err
 	}
-	required, err := firewall.FirstNodePorts(cfg.DashboardAddr, cfg.AdminToolsAddr)
+	required, err := firewall.FirstNodePorts(cfg.ProxyAddr, cfg.ProxyTLSAddr, cfg.DashboardAddr, cfg.AdminToolsAddr)
 	if err != nil {
 		return err
 	}
-	fw := firewall.Firewall{UFW: firewall.System{}, Docker: nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil), Required: required, Lock: firewall.LockFile, EnvFile: envFile}
-	return fw.Answer(ctx, inv.stdio.In, inv.stdio.Out)
+	fw := nodeFirewall(nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil), required)
+	fw.EnvFile = envFile
+	return service.AnswerFirewall(ctx, fw, inv.stdio.In, inv.stdio.Out)
+}
+
+func nodeFirewall(docker *nodeinfo.Docker, required []domain.RequiredPort) *firewall.Firewall {
+	return &firewall.Firewall{UFW: firewall.System{}, Docker: docker, Required: required, Lock: firewall.LockFile}
 }

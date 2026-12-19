@@ -21,8 +21,7 @@ type FirewallSwitch struct {
 	On *bool `json:"on" tstype:"boolean,required"`
 }
 
-// turnFirewall turns a Node's Firewall on or off. Turning it on may take
-// minutes, so it is answered, with what was asked, once that has begun.
+// turnFirewall waits for the switch to finish, including installing ufw.
 func (h *handler) turnFirewall(w http.ResponseWriter, r *http.Request) {
 	var req FirewallSwitch
 	err := decodeJSON(w, r, &req)
@@ -39,10 +38,6 @@ func (h *handler) turnFirewall(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := turn(r.Context(), r.PathValue("id")); err != nil {
 		h.writeError(w, err)
-		return
-	}
-	if *req.On {
-		h.writeJSON(w, http.StatusAccepted, req)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -66,7 +65,7 @@ type Agent struct {
 	UpgradeDocker func(ctx context.Context) error
 	// Firewall is the Node's, which the Node agent, as root, reads and
 	// changes itself.
-	Firewall *firewall.Firewall
+	Firewall service.Firewall
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
 	// them on the Node (ADR 0006), and Health checks a container before
@@ -413,33 +412,19 @@ func (a *Agent) readFirewall(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(fw)
 }
 
-// changeFirewall does what a firewall.Request asks and answers its
-// firewall.Reply, which for turning the Firewall on comes before that has
-// ended. The Node agent neither goes nor restarts until it has, though the
-// link drops.
+// The Node agent neither goes nor restarts while the Firewall is changing,
+// even if the initiating link drops.
 func (a *Agent) changeFirewall(w http.ResponseWriter, r *http.Request) {
 	if !a.carry(w) {
 		return
 	}
+	defer a.streams.Done()
 	a.changing.RLock()
-	reply, answer := io.Pipe()
-	defer reply.Close()
-	go func() {
-		defer a.streams.Done()
-		defer a.changing.RUnlock()
-		err := a.Firewall.Answer(r.Context(), r.Body, answer)
-		if err != nil {
-			a.Log.Error("change the Firewall", "err", err)
-		}
-		answer.CloseWithError(err)
-	}()
-	var body json.RawMessage
-	if err := json.NewDecoder(reply).Decode(&body); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	defer a.changing.RUnlock()
 	w.Header().Set("Content-Type", "application/json")
-	w.Write(body)
+	if err := service.AnswerFirewall(r.Context(), a.Firewall, r.Body, w); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
 }
 
 // docker connects the stream to the Node's Docker, both ways, until

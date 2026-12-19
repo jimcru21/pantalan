@@ -152,8 +152,10 @@ func TestReRunLeavesTheFirewallAsTheAdminSetIt(t *testing.T) {
 			})
 		}
 
-		// Off, with SSH's rule still there.
-		sh(t, n, "ufw disable")
+		// Keep the successful install log but remove the marker to exercise
+		// the first Upgrade from a Release which didn't write the marker.
+		sh(t, n, "rm /etc/pantalan/installed; ufw disable; ufw delete allow 22/tcp; ufw allow from 192.0.2.1 to any port 22 proto tcp")
+		legacyRules := operatorRules(t, n)
 		moveDashboard("9443")
 		before := hostState(t, n) + sh(t, n, "ufw status; ufw show added")
 
@@ -169,10 +171,13 @@ func TestReRunLeavesTheFirewallAsTheAdminSetIt(t *testing.T) {
 		if after := hostState(t, n) + sh(t, n, "ufw status; ufw show added"); after != before {
 			t.Errorf("a refused run changed the host:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
-		reRun("off, and left so (ufw is inactive); added 9443, removed 8443", 9443, ufwStaged, []int{22})
+		reRun("off, and left so (ufw is inactive); added 9443, removed 8443", 9443, ufwStaged, []int{})
+		if got := operatorRules(t, n); got != legacyRules {
+			t.Errorf("first Upgrade changed legacy SSH rules from %q to %q", legacyRules, got)
+		}
 
 		// On, with SSH closed.
-		sh(t, n, "ufw --force delete allow 22/tcp && ufw --force enable")
+		sh(t, n, "rm /etc/pantalan/installed; ufw --force delete allow from 192.0.2.1 to any port 22 proto tcp && ufw --force enable")
 		reRun("ufw active: allows 80, 443, 8444, 9443; unchanged", 9443, ufwEnabled, []int{})
 
 		// On, with SSH limited to one source.
@@ -326,8 +331,10 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 			// Docker CE's dependencies enable, doesn't count).
 			sh(t, n, `command -v nft >/dev/null || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends nftables; } >/dev/null
 				printf 'table inet operator {\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t}\n}\n' > /etc/nftables.conf
-				systemctl enable --now --quiet nftables.service`)
-			reason = "nftables.service is enabled with its own ruleset"
+				systemctl disable --quiet nftables.service
+				systemctl start nftables.service
+				! systemctl is-enabled --quiet nftables.service`)
+			reason = "nftables.service is active with its own ruleset"
 			manager = "nftables"
 		} else {
 			sh(t, n, `{ apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends firewalld; } >/dev/null
@@ -358,8 +365,13 @@ func TestAnotherFirewallManagerSkipsUfw(t *testing.T) {
 			AdminPassword: s.AdminPassword,
 			Firewall:      firewall{State: noUfw},
 		})
-		if fw := readFirewall(t, n); fw.State != "managed_elsewhere" || fw.Manager != manager {
+		fw := readFirewall(t, n)
+		if fw.State != "managed_elsewhere" || fw.Manager != manager {
 			t.Errorf("the API's Firewall is %+v, want managed elsewhere, by %s", fw, manager)
+		}
+		wantPublishedWeb(t, fw)
+		if status, body := changeFirewall(t, n, "PUT", "", `{"on":true}`); status != 409 || !strings.Contains(body, manager) {
+			t.Errorf("turn on under %s = %d %s, want 409 naming the manager", manager, status, body)
 		}
 	})
 }

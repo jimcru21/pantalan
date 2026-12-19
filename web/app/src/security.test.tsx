@@ -161,6 +161,18 @@ describe("the Security page", () => {
     },
   );
 
+  it("lists wildcard Docker ports without exposing controls under another manager", async () => {
+    renderSecurity({
+      ...empty,
+      state: "managed_elsewhere",
+      manager: "nftables",
+      published_containers: [{ name: "web", ports: [{ port: 8080, protocol: "tcp" }] }],
+    });
+    expect(await screen.findByText(/custom nftables ruleset/)).toBeVisible();
+    expect(await screen.findByRole("cell", { name: "8080/tcp" })).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Firewall" })).toBeNull();
+  });
+
   it("says when the containers can't be read, beneath the rules", async () => {
     renderSecurity(aFirewall({ containers_error: "docker: connection refused" }));
     const panel = await screen.findByRole("region", { name: "Ports Docker publishes" });
@@ -450,7 +462,7 @@ describe("changing the Firewall", () => {
   it("doesn't offer to close or limit a Required port by editing its rule", async () => {
     const { dialog, field } = await openEdit("allow 80/tcp");
     expect(field("Port")).toHaveAttribute("readonly");
-    expect(field("Port")).toHaveAccessibleDescription(/needs this rule's port open to anyone/);
+    expect(field("Port")).toHaveAccessibleDescription(/needs to keep this port reachable/);
     expect(field("Source (optional)")).toHaveAttribute("readonly");
     expect(
       within(dialog)
@@ -491,15 +503,14 @@ describe("changing the Firewall", () => {
 });
 
 describe("turning the Firewall on and off", () => {
-  // A Firewall whose switch begins to turn it on, and turns it off at once.
-  function renderSwitch(firewall: Firewall, answer?: () => Response) {
+  function renderSwitch(firewall: Firewall, answer?: () => Response | Promise<Response>) {
     const api: Api = {
       [`GET ${path}`]: () => json(firewall),
       [`PUT ${path}`]: async (req) => {
         const { on } = (await req.clone().json()) as { on: boolean };
         if (answer) return answer();
-        Object.assign(firewall, on ? { turning_on: true } : { state: "off" });
-        return on ? json({ on }, { status: 202 }) : status(204);
+        Object.assign(firewall, { state: on ? "on" : "off" });
+        return status(204);
       },
     };
     return renderApp("/security", { api });
@@ -510,12 +521,20 @@ describe("turning the Firewall on and off", () => {
       .getAllByRole("listitem")
       .map((li) => li.textContent);
 
-  afterEach(() => void vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    setHidden(false);
+  });
 
-  it("lists what stays reachable, then shows it being turned on until it is", async () => {
+  it("shows switch progress without polling, and refreshes once on completion and focus", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const firewall = aFirewall({ state: "off", ssh_ports: [22, 2222], ssh_to_open: [2222] });
-    const { user, calls } = renderSwitch(firewall);
+    let finish!: (reply: Response) => void;
+    const { user, calls } = renderSwitch(
+      firewall,
+      () => new Promise<Response>((resolve) => (finish = resolve)),
+    );
+    const firewallReads = () => calls.filter((c) => c.path === path && c.method === "GET").length;
     expect(await theSwitch()).not.toBeChecked();
     await user.click(await theSwitch());
     const dialog = screen.getByRole("dialog", { name: "Turn the Firewall on?" });
@@ -537,16 +556,27 @@ describe("turning the Firewall on and off", () => {
     expect(await theSwitch()).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Open port" })).toBeNull();
 
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(firewallReads()).toBe(1);
     Object.assign(firewall, { state: "on", turning_on: false });
-    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    finish(status(204));
     await waitFor(async () => expect(await theSwitch()).toBeChecked());
     expect(screen.queryByText(/The Firewall is being turned on/)).toBeNull();
+    expect(firewallReads()).toBe(2);
+
+    await act(async () => setHidden(true));
+    await act(async () => setHidden(false));
+    await vi.waitFor(() => expect(firewallReads()).toBe(3));
     const put = calls.find((c) => c.method === "PUT")!;
     expect(await put.request.clone().text()).toBe('{"on":true}');
   });
 
   it("offers to install ufw where it is missing, and says when there is no SSH server", async () => {
-    const { user } = renderSwitch({ ...empty, state: "not_installed" });
+    let finish!: (reply: Response) => void;
+    const { user } = renderSwitch(
+      { ...empty, state: "not_installed" },
+      () => new Promise<Response>((resolve) => (finish = resolve)),
+    );
     expect(await screen.findByText(/Turning it on installs ufw/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open port" })).toBeNull();
     await user.click(await theSwitch());
@@ -554,13 +584,26 @@ describe("turning the Firewall on and off", () => {
     expect(dialog).toHaveAccessibleDescription(/installs ufw first.*No SSH server was found/);
     await user.click(within(dialog).getByRole("button", { name: "Turn on" }));
     expect(await screen.findByText(/Installing ufw can take a few minutes/)).toBeVisible();
+    finish(json({ error: "can't install ufw" }, { status: 409 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /couldn't be turned on: can't install ufw/,
+    );
   });
 
-  it("shows it being turned on after a reload too", async () => {
-    renderSwitch({ ...empty, state: "not_installed", turning_on: true });
+  it("shows progress after a reload and reads the saved failure on focus, without polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const firewall = { ...empty, state: "not_installed", turning_on: true };
+    const { calls } = renderSwitch(firewall);
     expect(await screen.findByText(/The Firewall is being turned on/)).toBeVisible();
     expect(screen.getByText("Turning on…")).toBeVisible();
     expect(await theSwitch()).toBeDisabled();
+    Object.assign(firewall, { turning_on: false, turn_on_error: "install ufw: no network" });
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(calls.filter((c) => c.path === path)).toHaveLength(1);
+    await act(async () => setHidden(true));
+    await act(async () => setHidden(false));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/install ufw: no network/);
+    expect(await theSwitch()).toBeEnabled();
   });
 
   it("says who SSH is limited to by the Admin's own rules, and what isn't blocked", async () => {

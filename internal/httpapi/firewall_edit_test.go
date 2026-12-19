@@ -182,6 +182,7 @@ func TestARequiredPortsRuleIsOnlyEditedToStayOpenToAnyone(t *testing.T) {
 		{"allow 443/tcp", `{"port": "444", "protocol": "tcp"}`, [3]bool{true, true, false}},
 		{"allow 443/tcp", `{"port": "443", "protocol": "udp"}`, [3]bool{true, true, false}},
 		{"allow 443/tcp", `{"port": "443", "protocol": "tcp", "source": "10.0.0.0/8"}`, [3]bool{true, true, false}},
+		{"allow from 10.0.0.0/8 to any port 443 proto tcp", `{"port": "443", "protocol": "tcp", "source": "10.0.0.0/16"}`, [3]bool{true, true, false}},
 		{"allow 8443/tcp", `{"port": "8443", "protocol": "tcp", "source": "10.0.0.0/8"}`, [3]bool{true, false, false}},
 		{"allow 8400:8444/tcp", `{"port": "8400:8443", "protocol": "tcp"}`, [3]bool{true, false, false}},
 		{"allow 443/tcp", `{"port": "443", "protocol": "both"}`, [3]bool{}},
@@ -245,6 +246,18 @@ func TestAnEditToWhatAnotherRuleIsAboutIsRefused(t *testing.T) {
 			}
 			s.ufw.wantRules(t, rules...)
 		}
+	}
+}
+
+func TestEditingIntoARequiredPortRefusesAScopedDeny(t *testing.T) {
+	s := newSeam(t)
+	rules := []string{"ufw deny from 192.0.2.1 to any port 443 proto tcp", "ufw allow 9000/tcp"}
+	got := s.edit("node", s.ufw, rules, "allow 9000/tcp", `{"port":"443","protocol":"tcp"}`)
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "remove that rule") {
+		t.Errorf("edit into a Required port = %d %s, want 409 with repair guidance", got.status, got.body)
+	}
+	if got := s.ufw.printed(); !slices.Equal(got, rules) {
+		t.Errorf("the refused edit left %q, want %q", got, rules)
 	}
 }
 

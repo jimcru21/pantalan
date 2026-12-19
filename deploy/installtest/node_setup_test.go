@@ -300,7 +300,7 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 			// Turned on from here, with what is missing opened.
 			id := a.addedNodes(t)[0]["id"].(string)
 			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
-			wantFirewall(t, waitTurnedOn(t, func() apiFirewall { return readFirewallOf(t, a, id) }), "on", []apiRule{
+			wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{
 				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
 				{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: true},
 				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
@@ -421,7 +421,7 @@ func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
 
 			// Turning it on installs ufw there.
 			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
-			wantFirewall(t, waitTurnedOn(t, func() apiFirewall { return readFirewallOf(t, a, id) }), "on",
+			wantFirewall(t, readFirewallOf(t, a, id), "on",
 				[]apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", Note: "pantalan-ssh", SSH: true}}, "")
 			if got := ufwStatus(t, b); got != "active" {
 				t.Errorf("turned on, the Build Node's ufw is %s", got)

@@ -47,7 +47,7 @@ What decides which ports of one **Node** can be reached from outside it, and fro
 _Avoid_: Security group, ufw (for the concept), port settings
 
 **Required port**:
-A port Pantalan needs open in a **Node**'s **Firewall**, which the **Admin** can't close: those the **Domains** are served on at every **App Node**, and the **Dashboard**'s on the Node Pantalan is installed on. A **Build Node** has none, and SSH is not one.
+A port Pantalan needs open in a **Node**'s **Firewall**, which the **Admin** can't close: those the **Domains** are served on at every **App Node**, and those of the **Dashboard** and the Databases' admin tools on the Node Pantalan is installed on. A **Build Node** has none, and SSH is not one.
 _Avoid_: Locked port, system port, default port
 
 ### Apps

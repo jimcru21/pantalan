@@ -17,14 +17,18 @@ func (s *seam) turnFirewall(id string, on bool) response {
 	return s.do(http.MethodPut, "/api/v1/nodes/"+id+"/firewall", fmt.Sprintf(`{"on": %v}`, on), withToken(adminToken))
 }
 
-// turnOnAndWait turns Node id's Firewall on and returns it once that has
-// ended, on or not.
-func (s *seam) turnOnAndWait(id string) firewallBody {
+func (s *seam) turnOnAndRead(id string) firewallBody {
 	s.t.Helper()
-	if got := s.turnFirewall(id, true); got.status != http.StatusAccepted || strings.TrimSpace(got.body) != `{"on":true}` {
-		s.t.Fatalf("turn the Firewall of %s on = %d %s, want 202 with what was asked", id, got.status, got.body)
+	if got := s.turnFirewall(id, true); got.status != http.StatusNoContent {
+		s.t.Fatalf("turn the Firewall of %s on = %d %s, want 204", id, got.status, got.body)
 	}
-	return s.waitTurnedOn(id)
+	return s.firewallOf(id)
+}
+
+func (s *seam) startTurningOn(id string) <-chan response {
+	answered := make(chan response, 1)
+	go func() { answered <- s.turnFirewall(id, true) }()
+	return answered
 }
 
 func (s *seam) waitTurnedOn(id string) firewallBody {
@@ -65,7 +69,7 @@ func TestTheFirewallIsTurnedOnWithTheRequiredPortsAndSSHOpenFirst(t *testing.T) 
 				t.Errorf("before it is turned on the SSH ports to open are %v, want 22 and 2222", got.SSHToOpen)
 			}
 
-			got := s.turnOnAndWait(id)
+			got := s.turnOnAndRead(id)
 
 			if got.State != "on" || got.TurnOnError != "" || len(got.SSHToOpen) != 0 {
 				t.Errorf("with ufw installed %v, the Firewall turned on is %+v, want on with no error", installed, got)
@@ -76,7 +80,7 @@ func TestTheFirewallIsTurnedOnWithTheRequiredPortsAndSSHOpenFirst(t *testing.T) 
 		}
 		// On already, it stays as it is.
 		before := ufw.printed()
-		if got := s.turnOnAndWait(id); got.State != "on" || !slices.Equal(ufw.printed(), before) {
+		if got := s.turnOnAndRead(id); got.State != "on" || !slices.Equal(ufw.printed(), before) {
 			t.Errorf("turned on again it is %s with the rules %q, want it left alone", got.State, ufw.printed())
 		}
 		s.wantNoNotification("after turning the Firewall on")
@@ -95,16 +99,15 @@ func TestTheFirewallIsTurnedOffAndOnAgainWithTheSameRules(t *testing.T) {
 				t.Errorf("turned off it is %s with the rules %q, want off with %q", got.State, ufw.printed(), rules)
 			}
 		}
-		if got := s.turnOnAndWait(id); got.State != "on" || !slices.Equal(ufw.printed(), rules) {
+		if got := s.turnOnAndRead(id); got.State != "on" || !slices.Equal(ufw.printed(), rules) {
 			t.Errorf("turned on again it is %s with the rules %q, want on with %q", got.State, ufw.printed(), rules)
 		}
 		s.wantNoNotification("after turning the Firewall off and on")
 	})
 }
 
-// A rule of the Admin's about SSH's port decides on SSH; one that only
-// happens to let some traffic in on every port doesn't, or turning the
-// Firewall on could lock the Admin out.
+// A rule of the Admin's about SSH's port, including source-only access,
+// must not be widened by turning the Firewall on.
 func TestTurningOnOpensSSHOnlyWhereNoRuleIsAboutIt(t *testing.T) {
 	s := newSeam(t)
 	for _, c := range []struct {
@@ -123,10 +126,12 @@ func TestTurningOnOpensSSHOnlyWhereNoRuleIsAboutIt(t *testing.T) {
 		{"ufw deny 22/tcp", false},
 		{"ufw allow 22/udp", true},
 		{"ufw allow 2222/tcp", true},
-		{"ufw allow from 10.0.0.0/8", true},
+		{"ufw allow from 10.0.0.0/8", false},
+		{"ufw allow from 10.0.0.0/8 proto udp", true},
+		{"ufw allow out to 10.0.0.0/8", true},
 		{"ufw allow in on docker0", true},
 		{"ufw allow out 22/tcp", true},
-		{"ufw deny from 198.51.100.4 to any port 22", true},
+		{"ufw deny from 198.51.100.4 to any port 22", false},
 	} {
 		s.ufw.change(turnedOff(c.rule))
 		want := append([]string{c.rule}, s.requiredRules("node")...)
@@ -136,14 +141,14 @@ func TestTurningOnOpensSSHOnlyWhereNoRuleIsAboutIt(t *testing.T) {
 		if got := s.firewallOf("node").SSHToOpen; (len(got) == 1) != c.opens {
 			t.Errorf("with %s the SSH ports to open are %v, want 22 among them: %v", c.rule, got, c.opens)
 		}
-		if got := s.turnOnAndWait("node"); got.State != "on" || !slices.Equal(ufwSorted(s.ufw.onWith), ufwSorted(want)) {
+		if got := s.turnOnAndRead("node"); got.State != "on" || !slices.Equal(ufwSorted(s.ufw.onWith), ufwSorted(want)) {
 			t.Errorf("with %s it was turned on (%s) with %q, want %q", c.rule, got.State, s.ufw.onWith, want)
 		}
 	}
 
 	// A rule for everything is about SSH, and the Required ports, too.
 	s.ufw.change(turnedOff("ufw allow to any"))
-	if got := s.turnOnAndWait("node"); got.State != "on" || !slices.Equal(s.ufw.onWith, []string{"ufw allow to any"}) {
+	if got := s.turnOnAndRead("node"); got.State != "on" || !slices.Equal(s.ufw.onWith, []string{"ufw allow to any"}) {
 		t.Errorf("with everything allowed it is %s with %q, want on with only that rule", got.State, s.ufw.onWith)
 	}
 
@@ -151,7 +156,7 @@ func TestTurningOnOpensSSHOnlyWhereNoRuleIsAboutIt(t *testing.T) {
 	s.ufw.change(turnedOff())
 	s.ufw.change(func(u *fakeUFW) { u.sshPorts = nil })
 	want := s.requiredRules("node")
-	if got := s.turnOnAndWait("node"); got.State != "on" || !slices.Equal(s.ufw.onWith, want) {
+	if got := s.turnOnAndRead("node"); got.State != "on" || !slices.Equal(s.ufw.onWith, want) {
 		t.Errorf("with no SSH server it is %s with %q, want on with only %q", got.State, s.ufw.onWith, want)
 	}
 }
@@ -192,7 +197,7 @@ func TestTurningOnIsRefusedWhereItCouldBreakTheNode(t *testing.T) {
 		}
 		// No global IPv6 address to cut off.
 		ufw.change(func(u *fakeUFW) { u.manager, u.installed, u.conf = "", true, map[string]string{"IPV6": "no"} })
-		if got := s.turnOnAndWait(id); got.State != "on" {
+		if got := s.turnOnAndRead(id); got.State != "on" {
 			t.Errorf("with IPV6=no and no IPv6 address it is %+v, want on", got)
 		}
 	})
@@ -201,28 +206,36 @@ func TestTurningOnIsRefusedWhereItCouldBreakTheNode(t *testing.T) {
 func TestDockerReportingItsNftablesBackendRefusesTurningOn(t *testing.T) {
 	s := newSeam(t)
 	s.ufw.change(turnedOff())
-	s.docker.change(func(d *fakeDocker) { d.summary.Info.FirewallBackend.Driver = "nftables" })
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Info.FirewallBackend.Driver = "nftables"
+		d.listErr = errors.New("container list unavailable")
+	})
+	if got := s.firewallOf("node"); !strings.Contains(got.CantTurnOn, "nftables") || !strings.Contains(got.ContainersError, "container list unavailable") {
+		t.Errorf("with listing unavailable, the Firewall is %+v, want the backend refusal and list error", got)
+	}
 	if got := s.turnFirewall("node", true); got.status != http.StatusConflict || !strings.Contains(got.body, "nftables") {
 		t.Errorf("turn it on = %d %s, want 409 naming nftables", got.status, got.body)
 	}
 	// A Docker that doesn't answer is no reason not to.
 	s.docker.change(func(d *fakeDocker) { d.down = errors.New("docker isn't answering") })
-	if got := s.turnOnAndWait("node"); got.State != "on" {
+	if got := s.turnOnAndRead("node"); got.State != "on" {
 		t.Errorf("with Docker down it is %+v, want on", got)
 	}
 }
 
-// Installing ufw takes minutes: what asked for it is answered at once, and
-// whoever reads the Firewall meanwhile sees it is under way.
+// Whoever reads the Firewall while installing ufw sees it is under way.
 func TestTurningOnShowsItIsInProgressWhileUfwInstalls(t *testing.T) {
 	everyNode(t, func(t *testing.T, s *seam, id string, ufw *fakeUFW) {
 		ufw.change(turnedOff())
 		ufw.change(func(u *fakeUFW) { u.installed = false })
 		began, release := ufw.holdChanges(t)
-		if got := s.turnFirewall(id, true); got.status != http.StatusAccepted {
-			t.Fatalf("turn it on = %d %s, want 202 before ufw is installed", got.status, got.body)
-		}
+		answered := s.startTurningOn(id)
 		<-began
+		select {
+		case got := <-answered:
+			t.Fatalf("turn it on already answered %d %s while ufw is still installing", got.status, got.body)
+		default:
+		}
 		if got := s.firewallOf(id); got.State != "not_installed" || !got.TurningOn || got.TurnOnError != "" {
 			t.Errorf("while ufw installs the Firewall is %+v, want not_installed and turning on", got)
 		}
@@ -240,7 +253,10 @@ func TestTurningOnShowsItIsInProgressWhileUfwInstalls(t *testing.T) {
 			t.Errorf("the changes meanwhile were refused after %s, want at once", took)
 		}
 		release()
-		if got := s.waitTurnedOn(id); got.State != "on" {
+		if got := <-answered; got.status != http.StatusNoContent {
+			t.Fatalf("turn it on = %d %s, want 204 after ufw is installed", got.status, got.body)
+		}
+		if got := s.firewallOf(id); got.State != "on" || got.TurningOn {
 			t.Errorf("once ufw is installed the Firewall is %+v, want on", got)
 		}
 	})
@@ -252,9 +268,12 @@ func TestTurningOnGoesOnWhenTheNodeAgentsLinkDrops(t *testing.T) {
 	agent.ufw.change(turnedOff())
 	agent.ufw.change(func(u *fakeUFW) { u.installed = false })
 	began, release := agent.ufw.holdChanges(t)
-	s.turnFirewall(id, true)
+	answered := s.startTurningOn(id)
 	<-began
 	agent.cut()
+	if got := <-answered; got.status < 400 {
+		t.Errorf("turn it on answered %d after the link dropped", got.status)
+	}
 	agent.reconnect()
 	for deadline := time.Now().Add(5 * time.Second); s.get("/api/v1/nodes/"+id+"/firewall", withToken(adminToken)).status != http.StatusOK; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -275,7 +294,7 @@ func TestARemovedNodesNodeAgentGoesOnceItsFirewallIsOn(t *testing.T) {
 	id, _, agent := s.readyBuildNode("build-1")
 	agent.ufw.change(turnedOff())
 	began, release := agent.ufw.holdChanges(t)
-	s.turnFirewall(id, true)
+	answered := s.startTurningOn(id)
 	<-began
 	if got := s.do(http.MethodDelete, "/api/v1/nodes/"+id, "", withToken(adminToken)); got.status != http.StatusNoContent {
 		t.Fatalf("remove the Node = %d %s, want 204", got.status, got.body)
@@ -286,6 +305,7 @@ func TestARemovedNodesNodeAgentGoesOnceItsFirewallIsOn(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	release()
+	<-answered
 	agent.wantRemoved()
 	if !agent.ufw.on {
 		t.Error("the Firewall is off, want what was begun finished")
@@ -305,13 +325,16 @@ func TestTurningOnThatFailsLeavesUfwOffAndSaysWhy(t *testing.T) {
 					return nil
 				}
 			})
-			got := s.turnOnAndWait(id)
+			if got := s.turnFirewall(id, true); got.status != http.StatusInternalServerError {
+				t.Errorf("with %s failing, turn on = %d %s; want 500", step, got.status, got.body)
+			}
+			got := s.firewallOf(id)
 			if got.State == "on" || !strings.Contains(got.TurnOnError, "E: "+step+" broke") {
 				t.Errorf("with %s failing the Firewall is %+v, want it off, saying why", step, got)
 			}
 			// Other changes go on, and it can be turned on again.
 			ufw.change(func(u *fakeUFW) { u.fail = nil })
-			if got := s.turnOnAndWait(id); got.State != "on" || got.TurnOnError != "" {
+			if got := s.turnOnAndRead(id); got.State != "on" || got.TurnOnError != "" {
 				t.Errorf("turned on again after %s failed it is %+v, want on with no error", step, got)
 			}
 			s.wantNoNotification("after " + step + " failed")
@@ -319,23 +342,32 @@ func TestTurningOnThatFailsLeavesUfwOffAndSaysWhy(t *testing.T) {
 	})
 }
 
-// ufw goes by the first rule about a port, so nothing Pantalan adds would
-// open this one.
-func TestTurningOnStopsAtADenyBeforeARequiredPort(t *testing.T) {
-	for _, rules := range [][]string{{"ufw deny 443"}, {"ufw deny 443", "ufw allow 443/tcp"}} {
-		s := newSeam(t)
-		s.ufw.change(turnedOff(rules...))
-		if got := s.turnOnAndWait("node"); got.State != "off" || !strings.Contains(got.TurnOnError, `"deny 443" comes first`) || strings.HasPrefix(got.TurnOnError, "conflict") {
-			t.Errorf("with %q the Firewall is %s, error %q; want off, naming the deny", rules, got.State, got.TurnOnError)
+func TestTurningOnRefusesAnEarlierRestrictionOnARequiredPort(t *testing.T) {
+	s := newSeam(t)
+	for _, deny := range []string{
+		"deny 443/tcp", "deny 443", "deny 'WWW Full'",
+		"deny in on eth0 to any port 443 proto tcp",
+		"deny to 192.0.2.1 port 443 proto tcp",
+		"deny from 198.51.100.4 to any port 443 proto tcp",
+	} {
+		for _, rules := range [][]string{{"ufw " + deny}, {"ufw " + deny, "ufw allow 443/tcp"}} {
+			s.ufw.change(turnedOff(rules...))
+			if got := s.turnFirewall("node", true); got.status != http.StatusConflict || !strings.Contains(got.body, "remove that rule") {
+				t.Errorf("turn on with %q = %d %s; want a refusal with repair guidance", rules, got.status, got.body)
+			}
+			if got := s.firewallOf("node"); got.State != "off" || slices.Contains(got.openPorts(), 443) ||
+				!strings.Contains(got.TurnOnError, deny) || !slices.Equal(s.ufw.printed(), rules) {
+				t.Errorf("with %q the Firewall is %+v, rules %q; want off and unchanged, naming the deny", rules, got, s.ufw.printed())
+			}
 		}
 	}
-}
-
-func TestTurningOnStopsWhenAnAppProfileDeniesARequiredPort(t *testing.T) {
-	s := newSeam(t)
-	s.ufw.change(turnedOff("ufw deny 'WWW Full'"))
-	if got := s.turnOnAndWait("node"); got.State != "off" || !strings.Contains(got.TurnOnError, "Required port 80/tcp") {
-		t.Errorf("with WWW Full denied the Firewall is %s, error %q; want off, naming blocked port 80", got.State, got.TurnOnError)
+	// The first unrestricted allow wins; a later deny is left alone.
+	required := s.requiredRules("node")
+	rules := append(required, "ufw deny in on eth0 to any port 443 proto tcp")
+	s.ufw.change(turnedOff(rules...))
+	if got := s.turnOnAndRead("node"); got.State != "on" || !slices.Contains(got.openPorts(), 443) ||
+		!slices.Contains(s.ufw.printed(), rules[len(rules)-1]) {
+		t.Errorf("with the deny last, the Firewall is %+v, rules %q; want on without deleting the deny", got, s.ufw.printed())
 	}
 }
 
@@ -346,7 +378,7 @@ func TestTurningOnHasTheInstallerKeepTheRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.ufw.change(turnedOff())
-	if got := s.turnOnAndWait("node"); got.State != "on" {
+	if got := s.turnOnAndRead("node"); got.State != "on" {
 		t.Fatalf("the Firewall is %+v, want on", got)
 	}
 	after, err := os.ReadFile(s.ufw.envFile)
@@ -363,7 +395,10 @@ func TestTurningOnHasTheInstallerKeepTheRules(t *testing.T) {
 	// ufw isn't turned on when the installer wouldn't know.
 	s.ufw.change(turnedOff())
 	os.Remove(s.ufw.envFile)
-	if got := s.turnOnAndWait("node"); got.State != "off" || !strings.Contains(got.TurnOnError, "pantalan.env") {
+	if got := s.turnFirewall("node", true); got.status != http.StatusInternalServerError {
+		t.Errorf("turn on without pantalan.env = %d %s; want 500", got.status, got.body)
+	}
+	if got := s.firewallOf("node"); got.State != "off" || !strings.Contains(got.TurnOnError, "pantalan.env") {
 		t.Errorf("with no pantalan.env the Firewall is %+v, want off, saying why", got)
 	}
 }

@@ -46,10 +46,9 @@ a minor release may break the API.
 - Running the installer again, an Upgrade included, leaves the Firewall of
   the Node Pantalan is installed on as the Admin set it: a ufw that is off
   stays off, and an SSH rule that was removed or limited to a source isn't
-  added back. The rules for 80, 443 and the Dashboard's ports still follow
-  the settings. An Admin who moves SSH to another port now opens that port
-  themselves. Installs made before this Release aren't marked as finished,
-  so the Upgrade to it still turns ufw on and allows SSH, one last time.
+  added back, including on the first Upgrade to this Release. The rules
+  for the app proxy, Dashboard and admin tools still follow the settings.
+  An Admin who moves SSH to another port opens that port themselves.
 
 ## [0.11.0] - 2026-12-18
 

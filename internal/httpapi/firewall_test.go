@@ -261,7 +261,7 @@ func firstNodeFirewall(t *testing.T, ufw *fakeUFW, docker *fakeDocker, helper bo
 	if !helper {
 		return h
 	}
-	required, err := firewall.FirstNodePorts(":8443", ":8444")
+	required, err := firewall.FirstNodePorts(":80", ":443", ":8443", ":8444")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func firstNodeFirewall(t *testing.T, ufw *fakeUFW, docker *fakeDocker, helper bo
 			go func() {
 				defer conn.Close()
 				fw := firewall.Firewall{UFW: ufw, Docker: docker, Required: required, Lock: filepath.Join(dir, "firewall.lock"), EnvFile: ufw.envFile}
-				fw.Answer(context.Background(), conn, conn)
+				service.AnswerFirewall(context.Background(), &fw, conn, conn)
 			}()
 		}
 	}()
@@ -446,7 +446,7 @@ func TestOnlyASimpleRuleIsBrokenIntoItsParts(t *testing.T) {
 		got := s.firewallWith(line + " comment 'why'").Rules[0]
 		want := firewallRule{ID: got.ID, Text: strings.TrimPrefix(line, "ufw "), Note: "why"}
 		if line == "ufw allow from 10.0.0.1" {
-			want.SSH = true // it lets that address in on every port, SSH's too
+			want.SSH, want.Required = true, true // that address can reach every port
 		}
 		if got != want {
 			t.Errorf("%s is %+v, want only its text and note: %+v", line, got, want)
@@ -499,13 +499,17 @@ func TestARequiredPortIsOpenWhileARuleLetsAnyoneIn(t *testing.T) {
 		{"a range", []string{"ufw allow 8000:8443/tcp"}, []int{8443}, []int{0}},
 		{"a list", []string{"ufw allow 80,443/tcp"}, []int{80, 443}, []int{0}},
 		{"an app profile", []string{"ufw allow 'WWW Full'"}, []int{80, 443}, []int{0}},
-		{"a rate limit", []string{"ufw limit 80/tcp"}, []int{80}, []int{0}},
+		{"a rate limit", []string{"ufw limit 80/tcp"}, nil, []int{0}},
 		{"everything", []string{"ufw allow to any"}, []int{80, 443, 8443, 8444}, []int{0}},
-		{"one source only", []string{"ufw allow from 10.0.0.0/8 to any port 443 proto tcp"}, nil, nil},
+		{"one source only", []string{"ufw allow from 10.0.0.0/8 to any port 443 proto tcp"}, nil, []int{0}},
+		{"one interface only", []string{"ufw allow in on eth0 to any port 443 proto tcp"}, nil, []int{0}},
+		{"one destination only", []string{"ufw allow to 192.0.2.1 port 443 proto tcp"}, nil, []int{0}},
 		{"outgoing", []string{"ufw allow out 443/tcp"}, nil, nil},
 		{"a deny first", []string{"ufw deny 443", "ufw allow 443/tcp"}, nil, []int{1}},
 		{"a deny after", []string{"ufw allow 443/tcp", "ufw deny 443"}, []int{443}, []int{0}},
-		{"a deny of one source", []string{"ufw deny from 198.51.100.4", "ufw allow 443/tcp"}, []int{443}, []int{1}},
+		{"IPv6-specific deny with unknown precedence", []string{"ufw allow 443/tcp", "ufw deny from 2001:db8::1 to any port 443 proto tcp"}, nil, []int{0}},
+		{"a deny of one source", []string{"ufw deny from 198.51.100.4", "ufw allow 443/tcp"}, nil, []int{1}},
+		{"a source deny shadowed by a scoped allow", []string{"ufw allow from 198.51.100.0/24 to any port 443 proto tcp", "ufw deny from 198.51.100.4", "ufw allow 443/tcp"}, []int{443}, []int{0, 2}},
 	} {
 		got := s.firewallWith(c.rules...)
 		if open := got.openPorts(); !slices.Equal(open, c.open) {
@@ -647,6 +651,7 @@ func TestContainersPublishedOnEveryAddressAreListedOnEveryNode(t *testing.T) {
 					{IP: "0.0.0.0", PrivatePort: 80, PublicPort: 8080, Type: "tcp"},
 					{IP: "0.0.0.0", PrivatePort: 53, PublicPort: 53, Type: "udp"},
 					{IP: "127.0.0.1", PrivatePort: 81, PublicPort: 8081, Type: "tcp"},
+					{IP: "192.0.2.6", PrivatePort: 82, PublicPort: 8092, Type: "tcp"},
 					{PrivatePort: 9000, Type: "tcp"}, // not published
 				}},
 				{Names: []string{"/pantalan-app"}, State: "running", Ports: []nodeinfo.Port{{IP: "127.0.0.1", PrivatePort: 80, PublicPort: 32768, Type: "tcp"}}},
@@ -658,6 +663,23 @@ func TestContainersPublishedOnEveryAddressAreListedOnEveryNode(t *testing.T) {
 		if got := fmt.Sprint(s.firewallOf(id).PublishedContainers); got != "[{only6 [{8083 tcp}]} {web [{53 udp} {8080 tcp}]}]" {
 			t.Errorf("Node %s lists the containers %s, want only6 on 8083 and web on 53/udp and 8080", id, got)
 		}
+	}
+}
+
+func TestWildcardDockerPortsStillShowUnderAnotherFirewallManager(t *testing.T) {
+	s := newSeam(t)
+	s.ufw.change(func(u *fakeUFW) { u.manager = "nftables" })
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{
+			{Names: []string{"/web"}, State: "running", Ports: []nodeinfo.Port{{IP: "0.0.0.0", PublicPort: 8080, Type: "tcp"}}},
+		}
+	})
+	fw := s.firewallOf("node")
+	if fw.State != "managed_elsewhere" || len(fw.Rules) != 0 || fmt.Sprint(fw.PublishedContainers) != "[{web [{8080 tcp}]}]" {
+		t.Errorf("under nftables the Firewall is %+v, want the Docker binding but no ufw rules", fw)
+	}
+	if got := s.openPort("node", `{"port":"9000","protocol":"tcp"}`); got.status != http.StatusConflict {
+		t.Errorf("opening a port under nftables = %d %s; want 409", got.status, got.body)
 	}
 }
 

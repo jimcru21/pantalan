@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -50,7 +49,7 @@ const (
 	// Node's Docker packages.
 	upgradeDockerPath = "/upgrade-docker"
 	// firewallPath is where Pantalan reads the Node's Firewall (GET), and
-	// changes it with a firewall.Request (POST).
+	// changes it with a service.FirewallRequest (POST).
 	firewallPath = "/firewall"
 	// domainsPath is where Pantalan sends an App Node the Domains its
 	// proxy serves; healthPath where it has it check a container's
@@ -348,31 +347,31 @@ func (l *Link) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 
 // OpenPort has the Node agent open p in its Node's Firewall.
 func (l *Link) OpenPort(ctx context.Context, p domain.PortRule) error {
-	return l.changeFirewall(ctx, firewall.Request{Do: "open", Open: &p})
+	return l.changeFirewall(ctx, service.FirewallRequest{Do: "open", Open: &p})
 }
 
 // EditRule has the Node agent make the rule with ID id into p's.
 func (l *Link) EditRule(ctx context.Context, id string, p domain.PortRule) error {
-	return l.changeFirewall(ctx, firewall.Request{Do: "edit", Edit: id, Open: &p})
+	return l.changeFirewall(ctx, service.FirewallRequest{Do: "edit", Edit: id, Open: &p})
 }
 
 // CloseRule has the Node agent delete the rule with ID id from its Node's
 // Firewall.
 func (l *Link) CloseRule(ctx context.Context, id string) error {
-	return l.changeFirewall(ctx, firewall.Request{Do: "close", Close: id})
+	return l.changeFirewall(ctx, service.FirewallRequest{Do: "close", Close: id})
 }
 
 // TurnOn has the Node agent turn its Node's Firewall on.
 func (l *Link) TurnOn(ctx context.Context) error {
-	return l.changeFirewall(ctx, firewall.Request{Do: "on"})
+	return l.changeFirewall(ctx, service.FirewallRequest{Do: "on"})
 }
 
 // TurnOff has the Node agent turn its Node's Firewall off.
 func (l *Link) TurnOff(ctx context.Context) error {
-	return l.changeFirewall(ctx, firewall.Request{Do: "off"})
+	return l.changeFirewall(ctx, service.FirewallRequest{Do: "off"})
 }
 
-func (l *Link) changeFirewall(ctx context.Context, req firewall.Request) error {
+func (l *Link) changeFirewall(ctx context.Context, req service.FirewallRequest) error {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return err
@@ -381,7 +380,7 @@ func (l *Link) changeFirewall(ctx context.Context, req firewall.Request) error {
 	if err != nil {
 		return fmt.Errorf("change the Node's Firewall: %w", err)
 	}
-	var r firewall.Reply
+	var r service.FirewallReply
 	if err := json.Unmarshal(answer, &r); err != nil {
 		return fmt.Errorf("change the Node's Firewall: %w", err)
 	}

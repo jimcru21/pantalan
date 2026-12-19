@@ -605,8 +605,8 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
 - `GET /api/v1/nodes/{id}/firewall`: the Node's Firewall, read from ufw on
   each request (see [Firewall](#firewall)); 503 for an added Node whose Node
   agent isn't connected.
-- `PUT /api/v1/nodes/{id}/firewall`: turns it on (`{"on": true}`), answering
-  202 with the same once that has begun, or off, answering 204; the `GET`
+- `PUT /api/v1/nodes/{id}/firewall`: turns it on (`{"on": true}`) or off,
+  answering 204 when finished; the `GET`
   says how turning it on goes (`turning_on`, `turn_on_error`). 409, saying
   why, when it can't be turned on (`cant_turn_on`) or changed, 503 as above.
 - `POST /api/v1/nodes/{id}/firewall/rules`: opens a port
@@ -1153,8 +1153,9 @@ It also reads what the rules don't decide: ufw's default incoming policy,
 from `/etc/default/ufw` (ufw prints it only while it is on), which decides
 on a Required port no rule is about; and, from the Node's Docker
 (`nodeinfo.Docker`), the running containers with ports published on every
-address, which Docker forwards ahead of ufw. When Docker can't be read,
-`containers_error` says why and the rest is answered all the same.
+address, which Docker forwards ahead of ufw. `cmd/pantalan` injects this
+read into the Firewall. When listing fails, `containers_error` says why;
+an already reported Docker backend still counts for activation.
 
 It must run as root. On the Node Pantalan is installed on the service asks
 the root helper for it: `firewall.Helper` connects to
@@ -1165,7 +1166,8 @@ out. With no socket, as in the dev stack, the Firewall is `unavailable`.
 
 On an added Node the Node agent, already root, has a `firewall.Firewall` of
 its own and answers over its link (`/firewall`), with the Required ports of
-its role (`firewall.RolePorts`). `service.FirewallService` picks the Node's
+its role (`firewall.RolePorts`). Both transports share the `service`
+Firewall request and reply contract. `service.FirewallService` picks the Node's
 by its ID: `service.Firewall` is one interface, met by `firewall.Helper` and
 by the Node agent's link. It isn't behind the App Node seam (ADR 0020), as
 the Build Node has a Firewall too.
@@ -1174,8 +1176,9 @@ Opening a port, and editing and closing a rule, are requests of the same
 protocol, and what runs as root doesn't trust whoever asks:
 `firewall.Firewall` checks every value itself (`domain.PortRule.Normalize`),
 edits or closes a rule only by the ID of one ufw has now, and refuses to
-close or limit a Required port. Closing deletes the rule by the text ufw
-prints for it. ufw takes no range without
+close or limit a Required port, including scoped access. Opening a Required
+port or enabling ufw refuses a blocking rule without replacing it. Closing
+deletes the rule by the text ufw prints for it. ufw takes no range without
 a protocol, so a range for both TCP and UDP is two rules, the first taken
 back if the second fails.
 
@@ -1194,18 +1197,18 @@ Changes to a Node's Firewall run one at a time, holding a lock on
 `/run/pantalan-firewall.lock`: a file, as the root helper is a process for
 each request, and the installer takes it too. Once it has begun a change
 runs to its end, though the request or the link drops; a Node agent that is
-being removed or replaced waits for it. The service gives a change 2
-minutes, and a read 30 seconds.
+being removed or replaced waits for it. The service waits up to 2 minutes
+for other changes and 30 seconds for a read.
 
-Turning the Firewall on may take longer than that, as it installs ufw, so
-it is answered once it has begun (`Firewall.BeginTurningOn`): the root
-helper's process, or the Node agent, goes on with it after its answer, holding
-the lock to the end. `/run/pantalan-firewall.lock.turning-on` tells every
+Turning the Firewall on can wait for apt, so its request has no service
+deadline and returns once the change finishes. The root helper or agent
+holds the lock to the end. `/run/pantalan-firewall.lock.turning-on` tells every
 other process: empty while it is under way, its error after a failure, gone
 once the Firewall is on. Empty with nobody holding the lock means that what
 was turning it on died, which is said as a failure too. Meanwhile a read
 answers `turning_on`, and a change is refused at once rather than wait for
-the lock. The panel polls only then. ufw is turned on last, after the Required
+the lock. The panel shows progress locally and refreshes on completion or
+focus; it never polls. ufw is turned on last, after the Required
 ports, SSH and `PANTALAN_FIREWALL` in `pantalan.env`, so a step that fails
 leaves it off.
 

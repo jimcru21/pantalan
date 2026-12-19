@@ -541,7 +541,7 @@ func TestRiskyHostsHaveAReasonToStageUfw(t *testing.T) {
 
 func TestTheFirewallActionFollowsTheModeAndTheHostsFirewall(t *testing.T) {
 	const published = `docker_responds() { return 0; }
-running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/tcp)' 'db (127.0.0.1:5432->5432/tcp)' 'idle ()'; }`
+running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/tcp)' 'db (127.0.0.1:5432->5432/tcp)' 'specific (10.0.0.0:8000->80/tcp)' 'idle ()'; }`
 	for _, c := range []struct {
 		name     string
 		stored   string // PANTALAN_FIREWALL
@@ -556,11 +556,13 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 		{name: "off", stored: "off", action: "off", want: []string{"Firewall: off (PANTALAN_FIREWALL=off): left alone."}},
 		{name: "off with a published container", stored: "off", stubs: published, action: "off",
 			warns: []string{"these running containers publish ports on all addresses, which Docker forwards ahead of any firewall on this Node: web (0.0.0.0:8080->80/tcp, [::]:8080->80/tcp)"},
-			quiet: []string{"db (", "idle ("}},
+			quiet: []string{"db (", "specific (", "idle ("}},
 		{name: "firewalld", stubs: `unit_active() { [ "$1" = firewalld.service ]; }`, action: "skip", reason: "firewalld is active",
 			want: []string{"warning: firewalld is active, so Pantalan leaves ufw alone: open 80, 443, 8443, 8444 in it"}},
 		{name: "nftables with the operator's ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }`, action: "skip",
 			reason: "nftables.service is enabled with its own ruleset"},
+		{name: "nftables active but disabled with the operator's ruleset", stubs: `unit_active() { [ "$1" = nftables.service ]; }`, action: "skip",
+			reason: "nftables.service is active with its own ruleset"},
 		{name: "nftables with the stock ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }; nftables_conf_is_stock() { return 0; }`,
 			action: "enable"},
 		{name: "another manager with a published container", stubs: `unit_active() { [ "$1" = firewalld.service ]; }` + "\n" + published,
@@ -596,6 +598,7 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 				SSH_PORTS=22
 				`+c.stubs+`
 				classify_firewall
+				describe_firewall
 				echo "FW_ACTION=$FW_ACTION"
 				echo "FW_REASON=$FW_REASON"
 				printf 'FW_WARNINGS=%s' "$FW_WARNINGS"`)
@@ -714,6 +717,53 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 			assertDecision(t, r, 0, "FW_LINE="+c.line+"\n")
 			if c.plan != "" {
 				assertDecision(t, r, 0, "PLAN="+c.plan+"\n")
+			}
+		})
+	}
+}
+
+func TestInstallerUsesLegacyCompletionAndClassifiesAgainUnderTheFirewallLock(t *testing.T) {
+	const complete = "  Install log: /var/log/pantalan-install.log\n"
+	const uninstall = "  Install log      /var/log/pantalan-install.log\n"
+	for _, c := range []struct {
+		name, log, ssh, want string
+	}{
+		{"legacy without SSH", complete + uninstall, "", "leave"},
+		{"legacy with restricted SSH", complete, "ufw allow from 192.0.2.1 to any port 22 proto tcp", "leave"},
+		{"failed first install", "pantalan-install: failed during \"Starting the service\"\n" + uninstall, "", "enable"},
+		{"failed first install after purge", complete + "Pantalan is purged: its service, binary, config, data, unit drop-ins, app\n" + uninstall, "", "enable"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runSourced(t, map[string]string{
+				envFile:                         "PANTALAN_FIREWALL=ufw\nPANTALAN_PROXY_ADDR=:8080\nPANTALAN_PROXY_TLS_ADDR=:4443\n",
+				"/var/log/pantalan-install.log": c.log,
+				"/run/.keep":                    "",
+			}, `
+				DASHBOARD_PORT=8443 SSH_PORTS=22
+				ufw_active() { return 0; }
+				classify_firewall
+				echo "preflight=$FW_ACTION"
+				flock() { echo "locked"; }
+				ufw_active() { return 1; }
+				pkg_installed() { return 0; }
+				ufw_show_added() {
+					printf '%s\n' "ufw allow 80/tcp comment 'pantalan'" "ufw allow 443/tcp comment 'pantalan'" "`+c.ssh+`"
+				}
+				quietly() { echo "$*"; }
+				confirm_ufw_active() { :; }
+				configure_firewall
+				echo "locked action=$FW_ACTION"
+				test -s "$HOST_ROOT$FINISHED_FILE"`)
+			assertDecision(t, r, 0, "preflight=add\nlocked\n", "locked action="+c.want+"\n",
+				"ufw allow 8080/tcp comment pantalan\n", "ufw allow 4443/tcp comment pantalan\n",
+				"ufw --force delete allow 80/tcp\n", "ufw --force delete allow 443/tcp\n")
+			for _, change := range []string{"ufw allow 22/tcp", "ufw --force enable"} {
+				if strings.Contains(r.Stdout, change) != (c.want == "enable") {
+					t.Errorf("%s unexpectedly present or absent:\n%s", change, r.Output())
+				}
+			}
+			if strings.Count(r.Stdout, "leaving it off") > 1 {
+				t.Errorf("duplicated firewall decision:\n%s", r.Output())
 			}
 		})
 	}

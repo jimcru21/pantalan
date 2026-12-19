@@ -35,10 +35,13 @@ func (f *Firewall) edit(ctx context.Context, fw domain.Firewall, i int, p domain
 		return fmt.Errorf("%w: the rule %q can't be edited, only removed: it isn't a simple one", domain.ErrConflict, old.Text)
 	}
 	texts := ruleTexts(p)
+	oldRule := parse(old.Text)
 	for _, r := range f.Required {
-		opens := func(text string) bool { p := parse(text); return p.letsIn && p.fromAnyone && p.about(r.Port) }
-		if opens(old.Text) && !slices.ContainsFunc(texts, opens) {
-			return fmt.Errorf("%w: this rule opens port %d, a Required port, which Pantalan needs open to anyone over TCP", domain.ErrConflict, r.Port)
+		if oldRule.coversTCP(r.Port) && !slices.ContainsFunc(texts, func(text string) bool {
+			proposed := parse(text)
+			return proposed.coversTCP(r.Port) && proposed.coversScope(oldRule)
+		}) {
+			return fmt.Errorf("%w: this rule opens port %d, a Required port; the edit would reduce its TCP access", domain.ErrConflict, r.Port)
 		}
 	}
 
@@ -50,8 +53,10 @@ func (f *Firewall) edit(ctx context.Context, fw domain.Firewall, i int, p domain
 		if letsInAlready(fw.Rules, text) {
 			return domain.ConflictingField("port", "another rule opens port "+p.Port+" that way already")
 		}
+		proposed := parse(text)
 		for _, r := range fw.Rules {
-			if _, about, _ := strings.Cut(r.Text, " "); "allow "+about == text {
+			existing := parse(r.Text)
+			if (existing.denies || existing.limited) && existing.sameMatch(proposed) {
 				return staysClosed(r.Text, p.Port)
 			}
 		}
@@ -74,7 +79,7 @@ func (f *Firewall) edit(ctx context.Context, fw domain.Firewall, i int, p domain
 		}
 		added = append(added, text)
 	}
-	if err := f.checkOpen(ctx, old, added, p.Port); err != nil {
+	if err := f.checkOpen(ctx, fw, old, added, p.Port, keep); err != nil {
 		return takeBack(err)
 	}
 	if keep {
@@ -99,7 +104,7 @@ func keepsPlace(old, source string) bool {
 // checkOpen checks that ufw has the rules texts, edited from old, and that
 // none before them keeps port closed. One on a single interface or address
 // that came before old, and was about its port, is let be: nothing changes.
-func (f *Firewall) checkOpen(ctx context.Context, old domain.FirewallRule, texts []string, port string) error {
+func (f *Firewall) checkOpen(ctx context.Context, fw domain.Firewall, old domain.FirewallRule, texts []string, port string, keep bool) error {
 	if len(texts) == 0 {
 		return nil
 	}
@@ -107,14 +112,27 @@ func (f *Firewall) checkOpen(ctx context.Context, old domain.FirewallRule, texts
 	if err != nil {
 		return err
 	}
+	was := slices.IndexFunc(rules, func(r rule) bool { return r.ID == old.ID })
 	for _, text := range texts {
 		i := slices.IndexFunc(rules, func(r rule) bool { return r.Text == text })
 		if i < 0 {
 			return fmt.Errorf("ufw didn't add the rule %q", text)
 		}
-		was := slices.IndexFunc(rules, func(r rule) bool { return r.ID == old.ID })
+		if old.Required && !keep && was >= 0 && was < i {
+			for _, p := range f.Required {
+				if !rules[was].coversTCP(p.Port) || !rules[i].coversTCP(p.Port) {
+					continue
+				}
+				for _, restriction := range rules[was+1 : i] {
+					if restriction.inbound && (restriction.denies || restriction.limited) &&
+						restriction.coversTCP(p.Port) && restriction.overlapsScope(rules[was]) {
+						return blockedRequired(p.Port, restriction.Text)
+					}
+				}
+			}
+		}
 		for j, r := range rules[:i] {
-			if j < was && !r.incoming && r.shuts(rules[was]) {
+			if j < was && !r.anyDestination() && r.shuts(rules[was]) {
 				continue
 			}
 			if r.shuts(rules[i]) {
@@ -122,7 +140,31 @@ func (f *Firewall) checkOpen(ctx context.Context, old domain.FirewallRule, texts
 			}
 		}
 	}
+	if !keep {
+		rules = slices.DeleteFunc(rules, func(r rule) bool { return r.ID == old.ID })
+	}
+	for _, p := range fw.RequiredPorts {
+		addsPublic := slices.ContainsFunc(texts, func(text string) bool {
+			proposed := parse(text)
+			return proposed.anyTraffic() && proposed.coversTCP(p.Port)
+		})
+		if !addsPublic && (!old.Required || !p.ByRule) {
+			continue
+		}
+		if open, blocker := requiredAccess(rules, p.Port); !open {
+			if blocker != "" {
+				return blockedRequired(p.Port, blocker)
+			}
+			return fmt.Errorf("%w: the edit would leave Required port %d/tcp closed", domain.ErrConflict, p.Port)
+		}
+	}
 	return nil
+}
+
+func (r rule) overlapsScope(other rule) bool {
+	return (r.iface == "" || other.iface == "" || r.iface == other.iface) &&
+		(covers(r.from, other.from) || covers(other.from, r.from)) &&
+		(covers(r.to, other.to) || covers(other.to, r.to))
 }
 
 func staysClosed(by, port string) error {
@@ -132,7 +174,7 @@ func staysClosed(by, port string) error {
 // shuts is whether r, coming before allow, keeps a port of allow's closed
 // to all of its source, if only on one interface or address.
 func (r rule) shuts(allow rule) bool {
-	if !r.denies || !covers(r.from, allow.from) {
+	if !r.denies || r.sourcePort || !covers(r.from, allow.from) {
 		return false
 	}
 	for _, a := range r.spans() {

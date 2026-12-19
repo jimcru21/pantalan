@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -83,14 +85,14 @@ func RolePorts(role domain.NodeRole) []domain.RequiredPort {
 }
 
 // FirstNodePorts are the Required ports of the Node Pantalan is installed
-// on: an App Node's, and those of the addresses the Dashboard and the admin
-// tools listen on.
-func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort, error) {
-	ports := RolePorts(domain.NodeRoleApp)
+// on: those of its configured proxy, Dashboard and admin tools listeners.
+func FirstNodePorts(proxyAddr, proxyTLSAddr, dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort, error) {
+	var ports []domain.RequiredPort
 	for _, l := range []struct {
 		addr string
 		what domain.RequiredPortFor
-	}{{dashboardAddr, domain.RequiredForDashboard}, {adminToolsAddr, domain.RequiredForAdminTools}} {
+	}{{proxyAddr, domain.RequiredForDomains}, {proxyTLSAddr, domain.RequiredForDomains},
+		{dashboardAddr, domain.RequiredForDashboard}, {adminToolsAddr, domain.RequiredForAdminTools}} {
 		_, port, err := net.SplitHostPort(l.addr)
 		if err != nil {
 			return nil, err
@@ -99,7 +101,10 @@ func FirstNodePorts(dashboardAddr, adminToolsAddr string) ([]domain.RequiredPort
 		if err != nil {
 			return nil, fmt.Errorf("the port of %s: %w", l.addr, err)
 		}
-		ports = append(ports, domain.RequiredPort{Port: n, For: l.what})
+		p := domain.RequiredPort{Port: n, For: l.what}
+		if !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
 	}
 	return ports, nil
 }
@@ -112,19 +117,22 @@ func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	if err != nil && turningOn { // ufw may be half installed
 		fw, err = domain.EmptyFirewall(domain.FirewallNotInstalled), nil
 	}
-	if err != nil || fw.State == domain.FirewallManagedElsewhere {
+	if err != nil {
 		return fw, err
 	}
-	docker, err := f.docker(ctx)
+	backend, containers, err := f.docker(ctx)
 	if err != nil {
 		fw.ContainersError = err.Error()
 	} else {
-		fw.PublishedContainers = append(fw.PublishedContainers, published(docker)...)
+		fw.PublishedContainers = append(fw.PublishedContainers, containers...)
+	}
+	if fw.State == domain.FirewallManagedElsewhere {
+		return fw, nil
 	}
 	fw.TurningOn = turningOn
 	if fw.State != domain.FirewallOn {
 		fw.TurnOnError = failed
-		if fw.CantTurnOn, err = f.cantTurnOn(ctx, docker); err != nil {
+		if fw.CantTurnOn, err = f.cantTurnOn(ctx, backend); err != nil {
 			return domain.Firewall{}, err
 		}
 	}
@@ -169,16 +177,17 @@ func (f *Firewall) read(ctx context.Context) (domain.Firewall, error) {
 		fw.State = domain.FirewallOn
 	}
 	for _, p := range f.Required {
-		p.Open = opened(rules, p.Port, fw.DefaultAllows)
-		p.ByRule = opened(rules, p.Port, false)
+		public, blocker := requiredAccess(rules, p.Port)
+		p.Open = blocker == "" && (public || fw.DefaultAllows)
+		p.ByRule = public
 		fw.RequiredPorts = append(fw.RequiredPorts, p)
 	}
 	for _, r := range rules {
 		for _, p := range f.Required {
-			r.Required = r.Required || r.letsIn && r.fromAnyone && r.about(p.Port)
+			r.Required = r.Required || r.inbound && r.letsIn && r.coversTCP(p.Port)
 		}
 		for _, p := range fw.SSHPorts {
-			r.SSH = r.SSH || r.letsIn && r.about(p)
+			r.SSH = r.SSH || r.letsIn && r.decidesSSH(p)
 		}
 		fw.Rules = append(fw.Rules, r.FirewallRule)
 	}
@@ -211,14 +220,45 @@ func (f *Firewall) rules(ctx context.Context) ([]rule, error) {
 	return rules, nil
 }
 
-// opened is whether ufw lets anyone in on TCP port: the first of rules
-// about it decides, and defaultAllows when none is. Rules about one source
-// don't decide for the rest.
-func opened(rules []rule, port int, defaultAllows bool) bool {
-	for _, r := range rules {
-		if r.fromAnyone && r.about(port) {
-			return r.letsIn
+// requiredAccess only promises public access if no earlier restriction can
+// match. A previous allow can shadow a restriction if it covers its scope.
+func requiredAccess(rules []rule, port int) (byRule bool, blocker string) {
+	for i, r := range rules {
+		if !r.inbound || !r.coversTCP(port) {
+			continue
+		}
+		if r.denies || r.limited {
+			if !slices.ContainsFunc(rules[:i], func(a rule) bool {
+				return a.inbound && a.letsIn && !a.limited && a.coversTCP(port) && a.coversScope(r)
+			}) {
+				return false, r.Text
+			}
+		} else if r.letsIn && r.anyTraffic() {
+			// ufw show added prints IPv6-only rules after the IPv4
+			// list, not in their place among the dual-stack rules.
+			for _, later := range rules[i+1:] {
+				if later.inbound && (later.denies || later.limited) && later.coversTCP(port) &&
+					(ipv6Scope(later.from) || ipv6Scope(later.to)) {
+					return false, later.Text
+				}
+			}
+			return true, ""
 		}
 	}
-	return defaultAllows
+	return false, ""
+}
+
+func ipv6Scope(addr string) bool {
+	host, _, _ := strings.Cut(addr, "/")
+	ip, _ := netip.ParseAddr(host)
+	return ip.Is6()
+}
+
+func (r rule) coversScope(other rule) bool {
+	return !r.sourcePort && (r.iface == "" || r.iface == other.iface) &&
+		covers(r.from, other.from) && covers(r.to, other.to)
+}
+
+func blockedRequired(port int, by string) error {
+	return fmt.Errorf("%w: can't guarantee Required port %d/tcp is open because of %q; remove that rule from the Firewall, then try again", domain.ErrConflict, port, by)
 }

@@ -436,10 +436,10 @@ you come back to its browser tab, so a rule you changed over SSH shows then.
 
 - **On or off.** Its rules show while it is off too, but block nothing
   until it is on.
-- **The Required ports**: 80 and 443 on every App Node, with the
-  Dashboard's and the admin tools' on the Node Pantalan is installed on. A
-  Build Node has none. One is closed while neither a rule nor ufw's default
-  lets anyone in on it.
+- **The Required ports**: the App Node's proxy ports (80 and 443 by default),
+  plus the Dashboard's and the admin tools' on the Node Pantalan is
+  installed on. A Build Node has none. A Required port is shown as closed
+  when the rules don't guarantee access from every source over TCP.
 - **Every rule**, whoever made it. One that allows a port, or a range,
   shows its port, protocol, source and note (ufw's comment); any other,
   such as a deny or an app profile, shows as ufw prints it. A rule for both
@@ -470,11 +470,13 @@ You can change it there too, on any Node:
   if Pantalan is down too, only your server provider's console is left. The
   port may stay open through another rule, or by what the next paragraphs
   describe.
-- **A Required port's rule can't be closed**, nor edited so that the port
-  isn't open to anyone over TCP, as Pantalan needs it. One with no rule has **Open** beside it, or **Add rule** when only ufw's default
-  lets it in (the API's `by_rule` is false); it opens the port to anyone,
-  with the note `pantalan`. When a deny of yours comes before it, remove
-  that first: ufw goes by the first rule about a port.
+- **A Required port's allow rule can't be removed or narrowed**, including
+  an allow limited to a source, interface or destination. **Open** adds a
+  public TCP allow with the note `pantalan`; **Add rule** does the same when
+  only ufw's default makes the port open (the API's `by_rule` is false).
+  ufw uses the first matching rule. If Pantalan names a blocking rule,
+  remove it from the Firewall and try again. Pantalan won't replace an
+  existing deny or move a new allow ahead of it.
 
 Changes are made one at a time, and the page reads the rules again after
 each. The API does the same with `POST /api/v1/nodes/{id}/firewall/rules`, and
@@ -501,7 +503,8 @@ shows both, whether the Firewall is on or off:
   `127.0.0.1`.
 
 When firewalld or an nftables ruleset of your own manages the Node's
-firewall, the page names it instead. Without the installer's root helper
+firewall, the page names it and lists wildcard Docker ports, but won't
+change the Firewall. Without the installer's root helper
 ([The Firewall's root helper](installation.md#the-firewalls-root-helper)),
 as in the dev stack, it says the Firewall isn't available.
 
@@ -522,10 +525,9 @@ turns ufw on. If a step fails, ufw stays off, the rules made so far stay, and
 the panel says why.
 
 - SSH's ports are the ones sshd and `ssh.socket` listen on and the ones
-  sshd's configuration names. **A rule of yours that names SSH's port decides
-  instead**, such as one limited to your address, and is left as it is. A rule
-  that lets an address in on every port isn't taken for SSH's. With no SSH
-  server on the Node nothing is opened for one.
+  sshd's configuration names. **A rule of yours that already covers TCP SSH
+  is left alone**, including a rule that allows your address on all ports.
+  With no SSH server on the Node nothing is opened for one.
 - Installing ufw can take some minutes: it waits up to 10 for whatever else
   uses apt, such as a Node refresh. You can leave the page, which shows that
   it is in progress when you come back. Until it has ended, other changes to
@@ -533,16 +535,20 @@ the panel says why.
 - It is refused, with the reason, where it could break the Node: with
   `MANAGE_BUILTINS=yes` in `/etc/default/ufw`, with `IPV6=no` there on a
   Node with a global IPv6 address, with Docker's nftables firewall backend, and
-  where something other than ufw manages the firewall.
+  where something other than ufw manages the firewall. Activation is also
+  refused if an earlier rule blocks any of the traffic to a Required port.
 
 **Turning it off** makes every port something listens on reachable. The rules
 are kept, and apply again once it is back on. An Upgrade leaves it off.
 
 In the API it is `PUT /api/v1/nodes/{id}/firewall` with `{"on": true}` or
-`{"on": false}`. Turning it on answers 202 once it has begun: `GET` has
-`turning_on` true until it has ended, then `state` `on`, or why it failed in
-`turn_on_error`. `cant_turn_on` says beforehand why it would be refused, and
-`ssh_to_open` which SSH ports it would open. Neither makes a Notification.
+`{"on": false}`. The request waits for the switch to finish and answers
+204 on success. If the connection drops, work that began still finishes.
+`GET` shows `turning_on` while activation is in progress and `turn_on_error`
+if it failed. `cant_turn_on` explains a refusal based on the Node's
+configuration, and `ssh_to_open` lists which SSH ports it would open.
+The Dashboard reads again after a change and when the tab regains focus,
+without polling. Neither switch direction makes a Notification.
 
 ## Secrets on the Node
 

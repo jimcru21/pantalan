@@ -20,13 +20,11 @@ type rule struct {
 	letsIn bool
 	// denies is a deny or reject of what comes in, on whatever interface
 	// or address.
-	denies     bool
-	fromAnyone bool
-	from       string // its source, "any" for anyone
-	// incoming is a rule on what comes in to the Node itself, at any of
-	// its addresses and interfaces. Only such a rule is about a port.
-	incoming bool
-	protocol string // "tcp", "udp", ...; "" for any
+	denies, limited bool
+	inbound         bool
+	from, to, iface string // "any" for every address; empty interface for any
+	sourcePort      bool
+	protocol        string // "tcp", "udp", ...; "" for any
 	// ports are the ones it is about, as ufw prints them: "80,443" or
 	// "6000:6010", and in an app profile's "80,443/tcp". A rule with none
 	// and no profile is about all of them.
@@ -69,7 +67,7 @@ func parse(printed string) rule {
 	action := next()
 	switch action {
 	case "allow", "limit":
-		r.letsIn = true
+		r.letsIn, r.limited = true, action == "limit"
 	case "deny", "reject":
 		r.denies = true
 	default:
@@ -80,9 +78,9 @@ func parse(printed string) rule {
 		r.denies = false
 		return r
 	}
-	anyInterface := true
-	if len(words) > 2 && words[0] == "in" { // in on IFACE
-		words, anyInterface = words[3:], false
+	if len(words) > 2 && words[0] == "in" && words[1] == "on" {
+		r.iface = words[2]
+		words = words[3:]
 	}
 	if len(words) > 0 && (words[0] == "log" || words[0] == "log-all") {
 		next()
@@ -103,8 +101,9 @@ func parse(printed string) rule {
 		case "from":
 			from = next()
 			if len(words) > 0 && (words[0] == "port" || words[0] == "app") {
-				r.denies = false
-				return r // about where it comes from, not a port here
+				next()
+				next()
+				r.sourcePort = true
 			}
 		case "to":
 			to = next()
@@ -122,15 +121,20 @@ func parse(printed string) rule {
 			return r
 		}
 	}
-	r.from, r.fromAnyone, r.incoming = from, from == "any", to == "any" && anyInterface
+	r.from, r.to, r.inbound = from, to, true
 	if port != "" {
 		r.ports = []string{port}
 	}
-	protocols := map[string]string{"": "both", "tcp": "tcp", "udp": "udp"}
-	if plain && r.incoming && onePort.MatchString(port) && protocols[r.protocol] != "" {
-		r.Port, r.Protocol = port, protocols[r.protocol]
-		if !r.fromAnyone {
-			r.Source = from
+	if plain && r.anyDestination() && !r.sourcePort && onePort.MatchString(port) {
+		protocol := r.protocol
+		if protocol == "" {
+			protocol = domain.FirewallBoth
+		}
+		if protocol == domain.FirewallTCP || protocol == domain.FirewallUDP || protocol == domain.FirewallBoth {
+			r.Port, r.Protocol = port, protocol
+			if from != "any" {
+				r.Source = from
+			}
 		}
 	}
 	return r
@@ -152,20 +156,29 @@ func ruleID(text string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// about is whether the rule decides on what comes in on TCP port p.
-func (r rule) about(p int) bool {
-	return r.incoming && r.coversTCP(p)
+// sameMatch is ufw's rule identity apart from action, logging and comment.
+func (r rule) sameMatch(other rule) bool {
+	return r.inbound && other.inbound && !r.sourcePort && !other.sourcePort &&
+		r.iface == other.iface && r.from == other.from && r.to == other.to &&
+		r.protocol == other.protocol && r.profile == other.profile && slices.Equal(r.ports, other.ports)
 }
 
-// decidesSSH also respects an allow limited to a source, interface or
-// destination if it names the SSH port, not just all ports.
+func (r rule) anyDestination() bool { return r.to == "any" && r.iface == "" }
+
+func (r rule) anyTraffic() bool {
+	return r.anyDestination() && r.from == "any" && !r.sourcePort
+}
+
+// decidesSSH includes source-only access, but not a rule for every port
+// on an unrelated interface or destination.
 func (r rule) decidesSSH(p int) bool {
-	return r.fromAnyone && r.about(p) || r.letsIn && len(r.ports) > 0 && r.coversTCP(p)
+	return r.inbound && !r.sourcePort && r.coversTCP(p) &&
+		(r.anyDestination() || len(r.ports) > 0)
 }
 
 func (r rule) coversTCP(p int) bool {
 	return slices.ContainsFunc(r.spans(), func(s span) bool {
-		return (s.protocol == "" || s.protocol == "tcp") && s.first <= p && p <= s.last
+		return (s.protocol == "" || s.protocol == domain.FirewallTCP) && s.first <= p && p <= s.last
 	})
 }
 

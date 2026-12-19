@@ -102,28 +102,69 @@ func (f *Firewall) open(ctx context.Context, fw domain.Firewall, p domain.PortRu
 	if fw.State == domain.FirewallNotInstalled {
 		return fmt.Errorf("%w: ufw isn't installed on this Node, so it has no Firewall to open a port in", domain.ErrConflict)
 	}
-	all := ruleTexts(p)
-	required := p.Source == "" && p.Protocol != "udp" && slices.ContainsFunc(f.Required, func(r domain.RequiredPort) bool { return strconv.Itoa(r.Port) == p.Port })
-	if required {
-		if deny := deniedBefore(fw.Rules, all[0], p.Port); deny != "" {
-			return fmt.Errorf("%w: the rule %q comes first, so port %s would stay closed: close that rule, then open the port", domain.ErrConflict, deny, p.Port)
-		}
-	}
-	texts := slices.DeleteFunc(all, func(text string) bool { return letsInAlready(fw.Rules, text) })
+	texts := slices.DeleteFunc(ruleTexts(p), func(text string) bool { return letsInAlready(fw.Rules, text) })
 	if len(texts) == 0 {
 		return domain.ConflictingField("port", "a rule opens port "+p.Port+" that way already")
 	}
-	if required {
-		if p.Note == "" && p.Protocol == "tcp" {
-			p.Note = domain.PantalanNote // as the installer's, which keeps it matched to the settings
+	var required []int
+	var rules []rule
+	readRules := false
+	for _, text := range texts {
+		proposed := parse(text)
+		for _, port := range f.Required {
+			if !proposed.coversTCP(port.Port) {
+				continue
+			}
+			if !readRules {
+				var err error
+				rules, err = f.rules(ctx)
+				if err != nil {
+					return err
+				}
+				readRules = true
+			}
+			for _, r := range rules {
+				if (r.denies || r.limited) && r.sameMatch(proposed) {
+					return blockedRequired(port.Port, r.Text)
+				}
+			}
+			if !proposed.anyTraffic() {
+				continue
+			}
+			if _, blocker := requiredAccess(rules, port.Port); blocker != "" {
+				return blockedRequired(port.Port, blocker)
+			}
+			required = append(required, port.Port)
+			if p.Note == "" && p.Protocol == domain.FirewallTCP && strconv.Itoa(port.Port) == p.Port {
+				p.Note = domain.PantalanNote
+			}
 		}
+	}
+	undo := func(added []string, err error) error {
+		for _, text := range added {
+			err = errors.Join(err, f.UFW.Delete(ctx, text))
+		}
+		return err
 	}
 	for i, text := range texts {
 		if err := f.UFW.Add(ctx, text, p.Note); err != nil {
-			for _, added := range texts[:i] {
-				err = errors.Join(err, f.UFW.Delete(ctx, added))
+			return undo(texts[:i], err)
+		}
+	}
+	if len(required) > 0 {
+		rules, err := f.rules(ctx)
+		if err != nil {
+			return undo(texts, err)
+		}
+		for _, port := range required {
+			if open, blocker := requiredAccess(rules, port); !open {
+				if blocker == "" {
+					err = fmt.Errorf("ufw didn't open Required port %d/tcp", port)
+				} else {
+					err = blockedRequired(port, blocker)
+				}
+				return undo(texts, err)
 			}
-			return err
 		}
 	}
 	return nil
@@ -135,23 +176,6 @@ func letsInAlready(rules []domain.FirewallRule, text string) bool {
 	return slices.ContainsFunc(rules, func(r domain.FirewallRule) bool {
 		return r.Text == text || r.Text == "limit "+strings.TrimPrefix(text, "allow ")
 	})
-}
-
-// deniedBefore is the rule that keeps TCP port closed to everyone though
-// text, an allow, is added: ufw goes by the first about a port, and puts
-// text in the place of a rule that differs only in its action. "" for none.
-func deniedBefore(rules []domain.FirewallRule, text, port string) string {
-	n, _ := strconv.Atoi(port)
-	_, about, _ := strings.Cut(text, " ")
-	for _, r := range rules {
-		if p := parse(r.Text); !p.fromAnyone || !p.about(n) {
-			continue
-		} else if _, same, _ := strings.Cut(r.Text, " "); p.letsIn || same == about {
-			return ""
-		}
-		return r.Text
-	}
-	return ""
 }
 
 // CloseRule deletes the rule with ID id, whoever made it.

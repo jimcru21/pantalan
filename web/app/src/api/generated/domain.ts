@@ -624,6 +624,22 @@ export interface Deployment {
  * to show.
  */
 export type FirewallState = string;
+/**
+ * Firewall rule protocols shared by the API and Dashboard.
+ */
+export const FirewallTCP = "tcp";
+/**
+ * Firewall rule protocols shared by the API and Dashboard.
+ */
+export const FirewallUDP = "udp";
+/**
+ * Firewall rule protocols shared by the API and Dashboard.
+ */
+export const FirewallBoth = "both";
+/**
+ * FirewallNftables is the manager name for a custom nftables ruleset.
+ */
+export const FirewallNftables = "nftables";
 export const FirewallOn: FirewallState = "on";
 export const FirewallOff: FirewallState = "off";
 /**
@@ -652,8 +668,8 @@ export interface Firewall {
   manager?: string;
   /**
    * Rules are in the order ufw applies them, read while it is off too.
-   * They and the other lists are empty while the Node is managed
-   * elsewhere or its Firewall is unavailable.
+   * Rules, Required ports and SSH ports are empty while the Node is
+   * managed elsewhere or its Firewall is unavailable.
    */
   rules: FirewallRule[];
   required_ports: RequiredPort[];

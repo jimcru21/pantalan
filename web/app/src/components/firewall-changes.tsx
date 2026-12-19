@@ -1,6 +1,9 @@
 // What changes a Node's Firewall: opening a port, and editing and closing a rule.
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  FirewallBoth,
+  FirewallTCP,
+  FirewallUDP,
   PantalanNote,
   PantalanSSHNote,
   type FirewallRule,
@@ -20,7 +23,11 @@ import {
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
-export const protocols: Record<string, string> = { tcp: "TCP", udp: "UDP", both: "TCP and UDP" };
+export const protocols: Record<string, string> = {
+  [FirewallTCP]: "TCP",
+  [FirewallUDP]: "UDP",
+  [FirewallBoth]: "TCP and UDP",
+};
 
 const fields = ["port", "protocol", "source", "note"] as const;
 
@@ -76,7 +83,11 @@ export function EditRuleDialog({
         rule && (
           <PortForm
             {...parts}
-            title={`Edit port ${rule.port}`}
+            title={
+              <>
+                Edit port <span className="font-mono text-code">{rule.port}</span>
+              </>
+            }
             submitLabel={["Save", "Saving…"]}
             change={edit}
             onSubmit={(port, then) => edit.mutate({ ruleId: rule.id, port }, then)}
@@ -98,7 +109,7 @@ function PortForm({
   titleId,
   close,
 }: {
-  title: string;
+  title: ReactNode;
   submitLabel: [idle: string, pending: string];
   change: { error: Error | null; isPending: boolean };
   onSubmit: (
@@ -109,7 +120,7 @@ function PortForm({
 } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const [port, setPort] = useState(rule?.port ?? "");
-  const [protocol, setProtocol] = useState(rule?.protocol ?? "tcp");
+  const [protocol, setProtocol] = useState(rule?.protocol ?? FirewallTCP);
   const [source, setSource] = useState(rule?.source ?? "");
   // Pantalan's own notes are refused: an edited rule is the Admin's.
   const pantalans = rule?.note === PantalanNote || rule?.note === PantalanSSHNote;
@@ -119,7 +130,7 @@ function PortForm({
   const limitsSSH =
     rule?.ssh &&
     (port.trim() !== rule.port ||
-      protocol === "udp" ||
+      protocol === FirewallUDP ||
       (source.trim() !== "" && source.trim() !== rule.source));
 
   const submit = (e: FormEvent) => {
@@ -132,7 +143,7 @@ function PortForm({
 
   return (
     <form ref={form} onSubmit={submit} className="grid gap-5 p-5">
-      <h2 id={titleId} className="m-0 text-base font-semibold">
+      <h2 id={titleId} className="m-0 text-sm font-semibold">
         {title}
       </h2>
       {other && <FormAlert>{other}</FormAlert>}
@@ -142,7 +153,7 @@ function PortForm({
           error={byField.port}
           hint={
             required
-              ? "Pantalan needs this rule's port open to anyone, so only its protocol and note can change."
+              ? "Pantalan needs to keep this port reachable, so its port and source can't be changed here."
               : "One port, or a range such as 6000:6010."
           }
         >
@@ -155,7 +166,7 @@ function PortForm({
               autoComplete="off"
               value={port}
               onChange={(e) => setPort(e.target.value)}
-              className={cn(inputClass, "font-mono")}
+              className={cn(inputClass, "font-mono text-code")}
             />
           )}
         </Field>
@@ -169,7 +180,7 @@ function PortForm({
               className={inputClass}
             >
               {Object.entries(protocols)
-                .filter(([value]) => !required || value !== "udp")
+                .filter(([value]) => !required || value !== FirewallUDP)
                 .map(([value, label]) => (
                   <option key={value} value={value}>
                     {label}
@@ -193,7 +204,7 @@ function PortForm({
             spellCheck={false}
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            className={cn(inputClass, "font-mono")}
+            className={cn(inputClass, "font-mono text-code")}
           />
         )}
       </Field>
@@ -263,7 +274,7 @@ export function OpenRequiredPortButton({
       <button
         type="button"
         disabled={open.isPending}
-        onClick={() => open.mutate({ port: String(required.port), protocol: "tcp" })}
+        onClick={() => open.mutate({ port: String(required.port), protocol: FirewallTCP })}
         aria-label={`${label} for port ${required.port}`}
         className={buttonClass.small}
       >
@@ -272,7 +283,8 @@ export function OpenRequiredPortButton({
       </button>
       {open.error && (
         <p role="alert" className="m-0 mt-1.5 text-destructive">
-          Couldn't open port {required.port}: {open.error.message}
+          Couldn't open port <span className="font-mono text-code">{required.port}</span>:{" "}
+          {open.error.message}
         </p>
       )}
     </>
@@ -310,13 +322,25 @@ export function CloseRuleDialog({
       {({ titleId, descriptionId, close }) =>
         rule && (
           <div className="grid gap-4 p-5">
-            <h2 id={titleId} className="m-0 text-base font-semibold">
-              {rule.port ? `Close port ${rule.port}?` : "Remove this rule?"}
+            <h2 id={titleId} className="m-0 text-sm font-semibold">
+              {rule.port ? (
+                <>
+                  Close port <span className="font-mono text-code">{rule.port}</span>?
+                </>
+              ) : (
+                "Remove this rule?"
+              )}
             </h2>
             <div id={descriptionId} className="grid gap-3 text-meta">
               {rule.port ? (
                 <p className="m-0">
-                  The Firewall stops letting {rule.source ?? "anyone"} in on port {rule.port} over{" "}
+                  The Firewall stops letting{" "}
+                  {rule.source ? (
+                    <span className="font-mono text-code">{rule.source}</span>
+                  ) : (
+                    "anyone"
+                  )}{" "}
+                  in on port <span className="font-mono text-code">{rule.port}</span> over{" "}
                   {protocols[rule.protocol ?? ""]}, unless another rule does.
                 </p>
               ) : (

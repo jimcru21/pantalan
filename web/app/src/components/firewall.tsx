@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import {
   FirewallManagedElsewhere,
   FirewallNotInstalled,
+  FirewallNftables,
   FirewallOff,
   FirewallOn,
   FirewallUnavailable,
@@ -9,7 +10,7 @@ import {
   type FirewallRule,
 } from "@/api/generated/domain";
 import { ApiError } from "@/api/client";
-import { useNodeFirewall } from "@/api/nodes";
+import { useNodeFirewall, useTurnFirewall } from "@/api/nodes";
 import { idle, pillClass } from "@/apps/DeploymentStatus";
 import { CopyButton } from "@/components/copy-button";
 import {
@@ -63,42 +64,49 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
   const [toEdit, setToEdit] = useState<FirewallRule>();
   const [toClose, setToClose] = useState<FirewallRule>();
   const cantId = useId();
-  const { state, rules, required_ports, ssh_ports, turning_on } = firewall;
+  const { state, rules, required_ports, ssh_ports } = firewall;
+  const turn = useTurnFirewall(nodeId);
+  const turningOn = firewall.turning_on || (turn.isPending && turn.variables);
+  const turnOnError = firewall.turn_on_error ?? (turn.variables && turn.error?.message);
   const installed = state !== FirewallNotInstalled;
   if (state !== FirewallOn && state !== FirewallOff && installed) {
     return (
-      <Panel title="Firewall">
-        <p className="m-0 max-w-[70ch] p-4">{whyNone(firewall)}</p>
-      </Panel>
+      <>
+        <Panel title="Firewall">
+          <p className="m-0 max-w-[70ch] p-4">{whyNone(firewall)}</p>
+        </Panel>
+        <PublishedContainers firewall={firewall} />
+      </>
     );
   }
   const on = state === FirewallOn;
   return (
-    <>
+    <fieldset disabled={turningOn} className="m-0 grid min-w-0 gap-5 border-0 p-0">
       <Panel
         title="Firewall"
         action={
           <span className="flex items-center gap-3">
-            <span className={cn(pillClass, on ? "text-ok" : idle)}>
-              {turning_on ? "Turning on…" : on ? "On" : "Off"}
-            </span>
-            <FirewallSwitch nodeId={nodeId} firewall={firewall} describedBy={cantId} />
-            {installed && !turning_on && <OpenPortButton nodeId={nodeId} />}
+            {turningOn ? (
+              <span className="inline-flex items-center gap-1.5 text-meta text-muted-foreground">
+                <Spinner /> Turning on…
+              </span>
+            ) : (
+              <span className={cn(pillClass, on ? "text-ok" : idle)}>{on ? "On" : "Off"}</span>
+            )}
+            <FirewallSwitch firewall={firewall} describedBy={cantId} turn={turn} />
+            {installed && !turningOn && <OpenPortButton nodeId={nodeId} />}
           </span>
         }
       >
-        {turning_on && (
-          <p role="status" className="m-0 flex max-w-[70ch] items-center gap-2 px-4 pt-4">
-            <span aria-hidden className="contents">
-              <Spinner />
-            </span>
+        {turningOn && (
+          <p role="status" className="m-0 max-w-[70ch] px-4 pt-4">
             The Firewall is being turned on.{" "}
             {!installed && "Installing ufw can take a few minutes. "}
             It goes on if you leave this page.
           </p>
         )}
-        {firewall.turn_on_error && (
-          <Alert>The Firewall couldn't be turned on: {firewall.turn_on_error}</Alert>
+        {!turningOn && turnOnError && (
+          <Alert>The Firewall couldn't be turned on: {turnOnError}</Alert>
         )}
         {firewall.cant_turn_on && (
           <p
@@ -114,16 +122,26 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
             : on
               ? `The Firewall lets in what its rules ${firewall.default_allows ? "don't block" : "allow"}. `
               : "The Firewall is off, so it blocks nothing. Its rules apply once it is on. "}
-          {ssh_ports.length > 0 && `SSH listens on port ${ssh_ports.join(", ")}. `}
+          {ssh_ports.length > 0 && (
+            <>
+              SSH listens on port{" "}
+              <span className="font-mono text-code">{ssh_ports.join(", ")}</span>.{" "}
+            </>
+          )}
           <a href={docs.firewallPage}>Learn more</a>
         </p>
         {firewall.default_allows && <DefaultAllows required={required_ports.length > 0} />}
       </Panel>
       {installed && required_ports.length > 0 && (
-        <Table label="Required ports" head={["Required port", "For", "Firewall", "Actions"]}>
+        <Table
+          label="Required ports"
+          head={[{ label: "Required port", num: true }, "For", "Firewall", "Actions"]}
+        >
           {required_ports.map((p) => (
             <tr key={`${p.for} ${p.port}`}>
-              <Td mono>{p.port}</Td>
+              <Td num mono>
+                {p.port}
+              </Td>
               <Td>{requiredFor[p.for] ?? p.for}</Td>
               <Td>
                 <span className={cn(pillClass, p.open ? "text-ok" : "text-destructive")}>
@@ -140,7 +158,7 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
       {installed && (
         <Table
           label="Firewall rules"
-          head={["Allowed port", "Protocol", "Source", "Note", "Actions"]}
+          head={[{ label: "Allowed port", num: true }, "Protocol", "Source", "Note", "Actions"]}
           empty={rules.length === 0 && "The Firewall has no rules."}
         >
           {rules.map((rule) => (
@@ -156,7 +174,7 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
       <PublishedContainers firewall={firewall} />
       <EditRuleDialog nodeId={nodeId} rule={toEdit} onClose={() => setToEdit(undefined)} />
       <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
-    </>
+    </fieldset>
   );
 }
 
@@ -201,11 +219,15 @@ function PublishedContainers({ firewall }: { firewall: Firewall }) {
             Docker forwards these containers' ports ahead of the Firewall, so they can be reached
             whatever it says.
           </p>
-          <Table bare label="Ports Docker publishes" head={["Container", "Ports"]}>
+          <Table
+            bare
+            label="Ports Docker publishes"
+            head={["Container", { label: "Ports", num: true }]}
+          >
             {containers.map((c) => (
               <tr key={c.name}>
                 <Td mono>{c.name}</Td>
-                <Td mono className="whitespace-normal">
+                <Td num mono className="whitespace-normal">
                   {c.ports.map((p) => `${p.port}/${p.protocol}`).join(", ")}
                 </Td>
               </tr>
@@ -240,7 +262,7 @@ function RuleRow({
     <tr>
       {rule.port ? (
         <>
-          <Td>
+          <Td num>
             <span className="font-mono text-code">{rule.port}</span>
             {marks}
           </Td>
@@ -296,7 +318,7 @@ function Mark({ children }: { children: string }) {
 function whyNone({ state, manager }: Firewall): ReactNode {
   switch (state) {
     case FirewallManagedElsewhere:
-      return `${manager === "nftables" ? "A custom nftables ruleset" : manager} manages this Node's firewall, so Pantalan leaves it alone. Look at its rules on the Node.`;
+      return `${manager === FirewallNftables ? "A custom nftables ruleset" : manager} manages this Node's firewall, so Pantalan leaves it alone. Look at its rules on the Node.`;
     case FirewallUnavailable:
       return "The Firewall isn't available here: Pantalan has no way to read it on this Node.";
     default:

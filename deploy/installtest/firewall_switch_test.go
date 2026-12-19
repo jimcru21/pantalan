@@ -8,30 +8,14 @@ import (
 	"time"
 )
 
-// waitTurnedOn waits until read's Firewall is no longer being turned on,
-// and fails unless it then is on.
-func waitTurnedOn(t *testing.T, read func() apiFirewall) apiFirewall {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
-		fw := read()
-		if !fw.TurningOn {
-			if fw.State != "on" {
-				t.Fatalf("turned on, the Firewall is %+v", fw)
-			}
-			return fw
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after 5 minutes the Firewall is still being turned on: %+v", fw)
-		}
-	}
-}
-
 func turnFirewallOn(t *testing.T, n Node) {
 	t.Helper()
-	if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 202 {
-		t.Fatalf("turn the Firewall on = %d %s, want 202", status, body)
+	if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 204 {
+		t.Fatalf("turn the Firewall on = %d %s, want 204", status, body)
 	}
-	waitTurnedOn(t, func() apiFirewall { return readFirewall(t, n) })
+	if fw := readFirewall(t, n); fw.TurningOn || fw.State != "on" {
+		t.Fatalf("after the PUT completes the Firewall is %+v, want on", fw)
+	}
 }
 
 func TestTheFirewallIsTurnedOffAndOnThroughTheAPI(t *testing.T) {
@@ -73,6 +57,21 @@ func TestTheFirewallIsTurnedOffAndOnThroughTheAPI(t *testing.T) {
 		if got := ufwStatus(t, n); got != "inactive" {
 			t.Errorf("after the refusals ufw is %s, want inactive", got)
 		}
+		sh(t, n, "ufw insert 1 deny from 192.0.2.1 to any port 443 proto tcp")
+		if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 409 || !strings.Contains(body, "192.0.2.1") {
+			t.Errorf("turn on behind a scoped deny = %d %s, want 409 naming the rule", status, body)
+		}
+		sh(t, n, "ufw delete deny from 192.0.2.1 to any port 443 proto tcp")
+		sh(t, n, "ufw delete allow 443/tcp; ufw deny 443/tcp")
+		if status, body := changeFirewall(t, n, "POST", "/rules", `{"port":"443","protocol":"tcp"}`); status != 409 || !strings.Contains(body, "remove that rule") {
+			t.Errorf("open a Required port with an exact deny = %d %s, want 409 with repair guidance", status, body)
+		}
+		if got := sh(t, n, "ufw show added"); !strings.Contains(got, "ufw deny 443/tcp") {
+			t.Errorf("opening a Required port changed its deny: %q", got)
+		}
+		sh(t, n, "ufw delete deny 443/tcp")
+		// Restore the original order as well as the rule.
+		sh(t, n, "ufw insert 2 allow 443/tcp comment pantalan")
 
 		turnFirewallOn(t, n)
 		if got := ufwStatus(t, n); got != "active" {
@@ -109,16 +108,23 @@ open("/run/apt-held", "w").close()
 time.sleep(3600)'
 			for i in $(seq 50); do [ -e /run/apt-held ] && exit 0; sleep 0.1; done; exit 1`
 		sh(t, n, lockApt)
-		if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 202 {
-			t.Fatalf("turn the Firewall on = %d %s, want 202", status, body)
-		}
+		const start = `tok=$(sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env)
+			systemd-run --quiet --collect curl --insecure --silent --show-error --output /tmp/firewall-answer \
+				--request PUT --header "Authorization: Bearer $tok" --data-binary '{"on":true}' \
+				https://127.0.0.1:8443/api/v1/nodes/node/firewall
+			for i in $(seq 100); do
+				[ -e /run/pantalan-firewall.lock.turning-on ] && \
+					! flock -n /run/pantalan-firewall.lock true && exit 0
+				sleep 0.1
+			done
+			exit 1`
+		sh(t, n, start)
 		turningOn := func(when string) {
 			t.Helper()
 			if fw := readFirewall(t, n); !fw.TurningOn || fw.State != "not_installed" || fw.TurnOnError != "" {
 				t.Errorf("%s the Firewall is %+v, want not_installed and turning on", when, fw)
 			}
 		}
-		time.Sleep(5 * time.Second)
 		turningOn("while something else holds apt's locks")
 		if status, body := changeFirewall(t, n, "POST", "/rules", `{"port": "9000", "protocol": "tcp"}`); status != 409 || !strings.Contains(body, "being turned on") {
 			t.Errorf("open a port meanwhile = %d %s, want 409", status, body)
@@ -133,12 +139,20 @@ time.sleep(3600)'
 			t.Errorf("with the root helper killed the Firewall is %+v, want it to say it was cut off", fw)
 		}
 
-		if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 202 {
-			t.Fatalf("turn the Firewall on again = %d %s, want 202", status, body)
-		}
+		sh(t, n, start)
 		turningOn("turned on again")
 		sh(t, n, "systemctl stop hold-apt")
-		waitTurnedOn(t, func() apiFirewall { return readFirewall(t, n) })
+		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+			if fw := readFirewall(t, n); !fw.TurningOn {
+				if fw.State != "on" {
+					t.Fatalf("the retried switch left the Firewall %+v", fw)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the Firewall is still turning on after apt was released")
+			}
+		}
 		assertFirewall(t, n, firewall{}, 8443)
 		assertSSHFromOutside(t, n, 22)
 		if after := sh(t, n, "stat -c '%a %U:%G' /etc/pantalan/pantalan.env; cat /etc/pantalan/pantalan.env"); after != strings.Replace(envBefore, "\nPANTALAN_FIREWALL=off", "\nPANTALAN_FIREWALL=ufw", 1) {
@@ -164,13 +178,10 @@ time.sleep(3600)'
 			DEBIAN_FRONTEND=noninteractive apt-get remove -y -q ufw >/dev/null 2>&1
 			`+restart)
 		sh(t, n, `! command -v ufw; grep -x ENABLED=yes /etc/ufw/ufw.conf`)
-		if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 202 {
-			t.Fatalf("turn the Firewall on = %d %s, want 202", status, body)
+		if status, body := changeFirewall(t, n, "PUT", "", `{"on": true}`); status != 409 || !strings.Contains(body, "deny 443") {
+			t.Fatalf("turn the Firewall on = %d %s, want 409 naming the deny", status, body)
 		}
 		fw := readFirewall(t, n)
-		for ; fw.TurningOn; fw = readFirewall(t, n) {
-			time.Sleep(time.Second)
-		}
 		if fw.State != "off" || !strings.Contains(fw.TurnOnError, "deny 443") || ufwStatus(t, n) != "inactive" {
 			t.Errorf("with 443 denied the Firewall is %+v and ufw %s, want it left off, naming the deny", fw, ufwStatus(t, n))
 		}

@@ -12,7 +12,7 @@ import (
 	"syscall"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // TurnOff turns ufw off and keeps its rules.
@@ -28,38 +28,24 @@ func (f *Firewall) TurnOff(ctx context.Context) error {
 	})
 }
 
-// BeginTurningOn begins to turn the Firewall on, unless that is refused.
-// finish does it, which may take minutes as ufw is installed if it is
-// missing, and must be called; nil when the Firewall is on already. Whoever
-// reads the Firewall meanwhile, in any process, sees that it is being turned
-// on, and after a failure why.
-func (f *Firewall) BeginTurningOn(ctx context.Context) (finish func() error, err error) {
-	fw, unlock, err := f.begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if fw.State == domain.FirewallOn {
-		unlock()
-		return nil, nil
-	}
-	ctx = context.WithoutCancel(ctx)
-	err = f.refuse(ctx)
-	if err == nil {
-		err = os.WriteFile(f.turningOnFile(), nil, 0o600)
-	}
-	if err != nil {
-		unlock()
-		return nil, err
-	}
-	return func() error {
-		defer unlock()
+// TurnOn waits for ufw, but a dropped request or link cannot stop it after
+// it has the lock. Other requests can read the progress and last failure.
+func (f *Firewall) TurnOn(ctx context.Context) error {
+	return f.change(ctx, func(ctx context.Context, fw domain.Firewall) error {
+		if fw.State == domain.FirewallOn {
+			return nil
+		}
+		if err := f.refuse(ctx); err != nil {
+			return err
+		}
+		if err := os.WriteFile(f.turningOnFile(), nil, 0o600); err != nil {
+			return err
+		}
 		if err := f.turnOn(ctx, fw); err != nil {
-			var why Reply // as whoever asked would have been told
-			why.fail(err)
-			return errors.Join(fmt.Errorf("turn the Firewall on: %w", err), f.saveTurnOnError(why.Error))
+			return errors.Join(err, f.saveTurnOnError(service.FirewallFailure(err).Error))
 		}
 		return os.Remove(f.turningOnFile())
-	}, nil
+	})
 }
 
 // turnOn turns ufw on last, once the Required ports and SSH are open: when
@@ -77,21 +63,33 @@ func (f *Firewall) turnOn(ctx context.Context, fw domain.Firewall) error {
 			return err
 		}
 	}
-	for _, p := range fw.RequiredPorts {
-		if p.ByRule {
-			continue
-		}
-		if err := f.open(ctx, fw, domain.PortRule{Port: strconv.Itoa(p.Port), Protocol: "tcp"}); err != nil {
-			return err
-		}
-	}
 	rules, err := f.rules(ctx)
 	if err != nil {
 		return err
 	}
 	for _, p := range fw.RequiredPorts {
-		if !opened(rules, p.Port, false) {
-			return fmt.Errorf("%w: ufw still doesn't allow Required port %d/tcp to anyone; check for a rule blocking it", domain.ErrConflict, p.Port)
+		if _, blocker := requiredAccess(rules, p.Port); blocker != "" {
+			return blockedRequired(p.Port, blocker)
+		}
+	}
+	for i, p := range fw.RequiredPorts {
+		if p.ByRule || slices.ContainsFunc(fw.RequiredPorts[:i], func(earlier domain.RequiredPort) bool { return earlier.Port == p.Port }) {
+			continue
+		}
+		if err := f.UFW.Add(ctx, "allow "+strconv.Itoa(p.Port)+"/tcp", domain.PantalanNote); err != nil {
+			return err
+		}
+	}
+	rules, err = f.rules(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range fw.RequiredPorts {
+		if open, blocker := requiredAccess(rules, p.Port); !open {
+			if blocker != "" {
+				return blockedRequired(p.Port, blocker)
+			}
+			return fmt.Errorf("%w: ufw didn't open Required port %d/tcp", domain.ErrConflict, p.Port)
 		}
 	}
 	for _, p := range sshToOpen(rules, fw.SSHPorts) {
@@ -131,8 +129,8 @@ func sshToOpen(rules []rule, ports []int) []int {
 
 // refuse fails with why the Firewall can't be turned on, if it can't.
 func (f *Firewall) refuse(ctx context.Context) error {
-	docker, _ := f.docker(ctx) // one that doesn't answer uses no nftables
-	why, err := f.cantTurnOn(ctx, docker)
+	backend, _, _ := f.docker(ctx)
+	why, err := f.cantTurnOn(ctx, backend)
 	if err == nil && why != "" {
 		err = fmt.Errorf("%w: the Firewall can't be turned on: %s", domain.ErrConflict, why)
 	}
@@ -141,7 +139,7 @@ func (f *Firewall) refuse(ctx context.Context) error {
 
 // cantTurnOn is why turning ufw on could break Docker or cut the Node off,
 // "" when it couldn't: what the installer leaves ufw off for (stage_reason).
-func (f *Firewall) cantTurnOn(ctx context.Context, docker nodeinfo.DockerSummary) (string, error) {
+func (f *Firewall) cantTurnOn(ctx context.Context, backend string) (string, error) {
 	builtins, err := f.UFW.Default(ctx, "MANAGE_BUILTINS")
 	if err != nil {
 		return "", err
@@ -155,7 +153,7 @@ func (f *Firewall) cantTurnOn(ctx context.Context, docker nodeinfo.DockerSummary
 		return "MANAGE_BUILTINS=yes in /etc/default/ufw has ufw delete Docker's own firewall rules", nil
 	case ipv6 == "no" && f.UFW.GlobalIPv6():
 		return "IPV6=no in /etc/default/ufw has ufw block all IPv6, and this Node has a global IPv6 address", nil
-	case docker.Info.FirewallBackend.Driver == "nftables" || f.UFW.DockerNftables():
+	case backend == domain.FirewallNftables || f.UFW.DockerNftables():
 		return "Docker uses its nftables firewall backend, which Pantalan doesn't support beside ufw", nil
 	}
 	return "", nil

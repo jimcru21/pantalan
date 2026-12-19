@@ -62,6 +62,35 @@ func readFirewallOf(t *testing.T, n Node, id string) apiFirewall {
 	return fw
 }
 
+func TestConfiguredProxyPortsAreRequired(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		installAs(t, n, "alice")
+		sh(t, n, "printf 'PANTALAN_PROXY_ADDR=:8080\\nPANTALAN_PROXY_TLS_ADDR=:4443\\n' >> /etc/pantalan/pantalan.env")
+		if r := (installer{}).run(t, n); r.Code != 0 {
+			t.Fatalf("re-run with configured proxies exited %d", r.Code)
+		}
+		assertFirewall(t, n, firewall{Pantalan: []int{8080, 4443, 8443, 8444}}, 8443)
+		fw := readFirewall(t, n)
+		var ports []int
+		for _, p := range fw.RequiredPorts {
+			if p.Open {
+				ports = append(ports, p.Port)
+			}
+		}
+		if want := []int{4443, 8080, 8443, 8444}; !slices.Equal(sorted(ports), want) {
+			t.Errorf("open Required ports = %v, want %v", ports, want)
+		}
+		for _, port := range []string{"8080", "4443"} {
+			id := ruleID(t, n, "allow "+port+"/tcp")
+			if status, body := changeFirewall(t, n, "DELETE", "/rules/"+id, ""); status != 409 || !strings.Contains(body, "Required port") {
+				t.Errorf("closing configured proxy port %s = %d %s, want 409", port, status, body)
+			}
+		}
+	})
+}
+
 func TestTheAPIReadsTheFirewallFromUfw(t *testing.T) {
 	t.Parallel()
 	forEachDistro(t, func(t *testing.T, d Distro) {

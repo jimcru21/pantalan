@@ -108,12 +108,12 @@ on the Node, so that hardening is defence in depth, not a boundary.
 
 ### Firewall
 
-The first install allows SSH, 80, 443 and the Dashboard's two ports (TCP, IPv4
-and IPv6) in ufw, installing ufw if needed. Its rules carry the comment
-`pantalan` (80, 443, the Dashboard's ports: made to match those on every run,
-so moving the Dashboard moves its rule) or `pantalan-ssh` (one per SSH
-port, `allow` rather than `limit` so automation isn't throttled, and never
-removed). SSH ports are everything sshd and `ssh.socket` listen on,
+The first install allows SSH, the app proxy (80 and 443 by default), the
+Dashboard and the Databases' admin tools (TCP, IPv4 and IPv6) in ufw,
+installing ufw if needed. Its rules carry the comment `pantalan` (the proxy,
+Dashboard and admin tools ports: matched to the settings on every run) or
+`pantalan-ssh` (one per SSH port, `allow` rather than `limit` so automation
+isn't throttled, and never removed). SSH ports are everything sshd and `ssh.socket` listen on,
 every `Port` in `sshd -T` and the port your session came in on, all
 allowed before ufw is enabled, so enabling it doesn't lock you out. It
 never runs `ufw disable` or `ufw reset`, never edits `/etc/default/ufw` and
@@ -122,8 +122,10 @@ adds no `DOCKER-USER` rules.
 Once an install has finished, the firewall is yours. Running the installer
 again, an Upgrade included, leaves ufw off if it is off and adds no SSH
 rule, so SSH you closed or limited to one address stays that way. It only
-matches the rules for 80, 443 and the Dashboard's ports to the settings, so
-those ports stay open to everyone. **If you move SSH to another port, open
+matches Pantalan's Required port rules to the settings. This applies to the
+first Upgrade from a Release that didn't write an install marker too:
+keep `/var/log/pantalan-install.log` so the installer can see the earlier
+install finished. **If you move SSH to another port, open
 that port yourself first** (`sudo ufw allow 2222/tcp`). An install that
 failed part-way isn't finished: run again, it does all of the first install's
 firewall step.
@@ -134,10 +136,10 @@ What a run does depends on the Node:
 |---|---|
 | First install, ufw inactive | Rules added, ufw enabled. |
 | First install, ufw already active | Rules added only. Your rules and default policies are left as they are (a rule of yours for the same port stands in for Pantalan's); a default incoming policy other than deny or reject gets a warning. |
-| firewalld active, or `nftables.service` enabled with your own ruleset | ufw skipped: not installed, no rules. Open 80, 443 and the Dashboard's two ports in that firewall. (The stock `/etc/nftables.conf` that Docker CE's dependencies bring doesn't count.) |
+| firewalld active, or `nftables.service` active or enabled with your own ruleset | ufw skipped: not installed or changed. Open the proxy, Dashboard and admin tools ports in that firewall. (The stock `/etc/nftables.conf` that Docker CE's dependencies bring doesn't count.) |
 | First install, with `MANAGE_BUILTINS=yes` or `IPV6=no` (with a global IPv6 address) in `/etc/default/ufw`, Docker's nftables firewall backend, or no SSH server found | Rules staged: added, but ufw left off. Check SSH, then run `sudo ufw --force enable`. |
-| Later runs, ufw active | The rules for 80, 443 and the Dashboard's ports made to match the settings. SSH's rules are left as they are. |
-| Later runs, ufw inactive or not installed | Left off, and the summary says so. If ufw is installed, the rules for 80, 443 and the Dashboard's ports are still made to match the settings, for when you turn it on. |
+| Later runs, ufw active | Pantalan's Required port rules are matched to the settings. SSH's rules are left as they are. |
+| Later runs, ufw inactive or not installed | Left off, and the summary says so. If ufw is installed, Pantalan's Required port rules are still matched to the settings, for when you turn it on. |
 | `--no-firewall` (`PANTALAN_FIREWALL=off`) | Nothing at all, on any run. |
 
 Staged and skipped firewalls still end the install with success, since

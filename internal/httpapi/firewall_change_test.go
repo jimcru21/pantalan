@@ -123,7 +123,7 @@ func TestARuleIsClosedOnAnyNode(t *testing.T) {
 			"ufw allow 9000/tcp comment 'mine'",
 			"ufw allow 9000/udp",
 			"ufw allow 6000:6010/tcp",
-			"ufw allow from 10.0.0.0/8 to any port 443 proto tcp",
+			"ufw allow from 10.0.0.0/8 to any port 9002 proto tcp",
 			"ufw allow 443/udp",
 			"ufw deny 3306/tcp",
 			"ufw allow OpenSSH",
@@ -169,9 +169,9 @@ func TestARequiredPortsRuleCantBeClosed(t *testing.T) {
 		// closed are the rules, by index, that can be closed there.
 		closed []int
 	}{
-		{"the first Node", "node", s.ufw, []int{5, 6}},
-		{"an added App Node", app, appAgent.ufw, []int{2, 3, 5, 6}},
-		{"the Build Node", build, buildAgent.ufw, []int{0, 1, 2, 3, 4, 5, 6}},
+		{"the first Node", "node", s.ufw, []int{5}},
+		{"an added App Node", app, appAgent.ufw, []int{2, 3, 5}},
+		{"the Build Node", build, buildAgent.ufw, []int{0, 1, 2, 3, 4, 5, 6, 7, 8}},
 	} {
 		rules := []string{
 			"ufw allow 80/tcp comment 'pantalan'",
@@ -181,6 +181,8 @@ func TestARequiredPortsRuleCantBeClosed(t *testing.T) {
 			"ufw limit 80/tcp",
 			"ufw deny 80/udp",
 			"ufw allow from 10.0.0.0/8 to any port 443 proto tcp",
+			"ufw allow in on eth0 to any port 443 proto tcp",
+			"ufw allow to 192.0.2.1 port 80 proto tcp",
 		}
 		n.ufw.change(func(u *fakeUFW) { u.rules = slices.Clone(rules) })
 		var closed []int
@@ -211,12 +213,12 @@ func TestARequiredPortThatIsntOpenIsOpenedAsPantalansOwn(t *testing.T) {
 	s := newSeam(t)
 	app, _, agent := s.readyAppNode("node-b")
 	for id, ufw := range map[string]*fakeUFW{"node": s.ufw, app: agent.ufw} {
-		ufw.change(func(u *fakeUFW) { u.rules = []string{"ufw allow 80/tcp comment 'pantalan'", "ufw deny 443/tcp"} })
+		ufw.change(func(u *fakeUFW) { u.rules = []string{"ufw allow 80/tcp comment 'pantalan'"} })
 		if got := s.openPort(id, `{"port": "443", "protocol": "tcp"}`); got.status != http.StatusNoContent {
 			t.Fatalf("open 443 on %s = %d %s, want 204", id, got.status, got.body)
 		}
 		if got := ufw.printed(); !slices.Equal(got, []string{"ufw allow 80/tcp comment 'pantalan'", "ufw allow 443/tcp comment 'pantalan'"}) {
-			t.Errorf("the rules on %s are %q, want 443's denying rule replaced by Pantalan's own", id, got)
+			t.Errorf("the rules on %s are %q, want an added Pantalan rule for 443", id, got)
 		}
 		if open := s.firewallOf(id).openPorts(); !slices.Equal(open, []int{80, 443}) {
 			t.Errorf("the open Required ports of %s are %v, want 80 and 443", id, open)
@@ -261,15 +263,26 @@ func TestARequiredPortOnlyUfwsDefaultOpensCanBeGivenItsRule(t *testing.T) {
 
 // ufw goes by the first rule about a port, so a rule after a deny would
 // leave the Required port closed.
-func TestOpeningARequiredPortADenyComesBeforeNamesTheDeny(t *testing.T) {
+func TestOpeningARequiredPortRefusesToOverrideAnExistingDeny(t *testing.T) {
 	s := newSeam(t)
-	s.ufw.change(func(u *fakeUFW) { u.rules = []string{"ufw deny 443"} })
-	got := s.openPort("node", `{"port": "443", "protocol": "tcp"}`)
-	if got.status != http.StatusConflict || !strings.Contains(got.body, "deny 443") {
-		t.Errorf("open 443 behind deny 443 = %d %s, want 409 naming the deny", got.status, got.body)
-	}
-	if got := s.ufw.printed(); !slices.Equal(got, []string{"ufw deny 443"}) {
-		t.Errorf("the rules are %q, want them left alone", got)
+	for _, deny := range []string{"deny 443", "deny 443/tcp", "deny 'WWW Full'",
+		"deny in on eth0 to any port 443 proto tcp", "deny to 192.0.2.1 port 443 proto tcp",
+		"deny from 198.51.100.4 to any port 443 proto tcp"} {
+		rules := []string{"ufw " + deny}
+		s.ufw.change(func(u *fakeUFW) { u.rules = slices.Clone(rules) })
+		got := s.openPort("node", `{"port": "443", "protocol": "tcp"}`)
+		if got.status != http.StatusConflict || !strings.Contains(got.body, "remove that rule") {
+			t.Errorf("open 443 behind %s = %d %s, want 409 with repair guidance", deny, got.status, got.body)
+		}
+		if got := s.ufw.printed(); !slices.Equal(got, rules) {
+			t.Fatalf("opening 443 changed the rules from %q to %q", rules, got)
+		}
+		if got := s.closeRule("node", s.firewallOf("node").Rules[0].ID); got.status != http.StatusNoContent {
+			t.Fatalf("admin removal of %s = %d %s, want 204", deny, got.status, got.body)
+		}
+		if got := s.openPort("node", `{"port": "443", "protocol": "tcp"}`); got.status != http.StatusNoContent {
+			t.Fatalf("open 443 after removing %s = %d %s, want 204", deny, got.status, got.body)
+		}
 	}
 }
 

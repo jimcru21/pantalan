@@ -1,5 +1,6 @@
 // The switch that turns a Node's Firewall on and off, asking first.
 import { useRef, useState } from "react";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   FirewallNotInstalled,
   FirewallOn,
@@ -8,7 +9,7 @@ import {
   RequiredForDomains,
   type Firewall,
 } from "@/api/generated/domain";
-import { useTurnFirewall } from "@/api/nodes";
+import type { UseMutationResult } from "@tanstack/react-query";
 import { Modal } from "@/components/dialog";
 import { protocols } from "@/components/firewall-changes";
 import { buttonClass, FormAlert } from "@/components/form";
@@ -23,34 +24,34 @@ export const requiredFor: Record<string, string> = {
 
 /** Flips only once the Firewall has: `describedBy` is the id of what says why it can't be flipped. */
 export function FirewallSwitch({
-  nodeId,
   firewall,
   describedBy,
+  turn,
 }: {
-  nodeId: string;
   firewall: Firewall;
   describedBy: string;
+  turn: UseMutationResult<void, Error, boolean>;
 }) {
-  const turn = useTurnFirewall(nodeId);
-  const control = useRef<HTMLInputElement>(null);
+  const control = useRef<HTMLButtonElement>(null);
   const [turnTo, setTurnTo] = useState<"on" | "off">();
   const on = firewall.state === FirewallOn;
   return (
     <>
-      <input
+      <Switch
         ref={control}
-        type="checkbox"
-        role="switch"
         aria-label="Firewall"
         aria-describedby={firewall.cant_turn_on ? describedBy : undefined}
         checked={on}
-        disabled={firewall.turning_on || (!on && !!firewall.cant_turn_on)}
-        onChange={() => {
+        disabled={turn.isPending || firewall.turning_on || (!on && !!firewall.cant_turn_on)}
+        onCheckedChange={(checked, details) => {
+          details.cancel();
           turn.reset();
-          setTurnTo(on ? "off" : "on");
+          setTurnTo(checked ? "on" : "off");
         }}
-        className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-ok checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
-      />
+        className="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-muted-foreground/60 p-0.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 data-checked:bg-primary"
+      >
+        <SwitchThumb className="size-4 rounded-full bg-card transition-transform data-checked:translate-x-4 motion-reduce:transition-none" />
+      </Switch>
       <Modal
         open={!!turnTo}
         onClose={() => {
@@ -63,13 +64,13 @@ export function FirewallSwitch({
       >
         {({ titleId, descriptionId, close }) => (
           <div className="grid gap-4 p-5">
-            <h2 id={titleId} className="m-0 text-base font-semibold">
+            <h2 id={titleId} className="m-0 text-sm font-semibold">
               Turn the Firewall {turnTo}?
             </h2>
             <div id={descriptionId} className="grid gap-3 text-meta">
               {turnTo === "on" ? <StaysReachable firewall={firewall} /> : <BecomesReachable />}
             </div>
-            {turn.error && (
+            {turnTo === "off" && turn.error && (
               <FormAlert>
                 Couldn't turn it {turnTo}: {turn.error.message}
               </FormAlert>
@@ -81,7 +82,14 @@ export function FirewallSwitch({
               <button
                 type="button"
                 disabled={turn.isPending}
-                onClick={() => turn.mutate(turnTo === "on", { onSuccess: close })}
+                onClick={() => {
+                  if (turnTo === "on") {
+                    close();
+                    turn.mutate(true);
+                  } else {
+                    turn.mutate(false, { onSuccess: close });
+                  }
+                }}
                 className={turnTo === "on" ? buttonClass.primary : buttonClass.dangerConfirm}
               >
                 {turn.isPending && <Spinner />}
@@ -152,14 +160,28 @@ function StaysReachable({ firewall }: { firewall: Firewall }) {
         {firewall.default_allows
           ? "ufw's default on this Node lets in every other port too, unless a rule blocks it."
           : "Every other port on this Node is blocked."}
-        {published_containers.length > 0 &&
-          ` The ports Docker publishes stay reachable whatever the Firewall says: ${published_containers.map((c) => c.name).join(", ")}.`}
+        {published_containers.length > 0 && (
+          <>
+            {" "}
+            The ports Docker publishes stay reachable whatever the Firewall says:{" "}
+            <span className="font-mono text-code">
+              {published_containers.map((c) => c.name).join(", ")}
+            </span>
+            .
+          </>
+        )}
       </p>
       {!sshForAnyone && (
         <p className="m-0 rounded-sm bg-warn-soft px-3 py-2.5 text-warn">
-          {ssh_ports.length > 0
-            ? `SSH listens on port ${ssh_ports.join(", ")}, and your own rules decide who it lets in. Check that they let you in.`
-            : "No SSH server was found, so no port is opened for one. If you sign in to this Node some other way, open its port first."}
+          {ssh_ports.length > 0 ? (
+            <>
+              SSH listens on port{" "}
+              <span className="font-mono text-code">{ssh_ports.join(", ")}</span>, and your own
+              rules decide who it lets in. Check that they let you in.
+            </>
+          ) : (
+            "No SSH server was found, so no port is opened for one. If you sign in to this Node some other way, open its port first."
+          )}
         </p>
       )}
     </>

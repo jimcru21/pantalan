@@ -101,7 +101,7 @@ FINGERPRINT=
 FIREWALL_MODE=       # ufw or off, as stored in ENV_FILE (PANTALAN_FIREWALL)
 FW_ACTION=           # enable, add (ufw already active), leave (off since the install), stage, skip or off
 SSH_PORTS=           # the SSH ports found, space-separated
-FW_TARGETS=          # the ports Pantalan's own ufw rules allow: 80, 443, the Dashboard's two
+FW_TARGETS=          # Pantalan's proxy, Dashboard and admin tools ports
 FW_ADD=              # the ports apply_firewall allows with comment pantalan
 FW_ADD_SSH=          # the SSH ports it allows with comment pantalan-ssh
 FW_SSH=              # the SSH ports ufw allows once it is done
@@ -244,8 +244,17 @@ env_setting() {
 	sed -n "s/^$1=//p" "$HOST_ROOT$ENV_FILE" | tail -n 1
 }
 
-# install_finished: did an earlier install run to its end?
-install_finished() { [ -e "$HOST_ROOT$FINISHED_FILE" ]; }
+# Legacy installers wrote this summary only after configuring the firewall.
+# A purge starts a new install history; an uninstall keeps the settings.
+install_finished() {
+	[ -e "$HOST_ROOT$FINISHED_FILE" ] && return 0
+	[ -r "$HOST_ROOT$LOG_FILE" ] || return 1
+	awk -v summary="  Install log: $LOG_FILE" '
+		$0 == summary { finished = 1 }
+		/^Pantalan is purged:/ { finished = 0 }
+		END { exit !finished }
+	' "$HOST_ROOT$LOG_FILE"
+}
 
 # installed_version: what the installed binary says its version is, or
 # that it fails to run. It fails when no binary is installed.
@@ -481,7 +490,7 @@ preflight() {
 	compare_installed_version
 	classify_docker
 	check_port "$(proxy_port)" "the app proxy needs it"
-	check_port 443 "Pantalan keeps it for app HTTPS"
+	check_port "$(proxy_tls_port)" "Pantalan keeps it for app HTTPS"
 	detect_ssh_ports
 	# After the refusals, so a Node that can't be used at all is refused
 	# before anything is asked.
@@ -626,8 +635,8 @@ dashboard_port_problem() {
 		say "port $1 is the app proxy's"
 	elif [ "$1" -eq "$(admin_tools_port)" ]; then
 		say "port $1 is the Databases' admin tools'"
-	elif [ "$1" -eq 443 ]; then
-		say "port 443 is kept for app HTTPS"
+	elif [ "$1" -eq "$(proxy_tls_port)" ]; then
+		say "port $1 is kept for app HTTPS"
 	elif in_list "$1" "$SSH_PORTS"; then
 		say "SSH listens on port $1, and the Dashboard can't share it"
 	elif [ "$1" -lt 1024 ]; then
@@ -649,6 +658,16 @@ proxy_port() {
 	case $pp_port in
 	'' | *[!0-9]*) say 80 ;;
 	*) say "$pp_port" ;;
+	esac
+}
+
+# proxy_tls_port: the app proxy's HTTPS port, or the service's default.
+proxy_tls_port() {
+	pt_addr=$(env_setting PANTALAN_PROXY_TLS_ADDR)
+	pt_port=${pt_addr##*:}
+	case $pt_port in
+	'' | *[!0-9]*) say 443 ;;
+	*) say "$pt_port" ;;
 	esac
 }
 
@@ -812,7 +831,7 @@ admin_exists() {
 
 install_packages() {
 	ip_missing=
-	for ip_pkg in git ca-certificates $(firewall_package); do
+	for ip_pkg in git ca-certificates; do
 		pkg_installed "$ip_pkg" || ip_missing="$ip_missing $ip_pkg"
 	done
 	if [ -n "$ip_missing" ]; then
@@ -1094,11 +1113,10 @@ wait_for_dashboard() {
 }
 
 # ---------------------------------------------------------------------------
-# Step 8: the firewall, last, once the service is up. Only SSH, 80, 443 and
-# the Dashboard's two ports (its own and the admin tools') are let in, and
-# enabling it must never lock the operator out. Pantalan's rules carry the
-# comment `pantalan` (80, 443, the Dashboard's ports: made to match that
-# set on every run) or `pantalan-ssh`
+# Step 8: the firewall, last, once the service is up. Only SSH and the
+# Required ports are let in, and enabling it must never lock the operator
+# out. Pantalan's rules carry the comment `pantalan` (the proxy, Dashboard
+# and admin tools ports, matched to the settings on every run) or `pantalan-ssh`
 # (added until the first install finishes, never removed). After that the
 # Firewall is the Admin's (ADR 0021): ufw stays off if it is, and no SSH rule
 # is added. The installer never runs `ufw disable`
@@ -1111,40 +1129,41 @@ wait_for_dashboard() {
 # check needs them too.
 classify_firewall() {
 	resolve_firewall_mode
+	FW_REASON=
 	if [ "$FIREWALL_MODE" = off ]; then
 		FW_ACTION=off
-		say "Firewall: off (PANTALAN_FIREWALL=off): left alone."
-		check_published_containers "which Docker forwards ahead of any firewall on this Node"
 		return 0
 	fi
 	FW_REASON=$(other_firewall_manager)
 	if [ -n "$FW_REASON" ]; then
-		# Two managers would fight over the same ruleset.
 		FW_ACTION=skip
-		warn "$FW_REASON, so Pantalan leaves ufw alone: open $(comma_list "80 443 $DASHBOARD_PORT $(admin_tools_port)") in it"
-		check_published_containers "which Docker forwards ahead of any firewall on this Node"
-		return 0
-	fi
-	check_published_containers "which bypass ufw"
-	if ufw_active; then
-		# The operator's firewall: rules are added to it, and nothing of
-		# theirs (rules, policies) is touched.
+	elif ufw_active; then
 		FW_ACTION=add
-		check_ufw_policy
-		return 0
-	fi
-	if install_finished; then
+	elif install_finished; then
 		FW_ACTION=leave
-		say "Firewall: ufw is off: leaving it off."
-		return 0
+	else
+		FW_REASON=$(stage_reason)
+		FW_ACTION=enable
+		[ -z "$FW_REASON" ] || FW_ACTION=stage
 	fi
-	FW_REASON=$(stage_reason)
-	if [ -n "$FW_REASON" ]; then
-		FW_ACTION=stage
-		warn "ufw won't be enabled ($FW_REASON): its rules will be staged for you to enable after checking SSH"
-		return 0
-	fi
-	FW_ACTION=enable
+}
+
+describe_firewall() {
+	case $FW_ACTION in
+	off) say "Firewall: off (PANTALAN_FIREWALL=off): left alone." ;;
+	skip) warn "$FW_REASON, so Pantalan leaves ufw alone: open $(comma_list "$(required_firewall_ports)") in it" ;;
+	add) check_ufw_policy ;;
+	leave) say "Firewall: ufw is off: leaving it off." ;;
+	stage) warn "ufw won't be enabled ($FW_REASON): its rules will be staged for you to enable after checking SSH" ;;
+	esac
+	case $FW_ACTION in
+	off | skip) check_published_containers "which Docker forwards ahead of any firewall on this Node" ;;
+	*) check_published_containers "which bypass ufw" ;;
+	esac
+}
+
+required_firewall_ports() {
+	port_set "$(proxy_port) $(proxy_tls_port) $DASHBOARD_PORT $(admin_tools_port)"
 }
 
 # stage_reason: why enabling ufw here could cut off SSH or break Docker,
@@ -1180,6 +1199,8 @@ other_firewall_manager() {
 		printf '%s\n' "firewalld is active"
 	elif unit_enabled nftables.service && ! nftables_conf_is_stock; then
 		printf '%s\n' "nftables.service is enabled with its own ruleset"
+	elif unit_active nftables.service && ! nftables_conf_is_stock; then
+		printf '%s\n' "nftables.service is active with its own ruleset"
 	fi
 }
 
@@ -1190,7 +1211,7 @@ other_firewall_manager() {
 # 127.0.0.1.
 check_published_containers() {
 	docker_responds || return 0
-	cp_published=$(running_containers | grep -E '(0\.0\.0\.0|\[::\]|:::):[0-9]' | paste -s -d ';' - | sed 's/;/; /g') || :
+	cp_published=$(running_containers | grep -E '(^|[ (,])(0\.0\.0\.0|\[::\]|::):[0-9]' | paste -s -d ';' - | sed 's/;/; /g') || :
 	[ -n "$cp_published" ] || return 0
 	FW_WARNINGS="${FW_WARNINGS}these running containers publish ports on all addresses, $1: $cp_published
 "
@@ -1229,12 +1250,6 @@ resolve_firewall_mode() {
 	fi
 }
 
-# firewall_package: the firewall package the install needs, if any.
-firewall_package() {
-	case $FW_ACTION in
-	enable | add | stage) printf 'ufw\n' ;;
-	esac
-}
 
 # detect_ssh_ports sets SSH_PORTS to the union of every source that knows
 # an SSH port, since any one of them can be wrong: what sshd and ssh.socket
@@ -1302,13 +1317,25 @@ has_rule() {
 # the install's last change, so the install is marked finished here.
 configure_firewall() {
 	# The Admin may be changing the same rules from the Dashboard.
-	exec 9>"$FIREWALL_LOCK"
+	exec 9>"$HOST_ROOT$FIREWALL_LOCK"
 	# Longer than it waits for apt itself while it installs ufw (aptWait).
 	flock -w 900 9 || die "a change to the Firewall made from the Dashboard hasn't ended: see systemctl status 'pantalan-firewall@*', then run this again"
+	classify_firewall
+	case $FW_ACTION in
+	enable | stage)
+		if ! pkg_installed ufw; then
+			say "Installing ufw"
+			quietly apt-get update
+			quietly apt_install ufw
+			classify_firewall
+		fi
+		;;
+	esac
+	describe_firewall
 	plan_firewall
 	apply_firewall
+	say "Written by the Pantalan installer: the install finished, so its re-runs leave ufw off if it is, and SSH's rules alone." >"$HOST_ROOT$FINISHED_FILE"
 	exec 9>&-
-	say "Written by the Pantalan installer: the install finished, so its re-runs leave ufw off if it is, and SSH's rules alone." >"$FINISHED_FILE"
 	say "Firewall: $FW_LINE"
 }
 
@@ -1316,7 +1343,7 @@ configure_firewall() {
 # makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE), the SSH ports then
 # allowed (FW_SSH) and the summary's FW_LINE. It changes nothing.
 plan_firewall() {
-	FW_TARGETS=$(port_set "80 443 $DASHBOARD_PORT $(admin_tools_port)")
+	FW_TARGETS=$(required_firewall_ports)
 	FW_ADD=
 	FW_ADD_SSH=
 	FW_SSH=
@@ -1341,10 +1368,13 @@ plan_firewall() {
 	pf_had=$(port_set "$pf_ours $(printf '%s\n' "$pf_rules" | rule_ports pantalan-ssh)")
 	pf_taken=
 	for pf_port in $FW_TARGETS; do
+		# Adding an exact match can replace its action, not just its note.
 		if in_list "$pf_port" "$pf_ours"; then
 			continue
 		elif has_rule "$pf_port" "$pf_rules"; then
 			pf_taken="$pf_taken $pf_port"
+		elif printf '%s\n' "$pf_rules" | grep -Eq "^ufw (deny|reject|limit) (log(-all)? )?$pf_port/tcp( comment '.*')?\$"; then
+			die "ufw has a rule restricting Required port $pf_port/tcp. Remove that rule before running the installer again."
 		else
 			FW_ADD="$FW_ADD $pf_port"
 		fi
@@ -1480,7 +1510,7 @@ print_summary() {
 		say "                  Warning: $ps_warning"
 	done
 	say ""
-	say "  Cloud security groups are outside this server's firewall: open 80, 443, $DASHBOARD_PORT and $(admin_tools_port) there too."
+	say "  Cloud security groups are outside this server's firewall: open $(comma_list "$FW_TARGETS") there too."
 	say "  Install log: $LOG_FILE"
 }
 
