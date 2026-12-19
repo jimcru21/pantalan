@@ -5,7 +5,7 @@ on:
     branches: [main]
   # Keeps the README badge on main's status.
   push:
-    branches: [main]
+    branches: [main, ci/experiment-497-integrated]
   # release.yml runs this whole workflow as its gate.
   workflow_call:
 
