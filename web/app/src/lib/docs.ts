@@ -3,6 +3,7 @@ const base = "https://github.com/jimcru21/pantalan/blob/main/docs/";
 
 export const docs = {
   firewall: `${base}installation.md#firewall`,
+  firewallPage: `${base}administration.md#firewall`,
   adminAccount: `${base}administration.md#admin-account`,
   dashboardDomain: `${base}administration.md#dashboard-domain`,
   upgrades: `${base}administration.md#upgrades`,

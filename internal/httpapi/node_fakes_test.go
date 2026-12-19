@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -62,6 +63,7 @@ type fakeDocker struct {
 
 	mu        sync.Mutex
 	down      error
+	listErr   error
 	summary   nodeinfo.DockerSummary
 	stats     map[string]nodeinfo.ContainerStats
 	images    []nodeinfo.Image
@@ -87,6 +89,18 @@ func (d *fakeDocker) Summary(context.Context) (nodeinfo.DockerSummary, error) {
 		return nodeinfo.DockerSummary{}, d.down
 	}
 	return d.summary, nil
+}
+
+func (d *fakeDocker) FirewallInfo(context.Context) (string, []domain.PublishedContainer, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down != nil {
+		return "", nil, d.down
+	}
+	if d.listErr != nil {
+		return d.summary.Info.FirewallBackend.Driver, nil, d.listErr
+	}
+	return d.summary.Info.FirewallBackend.Driver, d.summary.PublishedPorts(), nil
 }
 
 func (d *fakeDocker) summaryReads() int {

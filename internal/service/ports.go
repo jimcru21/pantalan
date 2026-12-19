@@ -210,6 +210,8 @@ type NodeLink interface {
 	// Cloudflare Origin CA, only the CSR made there and the Certificate
 	// signed for it do.
 	Certificates
+	// Firewall is the Node's own, whatever its role.
+	Firewall
 }
 
 // NodeDomain is one Domain an App Node serves: it routes to

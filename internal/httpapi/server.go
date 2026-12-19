@@ -21,6 +21,8 @@ type Deps struct {
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
 	Nodes *service.NodeService
+	// Firewalls reads and changes each Node's Firewall.
+	Firewalls *service.FirewallService
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
 	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
@@ -99,6 +101,11 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
+	api.HandleFunc("GET /api/v1/nodes/{id}/firewall", h.nodeFirewall)
+	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall", h.turnFirewall)
+	api.HandleFunc("POST /api/v1/nodes/{id}/firewall/rules", h.openPort)
+	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall/rules/{rule}", h.editRule)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}/firewall/rules/{rule}", h.closeRule)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/public-ip", h.setNodePublicIP)
 	api.HandleFunc("POST /api/v1/nodes/{id}/refresh", h.refreshNode)
 	api.HandleFunc("GET /api/v1/ssh-keys", h.listSSHKeys)

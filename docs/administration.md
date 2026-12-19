@@ -339,7 +339,8 @@ removed, nor a Node while it is being set up.
   file and an App Node's Certificates and keys (`pantalan-agent.service`,
   `/usr/local/bin/pantalan`, `/etc/pantalan/agent.conf`,
   `/var/lib/pantalan-agent`). **Docker stays**, with its images and the
-  build cache, as do Pantalan's key in `authorized_keys` if you left it.
+  build cache, as do Pantalan's key in `authorized_keys` if you left it
+  and the server's [Firewall](#firewall), just as it is.
 - **The Node's secret** is refused from then on, so a leftover Node agent
   can't connect again, and **its Usage is deleted** with it.
 - **A Node that can't be reached** is removed all the same, but its Node
@@ -425,6 +426,130 @@ nothing is left running to send one: as with a manual upgrade, see
 [Rolling back](installation.md#rolling-back) and the installer's log,
 `/var/log/pantalan-install.log`.
 
+## Firewall
+
+The Dashboard's **Security** page shows the Firewall of the Node Pantalan
+is installed on, as ufw has it now, and an added Node's page shows that
+Node's; the API answers the same at `GET /api/v1/nodes/{id}/firewall`, the
+first Node's ID being `node`. It reads ufw when you open the page and when
+you come back to its browser tab, so a rule you changed over SSH shows then.
+
+- **On or off.** Its rules show while it is off too, but block nothing
+  until it is on.
+- **The Required ports**: the App Node's proxy ports (80 and 443 by default),
+  plus the Dashboard's and the admin tools' on the Node Pantalan is
+  installed on. A Build Node has none. A Required port is shown as closed
+  when the rules don't guarantee access from every source over TCP.
+- **Every rule**, whoever made it. One that allows a port, or a range,
+  shows its port, protocol, source and note (ufw's comment); any other,
+  such as a deny or an app profile, shows as ufw prints it. A rule for both
+  IPv4 and IPv6 is one row. The rules that open a Required port or let SSH
+  in are marked.
+
+You can change it there too, on any Node:
+
+- **Open port** opens a port, or a range such as `6000:6010`, for TCP, UDP
+  or both, to anyone or only to the IP address or CIDR you give as its
+  source. A note says why; `pantalan` and `pantalan-ssh` are taken, as the
+  installer knows its own rules by them. ufw needs a rule for each protocol
+  of a range, so one for both becomes two rows.
+- **Edit** changes a port's rule, whoever made it: its port, protocol,
+  source and note. The new rule is added before the old one is removed, so
+  limiting SSH to your address never closes it in between. If ufw can't
+  remove the old one, both stay and the message says so. SSH then lets in
+  only that address: if it changes and Pantalan is down too, only your
+  server provider's console is left. The edited rule takes the old one's
+  place among the others, as ufw goes by the first rule about a port; when a
+  deny before it would keep the port closed, the edit is refused and names
+  that rule. One that gets an IPv6 source, or had one, or goes from one
+  source to anyone, comes after the others instead. A rule with the note
+  `pantalan` or `pantalan-ssh` becomes yours once you save it, and loses
+  that note. Any other kind of rule, such as a deny, can't be edited.
+- **Close** deletes a port's rule, and **Remove** any other rule, hand-made
+  ones included. Before you close SSH's, make sure you have another way in:
+  if Pantalan is down too, only your server provider's console is left. The
+  port may stay open through another rule, or by what the next paragraphs
+  describe.
+- **A Required port's allow rule can't be removed or narrowed**, including
+  an allow limited to a source, interface or destination. **Open** adds a
+  public TCP allow with the note `pantalan`; **Add rule** does the same when
+  only ufw's default makes the port open (the API's `by_rule` is false).
+  ufw uses the first matching rule. If Pantalan names a blocking rule,
+  remove it from the Firewall and try again. Pantalan won't replace an
+  existing deny or move a new allow ahead of it.
+
+Changes are made one at a time, and the page reads the rules again after
+each. The API does the same with `POST /api/v1/nodes/{id}/firewall/rules`, and
+`PUT` and `DELETE /api/v1/nodes/{id}/firewall/rules/{rule}`. Ports you opened stay open
+when Pantalan is uninstalled.
+
+Two things can make a port reachable whatever the rules say, and the page
+shows both, whether the Firewall is on or off:
+
+- **A default that lets ports in.** When ufw's default for incoming traffic
+  is neither deny nor reject, every port no rule is about is open, so
+  closing one does nothing. The page warns, and the API's `default_allows`
+  is true. Pantalan doesn't change the default: check first that a rule opens
+  SSH and each Required port (**Add rule** makes one), as they would be
+  blocked too, then run `sudo ufw default deny incoming` on the Node.
+- **Ports Docker publishes.** Docker forwards them ahead of ufw. The running
+  containers with ports published on every address, IPv4 or IPv6, are listed
+  beneath the rules, and are the API's `published_containers`; ones published
+  on `127.0.0.1` only, as Pantalan's Apps are, can't be reached from outside
+  and aren't listed. One published on another single address isn't either,
+  though ufw doesn't cover it. If the Node's Docker can't be read the page
+  says so (the API's `containers_error`) and still shows the rules. To have
+  a container of yours reached only from the Node, publish its port on
+  `127.0.0.1`.
+
+When firewalld or an nftables ruleset of your own manages the Node's
+firewall, the page names it and lists wildcard Docker ports, but won't
+change the Firewall. Without the installer's root helper
+([The Firewall's root helper](installation.md#the-firewalls-root-helper)),
+as in the dev stack, it says the Firewall isn't available.
+
+On an added Node the Node agent, which runs as root, reads and changes ufw
+itself. Neither setting the Node up nor removing it changes its Firewall,
+so it may be off or not installed until you turn it on. While its Node
+agent isn't connected its page says the Node can't be reached, and the API
+answers 503.
+
+### Turning it on and off
+
+The panel's switch turns the Firewall on and off, on any Node, after asking.
+
+**Turning it on** lists what stays reachable first. Then, in this order,
+Pantalan installs ufw if it is missing, opens each Required port no rule
+opens (note `pantalan`), opens SSH to anyone (note `pantalan-ssh`), and
+turns ufw on. If a step fails, ufw stays off, the rules made so far stay, and
+the panel says why.
+
+- SSH's ports are the ones sshd and `ssh.socket` listen on and the ones
+  sshd's configuration names. **A rule of yours that already covers TCP SSH
+  is left alone**, including a rule that allows your address on all ports.
+  With no SSH server on the Node nothing is opened for one.
+- Installing ufw can take some minutes: it waits up to 10 for whatever else
+  uses apt, such as a Node refresh. You can leave the page, which shows that
+  it is in progress when you come back. Until it has ended, other changes to
+  that Node's Firewall are refused.
+- It is refused, with the reason, where it could break the Node: with
+  `MANAGE_BUILTINS=yes` in `/etc/default/ufw`, with `IPV6=no` there on a
+  Node with a global IPv6 address, with Docker's nftables firewall backend, and
+  where something other than ufw manages the firewall. Activation is also
+  refused if an earlier rule blocks any of the traffic to a Required port.
+
+**Turning it off** makes every port something listens on reachable. The rules
+are kept, and apply again once it is back on. An Upgrade leaves it off.
+
+In the API it is `PUT /api/v1/nodes/{id}/firewall` with `{"on": true}` or
+`{"on": false}`. The request waits for the switch to finish and answers
+204 on success. If the connection drops, work that began still finishes.
+`GET` shows `turning_on` while activation is in progress and `turn_on_error`
+if it failed. `cant_turn_on` explains a refusal based on the Node's
+configuration, and `ssh_to_open` lists which SSH ports it would open.
+The Dashboard reads again after a change and when the tab regains focus,
+without polling. Neither switch direction makes a Notification.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env
@@ -479,4 +604,4 @@ keeps them in `/etc/pantalan/pantalan.env`; after editing it, run
 | `PANTALAN_WEBHOOK_SECRET` | *(empty: hand-added webhooks off)* | HMAC secret of webhooks added to repos by hand. Pushes from a GitHub Connection's App are checked against that Connection's own secret, so a Node that only deploys through Connections leaves this empty |
 | `PANTALAN_WORKERS` | `2` | Concurrent deployments |
 | `PANTALAN_PUBLIC_IP` | *(empty)* | The Node's Public IP, an IPv4 address, for test domains and the DNS hint. Without it, the first public IPv4 on the Node's interfaces, else the answer of `https://api.ipify.org`. Set it behind NAT, a load balancer or with several public IPs |
-| `PANTALAN_FIREWALL` | `ufw` | Installer only, ignored by the service: `off` leaves the firewall alone (see [Firewall](installation.md#firewall)) |
+| `PANTALAN_FIREWALL` | `ufw` | Installer only, ignored by the service: `off` leaves the firewall alone (see [Firewall](installation.md#firewall)). Turning the Firewall on from the Dashboard sets it to `ufw` |

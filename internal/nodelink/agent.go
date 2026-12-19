@@ -63,6 +63,9 @@ type Agent struct {
 	// UpgradeDocker upgrades Docker's packages on the Node; nil means
 	// UpgradeDockerScript run as root.
 	UpgradeDocker func(ctx context.Context) error
+	// Firewall is the Node's, which the Node agent, as root, reads and
+	// changes itself.
+	Firewall service.Firewall
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
 	// them on the Node (ADR 0006), and Health checks a container before
@@ -77,7 +80,8 @@ type Agent struct {
 	mu       sync.Mutex
 	removing bool           // once Pantalan has removed the Node
 	replaced string         // the binary it swapped in, once it has
-	streams  sync.WaitGroup // connections to the Node's Docker and loopback, and registry relays
+	streams  sync.WaitGroup // connections to the Node's Docker and loopback, registry relays and changes to the Firewall
+	changing sync.RWMutex   // read-locked by each change to the Firewall, which a restart waits for
 	domains
 }
 
@@ -124,6 +128,7 @@ func (a *Agent) Run(ctx context.Context) {
 		replaced := a.replaced
 		a.mu.Unlock()
 		if replaced != "" {
+			a.changing.Lock() // for good: this process is done
 			a.Log.Info("restarting into Pantalan's binary", "binary", replaced)
 			if a.Restart != nil {
 				a.Restart()
@@ -243,6 +248,8 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
+	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
+	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
 	mux.HandleFunc("POST "+certificatePath, a.obtain)
@@ -292,8 +299,8 @@ func upgradeDockerPackages(ctx context.Context) error {
 }
 
 // remove answers that Pantalan has removed the Node, then takes the Node
-// agent off it once the builds it carries have ended on their own. It
-// takes no new ones.
+// agent off it once the builds it carries, and a change to the Firewall,
+// have ended on their own. It takes no new ones.
 func (a *Agent) remove(w http.ResponseWriter, _ *http.Request) {
 	a.mu.Lock()
 	first := !a.removing
@@ -392,6 +399,32 @@ func restartInPlace(exe string, log *slog.Logger) {
 func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(a.Node.Read(r.Context()))
+}
+
+// readFirewall answers the Node's Firewall, or why it can't be read.
+func (a *Agent) readFirewall(w http.ResponseWriter, r *http.Request) {
+	fw, err := a.Firewall.ReadFirewall(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(fw)
+}
+
+// The Node agent neither goes nor restarts while the Firewall is changing,
+// even if the initiating link drops.
+func (a *Agent) changeFirewall(w http.ResponseWriter, r *http.Request) {
+	if !a.carry(w) {
+		return
+	}
+	defer a.streams.Done()
+	a.changing.RLock()
+	defer a.changing.RUnlock()
+	w.Header().Set("Content-Type", "application/json")
+	if err := service.AnswerFirewall(r.Context(), a.Firewall, r.Body, w); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	}
 }
 
 // docker connects the stream to the Node's Docker, both ways, until

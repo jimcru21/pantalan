@@ -7,6 +7,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -241,9 +244,30 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 		if after := sh(t, b, serverState); after != before {
 			t.Errorf("setup changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
+		id := a.addedNodes(t)[0]["id"].(string)
+		runPublishedContainer(t, b)
+		onBuild := readFirewallOf(t, a, id)
+		wantFirewall(t, onBuild, "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
+		wantPublishedWeb(t, onBuild)
+
+		// Its Node agent opens, edits and closes ports there.
+		rules := "/api/v1/nodes/" + id + "/firewall/rules"
+		if out := a.api(t, "POST", rules, `{"port": "9000", "protocol": "tcp", "source": "10.0.0.0/8", "note": "lan"}`); out != "" {
+			t.Errorf("open a port on the Build Node = %s, want no body", out)
+		}
+		opened := readFirewallOf(t, a, id).Rules
+		if len(opened) != 2 || opened[1].Text != "allow from 10.0.0.0/8 to any port 9000 proto tcp" || opened[1].Note != "lan" {
+			t.Fatalf("with a port opened the Build Node's rules are %+v", opened)
+		}
+		a.api(t, "PUT", rules+"/"+opened[1].ID, `{"port": "9001", "protocol": "tcp", "source": "10.0.0.0/8", "note": "lan"}`)
+		edited := readFirewallOf(t, a, id).Rules
+		if len(edited) != 2 || edited[1].Text != "allow from 10.0.0.0/8 to any port 9001 proto tcp" || edited[1].Note != "lan" {
+			t.Fatalf("with the rule edited the Build Node's rules are %+v", edited)
+		}
+		a.api(t, "DELETE", rules+"/"+edited[1].ID, "")
+		wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
 
 		t.Run("removing it", func(t *testing.T) {
-			id := a.addedNodes(t)[0]["id"].(string)
 			a.api(t, "DELETE", "/api/v1/nodes/"+id, "")
 
 			if nodes := a.addedNodes(t); len(nodes) != 0 {
@@ -251,8 +275,74 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 			}
 			assertNodeAgentGone(t, b)
 			assertDockerStillRuns(t, b)
+			if after := sh(t, b, serverState); after != before {
+				t.Errorf("the removal changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+		})
+
+		t.Run("adding it as an App Node reads its Required ports", func(t *testing.T) {
+			if _, done := a.addNode(t, b, "app", "root", ""); done != "ready" {
+				t.Fatalf("setup ended %q, want ready", done)
+			}
+			sh(t, b, `ufw allow 443/tcp
+				ufw allow from 10.0.0.0/8 to any port 9000 proto tcp comment 'office only'
+				ufw deny 3306/tcp
+				ufw disable`)
+			onApp := readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string))
+			wantPublishedWeb(t, onApp)
+			wantFirewall(t, onApp, "off", []apiRule{
+				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
+				{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: true},
+				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
+				{Text: "deny 3306/tcp"},
+			}, "80 closed, 443 open")
+
+			// Turned on from here, with what is missing opened.
+			id := a.addedNodes(t)[0]["id"].(string)
+			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
+			wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{
+				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
+				{Text: "allow 443/tcp", Port: "443", Protocol: "tcp", Required: true},
+				{Text: "allow from 10.0.0.0/8 to any port 9000 proto tcp", Port: "9000", Protocol: "tcp", Source: "10.0.0.0/8", Note: "office only"},
+				{Text: "deny 3306/tcp"},
+				{Text: "allow 80/tcp", Port: "80", Protocol: "tcp", Note: "pantalan", Required: true},
+			}, "80 open, 443 open")
+			if got := ufwStatus(t, b); got != "active" {
+				t.Errorf("turned on, the App Node's ufw is %s", got)
+			}
+			assertSSHFromOutside(t, b, 22)
 		})
 	})
+}
+
+// wantFirewall fails unless fw is in state, has rules, whatever their
+// identifiers, and the Required ports spelled as "80 closed, 443 open",
+// with SSH found on port 22.
+func wantFirewall(t *testing.T, fw apiFirewall, state string, rules []apiRule, required string) {
+	t.Helper()
+	for i := range fw.Rules {
+		fw.Rules[i].ID = ""
+	}
+	var ports []string
+	for _, p := range fw.RequiredPorts {
+		is := " closed"
+		if p.Open {
+			is = " open"
+		}
+		ports = append(ports, strconv.Itoa(p.Port)+is)
+	}
+	if got := strings.Join(ports, ", "); fw.State != state || !slices.Equal(fw.Rules, rules) || got != required || !slices.Equal(fw.SSHPorts, []int{22}) {
+		t.Errorf("the Firewall is %+v, want %s, the rules %+v, the Required ports %q and SSH on 22", fw, state, rules, required)
+	}
+}
+
+// wantPublishedWeb fails unless fw lists only runPublishedContainer's
+// container.
+func wantPublishedWeb(t *testing.T, fw apiFirewall) {
+	t.Helper()
+	if got := fmt.Sprint(fw.PublishedContainers); got != "[{published-web [{8081 tcp}]}]" || fw.ContainersError != "" {
+		t.Errorf("the Firewall lists the containers %s (error %q), want published-web on 8081", got, fw.ContainersError)
+	}
 }
 
 // assertNodeAgentGone waits until the Node agent has taken itself off b:
@@ -325,6 +415,21 @@ func TestAddingABuildNodeKeepsItsDockerAndSignsInWithSudo(t *testing.T) {
 			assertBuildNodeReady(t, a, b, log)
 			if after := sh(t, b, docker); after != before {
 				t.Errorf("setup changed the server's Docker:\nbefore:\n%s\nafter:\n%s", before, after)
+			}
+			id := a.addedNodes(t)[0]["id"].(string)
+			wantFirewall(t, readFirewallOf(t, a, id), "not_installed", nil, "")
+
+			// Turning it on installs ufw there.
+			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
+			wantFirewall(t, readFirewallOf(t, a, id), "on",
+				[]apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", Note: "pantalan-ssh", SSH: true}}, "")
+			if got := ufwStatus(t, b); got != "active" {
+				t.Errorf("turned on, the Build Node's ufw is %s", got)
+			}
+			assertSSHFromOutside(t, b, 22)
+			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": false}`)
+			if got := ufwStatus(t, b); got != "inactive" {
+				t.Errorf("turned off, the Build Node's ufw is %s", got)
 			}
 		})
 	})

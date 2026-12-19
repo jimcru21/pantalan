@@ -20,6 +20,57 @@ test("signs in and sees the overview", async ({ page, admin }) => {
   await expect(page.getByRole("region", { name: "Node health" })).toBeVisible();
 });
 
+test("opens Security and completes a Firewall switch by keyboard", async ({ page, admin }) => {
+  await page.goto("/security");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Security" }).click();
+  await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
+  await expect(
+    page.getByText("The Firewall isn't available here:", { exact: false }),
+  ).toBeVisible();
+
+  // Exercise switching without connecting the smoke server to the workstation's firewall.
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => (finish = resolve));
+  let state = "not_installed";
+  await page.route("**/api/v1/nodes/node/firewall", async (route) => {
+    if (route.request().method() === "PUT") {
+      await pending;
+      state = "on";
+      await route.fulfill({ status: 204 });
+      return;
+    }
+    await route.fulfill({
+      json: {
+        state,
+        rules: [],
+        required_ports: [],
+        ssh_ports: [],
+        ssh_to_open: [],
+        default_allows: false,
+        published_containers: [],
+        turning_on: false,
+      },
+    });
+  });
+  await page.reload();
+  const control = page.getByRole("switch", { name: "Firewall" });
+  await control.press("Space");
+  await page
+    .getByRole("dialog", { name: "Turn the Firewall on?" })
+    .getByRole("button", { name: "Turn on" })
+    .press("Enter");
+  await expect(
+    page.getByRole("status").filter({ hasText: "The Firewall is being turned on" }),
+  ).toBeVisible();
+  await expect(control).toBeDisabled();
+  finish();
+  await expect(control).toBeChecked();
+  await expect(control).toBeEnabled();
+});
+
 // Both typefaces come from the Dashboard's own files (the CSP's default-src
 // 'self' would refuse any other), and text shows in the fallback font while
 // they load.

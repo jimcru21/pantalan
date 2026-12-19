@@ -617,6 +617,212 @@ export interface Deployment {
 }
 
 //////////
+// source: firewall.go
+
+/**
+ * FirewallState is whether a Node's Firewall is on, or why there is none
+ * to show.
+ */
+export type FirewallState = string;
+/**
+ * Firewall rule protocols shared by the API and Dashboard.
+ */
+export const FirewallTCP = "tcp";
+/**
+ * Firewall rule protocols shared by the API and Dashboard.
+ */
+export const FirewallUDP = "udp";
+/**
+ * Firewall rule protocols shared by the API and Dashboard.
+ */
+export const FirewallBoth = "both";
+/**
+ * FirewallNftables is the manager name for a custom nftables ruleset.
+ */
+export const FirewallNftables = "nftables";
+export const FirewallOn: FirewallState = "on";
+export const FirewallOff: FirewallState = "off";
+/**
+ * FirewallNotInstalled is a Node without ufw.
+ */
+export const FirewallNotInstalled: FirewallState = "not_installed";
+/**
+ * FirewallManagedElsewhere is a Node whose firewall something other
+ * than ufw manages, which Firewall's Manager names.
+ */
+export const FirewallManagedElsewhere: FirewallState = "managed_elsewhere";
+/**
+ * FirewallUnavailable is a Pantalan that can't read the Node's
+ * Firewall at all, such as the dev stack's, which has no root helper.
+ */
+export const FirewallUnavailable: FirewallState = "unavailable";
+/**
+ * Firewall is a Node's Firewall as ufw has it now.
+ */
+export interface Firewall {
+  state: FirewallState;
+  /**
+   * Manager is what manages the Node's firewall, e.g. "firewalld";
+   * missing unless State is FirewallManagedElsewhere.
+   */
+  manager?: string;
+  /**
+   * Rules are in the order ufw applies them, read while it is off too.
+   * Rules, Required ports and SSH ports are empty while the Node is
+   * managed elsewhere or its Firewall is unavailable.
+   */
+  rules: FirewallRule[];
+  required_ports: RequiredPort[];
+  /**
+   * SSHPorts are the ports an SSH server was found on.
+   */
+  ssh_ports: number /* int */[];
+  /**
+   * DefaultAllows is whether ufw's default lets in the ports no rule is
+   * about, so that closing one does nothing.
+   */
+  default_allows: boolean;
+  /**
+   * PublishedContainers are the running containers that can be reached
+   * whatever the Firewall says, by name: Docker forwards the ports it
+   * publishes ahead of ufw.
+   */
+  published_containers: PublishedContainer[];
+  /**
+   * ContainersError is why the Node's Docker couldn't be asked for them;
+   * missing when it could.
+   */
+  containers_error?: string;
+  /**
+   * SSHToOpen are the SSHPorts no rule decides on, which turning the
+   * Firewall on opens to anyone.
+   */
+  ssh_to_open: number /* int */[];
+  /**
+   * CantTurnOn is why turning it on would break something on the Node,
+   * so that it is refused; missing while it wouldn't or it is on.
+   */
+  cant_turn_on?: string;
+  /**
+   * TurningOn is whether it is being turned on now, which takes minutes
+   * while ufw is installed. Other changes are refused until it ends.
+   */
+  turning_on: boolean;
+  /**
+   * TurnOnError is why it isn't on though it was turned on last; missing
+   * when it is on.
+   */
+  turn_on_error?: string;
+}
+/**
+ * PublishedContainer is a container with ports Docker publishes on every
+ * address of its Node, IPv4 or IPv6.
+ */
+export interface PublishedContainer {
+  name: string;
+  ports: PublishedPort[];
+}
+/**
+ * PublishedPort is the Node's port, not the container's.
+ */
+export interface PublishedPort {
+  port: number /* int */;
+  protocol: string; // "tcp", "udp" or "sctp"
+}
+/**
+ * FirewallRule is one of ufw's rules, whoever made it; one for both IPv4
+ * and IPv6 is one FirewallRule.
+ */
+export interface FirewallRule {
+  /**
+   * ID is made from what the rule is, so it stays the same as other
+   * rules come and go.
+   */
+  id: string;
+  /**
+   * Text is the rule as ufw prints it, without its note.
+   */
+  text: string;
+  /**
+   * Port, Protocol and Source are a simple rule's: an incoming allow for
+   * one port or range. They are missing for any other, which only Text
+   * describes. Port is "443", or "6000:6010" for a range; Protocol
+   * "tcp", "udp" or "both"; Source an IP address or CIDR, missing for
+   * anyone.
+   */
+  port?: string;
+  protocol?: string;
+  source?: string;
+  /**
+   * Note is ufw's comment.
+   */
+  note?: string;
+  /**
+   * Required is whether it opens a Required port to anyone.
+   */
+  required: boolean;
+  /**
+   * SSH is whether it lets SSH in, from anyone or its source.
+   */
+  ssh: boolean;
+}
+/**
+ * RequiredPort is one of a Node's Required ports, a TCP port.
+ */
+export interface RequiredPort {
+  port: number /* int */;
+  for: RequiredPortFor;
+  /**
+   * Open is whether ufw lets anyone in on it: by its rules, or by its
+   * default when none is about it.
+   */
+  open: boolean;
+  /**
+   * ByRule is whether a rule does, so that it stays open whatever ufw's
+   * default is.
+   */
+  by_rule: boolean;
+}
+/**
+ * RequiredPortFor is what Pantalan needs a Required port for.
+ */
+export type RequiredPortFor = string;
+export const RequiredForDomains: RequiredPortFor = "domains";
+export const RequiredForDashboard: RequiredPortFor = "dashboard";
+export const RequiredForAdminTools: RequiredPortFor = "admin_tools";
+/**
+ * PortRule is a simple rule to make: the port to open, and to whom.
+ */
+export interface PortRule {
+  /**
+   * Port is "443", or "6000:6010" for a range.
+   */
+  port: string;
+  /**
+   * Protocol is "tcp", "udp" or "both".
+   */
+  protocol: string;
+  /**
+   * Source is the IP address or CIDR it is opened to, "" for anyone.
+   */
+  source?: string;
+  /**
+   * Note is kept as ufw's comment.
+   */
+  note?: string;
+}
+/**
+ * The notes of the rules Pantalan and its installer make, for the Required
+ * ports and SSH, which the installer recognises them by.
+ */
+export const PantalanNote = "pantalan";
+/**
+ * The notes of the rules Pantalan and its installer make, for the Required
+ * ports and SSH, which the installer recognises them by.
+ */
+export const PantalanSSHNote = "pantalan-ssh";
+
+//////////
 // source: github.go
 
 /**

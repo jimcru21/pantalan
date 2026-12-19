@@ -7,6 +7,49 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- The Dashboard's new **Security** page shows the Firewall of the Node
+  Pantalan is installed on: whether it is on, whether each Required port is
+  open, and every ufw rule, yours included. `GET
+  /api/v1/nodes/node/firewall` answers the same. The installer, an Upgrade
+  included, sets up a root helper for it that only the `pantalan` user can
+  reach, `pantalan-firewall.socket`; `--uninstall` removes it.
+- An added Node's page, the Build Node's included, shows its Firewall the
+  same way, read by its Node agent, and `GET /api/v1/nodes/{id}/firewall`
+  answers it.
+- Ports are opened and closed from the Firewall panel, on any Node: **Open
+  port** takes a port or range, its protocol, and optionally a source and a
+  note, and any rule that isn't a Required port's can be closed, hand-made
+  ones included. A Required port with no rule is opened with one click. The
+  API has `POST /api/v1/nodes/{id}/firewall/rules` and `DELETE
+  /api/v1/nodes/{id}/firewall/rules/{rule}`.
+- A port's rule, whoever made it, has **Edit**, which changes its port,
+  protocol, source and note. The new rule is in place before the old one
+  goes, so SSH can be limited to one address without ever being closed. The
+  API has `PUT /api/v1/nodes/{id}/firewall/rules/{rule}`.
+- The Firewall panel's switch turns a Node's Firewall on and off, on any
+  Node. Turning it on lists what stays reachable, installs ufw if it is
+  missing, and opens the Required ports and SSH before ufw goes on; an SSH
+  rule of yours is left as it is. It is refused where it could break Docker
+  or cut off IPv6. Turning it off keeps the rules. After an install with
+  `--no-firewall`, turning it on sets `PANTALAN_FIREWALL` to `ufw`, so later
+  runs of the installer keep Pantalan's rules. The API has `PUT
+  /api/v1/nodes/{id}/firewall`.
+- Where a Node's Firewall isn't the whole story, its page says so: it lists
+  the containers whose ports Docker publishes on every address, which
+  Docker forwards ahead of ufw, and warns when ufw's default lets in ports
+  no rule is about, with the command that changes it.
+
+### Changed
+
+- Running the installer again, an Upgrade included, leaves the Firewall of
+  the Node Pantalan is installed on as the Admin set it: a ufw that is off
+  stays off, and an SSH rule that was removed or limited to a source isn't
+  added back, including on the first Upgrade to this Release. The rules
+  for the app proxy, Dashboard and admin tools still follow the settings.
+  An Admin who moves SSH to another port opens that port themselves.
+
 ## [0.11.0] - 2026-12-18
 
 Redis joins PostgreSQL and MariaDB as a Database engine, a Deployment can

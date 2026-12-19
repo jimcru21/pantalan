@@ -20,6 +20,7 @@ import (
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/github"
 	"github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/letsencrypt"
@@ -183,6 +184,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Releases:               releases,
 		Cloudflare:             cloudflare.New(),
 		UpgradeUnit:            "/etc/systemd/system/pantalan-upgrade.path",
+		Firewall:               firewall.Helper{Socket: firewall.Socket},
 		Webhook:                webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:                 password.Hasher{},
 		Containers:             dockerAPI,

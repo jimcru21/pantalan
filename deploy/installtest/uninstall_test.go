@@ -202,12 +202,12 @@ func assertAppStatePresent(t *testing.T, n Node, s appState) {
 // assertServiceGone: no unit, no binary, nothing running or listening.
 func assertServiceGone(t *testing.T, n Node) {
 	t.Helper()
-	for _, path := range []string{"/etc/systemd/system/pantalan.service", "/etc/systemd/system/pantalan-upgrade.path", "/etc/systemd/system/pantalan-upgrade.service", "/usr/local/bin/pantalan"} {
+	for _, path := range []string{"/etc/systemd/system/pantalan.service", "/etc/systemd/system/pantalan-upgrade.path", "/etc/systemd/system/pantalan-upgrade.service", "/etc/systemd/system/pantalan-firewall.socket", "/etc/systemd/system/pantalan-firewall@.service", firewallSocket, "/usr/local/bin/pantalan"} {
 		if n.Run(t, Cmd{Script: "test -e " + path}).Code == 0 {
 			t.Errorf("%s is still there", path)
 		}
 	}
-	if got := sh(t, n, "systemctl list-unit-files --no-legend pantalan.service pantalan-upgrade.path pantalan-upgrade.service || :"); got != "" {
+	if got := sh(t, n, "systemctl list-unit-files --no-legend pantalan.service pantalan-upgrade.path pantalan-upgrade.service pantalan-firewall.socket 'pantalan-firewall@.service' || :"); got != "" {
 		t.Errorf("systemd still knows %q", got)
 	}
 	if got := sh(t, n, "systemctl is-active pantalan || :"); got == "active" {

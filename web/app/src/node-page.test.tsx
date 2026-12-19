@@ -9,7 +9,7 @@ import type {
   NodeUsageBucket,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
-import type { Project } from "@/api/generated/domain";
+import type { Firewall, Project } from "@/api/generated/domain";
 import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { anAddedNode, anAppNode } from "@/test/node-fixtures";
@@ -50,10 +50,23 @@ const week: NodeUsage = {
   buckets: nodeBuckets(336, 1800, { 300: [0.1, GiB, 0.25, 5 * GiB] }),
 };
 
+const aFirewall = (over: Partial<Firewall> = {}): Firewall => ({
+  state: "on",
+  rules: [],
+  required_ports: [],
+  ssh_ports: [22],
+  default_allows: false,
+  published_containers: [],
+  ssh_to_open: [],
+  turning_on: false,
+  ...over,
+});
+
 function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": hour }): Api {
   return {
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
     "GET /api/v1/projects": () => json<Project[]>([]),
+    [`GET /api/v1/nodes/${node.id}/firewall`]: () => json<Firewall>(aFirewall()),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
   };
@@ -253,6 +266,156 @@ describe("an added Node's page", () => {
 
     expect(await screen.findByRole("heading", { name: "Node not found" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Back to Nodes" })).toHaveAttribute("href", "/nodes");
+  });
+});
+
+describe("an added Node's Firewall", () => {
+  const firewallPath = "GET /api/v1/nodes/b1/firewall";
+  const removal = () => screen.getByRole("region", { name: "Remove this Node" });
+
+  it("shows on its page as on the Security page, above its removal", async () => {
+    renderApp("/nodes/a1", {
+      api: {
+        ...nodeApi(anAddedNode({ id: "a1", role: "app", name: "app-1" })),
+        "GET /api/v1/nodes/a1/firewall": () =>
+          json<Firewall>(
+            aFirewall({
+              rules: [
+                {
+                  id: "r1",
+                  text: "allow 443/tcp",
+                  port: "443",
+                  protocol: "tcp",
+                  note: "web",
+                  required: true,
+                  ssh: false,
+                },
+              ],
+              required_ports: [
+                { port: 80, for: "domains", open: false, by_rule: false },
+                { port: 443, for: "domains", open: true, by_rule: true },
+              ],
+            }),
+          ),
+      },
+    });
+
+    const rules = await screen.findByRole("table", { name: "Firewall rules" });
+    expect(
+      within(rules).getByRole("row", { name: /443.*Required port.*TCP.*Anyone.*web/ }),
+    ).toBeVisible();
+    const required = screen.getByRole("table", { name: "Required ports" });
+    expect(within(required).getByRole("row", { name: /80.*Closed/ })).toBeVisible();
+    expect(
+      rules.compareDocumentPosition(removal()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("has no Required ports to show on the Build Node", async () => {
+    renderApp("/nodes/b1", { api: nodeApi(anAddedNode()) });
+
+    expect(await screen.findByRole("table", { name: "Firewall rules" })).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Required ports" })).toBeNull();
+  });
+
+  it("opens, edits and closes ports in that Node's own Firewall", async () => {
+    const firewall = aFirewall();
+    const { user } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        [firewallPath]: () => json<Firewall>(firewall),
+        "POST /api/v1/nodes/b1/firewall/rules": () => {
+          firewall.rules.push({
+            id: "r1",
+            text: "allow 9000/tcp",
+            port: "9000",
+            protocol: "tcp",
+            required: false,
+            ssh: false,
+          });
+          return status(204);
+        },
+        "DELETE /api/v1/nodes/b1/firewall/rules/r1": () => {
+          firewall.rules = [];
+          return status(204);
+        },
+        "PUT /api/v1/nodes/b1/firewall/rules/r1": () => {
+          firewall.rules[0]!.source = "10.0.0.0/8";
+          return status(204);
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Open port" }));
+    const open = screen.getByRole("dialog", { name: "Open port" });
+    await user.type(within(open).getByLabelText("Port"), "9000");
+    await user.click(within(open).getByRole("button", { name: "Open port" }));
+
+    await user.click(await screen.findByRole("button", { name: "Edit allow 9000/tcp" }));
+    const edit = screen.getByRole("dialog", { name: "Edit port 9000" });
+    await user.type(within(edit).getByLabelText("Source (optional)"), "10.0.0.0/8");
+    await user.click(within(edit).getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("cell", { name: "10.0.0.0/8" })).toBeVisible();
+
+    await user.click(await screen.findByRole("button", { name: "Close allow 9000/tcp" }));
+    const close = screen.getByRole("dialog", { name: "Close port 9000?" });
+    await user.click(within(close).getByRole("button", { name: "Close port" }));
+    expect(await screen.findByText("The Firewall has no rules.")).toBeVisible();
+  });
+
+  it("warns about what the Build Node's Firewall doesn't control", async () => {
+    renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        [firewallPath]: () =>
+          json<Firewall>(
+            aFirewall({
+              default_allows: true,
+              published_containers: [{ name: "web", ports: [{ port: 8080, protocol: "tcp" }] }],
+            }),
+          ),
+      },
+    });
+
+    const published = await screen.findByRole("region", { name: "Ports Docker publishes" });
+    expect(within(published).getByRole("row", { name: "web 8080/tcp" })).toBeVisible();
+    const warning = screen.getByRole("alert");
+    expect(warning).toHaveTextContent("sudo ufw default deny incoming");
+    expect(warning).not.toHaveTextContent("Required port");
+  });
+
+  it("says the Node can't be reached while its Node agent isn't connected, and reads again when asked", async () => {
+    let connected = false;
+    const { user } = renderApp("/nodes/b1", {
+      api: {
+        ...nodeApi(anAddedNode()),
+        [firewallPath]: () =>
+          connected
+            ? json<Firewall>(aFirewall())
+            : json<ErrorResponse>(
+                { error: "Node b1 can't be reached: its Node agent isn't connected" },
+                { status: 503 },
+              ),
+      },
+    });
+
+    const panel = await screen.findByRole("region", { name: "Firewall" });
+    expect(panel).toHaveTextContent(
+      "This Node can't be reached: its Node agent isn't connected. Its Firewall shows once it is.",
+    );
+    expect(panel).not.toHaveTextContent("journalctl");
+
+    connected = true;
+    await user.click(within(panel).getByRole("button", { name: "Try again now" }));
+    expect(await screen.findByRole("table", { name: "Firewall rules" })).toBeVisible();
+  });
+
+  it("isn't read while the Node is being set up", async () => {
+    const { calls } = renderApp("/nodes/b1", {
+      api: nodeApi(anAddedNode({ status: { level: "setting_up", reasons: ["Setting up"] } })),
+    });
+
+    expect(await screen.findByRole("region", { name: "Remove this Node" })).toBeVisible();
+    expect(calls.map((c) => c.path)).not.toContain("/api/v1/nodes/b1/firewall");
   });
 });
 

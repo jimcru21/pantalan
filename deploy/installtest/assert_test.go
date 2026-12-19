@@ -272,12 +272,16 @@ var fileLayout = []struct{ path, owner, mode, kind string }{
 	{"/usr/local/bin/pantalan", "root:root", "755", "regular file"},
 	{"/usr/local/bin/railpack", "root:root", "755", "regular file"},
 	{"/etc/pantalan/pantalan.env", "root:pantalan", "640", "regular file"},
+	{"/etc/pantalan/installed", "root:root", "644", "regular file"},
 	{"/var/lib/pantalan", "pantalan:pantalan", "750", "directory"},
 	{"/var/lib/pantalan/pantalan.db", "pantalan:pantalan", "600", "regular file"},
 	{"/var/lib/pantalan/tls/key.pem", "pantalan:pantalan", "600", "regular file"},
 	{"/etc/systemd/system/pantalan.service", "root:root", "644", "regular file"},
 	{"/etc/systemd/system/pantalan-upgrade.path", "root:root", "644", "regular file"},
 	{"/etc/systemd/system/pantalan-upgrade.service", "root:root", "644", "regular file"},
+	{"/etc/systemd/system/pantalan-firewall.socket", "root:root", "644", "regular file"},
+	{"/etc/systemd/system/pantalan-firewall@.service", "root:root", "644", "regular file"},
+	{firewallSocket, "pantalan:pantalan", "600", "socket"},
 	{"/var/log/pantalan-install.log", "root:root", "600", "regular file"},
 }
 

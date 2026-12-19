@@ -288,7 +288,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/node` | The Node's health, with Pantalan's own CPU and memory (`host.pantalan`, its cgroup's, or `host.pantalan_error`); `/node/containers`, `/images`, `/docker` and `/events` go deeper |
 | `GET` | `/node/usage?range=1h\|24h\|7d` | The Node's Usage history, grouped as an App's: CPU (share of all CPUs) and load (averaged), memory and each disk the Node health panel shows (highest) |
 | `GET` `POST` | `/nodes` | List every Node with its status, or start setting up a Build Node (`{"host", "ssh_port", "ssh_user", "agent_address"}`, and `ssh_key_id` or `private_key`; `202`, before setup ends). `/nodes/new` gives Pantalan's SSH public key and the address to suggest |
-| `GET` `DELETE` | `/nodes/{id}` | Get or remove a Node; `POST /setup` sets it up again, `/setup/stream` follows its setup log, `/usage?range=` reads its Usage history |
+| `GET` `DELETE` | `/nodes/{id}` | Get or remove a Node; `POST /setup` sets it up again, `/setup/stream` follows its setup log, `/usage?range=` reads its Usage history. `GET /firewall` reads its Firewall, `PUT /firewall` turns it on or off, `POST /firewall/rules` opens a port, and `PUT` and `DELETE /firewall/rules/{rule}` edit and close one |
 | `GET` `POST` | `/ssh-keys` | List saved SSH keys, or save one under a name; `DELETE /ssh-keys/{id}` deletes it |
 
 Errors answer `{"error": "..."}`. When the error is about one field of the

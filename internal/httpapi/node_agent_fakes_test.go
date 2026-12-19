@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/proxy"
@@ -52,6 +54,8 @@ type fakeNodeAgent struct {
 	// and health the health check of the containers there.
 	certs  *fakeCertificates
 	health *fakeHealth
+	// ufw is its machine's.
+	ufw *fakeUFW
 
 	mu    sync.Mutex
 	conns []net.Conn // every connection it dialled
@@ -166,8 +170,14 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 	if err := os.WriteFile(filepath.Join(proc, "sys", "kernel", "hostname"), []byte(hostname+"\n"), 0o644); err != nil {
 		s.t.Fatal(err)
 	}
-	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan"), packages: &fakePackages{}, publicIP: &fakePublicIP{}, certs: newFakeCertificates(s.t), health: &fakeHealth{}, killed: make(chan struct{}, 1)}
+	fa := &fakeNodeAgent{t: s.t, host: &fakeHost{}, docker: &fakeDocker{clock: s.clock}, retry: make(chan time.Time), log: &lockedBuffer{}, removed: make(chan struct{}), executable: filepath.Join(machine, "pantalan"), packages: &fakePackages{}, publicIP: &fakePublicIP{}, certs: newFakeCertificates(s.t), health: &fakeHealth{}, ufw: newFakeUFW(), killed: make(chan struct{}, 1)}
 	fa.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{sample(30, true, 6)}}) // healthy
+	// Its role, which setup writes to its file; none with a secret no Node has.
+	sum := sha256.Sum256([]byte(secret))
+	node, err := s.store.NodeBySecret(s.t.Context(), hex.EncodeToString(sum[:]))
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		s.t.Fatal(err)
+	}
 	restarted := make(chan struct{}, 1)
 	// agent is the Node agent as it starts from its binary, of version
 	// ("" for its first start).
@@ -194,6 +204,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 			Backoff:       func(time.Duration) <-chan time.Time { return fa.retry },
 			Log:           slog.New(slog.NewTextHandler(fa.log, nil)),
 			UpgradeDocker: func(ctx context.Context) error { return fa.packages.upgradeDocker(ctx, fa.docker) },
+			Firewall:      &firewall.Firewall{UFW: fa.ufw, Docker: fa.docker, Required: firewall.RolePorts(node.Role), Lock: filepath.Join(machine, "firewall.lock")},
 			// The agent runs on until the test ends: stopped at once, it
 			// can cut off the last bytes of the build it waited for.
 			Remove: func() error {

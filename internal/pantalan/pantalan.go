@@ -104,8 +104,10 @@ type Edges struct {
 	// UpgradeUnit is the path unit the installer sets up for the root
 	// runner (ADR 0013); without it the Dashboard can't Upgrade.
 	UpgradeUnit string
-	Webhook     service.WebhookSender
-	Hasher      service.PasswordHasher
+	// Firewall is the Firewall of the Node Pantalan is installed on.
+	Firewall service.Firewall
+	Webhook  service.WebhookSender
+	Hasher   service.PasswordHasher
 	// Containers reads App and Database Logs.
 	Containers service.ContainerLogs
 	Docker     httpapi.NodeDocker
@@ -396,6 +398,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Apps:            r.Apps,
 		Projects:        service.NewProjectService(store, store, store, store, appNodes, adminTools),
 		Nodes:           r.Nodes,
+		Firewalls:       service.NewFirewallService(nodes, e.Firewall),
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:   e.DashboardPort,
