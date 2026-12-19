@@ -506,9 +506,9 @@ firewall, the page names it instead. Without the installer's root helper
 as in the dev stack, it says the Firewall isn't available.
 
 On an added Node the Node agent, which runs as root, reads and changes ufw
-itself. Neither setting the Node up nor removing it changes its Firewall, so it may
-be off, or not installed, until you turn it on. While its Node agent
-isn't connected its page says the Node can't be reached, and the API
+itself. Neither setting the Node up nor removing it changes its Firewall,
+so it may be off or not installed until you turn it on. While its Node
+agent isn't connected its page says the Node can't be reached, and the API
 answers 503.
 
 ### Turning it on and off

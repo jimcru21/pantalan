@@ -331,6 +331,14 @@ func TestTurningOnStopsAtADenyBeforeARequiredPort(t *testing.T) {
 	}
 }
 
+func TestTurningOnStopsWhenAnAppProfileDeniesARequiredPort(t *testing.T) {
+	s := newSeam(t)
+	s.ufw.change(turnedOff("ufw deny 'WWW Full'"))
+	if got := s.turnOnAndWait("node"); got.State != "off" || !strings.Contains(got.TurnOnError, "Required port 80/tcp") {
+		t.Errorf("with WWW Full denied the Firewall is %s, error %q; want off, naming blocked port 80", got.State, got.TurnOnError)
+	}
+}
+
 func TestTurningOnHasTheInstallerKeepTheRules(t *testing.T) {
 	s := newSeam(t)
 	const before = "# Pantalan's settings\nPANTALAN_ADMIN_TOKEN=a$1b\n#PANTALAN_FIREWALL=off\nPANTALAN_FIREWALL=off\nPANTALAN_PUBLIC_IP="

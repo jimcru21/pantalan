@@ -89,6 +89,11 @@ func (f *Firewall) turnOn(ctx context.Context, fw domain.Firewall) error {
 	if err != nil {
 		return err
 	}
+	for _, p := range fw.RequiredPorts {
+		if !opened(rules, p.Port, false) {
+			return fmt.Errorf("%w: ufw still doesn't allow Required port %d/tcp to anyone; check for a rule blocking it", domain.ErrConflict, p.Port)
+		}
+	}
 	for _, p := range sshToOpen(rules, fw.SSHPorts) {
 		if err := f.UFW.Add(ctx, fmt.Sprintf("allow %d/tcp", p), domain.PantalanSSHNote); err != nil {
 			return err
