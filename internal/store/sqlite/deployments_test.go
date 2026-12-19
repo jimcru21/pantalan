@@ -1,0 +1,50 @@
+package sqlite
+
+import (
+	"maps"
+	"testing"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+func TestLatestDeploymentsPicksOneNewestDeploymentPerApp(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if err := s.CreateProject(ctx, domain.Project{ID: "p", Name: "Project", NodeID: "node", CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"web", "api", "idle"} {
+		if err := s.CreateApp(ctx, domain.App{ID: id, ProjectID: "p", Name: id, CreatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dep := range []domain.Deployment{
+		{ID: "z-older", AppID: "web", CreatedAt: at, Status: domain.DeploymentLive},
+		{ID: "b-winner", AppID: "web", CreatedAt: at.Add(time.Second), Status: domain.DeploymentFailed},
+		{ID: "a-tied", AppID: "web", CreatedAt: at.Add(time.Second), Status: domain.DeploymentQueued},
+		{ID: "only-api", AppID: "api", CreatedAt: at, Status: domain.DeploymentQueued},
+	} {
+		if err := s.SaveDeployment(ctx, dep); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	latest, err := s.LatestDeployments(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, dep := range latest {
+		got[dep.AppID] = dep.ID
+	}
+	want := map[string]string{"web": "b-winner", "api": "only-api"}
+	if len(latest) != len(want) || !maps.Equal(got, want) {
+		t.Errorf("latest Deployments = %+v, want %v", latest, want)
+	}
+}

@@ -49,11 +49,11 @@ func (s *Store) ListDeployments(ctx context.Context, appID string) ([]domain.Dep
 // LatestDeployments returns the newest deployment of every app that has
 // one, in one query, ordered as ListDeployments would put them first.
 func (s *Store) LatestDeployments(ctx context.Context) ([]domain.Deployment, error) {
-	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM (
-		SELECT `+deploymentColumns+`, ROW_NUMBER() OVER (
-			PARTITION BY app_id ORDER BY created_at DESC, id DESC) AS newest
-		FROM deployments)
-		WHERE newest = 1`)
+	// deployments_by_app supplies the newest timestamp first; only its ties need sorting.
+	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments WHERE id IN (
+		SELECT (SELECT id FROM deployments WHERE app_id = apps.id
+			ORDER BY created_at DESC, id DESC LIMIT 1)
+		FROM apps)`)
 }
 
 // LiveDeployments returns the live deployment of every app that has one,
