@@ -748,18 +748,22 @@ func TestInstallerUsesLegacyCompletionAndClassifiesAgainUnderTheFirewallLock(t *
 				flock() { echo "locked"; }
 				ufw_active() { return 1; }
 				pkg_installed() { return 0; }
-				required_ports_to_open() { printf '%s\n' 4443 8080 8443 8444; }
+				required_ports_to_open() { :; }
 				ufw_show_added() {
-					printf '%s\n' "ufw allow 80/tcp comment 'pantalan'" "ufw allow 443/tcp comment 'pantalan'" "`+c.ssh+`"
+					printf '%s\n' "$ssh_allow" "`+c.ssh+`"
 				}
-				quietly() { echo "$*"; }
-				confirm_ufw_active() { :; }
+				ssh_allow=
+				quietly() {
+					echo "$*"
+					if [ "$*" = "ufw allow 22/tcp comment pantalan-ssh" ]; then
+						ssh_allow="ufw allow 22/tcp comment 'pantalan-ssh'"
+					fi
+				}
+				confirm_ufw_state() { :; }
 				configure_firewall
 				echo "locked action=$FW_ACTION"
 				test -s "$HOST_ROOT$FINISHED_FILE"`)
-			assertDecision(t, r, 0, "preflight=add\nlocked\n", "locked action="+c.want+"\n",
-				"ufw allow 8080/tcp comment pantalan\n", "ufw allow 4443/tcp comment pantalan\n",
-				"ufw --force delete allow 80/tcp\n", "ufw --force delete allow 443/tcp\n")
+			assertDecision(t, r, 0, "preflight=add\nlocked\n", "locked action="+c.want+"\n")
 			for _, change := range []string{"ufw allow 22/tcp", "ufw --force enable"} {
 				if strings.Contains(r.Stdout, change) != (c.want == "enable") {
 					t.Errorf("%s unexpectedly present or absent:\n%s", change, r.Output())
@@ -769,26 +773,6 @@ func TestInstallerUsesLegacyCompletionAndClassifiesAgainUnderTheFirewallLock(t *
 				t.Errorf("duplicated firewall decision:\n%s", r.Output())
 			}
 		})
-	}
-}
-
-func TestApplyFirewallAddsBeforeRemovingAndEnablesLast(t *testing.T) {
-	r := runSourced(t, nil, `
-		FW_ACTION=enable
-		FW_ADD=9443
-		FW_ADD_SSH=" 2222"
-		FW_REMOVE=" 8443"
-		FW_SSH="22 2222"
-		quietly() { echo "$*"; }
-		confirm_ufw_active() { echo "confirm $1"; }
-		apply_firewall`)
-	want := "ufw allow 9443/tcp comment pantalan\n" +
-		"ufw allow 2222/tcp comment pantalan-ssh\n" +
-		"ufw --force delete allow 8443/tcp\n" +
-		"ufw --force enable\n" +
-		"confirm 9443 22 2222\n"
-	if r.Code != 0 || r.Stdout != want {
-		t.Errorf("apply_firewall ran (exit %d):\n%s\nwant:\n%s", r.Code, r.Stdout, want)
 	}
 }
 

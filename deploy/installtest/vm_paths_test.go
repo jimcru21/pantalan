@@ -188,9 +188,8 @@ func TestVMSnapDockerAbortsAndIsLeftAlone(t *testing.T) {
 // An operator on the previous published release runs the new install.sh:
 // the upgrade to the release under test. Skipped while no older release is
 // published (CI lists them in INSTALLTEST_PUBLISHED_TAGS).
-func TestVMUpgradeFromThePreviousRelease(t *testing.T) {
+func TestUpgradeFromThePreviousRelease(t *testing.T) {
 	t.Parallel()
-	vmOnly(t)
 	if previousTag == "" {
 		t.Skip(noPreviousReason)
 	}
@@ -208,6 +207,11 @@ func TestVMUpgradeFromThePreviousRelease(t *testing.T) {
 		// shortcut: no planted App, since v0.1.0 has no Projects API and migration
 		// 0003 drops its Apps by design; plant one again once the previous release has Projects.
 
+		sh(t, n, `ufw disable
+			ufw delete allow 22/tcp
+			ufw allow from 192.0.2.1 to any port 22 proto tcp comment office`)
+		before := operatorRules(t, n)
+
 		r = installer{}.run(t, n)
 		if r.Code != 0 {
 			t.Fatalf("upgrade from %s exited %d", previousTag, r.Code)
@@ -215,12 +219,19 @@ func TestVMUpgradeFromThePreviousRelease(t *testing.T) {
 		if from, to := parseUpgradeSummary(t, r.Output()); from != previousTag || to != tag {
 			t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, previousTag, tag)
 		}
+		if line := summaryField(t, r.Output(), "firewall"); !strings.HasPrefix(line, "off, and left so (ufw is inactive); ") {
+			t.Errorf("the summary does not say ufw was left off: %q", line)
+		}
+		if after := operatorRules(t, n); after != before {
+			t.Errorf("the Upgrade changed the Admin's rules from\n%s\nto\n%s", before, after)
+		}
 		assertInstalled(t, n, installed{
 			Version:       tag,
 			DashboardPort: 8443,
 			Fingerprint:   first.Fingerprint,
 			AdminUser:     "alice",
 			AdminPassword: first.AdminPassword,
+			Firewall:      firewall{State: ufwStaged, SSH: []int{}},
 		})
 	})
 }

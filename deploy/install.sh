@@ -1346,7 +1346,7 @@ required_ports_to_open() { "$HOST_ROOT$BIN" firewall required-ports "$@"; }
 # makes (FW_TARGETS, FW_ADD, FW_ADD_SSH, FW_REMOVE), the SSH ports then
 # allowed (FW_SSH) and the summary's FW_LINE. It changes nothing.
 plan_firewall() {
-	FW_TARGETS=$(required_firewall_ports)
+	FW_TARGETS=
 	FW_ADD=
 	FW_ADD_SSH=
 	FW_SSH=
@@ -1354,7 +1354,7 @@ plan_firewall() {
 	case $FW_ACTION in
 	off | skip)
 		FW_LINE="off (PANTALAN_FIREWALL=off)"
-		[ "$FW_ACTION" = off ] || FW_LINE="skipped: $FW_REASON; open $(comma_list "$FW_TARGETS") in it"
+		[ "$FW_ACTION" = off ] || FW_LINE="skipped: $FW_REASON; open $(comma_list "$(required_firewall_ports)") in it"
 		return 0
 		;;
 	leave)
@@ -1364,6 +1364,7 @@ plan_firewall() {
 		fi
 		;;
 	esac
+	FW_TARGETS=$(required_firewall_ports)
 	# shellcheck disable=SC2086 # one word per Required port
 	FW_ADD=$(required_ports_to_open $FW_TARGETS) || die "could not verify Required ports; see the error above, then run the installer again."
 	FW_ADD=$(port_set "$FW_ADD")
@@ -1421,30 +1422,55 @@ plan_firewall() {
 	esac
 }
 
-# apply_firewall makes the changes plan_firewall worked out, and enables
-# ufw when FW_ACTION says to.
+# apply_firewall makes and verifies the changes before the install is marked finished.
 apply_firewall() {
-	# Added before anything is removed or enabled, so no moment is missing
-	# a port.
+	[ -n "$FW_TARGETS" ] || return 0
 	for af_port in $FW_ADD; do
 		quietly ufw allow "$af_port/tcp" comment pantalan
 	done
 	for af_port in $FW_ADD_SSH; do
 		quietly ufw allow "$af_port/tcp" comment pantalan-ssh
 	done
+
+	# A successful ufw command isn't proof that its rule was applied.
+	if [ -n "$FW_REMOVE" ] || [ "$FW_ACTION" = enable ]; then
+		verify_required_ports
+	fi
+	if [ -n "$FW_ADD_SSH" ]; then
+		af_rules=$(ufw_show_added) || die "could not read ufw rules; see the error above, then run the installer again."
+		for af_port in $FW_ADD_SSH; do
+			has_rule "$af_port" "$af_rules" || die "ufw did not add the SSH allow for $af_port/tcp; check ufw's rules, then run the installer again."
+		done
+	fi
 	for af_port in $FW_REMOVE; do
-		quietly ufw --force delete allow "$af_port/tcp"
+		quietly ufw --force delete allow "$af_port/tcp" comment pantalan
 	done
-	# Existing public allows can be ranges or profiles, not exact entries.
-	case $FW_ACTION in
-	enable)
+	if [ "$FW_ACTION" = enable ]; then
 		# --force: without it ufw asks y/n on stdin, which under curl | sh
 		# is the script.
 		quietly ufw --force enable
-		confirm_ufw_active "$FW_ADD $FW_SSH"
-		;;
-	add) confirm_ufw_active "$FW_ADD $FW_SSH" ;;
+	fi
+
+	verify_required_ports
+	if [ -n "$FW_REMOVE" ]; then
+		af_rules=$(ufw_show_added) || die "could not read ufw rules; see the error above, then run the installer again."
+		af_managed=$(port_set "$(printf '%s\n' "$af_rules" | rule_ports pantalan)")
+		for af_port in $FW_REMOVE; do
+			if in_list "$af_port" "$af_managed"; then
+				die "ufw did not remove the old managed allow for $af_port/tcp; check ufw's rules, then run the installer again."
+			fi
+		done
+	fi
+	case $FW_ACTION in
+	enable | add) confirm_ufw_state active ;;
+	leave | stage) confirm_ufw_state inactive ;;
 	esac
+}
+
+verify_required_ports() {
+	# shellcheck disable=SC2086 # one word per Required port
+	vr_missing=$(required_ports_to_open $FW_TARGETS) || die "could not verify Required ports; see the error above, then run the installer again."
+	[ -z "$vr_missing" ] || die "ufw still lacks a public allow for Required port(s) $(comma_list "$vr_missing") (TCP); check ufw's rules, then run the installer again."
 }
 
 # in_list WORD LIST: is WORD one of LIST's space-separated words?
@@ -1455,14 +1481,11 @@ in_list() {
 	return 1
 }
 
-# confirm_ufw_active PORTS: ufw reports itself active, with each of PORTS
-# allowed.
-confirm_ufw_active() {
-	ca_status=$(ufw status)
-	printf '%s\n' "$ca_status" | grep -q '^Status: active$' || die "ufw didn't come up: \`ufw status\` says $(printf '%s\n' "$ca_status" | head -n 1)"
-	for ca_port in $1; do
-		printf '%s\n' "$ca_status" | grep -q "^$ca_port/tcp " || die "ufw is active but \`ufw status\` doesn't show $ca_port/tcp allowed"
-	done
+# confirm_ufw_state checks activation, not policy or port access.
+confirm_ufw_state() {
+	cu_status=$(ufw status) || die "could not read ufw status; see the error above, then run the installer again."
+	cu_status=$(printf '%s\n' "$cu_status" | head -n 1)
+	[ "$cu_status" = "Status: $1" ] || die "expected ufw to be $1, but \`ufw status\` says: ${cu_status:-no status}; check ufw, then run the installer again."
 }
 
 # ---------------------------------------------------------------------------

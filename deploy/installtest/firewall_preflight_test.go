@@ -78,15 +78,11 @@ func TestInstallerRequiredPortPreflight(t *testing.T) {
 					defer sh(t, n, "ufw delete deny PantalanWeb")
 				}
 				before := sh(t, n, "ufw status; ufw show added")
-				sh(t, n, "printf %s "+shellQuote(`#!/bin/sh
+				r := installWithUfwOverride(t, n, `
 if [ "$*" = "`+command+`" ]; then
 	echo 'cannot read ufw rules' >&2
 	exit 1
-fi
-exec /usr/sbin/ufw "$@"
-`)+" >/usr/local/sbin/ufw && chmod +x /usr/local/sbin/ufw")
-				r := installer{}.run(t, n)
-				sh(t, n, "rm /usr/local/sbin/ufw")
+fi`)
 				assertFailedNaming(t, r, command, "cannot read ufw rules", "run the installer again")
 				if strings.Contains(r.Output(), "  Install log:") {
 					t.Error("the failed repair reported completion")
@@ -106,8 +102,90 @@ exec /usr/sbin/ufw "$@"
 				t.Error("the failed repair reported completion")
 			}
 			assertUfwUnchanged(t, n, before) // includes the old managed Dashboard rule
+			sh(t, n, "ufw delete "+deny+" && ufw delete allow 9443/tcp")
+			operatorBefore := operatorRules(t, n)
+
+			before = sh(t, n, "ufw status; ufw show added")
+			r = installWithUfwOverride(t, n, `
+[ "$*" != "allow 9443/tcp comment pantalan" ] || exit 0`)
+			assertFailedNaming(t, r, "Required port", "9443", "run the installer again")
+			assertNoInstallSummary(t, r)
+			assertUfwUnchanged(t, n, before)
+
+			r = installWithUfwOverride(t, n, `
+case "$*" in
+	"allow 9443/tcp comment pantalan")
+		/usr/sbin/ufw "$@" && touch /run/new-dashboard-allow
+		exit $? ;;
+	"show added")
+		if [ -f /run/new-dashboard-allow ]; then
+			echo 'cannot read rules after adding the Dashboard allow' >&2
+			exit 1
+		fi ;;
+esac`)
+			assertFailedNaming(t, r, "cannot read rules after adding the Dashboard allow", "run the installer again")
+			assertNoInstallSummary(t, r)
+			assertFirewall(t, n, firewall{Pantalan: []int{80, 8443, 8444, 9443}}, 8443)
+
+			r = installWithUfwOverride(t, n, `
+case "$*" in "--force delete allow 8443/tcp"*) exit 0 ;; esac`)
+			assertFailedNaming(t, r, "did not remove the old managed allow", "8443/tcp", "run the installer again")
+			assertNoInstallSummary(t, r)
+			assertFirewall(t, n, firewall{Pantalan: []int{80, 8443, 8444, 9443}}, 8443)
+
+			sh(t, n, "ufw delete allow 9443/tcp")
+			r = installer{}.run(t, n)
+			if r.Code != 0 {
+				t.Fatalf("the repair retry exited %d", r.Code)
+			}
+			assertFirewallLine(t, r.Output(), "ufw active: allows SSH 22, 80, 443, 8444, 9443; added 9443, removed 8443")
+			assertFirewall(t, n, firewall{Pantalan: []int{80, 8444, 9443}}, 9443)
+			if got := operatorRules(t, n); got != operatorBefore {
+				t.Errorf("the repair changed the Admin's rules from\n%s\nto\n%s", operatorBefore, got)
+			}
 		})
 	})
+}
+
+func TestInstallerChecksFinalFirewallBeforeCompleting(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, UFW)
+		r := installWithUfwOverride(t, n, `
+[ "$*" != "--force enable" ] || exit 0`, "--admin-user", "alice")
+		assertFailedNaming(t, r, "expected ufw to be active", "Status: inactive")
+		assertFirewall(t, n, firewall{State: ufwStaged}, 8443)
+		assertIncomplete := func(r Result) {
+			t.Helper()
+			assertNoInstallSummary(t, r)
+			sh(t, n, "test ! -e /etc/pantalan/installed")
+		}
+		assertIncomplete(r)
+
+		r = installWithUfwOverride(t, n, `
+if [ "$*" = "--force enable" ]; then
+	/usr/sbin/ufw "$@" && /usr/sbin/ufw delete allow 443/tcp
+	exit $?
+fi`)
+		assertFailedNaming(t, r, "Required port", "443", "run the installer again")
+		assertIncomplete(r)
+		assertFirewall(t, n, firewall{Pantalan: []int{80, 8443, 8444}}, 8443)
+	})
+}
+
+func installWithUfwOverride(t *testing.T, n Node, body string, flags ...string) Result {
+	t.Helper()
+	const path = "/usr/local/sbin/ufw"
+	sh(t, n, "printf %s "+shellQuote("#!/bin/sh\n"+body+"\nexec /usr/sbin/ufw \"$@\"\n")+" >"+path+" && chmod +x "+path)
+	defer sh(t, n, "rm "+path)
+	return installer{}.run(t, n, flags...)
+}
+
+func assertNoInstallSummary(t *testing.T, r Result) {
+	t.Helper()
+	if strings.Contains(r.Output(), "  Install log:") || summaryLines["firewall"].MatchString(r.Output()) {
+		t.Error("the failed installer reported completion")
+	}
 }
 
 func TestInstallerRequiredPortPreflightPreservesEarlierAllows(t *testing.T) {
