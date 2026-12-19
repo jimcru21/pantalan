@@ -43,6 +43,18 @@ async function smokeRepo(): Promise<string> {
   return dir;
 }
 
+async function openDeploymentPage(page: Page, path: string) {
+  try {
+    await page.goto(path);
+  } catch (error) {
+    // Docker can change the host's network while Chromium is navigating.
+    if (!(error instanceof Error) || !error.message.includes("net::ERR_NETWORK_CHANGED")) {
+      throw error;
+    }
+    await page.goto(path);
+  }
+}
+
 /**
  * Signs in on the sign-in page. A Deployment changes this host's network
  * (a bridge, a container's link), and Chromium drops a request in flight
@@ -127,7 +139,7 @@ test.describe("the Deployment Log", () => {
     deployed = (await queued.json()) as Deployment;
 
     // A deep link, signed out: sign in, and land on it.
-    await page.goto(`/apps/${app.id}/deployments/${deployed.id}`);
+    await openDeploymentPage(page, `/apps/${app.id}/deployments/${deployed.id}`);
     await expect(page).toHaveURL(/\/login\?next=/);
     await signIn(page, admin);
 
@@ -152,7 +164,7 @@ test.describe("the Deployment Log", () => {
   }) => {
     test.skip(deployed === undefined, "the Deployment didn't go live");
     test.setTimeout(120_000);
-    await page.goto(`/apps/${deployed?.app_id}`);
+    await openDeploymentPage(page, `/apps/${deployed?.app_id}`);
     await signIn(page, admin);
 
     const log = page.getByRole("log", { name: "App Log" });

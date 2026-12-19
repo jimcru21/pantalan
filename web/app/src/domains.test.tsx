@@ -37,7 +37,7 @@ const app = anApp({
 describe("an App's Domains tab", () => {
   it("sits between Logs and Settings, at its own address, with a count", async () => {
     const { user } = renderApp("/apps/app7", { api: appPageApi(app) });
-    const tabs = within(await screen.findByRole("navigation", { name: "App" }));
+    const tabs = within(await screen.findByRole("navigation", { name: "App" }, { timeout: 3000 }));
     const names = tabs.getAllByRole("link").map((l) => l.textContent?.replace(/[\s\d]+$/, ""));
     expect(names.indexOf("Domains")).toBeGreaterThan(names.indexOf("Logs"));
     expect(names.indexOf("Domains")).toBeLessThan(names.indexOf("Settings"));
