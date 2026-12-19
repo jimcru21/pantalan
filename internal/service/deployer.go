@@ -747,6 +747,18 @@ func (d *Deployer) List(ctx context.Context, appID string) ([]domain.Deployment,
 	return d.deps.Deployments.ListDeployments(ctx, appID)
 }
 
+// Live returns the live Deployment of an existing App, if any.
+func (d *Deployer) Live(ctx context.Context, appID string) (domain.Deployment, bool, error) {
+	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
+		return domain.Deployment{}, false, err
+	}
+	dep, err := d.deps.Deployments.LiveDeployment(ctx, appID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Deployment{}, false, nil
+	}
+	return dep, err == nil, err
+}
+
 // Get returns one of an App's Deployments. A Deployment of another App is
 // not found, so a Deployment is only ever addressed under its own App.
 func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
@@ -799,12 +811,14 @@ func (d *Deployer) again(ctx context.Context, earlier domain.Deployment) (domain
 
 // State works out where app stands from its Deployments.
 func (d *Deployer) State(ctx context.Context, app domain.App) (domain.AppState, error) {
-	deps, err := d.deps.Deployments.ListDeployments(ctx, app.ID)
-	if err != nil || len(deps) == 0 {
+	status, live, err := d.deps.Deployments.DeploymentState(ctx, app.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return app.State(nil, false), nil
+	}
+	if err != nil {
 		return app.State(nil, false), err
 	}
-	live := slices.ContainsFunc(deps, func(dep domain.Deployment) bool { return dep.Status == domain.DeploymentLive })
-	return app.State(&deps[0], live), nil
+	return app.State(&domain.Deployment{Status: status}, live), nil
 }
 
 // LiveApps is the set of Apps, by ID, that have a live Deployment.
