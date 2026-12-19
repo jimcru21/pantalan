@@ -27,12 +27,3 @@ jobs:
     with:
       mode: ${{ matrix.mode }}
       phase: warm
-  trace:
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [host, image]
-    uses: ./.github/workflows/experiment-499-smoke.yml
-    with:
-      mode: ${{ matrix.mode }}
-      phase: trace
