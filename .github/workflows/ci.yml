@@ -82,9 +82,10 @@ jobs:
       - name: Generated API types are up to date
         run: make types-check
 
-      # Into web/dist, so the cross-built binaries embed the SPA.
-      - name: Build the Dashboard's frontend
-        run: make web
+      # make check already ran tsc. Bundle into web/dist for both binaries.
+      - name: Bundle the checked Dashboard
+        working-directory: web/app
+        run: ./node_modules/.bin/vite build
 
       - name: Cross-build linux/amd64 and linux/arm64
         env:
