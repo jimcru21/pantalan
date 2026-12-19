@@ -616,6 +616,13 @@ export interface Deployment {
   node_id?: string;
 }
 /**
+ * AppDeploymentFacts holds the newest attempt and live presence from one snapshot.
+ */
+export interface AppDeploymentFacts {
+  Newest?: Deployment;
+  HasLive: boolean;
+}
+/**
  * AppDeployments is the current view of an App's Deployments, without its history.
  */
 export interface AppDeployments {

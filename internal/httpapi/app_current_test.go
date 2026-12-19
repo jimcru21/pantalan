@@ -166,7 +166,12 @@ func TestCurrentAppKeepsRecentLiveAndActiveFactsWithoutReadingHistory(t *testing
 	if largeBytes > smallBytes+8 || largeReads != smallReads || smallReads == 0 {
 		t.Errorf("GET App grew from %d bytes/%d reads to %d bytes/%d reads", smallBytes, smallReads, largeBytes, largeReads)
 	}
-	if got := s.get(path+"/deployments", withToken(adminToken)); got.status != http.StatusOK || len(got.body) < largeBytes*10 {
-		t.Errorf("the full history no longer returns every Deployment (status %d, bytes %d)", got.status, len(got.body))
+	got := s.get(path+"/deployments", withToken(adminToken))
+	var history []domain.Deployment
+	if err := json.Unmarshal([]byte(got.body), &history); got.status != http.StatusOK || err != nil || len(history) != 517 {
+		t.Fatalf("GET full history = %d, %d rows (%v), want all 517 Deployments", got.status, len(history), err)
+	}
+	if history[0].ID != "z" || history[len(history)-1].ID != "older-000" {
+		t.Errorf("full history order = %q…%q, want newest first with ID tie-break", history[0].ID, history[len(history)-1].ID)
 	}
 }

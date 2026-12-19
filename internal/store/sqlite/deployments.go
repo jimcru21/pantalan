@@ -170,10 +170,11 @@ func scanDeployment(row scanner, extra ...any) (domain.Deployment, error) {
 		startedAt  sql.NullString
 		finishedAt sql.NullString
 	)
+	const extraColumns = 3
 	dest := [...]any{&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, nil}
-	if err := row.Scan(append(dest[:len(dest)-1], extra...)...); err != nil {
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, nil, nil, nil}
+	if err := row.Scan(append(dest[:len(dest)-extraColumns], extra...)...); err != nil {
 		return domain.Deployment{}, err
 	}
 	dep.Status = domain.DeploymentStatus(status)
