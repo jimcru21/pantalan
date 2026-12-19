@@ -17,8 +17,11 @@ function upgradeApi(upgrade: Upgrade): Api {
   };
 }
 
-// The banner following an Upgrade, at the top of the page's content.
-const banner = () => screen.findByRole("status", { name: "Upgrade" });
+// The pending route also has a banner; wait for the requested page.
+async function banner(title: string) {
+  await screen.findByRole("heading", { level: 1, name: title });
+  return within(screen.getByRole("main")).findByRole("status", { name: "Upgrade" });
+}
 
 const devel = anUpgrade({ running: "(devel)", can_upgrade: false, cant_upgrade_reason: "devel" });
 const twoHoursAgo = () => new Date(Date.now() - 2 * 3600_000).toISOString();
@@ -236,7 +239,9 @@ describe("Upgrading from the Upgrades panel", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Upgrade" }));
 
-    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(await banner("Settings")).toHaveTextContent(
+      "Upgrading to v1.3.0… the Dashboard restarts.",
+    );
     expect(calls.filter((c) => c.method === "POST" && c.path === "/api/v1/upgrade")).toHaveLength(
       1,
     );
@@ -328,21 +333,22 @@ describe("Upgrading from the Upgrades panel", () => {
 describe("the Upgrade banner", () => {
   const upgrading = () => ({ ...newer(), state: "running" });
 
-  it.each(["/", "/settings"])("shows on %s while an Upgrade runs, in the page", async (path) => {
+  it.each([
+    ["/", "Overview"],
+    ["/settings", "Settings"],
+  ])("shows on %s while an Upgrade runs, in the page", async (path, title) => {
     renderApp(path, { api: upgradeApi(upgrading()) });
 
-    const shown = await banner();
-    expect(shown).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
-    expect(screen.getByRole("main")).toContainElement(shown);
+    expect(await banner(title)).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
   });
 
   it("says what a waiting Upgrade waits for", async () => {
     const waiting = (builds: number, backups: number, restores: number) =>
       upgradeApi({ ...newer(), state: "waiting", waiting_for: { builds, backups, restores } });
     renderApp("/", { api: waiting(2, 0, 0) });
-    expect(
-      await screen.findByText("Waiting for 2 builds to end before upgrading."),
-    ).toBeInTheDocument();
+    expect(await banner("Overview")).toHaveTextContent(
+      "Waiting for 2 builds to end before upgrading.",
+    );
   });
 
   it("names each kind of work a waiting Upgrade waits for", async () => {
@@ -353,22 +359,24 @@ describe("the Upgrade banner", () => {
         waiting_for: { builds: 1, backups: 2, restores: 1 },
       }),
     });
-    expect(
-      await screen.findByText(
-        "Waiting for 1 build, 2 Backups and 1 restore to end before upgrading.",
-      ),
-    ).toBeInTheDocument();
+    expect(await banner("Overview")).toHaveTextContent(
+      "Waiting for 1 build, 2 Backups and 1 restore to end before upgrading.",
+    );
   });
 
   it("reloads once Pantalan answers with the new Release, through the restart", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let answer = () => json<Upgrade>(upgrading());
     renderApp("/", { api: { ...upgradeApi(upgrading()), "GET /api/v1/upgrade": () => answer() } });
-    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(await banner("Overview")).toHaveTextContent(
+      "Upgrading to v1.3.0… the Dashboard restarts.",
+    );
 
     answer = () => status(502);
     await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(await banner("Overview")).toHaveTextContent(
+      "Upgrading to v1.3.0… the Dashboard restarts.",
+    );
     expect(reloadPage).not.toHaveBeenCalled();
 
     answer = () => json<Upgrade>(anUpgrade({ running: "v1.3.0" }));
@@ -379,13 +387,15 @@ describe("the Upgrade banner", () => {
   it("says after 5 minutes that the Upgrade didn't finish, and how to read the installer's log", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderApp("/", { api: upgradeApi(upgrading()) });
-    expect(await banner()).toHaveTextContent("Upgrading to v1.3.0… the Dashboard restarts.");
+    expect(await banner("Overview")).toHaveTextContent(
+      "Upgrading to v1.3.0… the Dashboard restarts.",
+    );
 
     await act(() => vi.advanceTimersByTimeAsync(4 * 60_000));
     expect(screen.queryByText(/didn't finish/)).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(60_000));
 
-    expect(await banner()).toHaveTextContent("The Upgrade to v1.3.0 didn't finish");
+    expect(await banner("Overview")).toHaveTextContent("The Upgrade to v1.3.0 didn't finish");
     expect(screen.getByText("sudo tail -n 100 /var/log/pantalan-install.log")).toBeInTheDocument();
   });
 });

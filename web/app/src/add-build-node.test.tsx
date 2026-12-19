@@ -39,12 +39,13 @@ const addApi = (post = () => json<Node>(settingUp, { status: 202 })) => ({
 });
 
 // The setup page of b1, and the log stream it opened.
-function openSetup() {
-  const view = renderApp("/nodes/b1/setup", { api: addApi() });
-  const stream = view.eventSources.latest(setupURL);
+async function openSetup() {
+  const { eventSources } = renderApp("/nodes/b1/setup", { api: addApi() });
+  const log = await screen.findByRole("log", { name: "Setup log" });
+  const stream = eventSources.latest(setupURL);
   if (!stream) throw new Error(`no stream opened on ${setupURL}`);
   act(() => stream.open());
-  return { ...view, stream };
+  return { log, stream };
 }
 
 // Opens Add Node from the Nodes page, and returns its dialog.
@@ -250,8 +251,7 @@ describe("adding a Node", () => {
 
 describe("a Node's setup", () => {
   it("shows its log as it happens, the server's host key fingerprint included, then that the Node is ready", async () => {
-    const { stream } = openSetup();
-    const log = await screen.findByRole("log", { name: "Setup log" });
+    const { log, stream } = await openSetup();
 
     act(() =>
       stream.emit(
@@ -274,8 +274,7 @@ describe("a Node's setup", () => {
   });
 
   it("names the step that failed and why", async () => {
-    const { stream } = openSetup();
-    await screen.findByRole("log", { name: "Setup log" });
+    const { stream } = await openSetup();
 
     act(() =>
       stream.emit(
