@@ -21,9 +21,20 @@ export const deploymentKey = (appId: string, id: string) =>
  * fails at once with a 404 (isNotFound).
  */
 export function useDeployment(appId: string, id: string) {
+  const client = useQueryClient();
+  const key = deploymentKey(appId, id);
   return useQuery({
-    queryKey: deploymentKey(appId, id),
-    queryFn: () => request<Deployment>(appPaths.deployment(appId, id)),
+    queryKey: key,
+    queryFn: async ({ signal }) => {
+      const result = await request<Deployment>(appPaths.deployment(appId, id), { signal });
+      if (!signal.aborted && !isInProgress(result.status)) {
+        const before = client.getQueryData<Deployment>(key);
+        if (before && isInProgress(before.status)) {
+          refreshAppDeployments(client, appId, { deploymentId: id });
+        }
+      }
+      return result;
+    },
     retry: retryUnlessAnswered,
     refetchInterval: (query) =>
       query.state.data && isInProgress(query.state.data.status) ? statusPollMs : false,

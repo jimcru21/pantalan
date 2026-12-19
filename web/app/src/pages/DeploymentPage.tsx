@@ -1,16 +1,7 @@
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useParams } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
-import {
-  appKeys,
-  isEarlier,
-  isInProgress,
-  isNotFound,
-  liveOf,
-  useApp,
-  useDeployments,
-} from "@/api/apps";
+import { AppStateRunning, type Deployment, DeploymentFailed } from "@/api/generated/domain";
+import { isEarlier, isNotFound, useApp } from "@/api/apps";
 import { isCancellable, useDeployment } from "@/api/deployments";
 import { CancelButton } from "@/apps/CancelButton";
 import { DeploymentLog, PlainLogLink, StillServing } from "@/apps/DeploymentLog";
@@ -32,16 +23,6 @@ export function DeploymentPage() {
   const { appId = "", deploymentId = "" } = useParams();
   const app = useApp(appId);
   const deployment = useDeployment(appId, deploymentId);
-  const deployments = useDeployments(appId);
-  const finished = deployment.data !== undefined && !isInProgress(deployment.data.status);
-
-  // Once it's final the App's other Deployments may have moved too (the
-  // one it replaced is superseded): read them again.
-  const client = useQueryClient();
-  useEffect(() => {
-    if (finished)
-      void client.invalidateQueries({ queryKey: appKeys.deployments(appId), exact: true });
-  }, [finished, client, appId]);
 
   const up = { to: `/apps/${encodeURIComponent(appId)}`, label: app.data?.name ?? "App" };
   if (isNotFound(deployment.error)) {
@@ -73,7 +54,7 @@ export function DeploymentPage() {
     );
   }
 
-  const live = liveOf(deployments.data);
+  const live = app.data?.state === AppStateRunning ? app.data.deployment_summary?.live : undefined;
   return (
     <Page title={title} up={up}>
       <Panel

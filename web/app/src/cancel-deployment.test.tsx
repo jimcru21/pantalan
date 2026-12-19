@@ -37,6 +37,7 @@ describe("Cancel Deployment", () => {
     const facts = screen.getByRole("region", { name: "Deployment" });
     expect(await within(facts).findByText("Cancelled")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel Deployment" })).not.toBeInTheDocument();
+    expect(calls.filter(({ path }) => path === "/api/v1/apps/app7/deployments")).toHaveLength(0);
   });
 
   it("is offered only while the Deployment is queued or building", async () => {

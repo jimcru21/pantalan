@@ -16,7 +16,6 @@ import {
   DeploymentBuilding,
   DeploymentCancelled,
   DeploymentFailed,
-  DeploymentLive,
   DeploymentQueued,
   DeploymentStarting,
   DeploymentSuperseded,
@@ -184,11 +183,6 @@ export function isEarlier(d: Deployment): boolean {
       d.status === DeploymentCancelled) &&
     d.commit !== ""
   );
-}
-
-/** The App's live Deployment, the one serving it, among its Deployments. */
-export function liveOf(deployments: Deployment[] | undefined): Deployment | undefined {
-  return deployments?.find((d) => d.status === DeploymentLive);
 }
 
 /** Whether an App in state has a live Deployment: it runs, or the Admin stopped it. */

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { isEarlier, liveOf, useDeployments } from "@/api/apps";
-import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
+import { isEarlier, useApp } from "@/api/apps";
+import { AppStateRunning, type Deployment, DeploymentFailed } from "@/api/generated/domain";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { isCancellable } from "@/api/deployments";
 import { appPaths } from "@/api/paths";
@@ -153,10 +153,9 @@ export function DeploymentLink({
   );
 }
 
-// Why it failed, and whether the App is still up: the App's own list says
-// which Deployment is live.
 function Failure({ id, deployment: d }: { id: string; deployment: Deployment }) {
-  const live = liveOf(useDeployments(d.app_id).data);
+  const app = useApp(d.app_id).data;
+  const live = app?.state === AppStateRunning ? app.deployment_summary?.live : undefined;
   return (
     <div
       id={id}
