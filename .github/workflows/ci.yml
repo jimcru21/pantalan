@@ -17,39 +17,41 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Whether anything besides docs changed. A docs-only PR or push skips the
-  # jobs below instead of the workflow: a workflow skipped by a paths filter
-  # never reports the required "installer matrix" check. The release gate
-  # (a tag) always runs everything.
+  # Skip jobs, not the workflow: a paths filter would leave the required
+  # "installer matrix" check unreported. Release tags always run everything.
   changes:
     name: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      class: ${{ steps.diff.outputs.class }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - id: diff
-        name: Anything besides docs changed
+        name: Classify changed paths
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: |
-          code=true
-          # An unknown base (a tag, a new branch, a force push) runs everything.
-          if [ -n "$BASE" ] && files=$(git diff --name-only "$BASE...HEAD"); then
-            printf '%s\n' "$files"
-            printf '%s\n' "$files" | grep -qvE '^docs/|\.md$' || code=false
+          class=full
+          paths="$RUNNER_TEMP/changed-paths"
+          if [[ "$CHECKOUT" == success ]] &&
+            bash .github/scripts/changed-paths.sh "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$BASE" > "$paths"; then
+            class=$(bash .github/scripts/classify-changes.sh < "$paths")
           fi
-          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "class=$class" >> "$GITHUB_OUTPUT"
 
   check:
     name: make check and cross-build
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -80,9 +82,10 @@ jobs:
       - name: Generated API types are up to date
         run: make types-check
 
-      # Into web/dist, so the cross-built binaries embed the SPA.
-      - name: Build the Dashboard's frontend
-        run: make web
+      # make check already ran tsc. Bundle into web/dist for both binaries.
+      - name: Bundle the checked Dashboard
+        working-directory: web/app
+        run: ./node_modules/.bin/vite build
 
       - name: Cross-build linux/amd64 and linux/arm64
         env:
@@ -100,7 +103,7 @@ jobs:
   smoke:
     name: smoke tests on the built binary
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -145,7 +148,7 @@ jobs:
   shellcheck:
     name: ShellCheck
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -165,7 +168,7 @@ jobs:
   installer:
     name: installer (${{ matrix.distro }}, ${{ matrix.arch }})
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs' && needs.changes.outputs.class != 'dashboard'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:
@@ -201,17 +204,42 @@ jobs:
           INSTALLTEST_IMAGE_CACHE: ${{ runner.temp }}/installtest-images
         run: make installtest
 
-  # One stable name for the branch ruleset to require, whatever the matrix
-  # holds. Passes when the matrix passed, or was skipped as docs-only.
+  # Keep the branch ruleset check name stable across full and skipped runs.
   installer-matrix:
     name: installer matrix
     if: always()
     needs: [changes, installer]
+    permissions:
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Every installer job passed
+      - name: Require a successful matrix or an intentional skip
         env:
-          CODE: ${{ needs.changes.outputs.code }}
-          RESULT: ${{ needs.installer.result }}
-        run: test "$RESULT" = success || test "$CODE/$RESULT" = false/skipped
+          DETECTOR_RESULT: ${{ needs.changes.result }}
+          CLASS: ${{ needs.changes.outputs.class }}
+          INSTALLER_RESULT: ${{ needs.installer.result }}
+        run: |
+          test "$DETECTOR_RESULT" = success
+          case "$CLASS/$INSTALLER_RESULT" in
+            full/success|docs/skipped|dashboard/skipped) exit 0 ;;
+            *) echo "Unexpected installer result: $CLASS/$INSTALLER_RESULT" >&2; exit 1 ;;
+          esac
+
+      # The matrix result can report success when GitHub cancels an unassigned
+      # leg. Check each leg's conclusion, including legs not rerun this attempt.
+      - name: Require eight successful installer jobs
+        if: needs.changes.outputs.class == 'full'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
+            jq -e -s '
+              [.[].jobs[] | select(.name | split(" / ") | last | startswith("installer ("))]
+              | (map(.name) | unique | length) == 8 and length == 8 and all(.conclusion == "success")
+            '
+
+      - name: Reject a cancelled workflow
+        if: cancelled()
+        run: exit 1
