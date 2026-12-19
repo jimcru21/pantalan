@@ -1,0 +1,30 @@
+name: experiment 497 exact Release VM
+on:
+  push:
+    branches: [ci/experiment-497-vm]
+permissions:
+  contents: read
+jobs:
+  assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch and verify the assets previously published by the v0.11.0 Release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download v0.11.0 --dir release --pattern 'pantalan_*' --pattern install.sh --pattern SHA256SUMS
+          cd release && sha256sum --strict -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: experiment-497-release-assets
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+  vm:
+    needs: assets
+    uses: ./.github/workflows/installer-vm.yml
+    with:
+      release-tag: v0.11.0
+      release-artifact: experiment-497-release-assets
