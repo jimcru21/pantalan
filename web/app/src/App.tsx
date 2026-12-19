@@ -115,6 +115,10 @@ const routes: RouteObject[] = [
 ];
 
 function PageLoadError() {
+  // A failed tab load replaces the whole page, including its focused tab.
+  useEffect(() => {
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, []);
   return (
     <Page
       title="Couldn't load this page"

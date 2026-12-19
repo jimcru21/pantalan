@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
+import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
 /** A tab: its address, its name, and a count of what's inside, if any: null while it loads. */
@@ -29,18 +30,27 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
             )
           }
         >
-          {label}{" "}
-          {count !== undefined && (
-            <span
-              aria-hidden={count === null}
-              className={cn(
-                "rounded-full bg-secondary px-1.5 text-2xs font-semibold text-muted-foreground tabular-nums",
-                // Drawn, not text: a count still loading isn't part of the tab's name.
-                count === null && "before:content-['…']",
+          {({ isPending }) => (
+            <>
+              {label}{" "}
+              {count !== undefined && (
+                <span
+                  aria-hidden={count === null}
+                  className={cn(
+                    "rounded-full bg-secondary px-1.5 text-2xs font-semibold text-muted-foreground tabular-nums",
+                    // Drawn, not text: a count still loading isn't part of the tab's name.
+                    count === null && "before:content-['…']",
+                  )}
+                >
+                  {count}
+                </span>
               )}
-            >
-              {count}
-            </span>
+              {isPending && (
+                <span aria-hidden className="contents">
+                  <Spinner />
+                </span>
+              )}
+            </>
           )}
         </NavLink>
       ))}
