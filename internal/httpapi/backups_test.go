@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -195,7 +196,11 @@ func TestWhileABackupRunsAnotherAndTheOtherActionsAreRefused(t *testing.T) {
 func TestABackupCutOffByAPantalanRestartIsFailed(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main")
-	s.setBackupSchedule(id, `{"daily_backups":false,"keep_backups":7}`) // none taken at the start after
+	tick(s.backupTicks)
+	kept := s.backupFiles()
+	if len(kept) != 1 {
+		t.Fatalf("files before the interrupted Backup = %v, want one scheduled dump", kept)
+	}
 	held := s.runtime.holdStreams()
 	backup := s.backUp(id)
 	<-held.logs // and never released: Pantalan stopped mid-dump
@@ -205,8 +210,8 @@ func TestABackupCutOffByAPantalanRestartIsFailed(t *testing.T) {
 	if !strings.Contains(listed.body, `"state":"failed"`) || !strings.Contains(listed.body, "Pantalan stopped") {
 		t.Errorf("GET backups after a restart = %q, want Backup %s failed", listed.body, backup)
 	}
-	if files := s.backupFiles(); len(files) != 0 {
-		t.Errorf("files kept after the restart: %v, want the partial one removed", files)
+	if files := s.backupFiles(); !slices.Equal(files, kept) {
+		t.Errorf("files kept after the restart: %v, want only the scheduled dump %v", files, kept)
 	}
 	if got := s.get("/api/v1/databases/"+id, withToken(adminToken)); strings.Contains(got.body, "activity") {
 		t.Errorf("GET after the restart = %q, want no activity", got.body)

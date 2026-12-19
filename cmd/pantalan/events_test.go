@@ -135,18 +135,29 @@ func (f *fakeBackoff) after(d time.Duration) <-chan time.Time {
 // next waits for the stream to ask for a delay, fires it and returns it.
 func (f *fakeBackoff) next(t *testing.T) time.Duration {
 	t.Helper()
-	var d time.Duration
+	d := f.wait(t)
+	f.resume(t)
+	return d
+}
+
+func (f *fakeBackoff) wait(t *testing.T) time.Duration {
+	t.Helper()
 	select {
-	case d = <-f.waits:
+	case d := <-f.waits:
+		return d
 	case <-time.After(5 * time.Second):
 		t.Fatal("the event stream never waited to reconnect")
+		return 0
 	}
+}
+
+func (f *fakeBackoff) resume(t *testing.T) {
+	t.Helper()
 	select {
 	case f.fire <- time.Time{}:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the event stream stopped waiting before its delay fired")
 	}
-	return d
 }
 
 // serveWithEvents is serveWithEngine with the event stream's reconnect
@@ -201,6 +212,10 @@ func TestADroppedStreamReconnectsWithBackoffFrom1To30sAndBackfillsWithSince(t *t
 			t.Errorf("reconnect after %v, want %v", d, want*time.Second)
 		}
 	}
+	// The last attempt must fail before Docker comes back up.
+	if d := backoff.wait(t); d != 30*time.Second {
+		t.Errorf("reconnect after %v, want 30s", d)
+	}
 	if log := b.eventLog(); log.StreamError == "" || !slices.Equal(eventRows(t, log), want) {
 		t.Errorf("while Docker is down the event log should say so and keep its events: %s", asJSON(log))
 	}
@@ -212,7 +227,7 @@ func TestADroppedStreamReconnectsWithBackoffFrom1To30sAndBackfillsWithSince(t *t
 	// starts again from 1s.
 	fe.open()
 	fe.emit(containerEvent(at(3), "start", "c2", "cache", "redis:7"))
-	backoff.next(t)
+	backoff.resume(t)
 	if got := fe.waitForStreams(t, 3); got[2] != since(at(2)) {
 		t.Errorf("the reconnect asked for since=%q, want %q", got[2], since(at(2)))
 	}
