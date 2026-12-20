@@ -50,6 +50,14 @@ _Avoid_: Security group, ufw (for the concept), port settings
 A port Pantalan needs open in a **Node**'s **Firewall**, which the **Admin** can't close: those the **Domains** are served on at every **App Node**, and those of the **Dashboard** and the Databases' admin tools on the Node Pantalan is installed on. A **Build Node** has none, and SSH is not one.
 _Avoid_: Locked port, system port, default port
 
+**SSH sign-in settings**:
+The rules for signing in to one **Node** over SSH: whether password sign-in or direct root login is allowed. Separate from which connections the **Firewall** lets reach SSH.
+_Avoid_: SSH port settings, Firewall rules
+
+**SSH brute-force protection**:
+A **Node**'s temporary block on an address after repeated failed SSH sign-ins from it. It protects SSH, not the **Dashboard** or **Apps**.
+_Avoid_: Firewall, Dashboard login protection
+
 ### Apps
 
 **Project**:
