@@ -147,6 +147,15 @@ type NodeStatus struct {
 	Level StatusLevel `json:"level"`
 	// Reasons are one line each: what is wrong, or "Healthy".
 	Reasons []string `json:"reasons"`
+	// ReasonDetails are the actionable reasons and their individual severity.
+	ReasonDetails []NodeReason `json:"reason_details,omitempty"`
+}
+
+type NodeReason struct {
+	Kind     string      `json:"kind" tstype:"'host_read' | 'disk' | 'memory' | 'docker_unreachable' | 'container' | 'docker_warning'"`
+	Level    StatusLevel `json:"level"`
+	Message  string      `json:"message"`
+	Resource string      `json:"resource,omitempty"`
 }
 
 // StatusLevel is the status dot's colour.

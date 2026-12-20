@@ -534,6 +534,16 @@ export interface NodeStatus {
    * Reasons are one line each: what is wrong, or "Healthy".
    */
   reasons: string[];
+  /**
+   * ReasonDetails are the actionable reasons and their individual severity.
+   */
+  reason_details?: NodeReason[];
+}
+export interface NodeReason {
+  kind: 'host_read' | 'disk' | 'memory' | 'docker_unreachable' | 'container' | 'docker_warning';
+  level: StatusLevel;
+  message: string;
+  resource?: string;
 }
 /**
  * StatusLevel is the status dot's colour.

@@ -32,17 +32,23 @@ export const offline = (q: Pick<Read, "error">) => q.error !== null && isUnreach
  * `part`: a part of a page whose own notice says when Pantalan can't be
  * reached, so then it says only that it couldn't be read, and only in
  * place of it.
+ * `inline`: scope cached data to the named read on pages with independent sources.
+ * `also`: another read whose failure shares this notice and retry.
  */
 export function ReadError({
   query,
   what,
   every,
   part,
+  inline,
+  also,
 }: {
   query: Read;
   what: string;
   every?: string;
   part?: boolean;
+  inline?: boolean;
+  also?: { query: Read; what: string };
 }) {
   if (!query.error) return null;
   const since = staleSince(query);
@@ -53,35 +59,60 @@ export function ReadError({
       </p>
     );
   }
+  const another = also?.query.error ? also : undefined;
+  const cached = !!since && (!another || !!staleSince(another.query));
+  const floating = cached && !part && !inline;
+  const fetching = query.isFetching || another?.query.isFetching;
+  const sharedConnectionError =
+    another?.query.error && isUnreachable(query.error) && isUnreachable(another.query.error);
   return (
     <div
-      role={since ? "status" : "alert"}
-      data-floating={(since && !part) || undefined}
+      role={cached ? "status" : "alert"}
+      data-floating={floating || undefined}
       className={cn(
         "flex flex-wrap items-center justify-between gap-3 rounded-md px-4 py-3 text-meta",
-        since ? "bg-secondary text-foreground" : "bg-destructive-soft text-destructive",
+        cached ? "bg-secondary text-foreground" : "bg-destructive-soft text-destructive",
         // Over the last reading, it floats at the foot of the window, so
         // the page doesn't move as it comes and goes; the page's padding
         // makes room for it (Page).
-        since &&
-          !part &&
+        floating &&
           "fixed right-6 bottom-4 left-[calc(var(--sidebar-width)+1.5rem)] z-20 border shadow-dialog max-sm:right-4 max-sm:left-[calc(var(--sidebar-width)+1rem)]",
       )}
     >
-      <p className="m-0 max-w-[70ch]">
-        {since
-          ? `Couldn't read ${what} since ${clock(since)}, so what this page shows is from then. `
-          : `Couldn't read ${what}. `}
-        {explain(query.error)}
-        {every && ` This page tries again every ${every}.`}
-      </p>
+      <div className="grid max-w-[70ch] gap-1">
+        <p className="m-0">
+          {readSummary(what, since, inline)} {!sharedConnectionError && explain(query.error)}
+          {!another && every && ` This page tries again every ${every}.`}
+        </p>
+        {another?.query.error && (
+          <p className="m-0">
+            {readSummary(another.what, staleSince(another.query), inline)}{" "}
+            {explain(another.query.error)}
+            {every && ` This page tries again every ${every}.`}
+          </p>
+        )}
+      </div>
       {/* Not disabled while trying: focus stays on it, and a second click only reads again. */}
-      <button type="button" onClick={() => void query.refetch()} className={buttonClass.small}>
-        {query.isFetching && <Spinner />}
-        {query.isFetching ? "Trying…" : "Try again now"}
+      <button
+        type="button"
+        onClick={() => {
+          void query.refetch();
+          void another?.query.refetch();
+        }}
+        className={buttonClass.small}
+      >
+        {fetching && <Spinner />}
+        {fetching ? "Trying…" : another ? "Try both again now" : "Try again now"}
       </button>
     </div>
   );
+}
+
+function readSummary(what: string, since: number | undefined, inline?: boolean) {
+  if (!since) return `Couldn't read ${what}.`;
+  return inline
+    ? `Couldn't read ${what}. Last read at ${clock(since)}.`
+    : `Couldn't read ${what} since ${clock(since)}, so what this page shows is from then.`;
 }
 
 /**

@@ -404,6 +404,15 @@ describe("the Node's Usage tab", () => {
     expect(screen.queryByRole("region", { name: "Crashes" })).not.toBeInTheDocument();
   });
 
+  it("focuses the requested disk chart after Usage loads", async () => {
+    renderApp("/nodes/node/inventory?tab=usage#disk-%2Fvar%2Flib%2Fdocker", {
+      api: nodeApi({ "1h": hour }),
+    });
+
+    const disk = await screen.findByRole("region", { name: "Disk /var/lib/docker" });
+    expect(disk.parentElement).toHaveFocus();
+  });
+
   it("switches range and stays on the tab", async () => {
     const { user, calls } = renderApp("/nodes/node/inventory?tab=usage", {
       api: nodeApi({ "1h": hour, "24h": day }),

@@ -77,7 +77,18 @@ export function NodeTabs() {
 }
 
 function ContainersTab() {
-  const [filters, setFilters] = useState({ page: 1, q: "", state: "" });
+  const [params] = useSearchParams();
+  const q = params.get("q") ?? "";
+  const requestedState = params.get("state");
+  const state =
+    requestedState === "trouble" || requestedState === "running" || requestedState === "not-running"
+      ? requestedState
+      : "";
+  return <ContainersInventory key={JSON.stringify([q, state])} q={q} state={state} />;
+}
+
+function ContainersInventory({ q, state }: { q: string; state: string }) {
+  const [filters, setFilters] = useState({ page: 1, q, state });
   const query = useNodeContainers(filters);
   const { data, error } = query;
   return (
@@ -477,6 +488,7 @@ function UsageTab() {
       range={range}
       onRange={setRange}
       memoryLine="the Node's memory"
+      memoryAnchor="memory"
       more={(u) => <NodeCharts buckets={u.buckets} step={u.step_seconds} />}
     />
   );

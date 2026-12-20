@@ -1,7 +1,7 @@
 import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Node, NodeDockerInfo, NodeEventLog } from "@/api/generated/httpapi";
+import type { Node, NodeDockerInfo, NodeEventLog, NodeUsage } from "@/api/generated/httpapi";
 import type { LoginInfo } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo } from "@/test/fixtures";
@@ -49,11 +49,31 @@ describe("the Node overview", () => {
       await screen.findByRole("heading", { level: 1, name: "Overview" }, { timeout: 3000 }),
     ).toBeVisible();
     const top = await screen.findByRole("region", { name: "Node" });
-    expect(await within(top).findByText("node-1")).toBeInTheDocument();
+    expect(await within(top).findByText("node-1")).toBeVisible();
     expect(top).toHaveTextContent("203.0.113.10 · Linux 6.12.38 · amd64");
     expect(top).toHaveTextContent("up 12d 4h 17m");
-    expect(top).toHaveTextContent("load 0.42 0.38 0.31");
+    expect(top).toHaveTextContent("1 min: 0.42");
+    expect(top).toHaveTextContent("5 min: 0.38");
+    expect(top).toHaveTextContent("15 min: 0.31");
     expect(within(top).getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
+  });
+
+  it("discloses the complete Node identity", async () => {
+    const node = aNode();
+    node.host!.os = "Linux 6.12.38 with a long custom kernel release";
+    const { user } = renderApp("/", {
+      api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) },
+    });
+
+    const top = await screen.findByRole("region", { name: "Node" });
+    const details = await within(top).findByText("Node details");
+    const os = within(top).getByText(`System: ${node.host!.os} · amd64`);
+    expect(os).not.toBeVisible();
+    await user.click(details);
+    expect(os).toBeVisible();
+    expect(details.closest("details")).toHaveTextContent(
+      `Name: node-1 · Address: 203.0.113.10 · System: ${node.host!.os} · amd64`,
+    );
   });
 
   it("names the Node by its Node name, which the Admin can rename", async () => {
@@ -72,16 +92,20 @@ describe("the Node overview", () => {
     });
 
     const top = await screen.findByRole("region", { name: "Node" });
-    expect(await within(top).findByText("web")).toBeInTheDocument();
+    expect(await within(top).findByText("web")).toBeVisible();
     expect(top).not.toHaveTextContent("node-1");
-    await user.click(screen.getByRole("button", { name: "Rename" }));
+    const opener = screen.getByRole("button", { name: "Rename" });
+    await user.click(opener);
     const dialog = screen.getByRole("dialog", { name: "Rename web" });
     await user.clear(within(dialog).getByLabelText("Name"));
     await user.type(within(dialog).getByLabelText("Name"), "web-1");
     await user.click(within(dialog).getByRole("button", { name: "Rename" }));
 
-    expect(await within(top).findByText("web-1")).toBeInTheDocument();
+    expect(await within(top).findByText("web-1")).toBeVisible();
     expect(sent).toEqual({ name: "web-1" });
+    const announcement = await screen.findByText("Node renamed to web-1.");
+    expect(announcement.closest('[role="status"]')).not.toBeNull();
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it("shows the Node's Public IP in the header when it is known", async () => {
@@ -127,6 +151,48 @@ describe("the Node overview", () => {
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent(reasons[0]!);
     expect(tooltip).toHaveTextContent(reasons[1]!);
+  });
+
+  it("describes recent CPU and Memory readings without hovering and links to Node Usage", async () => {
+    const node = aNode();
+    node.host!.cpu.history = [0.1, 0.79, 0.42];
+    node.host!.pantalan!.cpu_history = [null, 0.018, 0.014];
+    node.host!.memory.history = [0.75];
+    const { user } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node": () => json<Node>(node),
+        "GET /api/v1/node/usage": () =>
+          json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
+      },
+    });
+
+    const band = await screen.findByRole("region", { name: "Node health" });
+    const cpu = await within(band).findByRole("group", { name: "CPU" });
+    expect(cpu).toHaveTextContent("Node, oldest to latest: 10% to 42% · peak 79%");
+    expect(cpu).toHaveTextContent("Pantalan, same samples: unavailable to 1.4%");
+    expect(within(band).getByRole("group", { name: "Memory" })).toHaveTextContent(
+      "One Node sample: 75%",
+    );
+    expect(within(band).getByText("Node running Pantalan")).toBeVisible();
+
+    const usage = within(band).getByRole("link", { name: "View Node Usage" });
+    const nodes = within(band).getByRole("link", { name: "View all Nodes" });
+    nodes.focus();
+    await user.tab();
+    expect(usage).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("tabpanel", { name: "Usage" })).toBeVisible();
+    expect(window.location.pathname).toBe(inventory);
+  });
+
+  it("says when no trend readings are available", async () => {
+    const node = aNode();
+    node.host!.cpu.history = [];
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const cpu = await screen.findByRole("group", { name: "CPU" });
+    expect(within(cpu).getByText("No history yet")).toBeVisible();
   });
 
   it("shows the value at the hovered point of a sparkline", async () => {
@@ -270,13 +336,30 @@ describe("the Node overview", () => {
     expect(tile("Memory")).toHaveTextContent("Pantalan 182.0 MiB");
     expect(tile("Disk /var/lib/docker")).toHaveTextContent("25.0 GiB free");
     expect(tile("Disk /var/lib/docker")).toHaveTextContent("of 100.0 GiB");
-    expect(within(tile("Disk /var/lib/docker")).getByRole("meter")).toHaveAttribute(
-      "aria-valuenow",
-      "75",
-    );
+    const meter = within(tile("Disk /var/lib/docker")).getByRole("meter", {
+      name: "Disk /var/lib/docker used",
+    });
+    expect(meter).toHaveAttribute("aria-valuenow", "75");
+    expect(meter).toHaveAttribute("aria-valuetext", "75.0% used");
     expect(tile("Disk /")).toHaveTextContent("30.0 GiB free");
     expect(tile("Containers")).toHaveTextContent("3/4 running");
     expect(tile("Containers")).toHaveTextContent("Docker 29.1.3");
+  });
+
+  it("warns only when disk free space falls below 10%, even when meters round the same", async () => {
+    const node = aNode();
+    node.host!.disks = [
+      { path: "/", total: 10_000, free: 1_000 },
+      { path: "/var/lib/docker", total: 10_000, free: 999 },
+    ];
+    renderApp("/", { api: { ...overviewApi(), "GET /api/v1/node": () => json<Node>(node) } });
+
+    const exact = await screen.findByRole("group", { name: "Disk /" });
+    const low = screen.getByRole("group", { name: "Disk /var/lib/docker" });
+    expect(within(exact).getByRole("meter")).toHaveAttribute("aria-valuenow", "90");
+    expect(within(low).getByRole("meter")).toHaveAttribute("aria-valuenow", "90");
+    expect(within(exact).queryByText("Under 10% free")).not.toBeInTheDocument();
+    expect(within(low).getByText("Under 10% free")).toBeVisible();
   });
 
   it("shows swap in use and unhealthy containers", async () => {
@@ -858,8 +941,36 @@ describe("the Overview when Pantalan can't be read", () => {
     ).toBeInTheDocument();
     expect(top).toHaveTextContent(/Last read \d\d:\d\d:\d\d/);
     expect(
-      await screen.findByText(/^Couldn't read the Node since \d\d:\d\d:\d\d, so/),
+      await screen.findByText(/^Couldn't read the Node\. Last read at \d\d:\d\d:\d\d\./),
     ).toBeInTheDocument();
+  });
+
+  it("names both failed reads and retries both when neither source can be read", async () => {
+    let fail = true;
+    const { user, calls } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node": () =>
+          fail ? json({ error: "Node unavailable" }, { status: 500 }) : json<Node>(aNode()),
+        "GET /api/v1/apps": () =>
+          fail ? json({ error: "App list unavailable" }, { status: 500 }) : json([]),
+      },
+    });
+
+    const retry = await screen.findByRole("button", { name: "Try both again now" });
+    const notice = screen.getByRole("alert");
+    expect(notice).toHaveTextContent(/Couldn't read the Node.*Node unavailable/);
+    expect(notice).toHaveTextContent(/Couldn't read the Apps.*App list unavailable/);
+    const before = calls.length;
+    fail = false;
+
+    await user.click(retry);
+    await screen.findByRole("button", { name: "Status: Healthy" });
+    await within(screen.getByRole("region", { name: "Apps" })).findByText("No Apps yet.");
+    expect(calls.slice(before).map((call) => call.path)).toEqual(
+      expect.arrayContaining(["/api/v1/node", "/api/v1/apps"]),
+    );
+    expect(screen.queryByRole("button", { name: /Try .*again now/ })).not.toBeInTheDocument();
   });
 
   it("keeps saying it can't read the Node while it tries again, not that it is reading", async () => {

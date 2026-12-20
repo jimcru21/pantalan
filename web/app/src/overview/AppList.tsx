@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router";
 import type { AppListItem } from "@/api/generated/httpapi";
 import { troubleRank, useApps } from "@/api/apps";
 import { useProjectName } from "@/api/projects";
 import { DomainLink } from "@/apps/Domains";
 import { AppStatus } from "@/apps/DeploymentStatus";
+import { buttonClass, inputClass } from "@/components/form";
 import { Table, Td } from "@/components/panel";
 import { clock, staleSince } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
@@ -18,80 +20,151 @@ import { formatAge, formatRevision } from "@/lib/format";
  */
 export function AppList() {
   const query = useApps();
-  const all = [...(query.data ?? [])].sort(
-    (a, b) => troubleRank(a) - troubleRank(b) || deployed(b) - deployed(a),
-  );
-  const apps = all.slice(0, maxApps);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const all = query.data ?? [];
+  const name = search.trim().toLowerCase();
+  const matching = name ? all.filter((app) => app.name.toLowerCase().includes(name)) : [...all];
+  matching.sort((a, b) => troubleRank(a) - troubleRank(b) || deployed(b) - deployed(a));
+  const lastPage = Math.max(0, Math.ceil(matching.length / maxApps) - 1);
+  const shownPage = name ? Math.min(page, lastPage) : 0;
+  const start = shownPage * maxApps;
+  const apps = matching.slice(start, start + maxApps);
   const projectName = useProjectName({ enabled: all.length > 0 });
   const since = staleSince(query);
   return (
     <section
       aria-label="Apps"
       className={cn(
-        "min-w-0 overflow-x-auto rounded-md border bg-card shadow-card",
+        "min-w-0 overflow-hidden rounded-md border bg-card shadow-card",
         // Old states lose their colour: a signal colour means the state now.
         since && "[&_tbody]:grayscale",
       )}
     >
-      <h2 className="m-0 border-b px-4 py-3 text-sm font-semibold">Apps</h2>
-      <Table
-        bare
-        head={["Status", "App", "Project", "Revision", { label: "Deployed", num: true }]}
-        empty={
-          // The page's notice says why it can't be read.
-          !query.data ? (
-            query.error ? (
-              "Couldn't read the Apps."
-            ) : (
-              <Loading what="Apps" />
-            )
-          ) : (
-            apps.length === 0 && "No Apps yet."
-          )
-        }
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+        <div>
+          <h2 className="m-0 text-sm font-semibold">Apps</h2>
+          <p className="m-0 text-meta text-muted-foreground">Across all Projects</p>
+        </div>
+        {all.length > 0 && (
+          <label className="flex min-w-0 gap-2 text-meta max-sm:w-full max-sm:flex-col sm:items-center">
+            Find App by name
+            <input
+              type="search"
+              className={cn(inputClass, "min-w-0 sm:w-44")}
+              value={search}
+              onChange={(event) => {
+                setSearch(event.currentTarget.value);
+                setPage(0);
+              }}
+            />
+          </label>
+        )}
+      </div>
+      <div
+        role="region"
+        aria-label="App results"
+        tabIndex={apps.length > 0 ? 0 : undefined}
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
-        {apps.map((app) => {
-          const d = app.latest_deployment;
-          return (
-            <tr key={app.id} className="relative hover:bg-secondary/50">
-              <Td>
-                <AppStatus state={app.state} newest={d} />
-              </Td>
-              <Td>
-                <Link
-                  to={`/apps/${encodeURIComponent(app.id)}`}
-                  className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring"
-                >
-                  {app.name}
-                </Link>
-                {/* Above the row's link, so the Domain stays its own link. */}
-                <div className="relative text-xs">
-                  <DomainLink app={app} />
-                </div>
-              </Td>
-              <Td>{projectName(app.project_id)}</Td>
-              <Td mono>
-                {d ? (
-                  [d.ref, d.commit && formatRevision(d.commit)].filter(Boolean).join(" @ ")
-                ) : (
-                  <span className="text-muted-foreground">–</span>
-                )}
-              </Td>
-              <Td num muted>
-                {d ? formatAge(d.finished_at ?? d.created_at) : "–"}
-              </Td>
-            </tr>
-          );
-        })}
-      </Table>
+        <Table
+          bare
+          stack={apps.length === 0}
+          head={[
+            "Status",
+            "App",
+            "Project",
+            "Latest Deployment attempt revision",
+            { label: "Latest attempt time", num: true },
+          ]}
+          empty={
+            // The page's notice says why it can't be read.
+            !query.data ? (
+              query.error ? (
+                "Couldn't read the Apps."
+              ) : (
+                <Loading what="Apps" />
+              )
+            ) : (
+              apps.length === 0 &&
+              (name && all.length ? (
+                "No Apps match that name."
+              ) : (
+                <>
+                  <span>{since ? `No Apps as of ${clock(since)}.` : "No Apps yet."}</span>{" "}
+                  <Link to="/projects">Go to Projects</Link> to add your first App.
+                </>
+              ))
+            )
+          }
+        >
+          {apps.map((app) => {
+            const d = app.latest_deployment;
+            return (
+              <tr key={app.id} className="relative hover:bg-secondary/50">
+                <Td>
+                  <AppStatus state={app.state} newest={d} />
+                </Td>
+                <Td>
+                  <Link
+                    to={`/apps/${encodeURIComponent(app.id)}`}
+                    className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                  >
+                    {app.name}
+                  </Link>
+                  {/* Above the row's link, so the Domain stays its own link. */}
+                  <div className="relative text-xs">
+                    <DomainLink app={app} />
+                  </div>
+                </Td>
+                <Td>{projectName(app.project_id)}</Td>
+                <Td mono>
+                  {d ? (
+                    [d.ref, d.commit && formatRevision(d.commit)].filter(Boolean).join(" @ ")
+                  ) : (
+                    <span className="text-muted-foreground">–</span>
+                  )}
+                </Td>
+                <Td num muted>
+                  {d ? formatAge(d.finished_at ?? d.created_at) : "–"}
+                </Td>
+              </tr>
+            );
+          })}
+        </Table>
+      </div>
       {all.length > 0 && (
-        <p className="m-0 flex flex-wrap justify-between gap-3 border-t px-4 py-3 text-meta text-muted-foreground">
-          <span>
-            Showing {apps.length} of {all.length} Apps: trouble first, then newest Deployments.
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-meta text-muted-foreground">
+          <span role="status">
+            {name
+              ? matching.length > 0
+                ? `Showing ${start + 1}–${start + apps.length} of ${matching.length} matching Apps.`
+                : "No matching Apps."
+              : `Showing ${apps.length} of ${all.length} Apps: trouble first, then newest Deployment attempts.`}
             {since && ` As last read at ${clock(since)}.`}
           </span>
+          {name && lastPage > 0 && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={buttonClass.small}
+                disabled={shownPage === 0}
+                onClick={() => setPage(shownPage - 1)}
+              >
+                Previous matches
+              </button>
+              <button
+                type="button"
+                className={buttonClass.small}
+                disabled={shownPage === lastPage}
+                onClick={() => setPage(shownPage + 1)}
+              >
+                Next matches
+              </button>
+            </div>
+          )}
           <Link to="/projects">All Projects</Link>
-        </p>
+        </div>
       )}
     </section>
   );

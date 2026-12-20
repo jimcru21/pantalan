@@ -23,7 +23,7 @@ async function rows() {
 }
 
 describe("the Overview's App list", () => {
-  it("lists Apps from every Project with their Project, Domain, revision and age", async () => {
+  it("lists Apps across all Projects with their Domain and latest Deployment attempt", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -48,6 +48,14 @@ describe("the Overview's App list", () => {
       },
     });
 
+    const region = await list();
+    expect(region).toHaveTextContent("Across all Projects");
+    expect(
+      within(region).getByRole("columnheader", { name: "Latest Deployment attempt revision" }),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByRole("columnheader", { name: "Latest attempt time" }),
+    ).toBeInTheDocument();
     const [hello, api] = await rows();
     expect(hello).toHaveTextContent("hello");
     expect(hello).toHaveTextContent("hello.example.com");
@@ -163,7 +171,7 @@ describe("the Overview's App list", () => {
     expect(within(stopped!).getByText("New Deployment: failed")).toBeInTheDocument();
   });
 
-  it("shows at most 8 Apps with 12 Projects, says how many, and links to all Projects", async () => {
+  it("caps the preview but finds omitted Apps by name across all Projects", async () => {
     const many = Array.from({ length: 12 }, (_, p) =>
       aProject({ id: `p${p}`, name: `project-${p}` }),
     );
@@ -172,7 +180,7 @@ describe("the Overview's App list", () => {
         anAppListItem({
           id: `app-${i}-${j}`,
           project_id: p.id,
-          name: `app-${i}-${j}`,
+          name: j === 0 ? "shared" : `app-${i}-${j}`,
           latest_deployment: aDeployment({ created_at: minutesAgo(i * 2 + j) }),
         }),
       ),
@@ -190,8 +198,65 @@ describe("the Overview's App list", () => {
     await within(region).findAllByText(/project-0/);
     expect(within(region).getAllByRole("row").slice(1)).toHaveLength(8);
     expect(region).toHaveTextContent("Showing 8 of 24 Apps");
+    expect(within(region).queryByRole("link", { name: "app-11-1" })).not.toBeInTheDocument();
+
+    const search = within(region).getByRole("searchbox", { name: "Find App by name" });
+    search.focus();
+    await user.keyboard("APP-11-1");
+    const omitted = within(region).getByRole("link", { name: "app-11-1" });
+    expect(omitted).toHaveAttribute("href", "/apps/app-11-1");
+    expect(omitted.closest("tr")).toHaveTextContent("project-11");
+
+    await user.clear(search);
+    await user.type(search, "shared");
+    expect(within(region).getAllByRole("link", { name: "shared" })).toHaveLength(8);
+    await user.click(within(region).getByRole("button", { name: "Next matches" }));
+    expect(within(region).getAllByRole("link", { name: "shared" })).toHaveLength(4);
+    expect(within(region).getByRole("row", { name: /shared.*project-11/ })).toBeVisible();
+
+    await user.clear(search);
+    await user.type(search, "not-an-app");
+    expect(within(region).getByText("No Apps match that name.")).toBeVisible();
     await user.click(within(region).getByRole("link", { name: "All Projects" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+  });
+
+  it.each([
+    { state: "name unavailable", answer: () => json({ error: "Offline" }, { status: 500 }) },
+    { state: "not found", answer: () => json<Project[]>([]) },
+  ])("identifies Projects while loading and when $state", async ({ state, answer }) => {
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    renderApp("/", {
+      api: {
+        ...overviewApi(),
+        ...appsListApi([
+          anAppListItem({ id: "app1", name: "shared", project_id: "p1" }),
+          anAppListItem({ id: "app2", name: "shared", project_id: "p2" }),
+        ]),
+        "GET /api/v1/projects": () => promise,
+      },
+    });
+
+    const region = within(await list());
+    expect(await region.findByRole("cell", { name: "Project p1 (loading name…)" })).toBeVisible();
+    resolve(answer());
+    expect(await region.findByRole("cell", { name: `Project p1 (${state})` })).toBeVisible();
+    expect(region.getByRole("cell", { name: `Project p2 (${state})` })).toBeVisible();
+  });
+
+  it("links to Projects to add the first App", async () => {
+    const { user } = renderApp("/", {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/projects": () => json<Project[]>([]),
+        "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
+      },
+    });
+
+    const region = within(await list());
+    expect(await region.findByText("No Apps yet.")).toBeVisible();
+    await user.click(region.getByRole("link", { name: "Go to Projects" }));
+    expect(await screen.findByRole("button", { name: "New Project" })).toBeVisible();
   });
 
   it("opens an App from its row", async () => {

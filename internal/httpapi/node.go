@@ -11,6 +11,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // The Node overview reads the Node straight from package nodeinfo, not
@@ -135,8 +136,20 @@ func (s *sharedDockerSummary) get(ctx context.Context, docker NodeDocker, now fu
 
 // status is the Node's status as n reads it, by service's rule.
 func (n nodeRead) status() NodeStatus {
-	st := nodeinfo.StatusReading(n.host, n.docker, n.dockerErr).Status()
-	return NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons} // the same words
+	return nodeStatus(nodeinfo.StatusReading(n.host, n.docker, n.dockerErr).Status())
+}
+
+func nodeStatus(st service.NodeStatus) NodeStatus {
+	status := NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons}
+	if len(st.ReasonDetails) != 0 {
+		status.ReasonDetails = make([]NodeReason, len(st.ReasonDetails))
+		for i, reason := range st.ReasonDetails {
+			status.ReasonDetails[i] = NodeReason{
+				Kind: string(reason.Kind), Level: StatusLevel(reason.Level), Message: reason.Message, Resource: reason.Resource,
+			}
+		}
+	}
+	return status
 }
 
 func (h *handler) node(w http.ResponseWriter, r *http.Request) {

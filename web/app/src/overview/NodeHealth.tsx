@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import type { DiskTile, Node } from "@/api/generated/httpapi";
 import { formatBytes, formatBytesOf, formatPercent, formatPercentTenths } from "@/lib/format";
 import { arrive, Pending } from "@/components/spinner";
+import { focusRing } from "@/components/form";
+import { nodeInventoryPath } from "@/lib/node-inventory";
 import { cn } from "@/lib/utils";
 import { Sparkline } from "./Sparkline";
 
@@ -14,11 +17,25 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
       aria-busy={!node}
       className="min-w-0 overflow-hidden rounded-md border bg-card shadow-card"
     >
-      <div className="flex items-baseline justify-between gap-3 px-4 py-3">
-        <h2 className="m-0 text-sm font-semibold">Node health</h2>
-        <span className="text-xs text-muted-foreground">last 10 minutes</span>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3">
+        <div>
+          <h2 className="m-0 text-sm font-semibold">Node health</h2>
+          <p className="m-0 text-label text-muted-foreground">Node running Pantalan</p>
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-label">
+          <span className="text-muted-foreground">last 10 minutes</span>
+          <Link className={cn(focusRing, "rounded-sm text-primary underline")} to="/nodes">
+            View all Nodes
+          </Link>
+          <Link
+            className={cn(focusRing, "rounded-sm text-primary underline")}
+            to={`${nodeInventoryPath}?tab=usage`}
+          >
+            View Node Usage
+          </Link>
+        </div>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(10.5rem,1fr))] border-t">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-px border-t">
         {/* Before the first reading: the tiles to come, at their height, so nothing below moves. */}
         {!node &&
           (
@@ -115,24 +132,28 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
 function Disk({ disk }: { disk: DiskTile }) {
   const used = share(disk.total - Math.min(disk.free, disk.total), disk.total);
   const percent = Math.round(used * 1000) / 10;
+  const low = disk.free * 10 < disk.total;
   return (
     <Tile label={`Disk ${disk.path}`}>
       <Value>
-        {formatBytes(disk.free)}{" "}
-        <small className="text-meta font-medium text-muted-foreground">free</small>
+        {formatPercentTenths(used)}{" "}
+        <small className="text-meta font-medium text-muted-foreground">used</small>
       </Value>
-      <Sub>of {formatBytes(disk.total)}</Sub>
+      <Sub>
+        {formatBytes(disk.free)} free of {formatBytes(disk.total)}
+      </Sub>
+      {low && <span className="text-meta text-warn">Under 10% free</span>}
       <div
         role="meter"
         aria-label={`Disk ${disk.path} used`}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
-        aria-valuetext={formatPercent(used)}
+        aria-valuetext={`${formatPercentTenths(used)} used`}
         className="mt-1.5 h-2 overflow-hidden rounded-full bg-muted"
       >
         <div
-          className={cn("h-full rounded-full", used >= 0.9 ? "bg-warn" : "bg-ok")}
+          className={cn("h-full rounded-full", low ? "bg-warn" : "bg-ok")}
           style={{ width: `${percent}%` }}
         />
       </div>
@@ -153,13 +174,12 @@ function Tile({
   children: ReactNode;
 }) {
   return (
-    // A rule on each side; the grid's overflow hides the outer ones.
     // A reserved tile is no figure yet: its label and "Reading" are read as text.
     <div
       role={reserve ? undefined : "group"}
       aria-label={reserve ? undefined : label}
       className={cn(
-        "-ml-px grid min-w-0 content-start gap-1 border-l border-hairline px-4 py-3",
+        "grid min-w-0 content-start gap-1 px-4 py-3 wrap-anywhere outline outline-hairline",
         reserve ? ["sm:min-h-[10.125rem]", reserve] : arrive,
       )}
     >
