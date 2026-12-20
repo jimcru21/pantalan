@@ -13,17 +13,24 @@ import { cn } from "@/lib/utils";
  * the Node can't be read again (`since`: when it last was), its status is
  * Unknown and the line says from when the rest is.
  */
-export function NodeSummary({ node, since }: { node: Node | undefined; since?: number }) {
+export function NodeSummary({
+  node,
+  since,
+  showIdentity,
+}: {
+  node: Node | undefined;
+  since?: number;
+  showIdentity?: boolean;
+}) {
   const host = node?.host;
   return (
     <section
       aria-label="Node"
-      // Two lines on a phone, held while the Node loads.
       className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground max-sm:min-h-[2.8125rem]"
     >
       {node && (
         <>
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-x-2.5 gap-y-1 max-sm:w-full max-sm:flex-wrap">
             {since ? (
               <UnknownSince
                 what="the Node"
@@ -35,10 +42,10 @@ export function NodeSummary({ node, since }: { node: Node | undefined; since?: n
             )}
             {host ? (
               <>
-                <span className="font-mono text-code font-semibold whitespace-nowrap text-foreground">
+                <span className="min-w-0 font-semibold wrap-anywhere text-foreground max-sm:flex-1">
                   {node.name}
                 </span>
-                <span className="min-w-0 truncate font-mono text-code">
+                <span className="min-w-0 font-mono text-code max-sm:basis-full max-sm:wrap-anywhere sm:truncate">
                   {node.public_ip ?? node.ip} · {host.os} · {node.arch}
                 </span>
               </>
@@ -47,14 +54,34 @@ export function NodeSummary({ node, since }: { node: Node | undefined; since?: n
             )}
           </div>
           {host && (
-            <div className="flex gap-5 whitespace-nowrap">
-              <span>
+            <div className="flex flex-wrap gap-x-5 gap-y-1">
+              <span className="whitespace-nowrap">
                 up <span className="text-foreground">{formatUptime(host.uptime_seconds)}</span>
               </span>
-              <span>
-                load <span className="text-foreground">{host.load.map(formatLoad).join(" ")}</span>
+              <span className="flex flex-wrap gap-x-2">
+                load{" "}
+                {[1, 5, 15].map((minutes, index) => (
+                  <span key={minutes} className="whitespace-nowrap">
+                    {minutes} min:{" "}
+                    <span className="text-foreground">{formatLoad(host.load[index]!)}</span>
+                  </span>
+                ))}
               </span>
             </div>
+          )}
+          {showIdentity && host && (
+            <details className="min-w-0 open:basis-full">
+              <summary className={cn(focusRing, "w-fit cursor-pointer rounded-sm text-primary")}>
+                Node details
+              </summary>
+              <p className="m-0 mt-1 wrap-anywhere text-foreground">
+                Name: {node.name} · Address:{" "}
+                <span className="font-mono text-code">{node.public_ip ?? node.ip}</span> ·{" "}
+                <span className="font-mono text-code">
+                  System: {host.os} · {node.arch}
+                </span>
+              </p>
+            </details>
           )}
         </>
       )}

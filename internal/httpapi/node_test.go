@@ -176,7 +176,7 @@ func TestTheStatusIsGreenAmberOrRedByTodaysRules(t *testing.T) {
 			scene: func(s *seam) {
 				s.docker.change(func(d *fakeDocker) { d.summary.RootDisk.Free = 20*gib - 1 })
 			},
-			want: `{"level":"warn","reasons":["Disk /var/lib/docker has under 10% free"]}`,
+			want: `{"level":"warn","reason_details":[{"kind":"disk","level":"warn","message":"Disk /var/lib/docker has under 10% free","resource":"/var/lib/docker"}],"reasons":["Disk /var/lib/docker has under 10% free"]}`,
 		},
 		"green at exactly a tenth free": {
 			scene: func(s *seam) {
@@ -190,7 +190,7 @@ func TestTheStatusIsGreenAmberOrRedByTodaysRules(t *testing.T) {
 				smp.Memory.Available = 800 << 20
 				s.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{smp}})
 			},
-			want: `{"level":"warn","reasons":["Memory has under 10% available"]}`,
+			want: `{"level":"warn","reason_details":[{"kind":"memory","level":"warn","message":"Memory has under 10% available"}],"reasons":["Memory has under 10% available"]}`,
 		},
 		"amber when the latest host read failed": {
 			scene: func(s *seam) {
@@ -198,7 +198,7 @@ func TestTheStatusIsGreenAmberOrRedByTodaysRules(t *testing.T) {
 				snap.Err = errors.New("read meminfo: no such file")
 				s.host.set(snap)
 			},
-			want: `{"level":"warn","reasons":["Can't read the Node, so this is older data: read meminfo: no such file"]}`,
+			want: `{"level":"warn","reason_details":[{"kind":"host_read","level":"warn","message":"Can't read the Node, so this is older data: read meminfo: no such file"}],"reasons":["Can't read the Node, so this is older data: read meminfo: no such file"]}`,
 		},
 		"amber for an unhealthy or restarting container": {
 			scene: func(s *seam) {
@@ -209,13 +209,13 @@ func TestTheStatusIsGreenAmberOrRedByTodaysRules(t *testing.T) {
 					)
 				})
 			},
-			want: `{"level":"warn","reasons":["Container api is unhealthy","Container worker is restarting"]}`,
+			want: `{"level":"warn","reason_details":[{"kind":"container","level":"warn","message":"Container api is unhealthy","resource":"api"},{"kind":"container","level":"warn","message":"Container worker is restarting","resource":"worker"}],"reasons":["Container api is unhealthy","Container worker is restarting"]}`,
 		},
 		"amber for each warning Docker reports": {
 			scene: func(s *seam) {
 				s.docker.change(func(d *fakeDocker) { d.summary.Info.Warnings = []string{"No swap limit support"} })
 			},
-			want: `{"level":"warn","reasons":["Docker: No swap limit support"]}`,
+			want: `{"level":"warn","reason_details":[{"kind":"docker_warning","level":"warn","message":"Docker: No swap limit support"}],"reasons":["Docker: No swap limit support"]}`,
 		},
 		"red, first, when Docker is unreachable": {
 			scene: func(s *seam) {
@@ -226,11 +226,18 @@ func TestTheStatusIsGreenAmberOrRedByTodaysRules(t *testing.T) {
 					d.down = errors.New("docker: dial unix /var/run/docker.sock: connect: no such file or directory")
 				})
 			},
-			want: `{"level":"down","reasons":["Docker unreachable: docker: dial unix /var/run/docker.sock: connect: no such file or directory","Memory has under 10% available"]}`,
+			want: `{"level":"down","reason_details":[{"kind":"docker_unreachable","level":"down","message":"Docker unreachable: docker: dial unix /var/run/docker.sock: connect: no such file or directory"},{"kind":"memory","level":"warn","message":"Memory has under 10% available"}],"reasons":["Docker unreachable: docker: dial unix /var/run/docker.sock: connect: no such file or directory","Memory has under 10% available"]}`,
 		},
 		"grey before the host has a reading": {
 			scene: func(s *seam) { s.host.set(nodeinfo.Snapshot{}) },
 			want:  `{"level":"off","reasons":["No Node information yet"]}`,
+		},
+		"red when Docker is already unreachable before the first host reading": {
+			scene: func(s *seam) {
+				s.host.set(nodeinfo.Snapshot{})
+				s.docker.change(func(d *fakeDocker) { d.down = errors.New("connection refused") })
+			},
+			want: `{"level":"down","reason_details":[{"kind":"docker_unreachable","level":"down","message":"Docker unreachable: connection refused"}],"reasons":["Docker unreachable: connection refused"]}`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -297,7 +304,11 @@ func TestBeforeTheFirstHostReadingTheNodeEndpointHasNoHost(t *testing.T) {
 		"name": "node",
 		"ip": "127.0.0.1",
 		"arch": "`+runtime.GOARCH+`",
-		"status": {"level": "off", "reasons": ["No Node information yet"]},
+		"status": {
+			"level": "warn",
+			"reasons": ["Can't read the Node: read stat: permission denied"],
+			"reason_details": [{"kind": "host_read", "level": "warn", "message": "Can't read the Node: read stat: permission denied"}]
+		},
 		"host_error": "read stat: permission denied",
 		"docker": {"reachable": true, "version": "27.3.1", "containers": {"running": 1, "total": 2, "unhealthy": 0}}
 	}`)

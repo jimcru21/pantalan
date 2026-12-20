@@ -383,8 +383,8 @@ describe("the Node's Usage tab", () => {
     };
   }
 
-  it("is a tab of the Overview charting CPU, memory, load and each disk", async () => {
-    const { user, calls } = renderApp("/", { api: nodeApi({ "1h": hour }) });
+  it("is a tab of Node inventory charting CPU, memory, load and each disk", async () => {
+    const { user, calls } = renderApp("/nodes/node/inventory", { api: nodeApi({ "1h": hour }) });
 
     await user.click(await screen.findByRole("tab", { name: "Usage" }));
 
@@ -404,8 +404,19 @@ describe("the Node's Usage tab", () => {
     expect(screen.queryByRole("region", { name: "Crashes" })).not.toBeInTheDocument();
   });
 
+  it("focuses the requested disk chart after Usage loads", async () => {
+    renderApp("/nodes/node/inventory?tab=usage#disk-%2Fvar%2Flib%2Fdocker", {
+      api: nodeApi({ "1h": hour }),
+    });
+
+    const disk = await screen.findByRole("region", { name: "Disk /var/lib/docker" });
+    expect(disk.parentElement).toHaveFocus();
+  });
+
   it("switches range and stays on the tab", async () => {
-    const { user, calls } = renderApp("/?tab=usage", { api: nodeApi({ "1h": hour, "24h": day }) });
+    const { user, calls } = renderApp("/nodes/node/inventory?tab=usage", {
+      api: nodeApi({ "1h": hour, "24h": day }),
+    });
     const range = await screen.findByRole("group", { name: "Range" });
 
     await user.click(within(range).getByRole("button", { name: "24 h" }));
@@ -414,10 +425,14 @@ describe("the Node's Usage tab", () => {
     expect(calls.map((c) => c.path)).toContain("/api/v1/node/usage?range=24h");
     expect(new URLSearchParams(window.location.search).get("tab")).toBe("usage");
     expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("tab", { name: "Containers" }));
+    await user.click(screen.getByRole("tab", { name: "Usage" }));
+    expect((await chart("Load")).region).toHaveTextContent("Average 0.20, highest 0.20");
   });
 
   it("says nothing is recorded yet before the first point", async () => {
-    renderApp("/?tab=usage", {
+    renderApp("/nodes/node/inventory?tab=usage", {
       api: nodeApi({ "1h": { ...hour, buckets: nodeBuckets(60, 60, {}) } }),
     });
 

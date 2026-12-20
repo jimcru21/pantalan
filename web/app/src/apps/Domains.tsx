@@ -1,4 +1,5 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useLocation } from "react-router";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
 import {
   AuthorityCloudflareOriginCA,
@@ -161,6 +162,16 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
   // sslip.io resolves <name>.<ip>.sslip.io to <ip>, so a test domain at
   // the Public IP of the App's App Node needs no DNS setup.
   const ip = app.serving_public_ip;
+  const { hash } = useLocation();
+  const focusDNSTarget = useCallback(
+    (target: HTMLParagraphElement | null) => {
+      if (target && hash === "#dns-target") {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView?.({ block: "start" });
+      }
+    },
+    [hash],
+  );
 
   function addDomain(json: AddDomainRequest) {
     add.mutate(json, {
@@ -207,7 +218,7 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         (d) =>
           ![DNSRecordManaged, DNSRecordConflict, DNSRecordFailed].includes(d.dns_record.status),
       ),
-      note: `Point their A records at ${ip ? `${ip}, ` : ""}the Public IP of the App Node.`,
+      note: "Set these Domains' A records where you manage DNS.",
     },
   ].filter((g) => g.domains.length > 0);
 
@@ -215,6 +226,21 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
     <Panel title="Domains">
       {app.domains.length > 0 ? (
         <div className="grid gap-7 p-4">
+          <p
+            id="dns-target"
+            tabIndex={-1}
+            ref={focusDNSTarget}
+            className="m-0 text-meta text-muted-foreground"
+          >
+            {ip ? (
+              <>
+                Expected DNS target: <span className="font-mono text-code">{ip}</span>, the Public
+                IP of the App Node serving this App.
+              </>
+            ) : (
+              "Expected DNS target: the Public IP of the App Node serving this App. Pantalan hasn't read that address yet."
+            )}
+          </p>
           <RouteMap app={app} port={port} />
           {groups.map((g) => (
             <section key={g.title} aria-label={g.title} className="grid gap-1.5">

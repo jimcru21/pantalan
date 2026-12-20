@@ -7,6 +7,7 @@ import { request } from "@/api/client";
 import type { Project } from "@/api/generated/domain";
 import type { NewProject, ProjectSettings } from "@/api/generated/httpapi";
 import { projectPaths } from "@/api/paths";
+import { useKeptError } from "@/api/read";
 
 export const projectKeys = {
   list: ["projects"] as const,
@@ -21,14 +22,16 @@ export function useProjects({ enabled = true }: { enabled?: boolean } = {}) {
   });
 }
 
-/**
- * Names a Project by ID from the Projects list, asked for only when
- * enabled; "…" until the list is read, "" if it hasn't the Project.
- */
+/** Names a Project when known; otherwise identifies it by ID and explains why. */
 export function useProjectName({ enabled = true }: { enabled?: boolean } = {}) {
-  const { data } = useProjects({ enabled });
-  // "…" while the list loads.
-  return (id: string) => (data ? (data.find((p) => p.id === id)?.name ?? "") : "…");
+  const { data, error } = useKeptError(useProjects({ enabled }));
+  return (id: string) => {
+    const project = data?.find((p) => p.id === id);
+    if (project) return error ? `${project.name} (last known)` : project.name;
+    if (error) return `Project ${id} (name unavailable)`;
+    if (data) return `Project ${id} (not found)`;
+    return `Project ${id} (loading name…)`;
+  };
 }
 
 /**

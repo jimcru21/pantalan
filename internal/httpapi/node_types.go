@@ -147,6 +147,15 @@ type NodeStatus struct {
 	Level StatusLevel `json:"level"`
 	// Reasons are one line each: what is wrong, or "Healthy".
 	Reasons []string `json:"reasons"`
+	// ReasonDetails are the actionable reasons and their individual severity.
+	ReasonDetails []NodeReason `json:"reason_details,omitempty"`
+}
+
+type NodeReason struct {
+	Kind     string      `json:"kind" tstype:"'host_read' | 'disk' | 'memory' | 'docker_unreachable' | 'container' | 'docker_warning'"`
+	Level    StatusLevel `json:"level"`
+	Message  string      `json:"message"`
+	Resource string      `json:"resource,omitempty"`
 }
 
 // StatusLevel is the status dot's colour.
@@ -276,6 +285,15 @@ type NodeContainer struct {
 	Stats *ContainerStats `json:"stats,omitempty"`
 }
 
+// NodeContainerPage is GET /api/v1/node/containers with ?page=.
+// Total counts all containers matching the query, not just this page.
+type NodeContainerPage struct {
+	Items    []NodeContainer `json:"items"`
+	Total    int             `json:"total"`
+	Page     int             `json:"page"`
+	PageSize int             `json:"page_size"`
+}
+
 // ContainerPort is one of a container's ports; IP and PublicPort are
 // missing when it isn't published.
 type ContainerPort struct {
@@ -311,6 +329,15 @@ type NodeImage struct {
 	Created string   `json:"created"` // RFC 3339
 	// InUse is whether a container, running or not, uses it.
 	InUse bool `json:"in_use"`
+}
+
+// NodeImagePage is GET /api/v1/node/images with ?page=.
+// Total counts all images matching the query, not just this page.
+type NodeImagePage struct {
+	Items    []NodeImage `json:"items"`
+	Total    int         `json:"total"`
+	Page     int         `json:"page"`
+	PageSize int         `json:"page_size"`
 }
 
 // NodeDockerInfo is GET /api/v1/node/docker: the engine and its disk

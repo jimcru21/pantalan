@@ -7,6 +7,10 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+- Move Docker details from the Overview to Node inventory. Search and
+  filter Containers and Images, browse 25 results per page, and sort
+  Images by size.
+
 ## [0.12.0] - 2026-12-20
 
 Manage each Node's Firewall from the Dashboard. The Dashboard also

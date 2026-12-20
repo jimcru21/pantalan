@@ -35,7 +35,11 @@ func TestAnAddedNodeShowsItsStatusAndCurrentCPUMemoryAndDiskByTheFirstNodesRule(
 	full := sample(30, true, 6)
 	full.Disk.Free = 5 * gib
 	agent.host.set(nodeinfo.Snapshot{History: []nodeinfo.Sample{full}})
-	s.nodeInList(id, `{"id": "`+id+`", "status": {"level": "warn", "reasons": ["Disk / has under 10% free"]}}`)
+	s.nodeInList(id, `{"id": "`+id+`", "status": {
+		"level": "warn",
+		"reasons": ["Disk / has under 10% free"],
+		"reason_details": [{"kind": "disk", "level": "warn", "message": "Disk / has under 10% free", "resource": "/"}]
+	}}`)
 }
 
 // fillDisk leaves the added Node's / with 5 GiB free of 100, a warning;

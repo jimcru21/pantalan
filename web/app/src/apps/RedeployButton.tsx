@@ -13,12 +13,14 @@ export function RedeployButton({
   appId,
   deploymentId,
   revision,
+  label = `Redeploy this ${revision.toLowerCase()}`,
   className = buttonClass.small,
   stay = false,
 }: {
   appId: string;
   deploymentId: string;
   revision: "Commit" | "Digest";
+  label?: string;
   className?: string;
   stay?: boolean;
 }) {
@@ -49,7 +51,7 @@ export function RedeployButton({
         className={`${className} disabled:cursor-default disabled:opacity-70`}
       >
         {deploy.isPending && <Spinner />}
-        {deploy.isPending ? "Redeploying…" : `Redeploy this ${revision.toLowerCase()}`}
+        {deploy.isPending ? "Redeploying…" : label}
       </button>
     </span>
   );

@@ -89,7 +89,7 @@ func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, 
 		if n.Role == domain.NodeRoleApp {
 			item.PublicIP = cmp.Or(n.PublicIPOverride, read.PublicIP)
 		}
-		item.Status = NodeStatus{Level: StatusLevel(st.Level), Reasons: st.Reasons}
+		item.Status = nodeStatus(st)
 		item.Host, item.HostError = addedHostInfo(n, read)
 		dockerVersion = read.DockerVersion
 	default:

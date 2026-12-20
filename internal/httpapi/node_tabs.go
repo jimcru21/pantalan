@@ -1,8 +1,13 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,23 +60,112 @@ func (h *handler) dockerUnreachable(w http.ResponseWriter, err error) {
 	h.writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: "Docker unreachable: " + err.Error()})
 }
 
+const inventoryPageSize = 25
+
+type inventoryQuery struct {
+	page           int
+	q, state, sort string
+}
+
+func parseInventoryQuery(rawQuery string, states ...string) (inventoryQuery, error) {
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		// ParseQuery drops malformed values, including a malformed page.
+		for param := range strings.SplitSeq(rawQuery, "&") {
+			name, _, _ := strings.Cut(param, "=")
+			if name, _ := url.QueryUnescape(name); name == "page" {
+				return inventoryQuery{}, fmt.Errorf("%w: malformed inventory query", domain.ErrInvalid)
+			}
+		}
+	}
+	pages, paged := values["page"]
+	if !paged {
+		return inventoryQuery{}, nil
+	}
+	page, err := strconv.Atoi(pages[0])
+	if err != nil || page < 1 || len(pages) != 1 {
+		return inventoryQuery{}, domain.InvalidField("page", "page must be a positive integer")
+	}
+	state := values.Get("state")
+	if state != "" && !slices.Contains(states, state) {
+		return inventoryQuery{}, domain.InvalidField("state", "state must be one of: "+strings.Join(states, ", "))
+	}
+	return inventoryQuery{
+		page: page, q: strings.ToLower(strings.TrimSpace(values.Get("q"))), state: state, sort: values.Get("sort"),
+	}, nil
+}
+
+func inventoryPage[T any](items []T, page int) ([]T, int) {
+	if len(items) == 0 {
+		return items, 1
+	}
+	page = min(page, (len(items)-1)/inventoryPageSize+1)
+	start := (page - 1) * inventoryPageSize
+	return items[start:min(start+inventoryPageSize, len(items))], page
+}
+
 func (h *handler) nodeContainers(w http.ResponseWriter, r *http.Request) {
+	query, err := parseInventoryQuery(r.URL.RawQuery, "running", "not-running", "trouble")
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
 	ctx := r.Context()
 	n := h.readNode(ctx, reuseDockerSummary)
 	if n.dockerErr != nil {
 		h.dockerUnreachable(w, n.dockerErr)
 		return
 	}
-	names := h.appNames(ctx, n.docker.Containers)
+	containers := n.docker.Containers
+	total := len(containers)
+	page := query.page
+	var names map[string]string
+	if page == 0 {
+		names = h.appNames(ctx, containers)
+	} else {
+		var matches []nodeinfo.Container
+		for _, c := range containers {
+			switch query.state {
+			case "running":
+				if !c.Running() {
+					continue
+				}
+			case "not-running":
+				if c.Running() {
+					continue
+				}
+			case "trouble":
+				if service.ContainerTrouble(c.State, c.HealthStatus()) == "" {
+					continue
+				}
+			}
+			if query.q == "" || strings.Contains(strings.ToLower(c.Name()), query.q) ||
+				strings.Contains(strings.ToLower(c.Image), query.q) || strings.Contains(strings.ToLower(c.ID), query.q) {
+				matches = append(matches, c)
+			}
+		}
+		slices.SortFunc(matches, func(a, b nodeinfo.Container) int {
+			if a.Created != b.Created {
+				return cmp.Compare(b.Created, a.Created)
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		total = len(matches)
+		containers, page = inventoryPage(matches, page)
+		names = h.pageAppNames(ctx, containers)
+	}
 	var running []string
-	for _, c := range n.docker.Containers {
+	for _, c := range containers {
 		if c.Running() {
 			running = append(running, c.ID)
 		}
 	}
-	stats := h.deps.Docker.Stats(ctx, n.docker.APIVersion, running)
-	out := []NodeContainer{}
-	for _, c := range n.docker.Containers {
+	var stats map[string]nodeinfo.ContainerStats
+	if page == 0 || len(running) > 0 {
+		stats = h.deps.Docker.Stats(ctx, n.docker.APIVersion, running)
+	}
+	out := make([]NodeContainer, 0, len(containers))
+	for _, c := range containers {
 		ctr := NodeContainer{
 			ID:      c.ID,
 			Name:    c.Name(),
@@ -80,9 +174,9 @@ func (h *handler) nodeContainers(w http.ResponseWriter, r *http.Request) {
 			State:   c.State,
 			Health:  c.HealthStatus(),
 			Status:  c.Status,
-			Trouble: service.ContainerTrouble(c.State, c.HealthStatus()),
 			Ports:   ports(c.Ports),
 		}
+		ctr.Trouble = service.ContainerTrouble(ctr.State, ctr.Health)
 		if id, ok := c.Labels[domain.AppLabel]; ok {
 			ctr.App = &ContainerApp{ID: id, Name: names[id]}
 		}
@@ -90,6 +184,10 @@ func (h *handler) nodeContainers(w http.ResponseWriter, r *http.Request) {
 			ctr.Stats = containerStats(s)
 		}
 		out = append(out, ctr)
+	}
+	if page != 0 {
+		h.writeJSON(w, http.StatusOK, NodeContainerPage{Items: out, Total: total, Page: page, PageSize: inventoryPageSize})
+		return
 	}
 	h.writeJSON(w, http.StatusOK, out)
 }
@@ -104,6 +202,15 @@ func containerStats(s nodeinfo.ContainerStats) *ContainerStats {
 }
 
 func (h *handler) nodeImages(w http.ResponseWriter, r *http.Request) {
+	query, err := parseInventoryQuery(r.URL.RawQuery, "unused")
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if query.sort != "" && query.sort != "size" {
+		h.writeError(w, domain.InvalidField("sort", "sort must be size"))
+		return
+	}
 	ctx := r.Context()
 	n := h.readNode(ctx, freshDockerSummary)
 	var images []nodeinfo.Image
@@ -118,7 +225,33 @@ func (h *handler) nodeImages(w http.ResponseWriter, r *http.Request) {
 	for _, c := range n.docker.Containers {
 		used[c.ImageID] = true
 	}
-	out := []NodeImage{}
+	page := query.page
+	total := len(images)
+	if page != 0 {
+		var matches []nodeinfo.Image
+		for _, img := range images {
+			if query.state == "unused" && used[img.ID] {
+				continue
+			}
+			if query.q == "" || strings.Contains(strings.ToLower(img.ID), query.q) ||
+				slices.ContainsFunc(img.RepoTags, func(tag string) bool { return strings.Contains(strings.ToLower(tag), query.q) }) {
+				matches = append(matches, img)
+			}
+		}
+		slices.SortFunc(matches, func(a, b nodeinfo.Image) int {
+			primaryA, primaryB := a.Created, b.Created
+			if query.sort == "size" {
+				primaryA, primaryB = a.Size, b.Size
+			}
+			if primaryA != primaryB {
+				return cmp.Compare(primaryB, primaryA)
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		total = len(matches)
+		images, page = inventoryPage(matches, page)
+	}
+	out := make([]NodeImage, 0, len(images))
 	for _, img := range images {
 		tags := img.RepoTags
 		if tags == nil {
@@ -131,6 +264,10 @@ func (h *handler) nodeImages(w http.ResponseWriter, r *http.Request) {
 			Created: time.Unix(img.Created, 0).UTC().Format(time.RFC3339),
 			InUse:   used[img.ID],
 		})
+	}
+	if page != 0 {
+		h.writeJSON(w, http.StatusOK, NodeImagePage{Items: out, Total: total, Page: page, PageSize: inventoryPageSize})
+		return
 	}
 	h.writeJSON(w, http.StatusOK, out)
 }
@@ -207,6 +344,29 @@ func (s *sharedDiskUsage) get(ctx context.Context, docker NodeDocker, apiVersion
 	}
 	s.last = &du
 	return du, nil
+}
+
+// pageAppNames only looks up Apps whose containers made it onto the page.
+func (h *handler) pageAppNames(ctx context.Context, cs []nodeinfo.Container) map[string]string {
+	if h.deps.Apps == nil {
+		return nil
+	}
+	var names map[string]string
+	for _, c := range cs {
+		id, appContainer := c.Labels[domain.AppLabel]
+		if _, known := names[id]; !appContainer || known {
+			continue
+		}
+		if names == nil {
+			names = make(map[string]string)
+		}
+		app, err := h.deps.Apps.Get(ctx, id)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			h.deps.Log.Warn("look up app for the containers tab", "app", id, "err", err)
+		}
+		names[id] = app.Name
+	}
+	return names
 }
 
 // appNames maps App IDs to names, when any container is an App's.

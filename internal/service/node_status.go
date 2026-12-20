@@ -30,8 +30,28 @@ const (
 // NodeStatus is the Node's level and its reasons, one line each: what is
 // wrong, or "Healthy".
 type NodeStatus struct {
-	Level   NodeLevel
-	Reasons []string
+	Level         NodeLevel
+	Reasons       []string
+	ReasonDetails []NodeReason
+}
+
+type NodeReasonKind string
+
+const (
+	NodeReasonHostRead          NodeReasonKind = "host_read"
+	NodeReasonDisk              NodeReasonKind = "disk"
+	NodeReasonMemory            NodeReasonKind = "memory"
+	NodeReasonDockerUnreachable NodeReasonKind = "docker_unreachable"
+	NodeReasonContainer         NodeReasonKind = "container"
+	NodeReasonDockerWarning     NodeReasonKind = "docker_warning"
+)
+
+// NodeReason carries the severity and identity of one actionable problem.
+type NodeReason struct {
+	Kind     NodeReasonKind
+	Level    NodeLevel
+	Message  string
+	Resource string // filesystem path or container name
 }
 
 // NodeReading is the Node as its status is judged: the host's latest
@@ -66,38 +86,41 @@ type NodeContainer struct {
 	Health string
 }
 
-// Status is the Node's status as r reads it: grey until the host has a
-// sample; amber when a disk the panel shows or memory runs under 10 %
-// free, when the latest host read failed, for a container that is
-// unhealthy or restarting and for each warning Docker reports; red,
+// Status is the Node's status as r reads it: grey while waiting for the
+// first host sample unless a read fails; amber when a displayed disk or
+// memory runs under 10 % free, when the latest host read failed, when a
+// container is unhealthy or restarting and for each warning Docker reports; red,
 // first, when Docker is unreachable. The thresholds are fixed in v1.
 func (r NodeReading) Status() NodeStatus {
-	if !r.Sampled {
+	if !r.Sampled && r.HostErr == "" && r.DockerErr == "" {
 		return NodeStatus{Level: NodeOff, Reasons: []string{"No Node information yet"}}
 	}
 	st := NodeStatus{Level: NodeOK}
+	if r.DockerErr != "" {
+		st.addReason(NodeDown, NodeReasonDockerUnreachable, "Docker unreachable: "+r.DockerErr, "")
+	}
 	if r.HostErr != "" {
-		st.warn("Can't read the Node, so this is older data: " + r.HostErr)
+		message := "Can't read the Node: "
+		if r.Sampled {
+			message = "Can't read the Node, so this is older data: "
+		}
+		st.addReason(NodeWarn, NodeReasonHostRead, message+r.HostErr, "")
 	}
 	for _, disk := range r.Disks {
 		if underTenth(disk.Free, disk.Total) {
-			st.warn("Disk " + disk.Path + " has under 10% free")
+			st.addReason(NodeWarn, NodeReasonDisk, "Disk "+disk.Path+" has under 10% free", disk.Path)
 		}
 	}
 	if underTenth(r.MemoryAvailable, r.MemoryTotal) {
-		st.warn("Memory has under 10% available")
-	}
-	if r.DockerErr != "" {
-		st.Level = NodeDown
-		st.Reasons = append([]string{"Docker unreachable: " + r.DockerErr}, st.Reasons...)
+		st.addReason(NodeWarn, NodeReasonMemory, "Memory has under 10% available", "")
 	}
 	for _, c := range r.Containers {
 		if trouble := ContainerTrouble(c.State, c.Health); trouble != "" {
-			st.warn("Container " + c.Name + " is " + trouble)
+			st.addReason(NodeWarn, NodeReasonContainer, "Container "+c.Name+" is "+trouble, c.Name)
 		}
 	}
 	for _, w := range r.DockerWarnings {
-		st.warn("Docker: " + w)
+		st.addReason(NodeWarn, NodeReasonDockerWarning, "Docker: "+w, "")
 	}
 	if len(st.Reasons) == 0 {
 		st.Reasons = []string{"Healthy"}
@@ -105,12 +128,12 @@ func (r NodeReading) Status() NodeStatus {
 	return st
 }
 
-// warn turns the status amber for reason, unless it is red.
-func (s *NodeStatus) warn(reason string) {
+func (s *NodeStatus) addReason(level NodeLevel, kind NodeReasonKind, message, resource string) {
 	if s.Level != NodeDown {
-		s.Level = NodeWarn
+		s.Level = level
 	}
-	s.Reasons = append(s.Reasons, reason)
+	s.Reasons = append(s.Reasons, message)
+	s.ReasonDetails = append(s.ReasonDetails, NodeReason{Kind: kind, Level: level, Message: message, Resource: resource})
 }
 
 // ContainerTrouble is what is wrong with a container in Docker's state

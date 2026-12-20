@@ -1,7 +1,6 @@
-// The overview's tabs. UI SDK mounts only the open tab's panel, and each
-// panel owns its query, so only the open tab is fetched and polled.
-import type { ReactNode } from "react";
-import { Link } from "react-router";
+// UI SDK mounts only the open tab's panel, so only that tab is fetched and polled.
+import { useCallback, useState, type ReactNode } from "react";
+import { Link, useLocation, useSearchParams } from "react-router";
 import type { ContainerPort, NodeContainer, NodeEvent } from "@/api/generated/httpapi";
 import {
   isDockerUnreachable,
@@ -24,30 +23,38 @@ import {
   formatUTCDate,
   formatUTCTime,
 } from "@/lib/format";
+import { InventoryFilters, InventoryResults, InventorySelect } from "./InventoryControls";
 
-/** The Overview's tabs, by name. */
-export type NodeTab = "containers" | "images" | "docker" | "events" | "usage";
-
-const tabs: { value: NodeTab; label: string; panel: () => ReactNode }[] = [
+const tabs = [
   { value: "containers", label: "Containers", panel: ContainersTab },
   { value: "images", label: "Images", panel: ImagesTab },
   { value: "docker", label: "Docker", panel: DockerTab },
   { value: "events", label: "Events", panel: EventsTab },
   { value: "usage", label: "Usage", panel: UsageTab },
-];
+] as const;
 
-/** The tabs, open on `open`; the page keeps it, so a fix elsewhere can open the Docker tab. */
-export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTab) => void }) {
+function tabParams(params: URLSearchParams, tab: string) {
+  const next = new URLSearchParams(params);
+  if (tab === "containers") next.delete("tab");
+  else next.set("tab", tab);
+  return next;
+}
+
+export function NodeTabs() {
+  const [params, setParams] = useSearchParams();
+  const open = tabs.find(({ value }) => value === params.get("tab"))?.value ?? "containers";
   return (
     <Tabs
       id="docker"
       value={open}
-      onValueChange={(tab) => tab && onOpen(tab as NodeTab)}
+      onValueChange={(tab) => {
+        if (tab && tab !== open) setParams(tabParams(params, tab), { replace: true });
+      }}
       className="min-w-0 gap-3"
     >
       <TabsList
         variant="line"
-        aria-label="Node overview tabs"
+        aria-label="Node inventory tabs"
         className="h-auto w-full justify-start gap-1 overflow-x-auto border-b p-0 max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]"
       >
         {tabs.map(({ value, label }) => (
@@ -70,81 +77,127 @@ export function NodeTabs({ open, onOpen }: { open: NodeTab; onOpen: (tab: NodeTa
 }
 
 function ContainersTab() {
-  const query = useNodeContainers();
+  const [params] = useSearchParams();
+  const q = params.get("q") ?? "";
+  const requestedState = params.get("state");
+  const state =
+    requestedState === "trouble" || requestedState === "running" || requestedState === "not-running"
+      ? requestedState
+      : "";
+  return <ContainersInventory key={JSON.stringify([q, state])} q={q} state={state} />;
+}
+
+function ContainersInventory({ q, state }: { q: string; state: string }) {
+  const [filters, setFilters] = useState({ page: 1, q, state });
+  const query = useNodeContainers(filters);
   const { data, error } = query;
-  if (isDockerUnreachable(error)) return <DockerUnreachable error={error!} />;
-  if (error && !data) return <ReadError query={query} what="the containers" every="5 s" part />;
   return (
     <>
-      <ReadError query={query} what="the containers" every="5 s" part />
-      <Table
-        // What's checked most first, so it stays in view: Image and Ports scroll off first.
-        head={[
-          "Name",
-          "State",
-          { label: "CPU", num: true },
-          { label: "Memory", num: true },
-          "Uptime",
-          "Image",
-          "Ports",
-        ]}
-        empty={
-          !data ? <Loading what="containers" /> : data.length === 0 && "No containers on this Node."
-        }
+      <InventoryFilters
+        searchLabel="Search containers"
+        search={filters.q}
+        onSearch={(q) => setFilters({ ...filters, q, page: 1 })}
       >
-        {data?.map((c) => {
-          const running = c.state === "running";
-          return (
-            <tr key={c.id}>
-              <Td>
-                <span
-                  title={c.name}
-                  className="inline-block max-w-[18rem] truncate align-bottom font-mono text-code font-medium"
-                >
-                  {c.name}
-                </span>
-                {/* An App's container links to it; with no name, its App is gone. */}
-                {c.app &&
-                  (c.app.name ? (
-                    <Link
-                      to={`/apps/${encodeURIComponent(c.app.id)}`}
-                      title="Pantalan App"
-                      className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary no-underline hover:underline"
-                    >
-                      {c.app.name}
-                    </Link>
-                  ) : (
-                    <span
-                      title={`App ${c.app.id}, deleted`}
-                      className="ml-1.5 inline-block rounded-full bg-secondary px-1.75 py-px align-[1px] text-2xs font-semibold text-muted-foreground"
-                    >
-                      Deleted App
-                    </span>
-                  ))}
-              </Td>
-              <Td bad={c.trouble !== undefined}>
-                {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
-              </Td>
-              <Td num>{c.stats?.cpu === undefined ? "–" : formatPercentTenths(c.stats.cpu)}</Td>
-              <Td num>{memory(c)}</Td>
-              <Td>{running ? uptime(c.status) : "–"}</Td>
-              <Td mono>
-                <span title={c.image} className="inline-block max-w-[14rem] truncate align-bottom">
-                  {c.image}
-                </span>
-              </Td>
-              <Td mono>
-                <span
-                  title={formatPorts(c.ports)}
-                  className="inline-block max-w-[16rem] truncate align-bottom"
-                >
-                  {formatPorts(c.ports)}
-                </span>
-              </Td>
-            </tr>
-          );
-        })}
-      </Table>
+        <InventorySelect
+          label="Container state"
+          value={filters.state}
+          onChange={(state) => setFilters({ ...filters, state, page: 1 })}
+          options={[
+            ["", "All states"],
+            ["running", "Running"],
+            ["not-running", "Not running"],
+            ["trouble", "Trouble"],
+          ]}
+        />
+      </InventoryFilters>
+      <InventoryResults
+        label="Containers"
+        query={query}
+        every="5 s"
+        onPageChange={(page) => setFilters({ ...filters, page })}
+        unavailable={error && isDockerUnreachable(error) && <DockerUnreachable error={error} />}
+      >
+        <Table
+          label="Containers"
+          // What's checked most first, so it stays in view: Image and Ports scroll off first.
+          head={[
+            "Name",
+            "State",
+            { label: "CPU", num: true },
+            { label: "Memory", num: true },
+            "Uptime",
+            "Image",
+            "Ports",
+          ]}
+          empty={
+            !data ? (
+              <Loading what="containers" />
+            ) : !data.total ? (
+              filters.q.trim() || filters.state ? (
+                "No containers match your filters."
+              ) : (
+                "No containers on this Node."
+              )
+            ) : null
+          }
+        >
+          {data?.items.map((c) => {
+            const running = c.state === "running";
+            return (
+              <tr key={c.id}>
+                <Td>
+                  <span
+                    title={c.name}
+                    className="inline-block max-w-[18rem] truncate align-bottom font-mono text-code font-medium"
+                  >
+                    {c.name}
+                  </span>
+                  {/* An App's container links to it; with no name, its App is gone. */}
+                  {c.app &&
+                    (c.app.name ? (
+                      <Link
+                        to={`/apps/${encodeURIComponent(c.app.id)}`}
+                        title="Pantalan App"
+                        className="ml-1.5 inline-block rounded-full bg-accent px-1.75 py-px align-[1px] text-2xs font-semibold text-primary no-underline hover:underline"
+                      >
+                        {c.app.name}
+                      </Link>
+                    ) : (
+                      <span
+                        title={`App ${c.app.id}, deleted`}
+                        className="ml-1.5 inline-block rounded-full bg-secondary px-1.75 py-px align-[1px] text-2xs font-semibold text-muted-foreground"
+                      >
+                        Deleted App
+                      </span>
+                    ))}
+                </Td>
+                <Td bad={c.trouble !== undefined}>
+                  {running ? ["running", c.health].filter(Boolean).join(" · ") : c.status}
+                </Td>
+                <Td num>{c.stats?.cpu === undefined ? "–" : formatPercentTenths(c.stats.cpu)}</Td>
+                <Td num>{memory(c)}</Td>
+                <Td>{running ? uptime(c.status) : "–"}</Td>
+                <Td mono>
+                  <span
+                    title={c.image}
+                    className="inline-block max-w-[14rem] truncate align-bottom"
+                  >
+                    {c.image}
+                  </span>
+                </Td>
+                <Td mono>
+                  <span
+                    title={formatPorts(c.ports)}
+                    className="inline-block max-w-[16rem] truncate align-bottom"
+                  >
+                    {formatPorts(c.ports)}
+                  </span>
+                </Td>
+              </tr>
+            );
+          })}
+        </Table>
+      </InventoryResults>
     </>
   );
 }
@@ -174,31 +227,85 @@ function formatPorts(ports: ContainerPort[]): string {
 }
 
 function ImagesTab() {
-  const query = useNodeImages();
+  const [filters, setFilters] = useState({ page: 1, q: "", state: "", sort: "" });
+  const query = useNodeImages(filters);
   const { data, error } = query;
-  if (isDockerUnreachable(error)) return <DockerUnreachable error={error!} />;
-  if (error && !data) return <ReadError query={query} what="the images" every="30 s" part />;
   return (
     <>
-      <ReadError query={query} what="the images" every="30 s" part />
-      <Table
-        head={["Repository:tag", { label: "Size", num: true }, "Created", "In use"]}
-        empty={!data ? <Loading what="images" /> : data.length === 0 && "No images on this Node."}
+      <InventoryFilters
+        searchLabel="Search images"
+        search={filters.q}
+        onSearch={(q) => setFilters({ ...filters, q, page: 1 })}
       >
-        {data?.map((img) => (
-          <tr key={img.id}>
-            <Td mono>{img.tags.length ? img.tags.join(", ") : "<none>:<none>"}</Td>
-            <Td num>{formatBytes(img.size)}</Td>
-            <Td>{formatUTCDate(img.created)}</Td>
-            <Td>{img.in_use ? "In use" : <span className="text-muted-foreground">Unused</span>}</Td>
-          </tr>
-        ))}
-      </Table>
+        <InventorySelect
+          label="Image usage"
+          value={filters.state}
+          onChange={(state) => setFilters({ ...filters, state, page: 1 })}
+          options={[
+            ["", "All images"],
+            ["unused", "Unused"],
+          ]}
+        />
+        <InventorySelect
+          label="Image sort"
+          value={filters.sort}
+          onChange={(sort) => setFilters({ ...filters, sort, page: 1 })}
+          options={[
+            ["", "Newest"],
+            ["size", "Largest"],
+          ]}
+        />
+      </InventoryFilters>
+      <InventoryResults
+        label="Images"
+        query={query}
+        every="30 s"
+        onPageChange={(page) => setFilters({ ...filters, page })}
+        unavailable={error && isDockerUnreachable(error) && <DockerUnreachable error={error} />}
+      >
+        <Table
+          label="Images"
+          head={["Repository:tag", { label: "Size", num: true }, "Created", "In use"]}
+          empty={
+            !data ? (
+              <Loading what="images" />
+            ) : !data.total ? (
+              filters.q.trim() || filters.state ? (
+                "No images match your filters."
+              ) : (
+                "No images on this Node."
+              )
+            ) : null
+          }
+        >
+          {data?.items.map((img) => (
+            <tr key={img.id}>
+              <Td mono>{img.tags.length ? img.tags.join(", ") : "<none>:<none>"}</Td>
+              <Td num>{formatBytes(img.size)}</Td>
+              <Td>{formatUTCDate(img.created)}</Td>
+              <Td>
+                {img.in_use ? "In use" : <span className="text-muted-foreground">Unused</span>}
+              </Td>
+            </tr>
+          ))}
+        </Table>
+      </InventoryResults>
     </>
   );
 }
 
 function DockerTab() {
+  const [params] = useSearchParams();
+  const { hash } = useLocation();
+  const focusDiskUsage = useCallback(
+    (target: HTMLDivElement | null) => {
+      if (target && hash === "#disk-usage") {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView?.();
+      }
+    },
+    [hash],
+  );
   const query = useNodeDocker();
   const { data, error, refetch, isFetching } = query;
   if (error && !isFetching) {
@@ -263,44 +370,54 @@ function DockerTab() {
       >
         <Facts facts={facts} />
       </Panel>
-      <Panel
-        title="Disk usage"
-        action={du && <span className="text-muted-foreground">as of {formatLocalTime(du.at)}</span>}
-      >
-        {data.disk_usage_error ? (
-          <Alert>{data.disk_usage_error}</Alert>
-        ) : (
-          du && (
-            <Table
-              bare
-              head={[
-                "Kind",
-                { label: "Total", num: true },
-                { label: "Active", num: true },
-                { label: "Size", num: true },
-                { label: "Reclaimable", num: true },
-              ]}
-            >
-              {(
-                [
-                  ["Images", du.images],
-                  ["Containers", du.containers],
-                  ["Volumes", du.volumes],
-                  ["Build cache", du.build_cache],
-                ] as const
-              ).map(([kind, use]) => (
-                <tr key={kind}>
-                  <Td>{kind}</Td>
-                  <Td num>{formatCount(use.total)}</Td>
-                  <Td num>{formatCount(use.active)}</Td>
-                  <Td num>{formatBytes(use.size)}</Td>
-                  <Td num>{formatBytes(use.reclaimable)}</Td>
-                </tr>
-              ))}
-            </Table>
-          )
-        )}
-      </Panel>
+      <div id="disk-usage" tabIndex={-1} ref={focusDiskUsage} className="min-w-0">
+        <Panel
+          title="Disk usage"
+          action={
+            du && <span className="text-muted-foreground">as of {formatLocalTime(du.at)}</span>
+          }
+        >
+          {data.disk_usage_error ? (
+            <Alert>{data.disk_usage_error}</Alert>
+          ) : (
+            du && (
+              <Table
+                bare
+                head={[
+                  "Kind",
+                  { label: "Total", num: true },
+                  { label: "Active", num: true },
+                  { label: "Size", num: true },
+                  { label: "Reclaimable", num: true },
+                ]}
+              >
+                {(
+                  [
+                    ["Images", du.images],
+                    ["Containers", du.containers],
+                    ["Volumes", du.volumes],
+                    ["Build cache", du.build_cache],
+                  ] as const
+                ).map(([kind, use]) => (
+                  <tr key={kind}>
+                    <Td>
+                      {kind === "Images" ? (
+                        <Link to={`?${tabParams(params, "images")}`}>{kind}</Link>
+                      ) : (
+                        kind
+                      )}
+                    </Td>
+                    <Td num>{formatCount(use.total)}</Td>
+                    <Td num>{formatCount(use.active)}</Td>
+                    <Td num>{formatBytes(use.size)}</Td>
+                    <Td num>{formatBytes(use.reclaimable)}</Td>
+                  </tr>
+                ))}
+              </Table>
+            )
+          )}
+        </Panel>
+      </div>
     </>
   );
 }
@@ -371,6 +488,7 @@ function UsageTab() {
       range={range}
       onRange={setRange}
       memoryLine="the Node's memory"
+      memoryAnchor="memory"
       more={(u) => <NodeCharts buckets={u.buckets} step={u.step_seconds} />}
     />
   );

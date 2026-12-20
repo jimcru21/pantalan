@@ -151,15 +151,14 @@ export function anEventLog(fields: Partial<NodeEventLog> = {}): NodeEventLog {
   return { events: [anEvent()], ...fields };
 }
 
-/**
- * The endpoints the overview polls when it opens on its default tab: a
- * healthy Node with one container, no Apps, and one Project. Spread it and override what a test
- * cares about.
- */
+export function inventoryPage<T>(items: T[], { page = 1, total = items.length } = {}) {
+  return json({ items, page, total, page_size: 25 });
+}
+
 export function overviewApi(): Api {
   return {
     "GET /api/v1/node": () => json<Node>(aNode()),
-    "GET /api/v1/node/containers": () => json<NodeContainer[]>([aContainer()]),
+    "GET /api/v1/node/containers": () => inventoryPage([aContainer()]),
     "GET /api/v1/apps": () => json<AppListItem[]>([]),
     "GET /api/v1/projects": () => json<Project[]>([aProject()]),
   };

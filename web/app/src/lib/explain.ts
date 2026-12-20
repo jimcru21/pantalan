@@ -41,14 +41,27 @@ export function explainDeployError(error: string | undefined): Explained | undef
   return error ? deployErrors.find(([re]) => re.test(error))?.[1] : undefined;
 }
 
-const certificateErrors: [RegExp, string][] = [
-  [/DNS problem|NXDOMAIN|no valid A records/i, "Its DNS doesn't point at this Node yet."],
-  [/rateLimited|too many/i, "Let's Encrypt's rate limit was reached; it retries later."],
-  [
-    /timeout|connection refused|unauthorized|invalid response/i,
-    "Let's Encrypt couldn't reach this Node on port 80.",
-  ],
-];
+const certificateErrors = [
+  {
+    matches: /DNS problem|NXDOMAIN|no valid A records/i,
+    kind: "dns",
+    says: "Its DNS doesn't point at this Node yet.",
+  },
+  {
+    matches: /rateLimited|too many/i,
+    kind: "rate-limit",
+    says: "Let's Encrypt's rate limit was reached; it retries later.",
+  },
+  {
+    matches: /timeout|connection refused|unauthorized|invalid response/i,
+    kind: "http",
+    says: "Let's Encrypt couldn't reach this Node on port 80.",
+  },
+] as const;
+
+export function certificateProblem(error: string | undefined) {
+  return error ? certificateErrors.find(({ matches }) => matches.test(error)) : undefined;
+}
 
 const releaseCheckErrors: [RegExp, string][] = [
   [/rate limit/i, "GitHub's API rate limit was reached. Check again later."],
@@ -65,5 +78,5 @@ export function explainReleaseCheckError(error: string | undefined): string | un
 
 /** A failed Certificate's error in plain words; undefined for one not known here. */
 export function explainCertificateError(error: string | undefined): string | undefined {
-  return error ? certificateErrors.find(([re]) => re.test(error))?.[1] : undefined;
+  return certificateProblem(error)?.says;
 }

@@ -37,7 +37,7 @@ export function NameButton<T>({
 
   const submit = (event: FormEvent, close: () => void) => {
     event.preventDefault();
-    if (save.isPending) return;
+    if (save.isPending || !name.trim()) return;
     save.mutate(name, {
       onSuccess: (saved) => {
         close();
@@ -70,6 +70,7 @@ export function NameButton<T>({
                 {...c}
                 ref={input}
                 name="name"
+                required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 autoComplete="off"
@@ -82,7 +83,11 @@ export function NameButton<T>({
             <button type="button" onClick={close} className={buttonClass.secondary}>
               Cancel
             </button>
-            <button type="submit" disabled={save.isPending} className={buttonClass.primary}>
+            <button
+              type="submit"
+              disabled={save.isPending || !name.trim()}
+              className={buttonClass.primary}
+            >
               {save.isPending && <Spinner />}
               {submitLabel}
             </button>

@@ -534,6 +534,16 @@ export interface NodeStatus {
    * Reasons are one line each: what is wrong, or "Healthy".
    */
   reasons: string[];
+  /**
+   * ReasonDetails are the actionable reasons and their individual severity.
+   */
+  reason_details?: NodeReason[];
+}
+export interface NodeReason {
+  kind: 'host_read' | 'disk' | 'memory' | 'docker_unreachable' | 'container' | 'docker_warning';
+  level: StatusLevel;
+  message: string;
+  resource?: string;
 }
 /**
  * StatusLevel is the status dot's colour.
@@ -704,6 +714,16 @@ export interface NodeContainer {
   stats?: ContainerStats;
 }
 /**
+ * NodeContainerPage is GET /api/v1/node/containers with ?page=.
+ * Total counts all containers matching the query, not just this page.
+ */
+export interface NodeContainerPage {
+  items: NodeContainer[];
+  total: number /* int */;
+  page: number /* int */;
+  page_size: number /* int */;
+}
+/**
  * ContainerPort is one of a container's ports; IP and PublicPort are
  * missing when it isn't published.
  */
@@ -749,6 +769,16 @@ export interface NodeImage {
    * InUse is whether a container, running or not, uses it.
    */
   in_use: boolean;
+}
+/**
+ * NodeImagePage is GET /api/v1/node/images with ?page=.
+ * Total counts all images matching the query, not just this page.
+ */
+export interface NodeImagePage {
+  items: NodeImage[];
+  total: number /* int */;
+  page: number /* int */;
+  page_size: number /* int */;
 }
 /**
  * NodeDockerInfo is GET /api/v1/node/docker: the engine and its disk

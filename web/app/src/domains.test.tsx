@@ -666,10 +666,10 @@ describe("a Domain's DNS record", () => {
 });
 
 it("shows the Serving Public IP without claiming Origin CA DNS has switched", async () => {
-  renderApp("/apps/app7/domains", {
+  renderApp("/apps/app7/domains#dns-target", {
     api: appPageApi({
       ...app,
-      public_ip: "203.0.113.20",
+      public_ip: "203.0.113.21",
       serving_public_ip: "203.0.113.20",
       domains: [
         aDomain({
@@ -682,6 +682,10 @@ it("shows the Serving Public IP without claiming Origin CA DNS has switched", as
     }),
   });
   const panel = within(await screen.findByRole("region", { name: "Domains" }));
+  const dnsTarget = panel.getByText(/Expected DNS target:/);
+  expect(dnsTarget).toHaveTextContent("203.0.113.20");
+  expect(dnsTarget).not.toHaveTextContent("203.0.113.21");
+  expect(dnsTarget).toHaveFocus();
   expect(panel.getByTitle("The Public IP of the App Node serving this App")).toHaveTextContent(
     "203.0.113.20",
   );

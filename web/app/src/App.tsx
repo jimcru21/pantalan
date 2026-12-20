@@ -1,11 +1,18 @@
 import { useEffect, useLayoutEffect, useState, type ComponentType } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter, matchRoutes, Navigate, type RouteObject } from "react-router";
+import {
+  createBrowserRouter,
+  matchRoutes,
+  Navigate,
+  replace,
+  type RouteObject,
+} from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { retryUnlessAnswered } from "@/api/apps";
 import { onSignedOut } from "@/api/client";
 import { StreamsProvider } from "@/api/streams";
 import { buttonClass } from "@/components/form";
+import { nodeInventoryPath } from "@/lib/node-inventory";
 import { loginPath } from "@/lib/return-to";
 import { SignInPage } from "@/pages/SignInPage";
 import { NotFoundPage, Page, PagePending } from "@/shell/Page";
@@ -21,8 +28,19 @@ const loadDatabase = () => import("@/pages/DatabasePage");
 const loadNodeSetup = () => import("@/pages/AddBuildNodePage");
 
 const dashboardPages: RouteObject[] = [
-  { index: true, lazy: loadPage(() => import("@/pages/OverviewPage"), "OverviewPage") },
+  {
+    index: true,
+    loader: ({ request }) => {
+      const { search, searchParams, hash } = new URL(request.url);
+      return searchParams.has("tab") ? replace(`${nodeInventoryPath}${search}${hash}`) : null;
+    },
+    lazy: loadPage(() => import("@/pages/OverviewPage"), "OverviewPage"),
+  },
   { path: "nodes", lazy: loadPage(() => import("@/pages/NodesPage"), "NodesPage") },
+  {
+    path: nodeInventoryPath.slice(1),
+    lazy: loadPage(() => import("@/pages/NodeInventoryPage"), "NodeInventoryPage"),
+  },
   { path: "nodes/:nodeId", lazy: loadPage(() => import("@/pages/NodePage"), "NodePage") },
   { path: "nodes/:nodeId/setup", lazy: loadPage(loadNodeSetup, "NodeSetupPage") },
   { path: "nodes/:nodeId/setup-again", lazy: loadPage(loadNodeSetup, "SetUpAgainPage") },

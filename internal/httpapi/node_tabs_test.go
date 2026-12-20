@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,6 +16,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/httpapi"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/pantalan"
 )
 
 // The Node overview's tabs: one endpoint each.
@@ -86,6 +91,165 @@ func TestTheContainersEndpointListsEveryContainerWithItsAppAndStats(t *testing.T
 			"app": {"id": "no-such-app"}
 		}
 	]`)
+}
+
+func TestPagedContainersFilterByStateAndSearch(t *testing.T) {
+	s := newSeam(t)
+	healthyNode(s)
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{
+			{ID: "restart", Names: []string{"/web-restart"}, Created: 2, State: "restarting"},
+			{ID: "failed-health", Names: []string{"/web"}, Image: "example/worker:1", Created: 2, State: "running", Status: "Up (unhealthy)"},
+			{ID: "idle", Names: []string{"/web-idle"}, Created: 3, State: "exited"},
+			{ID: "ok", Names: []string{"/worker"}, Created: 1, State: "running", Status: "Up (healthy)"},
+		}
+	})
+	for _, tc := range []struct {
+		query string
+		ids   []string
+	}{
+		{"page=1&state=running&q=WORKER", []string{"failed-health", "ok"}},
+		{"page=1&state=not-running&q=WEB", []string{"idle", "restart"}},
+		{"page=1&state=trouble", []string{"failed-health", "restart"}},
+		{"page=1&q=HEALTH", []string{"failed-health"}},
+		{"page=9&q=missing", nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			page := readInventoryResponse[httpapi.NodeContainerPage](t, s, "containers?"+tc.query)
+			if page.Page != 1 || page.PageSize != 25 || page.Total != len(tc.ids) || page.Items == nil ||
+				!slices.Equal(containerIDs(page.Items), tc.ids) {
+				t.Errorf("page = %+v, want page 1 of size 25 with IDs %v", page, tc.ids)
+			}
+		})
+	}
+}
+
+type inventoryStatsDocker struct {
+	*fakeDocker
+	lastIDs []string
+}
+
+func (d *inventoryStatsDocker) Stats(ctx context.Context, version string, ids []string) map[string]nodeinfo.ContainerStats {
+	d.change(func(*fakeDocker) { d.lastIDs = slices.Clone(ids) })
+	return d.fakeDocker.Stats(ctx, version, ids)
+}
+
+type inventoryAppLookups struct {
+	pantalan.Store
+	mu  sync.Mutex
+	ids []string
+}
+
+func (a *inventoryAppLookups) GetApp(ctx context.Context, id string) (domain.App, error) {
+	a.mu.Lock()
+	a.ids = append(a.ids, id)
+	a.mu.Unlock()
+	return a.Store.GetApp(ctx, id)
+}
+
+func (a *inventoryAppLookups) takeIDs() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ids := a.ids
+	a.ids = nil
+	return ids
+}
+
+func TestPagedContainersClampAndOnlyEnrichSelectedPage(t *testing.T) {
+	s := newSeam(t)
+	app, err := s.apps.Create(t.Context(), domain.App{
+		ProjectID: s.project(), Name: "shop", RepoURL: "https://example.test/acme/shop.git", Port: 8080,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docker := &inventoryStatsDocker{fakeDocker: s.docker}
+	apps := &inventoryAppLookups{Store: s.edges.Store}
+	s.edges.Docker, s.edges.Store = docker, apps
+	s.restart()
+	apps.takeIDs()
+	healthyNode(s)
+
+	var original []string
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = nil
+		for i := 29; i >= 0; i-- {
+			id := fmt.Sprintf("c-%02d", i)
+			original = append(original, id)
+			c := nodeinfo.Container{ID: id, Created: 1, State: "running"}
+			switch i {
+			case 29:
+				c.Created = 2
+			case 24, 25:
+				c.Labels = map[string]string{domain.AppLabel: app.ID}
+			case 1:
+				c.State = "exited"
+				c.Labels = map[string]string{domain.AppLabel: "off-page-app"}
+			}
+			d.summary.Containers = append(d.summary.Containers, c)
+		}
+		d.stats = map[string]nodeinfo.ContainerStats{"c-24": {MemUsed: 42}}
+	})
+
+	last := readInventoryResponse[httpapi.NodeContainerPage](t, s, "containers?page=999")
+	wantLast := []string{"c-24", "c-25", "c-26", "c-27", "c-28"}
+	if last.Page != 2 || last.Total != 30 || last.PageSize != 25 || !slices.Equal(containerIDs(last.Items), wantLast) {
+		t.Fatalf("last page = %+v, want page 2 of size 25 with IDs %v", last, wantLast)
+	}
+	for _, c := range last.Items[:2] {
+		if c.App == nil || c.App.ID != app.ID || c.App.Name != "shop" {
+			t.Errorf("%s App = %+v, want shop", c.ID, c.App)
+		}
+	}
+	if c := last.Items[0]; c.Stats == nil || c.Stats.MemoryUsed != 42 {
+		t.Errorf("%s stats = %+v, want 42 bytes of memory", c.ID, c.Stats)
+	}
+	if got := apps.takeIDs(); !slices.Equal(got, []string{app.ID}) {
+		t.Errorf("looked up Apps %v, want only the selected page's one App", got)
+	}
+	docker.change(func(*fakeDocker) {
+		if !slices.Equal(docker.lastIDs, wantLast) {
+			t.Errorf("asked for stats of %v, want %v", docker.lastIDs, wantLast)
+		}
+	})
+
+	first := readInventoryResponse[httpapi.NodeContainerPage](t, s, "containers?page=1")
+	wantFirst := []string{"c-29"}
+	for i := 0; i < 24; i++ {
+		wantFirst = append(wantFirst, fmt.Sprintf("c-%02d", i))
+	}
+	if first.Page != 1 || !slices.Equal(containerIDs(first.Items), wantFirst) {
+		t.Errorf("first page IDs = %v, want %v", containerIDs(first.Items), wantFirst)
+	}
+	wantRunning := slices.Delete(slices.Clone(wantFirst), 2, 3) // c-01 is exited
+	docker.change(func(*fakeDocker) {
+		if !slices.Equal(docker.lastIDs, wantRunning) {
+			t.Errorf("asked for stats of %v, want only running containers on page 1: %v", docker.lastIDs, wantRunning)
+		}
+	})
+
+	all := readInventoryResponse[[]httpapi.NodeContainer](t, s, "containers?state=trouble&q=missing")
+	if got := containerIDs(all); !slices.Equal(got, original) {
+		t.Errorf("unpaged IDs = %v, want the unchanged Docker order %v", got, original)
+	}
+}
+
+func readInventoryResponse[T any](t *testing.T, s *seam, path string) T {
+	t.Helper()
+	got := s.inProcessGET(t.Context(), "/api/v1/node/"+path)
+	var result T
+	if err := json.Unmarshal([]byte(got.body), &result); got.status != http.StatusOK || err != nil {
+		t.Fatalf("GET %s = %d %q: %v", path, got.status, got.body, err)
+	}
+	return result
+}
+
+func containerIDs(containers []httpapi.NodeContainer) []string {
+	ids := make([]string, len(containers))
+	for i, c := range containers {
+		ids[i] = c.ID
+	}
+	return ids
 }
 
 func TestOverviewAndContainersShareOnlySuccessfulDockerSummaries(t *testing.T) {
@@ -185,6 +349,73 @@ func TestTheImagesEndpointListsTagsSizeCreationAndUse(t *testing.T) {
 		{"id": "sha256:pg", "tags": ["postgres:17", "postgres:latest"], "size": 471859200, "created": "2025-12-01T08:30:00Z", "in_use": true},
 		{"id": "sha256:dangling", "tags": [], "size": 12582912, "created": "2025-11-02T00:00:00Z", "in_use": false}
 	]`)
+}
+
+func TestPagedImagesFilterSearchAndSort(t *testing.T) {
+	s := newSeam(t)
+	healthyNode(s)
+	s.docker.change(func(d *fakeDocker) {
+		d.images = []nodeinfo.Image{
+			{ID: "sha256:z", RepoTags: []string{"other/worker:dev", "registry/worker:prod"}, Created: 9, Size: 40},
+			{ID: "sha256:bb", RepoTags: []string{"registry/worker:prod"}, Created: 4, Size: 128},
+			{ID: "sha256:a", Created: 9, Size: 40},
+			{ID: "sha256:pg", Created: 10, Size: 8},
+		}
+	})
+	for _, tc := range []struct {
+		query string
+		ids   []string
+	}{
+		{"page=1", []string{"sha256:pg", "sha256:a", "sha256:z", "sha256:bb"}},
+		{"page=1&sort=size", []string{"sha256:bb", "sha256:a", "sha256:z", "sha256:pg"}},
+		{"page=1&state=unused", []string{"sha256:a", "sha256:z"}},
+		{"page=1&state=unused&q=WORKER%3APROD", []string{"sha256:z"}},
+		{"page=1&q=SHA256%3APG", []string{"sha256:pg"}},
+		{"page=2&q=missing", nil},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			page := readInventoryResponse[httpapi.NodeImagePage](t, s, "images?"+tc.query)
+			if page.Page != 1 || page.PageSize != 25 || page.Total != len(tc.ids) || page.Items == nil ||
+				!slices.Equal(imageIDs(page.Items), tc.ids) {
+				t.Errorf("page = %+v, want page 1 of size 25 with IDs %v", page, tc.ids)
+			}
+		})
+	}
+	all := readInventoryResponse[[]httpapi.NodeImage](t, s, "images?state=unused&sort=size")
+	want := []string{"sha256:z", "sha256:bb", "sha256:a", "sha256:pg"}
+	if got := imageIDs(all); !slices.Equal(got, want) {
+		t.Errorf("unpaged IDs = %v, want the unchanged Docker order %v", got, want)
+	}
+}
+
+func imageIDs(images []httpapi.NodeImage) []string {
+	ids := make([]string, len(images))
+	for i, img := range images {
+		ids[i] = img.ID
+	}
+	return ids
+}
+
+func TestPagedInventoryDistinguishesInvalidQueriesFromAnUnreachableDaemon(t *testing.T) {
+	s := newSeam(t)
+	s.docker.change(func(d *fakeDocker) { d.down = errors.New("daemon stopped") })
+	for _, endpoint := range []string{"containers", "images"} {
+		for _, query := range []string{"page", "page=0", "page=-1", "page=1.5", "page=%ZZ", "page=1&page=2", "page=1&state=wrong"} {
+			path := "/api/v1/node/" + endpoint + "?" + query
+			got := s.inProcessGET(t.Context(), path)
+			if got.status != http.StatusBadRequest || strings.Contains(got.body, "Docker unreachable") {
+				t.Errorf("GET %s = %d %q, want query error (400)", path, got.status, got.body)
+			}
+		}
+		path := "/api/v1/node/" + endpoint + "?page=1"
+		got := s.inProcessGET(t.Context(), path)
+		if got.status != http.StatusServiceUnavailable || !strings.Contains(got.body, "Docker unreachable: daemon stopped") {
+			t.Errorf("GET %s = %d %q, want Docker error (503)", path, got.status, got.body)
+		}
+	}
+	if got := s.inProcessGET(t.Context(), "/api/v1/node/images?page=1&sort=wrong"); got.status != http.StatusBadRequest {
+		t.Errorf("invalid image sort = %d %q, want 400", got.status, got.body)
+	}
 }
 
 func TestTheDockerEndpointGivesTheEngineItsWarningsAndDiskUsage(t *testing.T) {

@@ -39,7 +39,7 @@ export function Sparkline({ values, pantalan }: { values: number[]; pantalan?: P
   const top = Math.min(1, Math.max(peak * 1.15, 0.05));
   return (
     <>
-      {/* Decoration beside the tile's figure, which says the value: no tab stop, nothing read out. */}
+      {/* The text below covers the trend without pointer interaction. */}
       <div
         aria-hidden
         className={cn(
@@ -96,11 +96,26 @@ export function Sparkline({ values, pantalan }: { values: number[]; pantalan?: P
           </LineChart>
         </ResponsiveContainer>
       </div>
-      {values.length > 0 && (
-        <span className="text-2xs text-muted-foreground tabular-nums">
-          peak {formatPercent(peak)}
-        </span>
-      )}
+      <div className="text-label text-muted-foreground tabular-nums">
+        {values.length === 0 ? (
+          <span>No history yet</span>
+        ) : values.length === 1 ? (
+          <span>One Node sample: {formatPercent(values[0]!)}</span>
+        ) : (
+          <>
+            <span className="block">
+              Node, oldest to latest: {formatPercent(values[0]!)} to{" "}
+              {formatPercent(values[values.length - 1]!)} · peak {formatPercent(peak)}
+            </span>
+            {pantalan && pantalan.tips.some((tip) => tip !== null) && (
+              <span className="block">
+                Pantalan, same samples: {pantalan.tips[0] ?? "unavailable"} to{" "}
+                {pantalan.tips[values.length - 1] ?? "unavailable"}
+              </span>
+            )}
+          </>
+        )}
+      </div>
     </>
   );
 }

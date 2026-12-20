@@ -2,8 +2,8 @@
 // the Overview's sparklines are (the CSP blocks shadcn/ui's chart
 // wrapper's <style>). Colours come from CSS classes.
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { useCallback, type ReactNode } from "react";
+import { useLocation, useSearchParams } from "react-router";
 import {
   Line,
   LineChart,
@@ -76,6 +76,7 @@ export function UsageHistory<U extends UsageOf<UsageBucket> & { crashes?: UsageC
   onRange,
   noLimit,
   memoryLine,
+  memoryAnchor,
   deployments,
   more,
 }: {
@@ -84,6 +85,7 @@ export function UsageHistory<U extends UsageOf<UsageBucket> & { crashes?: UsageC
   onRange: (range: string) => void;
   noLimit?: boolean;
   memoryLine?: string;
+  memoryAnchor?: string;
   deployments?: UsageDeployment[];
   more?: (usage: U) => ReactNode;
 }) {
@@ -144,6 +146,7 @@ export function UsageHistory<U extends UsageOf<UsageBucket> & { crashes?: UsageC
               />
               <UsageChart
                 title="Memory"
+                anchor={memoryAnchor}
                 buckets={usage.buckets}
                 step={usage.step_seconds}
                 value={(b) => b.memory_used}
@@ -315,6 +318,7 @@ export function NodeCharts({ buckets, step }: { buckets: NodeUsageBucket[]; step
           <UsageChart
             key={path}
             title={`Disk ${path}`}
+            anchor={`disk-${path}`}
             buckets={buckets}
             step={step}
             value={(b) => disk(b)?.used ?? null}
@@ -391,6 +395,7 @@ const tickDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numer
  */
 function UsageChart<B extends { at: string }>({
   title,
+  anchor,
   buckets,
   step,
   value,
@@ -401,6 +406,7 @@ function UsageChart<B extends { at: string }>({
   summary,
 }: {
   title: string;
+  anchor?: string;
   buckets: B[];
   step: number;
   value: (b: B) => number | null;
@@ -421,7 +427,7 @@ function UsageChart<B extends { at: string }>({
   // The start of the group holding iso, where the group's point is drawn.
   const groupOf = (iso: string) =>
     first + Math.floor((Date.parse(iso) - first) / (step * 1000)) * step * 1000;
-  return (
+  const chart = (
     <Panel title={title}>
       <div
         className={cn(
@@ -512,5 +518,24 @@ function UsageChart<B extends { at: string }>({
       </div>
       <p className="m-0 border-t px-4 py-2.5 text-meta text-muted-foreground">{summary}</p>
     </Panel>
+  );
+  return anchor ? <UsageChartAnchor id={anchor}>{chart}</UsageChartAnchor> : chart;
+}
+
+function UsageChartAnchor({ id, children }: { id: string; children: ReactNode }) {
+  const { hash } = useLocation();
+  const focusAnchor = useCallback(
+    (target: HTMLDivElement | null) => {
+      if (target && hash === `#${encodeURIComponent(target.id)}`) {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView?.({ block: "start" });
+      }
+    },
+    [hash],
+  );
+  return (
+    <div id={id} ref={focusAnchor} tabIndex={-1} className="min-w-0">
+      {children}
+    </div>
   );
 }

@@ -72,7 +72,7 @@ test("keeps navigation usable while a Dashboard page downloads", async ({ page, 
     await route.continue();
   });
 
-  const nodes = page.getByRole("link", { name: "Nodes" });
+  const nodes = page.getByRole("link", { name: "Nodes", exact: true });
   const loading = page.getByRole("status").filter({ hasText: "Reading this page" });
   try {
     await nodes.click();
