@@ -139,6 +139,16 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 			sh(t, n, `systemctl disable --now ssh.service; systemctl enable --now ssh.socket`)
 		}
 
+		operatorDropIn := func(config string) {
+			t.Helper()
+			if r := n.Run(t, Cmd{Env: []string{"CONFIG=" + config}, Script: `set -e
+				path=/etc/ssh/sshd_config.d/91-operator.conf
+				if [ -n "$CONFIG" ]; then printf '%s\n' "$CONFIG" > "$path"; else rm "$path"; fi
+				systemctl reset-failed ssh.service
+				systemctl restart ssh.service`}); r.Code != 0 {
+				t.Fatalf("reload the disposable Node's operator policy: %s", r.Output())
+			}
+		}
 		checkPassword := func(allowed bool) {
 			t.Helper()
 			err := freshAuthLogin(n, port, "sshcheck", ssh.Password(password))
@@ -188,7 +198,7 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 		api.change(domain.SSHChangeConfirmed)
 		// If the operator tightens their policy while Pantalan's restriction
 		// is active, removing Pantalan's file must keep the new policy.
-		sh(t, n, `printf 'PasswordAuthentication no\n' > /etc/ssh/sshd_config.d/91-operator.conf; systemctl restart ssh.service`)
+		operatorDropIn("PasswordAuthentication no")
 		tightened := operatorSSHConfig(t, n)
 		api.want("apply", `{"password":"remove_restriction"}`, 204, "")
 		pending = api.change(domain.SSHChangePending)
@@ -202,15 +212,14 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 		if got := operatorSSHConfig(t, n); got != tightened {
 			t.Fatal("removing Pantalan's restriction changed operator files")
 		}
-		sh(t, n, `rm /etc/ssh/sshd_config.d/91-operator.conf; systemctl restart ssh.service`)
+		operatorDropIn("")
 		checkPassword(true)
 		login(false)
 		if got := operatorSSHConfig(t, n); got != operator {
 			t.Fatal("changing password sign-in rewrote operator files")
 		}
 
-		sh(t, n, `printf 'Match User sshcheck\n PasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/91-operator.conf
-			systemctl restart ssh.service`)
+		operatorDropIn("Match User sshcheck\n PasswordAuthentication yes")
 		conditional := operatorSSHConfig(t, n)
 		api.want("apply", `{"password":"disable"}`, 409, "conditional")
 		checkPassword(true)
@@ -218,8 +227,7 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 			t.Fatal("a refused change rewrote the conditional operator policy")
 		}
 
-		sh(t, n, `printf 'KbdInteractiveAuthentication yes\nAuthenticationMethods publickey,keyboard-interactive:pam\n' > /etc/ssh/sshd_config.d/91-operator.conf
-			systemctl restart ssh.service`)
+		operatorDropIn("KbdInteractiveAuthentication yes\nAuthenticationMethods publickey,keyboard-interactive:pam")
 		mfa := func() {
 			t.Helper()
 			interactive := ssh.KeyboardInteractive(func(_, _ string, prompts []string, _ []bool) ([]string, error) {
@@ -243,20 +251,17 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 			t.Fatal("a refused change rewrote operator MFA")
 		}
 
-		sh(t, n, `printf 'AuthenticationMethods publickey,password publickey\n' > /etc/ssh/sshd_config.d/91-operator.conf
-			systemctl restart ssh.service`)
+		operatorDropIn("AuthenticationMethods publickey,password publickey")
 		api.want("apply", `{"password":"disable"}`, 409, "explicitly require or list a password")
 		login(false)
 
-		sh(t, n, `printf 'PubkeyAuthentication no\n' > /etc/ssh/sshd_config.d/91-operator.conf
-			systemctl restart ssh.service`)
+		operatorDropIn("PubkeyAuthentication no\nHostbasedAuthentication no\nGSSAPIAuthentication no")
 		api.want("apply", `{"password":"disable"}`, 409, "no non-password sign-in method")
 		checkPassword(true)
 
 		// Keyboard-interactive enabled but not in an allowed chain is not a
 		// password path. Leave both the directive and the key method intact.
-		sh(t, n, `printf 'KbdInteractiveAuthentication yes\nAuthenticationMethods publickey\n' > /etc/ssh/sshd_config.d/91-operator.conf
-			systemctl restart ssh.service`)
+		operatorDropIn("KbdInteractiveAuthentication yes\nAuthenticationMethods publickey")
 		keyOnly := operatorSSHConfig(t, n)
 		api.want("apply", `{"password":"disable"}`, 204, "")
 		pending = api.change(domain.SSHChangePending)
