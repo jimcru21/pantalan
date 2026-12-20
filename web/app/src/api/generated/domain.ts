@@ -1170,6 +1170,7 @@ export interface SSHStatus {
   password?: SSHPolicy;
   root?: SSHPolicy;
   root_managed?: boolean; // nil when changes can't be verified
+  password_managed?: boolean;
   change?: SSHChange;
 }
 export interface SSHChange {

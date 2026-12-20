@@ -50,7 +50,15 @@ type journal struct {
 	domain.SSHChange
 	Before, After bool
 	Expires       int64
-	Root          string
+	Root          string `json:",omitempty"`
+	Password      string `json:",omitempty"`
+}
+
+func (j journal) restriction() (restriction, string) {
+	if j.Password != "" {
+		return passwordRestriction, j.Password
+	}
+	return rootRestriction, j.Root
 }
 
 func readJournal() (journal, error) {
@@ -122,7 +130,10 @@ func (System) ChangeSSH(ctx context.Context, req service.SSHChangeRequest) error
 		if j.State == domain.SSHChangePending || j.State == domain.SSHChangeRollbackFailed {
 			return errors.New("Finish the current SSH sign-in change or resolve its rollback failure first.")
 		}
-		return applyRoot(ctx, req.Root == "disable")
+		if req.Password != "" {
+			return apply(ctx, passwordRestriction, req.Password == "disable")
+		}
+		return apply(ctx, rootRestriction, req.Root == "disable")
 	}
 	if j.ID != req.ID || (j.State != domain.SSHChangePending && !(req.Action == "revert" && j.State == domain.SSHChangeRollbackFailed)) {
 		return errors.New("That SSH sign-in change is no longer pending.")
@@ -133,15 +144,15 @@ func (System) ChangeSSH(ctx context.Context, req service.SSHChangeRequest) error
 	return j.confirm(ctx)
 }
 
-func applyRoot(ctx context.Context, disable bool) error {
-	before, err := fragmentPresent()
+func apply(ctx context.Context, r restriction, disable bool) error {
+	before, err := r.present()
 	if err != nil {
 		return errUnknownFragment
 	}
 	if before == disable {
-		return errors.New("Pantalan's direct root login restriction has not changed.")
+		return fmt.Errorf("Pantalan's %s restriction has not changed.", r.name)
 	}
-	candidate, err := validateRootCandidate(ctx, disable)
+	candidate, err := r.validateCandidate(ctx, disable)
 	if err != nil {
 		return err
 	}
@@ -158,7 +169,13 @@ func applyRoot(ctx context.Context, disable bool) error {
 	deadline := time.Now().Add(window).UTC()
 	j := journal{
 		SSHChange: domain.SSHChange{ID: id, State: domain.SSHChangePending, Deadline: &deadline},
-		Before:    before, After: disable, Expires: mono + window.Nanoseconds(), Root: rootOption(candidate),
+		Before:    before, After: disable, Expires: mono + window.Nanoseconds(),
+	}
+	expected, _, _ := r.splitOption(candidate)
+	if r == passwordRestriction {
+		j.Password = expected
+	} else {
+		j.Root = expected
 	}
 	if err := systemCommand(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--unit=pantalan-ssh-revert-"+id,
 		"--on-active="+window.String(), "--timer-property=AccuracySec=1s", "--property=TimeoutStartSec=45s", binary, "ssh-recover", id); err != nil {
@@ -167,7 +184,7 @@ func applyRoot(ctx context.Context, disable bool) error {
 	if err := j.save(); err != nil {
 		return cannotSave(err)
 	}
-	if err := activate(ctx, before, disable, candidate); err != nil {
+	if err := r.activate(ctx, before, disable, candidate); err != nil {
 		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 		defer cancel()
 		if failure := j.rollback(rollbackCtx, false, "OpenSSH did not accept the change. Pantalan restored the previous settings."); failure != nil {
@@ -179,12 +196,12 @@ func applyRoot(ctx context.Context, disable bool) error {
 	return nil
 }
 
-func activate(ctx context.Context, before, after bool, candidate []byte) error {
-	present, err := fragmentPresent()
+func (r restriction) activate(ctx context.Context, before, after bool, candidate []byte) error {
+	present, err := r.present()
 	if err != nil || present != before {
 		return errUnknownFragment
 	}
-	if err := setRootFragment(after); err != nil {
+	if err := r.set(after); err != nil {
 		return err
 	}
 	actual, debug, err := effective(exec.CommandContext(ctx, "/usr/sbin/sshd", "-T", "-ddd"))
@@ -212,13 +229,18 @@ func (j journal) confirm(ctx context.Context) error {
 	if monoErr != nil || mono >= j.Expires {
 		return errors.New("The five-minute SSH confirmation window has ended.")
 	}
-	present, err := fragmentPresent()
+	r, expected := j.restriction()
 	status := (System{}).ReadSSHStatus(ctx)
-	if err != nil || present != j.After || status.RootManaged == nil {
+	managed := status.RootManaged
+	if r == passwordRestriction {
+		managed = status.PasswordManaged
+	}
+	if managed == nil || *managed != j.After {
 		return errors.New("SSH settings changed or could not be verified. Revert and check this Node's SSH settings before trying again.")
 	}
 	actual, debug, err := effective(exec.CommandContext(ctx, "/usr/sbin/sshd", "-T", "-ddd"))
-	if err != nil || hasMatch(debug) || rootOption(actual) != j.Root {
+	value, _, _ := r.splitOption(actual)
+	if err != nil || hasMatch(debug) || value != expected || (j.After && !r.disabled(actual, debug)) {
 		return errors.New("The current SSH policy differs from the pending change. Revert and check this Node's SSH settings.")
 	}
 	mono, err = monotonic()
@@ -260,9 +282,10 @@ func Recover(ctx context.Context, event string) error {
 }
 
 func (j journal) rollback(ctx context.Context, boot bool, reason string) error {
-	present, err := fragmentPresent()
+	r, _ := j.restriction()
+	present, err := r.present()
 	if err == nil && present != j.Before {
-		err = setRootFragment(j.Before)
+		err = r.set(j.Before)
 	}
 	if err == nil && !boot {
 		err = reloadSSH(ctx, true)

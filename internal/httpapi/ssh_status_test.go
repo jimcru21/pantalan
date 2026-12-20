@@ -51,11 +51,14 @@ func agentSSHStatus(role domain.NodeRole) stubSSHStatus {
 func TestSSHSignInChangesRequireTheDashboardSession(t *testing.T) {
 	s := newSeam(t)
 	session := withSession(s.signedIn())
-	for action, body := range map[string]string{
-		"apply":   `{"root":"disable"}`,
-		"confirm": `{"id":"previous-change"}`,
-		"revert":  `{"id":"previous-change"}`,
+	for _, tc := range []struct{ action, body string }{
+		{"apply", `{"root":"disable"}`},
+		{"apply", `{"password":"disable"}`},
+		{"apply", `{"password":"remove_restriction"}`},
+		{"confirm", `{"id":"previous-change"}`},
+		{"revert", `{"id":"previous-change"}`},
 	} {
+		action, body := tc.action, tc.body
 		path := "/api/v1/nodes/node/ssh/" + action
 		for _, opts := range [][]option{nil, {withToken(adminToken)}, {session, withToken(adminToken)}} {
 			if got := s.do(http.MethodPost, path, body, opts...); got.status != http.StatusUnauthorized {
@@ -66,7 +69,14 @@ func TestSSHSignInChangesRequireTheDashboardSession(t *testing.T) {
 			t.Errorf("%s across origins = %d, want 403", action, got.status)
 		}
 		if got := s.do(http.MethodPost, path, body, session, s.dashboardOrigin()); got.status != http.StatusServiceUnavailable {
-			t.Errorf("%s with a Dashboard session and no root helper = %d, want 503", action, got.status)
+			t.Errorf("%s %s with a Dashboard session and no root helper = %d, want 503", action, body, got.status)
+		}
+	}
+	for _, body := range []string{
+		`{"root":"disable","password":"disable"}`, `{"password":"allow"}`,
+	} {
+		if got := s.do(http.MethodPost, "/api/v1/nodes/node/ssh/apply", body, session, s.dashboardOrigin()); got.status != http.StatusBadRequest {
+			t.Errorf("apply %s = %d, want 400", body, got.status)
 		}
 	}
 }

@@ -134,6 +134,8 @@ describe("the Security page", () => {
   it("asks the Admin to test a fresh SSH login and lets them confirm or revert", async () => {
     let report: SSHStatus = {
       state: "available",
+      password: "allowed",
+      password_managed: false,
       root: "key_only",
       root_managed: false,
       ports: [2222],
@@ -170,8 +172,8 @@ describe("the Security page", () => {
     });
     const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
     const apply = await panel.findByRole("button", { name: "Disable direct root login" });
-    expect(agent.snapshot().some((entry) => entry.label === "Disable direct root login")).toBe(
-      true,
+    expect(agent.snapshot().map((entry) => entry.label)).toEqual(
+      expect.arrayContaining(["Disable direct root login", "Disable password sign-in"]),
     );
     apply.focus();
     await user.keyboard("{Enter}");
@@ -179,10 +181,13 @@ describe("the Security page", () => {
     expect(panel.getByText(/five minutes/i)).toBeVisible();
     const confirm = panel.getByRole("button", { name: "I tested a fresh login — confirm" });
     expect(panel.getByRole("button", { name: "Revert now" })).toBeVisible();
+    expect(
+      panel.queryByRole("button", { name: "Disable password sign-in" }),
+    ).not.toBeInTheDocument();
     expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
     await user.click(confirm);
     expect(await panel.findByText("SSH sign-in change confirmed.")).toBeVisible();
-    await user.click(panel.getByRole("button", { name: "Remove Pantalan’s restriction" }));
+    await user.click(panel.getByRole("button", { name: "Remove Pantalan’s root restriction" }));
     await user.click(await panel.findByRole("button", { name: "Revert now" }));
     expect(await panel.findByText("Previous SSH sign-in settings restored.")).toBeVisible();
   });

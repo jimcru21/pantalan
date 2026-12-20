@@ -15,8 +15,9 @@ const policyLabel: Record<SSHPolicy, string> = {
   unverified: "Could not verify",
 };
 
+type Restriction = "disable" | "remove_restriction";
 type SSHAction =
-  | { action: "apply"; root: "disable" | "remove_restriction" }
+  | ({ action: "apply" } & ({ root: Restriction } | { password: Restriction }))
   | { action: "confirm" | "revert"; id: string };
 
 export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
@@ -37,9 +38,12 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
   const result = data?.change;
   const pending = result?.state === "pending";
   const failed = result?.state === "rollback_failed";
-  const managed = data?.root_managed;
-  const canApply =
-    !pending && !failed && (managed || (managed === false && data?.root !== "disabled"));
+  const rootManaged = data?.root_managed;
+  const passwordManaged = data?.password_managed;
+  const canChangeRoot = rootManaged || (rootManaged === false && data?.root !== "disabled");
+  const canChangePassword =
+    passwordManaged || (passwordManaged === false && data?.password !== "disabled");
+  const canApply = !pending && !failed && (canChangeRoot || canChangePassword);
   const refusal =
     change.error instanceof ApiError && change.error.status < 500 ? change.error.message : null;
   return (
@@ -96,26 +100,57 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
                 )}
                 <p className="m-0 text-muted-foreground">
                   {canApply
-                    ? "Changes are temporary until you test a fresh SSH login and confirm. To disable direct root login, make sure you can sign in as a non-root user."
+                    ? "Changes are temporary until you test a fresh SSH login and confirm."
                     : "Read-only. Sign-in settings are read from OpenSSH, not tested with an account."}
+                  {canApply &&
+                    passwordManaged === false &&
+                    canChangePassword &&
+                    " Before disabling password sign-in, make sure you can sign in without a password."}
+                  {canApply &&
+                    rootManaged === false &&
+                    canChangeRoot &&
+                    " Before disabling direct root login, make sure you can sign in as a non-root user."}
                 </p>
               </>
             )}
             {refusal && !failed && <FormAlert>{refusal}</FormAlert>}
             {canApply ? (
-              <Button
-                className={`${buttonClass.secondary} justify-self-start`}
-                disabled={change.isPending}
-                data-agent-confirm="Starts a temporary change to this Node’s direct root login policy."
-                onClick={() =>
-                  change.mutate({
-                    action: "apply",
-                    root: managed ? "remove_restriction" : "disable",
-                  })
-                }
-              >
-                {managed ? "Remove Pantalan’s restriction" : "Disable direct root login"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {canChangePassword && (
+                  <Button
+                    className={buttonClass.secondary}
+                    disabled={change.isPending}
+                    data-agent-confirm="Starts a temporary change to this Node’s SSH password sign-in policy."
+                    onClick={() =>
+                      change.mutate({
+                        action: "apply",
+                        password: passwordManaged ? "remove_restriction" : "disable",
+                      })
+                    }
+                  >
+                    {passwordManaged
+                      ? "Remove Pantalan’s password restriction"
+                      : "Disable password sign-in"}
+                  </Button>
+                )}
+                {canChangeRoot && (
+                  <Button
+                    className={buttonClass.secondary}
+                    disabled={change.isPending}
+                    data-agent-confirm="Starts a temporary change to this Node’s direct root login policy."
+                    onClick={() =>
+                      change.mutate({
+                        action: "apply",
+                        root: rootManaged ? "remove_restriction" : "disable",
+                      })
+                    }
+                  >
+                    {rootManaged
+                      ? "Remove Pantalan’s root restriction"
+                      : "Disable direct root login"}
+                  </Button>
+                )}
+              </div>
             ) : (
               (pending || failed) &&
               result.id && (

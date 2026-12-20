@@ -11,6 +11,7 @@ import (
 type sshReport struct {
 	State, Password, Root string
 	Ports                 []int
+	PasswordManaged       *bool `json:"password_managed"`
 }
 
 func readSSHReport(t *testing.T, n Node, id string) sshReport {

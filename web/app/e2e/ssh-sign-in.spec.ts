@@ -1,6 +1,9 @@
 import { expect, test } from "./fixtures";
 
-test("shows fresh-login guidance and controls in Security", async ({ page, admin }) => {
+test("shares the fresh-login controls for a password restriction change", async ({
+  page,
+  admin,
+}) => {
   // The smoke Dashboard must not change the OpenSSH policy of the test runner.
   let pending = false;
   await page.route("**/api/v1/nodes/node/ssh", (route) =>
@@ -8,8 +11,10 @@ test("shows fresh-login guidance and controls in Security", async ({ page, admin
       json: {
         state: "available",
         ports: [2222],
-        root: pending ? "disabled" : "key_only",
-        root_managed: pending,
+        password: pending ? "disabled" : "allowed",
+        password_managed: pending,
+        root: "key_only",
+        root_managed: false,
         change: pending
           ? { id: "pending", state: "pending", deadline: "2050-01-01T10:00:00Z" }
           : undefined,
@@ -17,6 +22,7 @@ test("shows fresh-login guidance and controls in Security", async ({ page, admin
     }),
   );
   await page.route("**/api/v1/nodes/node/ssh/apply", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ password: "disable" });
     pending = true;
     return route.fulfill({ status: 204 });
   });
@@ -27,10 +33,45 @@ test("shows fresh-login guidance and controls in Security", async ({ page, admin
   await page.getByRole("link", { name: "Security" }).click();
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await expect(ssh.getByText("2222")).toBeVisible();
-  await ssh.getByRole("button", { name: "Disable direct root login" }).press("Enter");
+  await ssh.getByRole("button", { name: "Disable password sign-in" }).press("Enter");
   await expect(ssh.getByRole("status")).toContainText(
     /test a fresh SSH login using your usual client/i,
   );
   await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toBeVisible();
   await expect(ssh.getByRole("button", { name: "Revert now" })).toBeVisible();
+});
+
+test("explains an MFA refusal without reporting that passwords were disabled", async ({
+  page,
+  admin,
+}) => {
+  const reason = "This Node uses keyboard-interactive SSH sign-in, which may be part of MFA.";
+  await page.route("**/api/v1/nodes/node/ssh", (route) =>
+    route.fulfill({
+      json: {
+        state: "available",
+        ports: [22],
+        password: "conditional",
+        password_managed: false,
+        root: "key_only",
+        root_managed: false,
+      },
+    }),
+  );
+  await page.route("**/api/v1/nodes/node/ssh/apply", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ password: "disable" });
+    return route.fulfill({ status: 409, json: { error: reason } });
+  });
+  await page.goto("/security");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Security" }).click();
+  const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
+  await ssh.getByRole("button", { name: "Disable password sign-in" }).press("Enter");
+  await expect(ssh.getByRole("alert")).toHaveText(reason);
+  await expect(ssh.getByText("Varies or depends on sign-in method")).toBeVisible();
+  await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toHaveCount(
+    0,
+  );
 });

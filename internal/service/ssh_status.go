@@ -17,19 +17,23 @@ type SSHChanger interface {
 }
 
 type SSHChangeRequest struct {
-	Action string `json:"action,omitempty"`
-	Root   string `json:"root,omitempty"`
-	ID     string `json:"id,omitempty"`
+	Action   string `json:"action,omitempty"`
+	Root     string `json:"root,omitempty"`
+	Password string `json:"password,omitempty"`
+	ID       string `json:"id,omitempty"`
 }
 
 func (r SSHChangeRequest) Validate() error {
 	switch r.Action {
 	case "apply":
-		if (r.Root == "disable" || r.Root == "remove_restriction") && r.ID == "" {
-			return nil
+		if r.ID == "" && (r.Root == "") != (r.Password == "") {
+			if r.Root == "disable" || r.Root == "remove_restriction" ||
+				r.Password == "disable" || r.Password == "remove_restriction" {
+				return nil
+			}
 		}
 	case "confirm", "revert":
-		if r.ID != "" && len(r.ID) <= 64 && r.Root == "" {
+		if r.ID != "" && len(r.ID) <= 64 && r.Root == "" && r.Password == "" {
 			return nil
 		}
 	}

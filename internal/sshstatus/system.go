@@ -1,4 +1,4 @@
-// Package sshstatus reads OpenSSH and manages Pantalan's SSH sign-in restriction.
+// Package sshstatus reads OpenSSH and manages Pantalan's SSH sign-in restrictions.
 package sshstatus
 
 import (
@@ -50,8 +50,11 @@ func (System) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 	}
 	if err == nil && (len(owners) == 0 || currentConfig(ctx, debug)) {
 		status.Password, status.Root = policy(config, debug)
-		if managed, err := fragmentPresent(); err == nil && !hasMatch(debug) && status.Root != domain.SSHUnverified {
+		if managed, err := rootRestriction.present(); err == nil && !hasMatch(debug) && status.Root != domain.SSHUnverified {
 			status.RootManaged = &managed
+		}
+		if managed, err := passwordRestriction.present(); err == nil && status.Password != domain.SSHUnverified {
+			status.PasswordManaged = &managed
 		}
 	}
 	return status

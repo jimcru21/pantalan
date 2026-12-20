@@ -119,6 +119,156 @@ func TestSSHRootChangesOnDisposableNodes(t *testing.T) {
 	})
 }
 
+func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		logSSHFailures(t, n)
+		port := 22
+		if _, isVM := n.(Rebooter); !isVM && d.Name != "debian-12" {
+			port = 2222
+		}
+		setDisposableSSHConfig(t, n, port)
+		sh(t, n, `sed -i 's/^PasswordAuthentication no$/PasswordAuthentication yes/' /etc/ssh/sshd_config
+			systemctl restart ssh.service`)
+		first := installAs(t, n, "alice")
+		login, signer := freshSSHChecker(t, n, port)
+		const password = "disposable-fixture-password"
+		sh(t, n, "printf 'sshcheck:"+password+"\\n' | chpasswd")
+		if port == 22 {
+			sh(t, n, `systemctl disable --now ssh.service; systemctl enable --now ssh.socket`)
+		}
+
+		checkPassword := func(allowed bool) {
+			t.Helper()
+			err := freshAuthLogin(n, port, "sshcheck", ssh.Password(password))
+			if allowed && err != nil || !allowed && (err == nil || !strings.Contains(err.Error(), "unable to authenticate")) {
+				t.Fatalf("fresh password login allowed=%t: %v", allowed, err)
+			}
+		}
+		api := sshChangeAPI(t, n, first.Fingerprint, first.AdminPassword, "node")
+		checkPassword(true)
+		root := api.apply("disable")
+		login(false)
+		api.want("apply", `{"password":"disable"}`, 409, "current SSH sign-in change")
+		api.finish("confirm", root.ID, 204, "")
+
+		operator := operatorSSHConfig(t, n)
+		api.want("apply", `{"password":"disable"}`, 204, "")
+		pending := api.change(domain.SSHChangePending)
+		if got := api.read(); got.Password != domain.SSHDisabled || got.Root != domain.SSHDisabled ||
+			got.PasswordManaged == nil || !*got.PasswordManaged {
+			t.Fatalf("pending SSH policy = %+v, want both restrictions", got)
+		}
+		login(false)
+		checkPassword(false)
+		api.want("apply", `{"root":"remove_restriction"}`, 409, "current SSH sign-in change")
+		api.finish("revert", pending.ID, 204, "")
+		api.change(domain.SSHChangeReverted)
+		checkPassword(true)
+		login(false)
+
+		api.want("apply", `{"password":"disable"}`, 204, "")
+		checkPassword(false)
+		rebootSSHNode(t, n)
+		checkPassword(true)
+		login(false)
+		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+		api.change(domain.SSHChangeReverted)
+
+		api.want("apply", `{"password":"disable"}`, 204, "")
+		pending = api.change(domain.SSHChangePending)
+		login(false)
+		checkPassword(false)
+		api.finish("confirm", pending.ID, 204, "")
+		rebootSSHNode(t, n)
+		login(false)
+		checkPassword(false)
+		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+		api.change(domain.SSHChangeConfirmed)
+		// If the operator tightens their policy while Pantalan's restriction
+		// is active, removing Pantalan's file must keep the new policy.
+		sh(t, n, `printf 'PasswordAuthentication no\n' > /etc/ssh/sshd_config.d/91-operator.conf; systemctl restart ssh.service`)
+		tightened := operatorSSHConfig(t, n)
+		api.want("apply", `{"password":"remove_restriction"}`, 204, "")
+		pending = api.change(domain.SSHChangePending)
+		login(false)
+		checkPassword(false)
+		api.finish("confirm", pending.ID, 204, "")
+		if got := api.read(); got.Password != domain.SSHDisabled || got.Root != domain.SSHDisabled ||
+			got.PasswordManaged == nil || *got.PasswordManaged {
+			t.Fatalf("SSH policy after removing only Pantalan's password restriction = %+v", got)
+		}
+		if got := operatorSSHConfig(t, n); got != tightened {
+			t.Fatal("removing Pantalan's restriction changed operator files")
+		}
+		sh(t, n, `rm /etc/ssh/sshd_config.d/91-operator.conf; systemctl restart ssh.service`)
+		checkPassword(true)
+		login(false)
+		if got := operatorSSHConfig(t, n); got != operator {
+			t.Fatal("changing password sign-in rewrote operator files")
+		}
+
+		sh(t, n, `printf 'Match User sshcheck\n PasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/91-operator.conf
+			systemctl restart ssh.service`)
+		conditional := operatorSSHConfig(t, n)
+		api.want("apply", `{"password":"disable"}`, 409, "conditional")
+		checkPassword(true)
+		if got := operatorSSHConfig(t, n); got != conditional {
+			t.Fatal("a refused change rewrote the conditional operator policy")
+		}
+
+		sh(t, n, `printf 'KbdInteractiveAuthentication yes\nAuthenticationMethods publickey,keyboard-interactive:pam\n' > /etc/ssh/sshd_config.d/91-operator.conf
+			systemctl restart ssh.service`)
+		mfa := func() {
+			t.Helper()
+			interactive := ssh.KeyboardInteractive(func(_, _ string, prompts []string, _ []bool) ([]string, error) {
+				if len(prompts) == 0 { // PAM can send an informational message.
+					return nil, nil
+				}
+				if len(prompts) != 1 || !strings.Contains(strings.ToLower(prompts[0]), "password") {
+					return nil, fmt.Errorf("unexpected PAM prompts: %v", prompts)
+				}
+				return []string{password}, nil
+			})
+			if err := freshAuthLogin(n, port, "sshcheck", ssh.PublicKeys(signer), interactive); err != nil {
+				t.Fatalf("fresh key plus PAM login: %v", err)
+			}
+		}
+		mfa()
+		mfaConfig := operatorSSHConfig(t, n)
+		api.want("apply", `{"password":"disable"}`, 409, "keyboard-interactive")
+		mfa()
+		if got := operatorSSHConfig(t, n); got != mfaConfig {
+			t.Fatal("a refused change rewrote operator MFA")
+		}
+
+		sh(t, n, `printf 'AuthenticationMethods publickey,password publickey\n' > /etc/ssh/sshd_config.d/91-operator.conf
+			systemctl restart ssh.service`)
+		api.want("apply", `{"password":"disable"}`, 409, "explicitly require or list a password")
+		login(false)
+
+		sh(t, n, `printf 'PubkeyAuthentication no\n' > /etc/ssh/sshd_config.d/91-operator.conf
+			systemctl restart ssh.service`)
+		api.want("apply", `{"password":"disable"}`, 409, "no non-password sign-in method")
+		checkPassword(true)
+
+		// Keyboard-interactive enabled but not in an allowed chain is not a
+		// password path. Leave both the directive and the key method intact.
+		sh(t, n, `printf 'KbdInteractiveAuthentication yes\nAuthenticationMethods publickey\n' > /etc/ssh/sshd_config.d/91-operator.conf
+			systemctl restart ssh.service`)
+		keyOnly := operatorSSHConfig(t, n)
+		api.want("apply", `{"password":"disable"}`, 204, "")
+		pending = api.change(domain.SSHChangePending)
+		login(false)
+		checkPassword(false)
+		api.finish("revert", pending.ID, 204, "")
+		if got := operatorSSHConfig(t, n); got != keyOnly {
+			t.Fatal("changing password sign-in rewrote the allowed methods")
+		}
+	})
+}
+
 func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 	t.Parallel()
 	forEachDistro(t, func(t *testing.T, d Distro) {
@@ -153,10 +303,7 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		sh(t, dashboard, "systemctl stop pantalan.service")
 		// Shorten the actual transaction timer in this disposable Node; do
 		// not invoke recovery via the API or wait five minutes per distro.
-		unit := "pantalan-ssh-revert-" + pending.ID + ".timer"
-		sh(t, n, fmt.Sprintf(`set -e; d=/run/systemd/system/%s.d; mkdir -p "$d"
-			printf '[Timer]\nOnActiveSec=\nOnActiveSec=1s\n' > "$d/short.conf"
-			systemctl daemon-reload; systemctl restart %s`, unit, unit))
+		expireSSHChange(t, n, pending.ID)
 		waitForSSH(t, "Node-local expiry restores a new root SSH login", func() bool {
 			return freshLogin(n, 22, "root", signer) == nil
 		})
@@ -185,7 +332,42 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		login(true)
 		api.waitState(domain.SSHAvailable)
 		api.change(domain.SSHChangeReverted)
+
+		const password = "disposable-fixture-password"
+		sh(t, n, "printf 'sshcheck:"+password+"\\n' | chpasswd")
+		sh(t, n, `sed -i 's/^PasswordAuthentication no$/PasswordAuthentication yes/' /etc/ssh/sshd_config
+			systemctl restart ssh.service`)
+		passwordLogin := func() error { return freshAuthLogin(n, 22, "sshcheck", ssh.Password(password)) }
+		if err := passwordLogin(); err != nil {
+			t.Fatalf("fresh password login before the change: %v", err)
+		}
+		api.want("apply", `{"password":"disable"}`, 204, "")
+		pending = api.change(domain.SSHChangePending)
+		login(true)
+		if err := passwordLogin(); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
+			t.Fatalf("fresh password login after the change: %v", err)
+		}
+		if got := readSSHReport(t, dashboard, "node"); got.PasswordManaged != nil && *got.PasswordManaged {
+			t.Fatal("changing the added Node installed a restriction on the first Node")
+		}
+		sh(t, n, "systemctl stop pantalan-agent.service")
+		api.waitState(domain.SSHUnavailable)
+		expireSSHChange(t, n, pending.ID)
+		waitForSSH(t, "Node-local expiry restores a new password login", func() bool {
+			return passwordLogin() == nil
+		})
+		sh(t, n, "systemctl start pantalan-agent.service")
+		api.waitState(domain.SSHAvailable)
+		api.change(domain.SSHChangeReverted)
 	})
+}
+
+func expireSSHChange(t *testing.T, n Node, id string) {
+	t.Helper()
+	unit := "pantalan-ssh-revert-" + id + ".timer"
+	sh(t, n, fmt.Sprintf(`set -e; d=/run/systemd/system/%s.d; mkdir -p "$d"
+		printf '[Timer]\nOnActiveSec=\nOnActiveSec=1s\n' > "$d/short.conf"
+		systemctl daemon-reload; systemctl restart %s`, unit, unit))
 }
 
 func rebootSSHNode(t *testing.T, n Node) {
@@ -237,7 +419,7 @@ func setDisposableSSHConfig(t *testing.T, n Node, port int) {
 func operatorSSHConfig(t *testing.T, n Node) string {
 	t.Helper()
 	return sh(t, n, `cat /etc/ssh/sshd_config; for f in /etc/ssh/sshd_config.d/*.conf; do
-		case "$f" in */00-pantalan-root-login.conf) ;; *) if [ -f "$f" ]; then cat "$f"; fi ;; esac; done`)
+		case "$f" in */00-pantalan-root-login.conf|*/00-pantalan-password.conf) ;; *) if [ -f "$f" ]; then cat "$f"; fi ;; esac; done`)
 }
 
 func freshSSHChecker(t *testing.T, n Node, port int) (func(bool), ssh.Signer) {
@@ -262,8 +444,12 @@ func freshSSHChecker(t *testing.T, n Node, port int) (func(bool), ssh.Signer) {
 }
 
 func freshLogin(n Node, port int, user string, signer ssh.Signer) error {
+	return freshAuthLogin(n, port, user, ssh.PublicKeys(signer))
+}
+
+func freshAuthLogin(n Node, port int, user string, auth ...ssh.AuthMethod) error {
 	c, err := ssh.Dial("tcp", net.JoinHostPort(n.Addr(), strconv.Itoa(port)), &ssh.ClientConfig{
-		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		User: user, Auth: auth,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // ephemeral disposable fixture
 		Timeout:         3 * time.Second,
 	})

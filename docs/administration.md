@@ -434,6 +434,18 @@ listening ports are read-only and show where OpenSSH is listening now,
 including socket activation. They don't say which connections the
 [Firewall](#firewall) lets through.
 
+Before choosing **Disable password sign-in**, make sure you can sign in
+without a password. Pantalan refuses the change if it cannot verify that
+passwords are blocked, or if it would break a configured sign-in method
+such as keyboard-interactive MFA. **Remove Pantalan’s password restriction**
+returns control to the Node's own SSH configuration without removing a
+direct root login restriction.
+
+Keep your current SSH session open. Test a new connection with your usual
+SSH client, then confirm in the Dashboard within five minutes. If the
+test fails, choose **Revert now**. The Node restores the previous settings
+if you don't confirm or if it reboots first.
+
 Password sign-in and direct root login describe OpenSSH policy, not
 whether a particular account can sign in. **Key only** isn't the same as
 disabled. Conditional rules or another sign-in method can make the answer

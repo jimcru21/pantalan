@@ -153,8 +153,9 @@ describe("an added Node's page", () => {
     const path = `/api/v1/nodes/${node.id}/ssh`;
     let report: SSHStatus = {
       state: "available",
+      password: "allowed",
+      password_managed: false,
       root: "key_only",
-      root_managed: false,
       ports: [22],
     };
     const apply = vi.fn(() => {
@@ -169,7 +170,7 @@ describe("an added Node's page", () => {
       },
     });
     const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
-    await user.click(await panel.findByRole("button", { name: "Disable direct root login" }));
+    await user.click(await panel.findByRole("button", { name: "Disable password sign-in" }));
     expect(await panel.findByText("Unavailable")).toBeVisible();
     expect(panel.queryByRole("button")).not.toBeInTheDocument();
     report = {
