@@ -36,6 +36,17 @@ func TestSSHSignInStatusOnDisposableNodes(t *testing.T) {
 			}
 		}
 
+		if d.Name == "debian-12" {
+			sh(t, n, `systemctl stop ssh.service &&
+				systemctl start ssh.socket &&
+				test "$(systemctl show --property=MainPID --value ssh.service)" = 0 &&
+				test ! -e /run/sshd`)
+			check([]int{22}, "allowed", "key_only")
+			sh(t, n, `systemctl is-active --quiet ssh.socket &&
+				test "$(systemctl show --property=MainPID --value ssh.service)" = 0 &&
+				test ! -e /run/sshd`)
+		}
+
 		// Check live listeners, not all ports in the config, and use distinct
 		// ports for the service and for an idle socket (before any SSH login).
 		sh(t, n, `systemctl disable --now ssh.socket
@@ -71,14 +82,12 @@ func TestSSHSignInStatusOnDisposableNodes(t *testing.T) {
 			printf '[Socket]\nListenStream=\nListenStream=0.0.0.0:2224\nListenStream=[::]:2224\nListenStream=[::]:2223\nBindIPv6Only=ipv6-only\n' >/etc/systemd/system/ssh.socket.d/zz-listen.conf
 			systemctl daemon-reload && systemctl start ssh.socket
 			ss -Hltnp 'sport = :2223' | grep -q '"systemd"'`)
-		if d.Name == "debian-12" {
-			// This release's sshd -T needs its service's privilege-separation
-			// directory, even for a read. An idle socket doesn't create it.
-			check([]int{2223, 2224}, "unverified", "unverified")
-		} else {
-			check([]int{2223, 2224}, "allowed", "disabled")
-		}
-		sh(t, n, `systemctl stop ssh.socket`)
+		check([]int{2223, 2224}, "allowed", "disabled")
+		sh(t, n, `printf 'Include /etc/ssh/sshd_config.d/91-test.conf\n' >>/etc/ssh/sshd_config`)
+		check([]int{2223, 2224}, "conditional", "conditional")
+		sh(t, n, `test "$(systemctl show --property=MainPID --value ssh.service)" = 0 &&
+			test ! -e /run/sshd &&
+			systemctl stop ssh.socket`)
 		check([]int{}, "unverified", "unverified")
 		if after := sh(t, n, "ufw show added"); after != firewallBefore {
 			t.Errorf("reading SSH status changed the Firewall: %s", after)

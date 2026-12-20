@@ -30,11 +30,17 @@ func (System) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 		return status
 	}
 
-	// -G can read the policy even before socket activation, when /run/sshd
-	// doesn't exist. Debian 12 only has -T, which needs the runtime directory.
-	config, debug, err := effective(ctx, "-T")
-	if err != nil && bytes.Contains(debug, []byte("Missing privilege separation directory: /run/sshd")) {
-		config, debug, err = effective(ctx, "-G")
+	config, debug, err := effective(exec.CommandContext(ctx, "/usr/sbin/sshd", "-T", "-ddd"))
+	if len(owners) == 0 && err != nil && bytes.Contains(debug, []byte("Missing privilege separation directory: /run/sshd")) {
+		config, debug, err = effective(exec.CommandContext(ctx, "/usr/sbin/sshd", "-G", "-ddd"))
+		if err != nil && bytes.Contains(debug, []byte("unknown option -- G")) {
+			// OpenSSH 9.2 checks the directory only as root; keep only the
+			// capability needed to read the same config and host keys.
+			config, debug, err = effective(exec.CommandContext(ctx, "/usr/bin/setpriv",
+				"--no-new-privs", "--reuid=nobody", "--regid=nogroup", "--clear-groups",
+				"--bounding-set=-all,+dac_read_search", "--inh-caps=-all,+dac_read_search",
+				"--ambient-caps=-all,+dac_read_search", "/usr/sbin/sshd", "-T", "-ddd"))
+		}
 	}
 	if err == nil && (len(owners) == 0 || currentConfig(ctx, debug)) {
 		status.Password, status.Root = policy(config, debug)
@@ -184,9 +190,8 @@ func currentConfig(ctx context.Context, debug []byte) bool {
 	return true
 }
 
-func effective(ctx context.Context, flag string) (config, debug []byte, err error) {
+func effective(cmd *exec.Cmd) (config, debug []byte, err error) {
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "/usr/sbin/sshd", flag, "-ddd")
 	cmd.Stderr = &stderr
 	config, err = cmd.Output()
 	return config, stderr.Bytes(), err
