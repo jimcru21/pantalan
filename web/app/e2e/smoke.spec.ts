@@ -20,6 +20,19 @@ test("signs in and sees the overview", async ({ page, admin }) => {
   await expect(page.getByRole("region", { name: "Node health" })).toBeVisible();
 });
 
+test("shows SSH protection separately from the Firewall", async ({ page, admin }) => {
+  await page.goto("/security");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Security" }).click();
+
+  const protection = page.getByRole("region", { name: "SSH brute-force protection" });
+  await expect(protection.getByRole("status")).toHaveText("Unavailable");
+  await expect(protection.getByText(/five matching ssh failures/i)).toBeVisible();
+  await expect(protection.getByRole("button")).toHaveCount(0);
+});
+
 test("opens Security and completes a Firewall switch by keyboard", async ({ page, admin }) => {
   await page.goto("/security");
   await page.getByLabel("Username").fill(admin.username);

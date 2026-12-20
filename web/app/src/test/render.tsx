@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
-import type { Notification, SSHStatus } from "@/api/generated/domain";
+import type { Notification, SSHProtection, SSHStatus } from "@/api/generated/domain";
 import type {
   CloudflareConnection,
   CurrentSession,
@@ -52,6 +52,7 @@ const liveSession: Api = {
   "GET /api/v1/sessions/current": () => json<CurrentSession>({ username: "alice" }),
   "GET /api/v1/node": () => json<Node>(aNode()),
   "GET /api/v1/nodes/node/ssh": () => json<SSHStatus>({ state: "unavailable" }),
+  "GET /api/v1/nodes/node/ssh/protection": () => json<SSHProtection>({ state: "unavailable" }),
   "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
   "GET /api/v1/notifications": () => json<Notification[]>([]),
   "GET /api/v1/upgrade": () => json<Upgrade>(anUpgrade()),

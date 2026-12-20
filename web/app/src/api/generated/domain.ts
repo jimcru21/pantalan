@@ -1130,6 +1130,33 @@ export const MinUploadLimitMB = 2;
 export const MaxUploadLimitMB = 10240;
 
 //////////
+// source: ssh_protection.go
+
+export type SSHProtectionState = string;
+export const SSHProtectionOff: SSHProtectionState = "off";
+export const SSHProtectionOn: SSHProtectionState = "on";
+export const SSHProtectionOperator: SSHProtectionState = "operator";
+export const SSHProtectionUnverified: SSHProtectionState = "unverified";
+export const SSHProtectionUnavailable: SSHProtectionState = "unavailable";
+/**
+ * SSHProtection reports live Node state. Problem explains a failed action or unverified state.
+ */
+export interface SSHProtection {
+  state: SSHProtectionState;
+  managed?: boolean;
+  ports?: number /* int */[];
+  problem?: string;
+}
+export type SSHProtectionAction = string;
+export const SSHProtectionRead: SSHProtectionAction = "read";
+export const SSHProtectionEnable: SSHProtectionAction = "enable";
+export const SSHProtectionDisable: SSHProtectionAction = "disable";
+/**
+ * SSHProtectionTimeout also bounds the privileged operation after a dropped request.
+ */
+export const SSHProtectionTimeout = 2 * 60;
+
+//////////
 // source: ssh_status.go
 
 /**

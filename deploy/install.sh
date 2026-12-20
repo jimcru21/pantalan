@@ -47,6 +47,8 @@ UPGRADE_UNIT=/etc/systemd/system/pantalan-upgrade.service
 # per connection, when the service's user connects to it.
 FIREWALL_SOCKET_UNIT=/etc/systemd/system/pantalan-firewall.socket
 FIREWALL_UNIT=/etc/systemd/system/pantalan-firewall@.service
+SSH_PROTECTION_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-protection.socket
+SSH_PROTECTION_UNIT=/etc/systemd/system/pantalan-ssh-protection@.service
 SSH_STATUS_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-status.socket
 SSH_STATUS_UNIT=/etc/systemd/system/pantalan-ssh-status@.service
 # What the root helper locks while it changes the Firewall (firewall.LockFile).
@@ -998,6 +1000,7 @@ start_service() {
 	write_unit
 	write_upgrade_units
 	write_firewall_units
+	write_ssh_protection_units
 	write_ssh_status_units
 	systemctl daemon-reload
 	systemctl enable --quiet pantalan.service
@@ -1008,6 +1011,9 @@ start_service() {
 	# Restarted, so that a unit this run changed takes effect.
 	systemctl restart pantalan-firewall.socket ||
 		die "pantalan-firewall.socket didn't start: see systemctl status pantalan-firewall.socket"
+	systemctl enable --quiet pantalan-ssh-protection.socket
+	systemctl restart pantalan-ssh-protection.socket ||
+		die "pantalan-ssh-protection.socket didn't start: see systemctl status pantalan-ssh-protection.socket"
 	systemctl enable --quiet pantalan-ssh-status.socket
 	systemctl restart pantalan-ssh-status.socket ||
 		die "pantalan-ssh-status.socket didn't start: see systemctl status pantalan-ssh-status.socket"
@@ -1122,6 +1128,43 @@ EOF
 	chmod 0644 "$FIREWALL_SOCKET_UNIT.new" "$FIREWALL_UNIT.new"
 	mv -f "$FIREWALL_SOCKET_UNIT.new" "$FIREWALL_SOCKET_UNIT"
 	mv -f "$FIREWALL_UNIT.new" "$FIREWALL_UNIT"
+}
+
+# Listening grants no protection until the Admin explicitly enables the jail.
+write_ssh_protection_units() {
+	cat >"$SSH_PROTECTION_SOCKET_UNIT.new" <<EOF
+# Written by the Pantalan installer and replaced on every run.
+[Unit]
+Description=Pantalan SSH brute-force protection socket
+
+[Socket]
+ListenStream=/run/pantalan-ssh-protection.sock
+SocketUser=$SERVICE_USER
+SocketGroup=$SERVICE_USER
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+	cat >"$SSH_PROTECTION_UNIT.new" <<EOF
+# Written by the Pantalan installer and replaced on every run.
+[Unit]
+Description=Manage Pantalan's SSH brute-force protection
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+ExecStart=$BIN ssh-protection
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=150s
+EOF
+	chmod 0644 "$SSH_PROTECTION_SOCKET_UNIT.new" "$SSH_PROTECTION_UNIT.new"
+	mv -f "$SSH_PROTECTION_SOCKET_UNIT.new" "$SSH_PROTECTION_SOCKET_UNIT"
+	mv -f "$SSH_PROTECTION_UNIT.new" "$SSH_PROTECTION_UNIT"
 }
 
 # The socket grants the Dashboard one argument-free, read-only operation.
@@ -1658,6 +1701,11 @@ remove_service() {
 		rm -f "$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT"
 		systemctl daemon-reload
 		say "Removed the Firewall's root helper $FIREWALL_SOCKET_UNIT and $FIREWALL_UNIT."
+	fi
+	if [ -e "$SSH_PROTECTION_SOCKET_UNIT" ] || [ -e "$SSH_PROTECTION_UNIT" ]; then
+		systemctl disable --now --quiet pantalan-ssh-protection.socket 2>/dev/null || :
+		rm -f "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT"
+		systemctl daemon-reload
 	fi
 	if [ -e "$SSH_STATUS_SOCKET_UNIT" ] || [ -e "$SSH_STATUS_UNIT" ]; then
 		systemctl disable --now --quiet pantalan-ssh-status.socket 2>/dev/null || :

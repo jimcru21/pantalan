@@ -35,6 +35,7 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/source"
 	"github.com/pantalan/pantalan/internal/sshclient"
+	"github.com/pantalan/pantalan/internal/sshprotection"
 	"github.com/pantalan/pantalan/internal/sshstatus"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 	"github.com/pantalan/pantalan/internal/upgrader"
@@ -188,6 +189,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		UpgradeRunner:          upgrader.Files{Dir: cfg.DataDir, PathUnit: "/etc/systemd/system/pantalan-upgrade.path"},
 		Firewall:               firewall.Helper{Socket: firewall.Socket},
 		SSHStatus:              sshstatus.Helper{Socket: sshstatus.Socket},
+		SSHProtection:          sshprotection.Helper{Socket: sshprotection.Socket},
 		Webhook:                webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
 		Hasher:                 password.Hasher{},
 		Containers:             dockerAPI,

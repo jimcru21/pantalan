@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -65,8 +66,9 @@ type Agent struct {
 	UpgradeDocker func(ctx context.Context) error
 	// Firewall is the Node's, which the Node agent, as root, reads and
 	// changes itself.
-	Firewall  service.Firewall
-	SSHStatus service.SSHStatusReader
+	Firewall      service.Firewall
+	SSHStatus     service.SSHStatusReader
+	SSHProtection service.SSHProtection
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
 	// them on the Node (ADR 0006), and Health checks a container before
@@ -249,6 +251,9 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
+	mux.HandleFunc("GET "+sshProtectionPath, a.sshProtection(domain.SSHProtectionRead))
+	mux.HandleFunc("POST "+sshProtectionPath+"/enable", a.sshProtection(domain.SSHProtectionEnable))
+	mux.HandleFunc("POST "+sshProtectionPath+"/disable", a.sshProtection(domain.SSHProtectionDisable))
 	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
 	mux.HandleFunc("GET "+sshStatusPath, a.readSSHStatus)
 	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
@@ -410,6 +415,17 @@ func (a *Agent) readSSHStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(a.SSHStatus.ReadSSHStatus(r.Context()))
+}
+
+func (a *Agent) sshProtection(action domain.SSHProtectionAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		status := domain.SSHProtection{State: domain.SSHProtectionUnavailable}
+		if a.SSHProtection != nil {
+			status = a.SSHProtection.SSHProtection(r.Context(), action)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(status)
+	}
 }
 
 // readFirewall answers the Node's Firewall, or why it can't be read.

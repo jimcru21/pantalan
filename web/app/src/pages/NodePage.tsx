@@ -14,6 +14,7 @@ import {
 } from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
 import { FirewallPanel } from "@/components/firewall";
+import { SSHProtectionPanel } from "@/components/ssh-protection";
 import { SSHStatusPanel } from "@/components/ssh-status";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 import { NameButton } from "@/components/name-button";
@@ -97,6 +98,7 @@ export function NodePage() {
         {node.data.status.level !== StatusSettingUp && (
           <>
             <FirewallPanel nodeId={node.data.id} />
+            <SSHProtectionPanel key={node.data.id} nodeId={node.data.id} />
             <SSHStatusPanel nodeId={node.data.id} />
           </>
         )}

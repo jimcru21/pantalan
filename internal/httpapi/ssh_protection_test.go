@@ -1,0 +1,110 @@
+package httpapi_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/sshprotection"
+)
+
+type protectionNode struct {
+	mu sync.Mutex
+	on bool
+}
+
+func (n *protectionNode) SSHProtection(_ context.Context, action domain.SSHProtectionAction) domain.SSHProtection {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	switch action {
+	case domain.SSHProtectionEnable:
+		n.on = true
+	case domain.SSHProtectionDisable:
+		n.on = false
+	}
+	if n.on {
+		return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: []int{2222}}
+	}
+	return domain.SSHProtection{State: domain.SSHProtectionOff}
+}
+
+func firstProtectionNode(t *testing.T) sshprotection.Helper {
+	t.Helper()
+	path := filepath.Join(shortDir(t), "protect.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	var node protectionNode
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			scanner := bufio.NewScanner(conn)
+			if scanner.Scan() {
+				json.NewEncoder(conn).Encode(node.SSHProtection(t.Context(), domain.SSHProtectionAction(scanner.Text())))
+			}
+			conn.Close()
+		}
+	}()
+	return sshprotection.Helper{Socket: path}
+}
+
+func TestSSHProtectionChangesOnlyTheSelectedNode(t *testing.T) {
+	s := newSeam(t, func(cfg *seamConfig) { cfg.sshProtection = firstProtectionNode(t) })
+	app, appSecret := s.addAppNode()
+	s.startNodeAgent(appSecret, "protected-app", func(a *nodelink.Agent) { a.SSHProtection = &protectionNode{} })
+	build, buildSecret := s.addBuildNode()
+	agent := s.startNodeAgent(buildSecret, "protected-build", func(a *nodelink.Agent) { a.SSHProtection = &protectionNode{} })
+	s.nodeInList(app, `{"id":"`+app+`","role":"app","name":"protected-app","status":{"level":"ok","reasons":["Healthy"]}}`)
+	s.nodeInList(build, readyNode(build, "protected-build"))
+	path := func(id string) string { return "/api/v1/nodes/" + id + "/ssh/protection" }
+	session := withSession(s.signedIn())
+	const on = `{"state":"on","managed":true,"ports":[2222]}`
+	const off = `{"state":"off"}`
+
+	assertJSON(t, "enable first Node", s.do(http.MethodPost, path("node")+"/enable", "", session), http.StatusOK, on)
+	assertJSON(t, "App Node stays off", s.get(path(app), session), http.StatusOK, off)
+	assertJSON(t, "enable Build Node", s.do(http.MethodPost, path(build)+"/enable", "", session), http.StatusOK, on)
+	assertJSON(t, "disable first Node", s.do(http.MethodPost, path("node")+"/disable", "", session), http.StatusOK, off)
+	assertJSON(t, "Build Node stays on", s.get(path(build), withToken(adminToken)), http.StatusOK, on)
+	agent.cut()
+	assertJSON(t, "disconnected Build Node", s.get(path(build), session), http.StatusOK, `{"state":"unavailable"}`)
+	assertJSON(t, "cannot disable disconnected Build Node", s.do(http.MethodPost, path(build)+"/disable", "", session), http.StatusOK, `{"state":"unavailable"}`)
+}
+
+func TestSSHProtectionRequiresADashboardSessionToChange(t *testing.T) {
+	s := newSeam(t)
+	path := "/api/v1/nodes/node/ssh/protection"
+	session := withSession(s.signedIn())
+	for _, cred := range []option{withToken(adminToken), session} {
+		assertJSON(t, "unreachable protection", s.get(path, cred), http.StatusOK, `{"state":"unavailable"}`)
+	}
+	if got := s.get(path); got.status != http.StatusUnauthorized {
+		t.Errorf("anonymous status = %d, want 401", got.status)
+	}
+	if got := s.get("/api/v1/nodes/missing/ssh/protection", session); got.status != http.StatusNotFound {
+		t.Errorf("unknown Node = %d, want 404", got.status)
+	}
+	for _, action := range []string{"enable", "disable"} {
+		for _, creds := range [][]option{{withToken(adminToken)}, {withToken(adminToken), session}, nil} {
+			if got := s.do(http.MethodPost, path+"/"+action, "", creds...); got.status != http.StatusUnauthorized {
+				t.Errorf("%s without session alone = %d, want 401", action, got.status)
+			}
+		}
+		if got := s.do(http.MethodPost, path+"/"+action, "", session, withHeader("Origin", "https://elsewhere.test")); got.status != http.StatusForbidden {
+			t.Errorf("cross-origin %s = %d, want 403", action, got.status)
+		}
+		assertJSON(t, "session mutation with unavailable Node", s.do(http.MethodPost, path+"/"+action, "", session), http.StatusOK, `{"state":"unavailable"}`)
+	}
+}

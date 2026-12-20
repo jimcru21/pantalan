@@ -441,6 +441,26 @@ vary. **Could not verify** means Pantalan couldn't confirm the setting, for
 example when the files changed after the running service started.
 **Unavailable** means Pantalan couldn't read the Node's SSH status.
 
+## SSH brute-force protection
+
+On **Security** or an added Node's page, choose **Enable protection** to
+install Fail2Ban if needed and start Pantalan's SSH jail on that Node.
+Five matching failures from the same IP in ten minutes trigger a
+ten-minute ban. Pantalan checks OpenSSH's journal and the ban rules for
+the active SSH listeners before reporting **On**. If the listeners change,
+disable and re-enable protection to check and cover the new ports.
+
+An SSH jail you already manage is read-only in the Dashboard. **Disable
+protection** stops only Pantalan's jail and clears its bans; it leaves
+other jails, Fail2Ban packages and the Node's Firewall alone. Disable
+protection first if you intend to switch to your own SSH jail.
+
+The Admin Token can read `GET /api/v1/nodes/{id}/ssh/protection`. The
+`POST` actions under that path, `/enable` and `/disable`, require a
+signed-in Dashboard session. They return the Node's reported state and
+any problem verifying the operation. **Unavailable** is not **Off**:
+check again when the Node reconnects before trying a change again.
+
 ## Firewall
 
 The Dashboard's **Security** page shows the Firewall of the Node Pantalan

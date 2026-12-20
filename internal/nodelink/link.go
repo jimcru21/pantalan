@@ -50,8 +50,9 @@ const (
 	upgradeDockerPath = "/upgrade-docker"
 	// firewallPath is where Pantalan reads the Node's Firewall (GET), and
 	// changes it with a service.FirewallRequest (POST).
-	firewallPath  = "/firewall"
-	sshStatusPath = "/ssh"
+	firewallPath      = "/firewall"
+	sshStatusPath     = "/ssh"
+	sshProtectionPath = "/ssh/protection"
 	// domainsPath is where Pantalan sends an App Node the Domains its
 	// proxy serves; healthPath where it has it check a container's
 	// health; certificatePath where it has it request (POST), read (GET)
@@ -342,6 +343,21 @@ func (l *Link) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 		}
 	}
 	return domain.SSHStatus{State: domain.SSHUnavailable}
+}
+
+func (l *Link) SSHProtection(ctx context.Context, action domain.SSHProtectionAction) domain.SSHProtection {
+	method, path := http.MethodGet, sshProtectionPath
+	if action != domain.SSHProtectionRead {
+		method, path = http.MethodPost, path+"/"+string(action)
+	}
+	body, err := l.call(ctx, method, path, nil, nil, http.StatusOK)
+	if err == nil {
+		var status domain.SSHProtection
+		if json.Unmarshal(body, &status) == nil {
+			return status
+		}
+	}
+	return domain.SSHProtection{State: domain.SSHProtectionUnavailable}
 }
 
 // ReadFirewall has the Node agent read its Node's Firewall.

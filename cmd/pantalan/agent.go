@@ -22,6 +22,7 @@ import (
 	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/publicip"
+	"github.com/pantalan/pantalan/internal/sshprotection"
 	"github.com/pantalan/pantalan/internal/sshstatus"
 )
 
@@ -57,6 +58,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
 	a.Firewall = nodeFirewall(docker, firewall.RolePorts(domain.NodeRole(role)))
 	a.SSHStatus = sshstatus.System{}
+	a.SSHProtection = sshprotection.System{}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	if role == string(domain.NodeRoleApp) {

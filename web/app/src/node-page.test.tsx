@@ -9,7 +9,7 @@ import type {
   NodeUsageBucket,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
-import type { Firewall, Project, SSHStatus } from "@/api/generated/domain";
+import type { Firewall, Project, SSHProtection, SSHStatus } from "@/api/generated/domain";
 import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { anAddedNode, anAppNode } from "@/test/node-fixtures";
@@ -67,6 +67,8 @@ function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": 
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
     "GET /api/v1/projects": () => json<Project[]>([]),
     [`GET /api/v1/nodes/${node.id}/firewall`]: () => json<Firewall>(aFirewall()),
+    [`GET /api/v1/nodes/${node.id}/ssh/protection`]: () =>
+      json<SSHProtection>({ state: "unavailable" }),
     [`GET /api/v1/nodes/${node.id}/ssh`]: () => json<SSHStatus>({ state: "unavailable" }),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),

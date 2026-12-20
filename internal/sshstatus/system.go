@@ -79,13 +79,18 @@ func endpoint(addr string) (string, int) {
 }
 
 func listeners(ctx context.Context) (*[]int, map[string]bool) {
+	ports, owners, _ := listenerDetails(ctx, false)
+	return ports, owners
+}
+
+func listenerDetails(ctx context.Context, includeAddresses bool) (*[]int, map[string]bool, []string) {
 	out, err := exec.CommandContext(ctx, "/usr/bin/ss", "-Hltnp").Output()
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	socket, err := properties(ctx, "ssh.socket", "ActiveState", "Listen", "Triggers")
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var systemdEndpoints []string
 	if socket["ActiveState"] == "active" && socket["Triggers"] == "ssh.service" {
@@ -99,6 +104,7 @@ func listeners(ctx context.Context) (*[]int, map[string]bool) {
 		}
 	}
 	ports := []int{}
+	var addresses []string
 	owners := map[string]bool{}
 	for line := range strings.Lines(string(out)) {
 		fields := strings.Fields(line)
@@ -121,12 +127,17 @@ func listeners(ctx context.Context) (*[]int, map[string]bool) {
 			rest = next
 		}
 		ssh = ssh || strings.Contains(fields[5], `("systemd",pid=1,`) && slices.Contains(systemdEndpoints, addr)
-		if ssh && !slices.Contains(ports, port) {
-			ports = append(ports, port)
+		if ssh {
+			if includeAddresses {
+				addresses = append(addresses, fields[3])
+			}
+			if !slices.Contains(ports, port) {
+				ports = append(ports, port)
+			}
 		}
 	}
 	slices.Sort(ports)
-	return &ports, owners
+	return &ports, owners, addresses
 }
 
 func standardLaunch(ctx context.Context, owners map[string]bool) bool {
