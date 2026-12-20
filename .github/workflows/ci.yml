@@ -17,39 +17,67 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Whether anything besides docs changed. A docs-only PR or push skips the
-  # jobs below instead of the workflow: a workflow skipped by a paths filter
-  # never reports the required "installer matrix" check. The release gate
-  # (a tag) always runs everything.
+  # Skip jobs, not the workflow: a paths filter would leave the required
+  # "installer matrix" check unreported. Release tags always run everything.
   changes:
     name: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      class: ${{ steps.diff.outputs.class }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: checkout
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - id: diff
-        name: Anything besides docs changed
+        name: Classify changed paths
+        shell: bash
         env:
+          CHECKOUT: ${{ steps.checkout.outcome }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
         run: |
-          code=true
-          # An unknown base (a tag, a new branch, a force push) runs everything.
-          if [ -n "$BASE" ] && files=$(git diff --name-only "$BASE...HEAD"); then
-            printf '%s\n' "$files"
-            printf '%s\n' "$files" | grep -qvE '^docs/|\.md$' || code=false
+          classify() {
+            local paths="$RUNNER_TEMP/changed-paths"
+            [[ $BASE =~ ^[0-9a-f]{40}$ && $BASE != 0000000000000000000000000000000000000000 ]] || return 1
+            case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+              pull_request:refs/pull/*/merge)
+                # The event base must be the synthetic merge's first parent.
+                [[ $(git rev-parse --verify HEAD^1) == "$BASE" ]] || return 1
+                ;;
+              push:refs/heads/main)
+                # A push can span commits. Fetch only the prior endpoint.
+                if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+                  timeout 20s git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE" >&2 || return 1
+                fi
+                ;;
+              *) return 1 ;;
+            esac
+
+            # Treat moves as deletion plus addition. Don't run a classifier
+            # that could hide a change to itself or restore the old helper.
+            git diff --no-renames --name-only -z "$BASE" HEAD -- > "$paths" || return 1
+            local guard=0
+            grep -Fzxq -e .github/scripts/changed-paths.sh -e .github/scripts/classify-changes.sh "$paths" || guard=$?
+            # Only a definite non-match permits a skip.
+            [[ $guard == 1 ]] || return 1
+            bash .github/scripts/classify-changes.sh < "$paths"
+          }
+
+          class=full
+          if [[ "$CHECKOUT" == success ]]; then
+            class=$(classify) || class=full
           fi
-          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "class=$class" >> "$GITHUB_OUTPUT"
 
   check:
     name: make check and cross-build
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -80,9 +108,10 @@ jobs:
       - name: Generated API types are up to date
         run: make types-check
 
-      # Into web/dist, so the cross-built binaries embed the SPA.
-      - name: Build the Dashboard's frontend
-        run: make web
+      # make check already ran tsc. Bundle into web/dist for both binaries.
+      - name: Bundle the checked Dashboard
+        working-directory: web/app
+        run: ./node_modules/.bin/vite build
 
       - name: Cross-build linux/amd64 and linux/arm64
         env:
@@ -100,7 +129,7 @@ jobs:
   smoke:
     name: smoke tests on the built binary
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -145,7 +174,7 @@ jobs:
   shellcheck:
     name: ShellCheck
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.class != 'docs'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -159,13 +188,50 @@ jobs:
           shellcheck --version
           make shellcheck
 
+      - name: Test CI change detection
+        run: |
+          bash .github/scripts/test-classify-changes.sh
+          bash .github/scripts/changed-paths.test.sh
+
+  installer-fixtures:
+    name: prepare installer fixtures
+    needs: changes
+    if: needs.changes.outputs.class == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build both installer fixtures
+        env:
+          INSTALLTEST_BUILD_FIXTURES_DIR: ${{ runner.temp }}/installer-fixtures
+        run: go test -tags installtest -count=1 -v -run '^$' ./deploy/installtest/
+
+      - id: upload
+        name: Upload installer fixtures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-fixtures-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/installer-fixtures/
+          if-no-files-found: error
+          retention-days: 7
+
   # The installer, end to end, in privileged systemd containers: each distro
   # natively on each arch (see deploy/installtest). No retries: a flake here
   # is a convergence bug until shown otherwise.
   installer:
     name: installer (${{ matrix.distro }}, ${{ matrix.arch }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, installer-fixtures]
+    if: needs.changes.outputs.class == 'full'
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:
@@ -181,6 +247,13 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+
+      - name: Download installer fixtures
+        if: needs.installer-fixtures.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.installer-fixtures.outputs.artifact-id }}
+          path: ${{ runner.temp }}/installer-fixtures
 
       # The harness saves the Node images it builds here as tarballs, named
       # by the hash of their Dockerfiles, and loads them on the next run.
@@ -199,19 +272,45 @@ jobs:
         env:
           INSTALLTEST_DISTROS: ${{ matrix.distro }}
           INSTALLTEST_IMAGE_CACHE: ${{ runner.temp }}/installtest-images
+          INSTALLTEST_FIXTURES_DIR: ${{ runner.temp }}/installer-fixtures
         run: make installtest
 
-  # One stable name for the branch ruleset to require, whatever the matrix
-  # holds. Passes when the matrix passed, or was skipped as docs-only.
+  # Keep the branch ruleset check name stable across full and skipped runs.
   installer-matrix:
     name: installer matrix
     if: always()
-    needs: [changes, installer]
+    needs: [changes, installer-fixtures, installer]
+    permissions:
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Every installer job passed
+      - name: Require a successful matrix or an intentional skip
         env:
-          CODE: ${{ needs.changes.outputs.code }}
-          RESULT: ${{ needs.installer.result }}
-        run: test "$RESULT" = success || test "$CODE/$RESULT" = false/skipped
+          DETECTOR_RESULT: ${{ needs.changes.result }}
+          CLASS: ${{ needs.changes.outputs.class }}
+          FIXTURE_RESULT: ${{ needs.installer-fixtures.result }}
+          INSTALLER_RESULT: ${{ needs.installer.result }}
+        run: |
+          case "$DETECTOR_RESULT/$CLASS/$FIXTURE_RESULT/$INSTALLER_RESULT" in
+            success/full/success/success|success/docs/skipped/skipped|success/dashboard/skipped/skipped) exit 0 ;;
+            *) echo "Unexpected installer results: changes=$DETECTOR_RESULT class=$CLASS fixtures=$FIXTURE_RESULT matrix=$INSTALLER_RESULT" >&2; exit 1 ;;
+          esac
+
+      # The matrix result can report success when GitHub cancels an unassigned
+      # leg. Check each leg's conclusion, including legs not rerun this attempt.
+      - name: Require eight successful installer jobs
+        if: needs.changes.outputs.class == 'full'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
+            jq -e -s '
+              [.[].jobs[] | select(.name | split(" / ") | last | startswith("installer ("))]
+              | (map(.name) | unique | length) == 8 and length == 8 and all(.conclusion == "success")
+            '
+
+      - name: Reject a cancelled workflow
+        if: cancelled()
+        run: exit 1

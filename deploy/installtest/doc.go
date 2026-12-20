@@ -12,6 +12,12 @@
 // distro and Docker apt repositories. See substrate_test.go for the seam
 // between the tests and where Nodes come from.
 //
+// CI builds both fake Releases without starting Nodes by running the
+// harness with INSTALLTEST_BUILD_FIXTURES_DIR set to a new directory.
+// INSTALLTEST_FIXTURES_DIR serves that directory without rebuilding.
+// Neither mode is the VM Release gate's INSTALLTEST_RELEASE_DIR and
+// INSTALLTEST_RELEASE_TAG, which serve only the exact candidate assets.
+//
 // The VM tier runs the paths only VMs can show on KVM VMs from the
 // distros' cloud images (vm_test.go, vm_paths_test.go); without KVM they
 // skip:
