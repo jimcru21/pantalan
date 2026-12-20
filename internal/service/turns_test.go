@@ -586,16 +586,26 @@ func TestTheTimeADeploymentWaitsForATurnIsntTimeItWorked(t *testing.T) {
 				}
 				time.Sleep(2 * time.Second)
 				worked("before the wait", 2*time.Second)
+				passed := errors.New("the limit passed")
+				ctx, stop := d.Limit(t.Context(), 3*time.Second, passed)
+				defer stop()
 				taken := make(chan error, 1)
-				go func() { taken <- tc.take(t.Context(), turns, d) }()
+				go func() { taken <- tc.take(ctx, turns, d) }()
 				time.Sleep(time.Hour)
 				worked("during the wait", 2*time.Second)
+				if err := context.Cause(ctx); err != nil {
+					t.Errorf("the build limit ended the wait: %v", err)
+				}
 				r.end(nil)
 				if err := <-taken; err != nil {
 					t.Fatal(err)
 				}
 				time.Sleep(3 * time.Second)
 				worked("after the wait", 5*time.Second)
+				synctest.Wait()
+				if got := context.Cause(ctx); got != passed {
+					t.Errorf("the build limit's cause after work resumed = %v, want %v", got, passed)
+				}
 			})
 		})
 	}

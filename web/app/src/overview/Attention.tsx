@@ -21,6 +21,7 @@ import { buttonClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 import { explainCertificateError, explainDeployError } from "@/lib/explain";
+import { nodeInventoryPath } from "@/lib/node-inventory";
 import { EditAppButton } from "@/apps/EditAppButton";
 
 /**
@@ -29,7 +30,7 @@ import { EditAppButton } from "@/apps/EditAppButton";
  * on whose Certificate failed, then each reason the Node isn't ok.
  * Not rendered when there is nothing.
  */
-export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: () => void }) {
+export function Attention({ node }: { node?: Node }) {
   const apps = useApps();
   const failed = (apps.data ?? []).filter(
     (a) => a.latest_deployment?.status === DeploymentFailed && a.state !== AppStateStopped,
@@ -61,9 +62,7 @@ export function Attention({ node, onOpenDocker }: { node?: Node; onOpenDocker: (
           <p className="m-0 min-w-0 flex-1 max-sm:w-full">{reason}</p>
           {/* shortcut: reasons are plain strings, so a full disk is told by its wording; match a kind once the API has one */}
           {reason.startsWith("Disk ") && (
-            <a href="#docker" onClick={onOpenDocker}>
-              Open Docker disk usage
-            </a>
+            <Link to={`${nodeInventoryPath}?tab=docker#disk-usage`}>Open Docker disk usage</Link>
           )}
         </Row>,
       );

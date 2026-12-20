@@ -276,6 +276,15 @@ type NodeContainer struct {
 	Stats *ContainerStats `json:"stats,omitempty"`
 }
 
+// NodeContainerPage is GET /api/v1/node/containers with ?page=.
+// Total counts all containers matching the query, not just this page.
+type NodeContainerPage struct {
+	Items    []NodeContainer `json:"items"`
+	Total    int             `json:"total"`
+	Page     int             `json:"page"`
+	PageSize int             `json:"page_size"`
+}
+
 // ContainerPort is one of a container's ports; IP and PublicPort are
 // missing when it isn't published.
 type ContainerPort struct {
@@ -311,6 +320,15 @@ type NodeImage struct {
 	Created string   `json:"created"` // RFC 3339
 	// InUse is whether a container, running or not, uses it.
 	InUse bool `json:"in_use"`
+}
+
+// NodeImagePage is GET /api/v1/node/images with ?page=.
+// Total counts all images matching the query, not just this page.
+type NodeImagePage struct {
+	Items    []NodeImage `json:"items"`
+	Total    int         `json:"total"`
+	Page     int         `json:"page"`
+	PageSize int         `json:"page_size"`
 }
 
 // NodeDockerInfo is GET /api/v1/node/docker: the engine and its disk

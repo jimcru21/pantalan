@@ -207,7 +207,7 @@ describe("the Overview's App list", () => {
 });
 
 describe("the Overview's Node health panel", () => {
-  it("sits above the App list, as a strip across the page, before the Docker tabs", async () => {
+  it("sits above the App list, with no Docker tabs on the Overview", async () => {
     renderApp("/", {
       api: { ...overviewApi(), ...projectsApi, ...appsListApi([anAppListItem()]) },
     });
@@ -218,6 +218,6 @@ describe("the Overview's Node health panel", () => {
     const follows = (a: Element, b: Element) =>
       Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(follows(health, await list())).toBe(true);
-    expect(follows(await list(), screen.getByRole("tablist"))).toBe(true);
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
 });

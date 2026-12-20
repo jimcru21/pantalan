@@ -1,13 +1,7 @@
 import { focusManager } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  Node,
-  NodeContainer,
-  NodeDockerInfo,
-  NodeEventLog,
-  NodeImage,
-} from "@/api/generated/httpapi";
+import type { Node, NodeDockerInfo, NodeEventLog } from "@/api/generated/httpapi";
 import type { LoginInfo } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo } from "@/test/fixtures";
@@ -21,13 +15,33 @@ import {
   anImage,
   aNodeWithDockerDown,
   dockerUnreachable,
+  inventoryPage,
   MiB,
   overviewApi,
 } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
+const inventory = "/nodes/node/inventory";
+
 describe("the Node overview", () => {
+  it("waits until the Admin opens inventory before requesting containers", async () => {
+    const { user, calls } = renderApp("/", { api: overviewApi() });
+    await screen.findByText("No Apps yet.");
+    const requestedContainers = () =>
+      calls.some(({ path }) => path.startsWith("/api/v1/node/containers"));
+
+    expect(requestedContainers()).toBe(false);
+    await user.click(screen.getByRole("link", { name: "View Node inventory" }));
+
+    expect(await screen.findByRole("heading", { name: "Node inventory" })).toBeVisible();
+    expect(await screen.findByRole("row", { name: /postgres/ })).toBeVisible();
+    expect(window.location.pathname).toBe(inventory);
+    expect(requestedContainers()).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Back to Overview" }));
+    expect(await screen.findByRole("heading", { name: "Overview" })).toBeVisible();
+  });
+
   it("names the Node in the Overview's header", async () => {
     renderApp("/", { api: overviewApi() });
 
@@ -320,12 +334,10 @@ describe("the overview's session", () => {
       api: {
         ...appsListApi(),
         "GET /api/v1/node": () => (signedIn ? json<Node>(aNode()) : status(401)),
-        "GET /api/v1/node/containers": () =>
-          signedIn ? json<NodeContainer[]>([aContainer()]) : status(401),
         "GET /api/v1/login-info": () => json<LoginInfo>(aLoginInfo()),
       },
     });
-    await screen.findByRole("row", { name: /postgres/ });
+    await screen.findByRole("button", { name: "Status: Healthy" });
 
     signedIn = false;
     await act(() => vi.advanceTimersByTimeAsync(5_000));
@@ -349,50 +361,48 @@ describe("the overview while Docker is down", () => {
       n.host!.cpu.ratio = cpu;
       return n;
     };
-    renderApp("/", {
+    const { user } = renderApp("/", {
       api: {
         ...appsListApi(),
         "GET /api/v1/node": () => json<Node>(node()),
         "GET /api/v1/node/containers": () =>
-          dockerUp
-            ? json<NodeContainer[]>([aContainer()])
-            : dockerUnreachable("connection refused"),
+          dockerUp ? inventoryPage([aContainer()]) : dockerUnreachable("connection refused"),
       },
     });
 
-    const panel = await screen.findByRole("tabpanel", { name: "Containers" });
-    const card = await within(panel).findByRole("alert");
-    expect(card).toHaveTextContent("Docker unreachable");
-    expect(card).toHaveTextContent("Docker unreachable: connection refused");
-    expect(card).toHaveTextContent("Check the daemon on the Node with systemctl status docker.");
+    await screen.findByRole("button", { name: /^Status: (Warning|Down)\. Docker unreachable/ });
     const band = screen.getByRole("region", { name: "Node health" });
     expect(within(band).getByRole("group", { name: "CPU" })).toHaveTextContent("20%");
     expect(within(band).getByRole("group", { name: "Containers" })).toHaveTextContent(
       "Docker unreachable",
     );
-    expect(
-      screen.getByRole("button", { name: /^Status: (Warning|Down)\. Docker unreachable/ }),
-    ).toBeInTheDocument();
 
     // The host keeps updating while Docker stays down.
     cpu = 0.55;
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(within(band).getByRole("group", { name: "CPU" })).toHaveTextContent("55%");
-    expect(within(panel).getByRole("alert")).toHaveTextContent("Docker unreachable");
+
+    await user.click(screen.getByRole("link", { name: "View Node inventory" }));
+    const panel = await screen.findByRole("tabpanel", { name: "Containers" });
+    const card = await within(panel).findByRole("alert");
+    expect(card).toHaveTextContent("Docker unreachable: connection refused");
+    expect(card).toHaveTextContent("Check the daemon on the Node with systemctl status docker.");
 
     // Docker comes back: the next poll brings it all back, with no reload.
     dockerUp = true;
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     expect(await within(panel).findByRole("row", { name: /postgres/ })).toBeInTheDocument();
     expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
-    expect(within(band).getByRole("group", { name: "Containers" })).toHaveTextContent(
+    expect(await screen.findByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Back to Overview" }));
+    const health = await screen.findByRole("region", { name: "Node health" });
+    expect(within(health).getByRole("group", { name: "Containers" })).toHaveTextContent(
       "Docker 29.1.3",
     );
-    expect(screen.getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
   });
 
   it("shows the Docker card on every Docker tab, and keeps the events from before", async () => {
-    const { user } = renderApp("/", {
+    const { user } = renderApp(inventory, {
       api: {
         ...appsListApi(),
         "GET /api/v1/node": () => json<Node>(aNodeWithDockerDown()),
@@ -419,17 +429,17 @@ describe("the overview while Docker is down", () => {
   });
 });
 
-describe("the overview's tabs", () => {
+describe("Node inventory tabs", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
   it("opens on Containers, badging each App's container with the App's name", async () => {
-    renderApp("/", {
+    renderApp(inventory, {
       api: {
         ...overviewApi(),
         "GET /api/v1/node/containers": () =>
-          json<NodeContainer[]>([
+          inventoryPage([
             aContainer({
               name: "pantalan-app1-dep7",
               image: "pantalan/hello:0123456",
@@ -474,7 +484,7 @@ describe("the overview's tabs", () => {
     expect(stopped).not.toHaveTextContent("%");
   });
 
-  it("keeps the open tab in the address", async () => {
+  it("takes a bookmarked Overview tab to the same inventory tab", async () => {
     renderApp("/?tab=docker", {
       api: {
         ...overviewApi(),
@@ -486,26 +496,129 @@ describe("the overview's tabs", () => {
       "aria-selected",
       "true",
     );
+    expect(window.location.pathname + window.location.search).toBe(`${inventory}?tab=docker`);
+  });
+
+  it("uses Containers for an unknown inventory tab", async () => {
+    renderApp(`${inventory}?tab=unknown`, { api: overviewApi() });
+    expect(await screen.findByRole("tab", { name: "Containers" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByRole("row", { name: /postgres/ })).toBeVisible();
   });
 
   it("says when the Node has no containers", async () => {
-    renderApp("/", {
-      api: { ...overviewApi(), "GET /api/v1/node/containers": () => json<NodeContainer[]>([]) },
+    renderApp(inventory, {
+      api: { ...overviewApi(), "GET /api/v1/node/containers": () => inventoryPage([]) },
     });
 
     expect(await screen.findByText("No containers on this Node.")).toBeInTheDocument();
   });
 
-  it("fetches and polls only the open tab", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { user, calls } = renderApp("/", {
+  it("keeps keyboard focus while paging and starts a new container search on page one", async () => {
+    const { user, calls } = renderApp(inventory, {
       api: {
         ...overviewApi(),
-        "GET /api/v1/node/images": () => json<NodeImage[]>([anImage()]),
+        "GET /api/v1/node/containers": (req) => {
+          const params = new URL(req.url).searchParams;
+          if (params.get("q") === "worker-25" && params.get("page") === "1") {
+            if (params.get("state") === "running") return inventoryPage([]);
+            return inventoryPage([aContainer({ name: "worker-25", state: "exited" })]);
+          }
+          if (params.get("page") === "2") {
+            return inventoryPage([aContainer({ name: "worker-25" })], { page: 2, total: 26 });
+          }
+          return inventoryPage(
+            Array.from({ length: 25 }, (_, i) =>
+              aContainer({ id: String(i), name: `worker-${i}` }),
+            ),
+            { total: 26 },
+          );
+        },
+      },
+    });
+
+    const table = await screen.findByRole("table", { name: "Containers" });
+    await within(table).findByRole("row", { name: /worker-24/ });
+    expect(within(table).queryByRole("row", { name: /worker-25/ })).not.toBeInTheDocument();
+    const next = screen.getByRole("button", { name: "Next page" });
+    next.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("row", { name: /worker-25/ })).toBeVisible();
+    expect(next).toHaveFocus();
+    expect(next).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(await screen.findByRole("row", { name: /worker-24/ })).toBeVisible();
+    await user.click(next);
+    await screen.findByRole("row", { name: /worker-25/ });
+
+    const search = screen.getByRole("searchbox", { name: "Search containers" });
+    await user.type(search, "worker-25");
+    expect(calls.some(({ path }) => path.includes("&q="))).toBe(false);
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Page 1 of 1 · 1 result")).toBeVisible();
+    expect(screen.getByRole("row", { name: /worker-25/ })).toBeVisible();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Container state" }), "running");
+    expect(await screen.findByText("No containers match your filters.")).toBeVisible();
+    expect(screen.queryByRole("row", { name: /worker-25/ })).not.toBeInTheDocument();
+  });
+
+  it("opens the image inventory from Docker and applies image filters and size order", async () => {
+    const { user } = renderApp(`${inventory}?tab=docker`, {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node/docker": () => json<NodeDockerInfo>(aDockerInfo()),
+        "GET /api/v1/node/images": (req) => {
+          const params = new URL(req.url).searchParams;
+          const images = [
+            anImage({ id: "new", tags: ["worker:new"], size: 32, in_use: true }),
+            anImage({ id: "old", tags: ["worker:old"], size: 64, in_use: false }),
+            anImage({ id: "large", tags: ["worker:large"], size: 128, in_use: false }),
+          ];
+          return inventoryPage(
+            images
+              .filter((image) => params.get("state") !== "unused" || !image.in_use)
+              .filter((image) => image.tags.some((tag) => tag.includes(params.get("q") ?? "")))
+              .sort((a, b) => (params.get("sort") === "size" ? b.size - a.size : 0)),
+          );
+        },
+      },
+    });
+
+    const diskUsage = await screen.findByRole("region", { name: "Disk usage" });
+    await user.click(within(diskUsage).getByRole("link", { name: "Images" }));
+    await screen.findByRole("row", { name: /worker:new/ });
+    expect(window.location.search).toBe("?tab=images");
+    const panel = screen.getByRole("tabpanel", { name: "Images" });
+    await user.selectOptions(
+      within(panel).getByRole("combobox", { name: "Image usage" }),
+      "unused",
+    );
+    await screen.findByText("Page 1 of 1 · 2 results");
+    expect(screen.queryByRole("row", { name: /worker:new/ })).not.toBeInTheDocument();
+    await user.selectOptions(within(panel).getByRole("combobox", { name: "Image sort" }), "size");
+    await waitFor(() =>
+      expect(within(panel).getAllByRole("row")[1]).toHaveTextContent("worker:large"),
+    );
+    await user.type(screen.getByRole("searchbox", { name: "Search images" }), "worker:old{Enter}");
+    expect(await screen.findByText("Page 1 of 1 · 1 result")).toBeVisible();
+    expect(screen.getByRole("row", { name: /worker:old/ })).toBeVisible();
+    expect(screen.queryByRole("row", { name: /worker:large/ })).not.toBeInTheDocument();
+  });
+
+  it("fetches and polls only the open tab", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { user, calls } = renderApp(inventory, {
+      api: {
+        ...overviewApi(),
+        "GET /api/v1/node/images": () => inventoryPage([anImage()]),
         "GET /api/v1/node/events": () => json<NodeEventLog>(anEventLog()),
       },
     });
-    const fetched = (path: string) => calls.filter((c) => c.path === path).length;
+    const fetched = (path: string) =>
+      calls.filter((c) => new URL(c.request.url).pathname === path).length;
 
     await screen.findByRole("row", { name: /postgres/ });
     expect(fetched("/api/v1/node/containers")).toBe(1);
@@ -532,7 +645,7 @@ describe("the overview's tabs", () => {
 
   it("loads the Docker tab only when asked: on opening it and on Refresh", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { user, calls } = renderApp("/", {
+    const { user, calls } = renderApp(inventory, {
       api: {
         ...overviewApi(),
         "GET /api/v1/node/docker": () =>
@@ -568,7 +681,7 @@ describe("the overview's tabs", () => {
   });
 
   it("shows the Docker tab's facts when its disk usage can't be read", async () => {
-    const { user } = renderApp("/", {
+    const { user } = renderApp(inventory, {
       api: {
         ...overviewApi(),
         "GET /api/v1/node/docker": () =>
@@ -586,11 +699,11 @@ describe("the overview's tabs", () => {
   });
 
   it("lists the images and whether each is in use", async () => {
-    const { user } = renderApp("/", {
+    const { user } = renderApp(inventory, {
       api: {
         ...overviewApi(),
         "GET /api/v1/node/images": () =>
-          json<NodeImage[]>([
+          inventoryPage([
             anImage({ id: "i1", tags: ["postgres:17", "postgres:latest"] }),
             anImage({ id: "i2", tags: [], size: 512, in_use: false }),
           ]),
@@ -610,7 +723,7 @@ describe("the overview's tabs", () => {
   });
 
   it("lists events newest first, marking where some may be missing", async () => {
-    const { user } = renderApp("/", {
+    const { user } = renderApp(inventory, {
       api: {
         ...overviewApi(),
         "GET /api/v1/node/events": () =>
@@ -651,7 +764,7 @@ describe("the overview's tabs", () => {
   });
 
   it("says when there have been no events", async () => {
-    const { user } = renderApp("/", {
+    const { user } = renderApp(inventory, {
       api: {
         ...overviewApi(),
         "GET /api/v1/node/events": () => json<NodeEventLog>({ events: [] }),
@@ -666,8 +779,9 @@ describe("the overview's tabs", () => {
 
   it("pauses polling while the browser tab is hidden and catches up on return", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { calls } = renderApp("/", { api: overviewApi() });
-    const fetched = (path: string) => calls.filter((c) => c.path === path).length;
+    const { calls } = renderApp(inventory, { api: overviewApi() });
+    const fetched = (path: string) =>
+      calls.filter((c) => new URL(c.request.url).pathname === path).length;
     await screen.findByRole("row", { name: /postgres/ });
 
     await act(async () => setHidden(true));
@@ -683,10 +797,10 @@ describe("the overview's tabs", () => {
   });
 
   it("can be moved between with the keyboard", async () => {
-    const { user } = renderApp("/", {
+    const { user } = renderApp(inventory, {
       api: {
         ...overviewApi(),
-        "GET /api/v1/node/images": () => json<NodeImage[]>([anImage()]),
+        "GET /api/v1/node/images": () => inventoryPage([anImage()]),
       },
     });
     await screen.findByRole("row", { name: /postgres/ });
@@ -771,12 +885,11 @@ describe("the Overview when Pantalan can't be read", () => {
       if (down) throw new TypeError("Failed to fetch");
       return api[route]!(request);
     };
-    renderApp("/", {
+    renderApp(inventory, {
       api: {
         ...api,
         "GET /api/v1/node": unlessDown("GET /api/v1/node"),
         "GET /api/v1/node/containers": unlessDown("GET /api/v1/node/containers"),
-        "GET /api/v1/apps": unlessDown("GET /api/v1/apps"),
       },
     });
     expect(await screen.findByText("postgres")).toBeInTheDocument();

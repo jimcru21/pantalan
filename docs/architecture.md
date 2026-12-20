@@ -1112,7 +1112,7 @@ reasons, are decided in Go (`internal/httpapi`). The wire types are in
   `stream_error` while the stream is down. It answers while Docker is
   down.
 
-The page:
+The Overview:
 
 - The top bar's status dot is red when Docker is unreachable, amber when
   a shown disk or `MemAvailable` is under 10 % free, a container is
@@ -1126,21 +1126,24 @@ The page:
   (`–` without a reading), and each sparkline a second, muted line for
   Pantalan on the Node line's scale, with both values on hover. The top
   bar and the panel poll `GET /api/v1/node` every 5 s.
-- Tabs: Containers (every container; `pantalan.app`-labelled ones badged
-  with the App's name; running ones with CPU, a delta against that
-  container's previous one-shot sample, missing the first time, and
-  memory as usage − inactive file over the limit), Images (repo:tag,
-  size, created, in use by any container), Docker (version, API version,
-  storage driver, cgroup, root dir, `Warnings`, and `system/df`), and
-  Events (the ring newest first, in UTC, with `die`'s exit code and
-  `kill`'s signal, and a marker where events may be missing; it keeps
-  showing while Docker is down, with a note that the stream is retrying).
-  Only the open tab polls, because each tab's panel owns its query and
-  unmounts while hidden: Containers and Events every 5 s, Images every
-  30 s, Docker only when opened or refreshed.
-- With Docker down the host tiles keep updating, the Docker tiles say
-  "Docker unreachable" and every tab but Events shows one error card with a
-  `systemctl status docker` hint; the open tab's next poll recovers.
+- The Overview links to **Node inventory** for the Node Pantalan is
+  installed on. It does not load inventory or Docker diagnostics itself.
+
+The Node inventory:
+
+- **Containers** and **Images** support search, filters, and 25 results
+  per page. Only running containers on the visible page get CPU and
+  memory stats; App-owned containers are linked to their App. Images
+  can be sorted by size, and a stopped container's image still counts
+  as in use.
+- **Docker** shows Engine facts and aggregate disk usage. **Events**
+  shows the recent event ring, with reconnect gaps; **Usage** shows
+  Node resource history.
+- Only the open tab fetches: Containers and Events every 5 s, Images
+  every 30 s, Usage every minute, and Docker only when opened or
+  refreshed. With Docker down, Containers, Images, and Docker show
+  an error with a `systemctl status docker` hint; Overview host tiles
+  keep updating and Events retains its earlier entries.
 
 ### Firewall
 

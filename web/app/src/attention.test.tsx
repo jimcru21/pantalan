@@ -143,8 +143,15 @@ describe("the Overview's needs-attention block", () => {
     // A full disk's fix: the Docker tab, with its disk usage.
     expect(within(rows[1]!).queryByRole("link")).not.toBeInTheDocument();
     await user.click(within(rows[0]!).getByRole("link", { name: "Open Docker disk usage" }));
-    expect(screen.getByRole("tab", { name: "Docker" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Docker" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(await screen.findByRole("region", { name: "Disk usage" })).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(
+      "/nodes/node/inventory?tab=docker#disk-usage",
+    );
+    expect(document.getElementById("disk-usage")).toHaveFocus();
   });
   it("lists a Domain that's on whose Certificate failed, linking its App's Domains, and retries it", async () => {
     const bad = aDomain({
@@ -185,8 +192,8 @@ describe("the Overview's needs-attention block", () => {
   it("is not rendered when nothing needs attention", async () => {
     renderApp("/", { api: { ...overviewApi(), ...appsListApi([anAppListItem()]) } });
 
-    await screen.findByRole("region", { name: "Node health" });
-    await screen.findByRole("row", { name: /postgres/ });
+    await screen.findByRole("button", { name: "Status: Healthy" });
+    await screen.findByRole("region", { name: "Apps" });
     expect(screen.queryByRole("region", { name: "Needs attention" })).not.toBeInTheDocument();
   });
 });

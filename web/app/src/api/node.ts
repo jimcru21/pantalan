@@ -3,15 +3,16 @@
 // the browser tab is hidden, and a query that is due refetches as soon as
 // the tab is shown again (TanStack's focus handling), so a background tab
 // doesn't load the Node.
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, request } from "@/api/client";
 import { useKeptError } from "@/api/read";
 import type {
   Node,
-  NodeContainer,
+  NodeContainerPage,
   NodeDockerInfo,
   NodeEventLog,
-  NodeImage,
+  NodeImagePage,
   NodeUsage,
 } from "@/api/generated/httpapi";
 
@@ -36,28 +37,42 @@ export function useNode() {
   );
 }
 
+type InventoryParams = { page: number; q: string; state: string; sort?: string };
+
+function useInventoryPage<T>(
+  kind: "containers" | "images",
+  { page, q, state, sort }: InventoryParams,
+  refetchInterval: number,
+) {
+  const params = new URLSearchParams({ page: String(page) });
+  const search = q.trim();
+  if (search) params.set("q", search);
+  if (state) params.set("state", state);
+  if (sort) params.set("sort", sort);
+  const url = `/api/v1/node/${kind}?${params}`;
+  const query = useQuery({
+    ...polled,
+    queryKey: ["node", kind, url],
+    queryFn: ({ signal }) => request<T>(url, { signal }),
+    refetchInterval,
+  });
+
+  // Keep the error during retries of this page, not during the first read of a different page.
+  const [last, setLast] = useState({ url, error: query.error });
+  const error =
+    query.error ?? (last.url === url && query.isPending && query.isFetching ? last.error : null);
+  if (last.url !== url || last.error !== error) setLast({ url, error });
+  return error === query.error ? query : { ...query, error };
+}
+
 /** The Containers tab, every 5 s while it is open. */
-export function useNodeContainers() {
-  return useKeptError(
-    useQuery({
-      ...polled,
-      queryKey: ["node", "containers"],
-      queryFn: () => request<NodeContainer[]>("/api/v1/node/containers"),
-      refetchInterval: 5_000,
-    }),
-  );
+export function useNodeContainers(params: Omit<InventoryParams, "sort">) {
+  return useInventoryPage<NodeContainerPage>("containers", params, 5_000);
 }
 
 /** The Images tab, every 30 s while it is open. */
-export function useNodeImages() {
-  return useKeptError(
-    useQuery({
-      ...polled,
-      queryKey: ["node", "images"],
-      queryFn: () => request<NodeImage[]>("/api/v1/node/images"),
-      refetchInterval: 30_000,
-    }),
-  );
+export function useNodeImages(params: InventoryParams) {
+  return useInventoryPage<NodeImagePage>("images", params, 30_000);
 }
 
 /** The Events tab, every 5 s while it is open. */
