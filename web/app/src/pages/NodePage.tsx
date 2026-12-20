@@ -14,6 +14,7 @@ import {
 } from "@/api/nodes";
 import { Dialog } from "@/components/dialog";
 import { FirewallPanel } from "@/components/firewall";
+import { SSHStatusPanel } from "@/components/ssh-status";
 import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 import { NameButton } from "@/components/name-button";
 import { ReadError, staleSince } from "@/components/read-error";
@@ -93,7 +94,12 @@ export function NodePage() {
       <Arrive>
         <NodeUsageHistory nodeId={node.data.id} />
         {node.data.role === NodeRoleApp && <NodeProjects nodeId={node.data.id} />}
-        {node.data.status.level !== StatusSettingUp && <FirewallPanel nodeId={node.data.id} />}
+        {node.data.status.level !== StatusSettingUp && (
+          <>
+            <FirewallPanel nodeId={node.data.id} />
+            <SSHStatusPanel nodeId={node.data.id} />
+          </>
+        )}
         <section
           aria-label="Remove this Node"
           className="rounded-md border border-destructive/30 bg-card shadow-card"

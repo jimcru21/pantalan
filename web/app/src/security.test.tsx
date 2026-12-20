@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Firewall, FirewallRule, PortRule } from "@/api/generated/domain";
+import type { Firewall, FirewallRule, PortRule, SSHStatus } from "@/api/generated/domain";
 import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -67,6 +67,28 @@ const rowsOf = (table: HTMLElement) =>
     );
 
 describe("the Security page", () => {
+  it("shows read-only SSH sign-in settings separately from the Firewall", async () => {
+    renderApp("/security", {
+      api: {
+        [`GET ${path}`]: () => json(aFirewall()),
+        "GET /api/v1/nodes/node/ssh": () =>
+          json<SSHStatus>({
+            state: "available",
+            ports: [22, 2223],
+            password: "disabled",
+            root: "key_only",
+          }),
+      },
+    });
+
+    const ssh = await screen.findByRole("region", { name: "SSH sign-in settings" });
+    expect(await within(ssh).findByText("22, 2223")).toBeVisible();
+    expect(within(ssh).getByText("Key only")).toBeVisible();
+    expect(within(ssh).getByText("Disabled")).toBeVisible();
+    expect(within(ssh).queryByRole("button")).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Firewall" })).not.toContainElement(ssh);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     setHidden(false);

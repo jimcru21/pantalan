@@ -1130,6 +1130,28 @@ export const MinUploadLimitMB = 2;
 export const MaxUploadLimitMB = 10240;
 
 //////////
+// source: ssh_status.go
+
+/**
+ * SSHStatus is a live read, not a stored configuration or a login test.
+ */
+export interface SSHStatus {
+  state: SSHState;
+  ports?: number /* int */[]; // nil when listeners couldn't be verified
+  password?: SSHPolicy;
+  root?: SSHPolicy;
+}
+export type SSHState = string;
+export const SSHAvailable: SSHState = "available";
+export const SSHUnavailable: SSHState = "unavailable";
+export type SSHPolicy = string;
+export const SSHAllowed: SSHPolicy = "allowed";
+export const SSHDisabled: SSHPolicy = "disabled";
+export const SSHKeyOnly: SSHPolicy = "key_only";
+export const SSHConditional: SSHPolicy = "conditional";
+export const SSHUnverified: SSHPolicy = "unverified";
+
+//////////
 // source: upgrade.go
 
 /**

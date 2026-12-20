@@ -164,6 +164,7 @@ type seamConfig struct {
 	noUpgradeUnit bool   // an install without the root runner's units
 	// noFirewallHelper is an install without the Firewall's root helper.
 	noFirewallHelper bool
+	sshStatus        service.SSHStatusReader
 	buildLimit       time.Duration // how long a Deployment may build; 0 is an hour
 	// registry is the Build Node's registry's address on its loopback,
 	// relayed on registryRelay, an address on Pantalan's Node's.
@@ -307,6 +308,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Cloudflare:             s.cloudflare,
 		UpgradeRunner:          s.upgrader,
 		Firewall:               firstNodeFirewall(t, s.ufw, s.docker, !cfg.noFirewallHelper),
+		SSHStatus:              cfg.sshStatus,
 		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:                 s.hasher,
 		Containers:             s.runtime,

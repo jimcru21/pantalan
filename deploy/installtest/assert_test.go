@@ -281,7 +281,10 @@ var fileLayout = []struct{ path, owner, mode, kind string }{
 	{"/etc/systemd/system/pantalan-upgrade.service", "root:root", "644", "regular file"},
 	{"/etc/systemd/system/pantalan-firewall.socket", "root:root", "644", "regular file"},
 	{"/etc/systemd/system/pantalan-firewall@.service", "root:root", "644", "regular file"},
+	{"/etc/systemd/system/pantalan-ssh-status.socket", "root:root", "644", "regular file"},
+	{"/etc/systemd/system/pantalan-ssh-status@.service", "root:root", "644", "regular file"},
 	{firewallSocket, "pantalan:pantalan", "600", "socket"},
+	{"/run/pantalan-ssh-status.sock", "pantalan:pantalan", "600", "socket"},
 	{"/var/log/pantalan-install.log", "root:root", "600", "regular file"},
 }
 

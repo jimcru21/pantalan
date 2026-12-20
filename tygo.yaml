@@ -19,6 +19,7 @@ packages:
       - node.go
       - notification.go
       - project.go
+      - ssh_status.go
       - upgrade.go
       - usage.go
       - volume.go

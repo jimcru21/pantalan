@@ -23,6 +23,7 @@ type Deps struct {
 	Nodes *service.NodeService
 	// Firewalls reads and changes each Node's Firewall.
 	Firewalls *service.FirewallService
+	SSHStatus service.SSHStatusReader
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
 	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
@@ -104,6 +105,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("GET /api/v1/nodes/{id}/firewall", h.nodeFirewall)
+	api.HandleFunc("GET /api/v1/nodes/{id}/ssh", h.nodeSSHStatus)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall", h.turnFirewall)
 	api.HandleFunc("POST /api/v1/nodes/{id}/firewall/rules", h.openPort)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall/rules/{rule}", h.editRule)

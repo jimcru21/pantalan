@@ -275,6 +275,14 @@ can't read or change the Firewall,
 `sudo journalctl -u 'pantalan-firewall@*'` and `sudo journalctl -u pantalan`
 say why.
 
+### The SSH status helper
+
+`pantalan-ssh-status.socket` lets the unprivileged `pantalan` user request
+one read of [SSH sign-in settings](administration.md#ssh-sign-in-settings).
+`pantalan-ssh-status@.service` runs `pantalan ssh-status` as root and exits.
+The helper accepts no options and doesn't change SSH or Firewall settings.
+On an added Node, the Node agent reads SSH status itself.
+
 ### Rolling back
 
 The installer doesn't downgrade, because a newer release may have migrated

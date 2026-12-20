@@ -2,7 +2,7 @@
 // cadence so its readings agree with the Overview's, and one Node's page.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Firewall, Node, PortRule } from "@/api/generated/domain";
+import type { Firewall, Node, PortRule, SSHStatus } from "@/api/generated/domain";
 import type {
   AddNode,
   FirewallSwitch,
@@ -26,6 +26,16 @@ export function useNodes() {
       retry: false,
     }),
   );
+}
+
+export function useNodeSSHStatus(nodeId: string) {
+  return useQuery({
+    queryKey: ["nodes", nodeId, "ssh"],
+    queryFn: () => request<SSHStatus>(nodePaths.sshStatus(nodeId)),
+    refetchOnWindowFocus: "always",
+    refetchInterval: 15_000,
+    retry: false,
+  });
 }
 
 /** One Node with its Docker version, every 5 s. No retries: the next poll is the retry. */

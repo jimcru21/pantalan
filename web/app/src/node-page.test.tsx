@@ -9,7 +9,7 @@ import type {
   NodeUsageBucket,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
-import type { Firewall, Project } from "@/api/generated/domain";
+import type { Firewall, Project, SSHStatus } from "@/api/generated/domain";
 import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { anAddedNode, anAppNode } from "@/test/node-fixtures";
@@ -67,6 +67,7 @@ function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": 
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
     "GET /api/v1/projects": () => json<Project[]>([]),
     [`GET /api/v1/nodes/${node.id}/firewall`]: () => json<Firewall>(aFirewall()),
+    [`GET /api/v1/nodes/${node.id}/ssh`]: () => json<SSHStatus>({ state: "unavailable" }),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
   };
@@ -80,6 +81,31 @@ async function chart(name: string) {
 }
 
 describe("an added Node's page", () => {
+  it.each<[NodeDetail, SSHStatus, string]>([
+    [
+      anAppNode(),
+      { state: "available", ports: [2224], password: "conditional", root: "disabled" },
+      "Varies or depends on sign-in method",
+    ],
+    [anAddedNode(), { state: "unavailable" }, "Unavailable"],
+  ])("shows SSH status for the selected Node %#", async (node, sshStatus, label) => {
+    renderApp(`/nodes/${node.id}`, {
+      api: {
+        ...nodeApi(node),
+        [`GET /api/v1/nodes/${node.id}/ssh`]: () => json<SSHStatus>(sshStatus),
+      },
+    });
+
+    const ssh = await screen.findByRole("region", { name: "SSH sign-in settings" });
+    expect(await within(ssh).findByText(label)).toBeVisible();
+    if (sshStatus.state === "available") {
+      expect(within(ssh).getByText("2224")).toBeVisible();
+      expect(within(ssh).getByText("Disabled")).toBeVisible();
+    } else {
+      expect(within(ssh).queryByText("Disabled")).not.toBeInTheDocument();
+    }
+  });
+
   it("shows its hostname with the typed address beneath, its role, status and Docker version", async () => {
     renderApp("/nodes/b1", {
       api: nodeApi(anAddedNode({ address: "203.0.113.7", docker_version: "29.1.2" })),

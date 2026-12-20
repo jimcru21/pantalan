@@ -426,6 +426,21 @@ nothing is left running to send one: as with a manual upgrade, see
 [Rolling back](installation.md#rolling-back) and the installer's log,
 `/var/log/pantalan-install.log`.
 
+## SSH sign-in settings
+
+Open **Security** to inspect SSH on the Node Pantalan is installed on, or
+open an added App Node or Build Node's page to inspect that Node. The
+listening ports are read-only and show where OpenSSH is listening now,
+including socket activation. They don't say which connections the
+[Firewall](#firewall) lets through.
+
+Password sign-in and direct root login describe OpenSSH policy, not
+whether a particular account can sign in. **Key only** isn't the same as
+disabled. Conditional rules or another sign-in method can make the answer
+vary. **Could not verify** means Pantalan couldn't confirm the setting, for
+example when the files changed after the running service started.
+**Unavailable** means Pantalan couldn't read the Node's SSH status.
+
 ## Firewall
 
 The Dashboard's **Security** page shows the Firewall of the Node Pantalan

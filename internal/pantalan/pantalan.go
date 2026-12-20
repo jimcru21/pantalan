@@ -103,9 +103,10 @@ type Edges struct {
 	Cloudflare     service.Cloudflare
 	UpgradeRunner  service.UpgradeRunner
 	// Firewall is the Firewall of the Node Pantalan is installed on.
-	Firewall service.Firewall
-	Webhook  service.WebhookSender
-	Hasher   service.PasswordHasher
+	Firewall  service.Firewall
+	SSHStatus service.SSHStatusReader
+	Webhook   service.WebhookSender
+	Hasher    service.PasswordHasher
 	// Containers reads App and Database Logs.
 	Containers service.ContainerLogs
 	Docker     httpapi.NodeDocker
@@ -397,6 +398,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Projects:        service.NewProjectService(store, store, store, store, appNodes, adminTools),
 		Nodes:           r.Nodes,
 		Firewalls:       service.NewFirewallService(nodes, e.Firewall),
+		SSHStatus:       e.SSHStatus,
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:   e.DashboardPort,

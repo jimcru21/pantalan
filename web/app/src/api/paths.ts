@@ -28,6 +28,8 @@ export const nodePaths = {
   setup: (nodeId: string) => `${node(nodeId)}/setup`,
   /** A Node's setup log as Server-Sent Events. */
   setupStream: (nodeId: string) => `${node(nodeId)}/setup/stream`,
+  /** GET a Node's SSH sign-in settings. */
+  sshStatus: (nodeId: string) => `${node(nodeId)}/ssh`,
   /** GET a Node's Firewall. */
   firewall: (nodeId: string) => `${node(nodeId)}/firewall`,
   /** POST a port to open in it. */

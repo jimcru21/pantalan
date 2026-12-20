@@ -29,6 +29,7 @@ const b1: Node = {
 
 const againApi = {
   "GET /api/v1/nodes/b1": () => json<NodeDetail>(broken),
+  "GET /api/v1/nodes/b1/ssh": () => json({ state: "unavailable" }),
   "GET /api/v1/nodes/b1/usage": () =>
     json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
   "GET /api/v1/nodes/b1/firewall": () =>

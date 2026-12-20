@@ -22,6 +22,7 @@ import (
 	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/proxy"
 	"github.com/pantalan/pantalan/internal/publicip"
+	"github.com/pantalan/pantalan/internal/sshstatus"
 )
 
 // agentConfigPath is the Node agent's file, which setup writes on an
@@ -55,6 +56,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	a.Node = &nodeinfo.AgentReader{Host: sampler, Docker: docker, Now: time.Now,
 		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
 	a.Firewall = nodeFirewall(docker, firewall.RolePorts(domain.NodeRole(role)))
+	a.SSHStatus = sshstatus.System{}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	if role == string(domain.NodeRoleApp) {

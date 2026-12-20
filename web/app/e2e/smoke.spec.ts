@@ -27,6 +27,13 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: "Security" }).click();
   await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
+  const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
+  await expect(ssh.getByRole("status")).toHaveText("Unavailable");
+  await page.route("**/api/v1/nodes/node/ssh", (route) =>
+    route.fulfill({
+      json: { state: "available", ports: [2222], password: "disabled", root: "key_only" },
+    }),
+  );
   await expect(
     page.getByText("The Firewall isn't available here:", { exact: false }),
   ).toBeVisible();
@@ -56,6 +63,8 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
     });
   });
   await page.reload();
+  await expect(ssh.getByText("2222")).toBeVisible();
+  await expect(ssh.getByText("Key only")).toBeVisible();
   const control = page.getByRole("switch", { name: "Firewall" });
   await control.press("Space");
   await page

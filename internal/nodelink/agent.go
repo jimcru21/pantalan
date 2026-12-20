@@ -65,7 +65,8 @@ type Agent struct {
 	UpgradeDocker func(ctx context.Context) error
 	// Firewall is the Node's, which the Node agent, as root, reads and
 	// changes itself.
-	Firewall service.Firewall
+	Firewall  service.Firewall
+	SSHStatus service.SSHStatusReader
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
 	// them on the Node (ADR 0006), and Health checks a container before
@@ -249,6 +250,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
 	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
+	mux.HandleFunc("GET "+sshStatusPath, a.readSSHStatus)
 	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
@@ -399,6 +401,15 @@ func restartInPlace(exe string, log *slog.Logger) {
 func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(a.Node.Read(r.Context()))
+}
+
+func (a *Agent) readSSHStatus(w http.ResponseWriter, r *http.Request) {
+	if a.SSHStatus == nil {
+		http.Error(w, "SSH sign-in settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(a.SSHStatus.ReadSSHStatus(r.Context()))
 }
 
 // readFirewall answers the Node's Firewall, or why it can't be read.
