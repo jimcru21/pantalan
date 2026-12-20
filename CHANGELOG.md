@@ -7,6 +7,23 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+Manage each Node's Firewall from the Dashboard. The Dashboard also
+downloads pages on demand and polls Apps without reading their full
+Deployment histories.
+
+### Upgrading from 0.11.0
+
+- Upgrade from the Settings page's **Upgrades** panel. Pantalan snapshots
+  its database to `pantalan.db.bak-<schema version>` before applying the
+  new Deployment indexes and counting existing Deployments.
+- Keep `/var/log/pantalan-install.log` through the first Upgrade. The
+  installer uses it to recognize completed installs that predate the
+  install marker and preserve the Admin's ufw and SSH choices.
+- If the installer reports a blocked Required port, review the conflicting
+  rule before retrying. It checks Required ports before retiring old allows.
+
 ### Added
 
 - The Dashboard's new **Security** page shows the Firewall of the Node
@@ -741,7 +758,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/jimcru21/pantalan/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/jimcru21/pantalan/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/jimcru21/pantalan/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/jimcru21/pantalan/compare/v0.8.0...v0.9.0
