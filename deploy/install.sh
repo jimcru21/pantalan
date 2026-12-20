@@ -1167,7 +1167,7 @@ EOF
 	mv -f "$SSH_PROTECTION_UNIT.new" "$SSH_PROTECTION_UNIT"
 }
 
-# The socket grants the Dashboard one argument-free, read-only operation.
+# The socket grants the Dashboard one typed, Node-local SSH operation.
 write_ssh_status_units() {
 	cat >"$SSH_STATUS_SOCKET_UNIT.new" <<EOF
 # Written by the Pantalan installer and replaced on every run.
@@ -1188,7 +1188,7 @@ EOF
 	cat >"$SSH_STATUS_UNIT.new" <<EOF
 # Written by the Pantalan installer and replaced on every run.
 [Unit]
-Description=Read OpenSSH sign-in settings for Pantalan
+Description=Read or change OpenSSH sign-in settings for Pantalan
 CollectMode=inactive-or-failed
 
 [Service]
@@ -1199,7 +1199,10 @@ StandardOutput=socket
 StandardError=journal
 NoNewPrivileges=yes
 ProtectSystem=strict
-TimeoutStartSec=6s
+StateDirectory=pantalan-ssh
+StateDirectoryMode=0700
+ReadWritePaths=-/etc/ssh/sshd_config.d /etc/systemd/system /run
+TimeoutStartSec=45s
 EOF
 	chmod 0644 "$SSH_STATUS_SOCKET_UNIT.new" "$SSH_STATUS_UNIT.new"
 	mv -f "$SSH_STATUS_SOCKET_UNIT.new" "$SSH_STATUS_SOCKET_UNIT"

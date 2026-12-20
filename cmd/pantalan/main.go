@@ -108,7 +108,8 @@ var commands = map[string]command{
 	"agent":          {run: agentCmd},         // on an added Node, which has no data dir
 	"firewall":       {run: firewallCmd},      // stays root: it runs ufw (ADR 0021)
 	"ssh-protection": {run: sshProtectionCmd}, // stays root: manages Pantalan's Fail2Ban jail
-	"ssh-status":     {run: sshStatusCmd},     // stays root: reads listeners and OpenSSH policy
+	"ssh-status":     {run: sshStatusCmd},     // stays root: reads and changes OpenSSH
+	"ssh-recover":    {run: sshRecoverCmd},
 	"serve":          {opensDataDir: true, run: serveCmd},
 	"tls":            {opensDataDir: true, run: tlsCmd},
 	// Stays root: it runs the installer (ADR 0013).
@@ -152,7 +153,8 @@ Commands:
   agent     run the Node agent (what an added Node's systemd unit runs)
   firewall  answer one request about the Firewall (what pantalan-firewall@.service runs)
   ssh-protection  answer one request about SSH brute-force protection
-  ssh-status  read SSH sign-in settings (what pantalan-ssh-status@.service runs)
+  ssh-status  answer one request about SSH sign-in settings (from systemd)
+  ssh-recover restore unconfirmed SSH sign-in settings (from systemd)
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)

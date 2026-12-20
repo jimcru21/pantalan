@@ -1,4 +1,4 @@
-// Package sshstatus reads OpenSSH without changing its configuration or units.
+// Package sshstatus reads OpenSSH and manages Pantalan's SSH sign-in restriction.
 package sshstatus
 
 import (
@@ -24,6 +24,12 @@ func (System) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	status := domain.SSHStatus{State: domain.SSHAvailable, Password: domain.SSHUnverified, Root: domain.SSHUnverified}
+	j, err := readJournal()
+	if err != nil {
+		status.Change = &domain.SSHChange{State: domain.SSHChangeRollbackFailed, Reason: "Pantalan could not read the Node's SSH recovery state."}
+	} else if j.State != "" {
+		status.Change = &j.SSHChange
+	}
 	ports, owners := listeners(ctx)
 	status.Ports = ports
 	if ports == nil || len(*ports) == 0 || !standardLaunch(ctx, owners) {
@@ -44,6 +50,9 @@ func (System) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 	}
 	if err == nil && (len(owners) == 0 || currentConfig(ctx, debug)) {
 		status.Password, status.Root = policy(config, debug)
+		if managed, err := fragmentPresent(); err == nil && !hasMatch(debug) && status.Root != domain.SSHUnverified {
+			status.RootManaged = &managed
+		}
 	}
 	return status
 }
@@ -208,10 +217,14 @@ func effective(cmd *exec.Cmd) (config, debug []byte, err error) {
 	return config, stderr.Bytes(), err
 }
 
+// A global dump cannot tell which policy a conditional connection gets.
+func hasMatch(debug []byte) bool {
+	return bytes.Contains(debug, []byte("debug3: checking match for ")) ||
+		bytes.Contains(debug, []byte("debug3: checking syntax for 'Match "))
+}
+
 func policy(config, debug []byte) (password, root domain.SSHPolicy) {
-	// OpenSSH traces Match clauses in the main file and included files. A
-	// global dump cannot tell which policy a particular connection gets.
-	if bytes.Contains(debug, []byte("debug3: checking match for ")) || bytes.Contains(debug, []byte("debug3: checking syntax for 'Match ")) {
+	if hasMatch(debug) {
 		return domain.SSHConditional, domain.SSHConditional
 	}
 	options := map[string]string{}

@@ -256,6 +256,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+sshProtectionPath+"/disable", a.sshProtection(domain.SSHProtectionDisable))
 	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
 	mux.HandleFunc("GET "+sshStatusPath, a.readSSHStatus)
+	mux.HandleFunc("POST "+sshStatusPath, a.changeSSH)
 	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
@@ -426,6 +427,33 @@ func (a *Agent) sshProtection(action domain.SSHProtectionAction) http.HandlerFun
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(status)
 	}
+}
+
+func (a *Agent) changeSSH(w http.ResponseWriter, r *http.Request) {
+	changer, ok := a.SSHStatus.(service.SSHChanger)
+	if !ok {
+		http.Error(w, "SSH sign-in settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var req service.SSHChangeRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Validate() != nil {
+		http.Error(w, "invalid SSH sign-in change", http.StatusBadRequest)
+		return
+	}
+	if !a.carry(w) {
+		return
+	}
+	defer a.streams.Done()
+	a.changing.RLock()
+	defer a.changing.RUnlock()
+	var reply service.SSHChangeReply
+	if err := changer.ChangeSSH(r.Context(), req); err != nil {
+		reply.Error = err.Error()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(reply)
 }
 
 // readFirewall answers the Node's Firewall, or why it can't be read.

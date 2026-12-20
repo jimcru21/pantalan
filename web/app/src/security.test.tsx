@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Firewall, FirewallRule, PortRule, SSHStatus } from "@/api/generated/domain";
 import { json, status, type Api } from "@/test/network";
@@ -7,6 +8,8 @@ import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
 const path = "/api/v1/nodes/node/firewall";
+const sshPath = "/api/v1/nodes/node/ssh";
+const agent = createAgent();
 
 const aRule = (over: Partial<FirewallRule>): FirewallRule => ({
   id: over.text ?? "r",
@@ -87,6 +90,62 @@ describe("the Security page", () => {
     expect(within(ssh).getByText("Disabled")).toBeVisible();
     expect(within(ssh).queryByRole("button")).not.toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Firewall" })).not.toContainElement(ssh);
+  });
+
+  it("asks the Admin to test a fresh SSH login and lets them confirm or revert", async () => {
+    let report: SSHStatus = {
+      state: "available",
+      root: "key_only",
+      root_managed: false,
+      ports: [2222],
+    };
+    const pending = {
+      id: "latest-change",
+      state: "pending" as const,
+      deadline: "2050-01-01T10:00:00Z",
+    };
+    const { user } = renderApp("/security", {
+      api: {
+        [`GET ${path}`]: () => json(aFirewall()),
+        [`GET ${sshPath}`]: () => json(report),
+        [`POST ${sshPath}/apply`]: async (req) => {
+          const { root } = await req.json();
+          report = {
+            ...report,
+            root: root === "disable" ? "disabled" : "key_only",
+            change: pending,
+          };
+          return status(204);
+        },
+        [`POST ${sshPath}/confirm`]: async (req) => {
+          expect(await req.json()).toEqual({ id: pending.id });
+          report = { ...report, root_managed: true, change: { ...pending, state: "confirmed" } };
+          return status(204);
+        },
+        [`POST ${sshPath}/revert`]: async (req) => {
+          expect(await req.json()).toEqual({ id: pending.id });
+          report = { ...report, root: "disabled", change: { ...pending, state: "reverted" } };
+          return status(204);
+        },
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
+    const apply = await panel.findByRole("button", { name: "Disable direct root login" });
+    expect(agent.snapshot().some((entry) => entry.label === "Disable direct root login")).toBe(
+      true,
+    );
+    apply.focus();
+    await user.keyboard("{Enter}");
+    expect(await panel.findByText(/test a fresh SSH login using your usual client/i)).toBeVisible();
+    expect(panel.getByText(/five minutes/i)).toBeVisible();
+    const confirm = panel.getByRole("button", { name: "I tested a fresh login — confirm" });
+    expect(panel.getByRole("button", { name: "Revert now" })).toBeVisible();
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(confirm);
+    expect(await panel.findByText("SSH sign-in change confirmed.")).toBeVisible();
+    await user.click(panel.getByRole("button", { name: "Remove Pantalan’s restriction" }));
+    await user.click(await panel.findByRole("button", { name: "Revert now" }));
+    expect(await panel.findByText("Previous SSH sign-in settings restored.")).toBeVisible();
   });
 
   afterEach(() => {

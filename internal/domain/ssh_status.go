@@ -1,12 +1,32 @@
 package domain
 
+import "time"
+
 // SSHStatus is a live read, not a stored configuration or a login test.
 type SSHStatus struct {
-	State    SSHState  `json:"state"`
-	Ports    *[]int    `json:"ports,omitempty"` // nil when listeners couldn't be verified
-	Password SSHPolicy `json:"password,omitempty"`
-	Root     SSHPolicy `json:"root,omitempty"`
+	State       SSHState   `json:"state"`
+	Ports       *[]int     `json:"ports,omitempty"` // nil when listeners couldn't be verified
+	Password    SSHPolicy  `json:"password,omitempty"`
+	Root        SSHPolicy  `json:"root,omitempty"`
+	RootManaged *bool      `json:"root_managed,omitempty"` // nil when changes can't be verified
+	Change      *SSHChange `json:"change,omitempty"`
 }
+
+type SSHChange struct {
+	ID       string         `json:"id"`
+	State    SSHChangeState `json:"state"`
+	Deadline *time.Time     `json:"deadline,omitempty"`
+	Reason   string         `json:"reason,omitempty"`
+}
+
+type SSHChangeState string
+
+const (
+	SSHChangePending        SSHChangeState = "pending"
+	SSHChangeConfirmed      SSHChangeState = "confirmed"
+	SSHChangeReverted       SSHChangeState = "reverted"
+	SSHChangeRollbackFailed SSHChangeState = "rollback_failed"
+)
 
 type SSHState string
 
