@@ -41,7 +41,7 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
   await page.getByRole("link", { name: "Security" }).click();
   await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
-  await expect(ssh.getByRole("status")).toHaveText("Unavailable");
+  await expect(ssh.getByRole("status")).toHaveText("Couldn't read SSH sign-in settings.");
   await page.route("**/api/v1/nodes/node/ssh", (route) =>
     route.fulfill({
       json: { state: "available", ports: [2222], password: "disabled", root: "key_only" },

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   SSHProtectionDisable,
   SSHProtectionEnable,
@@ -11,6 +11,7 @@ import {
   type SSHProtectionState,
 } from "@/api/generated/domain";
 import { useSSHProtection } from "@/api/ssh-protection";
+import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
 import { Facts, Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
@@ -27,6 +28,8 @@ const labels: Record<SSHProtectionState, [string, string]> = {
 
 export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
   const { status, change } = useSSHProtection(nodeId);
+  const [confirmDisable, setConfirmDisable] = useState(false);
+  const disableButton = useRef<HTMLButtonElement>(null);
   const data = status.isError ? undefined : status.data;
   const [label, tone] = labels[data?.state ?? SSHProtectionUnavailable] ?? ["Unavailable", idle];
   const facts: [string, ReactNode][] = [
@@ -118,20 +121,62 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
         )}
         {canChange && (
           <Button
-            variant={action === SSHProtectionEnable ? "primary" : "danger"}
+            ref={data?.managed ? disableButton : undefined}
+            variant={data?.managed ? "danger" : "primary"}
             aria-busy={change.isPending && !unban}
             data-agent-confirm={
-              action === SSHProtectionEnable
-                ? "Enables temporary SSH bans on this Node and installs Fail2Ban if needed."
-                : "Stops Pantalan’s SSH jail on this Node and clears its bans."
+              data?.managed
+                ? undefined
+                : "Enables temporary SSH bans on this Node and installs Fail2Ban if needed."
             }
             disabled={change.isPending}
-            onClick={() => change.mutate({ action })}
+            onClick={() => {
+              if (data?.managed) setConfirmDisable(true);
+              else change.mutate({ action });
+            }}
           >
             {change.isPending && !unban && <Spinner />}
-            {action === SSHProtectionEnable ? "Enable protection" : "Disable protection"}
+            {data?.managed ? "Disable protection" : "Enable protection"}
           </Button>
         )}
+        <Modal
+          open={confirmDisable}
+          onClose={() => {
+            setConfirmDisable(false);
+            disableButton.current?.focus();
+          }}
+          width="sm"
+          described
+          lazy
+        >
+          {({ titleId, descriptionId, close }) => (
+            <div className="grid gap-4 p-5">
+              <h2 id={titleId} className="m-0 text-sm font-semibold">
+                Disable SSH protection?
+              </h2>
+              <p id={descriptionId} className="m-0 text-meta">
+                Pantalan will stop banning IPs after failed SSH sign-ins and lift its current SSH
+                bans.
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="secondary" onClick={close}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="dangerConfirm"
+                  disabled={!data?.managed || change.isPending}
+                  data-agent-confirm="Stops Pantalan’s SSH brute-force protection and clears its active bans."
+                  onClick={() => {
+                    close();
+                    change.mutate({ action: SSHProtectionDisable });
+                  }}
+                >
+                  Turn off SSH protection
+                </Button>
+              </div>
+            </div>
+          )}
+        </Modal>
       </div>
     </Panel>
   );

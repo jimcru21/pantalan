@@ -61,6 +61,29 @@
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+@utility stack-table {
+  @apply block;
+
+  & thead {
+    @apply sr-only;
+  }
+  & tbody {
+    @apply block;
+  }
+  & tr {
+    @apply flex flex-wrap border-b border-hairline py-1.5;
+  }
+  & tr:last-child {
+    @apply border-b-0;
+  }
+  & td {
+    @apply min-w-0 border-b-0 py-1 text-left whitespace-normal;
+  }
+  & td:first-child {
+    @apply basis-full;
+  }
+}
+
 :root {
   color-scheme: dark;
   --radius: 10px;

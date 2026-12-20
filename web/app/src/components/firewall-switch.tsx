@@ -119,12 +119,16 @@ function BecomesReachable() {
 /** What can still be reached once the Firewall is on, by what it opens first and its rules. */
 function StaysReachable({ firewall }: { firewall: Firewall }) {
   const { state, rules, required_ports, ssh_ports, ssh_to_open, published_containers } = firewall;
-  const open = [
-    ...required_ports.map((p) => ({
-      what: String(p.port),
-      who: `TCP, anyone: ${requiredFor[p.for] ?? p.for}`,
-    })),
+  const requiredAllow = (p: (typeof required_ports)[number]) => ({
+    what: String(p.port),
+    who: `TCP, anyone: ${requiredFor[p.for] ?? p.for}`,
+  });
+  const added = [
+    ...required_ports.filter((p) => !p.by_rule).map(requiredAllow),
     ...ssh_to_open.map((p) => ({ what: String(p), who: "TCP, anyone: SSH" })),
+  ];
+  const existing = [
+    ...required_ports.filter((p) => p.by_rule).map(requiredAllow),
     ...rules
       // One port's rule that is Required is listed above already.
       .filter((r) => !(r.required && r.port && !r.port.includes(":")))
@@ -144,22 +148,33 @@ function StaysReachable({ firewall }: { firewall: Firewall }) {
       {state === FirewallNotInstalled && (
         <p className="m-0">Pantalan installs ufw first, which can take a few minutes.</p>
       )}
-      {open.length > 0 && (
-        <>
-          <p className="m-0">These stay reachable:</p>
-          <ul className="m-0 grid max-h-60 gap-1 overflow-y-auto pl-5">
-            {open.map(({ what, who }) => (
-              <li key={`${what} ${who}`}>
-                <span className="font-mono text-code">{what}</span> {who}
-              </li>
-            ))}
-          </ul>
-        </>
+      {(added.length > 0 || existing.length > 0) && (
+        <div className="grid max-h-60 gap-3 overflow-y-auto">
+          {(
+            [
+              ["Rules Pantalan will add", added],
+              ["Existing rules that allow traffic", existing],
+            ] as const
+          ).map(([label, entries]) =>
+            entries.length ? (
+              <div key={label} className="grid gap-1">
+                <h3 className="m-0 font-semibold">{label}</h3>
+                <ul className="m-0 grid gap-1 pl-5">
+                  {entries.map(({ what, who }) => (
+                    <li key={`${what} ${who}`}>
+                      <span className="font-mono text-code">{what}</span> {who}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null,
+          )}
+        </div>
       )}
       <p className="m-0">
         {firewall.default_allows
           ? "ufw's default on this Node lets in every other port too, unless a rule blocks it."
-          : "Every other port on this Node is blocked."}
+          : "The Firewall blocks incoming traffic not allowed by its rules."}
         {published_containers.length > 0 && (
           <>
             {" "}

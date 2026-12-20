@@ -133,43 +133,61 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
         {firewall.default_allows && <DefaultAllows required={required_ports.length > 0} />}
       </Panel>
       {installed && required_ports.length > 0 && (
-        <Table
-          label="Required ports"
-          head={[{ label: "Required port", num: true }, "For", "Firewall", "Actions"]}
-        >
-          {required_ports.map((p) => (
-            <tr key={`${p.for} ${p.port}`}>
-              <Td num mono>
-                {p.port}
-              </Td>
-              <Td>{requiredFor[p.for] ?? p.for}</Td>
-              <Td>
-                <span className={cn(pillClass, p.open ? "text-ok" : "text-destructive")}>
-                  {p.open ? "Open" : "Closed"}
-                </span>
-              </Td>
-              <Td className="whitespace-normal">
-                {!p.by_rule && <OpenRequiredPortButton nodeId={nodeId} required={p} />}
-              </Td>
-            </tr>
-          ))}
-        </Table>
+        <Panel title="Required ports">
+          <p className="m-0 max-w-[70ch] px-4 py-3 text-meta text-muted-foreground">
+            This checks who this Node’s Firewall lets in over TCP. It doesn’t test connections from
+            outside the Node.
+          </p>
+          <Table
+            bare
+            stack="container"
+            label="Required ports"
+            head={[{ label: "Port", num: true }, "For", "TCP access", "Actions"]}
+          >
+            {required_ports.map((p) => (
+              <tr key={`${p.for} ${p.port}`}>
+                <Td num mono>
+                  {p.port}
+                </Td>
+                <Td className="whitespace-normal">{requiredFor[p.for] ?? p.for}</Td>
+                <Td className="whitespace-normal">
+                  <span className={cn(pillClass, !on ? idle : p.open ? "text-ok" : "text-warn")}>
+                    {!on
+                      ? "Rules inactive"
+                      : !p.open
+                        ? "Not all sources"
+                        : p.by_rule
+                          ? "Any source"
+                          : "Any source by default"}
+                  </span>
+                </Td>
+                <Td className="whitespace-normal @max-[36rem]:basis-full @max-[36rem]:empty:hidden">
+                  {!p.by_rule && <OpenRequiredPortButton nodeId={nodeId} required={p} />}
+                </Td>
+              </tr>
+            ))}
+          </Table>
+        </Panel>
       )}
       {installed && (
-        <Table
-          label="Firewall rules"
-          head={[{ label: "Allowed port", num: true }, "Protocol", "Source", "Note", "Actions"]}
-          empty={rules.length === 0 && "The Firewall has no rules."}
-        >
-          {rules.map((rule) => (
-            <RuleRow
-              key={rule.id}
-              rule={rule}
-              onEdit={() => setToEdit(rule)}
-              onClose={() => setToClose(rule)}
-            />
-          ))}
-        </Table>
+        <Panel title="Firewall rules">
+          <Table
+            bare
+            stack="container"
+            label="Firewall rules"
+            head={[{ label: "Port or rule", num: true }, "Protocol", "Source", "Note", "Actions"]}
+            empty={rules.length === 0 && "The Firewall has no rules."}
+          >
+            {rules.map((rule) => (
+              <RuleRow
+                key={rule.id}
+                rule={rule}
+                onEdit={() => setToEdit(rule)}
+                onClose={() => setToClose(rule)}
+              />
+            ))}
+          </Table>
+        </Panel>
       )}
       <PublishedContainers firewall={firewall} />
       <EditRuleDialog nodeId={nodeId} rule={toEdit} onClose={() => setToEdit(undefined)} />
@@ -266,20 +284,25 @@ function RuleRow({
             <span className="font-mono text-code">{rule.port}</span>
             {marks}
           </Td>
-          <Td>{protocols[rule.protocol ?? ""]}</Td>
-          <Td mono={rule.source !== undefined}>{rule.source ?? "Anyone"}</Td>
+          <Td className="whitespace-normal">{protocols[rule.protocol ?? ""]}</Td>
+          <Td
+            mono={rule.source !== undefined}
+            className="whitespace-normal [overflow-wrap:anywhere]"
+          >
+            {rule.source ?? "Anyone"}
+          </Td>
         </>
       ) : (
-        <Td colSpan={3} className="whitespace-normal">
+        <Td colSpan={3} className="whitespace-normal [overflow-wrap:anywhere]">
           <span className="font-mono text-code">{rule.text}</span>
           {marks}
         </Td>
       )}
-      <Td muted className="whitespace-normal">
+      <Td muted className="whitespace-normal [overflow-wrap:anywhere] @max-[36rem]:empty:hidden">
         {rule.note}
       </Td>
-      <Td>
-        <span className="flex gap-2">
+      <Td className="@max-[36rem]:basis-full">
+        <span className="flex flex-wrap gap-2 @max-[36rem]:empty:hidden @max-[36rem]:[&_button]:min-h-11">
           {rule.port && (
             <button
               type="button"

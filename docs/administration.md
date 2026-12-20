@@ -456,16 +456,19 @@ returns control to the Node's own SSH configuration without removing a
 direct root login restriction.
 
 Keep your current SSH session open. Test a new connection with your usual
-SSH client, then confirm in the Dashboard within five minutes. If the
-test fails, choose **Revert now**. The Node restores the previous settings
-if you don't confirm or if it reboots first.
+SSH client, then confirm in the Dashboard within five minutes. **Security**
+links to the pending change and shows its deadline. If the test fails,
+choose **Revert now**. The Node restores the previous settings if you
+don't confirm or if it reboots first. If the result of an action is
+unclear, choose **Check status now** before trying it again.
 
 Password sign-in and direct root login describe OpenSSH policy, not
 whether a particular account can sign in. **Key only** isn't the same as
 disabled. Conditional rules or another sign-in method can make the answer
 vary. **Could not verify** means Pantalan couldn't confirm the setting, for
 example when the files changed after the running service started.
-**Unavailable** means Pantalan couldn't read the Node's SSH status.
+If Pantalan couldn't read the Node's SSH status, choose **Check status now**
+to read it again.
 
 ## SSH brute-force protection
 
@@ -499,8 +502,10 @@ you come back to its browser tab, so a rule you changed over SSH shows then.
   until it is on.
 - **The Required ports**: the App Node's proxy ports (80 and 443 by default),
   plus the Dashboard's and the admin tools' on the Node Pantalan is
-  installed on. A Build Node has none. A Required port is shown as closed
-  when the rules don't guarantee access from every source over TCP.
+  installed on. A Build Node has none. **Not all sources** means the
+  Firewall doesn't guarantee access from every source over TCP. **Rules
+  inactive** means the Firewall is off. Neither is an external connection
+  test.
 - **Every rule**, whoever made it. One that allows a port, or a range,
   shows its port, protocol, source and note (ufw's comment); any other,
   such as a deny or an app profile, shows as ufw prints it. A rule for both
@@ -532,9 +537,10 @@ You can change it there too, on any Node:
   port may stay open through another rule, or by what the next paragraphs
   describe.
 - **A Required port's allow rule can't be removed or narrowed**, including
-  an allow limited to a source, interface or destination. **Open** adds a
-  public TCP allow with the note `pantalan`; **Add rule** does the same when
-  only ufw's default makes the port open (the API's `by_rule` is false).
+  an allow limited to a source, interface or destination. **Allow TCP from
+  anyone** adds a public TCP allow with the note `pantalan`; **Add explicit
+  allow** does the same when only ufw's default makes the port open (the
+  API's `by_rule` is false).
   ufw uses the first matching rule. If Pantalan names a blocking rule,
   remove it from the Firewall and try again. Pantalan won't replace an
   existing deny or move a new allow ahead of it.
@@ -551,8 +557,8 @@ shows both, whether the Firewall is on or off:
   is neither deny nor reject, every port no rule is about is open, so
   closing one does nothing. The page warns, and the API's `default_allows`
   is true. Pantalan doesn't change the default: check first that a rule opens
-  SSH and each Required port (**Add rule** makes one), as they would be
-  blocked too, then run `sudo ufw default deny incoming` on the Node.
+  SSH and each Required port (**Add explicit allow** makes one), as they
+  would be blocked too, then run `sudo ufw default deny incoming` on the Node.
 - **Ports Docker publishes.** Docker forwards them ahead of ufw. The running
   containers with ports published on every address, IPv4 or IPv6, are listed
   beneath the rules, and are the API's `published_containers`; ones published

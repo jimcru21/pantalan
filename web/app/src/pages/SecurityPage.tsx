@@ -1,6 +1,6 @@
 import { FirewallPanel } from "@/components/firewall";
 import { SSHProtectionPanel } from "@/components/ssh-protection";
-import { SSHStatusPanel } from "@/components/ssh-status";
+import { SSHSignInNotice, SSHStatusPanel } from "@/components/ssh-status";
 import { FirstNodeID } from "@/api/generated/domain";
 import { Page } from "@/shell/Page";
 
@@ -10,9 +10,12 @@ export function SecurityPage() {
     <Page
       title="Security"
       meta={
-        <p className="m-0 text-meta text-muted-foreground">
-          Firewall and SSH security for the Node Pantalan is installed on
-        </p>
+        <>
+          <p className="m-0 text-meta text-muted-foreground">
+            Firewall and SSH security for the Node Pantalan is installed on
+          </p>
+          <SSHSignInNotice nodeId={FirstNodeID} />
+        </>
       }
     >
       <FirewallPanel nodeId={FirstNodeID} />

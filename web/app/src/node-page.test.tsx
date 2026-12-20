@@ -127,7 +127,7 @@ describe("an added Node's page", () => {
       { state: "available", ports: [2224], password: "conditional", root: "disabled" },
       "Varies or depends on sign-in method",
     ],
-    [anAddedNode(), { state: "unavailable" }, "Unavailable"],
+    [anAddedNode(), { state: "unavailable" }, "Couldn't read SSH sign-in settings."],
   ])("shows SSH status for the selected Node %#", async (node, sshStatus, label) => {
     renderApp(`/nodes/${node.id}`, {
       api: {
@@ -169,8 +169,9 @@ describe("an added Node's page", () => {
     });
     const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
     await user.click(await panel.findByRole("button", { name: "Disable password sign-in" }));
-    expect(await panel.findByText("Unavailable")).toBeVisible();
-    expect(panel.queryByRole("button")).not.toBeInTheDocument();
+    expect(await panel.findByText(/Couldn't verify the result of the SSH action/)).toBeVisible();
+    expect(panel.getByRole("button", { name: "Check status now" })).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Disable password sign-in" })).toBeNull();
     report = {
       state: "available",
       change: {
@@ -412,7 +413,7 @@ describe("an added Node's Firewall", () => {
       within(rules).getByRole("row", { name: /443.*Required port.*TCP.*Anyone.*web/ }),
     ).toBeVisible();
     const required = screen.getByRole("table", { name: "Required ports" });
-    expect(within(required).getByRole("row", { name: /80.*Closed/ })).toBeVisible();
+    expect(within(required).getByRole("row", { name: /80.*Not all sources/ })).toBeVisible();
     expect(
       rules.compareDocumentPosition(removal()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

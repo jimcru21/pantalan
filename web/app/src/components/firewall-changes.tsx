@@ -193,7 +193,7 @@ function PortForm({
       <Field
         label="Source (optional)"
         error={byField.source}
-        hint="The IP address or CIDR that can reach it, such as 203.0.113.7 or 10.0.0.0/8. Empty for anyone."
+        hint="Leave blank to allow traffic from anyone. To restrict this rule, enter an IP address or CIDR, such as 203.0.113.7 or 10.0.0.0/8."
       >
         {(c) => (
           <input
@@ -268,7 +268,7 @@ export function OpenRequiredPortButton({
 }) {
   const open = useOpenPort(nodeId);
   // Open though no rule opens it: ufw's default lets it in.
-  const label = required.open ? "Add rule" : "Open";
+  const label = required.open ? "Add explicit allow" : "Allow TCP from anyone";
   return (
     <>
       <button
@@ -276,7 +276,7 @@ export function OpenRequiredPortButton({
         disabled={open.isPending}
         onClick={() => open.mutate({ port: String(required.port), protocol: FirewallTCP })}
         aria-label={`${label} for port ${required.port}`}
-        className={buttonClass.small}
+        className={cn(buttonClass.small, "@max-[36rem]:min-h-11")}
       >
         {open.isPending && <Spinner />}
         {label}

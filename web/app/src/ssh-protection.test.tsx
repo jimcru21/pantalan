@@ -30,7 +30,7 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
         ? { state: SSHProtectionOn, managed: true, ports: protectedPorts }
         : { state: SSHProtectionOff },
     );
-  renderApp("/security", {
+  const { user } = renderApp("/security", {
     api: {
       ...noSSH,
       [`GET ${path}`]: report,
@@ -60,9 +60,20 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
     expect((await agent.act(enable)).ok).toBe(true);
     expect(await panel.findByText("On")).toBeVisible();
     expect(panel.getByText("2222")).toBeVisible();
-    expect((await agent.act({ steps: [{ ref: "Disable protection", action: "press" }] })).ok).toBe(
-      true,
-    );
+    const open = { steps: [{ ref: "Disable protection", action: "press" }] };
+    const confirm = { steps: [{ ref: "Turn off SSH protection", action: "press" }] };
+    expect((await agent.act(open)).ok).toBe(true);
+    const dialog = screen.getByRole("dialog", { name: "Disable SSH protection?" });
+    expect(dialog).toHaveAccessibleDescription(/lift its current SSH bans/);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(panel.getByRole("status")).toHaveTextContent("On");
+    expect(panel.getByRole("button", { name: "Disable protection" })).toHaveFocus();
+    expect((await agent.act(open)).ok).toBe(true);
+    approve = false;
+    expect((await agent.act(confirm)).ok).toBe(false);
+    expect(protectedPorts).toEqual([2222]);
+    approve = true;
+    expect((await agent.act(confirm)).ok).toBe(true);
     expect(await panel.findByText("Off")).toBeVisible();
   } finally {
     approve = false;

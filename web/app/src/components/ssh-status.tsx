@@ -44,6 +44,35 @@ type SSHAction = {
   id?: string;
 };
 
+const sshActionId = "ssh-sign-in-action";
+
+function Deadline({ deadline }: { deadline: string }) {
+  return <time dateTime={deadline}>{new Date(deadline).toLocaleTimeString()}</time>;
+}
+
+export function SSHSignInNotice({ nodeId }: { nodeId: string }) {
+  // The panel owns fetching; the header reads the same result.
+  const { data, isError } = useNodeSSHStatus(nodeId, false);
+  const change = !isError && data?.state === SSHAvailable ? data.change : undefined;
+  const pending = change?.state === SSHChangePending;
+  const needsAction = pending || change?.state === SSHChangeRollbackFailed;
+  return (
+    <div role="status" className={needsAction ? "text-meta" : "sr-only"}>
+      {needsAction && (
+        <a href={`#${sshActionId}`} className="font-semibold">
+          {pending ? "SSH change needs confirmation" : "SSH rollback needs attention"}
+          {pending && change.deadline && (
+            <>
+              {" "}
+              by <Deadline deadline={change.deadline} />
+            </>
+          )}
+        </a>
+      )}
+    </div>
+  );
+}
+
 export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
   const status = useNodeSSHStatus(nodeId);
   const { data, isPending, isError } = status;
@@ -52,6 +81,7 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
     mutationFn: ({ action, ...json }: SSHAction) =>
       request<void>(`${nodePaths.sshStatus(nodeId)}/${action}`, { method: "POST", json }),
     retry: false,
+    onMutate: () => data?.change,
     onSettled: async (_result, err) => {
       if (err && (isUnreachable(err) || (err instanceof ApiError && err.status === 503))) {
         client.setQueryData<SSHStatus>(["nodes", nodeId, "ssh"], { state: SSHUnavailable });
@@ -70,7 +100,28 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
     passwordManaged || (passwordManaged === false && data?.password !== SSHDisabled);
   const canApply = !pending && !failed && (canChangeRoot || canChangePassword);
   const refusal =
-    change.error instanceof ApiError && change.error.status < 500 ? change.error.message : null;
+    change.error instanceof ApiError && change.error.status < 500 && change.error.status !== 408
+      ? change.error.message
+      : null;
+  const action = change.variables?.action;
+  const outcomeKnown =
+    !isError &&
+    data?.state === SSHAvailable &&
+    result &&
+    (action === SSHApply
+      ? result.id !== change.context?.id
+      : result.id === change.variables?.id && result.state !== change.context?.state);
+  const uncertain = change.isError && !refusal && !outcomeKnown;
+  const checkStatus = async () => {
+    const checked = await status.refetch({ cancelRefetch: false });
+    if (uncertain && checked.isSuccess && checked.data.state === SSHAvailable) change.reset();
+  };
+  const check = (
+    <Button variant="small" disabled={status.isFetching || change.isPending} onClick={checkStatus}>
+      {status.isFetching && <Spinner />}
+      Check status now
+    </Button>
+  );
   return (
     <Panel title="SSH sign-in settings">
       {data?.state === SSHAvailable && !isError ? (
@@ -93,7 +144,7 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
           />
           <div className="grid gap-3 px-4 pb-4 text-meta">
             {pending ? (
-              <div role="status" className="grid gap-1">
+              <div id={sshActionId} tabIndex={-1} role="status" className="grid scroll-mt-4 gap-1">
                 <p className="m-0 font-semibold">Temporary SSH sign-in change</p>
                 <p className="m-0">
                   Test a fresh SSH login using your usual client, then confirm here within five
@@ -101,16 +152,18 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
                 </p>
                 {result.deadline && (
                   <p className="m-0 text-muted-foreground">
-                    Confirm by{" "}
-                    <time dateTime={result.deadline}>
-                      {new Date(result.deadline).toLocaleTimeString()}
-                    </time>
-                    . The Node reverts if you don’t confirm or if it reboots first.
+                    Confirm by <Deadline deadline={result.deadline} />. The Node reverts if you
+                    don’t confirm or if it reboots first.
                   </p>
                 )}
               </div>
             ) : failed ? (
-              <FormAlert>SSH rollback failed. {result.reason}</FormAlert>
+              <div id={sshActionId} tabIndex={-1} className="scroll-mt-4">
+                <FormAlert>
+                  SSH rollback failed. {result.reason} Keep any existing SSH session open. If
+                  retrying doesn't restore access, use your server provider's console.
+                </FormAlert>
+              </div>
             ) : (
               <>
                 {result?.state === SSHChangeConfirmed && (
@@ -139,7 +192,19 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
               </>
             )}
             {refusal && !failed && <FormAlert>{refusal}</FormAlert>}
-            {canApply ? (
+            {uncertain ? (
+              <div className="grid justify-items-start gap-2">
+                <FormAlert>
+                  {action === SSHConfirm
+                    ? "Couldn't verify that the SSH change was confirmed."
+                    : action === SSHRevert
+                      ? "Couldn't verify that the previous SSH settings were restored."
+                      : "Couldn't verify that the SSH change was applied."}{" "}
+                  Check the current settings before trying again.
+                </FormAlert>
+                {check}
+              </div>
+            ) : canApply ? (
               <div className="flex flex-wrap gap-2">
                 {canChangePassword && (
                   <Button
@@ -210,9 +275,16 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
           </div>
         </>
       ) : (
-        <p role="status" className="m-0 p-4">
-          {isPending ? "Reading SSH sign-in settings…" : "Unavailable"}
-        </p>
+        <div className="grid justify-items-start gap-2 p-4 text-meta">
+          <p role="status" className="m-0">
+            {isPending
+              ? "Reading SSH sign-in settings…"
+              : uncertain
+                ? "Couldn't verify the result of the SSH action or read the current settings."
+                : "Couldn't read SSH sign-in settings."}
+          </p>
+          {!isPending && check}
+        </div>
       )}
     </Panel>
   );

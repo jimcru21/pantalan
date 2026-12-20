@@ -28,9 +28,10 @@ export function useNodes() {
   );
 }
 
-export function useNodeSSHStatus(nodeId: string) {
+export function useNodeSSHStatus(nodeId: string, enabled = true) {
   return useQuery({
     queryKey: ["nodes", nodeId, "ssh"],
+    enabled,
     queryFn: () => request<SSHStatus>(nodePaths.sshStatus(nodeId)),
     refetchOnWindowFocus: "always",
     refetchInterval: 15_000,
