@@ -20,6 +20,21 @@ type SSHChange struct {
 	Reason   string         `json:"reason,omitempty"`
 }
 
+type SSHChangeAction string
+
+const (
+	SSHApply   SSHChangeAction = "apply"
+	SSHConfirm SSHChangeAction = "confirm"
+	SSHRevert  SSHChangeAction = "revert"
+)
+
+type SSHRestriction string
+
+const (
+	SSHDisable           SSHRestriction = "disable"
+	SSHRemoveRestriction SSHRestriction = "remove_restriction"
+)
+
 type SSHChangeState string
 
 const (

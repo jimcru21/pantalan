@@ -1,12 +1,23 @@
 import { createAgent } from "@ui-sdk/react/agent";
 import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import {
+  FirstNodeID,
+  SSHProtectionOff,
+  SSHProtectionOn,
+  SSHProtectionOperator,
+  SSHProtectionUnavailable,
+  SSHProtectionUnverified,
+  type SSHProtection,
+} from "@/api/generated/domain";
+import type { NodeDetail, NodeUsage } from "@/api/generated/httpapi";
 import { json, status } from "@/test/network";
-import { anAddedNode } from "@/test/node-fixtures";
+import { anAddedNode, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 const title = "SSH brute-force protection";
 const noFirewall = () => status(503);
+const noSSH = unavailableSSH(FirstNodeID);
 let approve = false;
 const agent = createAgent({ allow: (step) => !step.confirm || approve });
 
@@ -14,9 +25,14 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
   const path = "/api/v1/nodes/node/ssh/protection";
   let protectedPorts: number[] | undefined;
   const report = () =>
-    json(protectedPorts ? { state: "on", managed: true, ports: protectedPorts } : { state: "off" });
+    json<SSHProtection>(
+      protectedPorts
+        ? { state: SSHProtectionOn, managed: true, ports: protectedPorts }
+        : { state: SSHProtectionOff },
+    );
   renderApp("/security", {
     api: {
+      ...noSSH,
       [`GET ${path}`]: report,
       "GET /api/v1/nodes/node/firewall": noFirewall,
       [`POST ${path}/enable`]: () => {
@@ -57,10 +73,14 @@ it("explains an unverified enable without claiming protection is on", async () =
   const path = "/api/v1/nodes/node/ssh/protection";
   const { user } = renderApp("/security", {
     api: {
+      ...noSSH,
       "GET /api/v1/nodes/node/firewall": noFirewall,
-      [`GET ${path}`]: () => json({ state: "off" }),
+      [`GET ${path}`]: () => json<SSHProtection>({ state: SSHProtectionOff }),
       [`POST ${path}/enable`]: () =>
-        json({ state: "unverified", problem: "OpenSSH isn't writing to the system journal." }),
+        json<SSHProtection>({
+          state: SSHProtectionUnverified,
+          problem: "OpenSSH isn't writing to the system journal.",
+        }),
     },
   });
   const panel = within(await screen.findByRole("region", { name: title }));
@@ -71,23 +91,23 @@ it("explains an unverified enable without claiming protection is on", async () =
   expect(panel.queryByText("On")).not.toBeInTheDocument();
 });
 
-it.each([
+it.each<[NodeDetail, SSHProtection, string]>([
   [
     anAddedNode({ id: "a1", role: "app" }),
-    { state: "operator", problem: "Fail2Ban jail sshd is managed outside Pantalan." },
+    { state: SSHProtectionOperator, problem: "Fail2Ban jail sshd is managed outside Pantalan." },
     "Operator-managed",
   ],
-  [anAddedNode(), { state: "unavailable" }, "Unavailable"],
+  [anAddedNode(), { state: SSHProtectionUnavailable }, "Unavailable"],
 ])("shows read-only protection state on added Nodes (%#)", async (node, report, state) => {
   const path = `/api/v1/nodes/${node.id}`;
   renderApp(`/nodes/${node.id}`, {
     api: {
-      [`GET ${path}`]: () => json(node),
-      [`GET ${path}/usage`]: () => json({ range: "1h", step_seconds: 60, buckets: [] }),
+      [`GET ${path}`]: () => json<NodeDetail>(node),
+      [`GET ${path}/usage`]: () => json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
       [`GET ${path}/firewall`]: noFirewall,
-      [`GET ${path}/ssh`]: () => json({ state: "unavailable" }),
+      ...unavailableSSH(node.id),
       "GET /api/v1/projects": () => json([]),
-      [`GET ${path}/ssh/protection`]: () => json(report),
+      [`GET ${path}/ssh/protection`]: () => json<SSHProtection>(report),
     },
   });
   const panel = within(await screen.findByRole("region", { name: title }));

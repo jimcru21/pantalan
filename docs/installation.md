@@ -338,6 +338,11 @@ Project networks, the `pantalan/*` images and the `pantalan` user. There's no un
 to type `purge` on the terminal. With no terminal it refuses unless you add
 `--yes` (`--purge --yes`); `--yes` is accepted only with `--purge`.
 
+Both revert any pending SSH sign-in change before removing Pantalan.
+Confirmed restrictions and your own OpenSSH settings stay. If rollback
+fails, the installer keeps the recovery binary and stops; resolve the
+rollback failure before running removal again.
+
 Both delete Pantalan's `pantalan` ufw rules. Your own rules stay, the
 ports you opened from the Dashboard included. So do the `pantalan-ssh`
 rules, and ufw as active as it was, because removing an SSH rule from an

@@ -1693,6 +1693,21 @@ remove_pantalan() {
 # remove_service stops and disables the service and removes its units and
 # the binary. With nothing installed it does nothing, so it can re-run.
 remove_service() {
+	if [ -e "$SSH_STATUS_SOCKET_UNIT" ] || [ -e "$SSH_STATUS_UNIT" ]; then
+		# Quiesce writes before checking the journal or taking away its recovery binary.
+		rs_ssh_active=
+		if systemctl is-active --quiet pantalan-ssh-status.socket; then rs_ssh_active=1; fi
+		if [ -n "$rs_ssh_active" ] || [ -e "$SSH_STATUS_SOCKET_UNIT" ]; then
+			systemctl stop pantalan-ssh-status.socket
+		fi
+		systemctl stop 'pantalan-ssh-status@*.service'
+	fi
+	if [ -e "$BIN" ] && [ -e /var/lib/pantalan-ssh/change.json ]; then
+		if ! "$BIN" ssh-recover remove; then
+			if [ -n "${rs_ssh_active:-}" ]; then systemctl start pantalan-ssh-status.socket || :; fi
+			die "Pending SSH sign-in settings could not be restored; kept the recovery binary. Resolve the rollback failure before retrying removal."
+		fi
+	fi
 	if [ -e "$UPGRADE_PATH_UNIT" ] || [ -e "$UPGRADE_UNIT" ]; then
 		systemctl disable --now --quiet pantalan-upgrade.path 2>/dev/null || :
 		rm -f "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT"

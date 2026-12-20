@@ -1,3 +1,4 @@
+import { SSHProtectionUnverified, type SSHProtection } from "../src/api/generated/domain";
 import { expect, test } from "./fixtures";
 
 test("shares the fresh-login controls for a password restriction change", async ({
@@ -21,8 +22,10 @@ test("shares the fresh-login controls for a password restriction change", async 
       },
     }),
   );
-  await page.route("**/api/v1/nodes/node/ssh/apply", (route) => {
+  const applying = Promise.withResolvers<void>();
+  await page.route("**/api/v1/nodes/node/ssh/apply", async (route) => {
     expect(route.request().postDataJSON()).toEqual({ password: "disable" });
+    await applying.promise;
     pending = true;
     return route.fulfill({ status: 204 });
   });
@@ -33,12 +36,56 @@ test("shares the fresh-login controls for a password restriction change", async 
   await page.getByRole("link", { name: "Security" }).click();
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await expect(ssh.getByText("2222")).toBeVisible();
-  await ssh.getByRole("button", { name: "Disable password sign-in" }).press("Enter");
+  const apply = ssh.getByRole("button", { name: /Disable password sign-in/ });
+  await apply.press("Enter");
+  await expect(apply).toBeDisabled();
+  await expect(apply.getByRole("img", { name: "In progress" })).toBeVisible();
+  applying.resolve();
   await expect(ssh.getByRole("status")).toContainText(
     /test a fresh SSH login using your usual client/i,
   );
   await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toBeVisible();
   await expect(ssh.getByRole("button", { name: "Revert now" })).toBeVisible();
+});
+
+test("lifts an SSH ban with the keyboard while listener coverage is unverified", async ({
+  page,
+  admin,
+}) => {
+  const ip = "2001:db8::9";
+  const path = "**/api/v1/nodes/node/ssh/protection";
+  const problem = "Pantalan couldn't verify that bans cover all active SSH ports.";
+  let report: SSHProtection = {
+    state: SSHProtectionUnverified,
+    managed: true,
+    active_bans: [ip],
+    problem,
+  };
+  await page.route(path, (route) => route.fulfill({ json: report }));
+  const unbanning = Promise.withResolvers<void>();
+  await page.route(`${path}/unban/${encodeURIComponent(ip)}`, async (route) => {
+    expect(route.request().method()).toBe("POST");
+    await unbanning.promise;
+    report = { ...report, active_bans: [] };
+    return route.fulfill({ json: { ...report, problem: undefined } satisfies SSHProtection });
+  });
+  await page.goto("/security");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Security" }).click();
+  const panel = page.getByRole("region", { name: "SSH brute-force protection" });
+  await expect(panel.getByText("Could not verify")).toBeVisible();
+  await expect(panel.getByText(problem)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const button = panel.getByRole("button", { name: `Unban ${ip}` });
+  await button.press("Enter");
+  await expect(button).toBeDisabled();
+  await expect(button.getByRole("img", { name: "In progress" })).toBeVisible();
+  unbanning.resolve();
+  await expect(panel.getByText(`Ban lifted for ${ip}.`)).toBeVisible();
+  await expect(panel.getByText("No active bans.")).toBeVisible();
+  await expect(panel.getByText(problem)).toBeVisible();
 });
 
 test("explains an MFA refusal without reporting that passwords were disabled", async ({

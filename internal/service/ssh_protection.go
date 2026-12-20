@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"time"
 
@@ -13,16 +14,15 @@ type SSHProtection interface {
 }
 
 func (s *NodeService) SSHProtection(ctx context.Context, id string, first SSHProtection, action domain.SSHProtectionAction, ip netip.Addr) (domain.SSHProtection, error) {
-	n, err := s.Get(ctx, id)
+	link, err := s.sshNodeLink(ctx, id)
+	if errors.Is(err, ErrNotConnected) {
+		return domain.SSHProtection{State: domain.SSHProtectionUnavailable}, nil
+	}
 	if err != nil {
 		return domain.SSHProtection{}, err
 	}
 	protection := first
-	if n.Added() {
-		link, err := s.link(id)
-		if err != nil {
-			return domain.SSHProtection{State: domain.SSHProtectionUnavailable}, nil
-		}
+	if link != nil {
 		protection = link
 	}
 	if protection == nil {

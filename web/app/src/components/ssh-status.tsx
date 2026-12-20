@@ -1,24 +1,48 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@ui-sdk/react/button";
 import { ApiError, isUnreachable, request } from "@/api/client";
-import { type SSHPolicy, type SSHStatus } from "@/api/generated/domain";
+import {
+  SSHAllowed,
+  SSHApply,
+  SSHAvailable,
+  SSHChangeConfirmed,
+  SSHChangePending,
+  SSHChangeReverted,
+  SSHChangeRollbackFailed,
+  SSHConditional,
+  SSHConfirm,
+  SSHDisable,
+  SSHDisabled,
+  SSHKeyOnly,
+  SSHRemoveRestriction,
+  SSHRevert,
+  SSHUnavailable,
+  SSHUnverified,
+  type SSHChangeAction,
+  type SSHPolicy,
+  type SSHRestriction,
+  type SSHStatus,
+} from "@/api/generated/domain";
 import { useNodeSSHStatus } from "@/api/nodes";
 import { nodePaths } from "@/api/paths";
-import { buttonClass, FormAlert } from "@/components/form";
+import { FormAlert } from "@/components/form";
 import { Facts, Panel } from "@/components/panel";
+import { Spinner } from "@/components/spinner";
+import { Button } from "@/components/ui/button";
 
 const policyLabel: Record<SSHPolicy, string> = {
-  allowed: "Allowed",
-  disabled: "Disabled",
-  key_only: "Key only",
-  conditional: "Varies or depends on sign-in method",
-  unverified: "Could not verify",
+  [SSHAllowed]: "Allowed",
+  [SSHDisabled]: "Disabled",
+  [SSHKeyOnly]: "Key only",
+  [SSHConditional]: "Varies or depends on sign-in method",
+  [SSHUnverified]: "Could not verify",
 };
 
-type Restriction = "disable" | "remove_restriction";
-type SSHAction =
-  | ({ action: "apply" } & ({ root: Restriction } | { password: Restriction }))
-  | { action: "confirm" | "revert"; id: string };
+type SSHAction = {
+  action: SSHChangeAction;
+  root?: SSHRestriction;
+  password?: SSHRestriction;
+  id?: string;
+};
 
 export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
   const status = useNodeSSHStatus(nodeId);
@@ -30,40 +54,41 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
     retry: false,
     onSettled: async (_result, err) => {
       if (err && (isUnreachable(err) || (err instanceof ApiError && err.status === 503))) {
-        client.setQueryData<SSHStatus>(["nodes", nodeId, "ssh"], { state: "unavailable" });
+        client.setQueryData<SSHStatus>(["nodes", nodeId, "ssh"], { state: SSHUnavailable });
       }
       await status.refetch();
     },
   });
+  const submitted = change.isPending ? change.variables : undefined;
   const result = data?.change;
-  const pending = result?.state === "pending";
-  const failed = result?.state === "rollback_failed";
+  const pending = result?.state === SSHChangePending;
+  const failed = result?.state === SSHChangeRollbackFailed;
   const rootManaged = data?.root_managed;
   const passwordManaged = data?.password_managed;
-  const canChangeRoot = rootManaged || (rootManaged === false && data?.root !== "disabled");
+  const canChangeRoot = rootManaged || (rootManaged === false && data?.root !== SSHDisabled);
   const canChangePassword =
-    passwordManaged || (passwordManaged === false && data?.password !== "disabled");
+    passwordManaged || (passwordManaged === false && data?.password !== SSHDisabled);
   const canApply = !pending && !failed && (canChangeRoot || canChangePassword);
   const refusal =
     change.error instanceof ApiError && change.error.status < 500 ? change.error.message : null;
   return (
     <Panel title="SSH sign-in settings">
-      {data?.state === "available" && !isError ? (
+      {data?.state === SSHAvailable && !isError ? (
         <>
           <Facts
             facts={[
               [
                 "Listening ports",
                 data.ports?.length ? (
-                  <span className="font-mono">{data.ports.join(", ")}</span>
+                  <span className="font-mono text-code">{data.ports.join(", ")}</span>
                 ) : data.ports ? (
                   "No SSH listeners found"
                 ) : (
                   "Could not verify"
                 ),
               ],
-              ["Password sign-in", policyLabel[data.password ?? "unverified"]],
-              ["Direct root login", policyLabel[data.root ?? "unverified"]],
+              ["Password sign-in", policyLabel[data.password ?? SSHUnverified]],
+              ["Direct root login", policyLabel[data.root ?? SSHUnverified]],
             ]}
           />
           <div className="grid gap-3 px-4 pb-4 text-meta">
@@ -88,12 +113,12 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
               <FormAlert>SSH rollback failed. {result.reason}</FormAlert>
             ) : (
               <>
-                {result?.state === "confirmed" && (
+                {result?.state === SSHChangeConfirmed && (
                   <p role="status" className="m-0">
                     SSH sign-in change confirmed.
                   </p>
                 )}
-                {result?.state === "reverted" && (
+                {result?.state === SSHChangeReverted && (
                   <p role="status" className="m-0">
                     {result.reason ?? "Previous SSH sign-in settings restored."}
                   </p>
@@ -118,16 +143,18 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
               <div className="flex flex-wrap gap-2">
                 {canChangePassword && (
                   <Button
-                    className={buttonClass.secondary}
+                    variant="secondary"
                     disabled={change.isPending}
+                    aria-busy={!!submitted?.password}
                     data-agent-confirm="Starts a temporary change to this Node’s SSH password sign-in policy."
                     onClick={() =>
                       change.mutate({
-                        action: "apply",
-                        password: passwordManaged ? "remove_restriction" : "disable",
+                        action: SSHApply,
+                        password: passwordManaged ? SSHRemoveRestriction : SSHDisable,
                       })
                     }
                   >
+                    {submitted?.password && <Spinner />}
                     {passwordManaged
                       ? "Remove Pantalan’s password restriction"
                       : "Disable password sign-in"}
@@ -135,16 +162,18 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
                 )}
                 {canChangeRoot && (
                   <Button
-                    className={buttonClass.secondary}
+                    variant="secondary"
                     disabled={change.isPending}
+                    aria-busy={!!submitted?.root}
                     data-agent-confirm="Starts a temporary change to this Node’s direct root login policy."
                     onClick={() =>
                       change.mutate({
-                        action: "apply",
-                        root: rootManaged ? "remove_restriction" : "disable",
+                        action: SSHApply,
+                        root: rootManaged ? SSHRemoveRestriction : SSHDisable,
                       })
                     }
                   >
+                    {submitted?.root && <Spinner />}
                     {rootManaged
                       ? "Remove Pantalan’s root restriction"
                       : "Disable direct root login"}
@@ -157,19 +186,22 @@ export function SSHStatusPanel({ nodeId }: { nodeId: string }) {
                 <div className="flex flex-wrap gap-2">
                   {pending && (
                     <Button
-                      className={buttonClass.primary}
                       disabled={change.isPending}
+                      aria-busy={submitted?.action === SSHConfirm}
                       data-agent-confirm="Only confirm after the Admin has personally tested a fresh SSH login."
-                      onClick={() => change.mutate({ action: "confirm", id: result.id })}
+                      onClick={() => change.mutate({ action: SSHConfirm, id: result.id })}
                     >
-                      I tested a fresh login — confirm
+                      {submitted?.action === SSHConfirm && <Spinner />}I tested a fresh login —
+                      confirm
                     </Button>
                   )}
                   <Button
-                    className={buttonClass.secondary}
+                    variant="secondary"
                     disabled={change.isPending}
-                    onClick={() => change.mutate({ action: "revert", id: result.id })}
+                    aria-busy={submitted?.action === SSHRevert}
+                    onClick={() => change.mutate({ action: SSHRevert, id: result.id })}
                   >
+                    {submitted?.action === SSHRevert && <Spinner />}
                     {failed ? "Try to revert again" : "Revert now"}
                   </Button>
                 </div>

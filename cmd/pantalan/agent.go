@@ -58,7 +58,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
 	a.Firewall = nodeFirewall(docker, firewall.RolePorts(domain.NodeRole(role)))
 	a.SSHStatus = sshstatus.System{}
-	a.SSHProtection = sshprotection.System{}
+	a.SSHProtection = sshprotection.System{Listeners: sshstatus.StandardListeners}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	if role == string(domain.NodeRoleApp) {

@@ -340,7 +340,10 @@ removed, nor a Node while it is being set up.
   `/usr/local/bin/pantalan`, `/etc/pantalan/agent.conf`,
   `/var/lib/pantalan-agent`). **Docker stays**, with its images and the
   build cache, as do Pantalan's key in `authorized_keys` if you left it
-  and the server's [Firewall](#firewall), just as it is.
+  and the server's [Firewall](#firewall), just as it is. Pending SSH sign-in
+  changes are reverted before the Node agent's binary is removed. If
+  rollback fails, the binary is kept for recovery; resolve the failure
+  and finish removal on that Node.
 - **The Node's secret** is refused from then on, so a leftover Node agent
   can't connect again, and **its Usage is deleted** with it.
 - **A Node that can't be reached** is removed all the same, but its Node
@@ -348,7 +351,18 @@ removed, nor a Node while it is being set up.
   root on that server:
 
   ```sh
-  sudo sh -c 'systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rm -rf /var/lib/pantalan-agent; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload'
+  sudo sh -ec '
+    if [ -e /etc/systemd/system/pantalan-agent.service ]; then
+      systemctl disable --now pantalan-agent.service
+    fi
+    if [ -e /var/lib/pantalan-ssh/change.json ] && [ -e /usr/local/bin/pantalan ]; then
+      /usr/local/bin/pantalan ssh-recover remove
+    fi
+    rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan
+    rm -rf /var/lib/pantalan-agent
+    rmdir /etc/pantalan 2>/dev/null || :
+    systemctl daemon-reload
+  '
   ```
 
 Once it is removed you can add a Build Node again, the same server or

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/sshstatus"
 )
 
 const (
@@ -28,9 +27,12 @@ const (
 	table      = "pantalan_ssh"
 )
 
-type System struct{}
+type System struct {
+	// Listeners reads the live ports and addresses of standard OpenSSH listeners.
+	Listeners func(context.Context) (ports []int, addresses []string)
+}
 
-func (System) SSHProtection(ctx context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
+func (s System) SSHProtection(ctx context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
 	if action != domain.SSHProtectionRead {
 		// A lost Dashboard or Node link must not interrupt apt or jail cleanup.
 		var cancel context.CancelFunc
@@ -47,21 +49,24 @@ func (System) SSHProtection(ctx context.Context, action domain.SSHProtectionActi
 	}
 	switch action {
 	case domain.SSHProtectionEnable:
-		return enable(ctx)
+		return s.enable(ctx)
 	case domain.SSHProtectionDisable:
-		return disable(ctx)
+		return s.disable(ctx)
 	case domain.SSHProtectionUnban:
-		return unban(ctx, ip)
+		return s.unban(ctx, ip)
 	default:
-		return status(ctx)
+		return s.status(ctx)
 	}
 }
 
-func status(ctx context.Context) domain.SSHProtection {
+func (s System) status(ctx context.Context) domain.SSHProtection {
 	_, err := os.Stat(jailFile)
 	managed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return failure(false, "Pantalan couldn't read its SSH jail configuration.", err)
+	}
+	if managed && !ownsJail() {
+		return problem(false, "Pantalan couldn't verify ownership of its SSH jail.")
 	}
 	operator, err := operatorJail(ctx)
 	if err != nil {
@@ -73,19 +78,25 @@ func status(ctx context.Context) domain.SSHProtection {
 	if !managed {
 		return domain.SSHProtection{State: domain.SSHProtectionOff}
 	}
-	ports, _ := sshstatus.StandardListeners(ctx)
-	if len(ports) == 0 {
-		return problem(true, "Pantalan couldn't verify the Node's active OpenSSH listeners.")
+	bans, err := activeBans(ctx)
+	if err != nil {
+		return failure(true, "Pantalan couldn't read active SSH bans from its Fail2Ban jail.", err)
 	}
-	return verify(ctx, ports)
+	ports, _ := s.Listeners(ctx)
+	if reason := coverageProblem(ctx, ports); reason != "" {
+		current := problem(true, reason)
+		current.ActiveBans = bans
+		return current
+	}
+	return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: ports, ActiveBans: bans}
 }
 
-func enable(ctx context.Context) domain.SSHProtection {
-	current := status(ctx)
+func (s System) enable(ctx context.Context) domain.SSHProtection {
+	current := s.status(ctx)
 	if current.State != domain.SSHProtectionOff {
 		return current
 	}
-	ports, addresses := sshstatus.StandardListeners(ctx)
+	ports, addresses := s.Listeners(ctx)
 	if len(ports) == 0 {
 		return problem(false, "Pantalan couldn't verify the Node's active OpenSSH listeners.")
 	}
@@ -95,7 +106,7 @@ func enable(ctx context.Context) domain.SSHProtection {
 	if err := installPackages(ctx); err != nil {
 		return failure(false, "Pantalan couldn't install Fail2Ban and its journal and ban tools.", err)
 	}
-	if current = status(ctx); current.State != domain.SSHProtectionOff {
+	if current = s.status(ctx); current.State != domain.SSHProtectionOff {
 		return current
 	}
 	if exists, err := hasTable(ctx); err != nil || exists {
@@ -105,7 +116,7 @@ func enable(ctx context.Context) domain.SSHProtection {
 		return failedEnable("Pantalan couldn't start its SSH jail and verify ban enforcement. Check Fail2Ban and nftables on the Node.", err)
 	}
 	// Recheck live ports and ownership after package installation and jail startup.
-	current = status(ctx)
+	current = s.status(ctx)
 	if current.State != domain.SSHProtectionOn {
 		return failedEnable(current.Problem, nil)
 	}
@@ -124,14 +135,17 @@ func failedEnable(message string, cause error) domain.SSHProtection {
 	return failure(false, message, cause)
 }
 
-func disable(ctx context.Context) domain.SSHProtection {
+func (s System) disable(ctx context.Context) domain.SSHProtection {
 	if _, err := os.Stat(jailFile); errors.Is(err, os.ErrNotExist) {
-		return status(ctx)
+		return s.status(ctx)
+	}
+	if !ownsJail() {
+		return problem(false, "Pantalan couldn't verify ownership of its SSH jail.")
 	}
 	if err := removeJail(ctx); err != nil {
 		return failure(true, "Pantalan couldn't completely remove its SSH jail or bans. Try disabling again or check the Node.", err)
 	}
-	return status(ctx)
+	return s.status(ctx)
 }
 
 func problem(managed bool, message string) domain.SSHProtection {

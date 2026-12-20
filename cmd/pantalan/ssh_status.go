@@ -42,7 +42,7 @@ func sshStatusCmd(ctx context.Context, inv invocation) int {
 
 func sshRecoverCmd(ctx context.Context, inv invocation) int {
 	if len(inv.args) != 1 {
-		fmt.Fprintln(inv.stdio.Err, "Usage: pantalan ssh-recover <boot|change-id>")
+		fmt.Fprintln(inv.stdio.Err, "Usage: pantalan ssh-recover <boot|remove|change-id>")
 		return 2
 	}
 	if err := sshstatus.Recover(ctx, inv.args[0]); err != nil {

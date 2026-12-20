@@ -34,13 +34,19 @@ WantedBy=multi-user.target
 
 const journalMatch = "_SYSTEMD_UNIT=ssh.service _COMM=sshd + _SYSTEMD_UNIT=ssh.service _COMM=sshd-session"
 
+const (
+	findTime = "600"
+	banTime  = "600"
+	maxRetry = "5"
+)
+
 const jailConfig = `[pantalan-sshd]
 enabled = true
 backend = systemd
 filter = pantalan-sshd
-findtime = 600
-bantime = 600
-maxretry = 5
+findtime = ` + findTime + `
+bantime = ` + banTime + `
+maxretry = ` + maxRetry + `
 usedns = no
 ignoreself = true
 action = pantalan-nft
@@ -162,29 +168,40 @@ func hasTable(ctx context.Context) (bool, error) {
 	return slices.Contains(strings.Split(out, "\n"), "table inet "+table), err
 }
 
-func verify(ctx context.Context, ports []int) domain.SSHProtection {
+func ownsJail() bool {
 	for path, want := range map[string]string{jailFile: jailConfig, unitFile: unitConfig} {
 		config, err := os.ReadFile(path)
 		if err != nil || string(config) != want {
-			return problem(true, "Pantalan couldn't verify ownership of its SSH jail.")
+			return false
+		}
+	}
+	return true
+}
+
+func coverageProblem(ctx context.Context, ports []int) string {
+	if len(ports) == 0 {
+		return "Pantalan couldn't verify the Node's active OpenSSH listeners."
+	}
+	for _, setting := range [...]struct{ name, want string }{
+		{"findtime", findTime}, {"bantime", banTime}, {"maxretry", maxRetry},
+	} {
+		got, err := ownClient(ctx, "get", jail, setting.name)
+		if err != nil || strings.TrimSpace(got) != setting.want {
+			return "Pantalan couldn't verify that its running SSH jail uses the fixed ban policy. Disable protection and enable it again after checking Fail2Ban settings."
 		}
 	}
 	match, err := ownClient(ctx, "get", jail, "journalmatch")
 	if err != nil || !strings.Contains(match, "_SYSTEMD_UNIT=ssh.service") || !strings.Contains(match, "_COMM=sshd-session") || !journalAvailable(ctx) {
-		return problem(true, "Pantalan couldn't verify that its SSH jail can read OpenSSH's system journal.")
+		return "Pantalan couldn't verify that its SSH jail can read OpenSSH's system journal."
 	}
 	chain, err := command(ctx, "/usr/sbin/nft", "--numeric", "list", "chain", "inet", table, "input")
 	portMatch := "tcp dport " + nftPorts(ports)
 	want := "table inet " + table + " { chain input { type filter hook input priority -1; policy accept; " +
 		portMatch + " ip saddr @v4 drop " + portMatch + " ip6 saddr @v6 drop } }"
 	if err != nil || strings.Join(strings.Fields(chain), " ") != want {
-		return problem(true, "Pantalan couldn't verify that bans cover all active SSH ports. Disable protection and enable it again after checking the Node's listeners and nftables support.")
+		return "Pantalan couldn't verify that bans cover all active SSH ports. Disable protection and enable it again after checking the Node's listeners and nftables support."
 	}
-	bans, err := activeBans(ctx)
-	if err != nil {
-		return failure(true, "Pantalan couldn't read active SSH bans from its Fail2Ban jail.", err)
-	}
-	return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: ports, ActiveBans: bans}
+	return ""
 }
 
 func activeBans(ctx context.Context) ([]string, error) {
@@ -204,9 +221,9 @@ func activeBans(ctx context.Context) ([]string, error) {
 	return bans, nil
 }
 
-func unban(ctx context.Context, ip netip.Addr) domain.SSHProtection {
-	current := status(ctx)
-	if current.State != domain.SSHProtectionOn {
+func (s System) unban(ctx context.Context, ip netip.Addr) domain.SSHProtection {
+	current := s.status(ctx)
+	if current.ActiveBans == nil {
 		if current.Problem == "" {
 			current.Problem = "Pantalan's SSH jail isn't running."
 		}
@@ -228,7 +245,8 @@ func unban(ctx context.Context, ip netip.Addr) domain.SSHProtection {
 	if err := verifyBanRemoved(ctx, ip); err != nil {
 		return failure(true, "Pantalan couldn't verify that the SSH block was removed from the Node.", err)
 	}
-	current.ActiveBans = bans
+	// The mutation's Problem describes the unban, not unrelated coverage drift.
+	current.ActiveBans, current.Problem = bans, ""
 	return current
 }
 

@@ -105,10 +105,47 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			t.Fatalf("active bans = %v, want [%s]", got.ActiveBans, ip)
 		}
 		unban := "unban/" + ip
-		if got := change(unban, domain.SSHProtectionOn); got.Problem != "" || got.ActiveBans == nil || len(got.ActiveBans) != 0 {
-			t.Fatalf("unban did not confirm an empty list: %+v", got)
+		// Existing bans still enforce on the old ports after a new listener appears.
+		sh(t, n, `printf 'ListenStream=0.0.0.0:2223\n' >>/etc/systemd/system/ssh.socket.d/zz-protection-test.conf
+			systemctl daemon-reload && systemctl stop ssh.service ssh.socket && systemctl start ssh.socket`)
+		if got := read(domain.SSHProtectionUnverified); !strings.Contains(got.Problem, "ports") || !slices.Equal(got.ActiveBans, []string{ip}) {
+			t.Fatalf("listener drift should not hide existing bans: %+v", got)
+		}
+		banner(false)
+		if got := change(unban, domain.SSHProtectionUnverified); got.Problem != "" || got.ActiveBans == nil || len(got.ActiveBans) != 0 {
+			t.Fatalf("unban during drift did not confirm an empty list: %+v", got)
 		}
 		banner(true)
+		read(domain.SSHProtectionUnverified)
+		sh(t, n, `sed -i '/:2223$/d' /etc/systemd/system/ssh.socket.d/zz-protection-test.conf
+			systemctl daemon-reload && systemctl stop ssh.service ssh.socket && systemctl start ssh.socket`)
+		read(domain.SSHProtectionOn)
+
+		const ipv6 = "2001:db8::9"
+		const ipv6Banner = `timeout 1 bash -c 'head -1 </dev/tcp/` + ipv6 + `/2222'`
+		sh(t, n, "ip -6 addr add "+ipv6+"/128 dev lo nodad")
+		if got := sh(t, n, ipv6Banner); !strings.HasPrefix(got, "SSH-2.0-") {
+			t.Fatalf("no SSH banner at IPv6 fixture address: %q", got)
+		}
+		sh(t, n, ownFail2Ban+"set pantalan-sshd banip "+ipv6)
+		sh(t, n, `timeout 5 sh -c 'until nft get element inet pantalan_ssh v6 "{ `+ipv6+` }" >/dev/null 2>&1; do sleep .1; done'`)
+		if r := n.Run(t, Cmd{Script: ipv6Banner}); r.Code != 124 {
+			t.Fatalf("IPv6 ban should prevent the banner: %d %s", r.Code, r.Output())
+		}
+		sh(t, n, `printf '# operator edit\n' >>/etc/pantalan-ssh-protection/jail.local`)
+		if got := read(domain.SSHProtectionUnverified); got.Managed || got.ActiveBans != nil {
+			t.Fatalf("unowned jail exposed controls or bans: %+v", got)
+		}
+		change("unban/"+ipv6, domain.SSHProtectionUnverified)
+		change("disable", domain.SSHProtectionUnverified)
+		sh(t, n, "nft get element inet pantalan_ssh v6 '{ "+ipv6+" }'")
+		sh(t, n, `sed -i '$d' /etc/pantalan-ssh-protection/jail.local`)
+		if got := change("unban/"+ipv6, domain.SSHProtectionOn); got.Problem != "" || len(got.ActiveBans) != 0 {
+			t.Fatalf("IPv6 unban failed: %+v", got)
+		}
+		if got := sh(t, n, ipv6Banner); !strings.HasPrefix(got, "SSH-2.0-") {
+			t.Fatalf("unban did not restore SSH over IPv6: %q", got)
+		}
 		if got := change(unban, domain.SSHProtectionOn); got.Problem == "" {
 			t.Fatal("unbanning an already lifted ban reported success")
 		}
@@ -126,14 +163,33 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 		if got := change(unban, domain.SSHProtectionOn); got.Problem != "" {
 			t.Fatalf("second unban failed: %+v", got)
 		}
+		for property, changed := range map[string]string{"findtime": "90", "maxretry": "6"} {
+			sh(t, n, ownFail2Ban+"set pantalan-sshd "+property+" "+changed)
+			if got := read(domain.SSHProtectionUnverified); !strings.Contains(got.Problem, "policy") {
+				t.Fatalf("live %s drift had no policy explanation: %+v", property, got)
+			}
+			restore := "600"
+			if property == "maxretry" {
+				restore = "5"
+			}
+			sh(t, n, ownFail2Ban+"set pantalan-sshd "+property+" "+restore)
+			read(domain.SSHProtectionOn)
+		}
 		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 4")
+		if got := read(domain.SSHProtectionUnverified); !strings.Contains(got.Problem, "policy") {
+			t.Fatalf("live bantime drift had no policy explanation: %+v", got)
+		}
 		for range 5 {
 			failOnce()
 		}
 		banner(false)
 		banner(true)
+		if got := read(domain.SSHProtectionUnverified); len(got.ActiveBans) != 0 || got.ActiveBans == nil {
+			t.Fatalf("expired ban still shown: %+v", got)
+		}
 
 		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 600")
+		read(domain.SSHProtectionOn)
 		for range 5 {
 			failOnce()
 		}

@@ -54,6 +54,10 @@ type journal struct {
 	Password      string `json:",omitempty"`
 }
 
+func (j journal) needsRollback() bool {
+	return j.State == domain.SSHChangePending || j.State == domain.SSHChangeRollbackFailed
+}
+
 func (j journal) restriction() (restriction, string) {
 	if j.Password != "" {
 		return passwordRestriction, j.Password
@@ -126,19 +130,19 @@ func (System) ChangeSSH(ctx context.Context, req service.SSHChangeRequest) error
 	if err != nil {
 		return cannotSave(err)
 	}
-	if req.Action == "apply" {
-		if j.State == domain.SSHChangePending || j.State == domain.SSHChangeRollbackFailed {
+	if req.Action == domain.SSHApply {
+		if j.needsRollback() {
 			return errors.New("Finish the current SSH sign-in change or resolve its rollback failure first.")
 		}
 		if req.Password != "" {
-			return apply(ctx, passwordRestriction, req.Password == "disable")
+			return apply(ctx, passwordRestriction, req.Password == domain.SSHDisable)
 		}
-		return apply(ctx, rootRestriction, req.Root == "disable")
+		return apply(ctx, rootRestriction, req.Root == domain.SSHDisable)
 	}
-	if j.ID != req.ID || (j.State != domain.SSHChangePending && !(req.Action == "revert" && j.State == domain.SSHChangeRollbackFailed)) {
+	if j.ID != req.ID || (!j.needsRollback() || (j.State == domain.SSHChangeRollbackFailed && req.Action != domain.SSHRevert)) {
 		return errors.New("That SSH sign-in change is no longer pending.")
 	}
-	if req.Action == "revert" {
+	if req.Action == domain.SSHRevert {
 		return j.rollback(ctx, false, "Reverted in the Dashboard.")
 	}
 	return j.confirm(ctx)
@@ -254,14 +258,14 @@ func (j journal) confirm(ctx context.Context) error {
 	return nil
 }
 
-// Recover is invoked by systemd before the SSH units start or when the
-// transaction's timer fires. A timer from an earlier change is harmless.
+// Recover runs before SSH starts, when a transaction expires, or before
+// removal of the binary. A timer from an earlier change is harmless.
 func Recover(ctx context.Context, event string) error {
-	boot := event == "boot"
+	boot, removing := event == "boot", event == "remove"
 	if boot {
 		// Apply starts this oneshot under the lock before it records a pending change.
 		j, err := readJournal()
-		if err != nil || j.State != domain.SSHChangePending {
+		if err != nil || !j.needsRollback() {
 			return err
 		}
 	}
@@ -271,12 +275,15 @@ func Recover(ctx context.Context, event string) error {
 	}
 	defer f.Close()
 	j, err := readJournal()
-	if err != nil || j.State != domain.SSHChangePending || (!boot && event != j.ID) {
+	if err != nil || !j.needsRollback() || (!boot && !removing && event != j.ID) {
 		return err
 	}
 	reason := "Reverted when the five-minute confirmation window ended."
-	if boot {
+	switch {
+	case boot:
 		reason = "Reverted before SSH started after the Node rebooted."
+	case removing:
+		reason = "Reverted before removing Pantalan from the Node."
 	}
 	return j.rollback(ctx, boot, reason)
 }

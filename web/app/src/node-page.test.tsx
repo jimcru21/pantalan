@@ -12,7 +12,7 @@ import type {
 import type { Firewall, Project, SSHProtection, SSHStatus } from "@/api/generated/domain";
 import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
-import { anAddedNode, anAppNode } from "@/test/node-fixtures";
+import { anAddedNode, anAppNode, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
@@ -68,9 +68,7 @@ function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": 
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
     "GET /api/v1/projects": () => json<Project[]>([]),
     [`GET /api/v1/nodes/${node.id}/firewall`]: () => json<Firewall>(aFirewall()),
-    [`GET /api/v1/nodes/${node.id}/ssh/protection`]: () =>
-      json<SSHProtection>({ state: "unavailable" }),
-    [`GET /api/v1/nodes/${node.id}/ssh`]: () => json<SSHStatus>({ state: "unavailable" }),
+    ...unavailableSSH(node.id),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
   };
@@ -95,7 +93,7 @@ describe("an added Node's page", () => {
       const unban = vi.fn(() => {
         if (outcome === "refused") {
           report = { ...report, active_bans: [] };
-          return json({ ...report, problem: refusal });
+          return json<SSHProtection>({ ...report, problem: refusal });
         }
         report = { state: "unavailable" };
         return outcome === "lost reply" ? status(503) : json(report);

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -17,22 +18,22 @@ type SSHChanger interface {
 }
 
 type SSHChangeRequest struct {
-	Action   string `json:"action,omitempty"`
-	Root     string `json:"root,omitempty"`
-	Password string `json:"password,omitempty"`
-	ID       string `json:"id,omitempty"`
+	Action   domain.SSHChangeAction `json:"action,omitempty"`
+	Root     domain.SSHRestriction  `json:"root,omitempty"`
+	Password domain.SSHRestriction  `json:"password,omitempty"`
+	ID       string                 `json:"id,omitempty"`
 }
 
 func (r SSHChangeRequest) Validate() error {
 	switch r.Action {
-	case "apply":
+	case domain.SSHApply:
 		if r.ID == "" && (r.Root == "") != (r.Password == "") {
-			if r.Root == "disable" || r.Root == "remove_restriction" ||
-				r.Password == "disable" || r.Password == "remove_restriction" {
+			if r.Root == domain.SSHDisable || r.Root == domain.SSHRemoveRestriction ||
+				r.Password == domain.SSHDisable || r.Password == domain.SSHRemoveRestriction {
 				return nil
 			}
 		}
-	case "confirm", "revert":
+	case domain.SSHConfirm, domain.SSHRevert:
 		if r.ID != "" && len(r.ID) <= 64 && r.Root == "" && r.Password == "" {
 			return nil
 		}
@@ -44,16 +45,12 @@ func (s *NodeService) ChangeSSH(ctx context.Context, id string, first SSHStatusR
 	if err := req.Validate(); err != nil {
 		return err
 	}
-	n, err := s.Get(ctx, id)
+	link, err := s.sshNodeLink(ctx, id)
 	if err != nil {
 		return err
 	}
-	var reader SSHStatusReader = first
-	if n.Added() {
-		link, err := s.link(id)
-		if err != nil {
-			return err
-		}
+	reader := first
+	if link != nil {
 		reader = link
 	}
 	changer, ok := reader.(SSHChanger)
@@ -79,18 +76,16 @@ func (r SSHChangeReply) Err() error {
 
 // SSHStatus reads from the local root helper or the selected added Node.
 func (s *NodeService) SSHStatus(ctx context.Context, id string, first SSHStatusReader) (domain.SSHStatus, error) {
-	n, err := s.Get(ctx, id)
+	link, err := s.sshNodeLink(ctx, id)
+	if errors.Is(err, ErrNotConnected) {
+		return domain.SSHStatus{State: domain.SSHUnavailable}, nil
+	}
 	if err != nil {
 		return domain.SSHStatus{}, err
 	}
 	reader := first
-	if n.Added() {
-		link, err := s.link(id)
-		if err == nil {
-			reader = link
-		} else {
-			reader = nil
-		}
+	if link != nil {
+		reader = link
 	}
 	if reader == nil {
 		return domain.SSHStatus{State: domain.SSHUnavailable}, nil
@@ -98,4 +93,13 @@ func (s *NodeService) SSHStatus(ctx context.Context, id string, first SSHStatusR
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	return reader.ReadSSHStatus(ctx), nil
+}
+
+// sshNodeLink returns nil for the first Node, which uses the local root helpers.
+func (s *NodeService) sshNodeLink(ctx context.Context, id string) (NodeLink, error) {
+	n, err := s.Get(ctx, id)
+	if err != nil || !n.Added() {
+		return nil, err
+	}
+	return s.link(id)
 }

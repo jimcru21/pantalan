@@ -327,12 +327,21 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 			t.Fatalf("rollback overwrote the operator's edit: %q", got)
 		}
 		sh(t, n, `rm /etc/ssh/sshd_config.d/92-operator.conf`)
-		api.finish("revert", pending.ID, 204, "")
+		expireSSHChange(t, n, pending.ID)
+		waitForSSH(t, "expiry retries a failed rollback", func() bool {
+			return freshLogin(n, 22, "root", signer) == nil
+		})
 		api.change(domain.SSHChangeReverted)
-		login(true)
 
-		api.apply("disable")
+		pending = api.apply("disable")
 		login(false)
+		// A temporary filesystem problem must not be mistaken for permission
+		// to overwrite an unrecognized file.
+		collision := `p=/etc/ssh/sshd_config.d/00-pantalan-root-login.conf; `
+		sh(t, n, collision+`mv "$p" "$p.saved"; mkdir "$p"`)
+		api.finish("revert", pending.ID, 409, "rollback failed")
+		api.change(domain.SSHChangeRollbackFailed)
+		sh(t, n, collision+`rmdir "$p"; mv "$p.saved" "$p"`)
 		rebootSSHNode(t, n)
 		login(true)
 		api.waitState(domain.SSHAvailable)
@@ -364,6 +373,54 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		sh(t, n, "systemctl start pantalan-agent.service")
 		api.waitState(domain.SSHAvailable)
 		api.change(domain.SSHChangeReverted)
+
+		api.apply("disable")
+		login(false)
+		a.api(t, http.MethodDelete, "/api/v1/nodes/"+id, "")
+		assertNodeAgentGone(t, n)
+		login(true)
+	})
+}
+
+func TestRemovalSettlesPendingSSHChanges(t *testing.T) {
+	t.Parallel()
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, DockerOK)
+		setDisposableSSHConfig(t, n, 22)
+		operator := operatorSSHConfig(t, n)
+		first := installAs(t, n, "alice")
+		login, _ := freshSSHChecker(t, n, 22)
+		api := sshChangeAPI(t, n, first.Fingerprint, first.AdminPassword, "node")
+		api.apply("disable")
+		login(false)
+		sh(t, n, `printf 'InvalidOperatorSetting yes\n' > /etc/ssh/sshd_config.d/92-operator.conf`)
+		if r := (installer{}).run(t, n, "--uninstall"); r.Code == 0 || !strings.Contains(r.Output(), "SSH rollback failed") {
+			t.Fatalf("uninstall should stop on failed rollback: %s", r.Output())
+		}
+		sh(t, n, `test -x /usr/local/bin/pantalan &&
+			systemctl is-enabled --quiet pantalan-ssh-recover.service &&
+			grep -Fx 'InvalidOperatorSetting yes' /etc/ssh/sshd_config.d/92-operator.conf &&
+			rm /etc/ssh/sshd_config.d/92-operator.conf`)
+		if r := (installer{}).run(t, n, "--uninstall"); r.Code != 0 {
+			t.Fatalf("uninstall could not retry the rollback: %s", r.Output())
+		}
+		login(true)
+		sh(t, n, "test ! -e /usr/local/bin/pantalan")
+		if r := (installer{}).run(t, n); r.Code != 0 {
+			t.Fatalf("reinstall after removal: %s", r.Output())
+		}
+		api = sshChangeAPI(t, n, first.Fingerprint, first.AdminPassword, "node")
+		pending := api.apply("disable")
+		api.finish("confirm", pending.ID, 204, "")
+		api.apply("remove_restriction")
+		login(true)
+		if r := (installer{}).run(t, n, "--purge", "--yes"); r.Code != 0 {
+			t.Fatalf("purge did not settle the pending removal of the confirmed restriction: %s", r.Output())
+		}
+		login(false)
+		if got := operatorSSHConfig(t, n); got != operator {
+			t.Fatal("removal rewrote operator SSH files")
+		}
 	})
 }
 

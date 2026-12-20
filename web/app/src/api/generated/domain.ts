@@ -1179,6 +1179,13 @@ export interface SSHChange {
   deadline?: string /* RFC 3339 */;
   reason?: string;
 }
+export type SSHChangeAction = string;
+export const SSHApply: SSHChangeAction = "apply";
+export const SSHConfirm: SSHChangeAction = "confirm";
+export const SSHRevert: SSHChangeAction = "revert";
+export type SSHRestriction = string;
+export const SSHDisable: SSHRestriction = "disable";
+export const SSHRemoveRestriction: SSHRestriction = "remove_restriction";
 export type SSHChangeState = string;
 export const SSHChangePending: SSHChangeState = "pending";
 export const SSHChangeConfirmed: SSHChangeState = "confirmed";

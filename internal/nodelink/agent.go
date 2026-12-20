@@ -93,10 +93,19 @@ type Agent struct {
 // Certificates and keys.
 const DataDir = "/var/lib/pantalan-agent"
 
-// RemoveScript stops the Node agent and removes its service, its binary,
-// its file and its Certificates and keys, as root; it leaves Docker. The
-// docs give it for removing a Node agent Pantalan couldn't reach.
-const RemoveScript = "systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rm -rf " + DataDir + "; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload"
+// RemoveScript stops the Node agent and settles pending SSH sign-in changes
+// before deleting the recovery binary. It leaves Docker.
+const RemoveScript = `set -e
+if [ -e /etc/systemd/system/pantalan-agent.service ]; then
+	systemctl disable --now pantalan-agent.service
+fi
+if [ -e /var/lib/pantalan-ssh/change.json ] && [ -e /usr/local/bin/pantalan ]; then
+	/usr/local/bin/pantalan ssh-recover remove
+fi
+rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan
+rm -rf ` + DataDir + `
+rmdir /etc/pantalan 2>/dev/null || :
+systemctl daemon-reload`
 
 // NodeReader reads the Node agent's Node.
 type NodeReader interface {

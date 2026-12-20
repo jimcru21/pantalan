@@ -10,6 +10,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/sshprotection"
+	"github.com/pantalan/pantalan/internal/sshstatus"
 )
 
 func sshProtectionCmd(ctx context.Context, inv invocation) int {
@@ -36,7 +37,7 @@ func sshProtectionCmd(ctx context.Context, inv invocation) int {
 	default:
 		return 2
 	}
-	status := (sshprotection.System{}).SSHProtection(ctx, action, ip)
+	status := (sshprotection.System{Listeners: sshstatus.StandardListeners}).SSHProtection(ctx, action, ip)
 	if err := json.NewEncoder(inv.stdio.Out).Encode(status); err != nil {
 		fmt.Fprintln(inv.stdio.Err, "pantalan ssh-protection:", err)
 		return 1

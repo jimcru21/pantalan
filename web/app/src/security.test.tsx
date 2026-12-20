@@ -1,21 +1,25 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  Firewall,
-  FirewallRule,
-  PortRule,
-  SSHProtection,
-  SSHStatus,
+import {
+  FirstNodeID,
+  SSHProtectionUnverified,
+  type Firewall,
+  type FirewallRule,
+  type PortRule,
+  type SSHChange,
+  type SSHProtection,
+  type SSHStatus,
 } from "@/api/generated/domain";
 import { json, status, type Api } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { overviewApi, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
 const path = "/api/v1/nodes/node/firewall";
 const sshPath = "/api/v1/nodes/node/ssh";
 const agent = createAgent();
+const sshReads = unavailableSSH(FirstNodeID);
 
 const aRule = (over: Partial<FirewallRule>): FirewallRule => ({
   id: over.text ?? "r",
@@ -63,7 +67,7 @@ const empty = {
 };
 
 const renderSecurity = (firewall: Firewall) =>
-  renderApp("/security", { api: { [`GET ${path}`]: () => json(firewall) } });
+  renderApp("/security", { api: { ...sshReads, [`GET ${path}`]: () => json(firewall) } });
 
 const rowsOf = (table: HTMLElement) =>
   within(table)
@@ -76,20 +80,23 @@ const rowsOf = (table: HTMLElement) =>
     );
 
 describe("the Security page", () => {
-  it("shows active SSH bans and confirms lifting only the selected ban", async () => {
+  it("lifts only the selected SSH ban even when listener coverage drifted", async () => {
     const protection = `${sshPath}/protection`;
     const ip = "2001:db8::2";
+    const problem = "Pantalan couldn't verify that bans cover all active SSH ports.";
     let report: SSHProtection = {
-      state: "on",
+      state: SSHProtectionUnverified,
       managed: true,
       active_bans: ["192.0.2.1", ip],
+      problem,
     };
     const unban = vi.fn(() => {
       report = { ...report, active_bans: ["192.0.2.1"] };
-      return json(report);
+      return json<SSHProtection>({ ...report, problem: undefined });
     });
     const { user } = renderApp("/security", {
       api: {
+        ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
         [`GET ${protection}`]: () => json(report),
         [`POST ${protection}/unban/${encodeURIComponent(ip)}`]: unban,
@@ -104,16 +111,18 @@ describe("the Security page", () => {
     expect(unban).not.toHaveBeenCalled();
 
     await user.click(button);
-    expect(await panel.findByText(`Ban lifted for ${ip}.`)).toBeVisible();
+    expect(await panel.findByText(/Ban lifted for/)).toHaveTextContent(`Ban lifted for ${ip}.`);
     expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
     expect(panel.getByRole("button", { name: "Unban 192.0.2.1" })).toBeVisible();
+    expect(await panel.findByText(problem)).toBeVisible();
   });
 
   it("shows read-only SSH sign-in settings separately from the Firewall", async () => {
     renderApp("/security", {
       api: {
+        ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
-        "GET /api/v1/nodes/node/ssh": () =>
+        [`GET ${sshPath}`]: () =>
           json<SSHStatus>({
             state: "available",
             ports: [22, 2223],
@@ -140,13 +149,14 @@ describe("the Security page", () => {
       root_managed: false,
       ports: [2222],
     };
-    const pending = {
+    const pending: SSHChange = {
       id: "latest-change",
-      state: "pending" as const,
+      state: "pending",
       deadline: "2050-01-01T10:00:00Z",
     };
     const { user } = renderApp("/security", {
       api: {
+        ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
         [`GET ${sshPath}`]: () => json(report),
         [`POST ${sshPath}/apply`]: async (req) => {
@@ -199,7 +209,7 @@ describe("the Security page", () => {
 
   it("is in the sidebar and shows the Firewall's rules, what Pantalan needs marked", async () => {
     const { user } = renderApp("/", {
-      api: { ...overviewApi(), [`GET ${path}`]: () => json(aFirewall()) },
+      api: { ...overviewApi(), ...sshReads, [`GET ${path}`]: () => json(aFirewall()) },
     });
     await user.click(await screen.findByRole("link", { name: "Security" }));
 
@@ -327,7 +337,10 @@ describe("the Security page", () => {
 
   it("says when the Firewall can't be read", async () => {
     renderApp("/security", {
-      api: { [`GET ${path}`]: () => json({ error: "internal error" }, { status: 500 }) },
+      api: {
+        ...sshReads,
+        [`GET ${path}`]: () => json({ error: "internal error" }, { status: 500 }),
+      },
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read the Firewall.");
   });
@@ -350,6 +363,7 @@ describe("changing the Firewall", () => {
   // A Firewall whose changes show the next time it is read, as ufw's do.
   function renderChanging(firewall: Firewall, api: Api = {}) {
     const handlers: Api = {
+      ...sshReads,
       [`GET ${path}`]: () => json(firewall),
       [`POST ${path}/rules`]: async (req) => {
         const port = (await req.clone().json()) as PortRule;
@@ -630,6 +644,7 @@ describe("changing the Firewall", () => {
 describe("turning the Firewall on and off", () => {
   function renderSwitch(firewall: Firewall, answer?: () => Response | Promise<Response>) {
     const api: Api = {
+      ...sshReads,
       [`GET ${path}`]: () => json(firewall),
       [`PUT ${path}`]: async (req) => {
         const { on } = (await req.clone().json()) as { on: boolean };
