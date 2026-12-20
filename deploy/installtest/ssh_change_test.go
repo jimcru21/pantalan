@@ -312,7 +312,8 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		waitForSSH(t, "Node-local expiry restores a new root SSH login", func() bool {
 			return freshLogin(n, 22, "root", signer) == nil
 		})
-		sh(t, dashboard, "systemctl start pantalan.service")
+		sh(t, dashboard, `systemctl start pantalan.service &&
+			timeout 15 sh -c 'until curl -ksf -o /dev/null https://127.0.0.1:8443/healthz; do sleep .1; done'`)
 		sh(t, n, "systemctl start pantalan-agent.service")
 		api.waitState(domain.SSHAvailable)
 		api.change(domain.SSHChangeReverted)

@@ -32,7 +32,9 @@ Restart=on-failure
 WantedBy=multi-user.target
 `
 
-const journalMatch = "_SYSTEMD_UNIT=ssh.service _COMM=sshd + _SYSTEMD_UNIT=ssh.service _COMM=sshd-session"
+// Journald can lose the sender's unit and command name if an SSH session exits before it reads the message. The kernel-supplied UID survives.
+const journalMatch = "_SYSTEMD_UNIT=ssh.service _COMM=sshd + _SYSTEMD_UNIT=ssh.service _COMM=sshd-session" +
+	" + _TRANSPORT=syslog _UID=0 SYSLOG_IDENTIFIER=sshd + _TRANSPORT=syslog _UID=0 SYSLOG_IDENTIFIER=sshd-session"
 
 const (
 	findTime = "600"

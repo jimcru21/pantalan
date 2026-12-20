@@ -98,7 +98,14 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			failOnce()
 		}
 		banner(true)
-		failOnce()
+		func() {
+			// Make journald receive the fifth failure after the SSH monitor has exited.
+			// It can no longer look up that process's unit or command name.
+			sh(t, n, `systemctl kill --signal=STOP systemd-journald.service`)
+			defer sh(t, n, `systemctl kill --signal=CONT systemd-journald.service`)
+			failOnce()
+			sh(t, n, `timeout 5 sh -c 'while ps -C sshd,sshd-session -o args= | grep -Fq "pantalan-protection-test [priv]"; do sleep .1; done'`)
+		}()
 		banner(false)
 		ip := peer.Addr()
 		if got := read(domain.SSHProtectionOn); !slices.Equal(got.ActiveBans, []string{ip}) {
@@ -272,5 +279,5 @@ func checkProtection(t *testing.T, n Node, body string, want domain.SSHProtectio
 
 func protectionDiagnostics(t *testing.T, n Node) string {
 	t.Helper()
-	return sh(t, n, "journalctl --no-pager -n 60 -u pantalan-fail2ban.service -u 'pantalan-ssh-protection@*.service' -u ssh.service; nft list table inet pantalan_ssh 2>/dev/null || :")
+	return sh(t, n, "journalctl --no-pager -n 60 -u pantalan-fail2ban.service -u 'pantalan-ssh-protection@*.service'; journalctl --no-pager -n 20 -u ssh.service; nft list table inet pantalan_ssh 2>/dev/null || :")
 }
