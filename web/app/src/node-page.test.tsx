@@ -84,6 +84,45 @@ async function chart(name: string) {
 }
 
 describe("an added Node's page", () => {
+  it.each(["refused", "unavailable", "lost reply"])(
+    "does not report success when an SSH unban is %s",
+    async (outcome) => {
+      const node = anAddedNode();
+      const path = `/api/v1/nodes/${node.id}/ssh/protection`;
+      const ip = "192.0.2.1";
+      const refusal = "This address no longer has an active ban in Pantalan's SSH jail.";
+      let report: SSHProtection = { state: "on", managed: true, active_bans: [ip] };
+      const unban = vi.fn(() => {
+        if (outcome === "refused") {
+          report = { ...report, active_bans: [] };
+          return json({ ...report, problem: refusal });
+        }
+        report = { state: "unavailable" };
+        return outcome === "lost reply" ? status(503) : json(report);
+      });
+      const { user } = renderApp(`/nodes/${node.id}`, {
+        api: {
+          ...nodeApi(node),
+          [`GET ${path}`]: () => json(report),
+          [`POST ${path}/unban/${ip}`]: unban,
+        },
+      });
+      const panel = within(
+        await screen.findByRole("region", { name: "SSH brute-force protection" }),
+      );
+      await user.click(await panel.findByRole("button", { name: `Unban ${ip}` }));
+      expect(await panel.findByRole("alert")).toHaveTextContent(
+        outcome === "refused" ? refusal : "couldn't verify that the ban was lifted",
+      );
+      expect(panel.queryByText("Ban lifted", { exact: false })).not.toBeInTheDocument();
+      expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
+      expect(
+        await panel.findByText(outcome === "refused" ? "No active bans." : "Unavailable"),
+      ).toBeVisible();
+      expect(unban).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it.each<[NodeDetail, SSHStatus, string]>([
     [
       anAppNode(),

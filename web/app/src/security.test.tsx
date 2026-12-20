@@ -1,7 +1,13 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Firewall, FirewallRule, PortRule, SSHStatus } from "@/api/generated/domain";
+import type {
+  Firewall,
+  FirewallRule,
+  PortRule,
+  SSHProtection,
+  SSHStatus,
+} from "@/api/generated/domain";
 import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -70,6 +76,39 @@ const rowsOf = (table: HTMLElement) =>
     );
 
 describe("the Security page", () => {
+  it("shows active SSH bans and confirms lifting only the selected ban", async () => {
+    const protection = `${sshPath}/protection`;
+    const ip = "2001:db8::2";
+    let report: SSHProtection = {
+      state: "on",
+      managed: true,
+      active_bans: ["192.0.2.1", ip],
+    };
+    const unban = vi.fn(() => {
+      report = { ...report, active_bans: ["192.0.2.1"] };
+      return json(report);
+    });
+    const { user } = renderApp("/security", {
+      api: {
+        [`GET ${path}`]: () => json(aFirewall()),
+        [`GET ${protection}`]: () => json(report),
+        [`POST ${protection}/unban/${encodeURIComponent(ip)}`]: unban,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH brute-force protection" }));
+    const button = await panel.findByRole("button", { name: `Unban ${ip}` });
+    expect(panel.getByText(ip)).toBeVisible();
+    expect(agent.snapshot().some((entry) => entry.label === `Unban ${ip}`)).toBe(true);
+    const attempt = await agent.act({ steps: [{ ref: `Unban ${ip}`, action: "press" }] });
+    expect(attempt.ok).toBe(false);
+    expect(unban).not.toHaveBeenCalled();
+
+    await user.click(button);
+    expect(await panel.findByText(`Ban lifted for ${ip}.`)).toBeVisible();
+    expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Unban 192.0.2.1" })).toBeVisible();
+  });
+
   it("shows read-only SSH sign-in settings separately from the Firewall", async () => {
     renderApp("/security", {
       api: {

@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -16,11 +19,12 @@ import (
 )
 
 type protectionNode struct {
-	mu sync.Mutex
-	on bool
+	mu   sync.Mutex
+	on   bool
+	bans []string
 }
 
-func (n *protectionNode) SSHProtection(_ context.Context, action domain.SSHProtectionAction) domain.SSHProtection {
+func (n *protectionNode) SSHProtection(_ context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch action {
@@ -28,9 +32,11 @@ func (n *protectionNode) SSHProtection(_ context.Context, action domain.SSHProte
 		n.on = true
 	case domain.SSHProtectionDisable:
 		n.on = false
+	case domain.SSHProtectionUnban:
+		n.bans = slices.DeleteFunc(n.bans, func(ban string) bool { return ban == ip.String() })
 	}
 	if n.on {
-		return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: []int{2222}}
+		return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: []int{2222}, ActiveBans: slices.Clone(n.bans)}
 	}
 	return domain.SSHProtection{State: domain.SSHProtectionOff}
 }
@@ -52,7 +58,9 @@ func firstProtectionNode(t *testing.T) sshprotection.Helper {
 			}
 			scanner := bufio.NewScanner(conn)
 			if scanner.Scan() {
-				json.NewEncoder(conn).Encode(node.SSHProtection(t.Context(), domain.SSHProtectionAction(scanner.Text())))
+				action, addr, _ := strings.Cut(scanner.Text(), " ")
+				ip, _ := netip.ParseAddr(addr)
+				json.NewEncoder(conn).Encode(node.SSHProtection(t.Context(), domain.SSHProtectionAction(action), ip))
 			}
 			conn.Close()
 		}
@@ -81,6 +89,40 @@ func TestSSHProtectionChangesOnlyTheSelectedNode(t *testing.T) {
 	agent.cut()
 	assertJSON(t, "disconnected Build Node", s.get(path(build), session), http.StatusOK, `{"state":"unavailable"}`)
 	assertJSON(t, "cannot disable disconnected Build Node", s.do(http.MethodPost, path(build)+"/disable", "", session), http.StatusOK, `{"state":"unavailable"}`)
+}
+
+func TestSSHProtectionUnbansOnlyTheSelectedAddressOnTheSelectedNode(t *testing.T) {
+	s := newSeam(t, func(cfg *seamConfig) { cfg.sshProtection = firstProtectionNode(t) })
+	app, secret := s.addAppNode()
+	agent := s.startNodeAgent(secret, "protected-app", func(a *nodelink.Agent) {
+		a.SSHProtection = &protectionNode{on: true, bans: []string{"192.0.2.1", "2001:db8::2"}}
+	})
+	s.nodeInList(app, `{"id":"`+app+`","role":"app","name":"protected-app","status":{"level":"ok","reasons":["Healthy"]}}`)
+	path := "/api/v1/nodes/" + app + "/ssh/protection"
+	session, token := withSession(s.signedIn()), withToken(adminToken)
+	const both = `{"state":"on","managed":true,"ports":[2222],"active_bans":["192.0.2.1","2001:db8::2"]}`
+	const remaining = `{"state":"on","managed":true,"ports":[2222],"active_bans":["192.0.2.1"]}`
+	for _, credential := range []option{session, token} {
+		assertJSON(t, "read current bans", s.get(path, credential), http.StatusOK, both)
+	}
+	for _, creds := range [][]option{{token}, {token, session}, nil} {
+		if got := s.do(http.MethodPost, path+"/unban/2001:db8::2", "", creds...); got.status != http.StatusUnauthorized {
+			t.Errorf("unban without session alone = %d, want 401", got.status)
+		}
+	}
+	if got := s.do(http.MethodPost, path+"/unban/2001:db8::2", "", session, withHeader("Origin", "https://elsewhere.test")); got.status != http.StatusForbidden {
+		t.Errorf("cross-origin unban = %d, want 403", got.status)
+	}
+	if got := s.do(http.MethodPost, path+"/unban/192.0.2.1%2F24", "", session); got.status != http.StatusBadRequest {
+		t.Errorf("unban network = %d, want 400", got.status)
+	}
+	assertJSON(t, "refused mutations didn't unban", s.get(path, session), http.StatusOK, both)
+	assertJSON(t, "unban selected address", s.do(http.MethodPost, path+"/unban/2001:db8::2", "", session), http.StatusOK, remaining)
+	assertJSON(t, "read remaining ban", s.get(path, token), http.StatusOK, remaining)
+	assertJSON(t, "first Node stays off", s.get("/api/v1/nodes/node/ssh/protection", session), http.StatusOK, `{"state":"off"}`)
+	agent.cut()
+	assertJSON(t, "disconnected Node has no current list", s.get(path, session), http.StatusOK, `{"state":"unavailable"}`)
+	assertJSON(t, "disconnected unban is not success", s.do(http.MethodPost, path+"/unban/192.0.2.1", "", session), http.StatusOK, `{"state":"unavailable"}`)
 }
 
 func TestSSHProtectionRequiresADashboardSessionToChange(t *testing.T) {

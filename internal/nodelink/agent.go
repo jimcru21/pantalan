@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,6 +255,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("GET "+sshProtectionPath, a.sshProtection(domain.SSHProtectionRead))
 	mux.HandleFunc("POST "+sshProtectionPath+"/enable", a.sshProtection(domain.SSHProtectionEnable))
 	mux.HandleFunc("POST "+sshProtectionPath+"/disable", a.sshProtection(domain.SSHProtectionDisable))
+	mux.HandleFunc("POST "+sshProtectionPath+"/unban/{ip}", a.sshProtection(domain.SSHProtectionUnban))
 	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
 	mux.HandleFunc("GET "+sshStatusPath, a.readSSHStatus)
 	mux.HandleFunc("POST "+sshStatusPath, a.changeSSH)
@@ -420,9 +422,18 @@ func (a *Agent) readSSHStatus(w http.ResponseWriter, r *http.Request) {
 
 func (a *Agent) sshProtection(action domain.SSHProtectionAction) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		var ip netip.Addr
+		if action == domain.SSHProtectionUnban {
+			var err error
+			ip, err = netip.ParseAddr(r.PathValue("ip"))
+			if err != nil || ip.Zone() != "" {
+				http.Error(w, "an IPv4 or IPv6 address is required", http.StatusBadRequest)
+				return
+			}
+		}
 		status := domain.SSHProtection{State: domain.SSHProtectionUnavailable}
 		if a.SSHProtection != nil {
-			status = a.SSHProtection.SSHProtection(r.Context(), action)
+			status = a.SSHProtection.SSHProtection(r.Context(), action, ip)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(status)

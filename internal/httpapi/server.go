@@ -109,6 +109,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}/ssh/protection", h.nodeSSHProtection(domain.SSHProtectionRead))
 	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/enable", h.nodeSSHProtection(domain.SSHProtectionEnable))
 	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/disable", h.nodeSSHProtection(domain.SSHProtectionDisable))
+	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/unban/{ip}", h.nodeSSHProtection(domain.SSHProtectionUnban))
 	api.HandleFunc("GET /api/v1/nodes/{id}/firewall", h.nodeFirewall)
 	api.HandleFunc("GET /api/v1/nodes/{id}/ssh", h.nodeSSHStatus)
 	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/apply", h.changeNodeSSH("apply"))

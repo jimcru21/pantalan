@@ -1145,12 +1145,14 @@ export interface SSHProtection {
   state: SSHProtectionState;
   managed?: boolean;
   ports?: number /* int */[];
+  active_bans?: string[];
   problem?: string;
 }
 export type SSHProtectionAction = string;
 export const SSHProtectionRead: SSHProtectionAction = "read";
 export const SSHProtectionEnable: SSHProtectionAction = "enable";
 export const SSHProtectionDisable: SSHProtectionAction = "disable";
+export const SSHProtectionUnban: SSHProtectionAction = "unban";
 /**
  * SSHProtectionTimeout also bounds the privileged operation after a dropped request.
  */

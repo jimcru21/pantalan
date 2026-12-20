@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -345,10 +346,13 @@ func (l *Link) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 	return domain.SSHStatus{State: domain.SSHUnavailable}
 }
 
-func (l *Link) SSHProtection(ctx context.Context, action domain.SSHProtectionAction) domain.SSHProtection {
+func (l *Link) SSHProtection(ctx context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
 	method, path := http.MethodGet, sshProtectionPath
 	if action != domain.SSHProtectionRead {
 		method, path = http.MethodPost, path+"/"+string(action)
+		if action == domain.SSHProtectionUnban {
+			path += "/" + ip.String()
+		}
 	}
 	body, err := l.call(ctx, method, path, nil, nil, http.StatusOK)
 	if err == nil {

@@ -3,6 +3,8 @@ import { request } from "@/api/client";
 import type { SSHProtection } from "@/api/generated/domain";
 import { nodePaths } from "@/api/paths";
 
+type ProtectionChange = { action: "enable" | "disable" } | { action: "unban"; ip: string };
+
 export function useSSHProtection(nodeId: string) {
   const client = useQueryClient();
   const queryKey = ["nodes", nodeId, "ssh-protection"];
@@ -15,8 +17,10 @@ export function useSSHProtection(nodeId: string) {
     retry: false,
   });
   const change = useMutation({
-    mutationFn: async (action: "enable" | "disable") => {
+    mutationFn: async (change: ProtectionChange) => {
       await client.cancelQueries({ queryKey });
+      const action =
+        change.action === "unban" ? `unban/${encodeURIComponent(change.ip)}` : change.action;
       return request<SSHProtection>(`${path}/${action}`, { method: "POST" });
     },
     retry: false,

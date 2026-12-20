@@ -2,16 +2,17 @@ package service
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 type SSHProtection interface {
-	SSHProtection(context.Context, domain.SSHProtectionAction) domain.SSHProtection
+	SSHProtection(context.Context, domain.SSHProtectionAction, netip.Addr) domain.SSHProtection
 }
 
-func (s *NodeService) SSHProtection(ctx context.Context, id string, first SSHProtection, action domain.SSHProtectionAction) (domain.SSHProtection, error) {
+func (s *NodeService) SSHProtection(ctx context.Context, id string, first SSHProtection, action domain.SSHProtectionAction, ip netip.Addr) (domain.SSHProtection, error) {
 	n, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.SSHProtection{}, err
@@ -33,5 +34,5 @@ func (s *NodeService) SSHProtection(ctx context.Context, id string, first SSHPro
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	return protection.SSHProtection(ctx, action), nil
+	return protection.SSHProtection(ctx, action, ip), nil
 }

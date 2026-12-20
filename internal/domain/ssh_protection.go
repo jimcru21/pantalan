@@ -12,10 +12,11 @@ const (
 
 // SSHProtection reports live Node state. Problem explains a failed action or unverified state.
 type SSHProtection struct {
-	State   SSHProtectionState `json:"state"`
-	Managed bool               `json:"managed,omitempty"`
-	Ports   []int              `json:"ports,omitempty"`
-	Problem string             `json:"problem,omitempty"`
+	State      SSHProtectionState `json:"state"`
+	Managed    bool               `json:"managed,omitempty"`
+	Ports      []int              `json:"ports,omitempty"`
+	ActiveBans []string           `json:"active_bans,omitzero"`
+	Problem    string             `json:"problem,omitempty"`
 }
 
 type SSHProtectionAction string
@@ -24,6 +25,7 @@ const (
 	SSHProtectionRead    SSHProtectionAction = "read"
 	SSHProtectionEnable  SSHProtectionAction = "enable"
 	SSHProtectionDisable SSHProtectionAction = "disable"
+	SSHProtectionUnban   SSHProtectionAction = "unban"
 )
 
 // SSHProtectionTimeout also bounds the privileged operation after a dropped request.

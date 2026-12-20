@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -29,7 +30,7 @@ const (
 
 type System struct{}
 
-func (System) SSHProtection(ctx context.Context, action domain.SSHProtectionAction) domain.SSHProtection {
+func (System) SSHProtection(ctx context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
 	if action != domain.SSHProtectionRead {
 		// A lost Dashboard or Node link must not interrupt apt or jail cleanup.
 		var cancel context.CancelFunc
@@ -49,6 +50,8 @@ func (System) SSHProtection(ctx context.Context, action domain.SSHProtectionActi
 		return enable(ctx)
 	case domain.SSHProtectionDisable:
 		return disable(ctx)
+	case domain.SSHProtectionUnban:
+		return unban(ctx, ip)
 	default:
 		return status(ctx)
 	}

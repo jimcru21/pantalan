@@ -100,10 +100,33 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 		banner(true)
 		failOnce()
 		banner(false)
-		// Ask Fail2Ban to use a short duration in this fixture and test its real expiry on
-		// the next ban; the Dashboard never makes its policy configurable.
-		sh(t, n, ownFail2Ban+"set pantalan-sshd unbanip "+peer.Addr()+" && "+ownFail2Ban+"set pantalan-sshd bantime 4")
+		ip := peer.Addr()
+		if got := read(domain.SSHProtectionOn); !slices.Equal(got.ActiveBans, []string{ip}) {
+			t.Fatalf("active bans = %v, want [%s]", got.ActiveBans, ip)
+		}
+		unban := "unban/" + ip
+		if got := change(unban, domain.SSHProtectionOn); got.Problem != "" || got.ActiveBans == nil || len(got.ActiveBans) != 0 {
+			t.Fatalf("unban did not confirm an empty list: %+v", got)
+		}
 		banner(true)
+		if got := change(unban, domain.SSHProtectionOn); got.Problem == "" {
+			t.Fatal("unbanning an already lifted ban reported success")
+		}
+		for range 4 {
+			failOnce()
+		}
+		banner(true)
+		failOnce()
+		banner(false)
+		if got := read(domain.SSHProtectionOn); !slices.Equal(got.ActiveBans, []string{ip}) {
+			t.Fatalf("active bans after five fresh failures = %v, want [%s]", got.ActiveBans, ip)
+		}
+
+		// Verify real expiry using a shorter duration in the fixture only.
+		if got := change(unban, domain.SSHProtectionOn); got.Problem != "" {
+			t.Fatalf("second unban failed: %+v", got)
+		}
+		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 4")
 		for range 5 {
 			failOnce()
 		}
@@ -124,7 +147,17 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 		sh(t, n, `printf '[sshd]\nenabled = true\nbackend = systemd\n' >/etc/fail2ban/jail.d/operator.local
 			systemctl start fail2ban.service &&
 				timeout 8 sh -c 'until fail2ban-client status sshd >/dev/null 2>&1; do sleep .1; done'`)
-		read(domain.SSHProtectionOperator)
+		const operatorBan = "192.0.2.9"
+		sh(t, n, "fail2ban-client set sshd banip "+operatorBan)
+		if got := read(domain.SSHProtectionOperator); got.ActiveBans != nil {
+			t.Fatalf("operator bans were exposed: %+v", got)
+		}
+		if got := change("unban/"+operatorBan, domain.SSHProtectionOperator); got.Problem == "" {
+			t.Fatal("unbanning from the operator jail reported success")
+		}
+		if got := sh(t, n, "fail2ban-client get sshd banip"); !slices.Contains(strings.Fields(got), operatorBan) {
+			t.Fatalf("operator ban list changed: %q", got)
+		}
 		change("enable", domain.SSHProtectionOperator)
 		change("disable", domain.SSHProtectionOperator)
 		sh(t, n, `fail2ban-client status sshd && systemctl stop fail2ban.service && rm /etc/fail2ban/jail.d/operator.local`)

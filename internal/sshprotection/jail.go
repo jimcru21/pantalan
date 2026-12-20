@@ -2,8 +2,10 @@ package sshprotection
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -161,8 +163,11 @@ func hasTable(ctx context.Context) (bool, error) {
 }
 
 func verify(ctx context.Context, ports []int) domain.SSHProtection {
-	if _, err := ownClient(ctx, "status", jail); err != nil {
-		return problem(true, "Pantalan's Fail2Ban jail isn't running.")
+	for path, want := range map[string]string{jailFile: jailConfig, unitFile: unitConfig} {
+		config, err := os.ReadFile(path)
+		if err != nil || string(config) != want {
+			return problem(true, "Pantalan couldn't verify ownership of its SSH jail.")
+		}
 	}
 	match, err := ownClient(ctx, "get", jail, "journalmatch")
 	if err != nil || !strings.Contains(match, "_SYSTEMD_UNIT=ssh.service") || !strings.Contains(match, "_COMM=sshd-session") || !journalAvailable(ctx) {
@@ -175,5 +180,92 @@ func verify(ctx context.Context, ports []int) domain.SSHProtection {
 	if err != nil || strings.Join(strings.Fields(chain), " ") != want {
 		return problem(true, "Pantalan couldn't verify that bans cover all active SSH ports. Disable protection and enable it again after checking the Node's listeners and nftables support.")
 	}
-	return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: ports}
+	bans, err := activeBans(ctx)
+	if err != nil {
+		return failure(true, "Pantalan couldn't read active SSH bans from its Fail2Ban jail.", err)
+	}
+	return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: ports, ActiveBans: bans}
+}
+
+func activeBans(ctx context.Context) ([]string, error) {
+	out, err := ownClient(ctx, "get", jail, "banip")
+	if err != nil {
+		return nil, err
+	}
+	bans := strings.Fields(out)
+	for i, value := range bans {
+		addr, err := netip.ParseAddr(value)
+		if err != nil || addr.Zone() != "" {
+			return nil, fmt.Errorf("invalid address in Fail2Ban's ban list: %q", value)
+		}
+		bans[i] = addr.String()
+	}
+	slices.Sort(bans)
+	return bans, nil
+}
+
+func unban(ctx context.Context, ip netip.Addr) domain.SSHProtection {
+	current := status(ctx)
+	if current.State != domain.SSHProtectionOn {
+		if current.Problem == "" {
+			current.Problem = "Pantalan's SSH jail isn't running."
+		}
+		return current
+	}
+	addr := ip.String()
+	if !slices.Contains(current.ActiveBans, addr) {
+		current.Problem = "This address no longer has an active ban in Pantalan's SSH jail."
+		return current
+	}
+	count, err := ownClient(ctx, "set", jail, "unbanip", addr)
+	if err != nil || strings.TrimSpace(count) != "1" {
+		return failure(true, "Pantalan couldn't verify that it lifted the SSH ban. Check the current bans before trying again.", err)
+	}
+	bans, err := activeBans(ctx)
+	if err != nil || slices.Contains(bans, addr) {
+		return failure(true, "Pantalan couldn't verify that the address is no longer banned.", err)
+	}
+	if err := verifyBanRemoved(ctx, ip); err != nil {
+		return failure(true, "Pantalan couldn't verify that the SSH block was removed from the Node.", err)
+	}
+	current.ActiveBans = bans
+	return current
+}
+
+func verifyBanRemoved(ctx context.Context, ip netip.Addr) error {
+	// Fail2Ban can report an unban even if its nftables action failed.
+	set := "v6"
+	if ip.Is4() {
+		set = "v4"
+	}
+	out, err := command(ctx, "/usr/sbin/nft", "--json", "--numeric", "list", "set", "inet", table, set)
+	if err != nil {
+		return err
+	}
+	var reply struct {
+		Nftables []struct {
+			Set struct {
+				Name string   `json:"name"`
+				Elem []string `json:"elem"`
+			} `json:"set"`
+		} `json:"nftables"`
+	}
+	if err := json.Unmarshal([]byte(out), &reply); err != nil {
+		return err
+	}
+	for _, entry := range reply.Nftables {
+		if entry.Set.Name == set {
+			for _, addr := range entry.Set.Elem {
+				elem, err := netip.ParseAddr(addr)
+				if err != nil {
+					return err
+				}
+				if elem == ip {
+					return errors.New("the address is still in the nftables ban set")
+				}
+			}
+			return nil
+		}
+	}
+	return errors.New("nftables did not report the ban set")
 }
