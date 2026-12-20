@@ -48,6 +48,29 @@ func agentSSHStatus(role domain.NodeRole) stubSSHStatus {
 	return stubSSHStatus{State: domain.SSHAvailable, Ports: &[]int{2202}, Password: domain.SSHConditional, Root: domain.SSHConditional}
 }
 
+func TestSSHSignInChangesRequireTheDashboardSession(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	for action, body := range map[string]string{
+		"apply":   `{"root":"disable"}`,
+		"confirm": `{"id":"previous-change"}`,
+		"revert":  `{"id":"previous-change"}`,
+	} {
+		path := "/api/v1/nodes/node/ssh/" + action
+		for _, opts := range [][]option{nil, {withToken(adminToken)}, {session, withToken(adminToken)}} {
+			if got := s.do(http.MethodPost, path, body, opts...); got.status != http.StatusUnauthorized {
+				t.Errorf("%s without a Dashboard session alone = %d, want 401", action, got.status)
+			}
+		}
+		if got := s.do(http.MethodPost, path, body, session, withHeader("Origin", "https://other.example")); got.status != http.StatusForbidden {
+			t.Errorf("%s across origins = %d, want 403", action, got.status)
+		}
+		if got := s.do(http.MethodPost, path, body, session, s.dashboardOrigin()); got.status != http.StatusServiceUnavailable {
+			t.Errorf("%s with a Dashboard session and no root helper = %d, want 503", action, got.status)
+		}
+	}
+}
+
 func TestSSHSignInStatusUsesTheSelectedNode(t *testing.T) {
 	s := newSeam(t, func(cfg *seamConfig) { cfg.sshStatus = firstNodeSSHStatus(t) })
 	app, _, _ := s.readyAppNode("ssh-app")

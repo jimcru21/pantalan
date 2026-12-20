@@ -104,12 +104,13 @@ func run(ctx context.Context, args, env []string, stdio Stdio, world World) int 
 
 // commands are the subcommands, by name.
 var commands = map[string]command{
-	"admin":      {run: adminCmd},     // opens the data dir itself, except for `create --check`
-	"agent":      {run: agentCmd},     // on an added Node, which has no data dir
-	"firewall":   {run: firewallCmd},  // stays root: it runs ufw (ADR 0021)
-	"ssh-status": {run: sshStatusCmd}, // stays root: reads listeners and OpenSSH policy
-	"serve":      {opensDataDir: true, run: serveCmd},
-	"tls":        {opensDataDir: true, run: tlsCmd},
+	"admin":       {run: adminCmd},     // opens the data dir itself, except for `create --check`
+	"agent":       {run: agentCmd},     // on an added Node, which has no data dir
+	"firewall":    {run: firewallCmd},  // stays root: it runs ufw (ADR 0021)
+	"ssh-status":  {run: sshStatusCmd}, // stays root: reads and changes OpenSSH
+	"ssh-recover": {run: sshRecoverCmd},
+	"serve":       {opensDataDir: true, run: serveCmd},
+	"tls":         {opensDataDir: true, run: tlsCmd},
 	// Stays root: it runs the installer (ADR 0013).
 	"upgrade": {run: upgradeCmd},
 	"version": {run: versionCmd},
@@ -150,7 +151,8 @@ Commands:
   admin     create the Admin, show its username or reset its password
   agent     run the Node agent (what an added Node's systemd unit runs)
   firewall  answer one request about the Firewall (what pantalan-firewall@.service runs)
-  ssh-status  read SSH sign-in settings (what pantalan-ssh-status@.service runs)
+  ssh-status  answer one request about SSH sign-in settings (from systemd)
+  ssh-recover restore unconfirmed SSH sign-in settings (from systemd)
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)

@@ -344,6 +344,19 @@ func (l *Link) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
 	return domain.SSHStatus{State: domain.SSHUnavailable}
 }
 
+func (l *Link) ChangeSSH(ctx context.Context, req service.SSHChangeRequest) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	answer, err := l.call(ctx, http.MethodPost, sshStatusPath, nil, bytes.NewReader(body), http.StatusOK)
+	var reply service.SSHChangeReply
+	if err != nil || json.Unmarshal(answer, &reply) != nil {
+		return fmt.Errorf("%w: SSH sign-in settings unavailable", service.ErrNotConnected)
+	}
+	return reply.Err()
+}
+
 // ReadFirewall has the Node agent read its Node's Firewall.
 func (l *Link) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 	body, err := l.call(ctx, http.MethodGet, firewallPath, nil, nil, http.StatusOK)

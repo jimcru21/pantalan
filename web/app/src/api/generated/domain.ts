@@ -1140,7 +1140,20 @@ export interface SSHStatus {
   ports?: number /* int */[]; // nil when listeners couldn't be verified
   password?: SSHPolicy;
   root?: SSHPolicy;
+  root_managed?: boolean; // nil when changes can't be verified
+  change?: SSHChange;
 }
+export interface SSHChange {
+  id: string;
+  state: SSHChangeState;
+  deadline?: string /* RFC 3339 */;
+  reason?: string;
+}
+export type SSHChangeState = string;
+export const SSHChangePending: SSHChangeState = "pending";
+export const SSHChangeConfirmed: SSHChangeState = "confirmed";
+export const SSHChangeReverted: SSHChangeState = "reverted";
+export const SSHChangeRollbackFailed: SSHChangeState = "rollback_failed";
 export type SSHState = string;
 export const SSHAvailable: SSHState = "available";
 export const SSHUnavailable: SSHState = "unavailable";

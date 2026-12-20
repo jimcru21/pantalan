@@ -1,5 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type {
   ErrorResponse,
   NodeDetail,
@@ -14,6 +14,7 @@ import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { anAddedNode, anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
+import { setHidden } from "@/test/visibility";
 
 const GiB = 2 ** 30;
 const start = Date.parse("2026-12-01T10:00:00Z");
@@ -104,6 +105,46 @@ describe("an added Node's page", () => {
     } else {
       expect(within(ssh).queryByText("Disabled")).not.toBeInTheDocument();
     }
+  });
+
+  it("reads a failed rollback on reconnect without retrying an uncertain SSH mutation", async () => {
+    const node = anAddedNode();
+    const path = `/api/v1/nodes/${node.id}/ssh`;
+    let report: SSHStatus = {
+      state: "available",
+      root: "key_only",
+      root_managed: false,
+      ports: [22],
+    };
+    const apply = vi.fn(() => {
+      report = { state: "unavailable" };
+      return status(503);
+    });
+    const { user } = renderApp(`/nodes/${node.id}`, {
+      api: {
+        ...nodeApi(node),
+        [`GET ${path}`]: () => json(report),
+        [`POST ${path}/apply`]: apply,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
+    await user.click(await panel.findByRole("button", { name: "Disable direct root login" }));
+    expect(await panel.findByText("Unavailable")).toBeVisible();
+    expect(panel.queryByRole("button")).not.toBeInTheDocument();
+    report = {
+      state: "available",
+      change: {
+        id: "lost-change",
+        state: "rollback_failed",
+        reason: "The Pantalan SSH file was changed outside the Dashboard.",
+      },
+    };
+    act(() => {
+      setHidden(true);
+      setHidden(false);
+    });
+    expect(await panel.findByText(/SSH rollback failed/)).toBeVisible();
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   it("shows its hostname with the typed address beneath, its role, status and Docker version", async () => {
