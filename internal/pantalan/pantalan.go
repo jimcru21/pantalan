@@ -28,6 +28,7 @@ import (
 type Store interface {
 	service.AppRepository
 	service.DeploymentRepository
+	service.PrivateAppStore
 	service.ProjectRepository
 	service.NodeRepository
 	service.DatabaseRepository
@@ -96,6 +97,11 @@ type Edges struct {
 	// the directory AppNodeSockets.
 	AppNodeDocker  func(id, socket string) AppNodeDocker
 	AppNodeSockets string
+	PrivateRelays  func(context.Context, string, []service.PrivateRelay) error
+	PrivateSocket  func(*service.PrivateApps) error
+	AdminRelays    func(context.Context, domain.Engine, string, []service.PrivateRelay) error
+	AdminSocket    func(*service.AdminToolService) error
+	ProjectStream  service.ProjectStream
 	Health         service.HealthChecker
 	Router         service.Router
 	Certificates   service.Certificates // the certificate authorities
@@ -130,7 +136,7 @@ type Edges struct {
 	Binary  func() (io.ReadCloser, error)
 	// NodeAgents makes the Node agents' endpoint (nodelink.Endpoint) on
 	// nodes, which closes their links once stopping closes.
-	NodeAgents func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler
+	NodeAgents func(nodes *service.NodeService, private *service.PrivateApps, stopping <-chan struct{}) http.Handler
 	// PrepareNode is the installer's script that Node setup runs on a
 	// server to check it and apply the installer's Docker rules.
 	PrepareNode func(arch, role string) string
@@ -185,10 +191,11 @@ type Edges struct {
 // containers run in, what reads their Logs and Usage, and its event
 // stream, which Crashes are heard from.
 type AppNodeDocker struct {
-	Runtime    service.Runtime
-	Containers service.ContainerLogs
-	Usage      service.UsageReader
-	Events     EventStream
+	Runtime       service.Runtime
+	Containers    service.ContainerLogs
+	Usage         service.UsageReader
+	Events        EventStream
+	PrivateRelays func(context.Context, string, []service.PrivateRelay) error
 }
 
 // Running is Pantalan, started. The services are for what runs beside
@@ -242,7 +249,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r := &Running{}
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
-	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
+	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
@@ -250,8 +257,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
-	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage}
-	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, AddedDocker: func(id string) (service.NodeDocker, error) {
+	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, ProjectStream: e.ProjectStream, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -266,10 +273,17 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Lock()
 		appNodeEvents[id] = d.Events
 		eventsMu.Unlock()
-		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage}, nil
+		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage, SyncPrivateRelays: d.PrivateRelays}, nil
 	}})
+	var private *service.PrivateApps
+	if e.PrivateRelays != nil {
+		private = service.NewPrivateApps(store, appNodes, log)
+		if err := e.PrivateSocket(private); err != nil {
+			return nil, fmt.Errorf("serve private App endpoints: %w", err)
+		}
+	}
 	usage.UseAppNodes(appNodes)
-	serving := service.NewServing(service.ServingDeps{Apps: store, Projects: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
+	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
 	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, AppNodes: appNodes, Serving: serving, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	serving.Follow(certificates, dns)
@@ -303,6 +317,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
 		Runtime:       runtime,
 		AppNodes:      appNodes,
+		Private:       private,
 		Nodes:         nodes,
 		Turns:         turns,
 		Serving:       serving,
@@ -314,8 +329,13 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:         e.SettleAfter,
 		BuildLimit:    e.BuildLimit,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Relays: e.AdminRelays, Log: log, Now: e.Now})
+	if e.AdminSocket != nil {
+		if err := e.AdminSocket(adminTools); err != nil {
+			return nil, fmt.Errorf("serve private admin endpoints: %w", err)
+		}
+	}
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and
@@ -344,6 +364,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			w.Go(func() { events.Run(watch, e.EventsBackoff) })
 			w.Go(func() { deployer.WatchOutOfMemoryOn(watch, d.Runtime) })
 			w.Go(func() { databases.WatchOutOfMemoryOn(watch, d.Runtime) })
+			w.Go(func() { adminTools.RetireRemoteTools(watch, id, d.Runtime) })
 			w.Wait()
 		})
 	})
@@ -389,7 +410,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 
 	r.Deployer, r.Certificates, r.Notifications, r.Admins, r.Nodes = deployer, certificates, notifications, admins, nodes
-	r.Apps = service.NewAppService(store, store, deployer, serving, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
+	r.Apps = service.NewAppService(store, store, nodes, deployer, serving, certificates, dns, func(ctx context.Context, node string) (int, int64, error) {
 		_, d, err := appNodes.Docker(ctx, node)
 		if err != nil {
 			return 0, 0, err
@@ -398,11 +419,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	deps := httpapi.Deps{
 		Apps:            r.Apps,
-		Projects:        service.NewProjectService(store, store, store, store, appNodes, adminTools),
+		Projects:        service.NewProjectService(store, store, store, appNodes, adminTools),
 		Nodes:           r.Nodes,
 		Security:        service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
 		NodeSetup:       nodeSetup,
-		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),
+		NodeAgents:      e.NodeAgents(nodes, private, ctx.Done()),
 		DashboardPort:   e.DashboardPort,
 		Databases:       databases,
 		Deployer:        deployer,
@@ -442,6 +463,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
 		func() { deployer.WatchOutOfMemory(ctx) },
+		func() { deployer.RunMoveRetirements(ctx) },
 		func() { service.WatchNodeStatus(ctx, nodeWatch, e.NodeTicks) },
 		func() { usage.Run(ctx, e.UsageTicks) },
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },
@@ -450,6 +472,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { <-ctx.Done(); nodeSetup.Wait() },
 	} {
 		r.workers.Go(run)
+	}
+	if private != nil {
+		r.workers.Go(func() { private.Run(ctx) })
 	}
 	if buildNodeDocker != nil {
 		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })

@@ -41,7 +41,8 @@ type Agent struct {
 	// ProcRoot is where the Node's hostname is read; usually /proc.
 	ProcRoot string
 	// DockerSocket is the Node's Docker Engine API unix socket.
-	DockerSocket string
+	DockerSocket  string
+	ProjectStream service.ProjectStream
 	// Node reads the Node for Pantalan (nodeinfo.AgentReader).
 	Node NodeReader
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.
@@ -261,6 +262,7 @@ func (a *Agent) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /docker", a.docker)
 	mux.HandleFunc("POST "+loopbackPath, a.loopback)
+	mux.HandleFunc("POST "+projectStreamPath, a.projectStream)
 	mux.HandleFunc("POST "+relayPath, a.relayRegistry)
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)
@@ -549,6 +551,10 @@ func (a *Agent) bridge(w http.ResponseWriter, r *http.Request, network, addr, wh
 		http.Error(w, what+" can't be reached: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	serveStream(w, r, d)
+}
+
+func serveStream(w http.ResponseWriter, r *http.Request, d io.ReadWriteCloser) {
 	defer d.Close()
 	stop := context.AfterFunc(r.Context(), func() { d.Close() })
 	defer stop()
@@ -559,7 +565,7 @@ func (a *Agent) bridge(w http.ResponseWriter, r *http.Request, network, addr, wh
 	}
 	go func() {
 		io.Copy(d, r.Body)
-		d.(interface{ CloseWrite() error }).CloseWrite()
+		closeWrite(d)
 	}()
 	buf := make([]byte, 32<<10)
 	for {

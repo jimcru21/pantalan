@@ -24,8 +24,9 @@ import (
 type NodeService struct {
 	nodes  NodeRepository
 	agents NodeAgentVersion
-	// projects are read for those on an App Node, which can't be removed.
-	projects ProjectRepository
+	// A move keeps its old Node until the old route and container are retired.
+	movesMu     sync.Mutex
+	moveSources map[string]int
 
 	mu    sync.Mutex
 	links map[string]NodeLink // by Node ID, while its Node agent is connected
@@ -75,11 +76,11 @@ type pendingSecret struct {
 // NewNodeService keeps the Nodes; pinned are the Build Node's pinned
 // containers, put back on their pins before a build there and by its
 // Node refresh, nil for none. Both take their turn on the Node in turns.
-func NewNodeService(nodes NodeRepository, projects ProjectRepository, agents NodeAgentVersion, pinned PinnedContainers, turns *Turns) *NodeService {
+func NewNodeService(nodes NodeRepository, agents NodeAgentVersion, pinned PinnedContainers, turns *Turns) *NodeService {
 	if agents.After == nil {
 		agents.After = time.After
 	}
-	return &NodeService{nodes: nodes, projects: projects, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), turns: turns, linked: map[string]context.CancelFunc{}, pinned: pinned, refreshing: map[string]bool{}, refreshes: make(chan string, 1), pulls: map[*RegistryPull]struct{}{}}
+	return &NodeService{nodes: nodes, agents: agents, links: map[string]NodeLink{}, pending: map[string]*pendingSecret{}, replacing: map[string]*replacement{}, changed: make(chan struct{}), turns: turns, linked: map[string]context.CancelFunc{}, pinned: pinned, refreshing: map[string]bool{}, refreshes: make(chan string, 1), pulls: map[*RegistryPull]struct{}{}}
 }
 
 func (s *NodeService) List(ctx context.Context) ([]domain.Node, error) {
@@ -256,12 +257,65 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	return nil
 }
 
+// CanPlaceApp reports whether n is eligible for a new App assignment.
+func (s *NodeService) CanPlaceApp(n domain.Node) bool {
+	return n.Role == domain.NodeRoleApp && n.State == domain.NodeReady && (!n.Added() || s.Connected(n.ID))
+}
+
+// SelectAppNode accepts an explicit eligible App Node, or the sole eligible
+// App Node when the Admin left the choice empty.
+func (s *NodeService) SelectAppNode(ctx context.Context, id string) (string, error) {
+	if id == "" {
+		nodes, err := s.List(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, n := range nodes {
+			if !s.CanPlaceApp(n) {
+				continue
+			}
+			if id != "" {
+				return "", domain.InvalidField("node_id", "choose an App Node")
+			}
+			id = n.ID
+		}
+		if id == "" {
+			return "", domain.InvalidField("node_id", "no App Node can be reached")
+		}
+		return id, nil
+	}
+	n, err := s.Get(ctx, id)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return "", domain.InvalidField("node_id", fmt.Sprintf("no Node has ID %s", id))
+	case err != nil:
+		return "", err
+	case n.Role != domain.NodeRoleApp:
+		return "", domain.InvalidField("node_id", fmt.Sprintf("%s is a Build Node", n.Name))
+	case n.State != domain.NodeReady:
+		return "", domain.InvalidField("node_id", fmt.Sprintf("the App Node %s isn't ready", n.Name))
+	case !s.CanPlaceApp(n):
+		return "", domain.InvalidField("node_id", fmt.Sprintf("the App Node %s can't be reached: %s", n.Name, ErrNotConnected))
+	default:
+		return id, nil
+	}
+}
+
 // Connected reports whether Node id's Node agent is connected.
 func (s *NodeService) Connected(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.links[id]
 	return ok
+}
+
+// LinkDone closes when the current authenticated link for id is lost.
+func (s *NodeService) LinkDone(id string) (<-chan struct{}, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	return link.Done(), nil
 }
 
 // DialDocker opens a connection to Node id's Docker through its Node
@@ -351,8 +405,8 @@ func (s *NodeService) link(id string) (NodeLink, error) {
 // its Node agent, if connected, to take itself off the Node. Builds take
 // it into account from the next Deployment; those running end on their
 // own. A Node that can't be reached is removed all the same. Remove
-// refuses the Node Pantalan is installed on, a Node being set up, and an
-// App Node any Project is on, naming them.
+// refuses the Node Pantalan is installed on, a Node being set up, and App
+// Nodes needed by assigned, live or pending workloads.
 func (s *NodeService) Remove(ctx context.Context, id string) error {
 	n, err := s.nodes.GetNode(ctx, id)
 	if err != nil {
@@ -367,20 +421,14 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if n.State == domain.NodeSettingUp || again {
 		return fmt.Errorf("%w: %s is being set up; remove it once its setup has ended", domain.ErrConflict, n.Name)
 	}
-	projects, err := s.projects.ListProjects(ctx)
+	s.movesMu.Lock()
+	if s.moveSources[id] != 0 {
+		s.movesMu.Unlock()
+		return fmt.Errorf("%w: %s is still serving an App Node move", domain.ErrConflict, n.Name)
+	}
+	err = s.nodes.DeleteNode(ctx, id)
+	s.movesMu.Unlock()
 	if err != nil {
-		return err
-	}
-	var on []string
-	for _, p := range projects {
-		if p.NodeID == id {
-			on = append(on, p.Name)
-		}
-	}
-	if len(on) > 0 {
-		return fmt.Errorf("%w: %s runs the Projects %s; delete them first", domain.ErrConflict, n.Name, strings.Join(on, ", "))
-	}
-	if err := s.nodes.DeleteNode(ctx, id); err != nil {
 		return err
 	}
 	// What runs while it is connected lets go of its Docker, which the
@@ -400,6 +448,22 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 		link.Close() // its secret is refused from now on
 	}
 	return nil
+}
+
+func (s *NodeService) keepMoveSource(node string) func() {
+	s.movesMu.Lock()
+	if s.moveSources == nil {
+		s.moveSources = make(map[string]int)
+	}
+	s.moveSources[node]++
+	s.movesMu.Unlock()
+	return func() {
+		s.movesMu.Lock()
+		defer s.movesMu.Unlock()
+		if s.moveSources[node]--; s.moveSources[node] == 0 {
+			delete(s.moveSources, node)
+		}
+	}
 }
 
 // secretSHA256 is what is kept of a Node's secret. A secret is random

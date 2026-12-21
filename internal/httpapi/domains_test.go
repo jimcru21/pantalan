@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // An App has a list of Domains, oldest first, and the proxy serves its
@@ -19,13 +21,20 @@ import (
 // Project through the API, and returns its ID.
 func (s *seam) createPrivateApp(name string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","port":8080}`,
-		s.project(), name, name)
+	body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","branch":"main","port":8080}`,
+		s.project(), s.assignedAppNode(), name, name)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create App %s = %d %q, want 201", name, got.status, got.body)
 	}
 	return field(s.t, got, "id").(string)
+}
+
+func (s *seam) assignedAppNode() string {
+	if s.appNodeID == "" {
+		return domain.FirstNodeID
+	}
+	return s.appNodeID
 }
 
 func (s *seam) addDomain(appID, hostname string) response {

@@ -728,13 +728,19 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
 
 ### App Nodes
 
-A Project lives on one App Node, picked when it is created (`node_id`,
-the Node Pantalan is installed on when absent) and stored on it and on
-each of its Deployments; all its Apps and Databases run there
-([ADR 0014](adr/0014-a-project-lives-on-one-app-node.md)). An App moves
-only by moving to a Project on another App Node, and only without
-Volumes; the update's answer then has `moved_to_public_ip`, which the
-Dashboard shows as where to point its Domains' DNS.
+Each App and Database is assigned to an App Node when created (`node_id`
+on `POST /api/v1/apps` and `POST /api/v1/databases`). Pantalan only
+preselects a Node when exactly one is eligible; otherwise the Admin must
+choose. Projects have no App Node and do not prepare networks until
+workloads need them. Changing an App's Project changes its private access,
+not its assigned App Node, Volumes, or Domain Serving.
+
+Apps on the same Node reach each other directly on their Project's
+Docker bridge. Across Nodes, Pantalan relays TCP connections by
+Internal name through authenticated Node connectivity without publishing
+relay ports. If a link drops, only the connections using that link fail;
+they never fall back to a Domain or a Public IP. Once the link returns,
+Apps reconnect by the same name.
 
 - **Setup.** As a Build Node's, and also refused while ports 80 or 443
   are in use or its `/etc/docker/daemon.json` turns live-restore off;
@@ -742,7 +748,7 @@ Dashboard shows as where to point its Domains' DNS.
   while a Node refresh upgrades its Docker.
 - **Waiting for the Node agent.** A Deployment to an added App Node first
   waits, still `queued`, for its agent as a build does for the Build
-  Node's (`NodeService.awaitAgent`, through `AppNodes.awaitProject`): up
+  Node's (`NodeService.awaitAgent`, through `AppNodes.awaitDocker`): up
   to 30 s to connect, logging `==> waiting for the App Node <name>'s Node
   agent to connect`, then up to 2 minutes to replace itself with
   Pantalan's version, as both happen after an Upgrade. Otherwise it fails
@@ -856,14 +862,10 @@ Dashboard shows as where to point its Domains' DNS.
   `Serving.Node` where a Domain is. The composition package wires them
   to it (`Serving.Follow`). The answer for every
   App: the App Node its App is live on (a stopped App still counts), or
-  its Project's App Node when nothing is live. Routes, Certificates and
-  managed DNS records all follow it; neither Certificates nor DNS
-  records work it out from the Project. So an App moved to a Project on
-  another App Node keeps its routes, HTTPS and DNS records on its old
-  Node until a Deployment is live on the new one,
-  whatever the Admin edits and however often Pantalan restarts
-  meanwhile; if that Deployment fails, the old Node keeps serving it,
-  and moving the App back leaves it there. At go-live the answer changes
+  its assigned App Node when nothing is live. Routes, Certificates and
+  managed DNS records all follow it; changing Projects doesn't change
+  where the App is served. If a Deployment goes live on a different Node
+  from its predecessor, at go-live the answer changes
   first, then each Domain's Certificate is requested on the new Node
   (the old one stays served until it is issued), and each managed DNS
   record switches to the new Node's Public IP, but a Domain on
@@ -873,9 +875,9 @@ Dashboard shows as where to point its Domains' DNS.
   conflicting records replaced, the Cloudflare Connection saved, a
   restart, the new Node's Node agent connecting) points it at the Node
   serving the Domain, as does a failed write's retry, read when the
-  retry runs. An App moved with nothing live gets its Certificates and
-  DNS records on the new Project's App Node at once (`Serving.Moved`). The Public IP the
-  API shows for an App is still its Project's App Node's. The answer is kept in memory, rebuilt by `Deployer.Recover` (`Serving.Restore`) at
+  retry runs. The API reports the assigned App Node's Public IP
+  separately from the one Serving. The answer is kept in memory, rebuilt
+  by `Deployer.Recover` (`Serving.Restore`) at
   startup before Certificates are taken up, and reading it never waits
   for a route change, an App Node or Cloudflare.
 - **The link's endpoints**, beside `/docker`: `/reading` (host and
@@ -904,9 +906,10 @@ Dashboard shows as where to point its Domains' DNS.
   whose App Node couldn't be asked, and leaves that App Node's other
   Domains for the next day's check, so it waits once, not once per
   Domain, while other App Nodes' Domains are still checked.
-- **Capacity.** `GET /api/v1/databases/capacity?project_id=` gives the
-  CPUs and memory of the Project's App Node and what its Databases and
-  Apps have committed; 400 on `project_id` for an unknown Project.
+- **Capacity.** `GET /api/v1/nodes/{id}/capacity` gives the selected App
+  Node's CPUs and memory and what its assigned Apps and Databases have
+  committed across Projects. The Database's create and resize forms use
+  this Node capacity, not its Project's legacy placement.
 
 ### Builds on the Build Node
 
@@ -1306,7 +1309,7 @@ network or a read of its volume.
   recorded on its App until dismissed or a new Deployment goes live
   (saving Limits keeps it: they apply from the next Deployment).
 - **Usage.** `GET /api/v1/databases/{id}/stats` (and an App's) is read
-  on the Project's App Node: the Node overview's containers read narrowed
+  on the Database's App Node: the Node overview's containers read narrowed
   to the Database's running container, found by
   its `pantalan.database` label as the containers tab finds an App's, so
   it stays inside that exception: no rule, only data to render.
@@ -1335,9 +1338,9 @@ Admin on the Dashboard, whose API refuses cross-origin requests on every
 state-changing route. Every request needs a live Dashboard session and no
 `Authorization` header. The proxy strips the session cookie and forwards
 the path unchanged (`/pgadmin/<project>/`, `/phpmyadmin/<project>/`) to the
-tool's port, published on the loopback of the Project's App Node (on an
-added one, dialled through its Node agent's `/loopback`, one connection
-per request); a request it proxies, a
+tool's port, published on the Dashboard Node's loopback. The tools reach
+remote Databases through their Node agents without publishing Database ports.
+A request it proxies, a
 WebSocket included, ends within a minute of its session ending, as a log
 stream does. While the tool doesn't answer yet, the proxy answers a
 Starting page that reloads every 2 s. `GET /api/v1/databases/{id}/admin-tool`

@@ -42,6 +42,8 @@ export const nodePaths = {
   publicIP: (nodeId: string) => `${node(nodeId)}/public-ip`,
   /** POST to start a Node refresh of the Build Node. */
   refresh: (nodeId: string) => `${node(nodeId)}/refresh`,
+  /** GET an App Node's capacity and committed memory. */
+  capacity: (nodeId: string) => `${node(nodeId)}/capacity`,
   /** GET a Node's Usage over range. */
   usage: (nodeId: string, range: string) =>
     `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,
@@ -68,6 +70,8 @@ export const appPaths = {
   apps,
   /** GET, PUT (settings) and DELETE one App. */
   app,
+  /** POST a move to another App Node. */
+  move: (appId: string) => `${app(appId)}/move`,
   /** POST a Domain to the App. */
   domains: (appId: string) => `${app(appId)}/domains`,
   /** PATCH or DELETE one Domain of the App. */
@@ -121,9 +125,6 @@ export const databasePaths = {
   databases,
   /** GET and DELETE one Database. */
   database,
-  /** GET the CPUs and memory of the Project's App Node, and the memory its Databases' Sizes and Apps' Limits add up to. */
-  capacity: (projectId: string) =>
-    `${databases}/capacity?project_id=${encodeURIComponent(projectId)}`,
   /** GET the Database's password and connection URL. */
   connection: (id: string) => `${database(id)}/connection`,
   /** GET how many bytes the Database's data takes. */

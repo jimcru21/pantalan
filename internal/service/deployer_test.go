@@ -129,7 +129,7 @@ func newHarness(t *testing.T) *harness {
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
-	h.apps = service.NewAppService(h.store, h.store, h.deployer, h.serving, h.certs, h.dns, func(ctx context.Context, _ string) (int, int64, error) { return h.runtime.NodeTotals(ctx) })
+	h.apps = service.NewAppService(h.store, h.store, service.NewNodeService(h.store, service.NodeAgentVersion{}, nil, nil), h.deployer, h.serving, h.certs, h.dns, func(ctx context.Context, _ string) (int, int64, error) { return h.runtime.NodeTotals(ctx) })
 	return h
 }
 
@@ -160,8 +160,8 @@ func (noCertificates) Discard(context.Context, string, domain.CertificateAuthori
 
 // appNodes is the lookup of the only App Node here, the first one.
 func (h *harness) appNodes() *service.AppNodes {
-	nodes := service.NewNodeService(h.store, h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After))
-	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: h.store, Docker: service.NodeDocker{Runtime: h.runtime}, Health: h.health, Router: h.router, Certificates: noCertificates{}})
+	nodes := service.NewNodeService(h.store, service.NodeAgentVersion{}, nil, service.NewTurns(time.Now, time.After))
+	return service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Docker: service.NodeDocker{Runtime: h.runtime}, Health: h.health, Router: h.router, Certificates: noCertificates{}})
 }
 
 func (h *harness) wire() {
@@ -171,7 +171,7 @@ func (h *harness) wire() {
 	if h.builder != nil {
 		builder = h.builder
 	}
-	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, Projects: h.store, AppNodes: h.appNodes(), Log: slog.New(slog.DiscardHandler)})
+	h.serving = service.NewServing(service.ServingDeps{Apps: h.store, AppNodes: h.appNodes(), Log: slog.New(slog.DiscardHandler)})
 	h.certs = service.NewCertificateService(service.CertificateDeps{Apps: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.serving.Follow(h.certs, h.dns)
@@ -224,7 +224,7 @@ func openStore(t *testing.T) *sqlite.Store {
 
 func (h *harness) createApp(t *testing.T, name string) domain.App {
 	t.Helper()
-	project, err := service.NewProjectService(h.store, h.store, h.store, h.store, h.appNodes(), nil).Create(context.Background(), name, "")
+	project, err := service.NewProjectService(h.store, h.store, h.store, h.appNodes(), nil).Create(context.Background(), name)
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
@@ -340,8 +340,11 @@ func (*fakeRuntime) Pull(context.Context, string, service.RegistryLogin, string,
 // Project networks are tested at the HTTP seam too.
 func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) error { return nil }
 func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
-func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
-func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
+func (r *fakeRuntime) SetNetworkAlias(context.Context, string, string, string) error {
+	return r.connectErr
+}
+func (r *fakeRuntime) Connect(context.Context, string, string, string) error { return r.connectErr }
+func (*fakeRuntime) Disconnect(context.Context, string, string) error        { return nil }
 
 // Databases are tested at the HTTP seam too.
 func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error) {

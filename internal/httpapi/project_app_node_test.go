@@ -1,7 +1,6 @@
 package httpapi_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -9,13 +8,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// A Project runs on the App Node it was created on: its Apps' containers
-// run in that Node's Docker, reached through its Node agent's link. Builds
+// Apps run on their assigned App Node through its Node agent's link. Builds
 // stay where they are: an image built on Pantalan's Node is sent to the App
-// Node through Pantalan, and one built on the Build Node is pulled there
-// (app_node_pull_test.go).
+// Node, and one built on the Build Node is pulled there (app_node_pull_test.go).
 
 // readyAppNode adds a ready App Node named hostname whose Node agent is
 // connected, and returns its ID, its Docker's socket and its agent.
@@ -28,22 +27,69 @@ func (s *seam) readyAppNode(hostname string) (id string, docker *fakeNodeDocker,
 	return id, docker, agent
 }
 
-// createProjectOn creates a Project named name on the App Node with ID
-// node through the API and returns its ID.
-func (s *seam) createProjectOn(name, node string) string {
-	s.t.Helper()
-	got := s.do(http.MethodPost, "/api/v1/projects", fmt.Sprintf(`{"name":%q,"node_id":%q}`, name, node), withToken(adminToken))
-	if got.status != http.StatusCreated {
-		s.t.Fatalf("create Project %s on %s = %d %q, want 201", name, node, got.status, got.body)
-	}
-	return field(s.t, got, "id").(string)
-}
-
-// onNode has the Apps the seam creates from now on go in a new Project
-// on the App Node with ID node.
+// onNode creates a new Project and sets the default assignment used by
+// the seam's workload helpers.
 func (s *seam) onNode(node string) {
 	s.t.Helper()
-	s.projectID = s.createProjectOn("on "+node, node)
+	s.projectID = s.createProject("on " + node)
+	s.appNodeID = node
+}
+
+func TestAppsChooseTheirAppNodesWithinOneProject(t *testing.T) {
+	s := newSeam(t)
+	project := s.project()
+	build, _ := s.addBuildNode()
+	offline, _ := s.addAppNode()
+	added, _, _ := s.readyAppNode("node-b")
+	s.appNode(added).nodeHas(2, 4<<30)
+	create := func(name, node string) response {
+		nodeField := ""
+		if node != "" {
+			nodeField = fmt.Sprintf(`,"node_id":%q`, node)
+		}
+		return s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(`{"project_id":%q,"name":%q,"image":"busybox:1","build_type":"image","port":8080%s}`, project, name, nodeField), withToken(adminToken))
+	}
+	for name, target := range map[string]string{"missing": "", "unknown": "unknown", "build": build, "offline": offline} {
+		got := create(name, target)
+		if got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" {
+			t.Errorf("create on %s = %d %q, want 400 about node_id", name, got.status, got.body)
+		}
+	}
+
+	left := create("Web", domain.FirstNodeID)
+	right := create("API", added)
+	if left.status != http.StatusCreated || right.status != http.StatusCreated ||
+		field(t, left, "node_id") != domain.FirstNodeID || field(t, right, "node_id") != added {
+		t.Fatalf("create Apps in one Project = %s; %s, want distinct assignments", left.body, right.body)
+	}
+	if got := create("api", domain.FirstNodeID); got.status != http.StatusConflict || field(t, got, "field") != "name" {
+		t.Errorf("create duplicate Internal name on another Node = %d %q, want 409 about name", got.status, got.body)
+	}
+	if got := s.removeNode(added); got.status != http.StatusConflict || !strings.Contains(got.body, "API") {
+		t.Errorf("remove App's assigned Node = %d %q, want 409 naming API", got.status, got.body)
+	}
+
+	webID, apiID := field(t, left, "id").(string), field(t, right, "id").(string)
+	s.setEnv(webID, "API_URL=http://api:8080\n")
+	for appID, wantNode := range map[string]string{webID: domain.FirstNodeID, apiID: added} {
+		depID := s.deployNow(appID, "")
+		got := s.get("/api/v1/apps/"+appID+"/deployments/"+depID, withToken(adminToken))
+		if field(t, got, "status") != "live" || field(t, got, "node_id") != wantNode {
+			t.Errorf("Deployment = %s, want live on %s", got.body, wantNode)
+		}
+	}
+	if got := s.linksOf(webID); !slices.Equal(got, []string{apiID}) {
+		t.Errorf("Web's Links = %v, want %s", got, apiID)
+	}
+	if got := s.setLimits(apiID, "API", `"memory_limit_mb":256`); got.status != http.StatusOK {
+		t.Fatalf("PUT the remote App's Limits = %d %q", got.status, got.body)
+	}
+	for node, memory := range map[string]int{domain.FirstNodeID: 0, added: 256 << 20} {
+		got := s.get("/api/v1/nodes/"+node+"/capacity", withToken(adminToken))
+		if got.status != http.StatusOK || field(t, got, "committed_memory") != float64(memory) {
+			t.Errorf("capacity on %s = %s, want %d bytes committed", node, got.body, memory)
+		}
+	}
 }
 
 func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheAppNode(t *testing.T) {
@@ -241,124 +287,98 @@ func TestADeploymentToAnAppNodeThatCantBeReachedFailsAfter30SecondsAndItsRunning
 	}
 }
 
-func TestAProjectIsCreatedOnlyOnAReadyAppNode(t *testing.T) {
+func TestProjectCreationDoesNotNeedAnEligibleAppNode(t *testing.T) {
 	s := newSeam(t)
-	build, _ := s.addBuildNode()
-	app, _ := s.addAppNode()
-	for name, node := range map[string]string{"no Node": "nope", "the Build Node": build} {
-		got := s.do(http.MethodPost, "/api/v1/projects", `{"name":"Shop","node_id":"`+node+`"}`, withToken(adminToken))
-		if got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" {
-			t.Errorf("POST a Project on %s = %d %q, want 400 about node_id", name, got.status, got.body)
+	s.addAppNode() // not connected
+	if err := s.store.SetNodeState(t.Context(), domain.FirstNodeID, domain.NodeSettingUp); err != nil {
+		t.Fatal(err)
+	}
+	s.runtime.failNetworks(fmt.Errorf("Docker cannot create networks"))
+	id := s.createProject("Shop")
+
+	if got := s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(`{"project_id":%q,"name":"web","repo_url":"https://example.test/web.git"}`, id), withToken(adminToken)); got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" {
+		t.Errorf("POST an App with no eligible Node = %d %q, want 400 about node_id", got.status, got.body)
+	}
+	for _, req := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/projects", `{"name":"Blog","node_id":"node"}`},
+		{http.MethodPut, "/api/v1/projects/" + id, `{"name":"Shop","upload_limit_mb":512,"node_id":"node"}`},
+	} {
+		if got := s.do(req.method, req.path, req.body, withToken(adminToken)); got.status != http.StatusBadRequest || !strings.Contains(got.body, "node_id") {
+			t.Errorf("%s a Project with node_id = %d %q, want 400 about the removed field", req.method, got.status, got.body)
 		}
 	}
-	if got := s.createProjectOn("Shop", app); got == "" {
-		t.Error("no Project on the ready App Node")
-	}
-	if got := s.do(http.MethodPost, "/api/v1/projects", `{"name":"Blog"}`, withToken(adminToken)); field(t, got, "node_id") != "node" {
-		t.Errorf("POST a Project with no node_id = %d %q, want it on the Node Pantalan is installed on", got.status, got.body)
-	}
-	// Its App Node is never changed.
-	id := s.createProjectOn("Docs", app)
-	if got := s.do(http.MethodPut, "/api/v1/projects/"+id, `{"name":"Manuals","upload_limit_mb":512,"node_id":"node"}`, withToken(adminToken)); got.status != http.StatusBadRequest {
-		t.Errorf("PUT a rename with another node_id = %d %q, want 400", got.status, got.body)
-	}
-	if got := s.get("/api/v1/projects/"+id, withToken(adminToken)); field(t, got, "node_id") != app {
-		t.Errorf("GET the Project = %q, want it still on %s", got.body, app)
-	}
 }
 
-func TestAnAppNodeWithProjectsOnItCantBeRemoved(t *testing.T) {
+func TestAnEmptyAppNodeCanBeRemovedWhileItsFormerProjectStillServesElsewhere(t *testing.T) {
 	s := newSeam(t)
-	node, _, _ := s.readyAppNode("node-b")
-	s.createProjectOn("Shop", node)
-	s.createProjectOn("Blog", node)
-	s.createProject("Docs")
+	node, _, agent := s.readyAppNode("node-b")
+	s.onNode(node)
+	app := s.createApp("temporary")
+	s.deployNow(app, "")
+	s.appNodeID = domain.FirstNodeID
+	remaining := s.createApp("remaining")
+	live := s.deployNow(remaining, "")
 
-	got := s.removeNode(node)
-
-	if got.status != http.StatusConflict || !strings.Contains(got.body, "Blog, Shop") || strings.Contains(got.body, "Docs") {
-		t.Errorf("DELETE an App Node with Projects = %d %q, want 409 naming Blog and Shop", got.status, got.body)
+	if got := s.do(http.MethodDelete, "/api/v1/apps/"+app, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE App = %d %q, want 204", got.status, got.body)
 	}
-	s.nodeInList(node, `{"id":"`+node+`","name":"node-b"}`)
-}
-
-func TestMovingAnAppWithVolumesToAnotherAppNodeIsRefused(t *testing.T) {
-	s := newSeam(t)
-	node, _, _ := s.readyAppNode("node-b")
-	app := s.createApp("web")
-	s.mustAddVolume(app, "/data")
-	s.deployed(app)
-	target := s.createProjectOn("Elsewhere", node)
-
-	got := s.editApp(app, "web", target, "web")
-
-	if got.status != http.StatusConflict || field(t, got, "field") != "project_id" || !strings.Contains(field(t, got, "error").(string), "Volumes") {
-		t.Fatalf("PUT a move of an App with Volumes to node-b = %d %q, want 409 about project_id saying why", got.status, got.body)
+	if got := s.removeNode(node); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE empty App Node = %d %q, want 204", got.status, got.body)
 	}
-	if read := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, read, "project_id") != s.project() {
-		t.Errorf("the App after the refusal = %s, want it in its Project still", read.body)
+	agent.wantRemoved()
+	if got := s.get("/api/v1/nodes/"+node, withToken(adminToken)); got.status != http.StatusNotFound {
+		t.Errorf("GET removed Node = %d %q, want 404", got.status, got.body)
 	}
-	if len(s.scheduler.take()) != 0 || len(s.runtime.containersOf(app)) != 1 {
-		t.Errorf("the refused move queued a Deployment or touched the container")
+	if got := s.get("/api/v1/apps/"+remaining+"/deployments/"+live, withToken(adminToken)); field(t, got, "status") != "live" || field(t, got, "node_id") != domain.FirstNodeID {
+		t.Errorf("remaining App's Deployment = %d %q, want unchanged and live", got.status, got.body)
 	}
 }
 
-func TestMovingAnAppToAnotherAppNodeRedeploysItsLiveRevisionThereAndAnswersWithThatNodesPublicIP(t *testing.T) {
+func TestChangingProjectsKeepsTheAppNodeAndLiveDeployment(t *testing.T) {
 	s := newSeam(t)
 	node, _, agent := s.readyAppNode("node-b")
 	agent.publicIP.set("203.0.113.20")
+	s.onNode(node)
+	home := s.project()
 	app := s.createApp("web")
-	live := s.deploy(app, "v1")
-	s.runQueued()
-	s.deploy(app, "v2")
-	s.runQueued()
-	if got := s.redeploy(app, live, withToken(adminToken)); got.status != http.StatusAccepted {
-		t.Fatalf("redeploy = %d %q", got.status, got.body)
-	}
-	s.runQueued() // v1 is live again
-	target := s.createProjectOn("Elsewhere", node)
+	live := s.deployNow(app, "")
+	target := s.createProject("Elsewhere")
 
 	got := s.editApp(app, "web", target, "web")
-
-	if got.status != http.StatusOK || field(t, got, "project_id") != target || field(t, got, "moved_to_public_ip") != "203.0.113.20" {
-		t.Fatalf("PUT a move to node-b = %d %q, want 200 with node-b's Public IP", got.status, got.body)
+	if got.status != http.StatusOK || field(t, got, "project_id") != target ||
+		field(t, got, "node_id") != node || field(t, got, "public_ip") != "203.0.113.20" {
+		t.Fatalf("PUT a Project change = %d %q, want the new Project and the same App Node", got.status, got.body)
 	}
-	if ctrs := s.runtime.containersOf(app); len(ctrs) != 1 {
-		t.Errorf("containers on the first Node right after the move = %v, want the live one serving still", ctrs)
+	read := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	summary := field(t, read, "deployment_summary").(map[string]any)
+	if summary["total"] != float64(1) || summary["live"].(map[string]any)["id"] != live ||
+		field(t, read, "serving_public_ip") != "203.0.113.20" {
+		t.Errorf("GET the moved App = %s, want its existing Deployment still serving on node-b", read.body)
 	}
-	s.runQueued()
-	deps := s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken))
-	var list []map[string]any
-	if err := json.Unmarshal([]byte(deps.body), &list); err != nil || len(list) == 0 {
-		t.Fatalf("GET the Deployments = %q: %v", deps.body, err)
+	if got := s.do(http.MethodDelete, "/api/v1/projects/"+home, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE the former Project = %d %q, want 204", got.status, got.body)
 	}
-	newest := list[0]
-	if newest["status"] != "live" || newest["commit"] != "commit-of-v1" || newest["node_id"] != node {
-		t.Errorf("the newest Deployment = %v, want the live revision commit-of-v1 live on node-b", newest)
-	}
-	if len(s.appNode(node).containersOf(app)) != 1 || len(s.runtime.containersOf(app)) != 0 {
-		t.Errorf("containers: %v on node-b, %v on the first Node; want the App's on node-b only", s.appNode(node).containersOf(app), s.runtime.containersOf(app))
-	}
-	if _, routed := s.router.table()["web.example.test"]; routed {
-		t.Errorf("the first Node still routes web.example.test: %v", s.router.table())
-	}
-
-	if got := s.editApp(app, "web", s.project(), "web"); got.status != http.StatusOK || field(t, got, "moved_to_public_ip") != nil {
-		t.Errorf("PUT a move back with nothing in flight = %d %q, want 200 with no Public IP (the first Node's is unknown)", got.status, got.body)
+	if got := s.removeNode(node); got.status != http.StatusConflict || !strings.Contains(got.body, "web") {
+		t.Errorf("DELETE the moved App's Node = %d %q, want 409 naming web", got.status, got.body)
 	}
 }
 
-func TestMovingAnAppWithNothingLiveToAnotherAppNodeStartsNoDeployment(t *testing.T) {
+func TestChangingProjectsWithNothingLiveKeepsTheAppNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
 	app := s.createApp("web")
-	target := s.createProjectOn("Elsewhere", node)
+	target := s.createProject("Elsewhere")
 
-	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK {
-		t.Fatalf("PUT a move to node-b = %d %q, want 200", got.status, got.body)
+	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK ||
+		field(t, got, "project_id") != target || field(t, got, "node_id") != domain.FirstNodeID {
+		t.Fatalf("PUT a Project change = %d %q, want the new Project and the same App Node", got.status, got.body)
 	}
 	if queued := s.scheduler.take(); len(queued) != 0 {
 		t.Errorf("the move queued %v, want nothing", queued)
+	}
+	s.deployNow(app, "")
+	if len(s.runtime.containersOf(app)) != 1 || len(s.appNode(node).containersOf(app)) != 0 {
+		t.Error("the first Deployment after the membership change did not go live on the assigned Node")
 	}
 }
 

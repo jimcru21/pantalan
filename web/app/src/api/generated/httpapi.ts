@@ -6,10 +6,10 @@ import type * as domain from "./domain";
 
 /**
  * AppSettings is what an Admin chooses for an App, and the body of
- * PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
- * the App. Branch defaults to "main" and BuildType to
- * "dockerfile". Env vars and Domains have their own endpoints, and an
- * App's ID and creation time never change.
+ * PUT /api/v1/apps/{id}. ProjectID is required: a different one changes
+ * membership without changing placement. Branch defaults to "main" and
+ * BuildType to "dockerfile". Env vars and Domains have their own endpoints,
+ * and an App's ID and creation time never change.
  */
 export interface AppSettings {
   project_id: string;
@@ -45,6 +45,7 @@ export interface AppSettings {
  */
 export interface CreateAppRequest {
   project_id: string;
+  node_id?: string;
   name: string;
   repo_url: string;
   branch?: string;
@@ -78,11 +79,14 @@ export interface App extends domain.App {
   internal_name: string;
   env_names: string[];
   /**
-   * PublicIP is that of the App Node the App's Project is on, which its
-   * Domains' A records must point at; missing while it is unknown, and
-   * in the list of Apps.
+   * PublicIP is that of the assigned App Node; missing when unknown
+   * and in the list. Domains use ServingPublicIP.
    */
   public_ip?: string;
+  /**
+   * ServingNodeID is present only when Serving differs from the assignment.
+   */
+  serving_node_id?: string;
   /**
    * DeploymentSummary and ServingPublicIP are supplied by GET of one App.
    */
@@ -90,12 +94,10 @@ export interface App extends domain.App {
   serving_public_ip?: string;
 }
 /**
- * UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when
- * the edit moved it to a Project on another App Node, that Node's Public
- * IP, which its Domains' A records must now point at ("" while unknown).
+ * MoveAppRequest chooses another App Node in the same Project.
  */
-export interface UpdatedApp extends App {
-  moved_to_public_ip?: string;
+export interface MoveAppRequest {
+  node_id: string;
 }
 /**
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
@@ -191,6 +193,7 @@ export interface DashboardDomainRequest {
  */
 export interface DatabaseSettings {
   project_id: string;
+  node_id?: string;
   name: string;
   engine: domain.Engine;
   version: string;
@@ -405,6 +408,10 @@ export interface Node {
 export interface NodeListItem {
   id: string;
   role: domain.NodeRole;
+  /**
+   * CanPlaceApp reports whether an Admin can assign a new App here.
+   */
+  can_place_app?: boolean;
   /**
    * Name is its Node name, which names it everywhere.
    */
@@ -940,13 +947,10 @@ export interface ProjectSettings {
   upload_limit_mb: number /* int */;
 }
 /**
- * NewProject is the body of POST /api/v1/projects: its name, and the App
- * Node it runs on, the Node Pantalan is installed on when empty. Only
- * creation sets the App Node.
+ * NewProject is the body of POST /api/v1/projects.
  */
 export interface NewProject {
   name: string;
-  node_id?: string;
 }
 
 //////////

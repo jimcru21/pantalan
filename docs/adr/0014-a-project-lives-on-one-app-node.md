@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0023
 ---
 
 # A Project lives on one App Node

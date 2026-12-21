@@ -15,6 +15,7 @@ import (
 // and only it has Persistence.
 type DatabaseSettings struct {
 	ProjectID    string        `json:"project_id"`
+	NodeID       string        `json:"node_id,omitempty"`
 	Name         string        `json:"name"`
 	Engine       domain.Engine `json:"engine" tstype:"domain.Engine"`
 	Version      string        `json:"version"`
@@ -96,7 +97,7 @@ func (h *handler) createDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db, err := h.deps.Databases.Create(r.Context(), domain.Database{
-		ProjectID: req.ProjectID, Name: req.Name, Engine: req.Engine, Version: req.Version, Size: req.Size,
+		ProjectID: req.ProjectID, NodeID: req.NodeID, Name: req.Name, Engine: req.Engine, Version: req.Version, Size: req.Size,
 		Username: req.Username, DatabaseName: req.DatabaseName, Password: req.Password, Persistence: req.Persistence,
 	})
 	if err != nil {
@@ -113,15 +114,6 @@ func (h *handler) getDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, databaseOf(db))
-}
-
-func (h *handler) databaseCapacity(w http.ResponseWriter, r *http.Request) {
-	c, err := h.deps.Databases.Capacity(r.Context(), r.URL.Query().Get("project_id"))
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeJSON(w, http.StatusOK, c)
 }
 
 func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {
@@ -272,12 +264,7 @@ func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	p, err := h.deps.Projects.Get(ctx, db.ProjectID)
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeContainerStats(w, r, p.NodeID, domain.DatabaseLabel, db.ID, service.ErrDatabaseNotRunning)
+	h.writeContainerStats(w, r, db.NodeID, domain.DatabaseLabel, db.ID, service.ErrDatabaseNotRunning)
 }
 
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {

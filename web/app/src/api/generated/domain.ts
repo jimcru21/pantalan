@@ -42,6 +42,14 @@ export const ProjectLabel = "pantalan.project";
 export interface App {
   id: string;
   project_id: string;
+  /**
+   * NodeID is the assigned App Node, not necessarily the live Deployment's Node.
+   */
+  node_id: string;
+  /**
+   * PendingNodeID is the destination of an in-flight Node move, if any.
+   */
+  pending_node_id?: string;
   name: string;
   repo_url: string;
   branch: string;
@@ -404,6 +412,10 @@ export const CloudflareZoneSettingsEdit: CloudflarePermission = "Zone Settings E
  */
 export const DatabaseLabel = "pantalan.database";
 /**
+ * DatabaseContainerPrefix is followed by the Database ID in its container name.
+ */
+export const DatabaseContainerPrefix = "pantalan-db-";
+/**
  * PgAdminLabel marks a Project's pgAdmin container; its value is the
  * Project's ID.
  */
@@ -480,6 +492,7 @@ export const DatabaseRestoring: DatabaseActivity = "restoring";
 export interface Database {
   id: string;
   project_id: string;
+  node_id: string;
   name: string;
   engine: Engine;
   version: string;
@@ -1153,18 +1166,13 @@ export interface Notification {
 // source: project.go
 
 /**
- * Project groups Apps that belong together. Its name is unique without
- * regard to case.
+ * Project groups Apps and Databases that share private access. Its name
+ * is unique without regard to case.
  */
 export interface Project {
   id: string;
   name: string;
   created_at: string /* RFC 3339 */;
-  /**
-   * NodeID is the App Node its Apps run on, set when it is created and
-   * never changed.
-   */
-  node_id: string;
   /**
    * UploadLimitMB is its Upload limit: the largest file, in MB, the
    * Admin can upload to its phpMyAdmin.

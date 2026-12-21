@@ -60,17 +60,13 @@ function saved(client: QueryClient) {
   };
 }
 
-/**
- * POST /api/v1/projects, on the App Node with ID nodeId, "" for the Node
- * Pantalan is installed on. Resolves to the new Project.
- */
-export function useCreateProject(nodeId = "") {
+export function useCreateProject() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (name: string) =>
       request<Project>(projectPaths.projects, {
         method: "POST",
-        json: (nodeId ? { name, node_id: nodeId } : { name }) satisfies NewProject,
+        json: { name } satisfies NewProject,
       }),
     onSuccess: saved(client),
   });

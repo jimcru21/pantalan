@@ -35,7 +35,7 @@ func databaseBody(project, name string, overrides ...string) string {
 // returns its ID.
 func (s *seam) createDatabase(name string) string {
 	s.t.Helper()
-	got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), name), withToken(adminToken))
+	got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), name, "node_id", fmt.Sprintf("%q", s.appNodeID)), withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("POST /api/v1/databases = %d %q, want 201", got.status, got.body)
 	}
@@ -66,14 +66,14 @@ func TestAPostgreSQLDatabaseIsCreatedListedAndReadWithoutItsPassword(t *testing.
 	s := newSeam(t)
 	session := withSession(s.signedIn())
 	created := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "Shop DB"), session)
-	if created.status != http.StatusCreated || field(t, created, "state") != "starting" || field(t, created, "internal_name") != "shop-db" {
-		t.Fatalf("POST /api/v1/databases = %d %q, want 201, starting, internal_name shop-db", created.status, created.body)
+	if created.status != http.StatusCreated || field(t, created, "state") != "starting" || field(t, created, "internal_name") != "shop-db" || field(t, created, "node_id") != "node" {
+		t.Fatalf("POST /api/v1/databases = %d %q, want 201, starting, internal_name shop-db on the first Node", created.status, created.body)
 	}
 	id := field(t, created, "id").(string)
 
 	got := s.waitForDatabase(id)
 	for k, want := range map[string]any{
-		"project_id": s.project(), "name": "Shop DB", "internal_name": "shop-db", "engine": "postgresql", "version": "17",
+		"project_id": s.project(), "node_id": "node", "name": "Shop DB", "internal_name": "shop-db", "engine": "postgresql", "version": "17",
 		"size": "small", "username": "shop", "database_name": "shop", "state": "running",
 	} {
 		if v := field(t, got, k); v != want {

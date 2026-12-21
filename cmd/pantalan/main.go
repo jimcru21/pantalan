@@ -106,6 +106,7 @@ func run(ctx context.Context, args, env []string, stdio Stdio, world World) int 
 var commands = map[string]command{
 	"admin":          {run: adminCmd},         // opens the data dir itself, except for `create --check`
 	"agent":          {run: agentCmd},         // on an added Node, which has no data dir
+	"private-relay":  {run: privateRelayCmd},  // only inside a Project's relay container
 	"firewall":       {run: firewallCmd},      // stays root: it runs ufw (ADR 0021)
 	"ssh-protection": {run: sshProtectionCmd}, // stays root: manages Pantalan's Fail2Ban jail
 	"ssh-status":     {run: sshStatusCmd},     // stays root: reads and changes OpenSSH

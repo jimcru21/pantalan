@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -125,20 +126,73 @@ func TestReaddingADomainWhoseRecordFailedToDeleteKeepsTheRecord(t *testing.T) {
 	s.wantRecords(marked("z1", "rec1", "shop.example.com"))
 }
 
+func TestARestartDoesNotDropTheSourceOfAMoveWithFailedDNS(t *testing.T) {
+	s := withCloudflare(t)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.com")
+	s.deployNow(app, "")
+	previous := s.liveContainer(app)
+	upstream := s.router.table()["shop.example.com"]
+	s.cloudflare.fail("unavailable")
+	node, _, agent := s.readyAppNode("new")
+	agent.publicIP.set(nodeBIP)
+	s.backendOn(node)
+	if got := s.moveNode(app, node); got.status != http.StatusAccepted {
+		t.Fatalf("move = %d %q", got.status, got.body)
+	}
+	s.runQueued()
+	s.restart()
+	s.wantRoutes("after restart during the DNS outage", map[string]string{"shop.example.com": upstream})
+	if !s.running(previous) {
+		t.Fatal("restart removed a container that is still in DNS")
+	}
+}
+
 func TestAMoveWhileCloudflareFailsSwitchesTheRecordOnARetry(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.createPrivateApp("shop")
 	s.mustAddDomain(app, "shop.example.com")
-	s.cloudflare.fail("503 Service Unavailable")
+	s.mustAddDomain(app, "other.example.com")
+	s.mustAddDomain(app, "manual.example.test")
+	s.deployNow(app, "")
+	previous := s.liveContainer(app)
+	upstream := s.router.table()["shop.example.com"]
+	s.cloudflare.mu.Lock()
+	s.cloudflare.failWriteHost = "shop.example.com"
+	s.cloudflare.mu.Unlock()
 
-	s.moveToNodeB(app)
+	node, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set(nodeBIP)
+	s.backendOn(node)
+	if got := s.moveNode(app, node); got.status != http.StatusAccepted {
+		t.Fatalf("move = %d %q, want accepted", got.status, got.body)
+	}
+	s.runQueued()
 
 	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
 	if st := dnsRecordOf(t, got, "shop.example.com"); st != "failed" {
 		t.Errorf("dns record after a failed switch = %q, want failed", st)
 	}
-	s.cloudflare.fail("")
+	s.wantRoutes("while the managed DNS write is failing", map[string]string{"shop.example.com": upstream})
+	if !s.running(previous) {
+		t.Fatal("the previous container was removed while a managed record still points at it")
+	}
+	written := fakeRecord{Zone: "z1", ID: "rec2", Type: "A", Name: "other.example.com", Content: nodeBIP, Managed: true}
+	s.wantRecords(marked("z1", "rec1", "shop.example.com"), written)
+
+	s.cloudflare.mu.Lock()
+	s.cloudflare.failWriteHost = ""
+	s.cloudflare.mu.Unlock()
 	s.clock.waitForTimer(t)
 	s.clock.advance(5 * time.Minute)
-	s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true})
+	s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true}, written)
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		_, err := s.runtime.Running(t.Context(), previous)
+		if err != nil && len(s.router.table()) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the old route or container still exists after DNS recovered: routes=%v, container error=%v", s.router.table(), err)
+		}
+	}
 }

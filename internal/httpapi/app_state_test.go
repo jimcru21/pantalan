@@ -153,6 +153,7 @@ type countedDeployments struct {
 	beforeLatestRead atomic.Pointer[func()]
 	afterLatestRead  atomic.Pointer[func()]
 	beforeRetireSave atomic.Pointer[func()]
+	refuseMoveCommit atomic.Pointer[func() error]
 }
 
 func (c *countedDeployments) GetProject(ctx context.Context, id string) (domain.Project, error) {

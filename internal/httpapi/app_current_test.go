@@ -25,7 +25,7 @@ func (c *countedDeployments) CurrentDeployments(ctx context.Context, appID strin
 func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set("198.51.100.7")
-	app, node, agent, _ := s.midMove()
+	app, node, agent := s.midMove()
 	agent.publicIP.set("203.0.113.20")
 	path := "/api/v1/apps/" + app
 	read := func() (string, domain.Deployment, *domain.AppDeployments) {
@@ -33,12 +33,13 @@ func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 		got := s.get(path, withToken(adminToken))
 		var current struct {
 			State     string                 `json:"state"`
+			NodeID    string                 `json:"node_id"`
 			ProjectIP string                 `json:"public_ip"`
 			ServingIP string                 `json:"serving_public_ip"`
 			Summary   *domain.AppDeployments `json:"deployment_summary"`
 		}
 		if err := json.Unmarshal([]byte(got.body), &current); got.status != http.StatusOK || err != nil ||
-			current.State != "running" || current.ProjectIP != "203.0.113.20" || current.Summary == nil || current.Summary.Live == nil {
+			current.State != "running" || current.NodeID != node || current.ProjectIP != "203.0.113.20" || current.Summary == nil || current.Summary.Live == nil {
 			t.Fatalf("GET during the move = %d %q (%v), want a running App in the new Project with a live Deployment", got.status, got.body, err)
 		}
 		return current.ServingIP, *current.Summary.Live, current.Summary
@@ -71,6 +72,9 @@ func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 		}
 		s.runQueued()
 	}
+	s.restart()
+	s.reconnected(node, agent)
+	s.wantServedOnFirstNode("web.example.test", "letsencrypt")
 	ip, old, current := read()
 	if original.ID != old.ID || len(current.Recent) != 3 || current.Recent[0].Status != domain.DeploymentFailed ||
 		slices.ContainsFunc(current.Recent, func(d domain.Deployment) bool { return d.ID == old.ID }) {
@@ -89,6 +93,13 @@ func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 	checkNode(replacement, ip, "203.0.113.20", s.appNodeDocker(node), s.appNode(node), 256, "replacement Node\n")
 }
 
+func (c *countedDeployments) CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string, hosts []string) error {
+	if f := c.refuseMoveCommit.Swap(nil); f != nil {
+		return (*f)()
+	}
+	return c.Store.CommitAppMove(ctx, dep, previousID, hosts)
+}
+
 func (c *countedDeployments) SaveDeployment(ctx context.Context, d domain.Deployment) error {
 	if d.Status == domain.DeploymentSuperseded {
 		if f := c.beforeRetireSave.Swap(nil); f != nil {
@@ -101,7 +112,7 @@ func (c *countedDeployments) SaveDeployment(ctx context.Context, d domain.Deploy
 func TestCurrentAppShowsTheServingNodeBeforeTheReplacementIsRecordedLive(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set("198.51.100.7")
-	app, _, agent, _ := s.midMove()
+	app, _, agent := s.midMove()
 	agent.publicIP.set("203.0.113.20")
 	check := func() {
 		got := s.get("/api/v1/apps/"+app, withToken(adminToken))

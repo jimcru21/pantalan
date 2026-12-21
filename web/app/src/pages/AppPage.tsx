@@ -31,6 +31,7 @@ import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { GeneralPanel } from "@/apps/GeneralPanel";
+import { AppNodePanel } from "@/apps/AppNodePanel";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { BuildPanel } from "@/apps/BuildPanel";
 import { PortPanel } from "@/apps/PortPanel";
@@ -600,6 +601,7 @@ export function AppSettingsTab() {
   return (
     <>
       <GeneralPanel app={app} offline={offline} />
+      <AppNodePanel app={app} offline={offline} />
       <SourcePanel app={app} offline={offline} />
       <BuildPanel app={app} offline={offline} />
       <PortPanel app={app} detected={live?.port} offline={offline} />

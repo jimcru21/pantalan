@@ -35,6 +35,7 @@ export function anApp(fields: Partial<App> = {}): App {
   return {
     id: "app1",
     project_id: "p1",
+    node_id: "node",
     name: "hello",
     internal_name: "hello",
     repo_url: "https://github.com/example/hello.git",
@@ -77,6 +78,7 @@ export function aDatabase(fields: Partial<Database> = {}): Database {
   return {
     id: "db1",
     project_id: "p1",
+    node_id: "node",
     name: "main-db",
     internal_name: "main-db",
     engine: "postgresql",
@@ -121,7 +123,6 @@ export function aProject(fields: Partial<Project> = {}): Project {
     id: "p1",
     name: "Shop",
     created_at: "2026-11-01T08:00:00Z",
-    node_id: "node",
     upload_limit_mb: DefaultUploadLimitMB,
     ...fields,
   };

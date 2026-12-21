@@ -194,8 +194,8 @@ func deployOnAnAddedAppNode(t *testing.T, a appNode, d Distro, deploy func(appID
 	var project, app struct {
 		ID string `json:"id"`
 	}
-	mustJSON(t, a.api(t, "POST", "/api/v1/projects", `{"name":"there","node_id":"`+nodes[i].ID+`"}`), &project)
-	body, _ := json.Marshal(map[string]any{"project_id": project.ID, "name": "there", "repo_url": repo, "port": 8080})
+	mustJSON(t, a.api(t, "POST", "/api/v1/projects", `{"name":"there"}`), &project)
+	body, _ := json.Marshal(map[string]any{"project_id": project.ID, "node_id": nodes[i].ID, "name": "there", "repo_url": repo, "port": 8080})
 	mustJSON(t, a.api(t, "POST", "/api/v1/apps", string(body)), &app)
 
 	// As the Node agent would, with its secret: once the pull runs, which

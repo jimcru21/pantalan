@@ -3,10 +3,10 @@ BIN := bin/pantalan
 .PHONY: build run test vet fmt check gofmt-check types types-check web-deps web-check web web-dev smoke smoke-docker shellcheck installtest installtest-vm
 
 # The binary with the SPA embedded: the frontend first, then Go. A plain
-# `go build` without Node also works; that binary serves a "frontend not
-# built" page instead of the Dashboard.
+# `CGO_ENABLED=0 go build` without Node also works; that binary serves a
+# "frontend not built" page instead of the Dashboard.
 build: web
-	go build -o $(BIN) ./cmd/pantalan
+	CGO_ENABLED=0 go build -o $(BIN) ./cmd/pantalan
 
 # Local dev: Dashboard on https://localhost:8443 (self-signed, under
 # ./data/tls), proxy on :8080 so it doesn't need root, state under ./data.

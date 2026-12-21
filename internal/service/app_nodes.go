@@ -18,6 +18,17 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+// ProjectStream dials a named container through its own Project bridge.
+type ProjectStream func(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
+
+func (a *AppNodes) streamProject(ctx context.Context, project, node, container string, port int) (io.ReadWriteCloser, error) {
+	target, err := a.Reach(node)
+	if err != nil {
+		return nil, err
+	}
+	return target.StreamProject(ctx, project, container, port)
+}
+
 // AppNode is an App Node as the modules use it, the same way whichever
 // Node it is (ADR 0020): localNode is the Node Pantalan is installed on,
 // and linkNode an added one, reached through its Node agent's link. What
@@ -35,6 +46,8 @@ type AppNode interface {
 	// DialLoopback opens a connection to upstream, on its loopback, which
 	// lasts until it is closed; ctx only dials it.
 	DialLoopback(ctx context.Context, upstream string) (net.Conn, error)
+	// StreamProject connects to a container through its Project bridge.
+	StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
@@ -56,6 +69,8 @@ type NodeDocker struct {
 	// Usage reads its containers' Usage (ReadContainers); the Node's own
 	// comes from elsewhere.
 	Usage UsageReader
+	// SyncPrivateRelays changes the private TCP endpoints on this Node's Docker bridges.
+	SyncPrivateRelays func(ctx context.Context, project string, desired []PrivateRelay) error
 }
 
 // shortUsage gives up reading all of an App Node's containers after
@@ -73,7 +88,6 @@ func (u shortUsage) ReadContainers(ctx context.Context) ([]ContainerUsage, error
 // between the Node Pantalan is installed on and an added one.
 type AppNodes struct {
 	nodes       *NodeService
-	projects    ProjectRepository
 	local       localNode
 	addedDocker func(id string) (NodeDocker, error)
 	log         *slog.Logger
@@ -85,16 +99,15 @@ type AppNodes struct {
 type AppNodeDeps struct {
 	// Nodes keep the links an added App Node is reached through.
 	Nodes *NodeService
-	// Projects say which App Node a Project runs on.
-	Projects ProjectRepository
 	// Docker, Health, Router (its proxy), PublicIP and Certificates are
 	// the first Node's, which its adapter is built from; a nil PublicIP is
 	// unknown.
-	Docker       NodeDocker
-	Health       HealthChecker
-	Router       Router
-	PublicIP     interface{ IP() string }
-	Certificates Certificates
+	Docker        NodeDocker
+	Health        HealthChecker
+	Router        Router
+	PublicIP      interface{ IP() string }
+	Certificates  Certificates
+	ProjectStream ProjectStream
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
 	Log         *slog.Logger
@@ -103,8 +116,8 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
-		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
+		nodes:       deps.Nodes,
+		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates, projectStream: deps.ProjectStream},
 		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
@@ -137,26 +150,11 @@ func (a *AppNodes) PublicIP(ctx context.Context, id string) string {
 	return a.adapter(id).PublicIP(ctx)
 }
 
-// Project is the App Node the Project with ID projectID runs on, and its
-// Docker; see Docker.
-func (a *AppNodes) Project(ctx context.Context, projectID string) (domain.Node, NodeDocker, error) {
-	p, err := a.projects.GetProject(ctx, projectID)
-	if err != nil {
-		return domain.Node{}, NodeDocker{}, err
-	}
-	return a.Docker(ctx, p.NodeID)
-}
-
-// awaitProject is Project once its App Node's Node agent, when that Node
-// is an added one, is connected and runs Pantalan's version, saying in
-// logs what it waits for; see NodeService.awaitAgent.
-func (a *AppNodes) awaitProject(ctx context.Context, projectID string, logs io.Writer) (domain.Node, NodeDocker, error) {
-	p, err := a.projects.GetProject(ctx, projectID)
-	if err != nil {
-		return domain.Node{}, NodeDocker{}, err
-	}
-	if !domain.IsFirstNode(p.NodeID) {
-		n, err := a.nodes.Get(ctx, p.NodeID)
+// awaitDocker is Docker once the added App Node's Node agent is connected
+// and runs Pantalan's version; see NodeService.awaitAgent.
+func (a *AppNodes) awaitDocker(ctx context.Context, id string, logs io.Writer) (domain.Node, NodeDocker, error) {
+	if !domain.IsFirstNode(id) {
+		n, err := a.nodes.Get(ctx, id)
 		if err != nil {
 			return domain.Node{}, NodeDocker{}, err
 		}
@@ -165,7 +163,7 @@ func (a *AppNodes) awaitProject(ctx context.Context, projectID string, logs io.W
 			return domain.Node{}, NodeDocker{}, fmt.Errorf("%s can't be reached: %w", what, err)
 		}
 	}
-	return a.Docker(ctx, p.NodeID)
+	return a.Docker(ctx, id)
 }
 
 // Docker is App Node id, "" being the first Node, as it is stored, and
@@ -178,6 +176,9 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 	n, err := a.nodes.Get(ctx, id)
 	if err != nil {
 		return domain.Node{}, NodeDocker{}, err
+	}
+	if n.Role != domain.NodeRoleApp {
+		return domain.Node{}, NodeDocker{}, domain.InvalidField("node_id", fmt.Sprintf("%s is a Build Node", n.Name))
 	}
 	node, err := a.Reach(id)
 	if err != nil {
@@ -200,9 +201,10 @@ func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, image string
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
-	docker NodeDocker
-	health HealthChecker
-	router Router
+	docker        NodeDocker
+	health        HealthChecker
+	router        Router
+	projectStream ProjectStream
 	// routed is the hostnames the latest table has routes for: the ones
 	// ServeDomains may remove.
 	routed   map[string]bool
@@ -221,6 +223,13 @@ func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 
 func (n localNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
 	return (&net.Dialer{}).DialContext(ctx, "tcp", upstream)
+}
+
+func (n localNode) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
+	if n.projectStream == nil {
+		return nil, domain.ErrNotFound
+	}
+	return n.projectStream(ctx, project, container, port)
 }
 
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
@@ -343,6 +352,14 @@ func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
 		return err
 	}
 	return link.WaitHealthy(ctx, upstream)
+}
+
+func (n linkNode) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
+	link, err := n.appNodes.nodes.link(n.id)
+	if err != nil {
+		return nil, err
+	}
+	return link.StreamProject(ctx, project, container, port)
 }
 
 func (n linkNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {

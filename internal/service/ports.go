@@ -25,6 +25,7 @@ type AppRepository interface {
 	// Domains and creation time. It returns domain.ErrNotFound when there is
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
+	SetAppNode(ctx context.Context, appID, nodeID string) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
 	// domain.ErrNotFound when there is no such App.
 	SetAppEnv(ctx context.Context, id string, env map[string]string) error
@@ -179,6 +180,7 @@ type NodeLink interface {
 	// DialLoopback opens a connection to port on the Node's loopback, as
 	// DialDocker does.
 	DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error)
+	StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
 	// RelayRegistry has an added App Node's Node agent listen at addr, a
 	// free port of its Node's loopback, until ctx ends, and pass each
 	// request there on to Pantalan, for the Build Node's registry (see
@@ -330,6 +332,11 @@ type WebhookSender interface {
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
+	// CommitAppMove makes the destination live and assigned in the same write.
+	CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string, hostnames []string) error
+	MoveRetirements(ctx context.Context) (map[string][]string, error)
+	// SaveMoveRetirement records the remaining Domains; nil deletes the retirement.
+	SaveMoveRetirement(ctx context.Context, depID string, hostnames []string) error
 	GetDeployment(ctx context.Context, id string) (domain.Deployment, error)
 	ListDeployments(ctx context.Context, appID string) ([]domain.Deployment, error)
 	CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error)
@@ -448,6 +455,8 @@ type RegistryLogin struct {
 
 type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
+	// SetNetworkAlias replaces this container's alias on its Project bridge.
+	SetNetworkAlias(ctx context.Context, network, containerID, alias string) error
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
 	// Stop stops a container, given its ID or its name, waiting its

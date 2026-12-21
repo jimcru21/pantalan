@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useChangeSize, useNodeCapacity, useLinkedApps } from "@/api/databases";
+import { useChangeSize, useLinkedApps } from "@/api/databases";
 import { DatabaseStarting, DatabaseStopped } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
+import { useAppNodeCapacity } from "@/api/nodes";
 import { Modal } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
 import { Overcommit } from "@/components/overcommit";
@@ -18,7 +19,7 @@ import { SizeChoices, sizeBytes } from "@/databases/NewDatabaseDialog";
  * Backup or restore runs, and while the Database starts.
  */
 export function SizePanel({ db }: { db: Database }) {
-  const node = useNodeCapacity(db.project_id).data;
+  const node = useAppNodeCapacity(db.node_id).data;
   const change = useChangeSize(db.id);
   const linked = useLinkedApps(db);
   const [picked, setPicked] = useState<string>();

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -11,14 +12,14 @@ import (
 
 // Serving is where each App's Domains are served, and what follows when
 // that changes. A Domain is served on the App Node its App is live on,
-// or its Project's App Node when nothing is live. A stopped App still has
+// or its assigned App Node when nothing is live. A stopped App still has
 // a live Deployment, so it counts as live. Routes, Certificates and
 // managed DNS records all follow it, so an App moving to another App Node
 // keeps all three on the one serving it until it is live on the new one.
 //
 // Callers say what happened to an App: its Domains changed
-// (ChangeDomains), it went live (WentLive), it moved with nothing live
-// (Moved), or it was deleted (Deleted). Serving then updates the routes,
+// (ChangeDomains), it went live (WentLive), or it was deleted (Deleted).
+// Serving then updates the routes,
 // the Certificates and the DNS records, in that order. The routes change
 // the same way on every App Node: it is handed the table of all the
 // Domains it serves, in place of the one before (handOver). The
@@ -45,21 +46,22 @@ type Serving struct {
 	// apps is, by ID, the Apps as last read, which each App Node's table
 	// is worked out from (readApps). Guarded by changing.
 	apps map[string]domain.App
+	// retiring keeps the old public route until a Node move writes DNS.
+	// Guarded by changing.
+	retiring map[string]*moveRetirement
 }
 
 // ServingDeps is what Serving routes Domains with.
 type ServingDeps struct {
-	Apps AppRepository
-	// Projects says which App Node an App with nothing live is served on;
-	// nil serves those on the first Node.
-	Projects ProjectRepository
+	Apps        AppRepository
+	Deployments DeploymentRepository
 	// AppNodes reach the App Node whose proxy serves a Domain.
 	AppNodes *AppNodes
 	Log      *slog.Logger
 }
 
 func NewServing(deps ServingDeps) *Serving {
-	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}}
+	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}, retiring: map[string]*moveRetirement{}}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving
@@ -69,11 +71,11 @@ func (s *Serving) Follow(certs *CertificateService, dns *DNSService) {
 }
 
 // Node is the App Node app's Domains are served on.
-func (s *Serving) Node(ctx context.Context, app domain.App) string {
+func (s *Serving) Node(_ context.Context, app domain.App) string {
 	if live, ok := s.route(app.ID); ok {
 		return live.node
 	}
-	return projectNode(ctx, s.deps.Projects, app.ProjectID)
+	return cmp.Or(app.NodeID, domain.FirstNodeID)
 }
 
 // ChangeDomains stores a change to the Domains of the App with ID appID
@@ -117,6 +119,12 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bo
 	}
 	s.readApps(ctx, after)
 	s.handOver(ctx, s.Node(ctx, after)) // with nothing live too, for its Certificates
+	if r := s.retiring[appID]; r != nil {
+		s.releaseMoveDomains(ctx, appID, r, func(host string) bool {
+			dom, exists := domain.FindDomain(after.Domains, host)
+			return !exists || !dom.Enabled || dom.ManualDNSRecord
+		})
+	}
 	for _, b := range before.Domains {
 		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
 			if err := s.certs.Drop(ctx, after, b.Hostname); err != nil {
@@ -187,11 +195,16 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 	return hostnames, app, moved
 }
 
-// Moved has the DNS records and Certificates of app, moved to another
-// App Node's Project with nothing live and saved, follow it there (see
-// switchTo).
-func (s *Serving) Moved(ctx context.Context, app domain.App) {
-	s.switchTo(ctx, app)
+func (s *Serving) rebind(ctx context.Context, dep domain.Deployment, upstream string) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	live, ok := s.route(dep.AppID)
+	if !ok || live.deploymentID != dep.ID || live.upstream == upstream {
+		return
+	}
+	live.upstream = upstream
+	s.set(dep.AppID, live)
+	s.handOver(ctx, live.node)
 }
 
 // switchTo has app's DNS records, then its Certificates, follow it to the
@@ -215,6 +228,24 @@ func (s *Serving) switchTo(ctx context.Context, app domain.App) {
 	}
 }
 
+// ChangeAssignment moves Serving for an App with nothing live.
+func (s *Serving) ChangeAssignment(ctx context.Context, app domain.App, node string) error {
+	s.changing.Lock()
+	err := s.deps.Apps.SetAppNode(ctx, app.ID, node)
+	if err == nil {
+		before := s.Node(ctx, app)
+		app.NodeID = node
+		s.readApps(ctx, app)
+		s.handOver(ctx, node)
+		s.handOver(ctx, before)
+	}
+	s.changing.Unlock()
+	if err == nil {
+		s.switchTo(ctx, app)
+	}
+	return err
+}
+
 // Deleted stops serving app, being deleted: no Domain of its is routed
 // any more, then its Domains' Certificates and DNS records are deleted.
 // Its Deployments aren't needed for that: an App live nowhere has no
@@ -225,6 +256,10 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deploy
 	s.set(app.ID, liveRoute{})
 	s.readApps(ctx, app)
 	s.handOver(ctx, node)
+	if r := s.retiring[app.ID]; r != nil {
+		delete(s.retiring, app.ID)
+		s.handOver(ctx, liveAt(r.previous).node)
+	}
 	delete(s.apps, app.ID) // another App may take its hostnames
 	s.changing.Unlock()
 	for _, dom := range app.Domains {
@@ -245,6 +280,9 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	s.set(app.ID, now)
 	s.apps[app.ID] = app // just read: listing every App for each one would add up
 	s.handOver(context.Background(), now.node)
+	if r := s.retiring[app.ID]; r != nil {
+		s.handOver(context.Background(), liveAt(r.previous).node)
+	}
 }
 
 // Reached sends added App Node node, whose Node agent has connected, its
@@ -258,7 +296,9 @@ func (s *Serving) Reached(ctx context.Context, node string, refresh func(appID s
 		if err != nil {
 			s.deps.Log.Warn("look up upstream, keeping the stored one", "app", appID, "err", err)
 		} else if upstream != "" {
-			s.set(appID, liveRoute{node: node, upstream: upstream})
+			live, _ := s.route(appID)
+			live.upstream = upstream
+			s.set(appID, live)
 		}
 	}
 	s.readApps(ctx)

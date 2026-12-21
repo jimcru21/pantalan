@@ -139,6 +139,23 @@ describe("the DNS page", () => {
     );
   });
 
+  it("shows DNS guidance for the Serving Node, not the Project's legacy Node", async () => {
+    renderApp("/dns", {
+      api: dnsApi({
+        ...appsListApi([{ ...shop, node_id: "assigned", serving_node_id: "serving" }]),
+        "GET /api/v1/nodes": () =>
+          json([
+            anAppNode({ public_ip: "203.0.113.7" }),
+            anAppNode({ id: "assigned", public_ip: "203.0.113.8" }),
+            anAppNode({ id: "serving", public_ip: "203.0.113.9" }),
+          ]),
+      }),
+    });
+
+    const table = await screen.findByRole("table", { name: "Domains set by hand" });
+    expect(await within(table).findAllByText("203.0.113.9")).toHaveLength(2);
+  });
+
   it("opens a Zone's records, read from Cloudflare, with the Domain each is for", async () => {
     const { dialog } = await openExampleCom([kept, ns, mx]);
 

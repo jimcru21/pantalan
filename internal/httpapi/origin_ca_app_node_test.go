@@ -109,12 +109,47 @@ func TestMovingAnOriginCADomainSwitchesItsRecordOnceTheNewNodeHoldsItsCertificat
 	}
 }
 
+func TestAnAppNodeMoveKeepsServingUntilOriginCAIsInstalledOnTheDestination(t *testing.T) {
+	const host = "shop.example.com"
+	s := withCloudflare(t)
+	app := s.originDomain(host)
+	s.deployNow(app, "v1")
+	s.waitForCertificate(app, host, "issued")
+	node, _, agent := s.readyAppNode("destination")
+	agent.publicIP.set(nodeBIP)
+	s.backendOn(node)
+	if got := s.moveNode(app, node); got.status != http.StatusAccepted {
+		t.Fatalf("move = %d %q, want 202", got.status, got.body)
+	}
+	release := s.cloudflare.stick("SignOriginCertificate")
+	defer release()
+	done := s.runQueuedInBackground()
+	s.cloudflare.waitAsked(t)
+	s.wantServedOnFirstNode(host, originCA)
+	s.wantRecords(proxiedRecord("z1", "rec1", host))
+	if got := agent.request(host); got.status != http.StatusNotFound {
+		t.Errorf("destination before its Certificate = %d, want 404", got.status)
+	}
+	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if field(t, got, "pending_node_id") != node || field(t, got, "serving_public_ip") != publicIP {
+		t.Errorf("App before the destination Certificate = %q, want pending and still Serving at the old IP", got.body)
+	}
+
+	release()
+	<-done
+	s.waitPointing(map[string]string{host: nodeBIP})
+	agent.waitServes(host, http.StatusPermanentRedirect)
+	s.waitForRevoked("1")
+}
+
 func TestAnOriginCADomainWhoseNewNodeCantGetItsCertificateKeepsItsRecordAtTheOldNodeAndNotifies(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.originDomain("shop.example.com")
+	s.deployNow(app, "")
 	s.cloudflare.fail("Internal error")
 
-	s.moveToNodeB(app) // nothing live: at once
+	s.moveToNodeB(app)
+	s.runQueued()
 
 	s.waitForCertificate(app, "shop.example.com", "failed")
 	s.wantRecords(proxiedRecord("z1", "rec1", "shop.example.com"))
@@ -157,9 +192,7 @@ func TestAnOriginCADomainsRecordSwitchesOnlyOnceTheAppNodeItWentLiveOnHoldsItsCe
 			agent.publicIP.set(nodeBIP)
 			s.backendOn(node)
 			s.otherLiveOn(node)
-			if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", node), "shop"); got.status != http.StatusOK {
-				t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
-			}
+			s.queueLegacyNodeMove(app, node)
 			answer := cantBeAsked(agent)
 			s.runQueued() // live on node-b, which can't say whether it holds shop's Certificate
 

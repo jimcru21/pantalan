@@ -651,6 +651,18 @@ func (r *fakeRuntime) networkList() map[string]map[string]string {
 
 // Disconnect fails, as docker network disconnect does, when the
 // container isn't on the network.
+func (r *fakeRuntime) SetNetworkAlias(ctx context.Context, network, id, alias string) error {
+	if current, name := r.networkOf(id); current == network {
+		if name == alias {
+			return nil
+		}
+		if err := r.Disconnect(ctx, network, id); err != nil {
+			return err
+		}
+	}
+	return r.Connect(ctx, network, id, alias)
+}
+
 func (r *fakeRuntime) Disconnect(_ context.Context, network, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

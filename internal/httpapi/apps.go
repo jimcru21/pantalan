@@ -36,6 +36,9 @@ func (h *handler) listApps(w http.ResponseWriter, r *http.Request) {
 		facts := latest[app.ID]
 		app.RunState = facts.RunState
 		items[i] = AppListItem{App: appOf(app, app.State(facts.Newest, facts.HasLive)), Links: domain.Links(app, apps, dbs), LatestDeployment: facts.Newest}
+		if node := h.deps.Serving.Node(r.Context(), app); node != app.NodeID {
+			items[i].ServingNodeID = node
+		}
 	}
 	h.writeJSON(w, http.StatusOK, items)
 }
@@ -61,11 +64,10 @@ func (h *handler) getApp(w http.ResponseWriter, r *http.Request) {
 	out.DeploymentSummary = &current
 	servingNode := h.deps.Serving.Node(ctx, app)
 	out.ServingPublicIP = h.deps.AppNodes.PublicIP(ctx, servingNode)
-	if p, err := h.deps.Projects.Get(ctx, app.ProjectID); err == nil {
-		out.PublicIP = out.ServingPublicIP
-		if p.NodeID != servingNode {
-			out.PublicIP = h.deps.AppNodes.PublicIP(ctx, p.NodeID)
-		}
+	out.PublicIP = out.ServingPublicIP
+	if app.NodeID != servingNode {
+		out.ServingNodeID = servingNode
+		out.PublicIP = h.deps.AppNodes.PublicIP(ctx, app.NodeID)
 	}
 	h.writeJSON(w, http.StatusOK, out)
 }
@@ -79,8 +81,35 @@ func (h *handler) writeApp(w http.ResponseWriter, r *http.Request, status int, a
 		return
 	}
 	out := appOf(app, state)
-	out.PublicIP = h.publicIPOf(r.Context(), app.ProjectID)
+	out.PublicIP = h.deps.AppNodes.PublicIP(r.Context(), app.NodeID)
+	if node := h.deps.Serving.Node(r.Context(), app); node != app.NodeID {
+		out.ServingNodeID = node
+	}
 	h.writeJSON(w, status, out)
+}
+
+func (h *handler) moveApp(w http.ResponseWriter, r *http.Request) {
+	var req MoveAppRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	id := r.PathValue("id")
+	queued, err := h.deps.Deployer.MoveApp(r.Context(), id, req.NodeID)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	app, err := h.deps.Apps.Get(r.Context(), id)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	status := http.StatusOK
+	if queued {
+		status = http.StatusAccepted
+	}
+	h.writeApp(w, r, status, app)
 }
 
 // appAction answers the App, as GET does, once action on the App with

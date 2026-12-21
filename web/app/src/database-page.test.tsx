@@ -43,7 +43,7 @@ function databasePageApi(
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
     "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
-    "GET /api/v1/databases/capacity": () =>
+    [`GET /api/v1/nodes/${current.node_id}/capacity`]: () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 256 * 2 ** 20 }),
   };
   const set = (f: Partial<Database>) => (current = { ...current, ...f });
@@ -992,11 +992,17 @@ describe("changing the Size", () => {
   });
 
   it("greys out Sizes larger than the Node and warns when all Databases would exceed its memory", async () => {
-    const api = sizeApi({ size: "medium" });
-    api["GET /api/v1/databases/capacity"] = () =>
+    const api = sizeApi({ size: "medium", node_id: "remote" });
+    api["GET /api/v1/nodes"] = () =>
+      json<NodeListItem[]>([anAppNode(), anAppNode({ id: "remote", name: "Remote" })]);
+    api["GET /api/v1/nodes/remote/capacity"] = () =>
       json<NodeCapacity>({ cpus: 1, memory: 1.25 * GiB, committed_memory: 1 * GiB });
     const { user, sizes } = await openSettings(api);
 
+    expect(await screen.findByRole("link", { name: "Remote" })).toHaveAttribute(
+      "href",
+      "/nodes/remote",
+    );
     await waitFor(() => expect(sizes.getByRole("radio", { name: /^XLarge/ })).toBeDisabled());
     expect(sizes.getByRole("radio", { name: /^2XLarge/ })).toBeDisabled();
     expect(sizes.getByText(/larger than this Node are unavailable/)).toBeInTheDocument();

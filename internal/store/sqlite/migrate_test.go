@@ -415,6 +415,62 @@ func TestAFreshInstallAndAnUpgradeBothHaveTheNodePantalanIsInstalledOnAsTheOneAp
 	}
 }
 
+func TestUpgradeKeepsWorkloadAssignmentsSeparateFromLivePlacement(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	old, err := open(ctx, dir, releasedMigrations(t, 51))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO nodes (id, name, role) VALUES ('remote', 'node-b', 'app')`,
+		`INSERT INTO projects (id, name, node_id, created_at) VALUES
+			('local', 'Here', 'node', '2026-01-01T00:00:00.000000000Z'),
+			('legacy', 'Also here', '', '2026-01-01T00:00:00.000000000Z'),
+			('added', 'There', 'remote', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, port, created_at)
+			SELECT 'app-' || id, id, 'web', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 8080, created_at FROM projects`,
+		`INSERT INTO databases (id, project_id, name, internal_name, engine, version, size, username, database_name, password, state, created_at)
+			SELECT 'db-' || id, id, 'db', 'db', 'postgresql', '17', 'small', 'shop', 'shop', 'Secret123abc', 'running', created_at FROM projects`,
+		`INSERT INTO deployments (id, app_id, ref, status, node_id, container_id, upstream, created_at)
+			VALUES ('live', 'app-added', 'main', 'live', 'node', 'original-container', '127.0.0.1:8080', '2026-01-01T00:00:00.000000000Z')`,
+	} {
+		if _, err := old.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	for project, legacyNode := range map[string]string{"local": "node", "legacy": "", "added": "remote"} {
+		node := legacyNode
+		if node == "" {
+			node = "node"
+		}
+		app, err := s.GetApp(ctx, "app-"+project)
+		if err != nil || app.NodeID != node {
+			t.Errorf("%s: App on %q (%v), want assigned to %q", project, app.NodeID, err, node)
+		}
+		db, err := s.GetDatabase(ctx, "db-"+project)
+		if err != nil || db.NodeID != node || db.State != domain.DatabaseRunning || db.Password != "Secret123abc" {
+			t.Errorf("%s: Database on %q, state %q (%v), want assigned to %q and still running with its original credentials", project, db.NodeID, db.State, err, node)
+		}
+		p, err := s.GetProject(ctx, project)
+		if err != nil || p.ID != project || p.UploadLimitMB != 512 {
+			t.Errorf("%s: Project = %+v (%v), want its identity and Upload limit kept", project, p, err)
+		}
+	}
+	live, err := s.LiveDeployment(ctx, "app-added")
+	if err != nil || live.ID != "live" || live.NodeID != "node" || live.ContainerID != "original-container" || live.Upstream != "127.0.0.1:8080" {
+		t.Errorf("live Deployment after Upgrade = %+v (%v), want unchanged on the original Node", live, err)
+	}
+}
+
 func TestUpgradingToNodeNamesNamesEachAddedNodeByItsHostnameElseItsAddress(t *testing.T) {
 	dir := t.TempDir()
 	old, err := open(t.Context(), dir, releasedMigrations(t, 37))

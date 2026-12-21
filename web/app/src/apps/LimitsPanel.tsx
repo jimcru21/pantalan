@@ -1,4 +1,4 @@
-import { useNodeCapacity } from "@/api/databases";
+import { useAppNodeCapacity } from "@/api/nodes";
 import type { App } from "@/api/generated/httpapi";
 import { type Values } from "@/apps/AppFields";
 import { GroupPanel } from "@/apps/SettingsPanel";
@@ -14,7 +14,7 @@ const bytes = (mb: string) => (Number(mb) || 0) * 2 ** 20;
  * memory Limit would overcommit the Node.
  */
 export function LimitsPanel({ app, offline }: { app: App; offline: boolean }) {
-  const node = useNodeCapacity(app.project_id).data;
+  const node = useAppNodeCapacity(app.node_id).data;
   return (
     <GroupPanel
       app={app}

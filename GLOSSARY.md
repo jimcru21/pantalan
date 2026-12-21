@@ -39,7 +39,7 @@ Pantalan bringing what it runs on an added **Node** up to date: Docker's package
 _Avoid_: Docker upgrade, Node update
 
 **Public IP**:
-The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A Domain's DNS A record points at the Public IP of the App Node serving it: the one its App's **Project** runs on, except while a moved App is not yet live there, when it is the App Node it was live on.
+The IPv4 address the internet reaches an **App Node** at; each App Node has its own. A **Domain**'s DNS A record points at the Public IP of the App Node **Serving** it.
 _Avoid_: Node IP, server IP, external IP
 
 **Firewall**:
@@ -65,11 +65,11 @@ _Avoid_: Firewall, Dashboard login protection
 ### Apps
 
 **Project**:
-A named group of Apps that the Admin manages together, running with its **Databases** on one **App Node** picked when the Project is created and never changed. Every App belongs to exactly one Project and can move to another, but only to a Project on another App Node if it has no **Volumes**. Apps in the same Project reach each other by name; Apps in different Projects share no private network, though they can still reach each other through their public domains.
+A named group of **Apps** and **Databases** that the **Admin** manages together, with no **App Node** of its own. Its Apps can reach its Apps and Databases by their **Internal names**, even on different App Nodes, but share no private access with other Projects.
 _Avoid_: Workspace, stack, environment
 
 **App**:
-Something the Admin deploys from one **Source**, served at its **Domains** if it has any. An App with no Domain is private: only Apps in its Project reach it, by its **Internal name**. An App is not deployed, deploying, running, stopped or failed. It is running while it has a live **Deployment** the Admin hasn't stopped, and deploying or failed while it has none and its newest Deployment is on its way or failed; a newer Deployment on its way or failed leaves the state of an App that has a live one as it is. Stopping it keeps it stopped, across restarts of the **Node** too, until the Admin starts it or a new **Deployment** goes live; restarting it restarts its live Deployment's revision without a new Deployment.
+Something the Admin deploys from one **Source**, assigned to one **App Node** and belonging to exactly one **Project**. It can change Projects without changing Nodes, and can change Nodes only if it has no **Volumes**. It is served at its **Domains** if it has any; without one only Apps in its Project reach it, by its **Internal name**. An App is not deployed, deploying, running, stopped or failed. It is running while it has a live **Deployment** the Admin hasn't stopped, and deploying or failed while it has none and its newest Deployment is on its way or failed; a newer Deployment on its way or failed leaves the state of an App that has a live one as it is. Stopping it keeps it stopped, across restarts of the **Node** too, until the Admin starts it or a new **Deployment** goes live; restarting it restarts its live Deployment's revision without a new Deployment.
 _Avoid_: Service, application
 
 **Backup**:
@@ -77,7 +77,7 @@ A copy of one **Database**'s data taken at one moment, kept on the **Node** Pant
 _Avoid_: Snapshot, dump, export
 
 **Database**:
-A PostgreSQL, MariaDB or Redis server that Pantalan runs for a **Project**, created on its own and not from a **Source**. It keeps its data across restarts, unless it is a Redis one with **Persistence** off, and is starting, running, stopped or failed. Its name never changes and it never leaves its Project. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
+A PostgreSQL, MariaDB or Redis server that Pantalan runs for a **Project** on one **App Node**, created on its own and not from a **Source**. It keeps its data across restarts, unless it is a Redis one with **Persistence** off, and is starting, running, stopped or failed. Its name, Project and App Node never change. It has no **Domains** and no **Deployments**, and the Project's **Apps** reach it by its **Internal name**.
 _Avoid_: DB service, database app, template
 
 **Persistence**:
@@ -117,7 +117,7 @@ A public hostname that belongs to one **App** and either serves it or redirects 
 _Avoid_: Host, URL, route
 
 **Serving**:
-Where a **Domain** is served: the **App Node** its **App** is live on, or, while nothing is live, the one its **Project** is on. The Domain's route, **Certificate** and DNS record all follow it, so while an App moves to a Project on another App Node, its Domains stay on the one it is live on until it is live on the new one.
+Where a **Domain** is served: the **App Node** its **App** is live on, or, while nothing is live, the one assigned to the App. Its route, **Certificate** and DNS record stay on the original Node during an App move until the App is live on the new one.
 _Avoid_: Home node, current node, target node
 
 **Certificate**:
@@ -137,7 +137,7 @@ A Docker image an **App** is deployed from without a build, named by its referen
 _Avoid_: Docker provider, container image, prebuilt app
 
 **Internal name**:
-The name Apps in the same Project use to reach an App or a **Database**, derived from its name.
+The name **Apps** in the same **Project** use to reach an App or a **Database**, derived from its name and independent of its **App Node**.
 _Avoid_: Network name, alias, hostname
 
 **Link**:

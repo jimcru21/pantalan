@@ -17,11 +17,11 @@ func TestLatestDeploymentsPicksOneNewestDeploymentPerApp(t *testing.T) {
 	}
 	t.Cleanup(func() { s.Close() })
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	if err := s.CreateProject(ctx, domain.Project{ID: "p", Name: "Project", NodeID: "node", CreatedAt: at}); err != nil {
+	if err := s.CreateProject(ctx, domain.Project{ID: "p", Name: "Project", CreatedAt: at}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"web", "api", "idle"} {
-		if err := s.CreateApp(ctx, domain.App{ID: id, ProjectID: "p", Name: id, CreatedAt: at}); err != nil {
+		if err := s.CreateApp(ctx, domain.App{ID: id, ProjectID: "p", NodeID: "node", Name: id, CreatedAt: at}); err != nil {
 			t.Fatal(err)
 		}
 	}

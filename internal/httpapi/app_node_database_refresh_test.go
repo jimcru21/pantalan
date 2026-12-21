@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -202,7 +203,7 @@ func TestDatabaseWorkThatArrivesWhileItsAppNodesRefreshRunsOrWaitsIsRefusedAndCh
 
 			main := "/api/v1/databases/" + id
 			for _, a := range []struct{ desc, method, path, body string }{
-				{"create", http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "other")},
+				{"create", http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "other", "node_id", strconv.Quote(node))},
 				{"start a stopped one", http.MethodPost, "/api/v1/databases/" + stopped + "/start", ""},
 				{"start a failed one", http.MethodPost, "/api/v1/databases/" + failed + "/start", ""},
 				{"restart", http.MethodPost, main + "/restart", ""},
@@ -319,8 +320,8 @@ func TestDatabaseWorkThatFailsOrIsCutShortGivesItsShareOfItsAppNodeBack(t *testi
 			if got := s.changeSize(id, "xlarge"); got.status != http.StatusBadRequest {
 				s.t.Errorf("PUT a Size over node-b's = %d %q, want 400", got.status, got.body)
 			}
-			if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "other", "size", `"xlarge"`), withToken(adminToken)); got.status != http.StatusBadRequest {
-				s.t.Errorf("POST a Database over node-b's = %d %q, want 400", got.status, got.body)
+			if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "other", "size", `"xlarge"`, "node_id", strconv.Quote(s.appNodeID)), withToken(adminToken)); got.status != http.StatusBadRequest || field(s.t, got, "field") != "size" {
+				s.t.Errorf("POST a Database over node-b's = %d %q, want 400 about size", got.status, got.body)
 			}
 		},
 		"a password its engine refuses": func(s *seam, b *fakeRuntime, id string) {
@@ -367,7 +368,7 @@ func TestANodeRefreshThatFailsLetsDatabaseWorkGoOnAfterwards(t *testing.T) {
 
 func TestDatabasesOnPantalansNodeArentRefusedDuringAnAppNodesRefresh(t *testing.T) {
 	s := newSeam(t)
-	s.project() // on Pantalan's Node
+	s.appNodeID = "node"
 	_, _, agent := s.readyAppNode("node-b")
 	upgrade := s.startRefresh(agent)
 	defer close(upgrade.release)

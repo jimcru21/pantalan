@@ -175,6 +175,35 @@ func TestDeletingAProjectRemovesItsNetworkFirst(t *testing.T) {
 	})
 }
 
+func TestDeletingAnEmptyProjectCleansOnlyItsNetworksAcrossAppNodes(t *testing.T) {
+	s := newSeam(t)
+	remote, _, _ := s.readyAppNode("node-b")
+	obsolete := s.project()
+	other := s.createProject("Active")
+	for _, node := range []string{domain.FirstNodeID, remote} {
+		s.appNodeID = node
+		s.projectID = obsolete
+		disposable := s.createApp("unused-" + node)
+		s.deployNow(disposable, "")
+		s.projectID = other
+		s.deployNow(s.createApp("live-"+node), "")
+		if got := s.do(http.MethodDelete, "/api/v1/apps/"+disposable, "", withToken(adminToken)); got.status != http.StatusNoContent {
+			t.Fatalf("DELETE App on %s = %d %q, want 204", node, got.status, got.body)
+		}
+	}
+	if got := s.do(http.MethodDelete, "/api/v1/projects/"+obsolete, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE empty Project = %d %q, want 204", got.status, got.body)
+	}
+	for node, rt := range map[string]*fakeRuntime{domain.FirstNodeID: s.runtime, remote: s.appNode(remote)} {
+		networks := rt.networkList()
+		_, removed := networks["pantalan-"+obsolete]
+		_, kept := networks["pantalan-"+other]
+		if removed || !kept {
+			t.Errorf("networks on %s after deletion = %v, want only the active Project's network", node, networks)
+		}
+	}
+}
+
 func TestAProjectWithAppsKeepsItsNetwork(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")

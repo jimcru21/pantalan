@@ -11,6 +11,7 @@ import (
 type listedApp struct {
 	ID               string   `json:"id"`
 	ProjectID        string   `json:"project_id"`
+	NodeID           string   `json:"node_id"`
 	Name             string   `json:"name"`
 	InternalName     string   `json:"internal_name"`
 	Branch           string   `json:"branch"`
@@ -84,6 +85,9 @@ func TestTheAppsListCarriesEachAppsLatestDeploymentStatus(t *testing.T) {
 		byID[a.ID] = a
 	}
 
+	if a := byID[idle]; a.NodeID != "node" {
+		t.Errorf("the App with no Deployments is assigned to %q, want the first Node", a.NodeID)
+	}
 	if a := byID[idle]; a.LatestDeployment != nil {
 		t.Errorf("an App with no Deployments has latest_deployment %+v, want none", *a.LatestDeployment)
 	}

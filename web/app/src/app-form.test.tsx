@@ -9,12 +9,11 @@ import type {
   CreateAppRequest,
   ErrorResponse,
   GitHubConnection,
-  UpdatedApp,
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { anAppNode, overviewApi } from "@/test/node-fixtures";
 import {
   openAddChoice,
   openNewApp,
@@ -69,6 +68,58 @@ const fieldError = (status: number, field: string, error: string) => () =>
   json<ErrorResponse>({ error, field }, { status });
 
 describe("creating an App", () => {
+  it("preselects the sole available App Node, not a Build Node", async () => {
+    const { dialog } = await openNewApp({
+      ...noConnections,
+      "GET /api/v1/nodes": () =>
+        json([
+          anAppNode(),
+          anAppNode({ id: "build", name: "build", role: "build", can_place_app: false }),
+        ]),
+    });
+    const node = await within(dialog).findByLabelText("App Node");
+    expect(node).toHaveValue("node");
+    expect(within(node).queryByRole("option", { name: "build" })).not.toBeInTheDocument();
+  });
+
+  it("requires a choice of App Node and submits the selected assignment", async () => {
+    const node = anAppNode({ id: "b2", name: "node-2" });
+    const app = { ...created, node_id: "b2" };
+    const { dialog, user, calls } = await openNewApp({
+      ...noConnections,
+      ...appPageApi(app),
+      "GET /api/v1/nodes": () => json([anAppNode(), node]),
+      "GET /api/v1/nodes/b2/capacity": () =>
+        json({ cpus: 4, memory: 8 * 2 ** 30, committed_memory: 3 * 2 ** 30 }),
+      "POST /api/v1/apps": () => json<App>(app, { status: 201 }),
+    });
+    const d = within(dialog);
+    await fillIn(user, dialog);
+    const select = d.getByLabelText("App Node");
+    expect(select).toHaveValue("");
+    expect(d.getByRole("button", { name: "Create App" })).toBeDisabled();
+    await user.selectOptions(select, "b2");
+    expect(await d.findByText("4 CPU · 8.0 GiB of memory · 3.0 GiB committed")).toBeVisible();
+    await user.click(d.getByRole("button", { name: "Create App" }));
+    expect(await screen.findByRole("heading", { name: app.name })).toBeInTheDocument();
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toMatchObject({ node_id: "b2" });
+  });
+
+  it("shows the App's assigned Node by name in Settings", async () => {
+    const app = { ...created, node_id: "b2" };
+    renderApp(`/apps/${app.id}/settings`, {
+      api: {
+        ...appPageApi(app),
+        "GET /api/v1/nodes": () => json([anAppNode(), anAppNode({ id: "b2", name: "node-2" })]),
+      },
+    });
+    expect(await screen.findByRole("link", { name: "node-2" })).toHaveAttribute(
+      "href",
+      "/nodes/b2",
+    );
+  });
+
   it("opens a New App dialog over its Project's page, fetching nothing until then", async () => {
     const { user, calls } = renderApp("/projects/p1", {
       api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
@@ -193,6 +244,7 @@ describe("creating an App", () => {
     expect(posts.map((c) => c.path)).toEqual(["/api/v1/apps"]);
     expect(await posts[0]?.request.json()).toEqual({
       project_id: "p1",
+      node_id: "node",
       name: "shop",
       repo_url: "https://github.com/example/shop.git",
       branch: "release",
@@ -459,6 +511,7 @@ describe("editing an App", () => {
     expect(names).toEqual([
       "Live Deployment", // the page's header, on every tab
       "General",
+      "App Node",
       "Source",
       "Build",
       "Port",
@@ -588,7 +641,9 @@ describe("an App's Limits", () => {
     ...appPageApi(a, []),
     ...projectsListApi([aProject()]),
     ...noConnections,
-    ...(capacity && { "GET /api/v1/databases/capacity": () => json<NodeCapacity>(capacity) }),
+    ...(capacity && {
+      [`GET /api/v1/nodes/${a.node_id}/capacity`]: () => json<NodeCapacity>(capacity),
+    }),
   });
   async function openLimits(api: Api) {
     const view = renderApp("/apps/app7/settings", { api });
@@ -666,7 +721,7 @@ describe("an App's Limits", () => {
 
   it("warn, without refusing, when Databases and Apps would get more memory than the Node has", async () => {
     // 1.5 GiB committed, 256 MB of it this App's own Limit.
-    const limited = { ...app, memory_limit_mb: 256 };
+    const limited = { ...app, node_id: "b2", memory_limit_mb: 256 };
     const { user, p } = await openLimits(
       limitsApi(limited, { cpus: 8, memory: 2 * 2 ** 30, committed_memory: 1536 * MiB }),
     );
@@ -748,9 +803,9 @@ describe("an App's General", () => {
     ]);
   });
 
-  it("moves the App to another Project with the same save", async () => {
+  it("changes Projects without offering to move its Node or change its Domains", async () => {
     const sent: { body?: unknown } = {};
-    const { user, p } = await openGeneral({
+    const { user, p, calls } = await openGeneral({
       ...generalApi(),
       ...saving(sent),
       "GET /api/v1/projects/p2": () => json<Project>(aProject({ id: "p2", name: "staging" })),
@@ -759,31 +814,16 @@ describe("an App's General", () => {
     await user.selectOptions(await p.findByRole("combobox", { name: "Project" }), "staging");
     await user.click(p.getByRole("button", { name: "Save General" }));
 
-    expect(await p.findByRole("status")).toHaveTextContent("Saved");
+    expect(p.getByText(/Changing Projects switches private access/)).toBeVisible();
+    expect(await p.findByRole("status")).toHaveTextContent(/^Saved\.$/);
     expect(sent.body).toMatchObject({ project_id: "p2", name: "shop", port: 3000 });
+    expect(sent.body).not.toHaveProperty("node_id");
+    expect(calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([
+      "/api/v1/apps/app7",
+    ]);
     expect(await screen.findByRole("link", { name: "staging" })).toHaveAttribute(
       "href",
       "/projects/p2",
-    );
-  });
-
-  it("warns to point the Domains' A records at the new App Node after a move to it", async () => {
-    const { user, p } = await openGeneral({
-      ...generalApi(),
-      "GET /api/v1/projects/p2": () => json<Project>(aProject({ id: "p2", name: "staging" })),
-      "PUT /api/v1/apps/app7": async (req) =>
-        json<UpdatedApp>({
-          ...app,
-          ...((await req.json()) as AppSettings),
-          moved_to_public_ip: "203.0.113.20",
-        } as UpdatedApp),
-    });
-
-    await user.selectOptions(await p.findByRole("combobox", { name: "Project" }), "staging");
-    await user.click(p.getByRole("button", { name: "Save General" }));
-
-    expect(await p.findByRole("status")).toHaveTextContent(
-      "Saved. The App now runs on another App Node: point its Domains' DNS A records at 203.0.113.20.",
     );
   });
 
@@ -804,6 +844,8 @@ describe("an App's General", () => {
     expect(await p.findByText("staging already has an App named shop")).toBeVisible();
     expect(project).toHaveAttribute("aria-invalid", "true");
     expect(project).toHaveValue("p2");
+    expect(screen.getByRole("link", { name: /^Shop$/ })).toHaveAttribute("href", "/projects/p1");
+    expect(p.getByRole("status")).toBeEmptyDOMElement();
     expect(p.queryByRole("alert")).not.toBeInTheDocument();
   });
 

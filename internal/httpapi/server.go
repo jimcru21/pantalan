@@ -104,6 +104,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
+	api.HandleFunc("GET /api/v1/nodes/{id}/capacity", h.nodeCapacity)
 	api.HandleFunc("GET /api/v1/nodes/{id}/ssh/protection", h.nodeSSHProtection(domain.SSHProtectionRead))
 	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/"+string(domain.SSHProtectionEnable), h.nodeSSHProtection(domain.SSHProtectionEnable))
 	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/"+string(domain.SSHProtectionDisable), h.nodeSSHProtection(domain.SSHProtectionDisable))
@@ -154,6 +155,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/apps/{id}/log/stream", h.streamAppLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/stats", h.appStats)
 	api.HandleFunc("GET /api/v1/apps/{id}/usage", h.appUsage)
+	api.HandleFunc("POST /api/v1/apps/{id}/move", h.moveApp)
 	api.HandleFunc("POST /api/v1/apps/{id}/stop", h.appAction(h.deps.Deployer.StopApp))
 	api.HandleFunc("POST /api/v1/apps/{id}/start", h.appAction(h.deps.Deployer.StartApp))
 	api.HandleFunc("POST /api/v1/apps/{id}/restart", h.appAction(h.deps.Deployer.RestartApp))
@@ -161,7 +163,6 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/deployments/{id}/logs", h.deploymentLogs)
 	api.HandleFunc("GET /api/v1/databases", h.listDatabases)
 	api.HandleFunc("POST /api/v1/databases", h.createDatabase)
-	api.HandleFunc("GET /api/v1/databases/capacity", h.databaseCapacity)
 	api.HandleFunc("GET /api/v1/databases/{id}", h.getDatabase)
 	api.HandleFunc("GET /api/v1/databases/{id}/connection", h.databaseConnection)
 	api.HandleFunc("GET /api/v1/databases/{id}/storage", h.databaseStorage)
@@ -244,6 +245,7 @@ func NewHandler(deps Deps) http.Handler {
 	// secret opens nothing else.
 	mux.Handle("GET "+NodeAgentPath, deps.NodeAgents)
 	mux.Handle(NodeAgentPath+"/registry/", deps.NodeAgents)
+	mux.Handle("POST "+NodeAgentPath+"/private", deps.NodeAgents)
 	// Authenticated by HMAC signature, not the admin token.
 	mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
 	// No other path under /webhooks/ is a Dashboard page.

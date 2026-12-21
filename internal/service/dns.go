@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -101,9 +102,10 @@ func (s *DNSService) Recover(ctx context.Context) error {
 	return s.keepEach(ctx, func(app domain.App, d domain.Domain) {
 		switch {
 		case d.ManualDNSRecord:
-		case s.appNodes.PublicIP(ctx, s.serving.Node(ctx, app)) != "":
+		case s.appNodes.PublicIP(ctx, s.serving.Node(ctx, app)) != "" &&
+			(!waitsForCertificate(d) || s.serving.certs.servesOn(s.serving.Node(ctx, app), d.Hostname)):
 			s.Keep(ctx, d.Hostname)
-		case s.marked(ctx, d.Hostname):
+		case s.serving.holdsDomain(app.ID, d.Hostname) || s.marked(ctx, d.Hostname):
 			s.set(d.Hostname, &domain.DNSRecord{Status: domain.DNSRecordManaged})
 		}
 	})
@@ -176,7 +178,7 @@ func (s *DNSService) Conflict(ctx context.Context, app domain.App, hostname stri
 // after the one before, 0 for none; a retry points it at the App Node
 // serving it then. Call it with s.writing held.
 func (s *DNSService) keepAfter(ctx context.Context, hostname string, delay time.Duration, replace bool) {
-	r, err := s.keep(ctx, hostname, replace)
+	r, node, held, err := s.keep(ctx, hostname, replace)
 	if err != nil {
 		s.log.Warn("keep a Domain's DNS record", "hostname", hostname, "err", err)
 		s.fail(hostname, delay, "can't keep its DNS record pointing at its Public IP", err, func(delay time.Duration) {
@@ -185,35 +187,39 @@ func (s *DNSService) keepAfter(ctx context.Context, hostname string, delay time.
 		return
 	}
 	s.set(hostname, r)
+	if !held {
+		s.serving.dnsSettled(context.WithoutCancel(ctx), hostname, node)
+	}
 }
 
-// keep is how hostname's record stands once kept; nil when it is the
-// Admin's, as is that of a Domain no App has.
-func (s *DNSService) keep(ctx context.Context, hostname string, replace bool) (*domain.DNSRecord, error) {
-	app, _, err := appWithDomain(ctx, s.apps, hostname)
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil, nil
+// keep returns the record's state, the Node it was synced to, and whether
+// a managed A record still points away from that Node due to a conflict.
+func (s *DNSService) keep(ctx context.Context, hostname string, replace bool) (_ *domain.DNSRecord, node string, held bool, err error) {
+	app, dom, err := appWithDomain(ctx, s.apps, hostname)
+	if errors.Is(err, domain.ErrNotFound) || err == nil && dom.ManualDNSRecord {
+		return nil, "", false, nil
 	} else if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
-	p, ok, err := s.plan(ctx, s.serving.Node(ctx, app), hostname)
+	node = s.serving.Node(ctx, app)
+	p, ok, err := s.plan(ctx, node, hostname)
 	if !ok || err != nil {
-		return nil, err
+		return nil, node, false, err
 	}
 	if len(p.conflicts) > 0 && !replace {
-		return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(p.conflicts)}, nil
+		return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(p.conflicts)}, node, p.managedElsewhere, nil
 	}
 	for _, r := range p.conflicts {
 		if err := s.cloudflare.DeleteRecord(ctx, p.conn.Token, p.zone.ID, r.ID); err != nil {
-			return nil, err
+			return nil, node, false, err
 		}
 	}
 	if !p.inSync {
 		if err := s.cloudflare.WriteRecord(ctx, p.conn.Token, p.zone.ID, p.id, hostname, p.ip, p.proxied); err != nil {
-			return nil, err
+			return nil, node, false, err
 		}
 	}
-	return &domain.DNSRecord{Status: domain.DNSRecordManaged}, nil
+	return &domain.DNSRecord{Status: domain.DNSRecordManaged}, node, false, nil
 }
 
 // dnsPlan is how the records of a Domain stand against the A record
@@ -226,8 +232,9 @@ type dnsPlan struct {
 	proxied bool
 	// id is the A record to overwrite, marked or already at ip; "" for a
 	// new one. inSync is true when a marked one is as it should be.
-	id     string
-	inSync bool
+	id               string
+	inSync           bool
+	managedElsewhere bool
 	// conflicts are the records only the Admin may have replaced: another
 	// A record, a CNAME or an AAAA one.
 	conflicts []CloudflareRecord
@@ -257,6 +264,7 @@ func (s *DNSService) plan(ctx context.Context, node, hostname string) (dnsPlan, 
 			continue
 		}
 		p.id = cmp.Or(p.id, r.ID)
+		p.managedElsewhere = p.managedElsewhere || r.Managed && r.Content != p.ip
 		p.inSync = p.inSync || r.Managed && r.Content == p.ip && r.Proxied == p.proxied
 	}
 	return p, true, nil
@@ -307,6 +315,7 @@ func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string
 			return err
 		}
 		s.set(name, nil)
+		s.serving.dnsSettled(context.WithoutCancel(ctx), name, "")
 	}
 	return nil
 }
@@ -359,8 +368,12 @@ func (s *DNSService) Forget() {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	names := slices.Collect(maps.Keys(s.records))
 	clear(s.records)
+	s.mu.Unlock()
+	for _, name := range names {
+		s.serving.dnsSettled(context.Background(), name, "")
+	}
 }
 
 // Changed returns the change of the records of an App's Domains,
@@ -478,7 +491,9 @@ func (s *DNSService) dropAfter(ctx context.Context, hostname string, delay time.
 		s.fail(hostname, delay, "was removed, but its DNS record can't be deleted", err, func(delay time.Duration) {
 			s.dropAfter(context.Background(), hostname, delay)
 		})
+		return
 	}
+	s.serving.dnsSettled(context.WithoutCancel(ctx), hostname, "")
 }
 
 // fail turns hostname's record failed with err, notifies that hostname

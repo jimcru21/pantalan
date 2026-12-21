@@ -7,6 +7,21 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Upgrading from 0.14.1
+
+- Projects no longer pick an App Node. Existing Apps and Databases keep
+  their assignments and live Deployments; Upgrade does not move them.
+- API clients should stop sending or reading `node_id` on Projects.
+  Choose `node_id` when creating an App or Database if more than one App
+  Node is eligible. Read that Node's capacity at
+  `GET /api/v1/nodes/{id}/capacity` instead of the Project capacity route.
+- `PUT /api/v1/apps/{id}` changes the App's Project without changing its
+  Node and no longer returns `moved_to_public_ip`. To move an App
+  without Volumes, use `POST /api/v1/apps/{id}/move` with `node_id`.
+  A deployed App moves its live revision in a Deployment and a stopped
+  App stays stopped. Check `pending_node_id` and `serving_node_id` on the
+  App to distinguish its destination and the Node currently Serving it.
+
 ## [0.14.1] - 2026-12-21
 
 Store new Database Backups in an S3-compatible bucket without moving

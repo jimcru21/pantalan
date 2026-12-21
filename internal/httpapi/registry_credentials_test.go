@@ -17,8 +17,8 @@ import (
 // username and password, and returns its ID.
 func (s *seam) privateImageApp(name, image, username, password string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"build_type":"image","image":%q,"registry_username":%q,"registry_password":%q}`,
-		s.project(), name, image, username, password)
+	body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"build_type":"image","image":%q,"registry_username":%q,"registry_password":%q}`,
+		s.project(), s.assignedAppNode(), name, image, username, password)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create private Image App %s = %d %q, want 201", name, got.status, got.body)

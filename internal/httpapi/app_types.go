@@ -14,25 +14,23 @@ type App struct {
 	State        domain.AppState `json:"state" tstype:"domain.AppState"`
 	InternalName string          `json:"internal_name"`
 	EnvNames     []string        `json:"env_names"`
-	// PublicIP is that of the App Node the App's Project is on, which its
-	// Domains' A records must point at; missing while it is unknown, and
-	// in the list of Apps.
+	// PublicIP is that of the assigned App Node; missing when unknown
+	// and in the list. Domains use ServingPublicIP.
 	PublicIP string `json:"public_ip,omitempty"`
+	// ServingNodeID is present only when Serving differs from the assignment.
+	ServingNodeID string `json:"serving_node_id,omitempty"`
 	// DeploymentSummary and ServingPublicIP are supplied by GET of one App.
 	DeploymentSummary *domain.AppDeployments `json:"deployment_summary,omitempty" tstype:"domain.AppDeployments"`
 	ServingPublicIP   string                 `json:"serving_public_ip,omitempty"`
 }
 
-func appOf(a domain.App, state domain.AppState) App {
-	return App{App: a, State: state, InternalName: domain.InternalName(a.Name), EnvNames: domain.EnvNames(a.Env)}
+// MoveAppRequest chooses another App Node in the same Project.
+type MoveAppRequest struct {
+	NodeID string `json:"node_id"`
 }
 
-// UpdatedApp is the answer to PUT /api/v1/apps/{id}: the App, and when
-// the edit moved it to a Project on another App Node, that Node's Public
-// IP, which its Domains' A records must now point at ("" while unknown).
-type UpdatedApp struct {
-	App             `tstype:",extends"`
-	MovedToPublicIP string `json:"moved_to_public_ip,omitempty"`
+func appOf(a domain.App, state domain.AppState) App {
+	return App{App: a, State: state, InternalName: domain.InternalName(a.Name), EnvNames: domain.EnvNames(a.Env)}
 }
 
 // AppListItem is one row of GET /api/v1/apps: the App, and its newest

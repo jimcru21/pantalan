@@ -277,7 +277,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `POST` | `/apps/{id}/stop`, `/start`, `/restart` | Stop the live container (it stays stopped across restarts of Pantalan), start it again, or restart it with no new Deployment |
 | `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
 | `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
-| `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL, MariaDB or Redis one at a Size (Redis takes `persistence`, `true` or `false`, fixed from then on, and no `username` or `database_name`); `/databases/capacity` says which Sizes the Node fits |
+| `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL, MariaDB or Redis one at a Size. Set `node_id` to an eligible App Node, or omit it when only one is eligible. The assignment cannot change. Redis takes `persistence` (fixed at creation) and no `username` or `database_name`. |
 | `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats`, `/usage?range=` and `/log/stream` under it read its Connection URL, disk use, usage now, Usage history (as an App's, with open connections (highest) and data size (last) per group, and its Size's `max_connections`) and Database Log |
 | `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password |
 | `PUT` | `/databases/{id}/size`, `/backup-schedule` | Change its Size, or its daily Backup and how many to keep (not a Redis one's: it has no Backups) |

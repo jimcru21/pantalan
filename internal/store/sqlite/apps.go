@@ -22,28 +22,35 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id`
 
 // selectApps reads appColumns, out_of_memory_at, which only
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
-const selectApps = `SELECT ` + appColumns + `, out_of_memory_at, run_state FROM apps`
+const selectApps = `SELECT ` + appColumns + `, out_of_memory_at, run_state,
+	COALESCE((SELECT move_node_id FROM deployments WHERE app_id = apps.id AND move_node_id != ''
+		AND status IN ('queued', 'building', 'starting')), '') FROM apps`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?
+		WHERE ?18 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?18 AND role = 'app')`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, env,
-		formatTime(app.CreatedAt), domain.InternalName(app.Name))
+		formatTime(app.CreatedAt), app.NodeID, domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, domain.InvalidField("node_id", fmt.Sprintf("no App Node has ID %s", app.NodeID)))
 }
 
 // UpdateApp writes the settings columns only, so env vars, Domains and
@@ -64,6 +71,19 @@ func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 		return err
 	}
 	return touchedRow(res, appNotFound(app.ID))
+}
+
+func (s *Store) SetAppNode(ctx context.Context, appID, nodeID string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET node_id = ?2 WHERE id = ?1
+		AND EXISTS (SELECT 1 FROM nodes WHERE id = ?2 AND role = 'app' AND state = 'ready')`, appID, nodeID)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, unavailableAppNode(nodeID))
+}
+
+func unavailableAppNode(nodeID string) error {
+	return domain.InvalidField("node_id", fmt.Sprintf("App Node %s is no longer available", nodeID))
 }
 
 // SetAppEnv replaces the env vars of the App with ID id.
@@ -325,6 +345,22 @@ func (s *Store) domains(ctx context.Context, where string, args ...any) (map[str
 	return byApp, rows.Err()
 }
 
+// AppNodeInProject reports whether an assignment or live Deployment
+// makes the Node a participant in the Project's private network.
+func (s *Store) AppNodeInProject(ctx context.Context, node, project string) (bool, error) {
+	var member bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM apps WHERE project_id = ?1 AND COALESCE(NULLIF(node_id, ''), 'node') = ?2
+		UNION ALL SELECT 1 FROM databases WHERE project_id = ?1 AND node_id = ?2
+		UNION ALL SELECT 1 FROM apps JOIN deployments ON apps.id = deployments.app_id
+		WHERE apps.project_id = ?1 AND (
+			(deployments.status = 'live' AND COALESCE(NULLIF(deployments.node_id, ''), 'node') = ?2)
+			OR (deployments.move_node_id = ?2 AND deployments.status IN ('queued', 'building', 'starting'))
+		)
+	)`, project, node).Scan(&member)
+	return member, err
+}
+
 func (s *Store) ListApps(ctx context.Context) ([]domain.App, error) {
 	return s.queryApps(ctx, selectApps+` ORDER BY created_at, id`)
 }
@@ -389,7 +425,7 @@ func scanApp(row scanner) (domain.App, error) {
 		runState  string
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &outOfMem, &runState); err != nil {
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &outOfMem, &runState, &app.PendingNodeID); err != nil {
 		return domain.App{}, err
 	}
 	app.BuildType, app.RunState = domain.BuildType(buildType), domain.AppRunState(runState)

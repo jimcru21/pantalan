@@ -50,7 +50,8 @@ type Deployment struct {
 	BuildStage     string    `json:"build_stage,omitempty"`
 
 	// NodeID is the App Node it runs on, "" until it starts running.
-	NodeID string `json:"node_id,omitempty"`
+	NodeID     string `json:"node_id,omitempty"`
+	MoveNodeID string `json:"-"`
 }
 
 // AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.

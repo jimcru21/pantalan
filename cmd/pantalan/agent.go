@@ -62,9 +62,31 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	if role == string(domain.NodeRoleApp) {
+		a.ProjectStream = nodeinfo.DialProject(docker)
+		if err := a.ServePrivateRelays(ctx, nodelink.RelaySocketDir); err != nil {
+			fmt.Fprintln(inv.stdio.Err, "pantalan: serve private App endpoints:", err)
+			return 1
+		}
 		serveDomains(ctx, a)
 	}
 	a.Run(ctx)
+	return 0
+}
+
+func privateRelayCmd(ctx context.Context, inv invocation) int {
+	var err error
+	switch {
+	case len(inv.args) == 4 && inv.args[0] == "check":
+		err = nodelink.CheckPrivateRelay(ctx, inv.args[1], inv.args[2], inv.args[3])
+	case len(inv.args) == 3:
+		err = nodelink.RunPrivateRelay(ctx, inv.args[0], inv.args[1], inv.args[2])
+	default:
+		return 2
+	}
+	if err != nil && ctx.Err() == nil {
+		fmt.Fprintln(inv.stdio.Err, "pantalan:", err)
+		return 1
+	}
 	return 0
 }
 

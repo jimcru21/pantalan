@@ -1,11 +1,70 @@
 package httpapi_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDatabasesChooseTheirOwnAppNode(t *testing.T) {
+	s := newSeam(t)
+	project := s.project()
+	build, _ := s.addBuildNode()
+	offline, _ := s.addAppNode()
+	remote, _, _ := s.readyAppNode("node-b")
+	create := func(project, name, node, size string) response {
+		nodeField := ""
+		if node != "" {
+			nodeField = fmt.Sprintf("%q", node)
+		}
+		return s.do(http.MethodPost, "/api/v1/databases",
+			databaseBody(project, name, "node_id", nodeField, "size", fmt.Sprintf("%q", size)), withToken(adminToken))
+	}
+	for name, target := range map[string]string{"ambiguous": "", "unknown": "unknown", "build": build, "offline": offline} {
+		got := create(project, name, target, "small")
+		if got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" {
+			t.Errorf("create on %s = %d %q, want 400 about node_id", name, got.status, got.body)
+		}
+	}
+	left := create(project, "Local", "node", "small")
+	right := create(project, "Remote", remote, "medium")
+	other := create(s.createProject("Other"), "Other DB", remote, "small")
+	for _, c := range []struct {
+		got  response
+		node string
+	}{{left, "node"}, {right, remote}, {other, remote}} {
+		if c.got.status != http.StatusCreated || field(t, c.got, "node_id") != c.node {
+			t.Fatalf("create Database = %d %q, want assigned to %s", c.got.status, c.got.body, c.node)
+		}
+	}
+	id := field(t, right, "id").(string)
+	path := "/api/v1/databases/" + id
+	if got := s.do(http.MethodPut, path+"/size", `{"size":"large","node_id":"node"}`, withToken(adminToken)); got.status != http.StatusBadRequest {
+		t.Errorf("attempt to move the Database = %d %q, want 400", got.status, got.body)
+	}
+	if got := s.waitForDatabase(id); field(t, got, "node_id") != remote || field(t, got, "size") != "medium" || field(t, got, "state") != "running" {
+		t.Errorf("Database after refused move = %q, want running on node-b at its original Size", got.body)
+	}
+	for node, want := range map[string]float64{"node": 256 << 20, remote: 768 << 20} {
+		got := s.get("/api/v1/nodes/"+node+"/capacity", withToken(adminToken))
+		if got.status != http.StatusOK || field(t, got, "committed_memory") != want {
+			t.Errorf("capacity on %s = %d %q, want %v bytes committed", node, got.status, got.body, want)
+		}
+	}
+	if got := s.removeNode(remote); got.status != http.StatusConflict || !strings.Contains(got.body, "Database") {
+		t.Errorf("remove App Node with only Databases = %d %q, want 409 naming a Database", got.status, got.body)
+	}
+	for _, r := range []response{right, other} {
+		if got := s.do(http.MethodDelete, "/api/v1/databases/"+field(t, r, "id").(string), "", withToken(adminToken)); got.status != http.StatusNoContent {
+			t.Fatalf("delete Database = %d %q, want 204", got.status, got.body)
+		}
+	}
+	if got := s.removeNode(remote); got.status != http.StatusNoContent {
+		t.Errorf("remove App Node after deleting its Databases = %d %q, want 204", got.status, got.body)
+	}
+}
 
 // Databases in a Project on an added App Node run in that Node's Docker,
 // reached through its Node agent's link; their Backups are kept on the
@@ -21,6 +80,11 @@ func TestADatabaseInAProjectOnAnAddedAppNodeRunsThereOnTheProjectsNetworkUnderIt
 	}
 
 	id := s.runningDatabaseID("Shop DB")
+	for _, path := range []string{"/api/v1/apps/" + web, "/api/v1/databases/" + id} {
+		if got := s.get(path, withToken(adminToken)); got.status != http.StatusOK || field(t, got, "node_id") != node {
+			t.Errorf("GET %s = %d %q, want assigned to %s", path, got.status, got.body, node)
+		}
+	}
 
 	b := s.appNode(node)
 	c, ok := b.databaseContainer(id)
@@ -45,7 +109,7 @@ func TestADatabaseInAProjectOnAnAddedAppNodeRunsThereOnTheProjectsNetworkUnderIt
 func TestStopStartSizePasswordAndDeleteWorkOnADatabaseOnAnAddedAppNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
-	s.onNode(node)
+	s.appNodeID = node
 	b := s.appNode(node)
 	b.nodeHas(1, 1<<30)
 	id := s.runningDatabaseID("main")
@@ -95,7 +159,7 @@ func TestStopStartSizePasswordAndDeleteWorkOnADatabaseOnAnAddedAppNode(t *testin
 func TestBackupsOfADatabaseOnAnAddedAppNodeAreKeptOnTheFirstNodeAndRestoredThere(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
-	s.onNode(node)
+	s.appNodeID = node
 	b := s.appNode(node)
 	id := s.runningDatabaseID("main")
 	tick(s.backupTicks)
@@ -141,8 +205,10 @@ func TestADatabaseOnAnAppNodeThatCantBeReachedRefusesItsActionsAtOnceAndAMissedS
 	s.nodeInList(node, `{"id":"`+node+`","status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
 
 	const reason = "the App Node node-b can't be reached: its Node agent isn't connected"
+	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "other", "node_id", fmt.Sprintf("%q", node)), withToken(adminToken)); got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" || !strings.Contains(got.body, reason) {
+		t.Errorf("create on an unreachable App Node = %d %q, want 400 about node_id naming node-b", got.status, got.body)
+	}
 	for _, a := range []struct{ desc, method, path, body string }{
-		{"create a Database", http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "other")},
 		{"stop", http.MethodPost, "/api/v1/databases/" + id + "/stop", ""},
 		{"restart", http.MethodPost, "/api/v1/databases/" + id + "/restart", ""},
 		{"change the Size", http.MethodPut, "/api/v1/databases/" + id + "/size", `{"size":"medium"}`},

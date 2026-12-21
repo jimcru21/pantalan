@@ -25,7 +25,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	}
 	want := map[string]any{
 		"name": "shop", "repo_url": "https://example.test/acme/shop.git", "branch": "release",
-		"build_type": "dockerfile", "port": 3000.0,
+		"build_type": "dockerfile", "port": 3000.0, "node_id": "node",
 	}
 	for path, v := range want {
 		if field(t, got, path) != v {
@@ -63,6 +63,7 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 	}
 	id := field(t, created, "id").(string)
 	createdAt := field(t, created, "created_at")
+	nodeID := field(t, created, "node_id").(string)
 
 	got := s.do(http.MethodPut, "/api/v1/apps/"+id,
 		`{"project_id":"`+s.project()+`","name":"store","repo_url":"https://example.test/acme/store.git","branch":"release","build_type":"dockerfile","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod"}`,
@@ -70,7 +71,7 @@ func TestAnUpdateChangesTheSettingsAndKeepsTheIDCreationTimeAndEnv(t *testing.T)
 
 	want := `{"id":"` + id + `","project_id":"` + s.project() + `","name":"store","internal_name":"store","repo_url":"https://example.test/acme/store.git","branch":"release",` +
 		`"build_type":"dockerfile","image":"","registry_username":"","port":8080,"dockerfile_path":"web/Dockerfile","docker_context":".","build_stage":"prod",` +
-		`"cpu_limit":null,"memory_limit_mb":null,"state":"not_deployed",` +
+		`"cpu_limit":null,"memory_limit_mb":null,"state":"not_deployed","node_id":` + asJSON(t, nodeID) + `,` +
 		`"domains":[],"volumes":[],"env_names":["DATABASE_URL"],"created_at":` + asJSON(t, createdAt)
 	assertJSON(t, "PUT /api/v1/apps/{id}", got, http.StatusOK, want+`}`)
 	assertJSON(t, "GET the updated App", s.get("/api/v1/apps/"+id, withSession(session)), http.StatusOK,

@@ -137,6 +137,32 @@ func (s *Store) SetNodeRefresh(ctx context.Context, id string, at time.Time, ver
 // Pantalan is installed on is never deleted.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var app string
+		if err := tx.QueryRowContext(ctx, `SELECT apps.name FROM deployments JOIN apps ON apps.id = deployments.app_id
+			WHERE (deployments.move_node_id = ?1 OR deployments.node_id = ?1)
+			AND deployments.status IN ('queued', 'building', 'starting') LIMIT 1`, id).Scan(&app); err == nil {
+			return fmt.Errorf("%w: this App Node is the pending destination of App %s", domain.ErrConflict, app)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT name FROM apps WHERE node_id = ?1
+			UNION ALL SELECT apps.name FROM apps JOIN deployments ON apps.id = deployments.app_id
+			WHERE COALESCE(NULLIF(deployments.node_id, ''), 'node') = ?1 AND (deployments.status = 'live'
+				OR EXISTS (SELECT 1 FROM app_move_retirements WHERE deployment_id = deployments.id)) LIMIT 1`, id).Scan(&app)
+		if err == nil {
+			return fmt.Errorf("%w: this App Node still runs or is assigned to App %s", domain.ErrConflict, app)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var db string
+		err = tx.QueryRowContext(ctx, `SELECT name FROM databases WHERE node_id = ? LIMIT 1`, id).Scan(&db)
+		if err == nil {
+			return fmt.Errorf("%w: this App Node is assigned to Database %s", domain.ErrConflict, db)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND id != 'node'`, id)
 		if err != nil {
 			return err

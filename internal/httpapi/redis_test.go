@@ -378,7 +378,7 @@ func TestARedisDatabasesPasswordChangeIsRefusedUnlessItRunsAndRedisTakesIt(t *te
 	s := newSeam(t)
 	node, _, agent := s.readyAppNode("node-b")
 	s.onNode(node)
-	id := s.runningRedis()
+	id := s.runningRedis("node_id", `"`+node+`"`)
 	const next = "N3wPassword"
 
 	if got := s.changePassword(id, "not-alphanumeric!"); got.status != http.StatusBadRequest || !strings.Contains(got.body, "letters and digits") {
@@ -433,7 +433,7 @@ func TestARedisDatabasesUsageHasItsOpenConnectionsAndDataSizeWithPersistenceOnAn
 func TestARedisDatabasesSizeCountsInItsNodesCommittedMemory(t *testing.T) {
 	s := newSeam(t)
 	s.runningRedis("size", `"medium"`)
-	if got := s.get(capacityOf(s.project()), withToken(adminToken)); field(t, got, "committed_memory") != float64(512<<20) {
+	if got := s.get("/api/v1/nodes/node/capacity", withToken(adminToken)); field(t, got, "committed_memory") != float64(512<<20) {
 		t.Errorf("GET capacity = %d %q, want the Medium Redis Database's 512 MB committed", got.status, got.body)
 	}
 }

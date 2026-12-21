@@ -13,8 +13,8 @@ import (
 // often Pantalan restarts.
 
 // dnsMidMove has an App shop, with shop.example.com's record managed,
-// live on the first Node and moved to a Project on a new App Node node-b,
-// whose Public IP is nodeBIP, where its Deployment is queued; it returns
+// live on the first Node with a queued Deployment targeting a legacy
+// assignment on node-b, whose Public IP is nodeBIP; it returns
 // the App, node-b and its agent. With other, an App other is live on
 // node-b first (otherLiveOn).
 func (s *seam) dnsMidMove(other bool) (app, node string, agent *fakeNodeAgent) {
@@ -30,9 +30,7 @@ func (s *seam) dnsMidMove(other bool) (app, node string, agent *fakeNodeAgent) {
 	if other {
 		s.otherLiveOn(node)
 	}
-	if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", node), "shop"); got.status != http.StatusOK {
-		s.t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
-	}
+	s.queueLegacyNodeMove(app, node)
 	return app, node, agent
 }
 
@@ -216,9 +214,7 @@ func TestAnAppMovedBetweenTwoAddedAppNodesKeepsItsRecordAtTheFirstUntilLiveOnThe
 	nodeC, _, c := s.readyAppNode("node-c")
 	c.publicIP.set(nodeCIP)
 	s.backendOn(nodeC)
-	if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", nodeC), "shop"); got.status != http.StatusOK {
-		t.Fatalf("PUT a move to node-c = %d %q", got.status, got.body)
-	}
+	s.queueLegacyNodeMove(app, nodeC)
 
 	s.restart()
 	s.reconnected(nodeB, b)

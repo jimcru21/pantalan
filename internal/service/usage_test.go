@@ -29,7 +29,7 @@ func TestUsageRecordsHealthySubjectsBeforeTheNextMinuteWithSixStalledDatabases(t
 			localContainers = append(localContainers, service.ContainerUsage{ID: id, Database: id, MemoryUsed: 50, MemoryLimit: 100})
 		}
 		store.databases = append(store.databases, domain.Database{ID: "healthy-db", Engine: domain.EnginePostgreSQL})
-		nodes := service.NewNodeService(store, nil, service.NodeAgentVersion{}, nil, nil)
+		nodes := service.NewNodeService(store, service.NodeAgentVersion{}, nil, nil)
 		for _, n := range store.nodes[1:] {
 			link := &pollingUsageLink{done: ctx.Done()}
 			if n.ID != appNode.ID {
@@ -122,7 +122,7 @@ func TestUsageSharesOneCapAcrossMultipleWavesWithoutPhasingHealthyReads(t *testi
 		for i := range stalledNodes {
 			store.nodes = append(store.nodes, domain.Node{ID: fmt.Sprintf("stall-%d", i), Role: domain.NodeRoleApp})
 		}
-		nodes := service.NewNodeService(store, nil, service.NodeAgentVersion{}, nil, nil)
+		nodes := service.NewNodeService(store, service.NodeAgentVersion{}, nil, nil)
 		for _, n := range store.nodes[1:] {
 			link := &pollingUsageLink{done: ctx.Done()}
 			if n.ID == appNode.ID {

@@ -14,8 +14,16 @@ import {
   type GroupProps,
   type Values,
 } from "@/apps/AppFields";
-import { buttonClass, errorsFor, focusFieldOf, FormAlert } from "@/components/form";
+import {
+  buttonClass,
+  errorsFor,
+  Field,
+  focusFieldOf,
+  FormAlert,
+  inputClass,
+} from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
 
 /** The settings the form edits: all but the Limits. */
 const { general, source, build, port } = groupFields;
@@ -38,6 +46,7 @@ export function AppForm({
   bare = false,
   note,
   movable = false,
+  placement,
   onSubmit,
   error,
   pending,
@@ -49,6 +58,12 @@ export function AppForm({
   bare?: boolean;
   note?: ReactNode;
   movable?: boolean;
+  placement?: {
+    options: { id: string; name: string }[];
+    value: string;
+    onChange: (id: string) => void;
+    placeholder: string;
+  };
   onSubmit: (settings: AppSettings) => Promise<unknown>;
   error: Error | null;
   pending: boolean;
@@ -56,10 +71,11 @@ export function AppForm({
   const [values, setValues] = useState(initial);
   const form = useRef<HTMLFormElement>(null);
   // Without the dropdown, an error about project_id shows above the form.
-  const { byField, other } = errorsFor(
-    error,
-    movable ? fields : fields.filter((f) => f !== "project_id"),
-  );
+  const { byField, other } = errorsFor(error, [
+    ...(movable ? fields : fields.filter((f) => f !== "project_id")),
+    ...(placement ? (["node_id"] as const) : []),
+  ]);
+  const needsNode = placement && !placement.options.some((node) => node.id === placement.value);
   const group: GroupProps = {
     values,
     onChange: (change) => setValues((v) => ({ ...v, ...change })),
@@ -68,7 +84,8 @@ export function AppForm({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
+    if (!needsNode)
+      onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
   return (
@@ -82,6 +99,31 @@ export function AppForm({
     >
       {other && <FormAlert>{other}</FormAlert>}
       <NameField {...group} />
+      {placement && (
+        <Field label="App Node" error={byField.node_id}>
+          {(c) => (
+            <select
+              {...c}
+              name="node_id"
+              required
+              className={`${inputClass} h-10`}
+              value={needsNode ? "" : placement.value}
+              onChange={(e) => placement.onChange(e.target.value)}
+              disabled={placement.options.length === 0}
+            >
+              <option value="" disabled>
+                {placement.placeholder}
+              </option>
+              {placement.options.map((node) => (
+                <option key={node.id} value={node.id}>
+                  {node.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
+      {placement && <SelectedNodeCapacity nodeId={placement.value} />}
       <SourceFields {...group} initial={initial} />
       {values.build_type !== BuildImage && <BuildTypeField {...group} />}
       <PortField {...group} />
@@ -90,7 +132,7 @@ export function AppForm({
       {movable && <ProjectField {...group} />}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
       <div className="flex gap-2.5">
-        <button type="submit" disabled={pending} className={buttonClass.primary}>
+        <button type="submit" disabled={pending || needsNode} className={buttonClass.primary}>
           {pending && <Spinner />}
           {submitLabel}
         </button>

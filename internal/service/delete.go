@@ -49,11 +49,8 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		return err
 	}
 	// On every App Node it ran on: the first Node, which also keeps the
-	// images it built, the one its Project is on, and any it moved from.
-	nodes := []string{domain.FirstNodeID}
-	if p, err := d.deps.Projects.GetProject(ctx, app.ProjectID); err == nil {
-		nodes = append(nodes, p.NodeID)
-	}
+	// images it built, its assigned Node, and any it moved from.
+	nodes := []string{domain.FirstNodeID, app.NodeID}
 	for _, dep := range deps {
 		nodes = append(nodes, dep.NodeID)
 	}

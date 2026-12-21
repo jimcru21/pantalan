@@ -3,12 +3,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered, useApps } from "@/api/apps";
 import { request } from "@/api/client";
-import {
-  BackupRunning,
-  DatabaseStarting,
-  type Backup,
-  type NodeCapacity,
-} from "@/api/generated/domain";
+import { BackupRunning, DatabaseStarting, type Backup } from "@/api/generated/domain";
 import type {
   BackupSchedule,
   ContainerStats,
@@ -20,6 +15,7 @@ import type {
   DatabaseStorage,
   DatabaseUsage,
 } from "@/api/generated/httpapi";
+import { nodeCapacityKey } from "@/api/nodes";
 import { databasePaths } from "@/api/paths";
 import { useKeptError } from "@/api/read";
 import type { StateAction } from "@/components/state-buttons";
@@ -29,7 +25,6 @@ export const databaseKeys = {
   project: (projectId: string) => ["databases", "project", projectId] as const,
   one: (id: string) => ["databases", id] as const,
   connection: (id: string) => ["databases", id, "connection"] as const,
-  capacity: (projectId: string) => ["databases", "capacity", projectId] as const,
   storage: (id: string) => ["databases", id, "storage"] as const,
   stats: (id: string) => ["databases", id, "stats"] as const,
   backups: (id: string) => ["databases", id, "backups"] as const,
@@ -237,6 +232,7 @@ export function useChangeSize(id: string) {
     onSuccess: (db) => {
       client.setQueryData(databaseKeys.one(id), db);
       void client.invalidateQueries({ queryKey: databaseKeys.all });
+      void client.invalidateQueries({ queryKey: nodeCapacityKey(db.node_id) });
     },
   });
 }
@@ -244,15 +240,6 @@ export function useChangeSize(id: string) {
 /** The Apps of the Database's Project whose env vars address it (ADR 0007); undefined while loading. */
 export function useLinkedApps(db: Database) {
   return useApps().data?.filter((a) => a.project_id === db.project_id && a.links.includes(db.id));
-}
-
-/** The CPUs and memory of the Project's App Node, and the memory its Databases' Sizes and Apps' memory Limits add up to. */
-export function useNodeCapacity(projectId: string) {
-  return useQuery({
-    queryKey: databaseKeys.capacity(projectId),
-    queryFn: () => request<NodeCapacity>(databasePaths.capacity(projectId)),
-    retry: retryUnlessAnswered,
-  });
 }
 
 /** POST stop, start or restart. Resolves to the Database as the action left it. */
@@ -281,8 +268,10 @@ export function useDeleteDatabase(id: string) {
 
 /** Drops a deleted Database's queries, and refreshes the lists it was in. */
 export function forgetDatabase(client: QueryClient, id: string) {
+  const db = client.getQueryData<Database>(databaseKeys.one(id));
   client.removeQueries({ queryKey: databaseKeys.one(id) });
   void client.invalidateQueries({ queryKey: databaseKeys.all });
+  if (db) void client.invalidateQueries({ queryKey: nodeCapacityKey(db.node_id) });
 }
 
 /** POST /api/v1/databases. Resolves to the new Database, which starts on its own. */
@@ -291,6 +280,9 @@ export function useCreateDatabase() {
   return useMutation({
     mutationFn: (settings: DatabaseSettings) =>
       request<Database>(databasePaths.databases, { method: "POST", json: settings }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.all }),
+    onSuccess: (db) => {
+      void client.invalidateQueries({ queryKey: databaseKeys.all });
+      void client.invalidateQueries({ queryKey: nodeCapacityKey(db.node_id) });
+    },
   });
 }

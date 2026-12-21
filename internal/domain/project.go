@@ -6,15 +6,12 @@ import (
 	"time"
 )
 
-// Project groups Apps that belong together. Its name is unique without
-// regard to case.
+// Project groups Apps and Databases that share private access. Its name
+// is unique without regard to case.
 type Project struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
-	// NodeID is the App Node its Apps run on, set when it is created and
-	// never changed.
-	NodeID string `json:"node_id"`
 	// UploadLimitMB is its Upload limit: the largest file, in MB, the
 	// Admin can upload to its phpMyAdmin.
 	UploadLimitMB int `json:"upload_limit_mb"`

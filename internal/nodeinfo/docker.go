@@ -252,7 +252,10 @@ func (d *Docker) get(ctx context.Context, version, path string, query url.Values
 		ctx, cancel = context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 	}
-	p := "/v" + version + path
+	p := path
+	if version != "" {
+		p = "/v" + version + path
+	}
 	if len(query) > 0 {
 		p += "?" + query.Encode()
 	}

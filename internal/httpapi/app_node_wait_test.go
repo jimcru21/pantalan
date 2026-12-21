@@ -39,33 +39,38 @@ func TestADeploymentQueuedAcrossARestartWaitsForItsAppNodesNodeAgentAndGoesLive(
 // Node agent to replace itself.
 const replacingNodeB = "==> waiting for the App Node node-b's Node agent to replace itself with Pantalan's version"
 
-// replacingAppNode adds the App Node node-b, whose Node agent has swapped
-// in Pantalan's binary and restarts into it once release is called, and
-// has the seam's Apps go on it.
-func (s *seam) replacingAppNode() (release func()) {
+// replacingAppNode assigns an App while node-b is reachable, then
+// connects an older Node agent held at the point where it restarts.
+func (s *seam) replacingAppNode() (app string, release func()) {
 	s.t.Helper()
 	node, secret := s.addAppNode()
+	docker := newFakeNodeDocker(s.t)
+	current := s.startNodeAgent(secret, "node-b", withDocker(docker.socket))
+	s.nodeInList(node, `{"can_place_app":true}`)
+	s.onNode(node)
+	app = s.createApp("shop")
+	current.stop()
 	gate := make(chan struct{})
-	agent := s.startNodeAgent(secret, "node-b", withDocker(newFakeNodeDocker(s.t).socket), running("v1.1.0"), restartHeld(gate))
+	agent := s.startNodeAgent(secret, "node-b", withDocker(docker.socket), running("v1.1.0"), restartHeld(gate))
 	release = sync.OnceFunc(func() { close(gate) })
 	s.t.Cleanup(release) // before the agent stops
 	agent.waitBinary(fakeBinary)
-	s.onNode(node)
-	return release
+	return app, release
 }
 
 // appNodeWaits are a Deployment's two waits for node-b's Node agent: what
 // each logs, and what has the next Deployment wait so until ready is called.
 var appNodeWaits = map[string]struct {
 	line string
-	set  func(s *seam) (ready func())
+	set  func(s *seam) (app string, ready func())
 }{
-	"to connect": {waitingForNodeB, func(s *seam) func() {
+	"to connect": {waitingForNodeB, func(s *seam) (string, func()) {
 		node, _, agent := s.readyAppNode("node-b")
 		s.onNode(node)
+		app := s.createApp("shop")
 		agent.cut()
 		s.nodeInList(node, `{"id":"`+node+`","status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
-		return agent.reconnect
+		return app, agent.reconnect
 	}},
 	"to replace itself": {replacingNodeB, (*seam).replacingAppNode},
 }
@@ -74,8 +79,7 @@ func TestPantalanStoppingWhileADeploymentWaitsForItsAppNodesNodeAgentLeavesItQue
 	for name, wait := range appNodeWaits {
 		t.Run(name, func(t *testing.T) {
 			s := newSeam(t)
-			ready := wait.set(s)
-			app := s.createApp("shop")
+			app, ready := wait.set(s)
 			dep := s.deploy(app, "")
 			stop := s.runQueuedUntilStopped()
 			s.waitForDeploymentLog(app, dep, wait.line)
@@ -102,8 +106,7 @@ func TestCancellingADeploymentThatWaitsForItsAppNodesNodeAgentEndsItAtOnce(t *te
 	for name, wait := range appNodeWaits {
 		t.Run(name, func(t *testing.T) {
 			s := newSeam(t)
-			wait.set(s)
-			app := s.createApp("shop")
+			app, _ := wait.set(s)
 			dep := s.deploy(app, "")
 			done := s.runQueuedInBackground()
 			s.waitForDeploymentLog(app, dep, wait.line)
@@ -123,8 +126,7 @@ func TestCancellingADeploymentThatWaitsForItsAppNodesNodeAgentEndsItAtOnce(t *te
 
 func TestADeploymentWaitsForItsAppNodesNodeAgentToReplaceItself(t *testing.T) {
 	s := newSeam(t)
-	release := s.replacingAppNode()
-	app := s.createApp("shop")
+	app, release := s.replacingAppNode()
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
 	s.waitForDeploymentLog(app, dep, replacingNodeB)
@@ -140,8 +142,7 @@ func TestADeploymentWaitsForItsAppNodesNodeAgentToReplaceItself(t *testing.T) {
 
 func TestADeploymentFailsWhenItsAppNodesNodeAgentDoesntReplaceItselfInTime(t *testing.T) {
 	s := newSeam(t)
-	s.replacingAppNode()
-	app := s.createApp("shop")
+	app, _ := s.replacingAppNode()
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
 	s.waitForDeploymentLog(app, dep, replacingNodeB)

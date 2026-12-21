@@ -1,8 +1,9 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
-import { useCreateDatabase, useNodeCapacity, useDatabaseConnection } from "@/api/databases";
+import { useCreateDatabase, useDatabaseConnection } from "@/api/databases";
 import { EngineRedis, type NodeCapacity } from "@/api/generated/domain";
 import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
+import { useAppNodeCapacity, useAppNodeChoice } from "@/api/nodes";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
 import {
@@ -47,6 +48,7 @@ const [firstEngine] = Object.keys(engines) as [string];
 
 const fields = [
   "name",
+  "node_id",
   "engine",
   "version",
   "persistence",
@@ -84,7 +86,6 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
-  const node = useNodeCapacity(projectId).data;
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",
@@ -96,6 +97,8 @@ function Settings({
     password: generatePassword(),
     persistence: true,
   }));
+  const { options, nodeId, placeholder } = useAppNodeChoice(values.node_id);
+  const node = useAppNodeCapacity(nodeId).data;
   const set = (patch: Partial<DatabaseSettings>) => setValues((v) => ({ ...v, ...patch }));
   const text = (key: "name" | "username" | "password" | "database_name") =>
     function Input(c: object) {
@@ -116,9 +119,10 @@ function Settings({
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    if (!nodeId) return;
     const settings = redis
-      ? { ...values, username: undefined, database_name: undefined }
-      : { ...values, persistence: undefined };
+      ? { ...values, node_id: nodeId, username: undefined, database_name: undefined }
+      : { ...values, node_id: nodeId, persistence: undefined };
     create.mutateAsync(settings).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
@@ -186,6 +190,28 @@ function Settings({
               </div>
             </Choices>
           )}
+          <Field label="App Node" error={byField.node_id}>
+            {(c) => (
+              <select
+                {...c}
+                name="node_id"
+                required
+                className={`${inputClass} h-10`}
+                value={nodeId}
+                onChange={(e) => set({ node_id: e.target.value })}
+                disabled={options.length === 0}
+              >
+                <option value="" disabled>
+                  {placeholder}
+                </option>
+                {options.map((node) => (
+                  <option key={node.id} value={node.id}>
+                    {node.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
           <Choices legend="Size" error={byField.size}>
             <SizeChoices node={node} value={values.size} onChange={(size) => set({ size })} />
             <Overcommit node={node} bytes={sizeBytes(values.size)} />
@@ -237,7 +263,11 @@ function Settings({
         </div>
       </div>
       <div className="flex gap-2.5">
-        <button type="submit" className={buttonClass.primary} disabled={create.isPending}>
+        <button
+          type="submit"
+          className={buttonClass.primary}
+          disabled={create.isPending || !nodeId}
+        >
           {create.isPending ? "Creating…" : "Create Database"}
         </button>
         <button type="button" className={buttonClass.secondary} onClick={close}>

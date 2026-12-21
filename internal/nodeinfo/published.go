@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -143,6 +147,66 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 		return a.Address.Compare(b.Address)
 	})
 	return c.State.Pid, endpoints, nil
+}
+
+// DialProject binds the dial to the container's own Docker bridge, not
+// a published port or an address supplied by the relay.
+func DialProject(bridge interface {
+	ProjectAddress(context.Context, string, string) (string, netip.Addr, error)
+}) func(context.Context, string, string, int) (io.ReadWriteCloser, error) {
+	return func(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
+		if port < 1 || port > 65535 {
+			return nil, domain.ErrNotFound
+		}
+		device, ip, err := bridge.ProjectAddress(ctx, container, "pantalan-"+project)
+		if err != nil {
+			return nil, err
+		}
+		dialer := net.Dialer{Timeout: requestTimeout, Control: func(_, _ string, raw syscall.RawConn) error {
+			var bind error
+			if err := raw.Control(func(fd uintptr) {
+				bind = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, device)
+			}); err != nil {
+				return err
+			}
+			return bind
+		}}
+		return dialer.DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+	}
+}
+
+// ProjectAddress resolves only a running container's endpoint on the
+// specified Docker bridge. The caller binds the connection to that bridge.
+func (d *Docker) ProjectAddress(ctx context.Context, container, network string) (string, netip.Addr, error) {
+	// Databases have a stable name, not a Deployment's persisted container ID.
+	db, named := strings.CutPrefix(container, domain.DatabaseContainerPrefix)
+	if !validContainerID(container) && (!named || db == "" || strings.IndexFunc(db, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '2' && r <= '7')
+	}) >= 0) {
+		return "", netip.Addr{}, domain.ErrNotFound
+	}
+	var c struct {
+		Config          struct{ Labels map[string]string }
+		State           struct{ Running bool }
+		NetworkSettings struct {
+			Networks map[string]struct {
+				NetworkID string
+				IPAddress string
+			}
+		}
+	}
+	if err := d.get(ctx, "", "/containers/"+container+"/json", nil, &c); err != nil {
+		return "", netip.Addr{}, err
+	}
+	if named && c.Config.Labels[domain.DatabaseLabel] != db {
+		return "", netip.Addr{}, domain.ErrNotFound
+	}
+	n := c.NetworkSettings.Networks[network]
+	ip, err := netip.ParseAddr(n.IPAddress)
+	if err != nil || !c.State.Running || !ip.Is4() || !ip.IsGlobalUnicast() || !validContainerID(n.NetworkID) {
+		return "", netip.Addr{}, domain.ErrNotFound
+	}
+	return "br-" + n.NetworkID[:12], ip, nil
 }
 
 func validContainerID(id string) bool {

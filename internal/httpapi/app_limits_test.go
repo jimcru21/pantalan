@@ -128,7 +128,7 @@ func TestTheCapacityCountsAppsMemoryLimitsWithTheDatabasesSizes(t *testing.T) {
 			t.Fatalf("PUT Limits = %d %q", got.status, got.body)
 		}
 	}
-	if got := s.get(capacityOf(s.project()), withToken(adminToken)); field(t, got, "committed_memory") != float64(256<<20+512<<20) {
+	if got := s.get("/api/v1/nodes/node/capacity", withToken(adminToken)); field(t, got, "committed_memory") != float64(256<<20+512<<20) {
 		t.Errorf("GET capacity = %q, want committed_memory the small Database's 256 MB and the one App memory Limit's 512 MB", got.body)
 	}
 }

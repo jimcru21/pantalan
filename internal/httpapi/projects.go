@@ -9,12 +9,9 @@ type ProjectSettings struct {
 	UploadLimitMB int    `json:"upload_limit_mb"`
 }
 
-// NewProject is the body of POST /api/v1/projects: its name, and the App
-// Node it runs on, the Node Pantalan is installed on when empty. Only
-// creation sets the App Node.
+// NewProject is the body of POST /api/v1/projects.
 type NewProject struct {
-	Name   string `json:"name"`
-	NodeID string `json:"node_id,omitempty"`
+	Name string `json:"name"`
 }
 
 func (h *handler) listProjects(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +29,7 @@ func (h *handler) createProject(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	p, err := h.deps.Projects.Create(r.Context(), req.Name, req.NodeID)
+	p, err := h.deps.Projects.Create(r.Context(), req.Name)
 	if err != nil {
 		h.writeError(w, err)
 		return

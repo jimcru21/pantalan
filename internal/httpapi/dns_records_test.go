@@ -282,9 +282,11 @@ func TestARecordLeftAtAnOldPublicIPIsSyncedAtStartup(t *testing.T) {
 
 func TestAnAddedAppNodesRecordsAreSyncedOnceItsNodeAgentReconnects(t *testing.T) {
 	s := withCloudflare(t)
+	node, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set(nodeBIP)
+	s.onNode(node)
 	app := s.createPrivateApp("shop")
 	s.mustAddDomain(app, "shop.example.com")
-	agent := s.moveToNodeB(app)
 
 	s.restart() // node-b's Node agent waits to reconnect
 
@@ -326,19 +328,13 @@ func TestTheDashboardDomainAndRenamingANodeTouchNoRecord(t *testing.T) {
 	s.wantRecords()
 }
 
-// moveToNodeB has app's Project moved to a Project on a new App Node
-// node-b, whose Public IP is nodeBIP, through the API, and returns
-// node-b's Node agent.
-func (s *seam) moveToNodeB(app string) *fakeNodeAgent {
+// moveToNodeB queues a Deployment targeting a legacy assignment on node-b.
+func (s *seam) moveToNodeB(app string) {
 	s.t.Helper()
 	node, _, agent := s.readyAppNode("node-b")
 	agent.publicIP.set(nodeBIP)
 	s.backendOn(node)
-	target := s.createProjectOn("Elsewhere", node)
-	if got := s.editApp(app, "shop", target, "shop"); got.status != http.StatusOK {
-		s.t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
-	}
-	return agent
+	s.queueLegacyNodeMove(app, node)
 }
 
 const nodeBIP = "198.51.100.20"
@@ -371,23 +367,33 @@ func TestMovingALiveAppToAnotherAppNodeSwitchesItsMarkedRecordsOnceItIsLiveThere
 	}
 }
 
-func TestMovingAnAppWithNothingLiveToAnotherAppNodeSwitchesItsMarkedRecordsAtOnce(t *testing.T) {
+func TestChangingProjectsWithNothingLiveKeepsItsMarkedRecords(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.createPrivateApp("shop")
 	s.mustAddDomain(app, "shop.example.com")
+	_, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set(nodeBIP)
 
-	s.moveToNodeB(app)
+	if got := s.editApp(app, "shop", s.createProject("Elsewhere"), "shop"); got.status != http.StatusOK {
+		t.Fatalf("PUT a Project move = %d %q, want 200", got.status, got.body)
+	}
 
-	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Managed: true})
+	s.wantRecords(marked("z1", "rec1", "shop.example.com"))
+	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if field(t, got, "serving_public_ip") != publicIP {
+		t.Errorf("GET the moved App = %s, want it still Serving at %s", got.body, publicIP)
+	}
 }
 
-func TestMovingAnAppWithinItsAppNodeChangesNoRecord(t *testing.T) {
+func TestChangingProjectsWithALiveDeploymentKeepsItsMarkedRecords(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.createPrivateApp("shop")
 	s.mustAddDomain(app, "shop.example.com")
 	s.deployed(app)
 	s.cloudflare.fail("503 Service Unavailable") // any call to Cloudflare would fail
-	target := s.createProjectOn("Elsewhere", domain.FirstNodeID)
+	_, _, agent := s.readyAppNode("node-b")
+	agent.publicIP.set(nodeBIP)
+	target := s.createProject("Elsewhere")
 
 	if got := s.editApp(app, "shop", target, "shop"); got.status != http.StatusOK {
 		t.Fatalf("PUT a move = %d %q", got.status, got.body)

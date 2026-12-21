@@ -128,6 +128,7 @@ type seam struct {
 	deploymentReads *countedDeployments
 	// projectID is the Project createApp puts Apps in (see project).
 	projectID string
+	appNodeID string
 }
 
 // The built frontend the seam's Dashboard serves: what `vite build`
@@ -168,6 +169,7 @@ type seamConfig struct {
 	sshProtection    service.SSHProtection
 	sshStatus        service.SSHSignIn
 	buildLimit       time.Duration // how long a Deployment may build; 0 is an hour
+	privateSocket    func(*service.PrivateApps) error
 	// registry is the Build Node's registry's address on its loopback,
 	// relayed on registryRelay, an address on Pantalan's Node's.
 	registry, registryRelay string
@@ -337,8 +339,12 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Version:                cfg.version,
 		Binary:                 s.ownBinary.open,
 		PrepareNode:            deploy.PrepareNode,
-		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
-			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+		NodeAgents: func(nodes *service.NodeService, private *service.PrivateApps, stopping <-chan struct{}) http.Handler {
+			e := nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+			if private != nil {
+				e.Private = private.Dial
+			}
+			return e
 		},
 		DashboardKey:  func() string { return dashtls.KeyPin(s.srv.Certificate()) },
 		DashboardPort: "8443",
@@ -354,13 +360,18 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		BuildLimit:    cfg.buildLimit,
 		HashAfter:     s.hashWait.After,
 	}
+	var syncPrivateRelays func(context.Context, string, []service.PrivateRelay) error
+	if cfg.privateSocket != nil {
+		syncPrivateRelays = func(context.Context, string, []service.PrivateRelay) error { return nil }
+		s.edges.PrivateRelays, s.edges.PrivateSocket = syncPrivateRelays, cfg.privateSocket
+	}
 	s.edges.AppNodeSockets = shortDir(t)
 	s.edges.AppNodeDocker = func(id, socket string) pantalan.AppNodeDocker {
 		r := s.appNode(id)
 		r.mu.Lock()
 		r.via = socket
 		r.mu.Unlock()
-		return pantalan.AppNodeDocker{Runtime: r, Containers: r, Usage: nodeinfo.UsageReader{Docker: s.appNodeDocker(id)}, Events: s.appNodeEventsOf(id)}
+		return pantalan.AppNodeDocker{Runtime: r, Containers: r, Usage: nodeinfo.UsageReader{Docker: s.appNodeDocker(id)}, Events: s.appNodeEventsOf(id), PrivateRelays: syncPrivateRelays}
 	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })

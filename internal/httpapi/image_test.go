@@ -15,8 +15,8 @@ import (
 // the seam's Project, whose Source is image, and returns its ID. It sets no port, so the port is detected.
 func (s *seam) imageApp(name, image string) string {
 	s.t.Helper()
-	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"build_type":"image","image":%q}`,
-		s.project(), name, image)
+	body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"build_type":"image","image":%q}`,
+		s.project(), s.assignedAppNode(), name, image)
 	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("create Image App %s = %d %q, want 201", name, got.status, got.body)
