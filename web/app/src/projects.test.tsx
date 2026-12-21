@@ -550,16 +550,16 @@ describe("a Project's page", () => {
   });
 
   it("says it is loading the Project, not a bare title, while it first loads", async () => {
-    let answer: (r: Response) => void = () => {};
+    const { promise, resolve } = Promise.withResolvers<Response>();
     renderApp("/projects/p1", {
       api: {
         ...projectPageApi(shop, []),
-        "GET /api/v1/projects/p1": () => new Promise<Response>((resolve) => (answer = resolve)),
+        "GET /api/v1/projects/p1": () => promise,
       },
     });
 
     expect(await screen.findByText("Reading the Project…")).toHaveAttribute("role", "status");
-    answer(json<Project>(shop));
+    resolve(json<Project>(shop));
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
     expect(screen.queryByText("Reading the Project…")).not.toBeInTheDocument();
   });
