@@ -7,9 +7,45 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-21
+
+Manage SSH security and direct access to Docker-published ports from the
+Dashboard. Node inventory gives Docker details their own page, and the
+Overview links to issues you can act on.
+
+### Upgrading from 0.12.0
+
+- Upgrade from the Settings page's **Upgrades** panel. Added Nodes update
+  their agents automatically when they connect.
+- SSH brute-force protection and blocking direct access to Docker-published
+  ports are opt-in. Before enabling Docker port protection, review any
+  bindings that clients need to reach directly. A Firewall allow rule
+  does not grant a published port exception. If Pantalan cannot verify
+  the default blocks at startup, Docker waits rather than publishing
+  unprotected ports.
+
+### Added
+
+- **Security** shows each Node's SSH listening ports and sign-in policy.
+  You can restrict password sign-in or direct root login. Keep your
+  current SSH session open and test a new one before confirming: the
+  Node restores the previous settings if you don't confirm within five
+  minutes or if it reboots first.
+- Enable Pantalan's SSH brute-force protection per Node, view active IP
+  bans, and lift individual bans. An SSH jail you already manage is
+  read-only in the Dashboard.
+- On supported Nodes, block direct access to Docker-published ports
+  separately from the Firewall switch. Allow individual bindings as
+  exceptions. An exception survives a restart of the same container,
+  but does not apply to a replacement container.
+
+### Changed
+
 - Move Docker details from the Overview to Node inventory. Search and
   filter Containers and Images, browse 25 results per page, and sort
   Images by size.
+- The Overview groups issues that need attention and links to the affected
+  Apps, Domains, or Nodes.
 
 ## [0.12.0] - 2026-12-20
 
@@ -762,7 +798,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/jimcru21/pantalan/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/jimcru21/pantalan/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/jimcru21/pantalan/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/jimcru21/pantalan/compare/v0.9.0...v0.10.0
