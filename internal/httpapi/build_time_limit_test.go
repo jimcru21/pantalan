@@ -30,7 +30,9 @@ func TestADeploymentStillBuildingPastTheLimitFailsAndTheNextAppsDeploymentStarts
 	if got := s.deploymentError(stuck, stuckDep); got != want {
 		t.Errorf("the stuck Deployment's error = %q, want %q", got, want)
 	}
-	inOrder(t, s.plainLog(stuck, stuckDep), "==> deployment failed: "+want)
+	log := s.plainLog(stuck, stuckDep)
+	assertPhaseTimings(t, log, "fetch", "build")
+	inOrder(t, log, "==> the build took", "==> deployment failed: "+want)
 	if got := s.deploymentStatus(next, nextDep); got != "live" {
 		t.Errorf("the next App's Deployment = %s, want live", got)
 	}
@@ -41,11 +43,12 @@ func TestAnImagePullPastTheLimitFailsTheSameWay(t *testing.T) {
 	s.runtime.holdPulls()
 	app := s.imageApp("db-ui", "ghcr.io/acme/db-ui:1.4")
 
-	_, status, failure := s.deployed(app)
+	dep, status, failure := s.deployed(app)
 
 	if want := "the build took longer than 100ms, its time limit"; status != "failed" || failure != want {
 		t.Errorf("the Deployment = %s %q, want failed %q", status, failure, want)
 	}
+	assertPhaseTimings(t, s.plainLog(app, dep), "pull")
 }
 
 func TestABuildOnTheAppNodeLogsHowLongItTook(t *testing.T) {
