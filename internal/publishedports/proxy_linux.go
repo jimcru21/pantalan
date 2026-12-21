@@ -72,6 +72,13 @@ func DockerGroup(ctx context.Context) (string, error) {
 	if err := p.verify(dockerServiceGroup, "dockerd"); err != nil {
 		return "", err
 	}
+	args, err := os.ReadFile(p.file("cmdline"))
+	if err != nil {
+		return "", err
+	}
+	if err := verifyDockerArgs(string(args)); err != nil {
+		return "", err
+	}
 	if err := p.checkNonProxyListeners(ctx, true); err != nil {
 		return "", fmt.Errorf("verify dockerd listeners: %w", err)
 	}
@@ -96,29 +103,51 @@ func DockerGroup(ctx context.Context) (string, error) {
 	return dockerServiceGroup, nil
 }
 
-// MarkProxy marks only the verified listener, after confirm rechecks the live Docker mapping.
-func MarkProxy(ctx context.Context, group string, binding ProxyBinding, mark uint32, confirm func(context.Context) error) (found bool, err error) {
-	if !binding.validTuple() || len(binding.Destinations) == 0 || mark&proxyMarkMask != proxyMarkPrefix || confirm == nil {
-		return false, errors.New("invalid Docker proxy approval")
+func verifyDockerArgs(cmdline string) error {
+	argv := strings.Split(cmdline, "\x00")
+	for i := 1; i < len(argv)-1; i++ {
+		flag, value, assigned := strings.Cut(strings.TrimLeft(argv[i], "-"), "=")
+		switch flag {
+		case "allow-direct-routing":
+			if !assigned || value != "false" {
+				return fmt.Errorf("%w: Docker uses the %s flag", errUnsupportedDockerGroup, argv[i])
+			}
+		case "config-file":
+			if !assigned && i+1 < len(argv)-1 {
+				i++
+				value = argv[i]
+			}
+			if value != "/etc/docker/daemon.json" {
+				return fmt.Errorf("%w: Docker uses a nonstandard daemon configuration path", errUnsupportedDockerGroup)
+			}
+		}
+	}
+	return nil
+}
+
+// MarkProxy returns the verified listener's cookie, or zero if it has no proxy.
+func MarkProxy(ctx context.Context, group string, binding ProxyBinding, mark uint32, owned map[uint64]uint32, claim func(uint64) error, confirm func(context.Context) error) (uint64, error) {
+	if !binding.validTuple() || len(binding.Destinations) == 0 || mark&proxyMarkMask != proxyMarkPrefix {
+		return 0, errors.New("invalid Docker proxy approval")
 	}
 	for _, addr := range binding.Destinations {
 		if !validProxyAddress(addr) || addr.IsUnspecified() {
-			return false, errors.New("invalid Docker proxy destination")
+			return 0, errors.New("invalid Docker proxy destination")
 		}
 	}
 	pids, err := dockerPIDs(group)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	var selected *dockerProcess
 	listener := -1
 	for _, pid := range pids {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return 0, err
 		}
 		p, b, err := openDockerProxy(pid, group)
 		if err != nil {
-			return false, err
+			return 0, err
 		}
 		if p == nil {
 			continue
@@ -129,46 +158,57 @@ func MarkProxy(ctx context.Context, group string, binding ProxyBinding, mark uin
 		}
 		if selected != nil || b.ContainerPort != binding.ContainerPort || !slices.Contains(binding.Destinations, b.destination) {
 			p.close()
-			return false, errors.New("ambiguous or changed Docker proxy mapping")
+			return 0, errors.New("ambiguous or changed Docker proxy mapping")
 		}
 		defer p.close()
 		selected = p
 		listener, err = p.listener(ctx, binding)
 		if err != nil {
-			return false, fmt.Errorf("verify Docker proxy listener: %w", err)
+			return 0, fmt.Errorf("verify Docker proxy listener: %w", err)
 		}
 		defer unix.Close(listener)
 	}
 	if selected == nil {
-		return false, nil
+		return 0, nil
 	}
 	// The duplicated fd cannot follow a reused PID, fd number or host port.
 	if err := confirm(ctx); err != nil {
-		return false, err
+		return 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return 0, err
 	}
 	if err := selected.inGroup(group); err != nil {
-		return false, err
+		return 0, err
+	}
+	cookie, err := unix.GetsockoptUint64(listener, unix.SOL_SOCKET, unix.SO_COOKIE)
+	if err != nil || cookie == 0 {
+		return 0, errors.Join(errors.New("could not identify the Docker proxy socket"), err)
 	}
 	current, err := unix.GetsockoptInt(listener, unix.SOL_SOCKET, unix.SO_MARK)
 	if err != nil {
-		return false, fmt.Errorf("read Docker proxy socket mark: %w", err)
+		return 0, fmt.Errorf("read Docker proxy socket mark: %w", err)
 	}
-	if current != 0 && uint32(current)&proxyMarkMask != proxyMarkPrefix {
-		return false, errors.New("Docker proxy socket already has an unrelated mark")
-	}
-	if uint32(current) != mark {
-		if err := unix.SetsockoptInt(listener, unix.SOL_SOCKET, unix.SO_MARK, int(mark)); err != nil {
-			return false, fmt.Errorf("mark Docker proxy listener: %w", err)
+	if current != 0 {
+		if uint32(current) != mark || owned[cookie] != mark {
+			return 0, errors.New("Docker proxy socket already has an unrelated mark")
 		}
+		return cookie, nil
 	}
-	return true, nil
+	if err := claim(cookie); err != nil {
+		return 0, err
+	}
+	if err := unix.SetsockoptInt(listener, unix.SOL_SOCKET, unix.SO_MARK, int(mark)); err != nil {
+		return 0, fmt.Errorf("mark Docker proxy listener: %w", err)
+	}
+	return cookie, nil
 }
 
-// ClearProxyMarks removes marks in Pantalan's namespace from owned Docker proxy sockets.
-func ClearProxyMarks(ctx context.Context, group string) error {
+// ClearProxyMarks clears only the listener identities that Pantalan tagged.
+func ClearProxyMarks(ctx context.Context, group string, owned map[uint64]uint32) error {
+	if len(owned) == 0 {
+		return nil
+	}
 	pids, err := dockerPIDs(group)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil // No service cgroup or sockets remain.
@@ -192,10 +232,13 @@ func ClearProxyMarks(ctx context.Context, group string) error {
 				if err != nil || uint32(mark)&proxyMarkMask != proxyMarkPrefix {
 					return err
 				}
+				cookie, err := unix.GetsockoptUint64(fd, unix.SOL_SOCKET, unix.SO_COOKIE)
+				if err != nil || owned[cookie] != uint32(mark) {
+					return err
+				}
 				if err := p.inGroup(group); err != nil {
 					return err
 				}
-				// An accepted TCP socket can inherit the listener's mark.
 				return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_MARK, 0)
 			})
 			p.close()

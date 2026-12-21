@@ -37,15 +37,25 @@ AccuracySec=1s
 WantedBy=timers.target
 `},
 	{"docker.service.d/90-pantalan-docker-protection.conf", `[Service]
-ExecStartPre=-+/usr/local/bin/pantalan firewall docker-prepare
+ExecStartPre=+/usr/local/bin/pantalan firewall docker-prepare
 `},
 }
 
 func installUnits(ctx context.Context) error {
 	for _, unit := range protectionUnits {
 		path := unitDir + unit.file
-		if _, err := ownedUnit(path); err != nil {
+		owned, err := ownedUnit(path)
+		if err != nil {
 			return err
+		}
+		if owned {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if string(b) == unitOwner+unit.config {
+				continue
+			}
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
@@ -160,6 +170,13 @@ func externalFirewall(ctx context.Context) (string, error) {
 				}
 			}
 		}
+		verified, err := verifyDirectRouteDrops(ctx, tool)
+		if err != nil {
+			return "", err
+		}
+		if !verified {
+			return "Docker's forwarding rules do not block direct routing", nil
+		}
 		raw, err := command(ctx, "ip", []string{"-4", "-6"}[i], "-j", "rule", "show")
 		if err != nil {
 			return "", err
@@ -169,6 +186,49 @@ func externalFirewall(ctx context.Context) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// Check installed rules too: the daemon can still be using an older on-disk configuration.
+func verifyDirectRouteDrops(ctx context.Context, tool string) (bool, error) {
+	filter, err := command(ctx, tool, "-w", "3", "-t", "filter", "-S", "DOCKER")
+	if err != nil {
+		return false, err
+	}
+	if !strings.Contains(string(filter), " -j ACCEPT") {
+		return true, nil
+	}
+	raw, err := command(ctx, tool, "-w", "3", "-t", "raw", "-S", "PREROUTING")
+	if err != nil {
+		return false, err
+	}
+	drops := make(map[string]bool)
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.HasPrefix(line, "-A PREROUTING ") {
+			if !strings.HasSuffix(line, " -j DROP") {
+				return false, nil
+			}
+			drops[line] = true
+		}
+	}
+	for line := range strings.SplitSeq(string(filter), "\n") {
+		if !strings.HasSuffix(line, " -j ACCEPT") {
+			continue
+		}
+		var dest, bridge string
+		fields := strings.Fields(line)
+		for i, field := range fields[:len(fields)-1] {
+			switch field {
+			case "-d":
+				dest = fields[i+1]
+			case "-o":
+				bridge = fields[i+1]
+			}
+		}
+		if dest == "" || bridge == "" || !drops["-A PREROUTING -d "+dest+" ! -i "+bridge+" -j DROP"] {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // Debian's stock nftables service loads empty, accepting base chains.

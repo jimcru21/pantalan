@@ -580,11 +580,18 @@ and NAT-mode bridge networks. It needs IPv4 and IPv6 `DOCKER-USER` chains,
 cgroup v2, and the Linux nftables socket matcher. Docker's native nftables
 backend, direct routing and custom firewall managers are not supported.
 
+When protection is enabled, Docker checks that the default blocks are in
+place before it starts. If that check fails, Docker waits for the problem
+to be resolved rather than publishing ports without protection.
+
 To allow one binding, use **Allow direct access** next to it. A **Published
 port exception** applies only to that container instance, published address
 and port, protocol, and container port. An unchanged restart keeps the
 exception; a replacement container needs approval again. A Firewall rule
 allowing the host port does not grant an exception.
+If Docker's live-restore keeps the container running but loses its published
+listener, Pantalan keeps the exception and applies it when the same container
+publishes that binding again.
 
 The API reads status as `docker_protection` in the Node's Firewall response.
 `PUT /api/v1/nodes/{id}/firewall/docker-protection` accepts `{"enabled":true}`

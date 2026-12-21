@@ -42,6 +42,8 @@ type state struct {
 	Reason, Fingerprint, Digest string
 	Sequence                    uint32
 	Approvals                   []approval
+	BootID                      string
+	Sockets                     map[uint64]uint32 // listener cookie to Pantalan-assigned mark
 }
 
 func (c Controller) Status(ctx context.Context) domain.DockerPortProtection {
@@ -92,8 +94,12 @@ func (c Controller) Change(ctx context.Context, req domain.DockerProtectionChang
 				if e.Binding.Protocol != "tcp" && e.Binding.Protocol != "udp" {
 					return domain.InvalidField("protocol", "exceptions support TCP and UDP")
 				}
-				if _, _, err := c.Docker.PublishedEndpoints(ctx, e); err != nil {
+				pid, _, err := c.Docker.PublishedEndpoints(ctx, e)
+				if err != nil {
 					return fmt.Errorf("%w: %v", domain.ErrConflict, err)
+				}
+				if pid == 0 {
+					return fmt.Errorf("%w: Docker has no live binding for this exception", domain.ErrConflict)
 				}
 				if s.Sequence == 0xffffff {
 					return fmt.Errorf("%w: all Docker exception identifiers have been used", domain.ErrConflict)
@@ -126,11 +132,11 @@ func (c Controller) PrepareDocker(ctx context.Context) error {
 			return nil
 		}
 		raw, err := os.ReadFile("/proc/self/cgroup")
-		if err == nil && strings.TrimSpace(string(raw)) != "0::/system.slice/docker.service" {
+		if err == nil && strings.TrimSpace(string(raw)) != "0::/"+dockerServiceGroup {
 			err = fmt.Errorf("cannot verify Docker's startup cgroup")
 		}
 		if err == nil {
-			err = Prepare(ctx, Policy{Group: "system.slice/docker.service"})
+			err = Prepare(ctx, Policy{Group: dockerServiceGroup})
 		}
 		s.Digest, s.Fingerprint = "", ""
 		s.State, s.Reason = domain.DockerProtectionFailed, "Waiting to verify Docker after startup"
@@ -143,7 +149,7 @@ func (c Controller) PrepareDocker(ctx context.Context) error {
 
 func (c Controller) disable(ctx context.Context, s *state) error {
 	if s.Managed {
-		if err := errors.Join(Revoke(ctx), ClearProxyMarks(ctx, "system.slice/docker.service"), Clear(ctx), removeUnits(ctx)); err != nil {
+		if err := errors.Join(Revoke(ctx), s.clearSockets(ctx, nil), Clear(ctx), removeUnits(ctx)); err != nil {
 			s.State, s.Reason = domain.DockerProtectionFailed, err.Error()
 			return errors.Join(save(s), err)
 		}
@@ -165,7 +171,7 @@ func (c Controller) reconcile(ctx context.Context, s *state, install bool) error
 	if reason != "" || err != nil {
 		return c.failed(ctx, s, reason, err)
 	}
-	if install && !s.Managed {
+	if install {
 		s.Managed = true
 		if err := save(s); err != nil {
 			return err
@@ -174,11 +180,15 @@ func (c Controller) reconcile(ctx context.Context, s *state, install bool) error
 			return c.failed(ctx, s, "", err)
 		}
 	}
+	var liveSockets map[uint64]bool
+	if len(s.Approvals) > 0 {
+		liveSockets = make(map[uint64]bool)
+	}
 	for _, a := range s.Approvals {
 		if !hasBinding(inv.Containers, a.Exception) {
 			continue
 		}
-		if err := c.addException(ctx, inv, &p, a); err != nil {
+		if err := c.addException(ctx, inv, &p, s, a, liveSockets); err != nil {
 			return c.failed(ctx, s, "", err)
 		}
 	}
@@ -187,17 +197,19 @@ func (c Controller) reconcile(ctx context.Context, s *state, install bool) error
 		return c.failed(ctx, s, "", err)
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(raw))
-	if s.Fingerprint == fingerprint && verified {
-		return nil
+	if !verified || s.Fingerprint != fingerprint {
+		digest, err := Apply(ctx, p)
+		if err == nil {
+			err = Verify(ctx, digest)
+		}
+		if err != nil {
+			return c.failed(ctx, s, "", err)
+		}
+		s.Digest, s.Fingerprint = digest, fingerprint
 	}
-	digest, err := Apply(ctx, p)
-	if err == nil {
-		err = Verify(ctx, digest)
-	}
-	if err != nil {
+	if err := s.clearSockets(ctx, liveSockets); err != nil {
 		return c.failed(ctx, s, "", err)
 	}
-	s.Digest, s.Fingerprint = digest, fingerprint
 	s.Activated, s.State, s.Reason = true, domain.DockerProtectionActive, ""
 	return save(s)
 }
@@ -208,7 +220,7 @@ func (c Controller) failed(ctx context.Context, s *state, reason string, cause e
 	s.Digest, s.Fingerprint = "", ""
 	var cleanup error
 	if s.Managed {
-		cleanup = errors.Join(Revoke(ctx), ClearProxyMarks(ctx, "system.slice/docker.service"))
+		cleanup = errors.Join(Revoke(ctx), s.clearSockets(ctx, nil))
 		if !s.Activated {
 			cleanup = errors.Join(cleanup, Clear(ctx), removeUnits(ctx))
 			s.Managed = cleanup != nil
@@ -261,11 +273,17 @@ func hasBinding(containers []domain.PublishedContainer, e domain.PublishedPortEx
 	})
 }
 
-func (c Controller) addException(ctx context.Context, inv nodeinfo.PublishedInventory, p *Policy, a approval) error {
+func (c Controller) addException(ctx context.Context, inv nodeinfo.PublishedInventory, p *Policy, s *state, a approval, liveSockets map[uint64]bool) error {
 	e := a.Exception
 	pid, endpoints, err := c.Docker.PublishedEndpoints(ctx, e)
-	if err != nil || len(endpoints) == 0 {
-		return errors.Join(fmt.Errorf("cannot verify the endpoint for published port %d", e.Binding.Port), err)
+	if err != nil {
+		return fmt.Errorf("cannot verify the endpoint for published port %d: %w", e.Binding.Port, err)
+	}
+	if pid == 0 {
+		return nil
+	}
+	if len(endpoints) == 0 {
+		return fmt.Errorf("Docker reported no endpoint for published port %d", e.Binding.Port)
 	}
 	addr, err := netip.ParseAddr(e.Binding.Address)
 	if err != nil {
@@ -300,19 +318,46 @@ func (c Controller) addException(ctx context.Context, inv nodeinfo.PublishedInve
 			forwarded = true
 		}
 	}
-	marked, err := MarkProxy(ctx, p.Group, ProxyBinding{
+	cookie, err := MarkProxy(ctx, p.Group, ProxyBinding{
 		Address: addr, Port: e.Binding.Port, Protocol: e.Binding.Protocol, ContainerPort: e.Binding.ContainerPort,
 		Destinations: endpointAddresses(endpoints),
-	}, a.Mark, confirm)
+	}, a.Mark, s.Sockets, func(cookie uint64) error {
+		if s.Sockets == nil {
+			s.Sockets = make(map[uint64]uint32)
+		}
+		s.Sockets[cookie] = a.Mark
+		// Record ownership before touching the listener so cleanup survives interruption.
+		return save(s)
+	}, confirm)
 	if err != nil {
 		return err
 	}
-	if marked {
-		p.ProxyMarks = append(p.ProxyMarks, a.Mark)
+	if cookie != 0 {
+		liveSockets[cookie] = true
+		p.Proxy = append(p.Proxy, ProxyException{Address: addr, Port: e.Binding.Port, Protocol: e.Binding.Protocol, Mark: a.Mark})
 	} else if !forwarded {
 		return fmt.Errorf("no verified forwarding or proxy path for %s:%d", addr, e.Binding.Port)
 	}
 	return confirm(ctx)
+}
+
+func (s *state) clearSockets(ctx context.Context, keep map[uint64]bool) error {
+	var clear map[uint64]uint32
+	for cookie, mark := range s.Sockets {
+		if !keep[cookie] {
+			if clear == nil {
+				clear = make(map[uint64]uint32)
+			}
+			clear[cookie] = mark
+		}
+	}
+	if err := ClearProxyMarks(ctx, dockerServiceGroup, clear); err != nil {
+		return err
+	}
+	for cookie := range clear {
+		delete(s.Sockets, cookie)
+	}
+	return nil
 }
 
 func endpointAddresses(endpoints []nodeinfo.PublishedEndpoint) []netip.Addr {
@@ -403,6 +448,15 @@ func (Controller) locked(ctx context.Context, create bool, fn func(*state) error
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if s.Enabled || len(s.Sockets) > 0 || create {
+		b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil {
+			return err
+		}
+		if boot := strings.TrimSpace(string(b)); boot != s.BootID {
+			s.Sockets, s.BootID = nil, boot
+		}
 	}
 	return fn(&s)
 }

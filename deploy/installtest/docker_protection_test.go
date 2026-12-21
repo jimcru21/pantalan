@@ -26,10 +26,12 @@ const startProtectedWeb = `docker run --pull=never -d --restart unless-stopped -
 -p 18080:80 -p 192.0.2.1:18081:80 -p '[2001:db8:513::1]:18081:80' -p 127.0.0.1:18083:80 \
 busybox:1.37 sh -c 'echo guarded >/index.html; exec httpd -f -h /' >/dev/null`
 
+const startProtectedProxy = `docker run --pull=never -d --restart unless-stopped --name guarded-proxy --net published-v4 --ip 172.30.11.8 -p '[::]:18082:80' busybox:1.37 sh -c 'echo guarded >/index.html; exec httpd -f -h /' >/dev/null`
+
 func TestDockerPublishedPortProtection(t *testing.T) {
 	t.Parallel()
 	forEachDistro(t, func(t *testing.T, d Distro) {
-		n := substrate.Boot(t, d, DockerOK)
+		n := substrate.Boot(t, d, Bare)
 		installAs(t, n, "alice")
 		sh(t, n, configureDockerProbe)
 		sh(t, n, `set -e
@@ -37,15 +39,24 @@ ufw disable
  docker pull busybox:1.37 >/dev/null
  docker network create --subnet 172.30.10.0/24 --ipv6 --subnet 2001:db8:514::/64 published-dual >/dev/null
  docker network create --subnet 172.30.11.0/24 published-v4 >/dev/null
- docker run --pull=never -d --restart unless-stopped --name guarded-proxy --net published-v4 --ip 172.30.11.8 -p '[::]:18082:80' busybox:1.37 sh -c 'echo guarded >/index.html; exec httpd -f -h /' >/dev/null
-`+startProtectedWeb)
+`+startProtectedProxy+"\n"+startProtectedWeb)
 		v4, v6 := "192.0.2.1", "[2001:db8:513::1]"
 		paths := []string{v4 + ":18080", v6 + ":18080", v4 + ":18081", v6 + ":18081", v6 + ":18082"}
 		probe := func(endpoint string, want bool) {
 			t.Helper()
-			r := n.Run(t, Cmd{Script: "ip netns exec published-client curl --noproxy '*' -fsS --max-time 1 http://" + endpoint})
-			if got := r.Code == 0 && r.Stdout == "guarded\n"; got != want {
-				t.Fatalf("remote access to %s = %v, want %v: %s", endpoint, got, want, r.Output())
+			until := time.Now().Add(15 * time.Second)
+			for {
+				r := n.Run(t, Cmd{Script: "ip netns exec published-client curl --noproxy '*' -fsS --max-time 1 http://" + endpoint})
+				got := r.Code == 0 && r.Stdout == "guarded\n"
+				if got == want {
+					return
+				}
+				// A restarted binding can come back before its live approval is reconciled.
+				if !want || time.Now().After(until) {
+					t.Fatalf("remote access to %s = %v, want %v: %s\n%+v\n%s", endpoint, got, want, r.Output(),
+						readFirewall(t, n).DockerProtection, n.Run(t, Cmd{Script: "nft list tables; nft list table inet pantalan_docker; ss -lntp"}).Output())
+				}
+				time.Sleep(250 * time.Millisecond)
 			}
 		}
 		all := func(want bool) {
@@ -80,6 +91,16 @@ ufw disable
 		on, off := true, false
 		wantState(domain.DockerProtectionOff)
 		all(true)
+		if !reachable(n, 18080) {
+			t.Fatal("the wildcard port was not reachable from the test host while protection was Off")
+		}
+		if newerTag != "" {
+			if r := (installer{release: newerTag}).run(t, n); r.Code != 0 {
+				t.Fatalf("Upgrade exited %d", r.Code)
+			}
+			wantState(domain.DockerProtectionOff)
+			all(true)
+		}
 
 		// An incomplete first enable must restore the pre-existing policy.
 		sh(t, n, "ip6tables -D FORWARD -j DOCKER-USER")
@@ -88,9 +109,18 @@ ufw disable
 		sh(t, n, "! nft list tables | grep pantalan_docker; ip6tables -I FORWARD 1 -j DOCKER-USER")
 		all(true)
 
+		// Incomplete rollback must not stop a retry from reinstalling recovery hooks.
+		sh(t, n, "iptables -N PANTALAN-DOCKER")
+		change(domain.DockerProtectionChange{Enabled: &on})
+		wantState(domain.DockerProtectionFailed)
+		sh(t, n, "iptables -S PANTALAN-DOCKER >/dev/null; iptables -X PANTALAN-DOCKER")
 		change(domain.DockerProtectionChange{Enabled: &on})
 		wantState(domain.DockerProtectionActive)
+		sh(t, n, "systemctl is-active --quiet pantalan-docker-protection.timer")
 		all(false)
+		if reachable(n, 18080) {
+			t.Fatal("the wildcard port was reachable from the test host while protection was Active")
+		}
 		sh(t, n, "curl --noproxy '*' -fsS http://127.0.0.1:18083/ | grep guarded")
 		sh(t, n, "docker run --rm --pull=never --net published-dual busybox:1.37 wget -qO- http://172.30.10.8/ | grep guarded")
 		sh(t, n, `systemd-run --quiet --unit published-egress ip netns exec published-client python3 -m http.server 18084 --bind 192.0.2.2
@@ -142,6 +172,13 @@ ufw disable
 		sh(t, n, "systemctl start pantalan-docker-protection.service")
 		wantState(domain.DockerProtectionActive)
 		probe(v4+":18081", false)
+		// Docker's live-restore can keep the container but stop its proxy listener.
+		// The saved exception must still apply when the same container publishes again.
+		if sh(t, n, "ss -H -lnt 'sport = :18082'") != "" {
+			probe(v6+":18082", true)
+		}
+		sh(t, n, "docker restart guarded-proxy >/dev/null; systemctl start pantalan-docker-protection.service")
+		wantState(domain.DockerProtectionActive)
 		probe(v6+":18082", true)
 
 		if reboot, ok := n.(Rebooter); ok {
@@ -166,6 +203,9 @@ systemctl enable published-client-fixture.service`)
 			probe(v4+":18081", false)
 			probe(v6+":18082", true)
 		}
+
+		sh(t, n, "docker rm -f guarded-proxy >/dev/null; "+startProtectedProxy)
+		probe(v6+":18082", false)
 
 		change(domain.DockerProtectionChange{Enabled: &off})
 		wantState(domain.DockerProtectionOff)

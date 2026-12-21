@@ -23,12 +23,19 @@ type ForwardException struct {
 	LinkIndex     int
 }
 
+type ProxyException struct {
+	Address  netip.Addr
+	Port     int
+	Protocol string
+	Mark     uint32
+}
+
 // Policy contains verified kernel identities, not just Docker publish metadata.
 type Policy struct {
-	Group      string
-	Bridges    []string
-	Forward    []ForwardException
-	ProxyMarks []uint32
+	Group   string
+	Bridges []string
+	Forward []ForwardException
+	Proxy   []ProxyException
 }
 
 const (
@@ -81,7 +88,7 @@ func Apply(ctx context.Context, p Policy) (string, error) {
 
 // Prepare installs drop-only guards before Docker starts or recreates its chains.
 func Prepare(ctx context.Context, p Policy) error {
-	p.Forward, p.ProxyMarks = nil, nil
+	p.Forward, p.Proxy = nil, nil
 	rules, err := renderPolicy(p)
 	if err != nil {
 		return err
@@ -212,18 +219,27 @@ func renderPolicy(p Policy) (string, error) {
 		"add rule inet %[1]s proxy_guard drop\n", nftTable)
 	fmt.Fprintf(&b, "add rule inet %s input %s ct direction original meta l4proto { tcp, udp } socket cgroupv2 level %d %q jump proxy_guard\n",
 		nftTable, exempt.String(), strings.Count(p.Group, "/")+1, p.Group)
-	if len(p.ProxyMarks) != 0 {
-		fmt.Fprintf(&b, "add rule inet %s proxy_exceptions socket mark {", nftTable)
-		for i, mark := range p.ProxyMarks {
-			if mark == 0 {
-				return "", errors.New("invalid zero Docker proxy exception mark")
-			}
-			if i != 0 {
-				b.WriteByte(',')
-			}
-			fmt.Fprintf(&b, " %#08x", mark)
+	for _, e := range p.Proxy {
+		addr := e.Address.Unmap()
+		if !addr.IsValid() || addr.Zone() != "" || e.Port < 1 || e.Port > 65535 ||
+			(e.Protocol != "tcp" && e.Protocol != "udp") || e.Mark&proxyMarkMask != proxyMarkPrefix {
+			return "", fmt.Errorf("invalid Docker proxy exception for %s:%d/%s", addr, e.Port, e.Protocol)
 		}
-		b.WriteString(" } accept\n")
+		fmt.Fprintf(&b, "add rule inet %s proxy_exceptions ", nftTable)
+		if addr.IsUnspecified() {
+			family := "ipv4"
+			if addr.Is6() {
+				family = "ipv6"
+			}
+			fmt.Fprintf(&b, "meta nfproto %s ", family)
+		} else {
+			family := "ip"
+			if addr.Is6() {
+				family = "ip6"
+			}
+			fmt.Fprintf(&b, "%s daddr %s ", family, addr)
+		}
+		fmt.Fprintf(&b, "%s dport %d socket mark %#08x accept\n", e.Protocol, e.Port, e.Mark)
 	}
 	return b.String(), nil
 }

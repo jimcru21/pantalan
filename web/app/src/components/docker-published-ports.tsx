@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   DockerProtectionActive,
+  DockerProtectionFailed,
   DockerProtectionOff,
   type Firewall,
   type PublishedPort,
@@ -12,7 +13,7 @@ import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
-import { idle, pillClass } from "@/components/status-pill";
+import { idle, pillClass, spinning } from "@/components/status-pill";
 import { cn } from "@/lib/utils";
 
 const setting = "Block direct access to Docker-published ports";
@@ -31,6 +32,13 @@ export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; fir
 
   const active = protection?.state === DockerProtectionActive;
   const label = protection && protection.state.charAt(0).toUpperCase() + protection.state.slice(1);
+  const tone = active
+    ? "text-ok"
+    : protection?.state === DockerProtectionFailed
+      ? "text-destructive"
+      : protection?.state === DockerProtectionOff
+        ? idle
+        : "text-warn";
   return (
     <Panel title="Ports Docker publishes">
       {protection && (
@@ -53,14 +61,22 @@ export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; fir
               </Switch>
               {setting}
             </label>
-            <span role="status" className={cn(pillClass, active ? "text-ok" : idle)}>
-              {change.isPending ? "Applying…" : label}
+            <span role="status" className={cn(pillClass, change.isPending ? spinning : tone)}>
+              {change.isPending ? (
+                <>
+                  <Spinner /> Applying…
+                </>
+              ) : (
+                label
+              )}
             </span>
           </div>
           <p id={description} className="m-0 max-w-[70ch]">
             {active
               ? "Remote connections to these bindings are blocked unless you allow a Published port exception. Host Firewall rules do not grant exceptions."
-              : "Docker can forward these ports ahead of the Firewall. Turn on protection to block direct access without changing host Firewall rules."}
+              : protection.enabled
+                ? "Protection is enabled but not verified. Do not rely on it to block direct connections."
+                : "Docker can forward these ports ahead of the Firewall. Turn on protection to block direct access without changing host Firewall rules."}
           </p>
           {protection.reason && <Alert>{protection.reason}</Alert>}
           {protection.enabled && !active && protection.state !== DockerProtectionOff && (
@@ -106,7 +122,7 @@ export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; fir
                     {canChange && active ? (
                       <button
                         type="button"
-                        className={buttonClass.small}
+                        className={allowed ? buttonClass.dangerSmall : buttonClass.small}
                         disabled={change.isPending}
                         aria-label={`${allowed ? "Revoke direct access to" : "Allow direct access to"} ${container.name} ${port}`}
                         onClick={() => change.mutate({ exception, allow: !allowed })}

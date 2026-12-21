@@ -82,6 +82,9 @@ type PublishedEndpoint struct {
 	Address netip.Addr
 }
 
+// PublishedEndpoints returns a zero PID if Docker identifies the container but
+// has no live binding. Docker's list can retain publishes after live-restore
+// even when container inspect no longer reports them.
 func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortException) (int, []PublishedEndpoint, error) {
 	if !validContainerID(e.ContainerID) {
 		return 0, nil, domain.InvalidField("container_id", "use the full running container ID")
@@ -112,7 +115,7 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 		return 0, nil, err
 	}
 	if c.ID != e.ContainerID || !c.State.Running || c.State.Pid <= 1 {
-		return 0, nil, fmt.Errorf("container %s is no longer running", e.ContainerID[:12])
+		return 0, nil, nil
 	}
 	binding := e.Binding
 	bindings := c.NetworkSettings.Ports[fmt.Sprintf("%d/%s", binding.ContainerPort, binding.Protocol)]
@@ -123,7 +126,7 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 		ip, err := netip.ParseAddr(p.HostIP)
 		return err == nil && ip.Unmap().String() == binding.Address && p.HostPort == fmt.Sprint(binding.Port)
 	}) {
-		return 0, nil, fmt.Errorf("the exact Docker binding no longer exists")
+		return 0, nil, nil
 	}
 	var endpoints []PublishedEndpoint
 	for _, n := range c.NetworkSettings.Networks {
