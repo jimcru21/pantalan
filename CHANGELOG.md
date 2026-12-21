@@ -7,6 +7,12 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-21
+
+Choose an App Node for each App and Database independently. Workloads in
+the same Project can still connect by Internal name across Nodes without
+publishing Database ports.
+
 ### Upgrading from 0.14.1
 
 - Projects no longer pick an App Node. Existing Apps and Databases keep
@@ -21,6 +27,14 @@ a minor release may break the API.
   A deployed App moves its live revision in a Deployment and a stopped
   App stays stopped. Check `pending_node_id` and `serving_node_id` on the
   App to distinguish its destination and the Node currently Serving it.
+
+### Changed
+
+- Choose an App Node when creating an App or Database. The Dashboard
+  preselects it when only one App Node is eligible.
+- Move an App without Volumes to another Node from the Dashboard. A
+  deployed App keeps Serving on its original Node until the move
+  succeeds. Databases and Apps with Volumes cannot move between Nodes.
 
 ## [0.14.1] - 2026-12-21
 
@@ -848,7 +862,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/jimcru21/pantalan/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/jimcru21/pantalan/compare/v0.13.1...v0.14.1
 [0.13.1]: https://github.com/jimcru21/pantalan/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/jimcru21/pantalan/compare/v0.12.0...v0.13.0
