@@ -46,7 +46,11 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 		read(domain.SSHProtectionOff)
 		sh(t, n, "! command -v fail2ban-client")
 
-		// Use a normal distro socket with a custom port, keeping the VM harness's own access on 22.
+		if _, vm := substrate.(*vms); vm {
+			// Without PAM, sshd rejects a locked account even with a valid key.
+			sh(t, n, "usermod -p '*' "+vmUser)
+		}
+		// Use a normal distro socket with a custom port, keeping key-only harness access on 22.
 		sh(t, n, `install -d /etc/systemd/system/ssh.socket.d /etc/ssh/sshd_config.d
 			useradd -m -s /bin/sh pantalan-protection-test
 			echo 'pantalan-protection-test:fixture-password-not-used-by-test' | chpasswd
