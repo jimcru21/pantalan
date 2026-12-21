@@ -8,6 +8,7 @@ import type {
   ContainerStats,
   Database,
   DatabaseStorage,
+  NodeListItem,
   NodeUsage,
   NodeUsageBucket,
   DatabaseUsage,
@@ -17,7 +18,7 @@ import type {
 import { appPageApi } from "@/test/app-fixtures";
 import { aDatabase, aDeployment, anApp, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { anAppNode, overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 const app = anApp({ id: "app1", name: "web" });
@@ -269,6 +270,7 @@ function databaseApi(usage: DatabaseUsage, db = aDatabase()): Api {
     "GET /api/v1/databases/db1/stats": () =>
       json<ContainerStats>({ memory_used: 1, memory_limit: 2, cpu: 0.1 }),
     "GET /api/v1/projects/p1": () => json<Project>(aProject()),
+    "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
     "GET /api/v1/databases/db1/usage": () => json<DatabaseUsage>(usage),
     // The Overview, which the page opens on.
     "GET /api/v1/databases/db1/backups": () => json<Backup[]>([]),
