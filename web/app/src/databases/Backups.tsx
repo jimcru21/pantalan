@@ -38,8 +38,7 @@ const kinds: Record<string, string> = {
 /**
  * The Backups tab's panel: the daily Backup switch and keep-last number,
  * Back up now, why the last restore failed, the
- * total size, every Backup with Download, Restore and Delete, and what a
- * Backup holds.
+ * total size, and each Backup's location and available actions.
  */
 export function BackupsPanel({ db }: { db: Database }) {
   const backups = useDatabaseBackups(db.id);
@@ -147,8 +146,12 @@ function DailyBackups({ db }: { db: Database }) {
             onBlur={saveKeep}
             className={cn(inputClass, "h-8 w-16 px-2 py-0 text-meta")}
           />
-          <span className="text-muted-foreground">scheduled Backups, by the server's clock</span>
+          <span className="text-muted-foreground">local scheduled Backups</span>
         </form>
+        <p className="m-0 basis-full text-muted-foreground">
+          The schedule uses the server's clock. For S3 Backups, set retention with bucket lifecycle
+          rules.
+        </p>
       </div>
       {save.error && <Alert>{save.error.message}</Alert>}
     </>
@@ -185,7 +188,7 @@ function BackupTable({
     <Table
       bare
       label="Backups"
-      head={["Taken (UTC)", "Kind", { label: "Size", num: true }, "Status", ""]}
+      head={["Taken (UTC)", "Kind", { label: "Size", num: true }, "Status", "Destination", ""]}
       empty={
         backups?.length === 0 ? (
           "No Backups yet."
@@ -211,19 +214,24 @@ function BackupTable({
           <Td>
             <BackupStatus backup={b} />
           </Td>
+          <Td className="min-w-36 whitespace-normal [overflow-wrap:anywhere]">
+            <BackupLocation backup={b} />
+          </Td>
           <Td>
             {b.state !== BackupRunning && (
               <span className="flex justify-end gap-2">
-                {b.state !== BackupFailed && (
-                  <a
-                    className={buttonClass.small}
-                    href={databasePaths.backupDownload(db.id, b.id)}
-                    download
-                  >
-                    Download
-                  </a>
+                {b.state === BackupDone && !b.bucket && (
+                  <>
+                    <a
+                      className={buttonClass.small}
+                      href={databasePaths.backupDownload(db.id, b.id)}
+                      download
+                    >
+                      Download
+                    </a>
+                    <RestoreBackupButton db={db} backup={b} />
+                  </>
                 )}
-                {b.state === BackupDone && <RestoreBackupButton db={db} backup={b} />}
                 <DeleteBackupButton db={db} backup={b} />
               </span>
             )}
@@ -256,22 +264,74 @@ function BackupStatus({ backup }: { backup: Backup }) {
   return <span className={cn(pillClass, "text-ok")}>Done</span>;
 }
 
+function BackupLocation({ backup }: { backup: Backup }) {
+  if (!backup.bucket) return "Local";
+  const uploaded = backup.state === BackupDone;
+  return (
+    <div className="grid gap-1">
+      <span>{uploaded ? "S3" : "S3 destination"}</span>
+      <span>
+        Bucket: <code>{backup.bucket}</code>
+      </span>
+      {uploaded && backup.object_key && (
+        <>
+          <span>
+            Object key: <code>{backup.object_key}</code>
+          </span>
+          <span className="text-muted-foreground">
+            Retrieve with the provider console or an S3 client.
+          </span>
+        </>
+      )}
+      {backup.cleanup_error && (
+        <span className="text-warn">Local cleanup failed: {backup.cleanup_error}</span>
+      )}
+      {backup.state !== BackupRunning && backup.staging_path && (
+        <>
+          <span>
+            Staged file on the Node where Pantalan is installed: <code>{backup.staging_path}</code>
+          </span>
+          <span className="text-muted-foreground">
+            {uploaded
+              ? "Use Discard file to remove the leftover file and its Backup record."
+              : "Copy this file from the Node for recovery, or use Discard file to remove it and its Backup record."}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
 function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
   const del = useDeleteBackup(db.id);
+  const staged = !!backup.staging_path;
   return (
     <Dialog
-      label="Delete"
+      label={staged ? "Discard file" : "Delete"}
       openerClass={buttonClass.dangerSmall}
       width="sm"
+      described
       onOpen={() => del.reset()}
     >
-      {({ titleId, close }) => (
+      {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
-            Delete this Backup?
+            {staged ? "Discard the staged Backup file?" : "Delete this Backup?"}
           </h2>
-          <p className="m-0 text-meta">
-            The Backup taken {formatUTCDateTime(backup.created_at)} UTC is removed from this Node.
+          <p id={descriptionId} className="m-0 text-meta">
+            {backup.bucket ? (
+              <>
+                {staged
+                  ? "The staged file and its Backup record will be deleted from this Node."
+                  : "Only the Backup record will be deleted."}{" "}
+                This does not delete anything from S3.
+              </>
+            ) : (
+              <>
+                The Backup taken {formatUTCDateTime(backup.created_at)} UTC is removed from this
+                Node.
+              </>
+            )}{" "}
             This can't be undone.
           </p>
           {del.error && <FormAlert>Couldn't delete it: {del.error.message}</FormAlert>}
@@ -286,7 +346,7 @@ function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
               className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}
-              Delete Backup
+              {staged ? "Discard staged file" : "Delete Backup"}
             </button>
           </div>
         </div>

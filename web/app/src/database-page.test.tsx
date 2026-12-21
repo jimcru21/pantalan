@@ -483,6 +483,77 @@ describe("Backups", () => {
     expect(panel).toHaveTextContent(/only the database app/);
   });
 
+  it("shows a completed S3 Backup's saved location without Dashboard download or restore", async () => {
+    const { user } = await openPage(
+      "/databases/db1/backups",
+      databasePageApi(
+        {},
+        [],
+        [aBackup({ bucket: "original-bucket", object_key: "databases/db1/b1.dump" })],
+      ),
+    );
+    const row = await screen.findByRole("row", { name: /original-bucket/ });
+    expect(row).toHaveTextContent("Done");
+    expect(row).toHaveTextContent("Object key: databases/db1/b1.dump");
+    expect(row).toHaveTextContent("Retrieve with the provider console or an S3 client");
+    expect(within(row).queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("dialog", { name: "Delete this Backup?" })).toHaveAccessibleDescription(
+      /Only the Backup record will be deleted\. This does not delete anything from S3/,
+    );
+  });
+
+  it("keeps a failed upload's staged file recoverable until the Admin discards it", async () => {
+    let list = [
+      aBackup({
+        state: "failed",
+        error: "Upload rejected",
+        bucket: "backup-bucket",
+        staging_path: "/var/lib/pantalan/staging/b1.dump",
+      }),
+    ];
+    const api = databasePageApi();
+    api["GET /api/v1/databases/db1/backups"] = () => json<Backup[]>(list);
+    api["DELETE /api/v1/databases/db1/backups/b1"] = () => {
+      list = [];
+      return status(204);
+    };
+    const { user } = await openPage("/databases/db1/backups", api);
+    const row = await screen.findByRole("row", { name: /Upload rejected/ });
+    expect(row).toHaveTextContent("Failed");
+    expect(row).toHaveTextContent("/var/lib/pantalan/staging/b1.dump");
+    expect(row).not.toHaveTextContent("Object key:");
+    await user.click(within(row).getByRole("button", { name: "Discard file" }));
+    const dialog = screen.getByRole("dialog", { name: "Discard the staged Backup file?" });
+    expect(dialog).toHaveAccessibleDescription(/does not delete anything from S3/);
+    await user.click(within(dialog).getByRole("button", { name: "Discard staged file" }));
+    expect(await screen.findByText("No Backups yet.")).toBeVisible();
+  });
+
+  it("reports staging cleanup separately from a confirmed S3 upload", async () => {
+    await openPage(
+      "/databases/db1/backups",
+      databasePageApi(
+        {},
+        [],
+        [
+          aBackup({
+            bucket: "backup-bucket",
+            object_key: "databases/db1/b1.dump",
+            staging_path: "/var/lib/pantalan/staging/b1.dump",
+            cleanup_error: "permission denied",
+          }),
+        ],
+      ),
+    );
+    const row = await screen.findByRole("row", { name: /Local cleanup failed/ });
+    expect(row).toHaveTextContent("Done");
+    expect(row).toHaveTextContent("Local cleanup failed: permission denied");
+    expect(row).toHaveTextContent("Object key: databases/db1/b1.dump");
+    expect(within(row).getByRole("button", { name: "Discard file" })).toBeVisible();
+  });
+
   it("takes a Backup now, showing Backing up beside the state and disabling the other actions", async () => {
     let list: Backup[] = [];
     const api = databasePageApi();

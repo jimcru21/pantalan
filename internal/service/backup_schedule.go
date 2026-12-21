@@ -94,9 +94,8 @@ func (s *DatabaseService) dueSince(ctx context.Context, id string, since time.Ti
 	return true
 }
 
-// prune removes db's scheduled Backups older than its KeepBackups newest
-// done ones, failed ones among them too; failed ones newer are kept and
-// don't count. Manual and "Before restore" Backups stay.
+// prune keeps the newest local scheduled Backups. S3 retention belongs
+// to the bucket; recovery files from S3 failures are never pruned here.
 func (s *DatabaseService) prune(ctx context.Context, db domain.Database) {
 	backups, err := s.deps.Databases.ListBackups(ctx, db.ID)
 	if err != nil {
@@ -106,7 +105,7 @@ func (s *DatabaseService) prune(ctx context.Context, db domain.Database) {
 	kept := 0
 	for _, b := range backups { // newest first
 		switch {
-		case b.Kind != domain.BackupScheduled || b.State == domain.BackupRunning:
+		case b.Kind != domain.BackupScheduled || b.State == domain.BackupRunning || b.Bucket != "":
 		case kept >= db.KeepBackups:
 			if err := s.DeleteBackup(ctx, db.ID, b.ID); err != nil {
 				s.deps.Log.Error("prune a backup", "database", db.ID, "backup", b.ID, "err", err)

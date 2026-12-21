@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
+import { useBackupDestination } from "@/api/backup-destination";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { useDashboardDomain } from "@/api/dashboard-domain";
 import { useUpgrade } from "@/api/upgrade";
 import { Release } from "@/components/release";
 import { useFocusAnchor } from "@/lib/focus-anchor";
+import { BackupDestinationPanel } from "@/settings/BackupDestinationPanel";
 import { CloudflareConnectionPanel } from "@/settings/CloudflareConnectionPanel";
 import { DashboardDomainPanel } from "@/settings/DashboardDomainPanel";
 import { PasswordPanel } from "@/settings/PasswordPanel";
@@ -11,14 +13,16 @@ import { UpgradesPanel } from "@/settings/UpgradesPanel";
 import { MetaReserve, Page } from "@/shell/Page";
 
 /**
- * The Dashboard's settings, one row each: Upgrades, the Dashboard Domain,
- * the Cloudflare Connection and the Admin's Password. The header says what
- * is set now. Each row is an anchor (#upgrades, #dashboard-domain,
- * #cloudflare, #password) that Notifications link to.
+ * The Dashboard's settings. Each section is an anchor that Notifications can link to.
  */
 export function SettingsPage() {
   // Scrolls to an anchor once the rows above it are read and have their height.
-  const reads = [useUpgrade(), useDashboardDomain(), useCloudflareConnection()];
+  const reads = [
+    useUpgrade(),
+    useDashboardDomain(),
+    useCloudflareConnection(),
+    useBackupDestination(),
+  ];
   useFocusAnchor(reads.every((q) => !q.isPending));
   return (
     <Page title="Settings" meta={<Summary />}>
@@ -26,6 +30,7 @@ export function SettingsPage() {
         <UpgradesPanel />
         <DashboardDomainPanel />
         <CloudflareConnectionPanel />
+        <BackupDestinationPanel />
         <PasswordPanel />
       </div>
     </Page>

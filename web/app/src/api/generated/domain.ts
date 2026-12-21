@@ -267,6 +267,25 @@ export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-st
 export const AuthorityCloudflareOriginCA: CertificateAuthority = "cloudflare-origin-ca";
 
 //////////
+// source: backup_destination.go
+
+/**
+ * BackupDestination is the Admin's S3-compatible destination for new Backups.
+ */
+export interface BackupDestination {
+  provider: string;
+  endpoint: string;
+  bucket: string;
+  region: string;
+}
+/**
+ * BackupDestinationConfig is stored with integration credentials, never sent to the Dashboard.
+ */
+export interface BackupDestinationConfig {
+  Destination: BackupDestination;
+}
+
+//////////
 // source: cloudflare.go
 
 /**
@@ -524,8 +543,8 @@ export type BackupKind = string;
  */
 export const BackupManual: BackupKind = "manual";
 /**
- * BackupScheduled: the daily Backup. Only the Database's last
- * KeepBackups done ones are kept.
+ * BackupScheduled: the daily Backup. Local retention keeps the
+ * Database's last KeepBackups done local ones.
  */
 export const BackupScheduled: BackupKind = "scheduled";
 /**
@@ -539,14 +558,13 @@ export const BackupBeforeRestore: BackupKind = "before_restore";
 export type BackupState = string;
 export const BackupRunning: BackupState = "running";
 /**
- * BackupDone: its file is complete and passed its check.
+ * BackupDone: its file passed validation and is stored at its destination.
  */
 export const BackupDone: BackupState = "done";
 export const BackupFailed: BackupState = "failed";
 /**
- * Backup is a copy of one Database's data taken at one moment: of the
- * database named at its creation, written by the engine's own dump tool
- * and kept as a file by Pantalan.
+ * Backup is a copy of one Database's data taken at one moment, kept
+ * locally or in an S3-compatible bucket.
  */
 export interface Backup {
   id: string;
@@ -563,6 +581,10 @@ export interface Backup {
    */
   error?: string;
   created_at: string /* RFC 3339 */;
+  bucket?: string;
+  object_key?: string;
+  staging_path?: string;
+  cleanup_error?: string;
 }
 
 //////////

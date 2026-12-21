@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -65,16 +65,28 @@ func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domai
 	if err != nil {
 		return domain.Database{}, domain.Backup{}, nil, err
 	}
-	b = domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC()}
-	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
+	b, destination, err := s.recordBackup(ctx, id, kind)
+	if err != nil {
 		done()
-		return domain.Database{}, domain.Backup{}, nil, fmt.Errorf("create backup: %w", err)
+		return domain.Database{}, domain.Backup{}, nil, err
 	}
 	s.setActivity(id, domain.DatabaseBackingUp)
 	return db, b, func() {
 		defer done()
-		s.takeBackup(d.Runtime, db, b)
+		s.takeBackup(d.Runtime, db, b, destination)
 	}, nil
+}
+
+func (s *DatabaseService) recordBackup(ctx context.Context, id string, kind domain.BackupKind) (domain.Backup, domain.BackupDestinationConfig, error) {
+	destination, err := s.backupDestination(ctx)
+	if err != nil {
+		return domain.Backup{}, destination, err
+	}
+	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC(), Bucket: destination.Destination.Bucket}
+	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
+		return domain.Backup{}, destination, fmt.Errorf("create backup: %w", err)
+	}
+	return b, destination, nil
 }
 
 // SetBackupSchedule switches the Database's daily Backup on or off and
@@ -98,7 +110,14 @@ func (s *DatabaseService) Backups(ctx context.Context, id string) ([]domain.Back
 	if _, err := s.databaseWithBackups(ctx, id); err != nil {
 		return nil, err
 	}
-	return s.deps.Databases.ListBackups(ctx, id)
+	backups, err := s.deps.Databases.ListBackups(ctx, id)
+	for i := range backups {
+		if backups[i].State == domain.BackupRunning {
+			backups[i].ObjectKey = ""
+			backups[i].Size = 0
+		}
+	}
+	return backups, err
 }
 
 // BackupFile opens the file of a done Backup of the Database with ID id,
@@ -111,6 +130,9 @@ func (s *DatabaseService) BackupFile(ctx context.Context, id, backupID string) (
 	}
 	if b.State != domain.BackupDone {
 		return nil, "", fmt.Errorf("%w: the Backup is %s, so it has no file", domain.ErrConflict, b.State)
+	}
+	if b.Bucket != "" {
+		return nil, "", fmt.Errorf("%w: retrieve the S3 Backup from its bucket", domain.ErrConflict)
 	}
 	f, err := os.Open(s.backupPath(db, b))
 	if err != nil {
@@ -130,8 +152,10 @@ func (s *DatabaseService) DeleteBackup(ctx context.Context, id, backupID string)
 	if b.State == domain.BackupRunning {
 		return errBackingUp
 	}
-	if err := os.Remove(s.backupPath(db, b)); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove the backup file: %w", err)
+	if b.Bucket == "" || b.StagingPath != "" {
+		if err := os.Remove(s.backupPath(db, b)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove the backup file: %w", err)
+		}
 	}
 	return s.deps.Databases.DeleteBackup(ctx, backupID)
 }
@@ -150,78 +174,113 @@ func (s *DatabaseService) backupOf(ctx context.Context, id, backupID string) (do
 	return db, b, err
 }
 
-// recoverBackups records the Backups that were running when Pantalan
-// stopped as failed, and removes their partial files.
+// recoverBackups finishes a recorded upload or keeps the validated file
+// when confirmation was not recorded. Temporary dumps never count.
 func (s *DatabaseService) recoverBackups(ctx context.Context) error {
-	const reason = "Pantalan stopped while the Backup ran"
-	cutOff, err := s.runningScheduledBackups(ctx)
-	if err != nil {
-		return err
-	}
-	if err := s.deps.Databases.FailRunningBackups(ctx, reason); err != nil {
-		return fmt.Errorf("fail running backups: %w", err)
-	}
-	for _, db := range cutOff {
-		s.notify(domain.NotificationBackupFailed, db, "failed its scheduled Backup: "+reason)
-	}
 	partial, _ := filepath.Glob(filepath.Join(s.deps.BackupDir, "*", "*.tmp"))
 	for _, p := range partial {
 		if err := os.Remove(p); err != nil {
 			s.deps.Log.Error("remove a partial backup", "file", p, "err", err)
 		}
 	}
+	running, err := s.deps.Databases.RunningBackups(ctx)
+	if err != nil {
+		return fmt.Errorf("list running backups: %w", err)
+	}
+	for _, b := range running {
+		db, err := s.deps.Databases.GetDatabase(ctx, b.DatabaseID)
+		if err != nil {
+			return err
+		}
+		b.State, b.Error = domain.BackupFailed, "Pantalan stopped while the Backup ran"
+		if b.Bucket != "" {
+			staged := s.backupPath(db, b)
+			if b.ObjectKey != "" {
+				b.State, b.Error = domain.BackupDone, ""
+				cleanBackupStage(&b, staged)
+			} else if info, err := os.Stat(staged); !os.IsNotExist(err) {
+				b.Error = "Pantalan stopped before the S3 upload was confirmed"
+				b.StagingPath = staged
+				if err == nil {
+					b.Size = info.Size()
+				}
+			}
+		}
+		if err := s.finishBackup(ctx, db, b); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-// runningScheduledBackups are the Databases with a scheduled Backup
-// recorded as running.
-func (s *DatabaseService) runningScheduledBackups(ctx context.Context) ([]domain.Database, error) {
-	dbs, err := s.deps.Databases.ListDatabases(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list databases: %w", err)
-	}
-	var running []domain.Database
-	for _, db := range dbs {
-		backups, err := s.deps.Databases.ListBackups(ctx, db.ID)
-		if err != nil {
-			return nil, fmt.Errorf("list backups: %w", err)
-		}
-		if slices.ContainsFunc(backups, func(b domain.Backup) bool {
-			return b.Kind == domain.BackupScheduled && b.State == domain.BackupRunning
-		}) {
-			running = append(running, db)
-		}
-	}
-	return running, nil
-}
-
-// takeBackup takes Backup b of db, which runs on rt, and records how it
-// ended.
-func (s *DatabaseService) takeBackup(rt Runtime, db domain.Database, b domain.Backup) {
+func (s *DatabaseService) takeBackup(rt Runtime, db domain.Database, b domain.Backup, destination domain.BackupDestinationConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
-	size, reason := s.writeBackup(ctx, rt, db, b)
-	// Let go of the Database first, so a Backup listed as ended no longer
-	// holds it.
+	b = s.performBackup(ctx, rt, db, b, destination)
+	// Let go before the Backup is listed as ended.
 	s.setActivity(db.ID, "")
-	s.finishBackup(db, b, size, reason)
+	_ = s.finishBackup(context.Background(), db, b)
 }
 
-// finishBackup records how Backup b of db ended: done with its size, or
-// failed for reason.
-func (s *DatabaseService) finishBackup(db domain.Database, b domain.Backup, size int64, reason string) {
-	state := domain.BackupDone
-	if reason != "" {
-		state = domain.BackupFailed
-	}
-	if err := s.deps.Databases.FinishBackup(context.Background(), b.ID, state, size, reason); err != nil {
+func (s *DatabaseService) finishBackup(ctx context.Context, db domain.Database, b domain.Backup) error {
+	if err := s.deps.Databases.FinishBackup(ctx, b); err != nil {
 		s.deps.Log.Error("record backup", "database", db.ID, "backup", b.ID, "err", err)
-		return
+		return err
 	}
-	s.deps.Log.Info("backup "+string(state), "database", db.ID, "backup", b.ID, "reason", reason)
-	// The Admin watches a Backup they asked for.
-	if state == domain.BackupFailed && b.Kind == domain.BackupScheduled {
-		s.notify(domain.NotificationBackupFailed, db, "failed its scheduled Backup: "+reason)
+	s.deps.Log.Info("backup "+string(b.State), "database", db.ID, "backup", b.ID, "reason", b.Error, "cleanup_error", b.CleanupError)
+	if b.State == domain.BackupFailed && b.Kind == domain.BackupScheduled {
+		s.notify(domain.NotificationBackupFailed, db, "failed its scheduled Backup: "+b.Error)
+	}
+	return nil
+}
+
+func (s *DatabaseService) performBackup(ctx context.Context, rt Runtime, db domain.Database, b domain.Backup, c domain.BackupDestinationConfig) domain.Backup {
+	b.Size, b.Error = s.writeBackup(ctx, rt, db, b)
+	if b.Error != "" {
+		b.State = domain.BackupFailed
+		return b
+	}
+	b.State = domain.BackupDone
+	if b.Bucket == "" {
+		return b
+	}
+
+	staged := s.backupPath(db, b)
+	key := path.Join("backups", db.ID, filepath.Base(staged))
+	if err := s.uploadBackup(ctx, c, key, staged); err != nil {
+		b.State, b.StagingPath = domain.BackupFailed, staged
+		b.Error = "The S3 upload was not confirmed. Check the destination and bucket permissions."
+		if ctx.Err() != nil {
+			b.Error = "The S3 upload was not confirmed before the Backup timed out."
+		}
+		return b
+	}
+	// The durable receipt must precede unlinking the only local copy.
+	if err := s.deps.Databases.ConfirmBackupUpload(context.Background(), b.ID, key, b.Size); err != nil {
+		s.deps.Log.Error("record S3 upload confirmation", "backup", b.ID, "err", err)
+		b.State, b.StagingPath = domain.BackupFailed, staged
+		b.Error = "Pantalan couldn't record the S3 upload confirmation."
+		return b
+	}
+	b.ObjectKey = key
+	cleanBackupStage(&b, staged)
+	return b
+}
+
+func (s *DatabaseService) uploadBackup(ctx context.Context, c domain.BackupDestinationConfig, key, staged string) error {
+	f, err := os.Open(staged)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	d := c.Destination
+	return s.deps.BackupUpload(ctx, d.Endpoint, d.Region, d.Bucket, key, c.AccessKey, c.SecretKey, f)
+}
+
+func cleanBackupStage(b *domain.Backup, staged string) {
+	if err := os.Remove(staged); err != nil && !os.IsNotExist(err) {
+		b.StagingPath = staged
+		b.CleanupError = "Pantalan couldn't remove the local staging file."
 	}
 }
 
@@ -249,7 +308,7 @@ func (s *DatabaseService) writeBackup(ctx context.Context, rt Runtime, db domain
 		return 0, fmt.Sprintf("make the backup folder: %v", err)
 	}
 	tmp := final + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return 0, fmt.Sprintf("create the backup file: %v", err)
 	}
@@ -278,12 +337,12 @@ func (s *DatabaseService) writeBackup(ctx context.Context, rt Runtime, db domain
 	if reason != "" {
 		return 0, reason
 	}
-	if err := os.Rename(tmp, final); err != nil {
-		return 0, fmt.Sprintf("keep the Backup: %v", err)
-	}
-	info, err := os.Stat(final)
+	info, err := os.Stat(tmp)
 	if err != nil {
 		return 0, fmt.Sprintf("read the Backup's size: %v", err)
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		return 0, fmt.Sprintf("keep the Backup: %v", err)
 	}
 	return info.Size(), ""
 }
@@ -355,9 +414,13 @@ func (e *dumpEdges) Write(p []byte) (int, error) {
 	if n := 5 - len(e.head); n > 0 {
 		e.head = append(e.head, p[:min(n, len(p))]...)
 	}
-	e.tail = append(e.tail, p...)
-	if len(e.tail) > dumpTail {
-		e.tail = e.tail[len(e.tail)-dumpTail:]
+	if len(p) >= dumpTail {
+		e.tail = append(e.tail[:0], p[len(p)-dumpTail:]...)
+	} else {
+		if excess := len(e.tail) + len(p) - dumpTail; excess > 0 {
+			e.tail = e.tail[:copy(e.tail, e.tail[excess:])]
+		}
+		e.tail = append(e.tail, p...)
 	}
 	return len(p), nil
 }
