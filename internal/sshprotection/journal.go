@@ -13,8 +13,7 @@ import (
 )
 
 func journal(ctx context.Context, args ...string) (string, error) {
-	return command(ctx, "/usr/bin/journalctl", append([]string{"--quiet", "--boot", "--output=cat", "--no-pager"},
-		append(args, "_SYSTEMD_UNIT=ssh.service", "_COMM=sshd", "_COMM=sshd-session")...)...)
+	return command(ctx, "/usr/bin/journalctl", append([]string{"--quiet", "--boot", "--output=cat", "--no-pager"}, args...)...)
 }
 
 func journalAvailable(ctx context.Context) bool {
@@ -22,7 +21,8 @@ func journalAvailable(ctx context.Context) bool {
 	if err != nil || len(strings.TrimSpace(id)) != 32 {
 		return false
 	}
-	out, err := journal(ctx, "--lines=1", "_SYSTEMD_INVOCATION_ID="+strings.TrimSpace(id))
+	out, err := journal(ctx, "--lines=1", "_SYSTEMD_INVOCATION_ID="+strings.TrimSpace(id),
+		"_SYSTEMD_UNIT=ssh.service", "_COMM=sshd", "_COMM=sshd-session")
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
@@ -47,6 +47,7 @@ func probeJournal(ctx context.Context, addresses []string) error {
 		pending[port] = append(pending[port], net.JoinHostPort(host, port))
 	}
 	peers := make(map[string][]string, len(pending))
+	args := append([]string{"--since=@" + since, "--lines=1000"}, strings.Fields(journalMatch)...)
 	for round := range 3 {
 		for port, addrs := range pending {
 			// A dual-stack port can be reached through either family of the same ssh.service.
@@ -55,7 +56,7 @@ func probeJournal(ctx context.Context, addresses []string) error {
 			}
 		}
 		for range 3 {
-			out, err := journal(ctx, "--since=@"+since, "--lines=1000")
+			out, err := journal(ctx, args...)
 			if err != nil {
 				return err
 			}
