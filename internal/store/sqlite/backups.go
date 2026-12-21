@@ -9,15 +9,15 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const backupColumns = `id, database_id, kind, state, size, error, created_at, bucket, object_key, staging_path, cleanup_error`
+const backupColumns = `id, database_id, kind, state, size, error, created_at, bucket, object_key, staging_path, cleanup_error, endpoint, region`
 
 func (s *Store) CreateBackup(ctx context.Context, b domain.Backup) error {
 	exec := s.db.ExecContext
 	if b.Bucket != "" {
 		exec = s.execDurableBackup
 	}
-	_, err := exec(ctx, `INSERT INTO backups (`+backupColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.ID, b.DatabaseID, string(b.Kind), string(b.State), b.Size, b.Error, formatTime(b.CreatedAt), b.Bucket, b.ObjectKey, b.StagingPath, b.CleanupError)
+	_, err := exec(ctx, `INSERT INTO backups (`+backupColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.ID, b.DatabaseID, string(b.Kind), string(b.State), b.Size, b.Error, formatTime(b.CreatedAt), b.Bucket, b.ObjectKey, b.StagingPath, b.CleanupError, b.Endpoint, b.Region)
 	if isForeignKeyViolation(err) {
 		return databaseNotFound(b.DatabaseID)
 	}
@@ -101,7 +101,7 @@ func scanBackup(row scanner) (domain.Backup, error) {
 		b               domain.Backup
 		kind, state, at string
 	)
-	if err := row.Scan(&b.ID, &b.DatabaseID, &kind, &state, &b.Size, &b.Error, &at, &b.Bucket, &b.ObjectKey, &b.StagingPath, &b.CleanupError); err != nil {
+	if err := row.Scan(&b.ID, &b.DatabaseID, &kind, &state, &b.Size, &b.Error, &at, &b.Bucket, &b.ObjectKey, &b.StagingPath, &b.CleanupError, &b.Endpoint, &b.Region); err != nil {
 		return domain.Backup{}, err
 	}
 	b.Kind, b.State = domain.BackupKind(kind), domain.BackupState(state)

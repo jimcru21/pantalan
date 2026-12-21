@@ -58,12 +58,30 @@ func TestS3BackupsKeepTheirLocationAndDoNotKeepAStagingFile(t *testing.T) {
 			if files := s.backupFiles(); len(files) != 1 || filepath.Base(files[0]) != local+".dump" {
 				t.Fatalf("local files = %v, want only the old local Backup", files)
 			}
-			s.do(http.MethodDelete, backupDestinationURL, "", withToken(adminToken))
-			path := "/api/v1/databases/" + id + "/backups"
-			listed = s.get(path, withToken(adminToken))
-			if !strings.Contains(listed.body, `"bucket":"shop-backups"`) || !strings.Contains(listed.body, `"object_key":"`+obj.key+`"`) {
-				t.Fatalf("backup location was lost: %s", listed.body)
+			replacement := strings.NewReplacer("objects.example.test", "new.example.test", "test-1", "test-2").Replace(backupDestinationBody)
+			if got := s.do(http.MethodPut, backupDestinationURL, replacement, withToken(adminToken)); got.status != http.StatusOK {
+				t.Fatalf("replacing S3 = %d %q", got.status, got.body)
 			}
+			path := "/api/v1/databases/" + id + "/backups"
+			checkLocations := func() {
+				t.Helper()
+				listed := s.get(path, withToken(adminToken))
+				var rows []domain.Backup
+				if err := json.Unmarshal([]byte(listed.body), &rows); listed.status != http.StatusOK || err != nil || len(rows) != 2 {
+					t.Fatalf("list Backups = %d %q: %v", listed.status, listed.body, err)
+				}
+				remoteRow, localRow := rows[0], rows[1]
+				if remoteRow.ID != remote || remoteRow.Bucket != obj.bucket || remoteRow.ObjectKey != obj.key ||
+					remoteRow.Endpoint != "https://objects.example.test" || remoteRow.Region != "test-1" {
+					t.Errorf("S3 Backup lost its original location: %+v", remoteRow)
+				}
+				if localRow.ID != local || localRow.Endpoint != "" || localRow.Region != "" {
+					t.Errorf("local Backup gained S3 location metadata: %+v", localRow)
+				}
+			}
+			checkLocations()
+			s.do(http.MethodDelete, backupDestinationURL, "", withToken(adminToken))
+			checkLocations()
 			if got := s.get(path+"/"+remote+"/download", withToken(adminToken)); got.status != http.StatusConflict {
 				t.Errorf("downloading S3 Backup = %d, want 409", got.status)
 			}

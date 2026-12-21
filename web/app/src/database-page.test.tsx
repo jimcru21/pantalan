@@ -489,13 +489,24 @@ describe("Backups", () => {
       databasePageApi(
         {},
         [],
-        [aBackup({ bucket: "original-bucket", object_key: "databases/db1/b1.dump" })],
+        [
+          aBackup({
+            bucket: "original-bucket",
+            endpoint: "https://original.example.test",
+            region: "original-1",
+            object_key: "databases/db1/b1.dump",
+          }),
+        ],
       ),
     );
     const row = await screen.findByRole("row", { name: /original-bucket/ });
     expect(row).toHaveTextContent("Done");
+    expect(row).toHaveTextContent("Endpoint: https://original.example.test");
+    expect(row).toHaveTextContent("Signing region: original-1");
     expect(row).toHaveTextContent("Object key: databases/db1/b1.dump");
     expect(row).toHaveTextContent("Retrieve with the provider console or an S3 client");
+    await user.click(within(row).getByRole("button", { name: "Copy object key" }));
+    expect(await navigator.clipboard.readText()).toBe("databases/db1/b1.dump");
     expect(within(row).queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Delete" }));
@@ -524,6 +535,8 @@ describe("Backups", () => {
     expect(row).toHaveTextContent("Failed");
     expect(row).toHaveTextContent("/var/lib/pantalan/staging/b1.dump");
     expect(row).not.toHaveTextContent("Object key:");
+    await user.click(within(row).getByRole("button", { name: "Copy staged file path" }));
+    expect(await navigator.clipboard.readText()).toBe("/var/lib/pantalan/staging/b1.dump");
     await user.click(within(row).getByRole("button", { name: "Discard file" }));
     const dialog = screen.getByRole("dialog", { name: "Discard the staged Backup file?" });
     expect(dialog).toHaveAccessibleDescription(/does not delete anything from S3/);
@@ -550,6 +563,7 @@ describe("Backups", () => {
     const row = await screen.findByRole("row", { name: /Local cleanup failed/ });
     expect(row).toHaveTextContent("Done");
     expect(row).toHaveTextContent("Local cleanup failed: permission denied");
+    expect(row).toHaveTextContent("Original endpoint and signing region were not recorded");
     expect(row).toHaveTextContent("Object key: databases/db1/b1.dump");
     expect(within(row).getByRole("button", { name: "Discard file" })).toBeVisible();
   });

@@ -7,6 +7,7 @@ export const docs = {
   adminAccount: `${base}administration.md#admin-account`,
   dashboardDomain: `${base}administration.md#dashboard-domain`,
   upgrades: `${base}administration.md#upgrades`,
+  backupDestination: `${base}administration.md#database-backup-destination`,
   // Cloudflare's own page for making an API token; the docs have no Cloudflare section.
   cloudflareTokens: "https://dash.cloudflare.com/profile/api-tokens",
   buildNode: `${base}installation.md#add-a-build-node`,

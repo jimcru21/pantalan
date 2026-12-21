@@ -20,6 +20,7 @@ import {
 import { Facts } from "@/components/panel";
 import { explain } from "@/components/read-error";
 import { Spinner } from "@/components/spinner";
+import { docs } from "@/lib/docs";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 const providers = [
@@ -53,6 +54,15 @@ export function BackupDestinationPanel() {
   const destination = query.data?.destination;
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
+  const editButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+
+  useEffect(() => {
+    if (!editing && returnFocus.current) {
+      returnFocus.current = false;
+      editButton.current?.focus();
+    }
+  }, [editing, notice]);
 
   return (
     <SettingsSection
@@ -73,6 +83,7 @@ export function BackupDestinationPanel() {
           </p>
         </>
       }
+      learn={{ href: docs.backupDestination, label: "How to verify and retrieve an S3 Backup" }}
       api={backupDestinationPath}
     >
       {!query.data ? (
@@ -88,7 +99,7 @@ export function BackupDestinationPanel() {
                     destination.provider,
                 ],
                 ["Endpoint", <code>{destination.endpoint}</code>],
-                ["Bucket", destination.bucket],
+                ["Bucket", <code>{destination.bucket}</code>],
                 ["Region", <code>{destination.region}</code>],
               ]}
             />
@@ -101,33 +112,45 @@ export function BackupDestinationPanel() {
               onCancel={() => setEditing(false)}
               onSaved={() => {
                 setEditing(false);
-                setNotice("Backup destination saved.");
+                setNotice("Saved — not tested.");
               }}
             />
           ) : (
-            <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
-              <button
-                type="button"
-                className={buttonClass.secondary}
-                onClick={() => {
-                  setNotice("");
-                  setEditing(true);
-                }}
-              >
-                {destination ? "Edit destination" : "Set up S3 destination"}
-              </button>
+            <div className="grid gap-2 border-t px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  ref={editButton}
+                  type="button"
+                  className={buttonClass.secondary}
+                  onClick={() => {
+                    returnFocus.current = true;
+                    setNotice("");
+                    setEditing(true);
+                  }}
+                >
+                  {destination ? "Edit destination" : "Set up S3 destination"}
+                </button>
+                {destination && (
+                  <RemoveDestination
+                    onRemoved={() => {
+                      returnFocus.current = true;
+                      setNotice("Now storing new Backups locally.");
+                    }}
+                  />
+                )}
+              </div>
               {destination && (
-                <RemoveDestination
-                  onRemoved={() => setNotice("Now storing new Backups locally.")}
-                />
-              )}
-              {notice && (
-                <span role="status" className="text-meta">
-                  {notice}
-                </span>
+                <p className="m-0 max-w-prose text-meta text-muted-foreground">
+                  To verify this destination, open a Database’s Backups tab and choose{" "}
+                  <strong>Back up now</strong>. Then retrieve that exact object using your S3 read
+                  credentials.
+                </p>
               )}
             </div>
           )}
+          <p role="status" className={notice ? "m-0 border-t px-4 py-3 text-meta" : "sr-only"}>
+            {notice}
+          </p>
         </>
       )}
     </SettingsSection>
@@ -270,6 +293,9 @@ function DestinationForm({
             )}
           </Field>
         </div>
+        <p className="m-0 text-meta text-muted-foreground">
+          Saving does not test the S3 connection or credentials.
+        </p>
         <div className="flex flex-wrap gap-2">
           <button type="submit" className={buttonClass.primary}>
             {pending && <Spinner />}

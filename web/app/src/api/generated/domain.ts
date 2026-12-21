@@ -586,6 +586,8 @@ export interface Backup {
   error?: string;
   created_at: string /* RFC 3339 */;
   bucket?: string;
+  endpoint?: string;
+  region?: string;
   object_key?: string;
   staging_path?: string;
   cleanup_error?: string;

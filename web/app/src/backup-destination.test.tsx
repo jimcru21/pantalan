@@ -38,6 +38,11 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   await user.click(panel.getByRole("button", { name: "Save destination" }));
 
   expect(await panel.findByText(destination.bucket)).toBeVisible();
+  expect(panel.getByText("Saved — not tested.")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Edit destination" })).toHaveFocus();
+  expect(
+    panel.getByText(/retrieve that exact object using your S3 read credentials/),
+  ).toBeVisible();
   expect(panel.queryByLabelText("Secret key")).not.toBeInTheDocument();
   const put = calls.find((c) => c.method === "PUT" && c.path === "/api/v1/backup-destination");
   expect(await put?.request.clone().json()).toEqual({
@@ -52,12 +57,14 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   await user.click(panel.getByRole("button", { name: "Save destination" }));
   expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
   await user.click(panel.getByRole("button", { name: "Cancel" }));
+  expect(panel.getByRole("button", { name: "Edit destination" })).toHaveFocus();
 
   await user.click(panel.getByRole("button", { name: "Remove destination" }));
   const dialog = screen.getByRole("dialog", { name: "Remove the S3 destination?" });
   expect(dialog).toHaveAccessibleDescription(/No S3 objects will be deleted/);
   await user.click(within(dialog).getByRole("button", { name: "Remove S3 destination" }));
   expect(await panel.findByText("New Backups are stored on this Node.")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Set up S3 destination" })).toHaveFocus();
 });
 
 it("keeps the existing destination when a replacement is rejected", async () => {

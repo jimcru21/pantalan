@@ -287,6 +287,8 @@ type Backup struct {
 	Error        string    `json:"error,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 	Bucket       string    `json:"bucket,omitempty"`
+	Endpoint     string    `json:"endpoint,omitempty"`
+	Region       string    `json:"region,omitempty"`
 	ObjectKey    string    `json:"object_key,omitempty"`
 	StagingPath  string    `json:"staging_path,omitempty"`
 	CleanupError string    `json:"cleanup_error,omitempty"`

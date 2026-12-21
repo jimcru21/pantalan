@@ -83,7 +83,11 @@ func (s *DatabaseService) recordBackup(ctx context.Context, id string, kind doma
 	if err != nil {
 		return domain.Backup{}, destination, err
 	}
-	b := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning, CreatedAt: s.deps.Now().UTC(), Bucket: destination.Destination.Bucket}
+	d := destination.Destination
+	b := domain.Backup{
+		ID: domain.NewID(), DatabaseID: id, Kind: kind, State: domain.BackupRunning,
+		CreatedAt: s.deps.Now().UTC(), Bucket: d.Bucket, Endpoint: d.Endpoint, Region: d.Region,
+	}
 	if err := s.deps.Databases.CreateBackup(ctx, b); err != nil {
 		return domain.Backup{}, destination, fmt.Errorf("create backup: %w", err)
 	}

@@ -693,8 +693,10 @@ aws --profile backup-read --endpoint-url "$ENDPOINT" --region "$REGION" \
   s3 cp "s3://$BUCKET/$OBJECT_KEY" ./
 ```
 
-Use the endpoint and region for the bucket where that Backup was written,
-not the current settings if they changed. PostgreSQL Backups are custom
+Use the original endpoint and signing region shown on the Backup row, not
+the current settings if they changed. Older S3 Backups show only the bucket
+and object key; look up the original endpoint and region with your provider.
+PostgreSQL Backups are custom
 format (`.dump`, readable with `pg_restore --list`); MariaDB Backups are
 gzipped SQL (`.sql.gz`, check with `gzip -t`). The Dashboard cannot download
 or restore S3 Backups, including on a fresh Pantalan installation.
