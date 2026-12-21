@@ -148,10 +148,15 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 // ProjectAddress resolves only a running container's endpoint on the
 // specified Docker bridge. The caller binds the connection to that bridge.
 func (d *Docker) ProjectAddress(ctx context.Context, container, network string) (string, netip.Addr, error) {
-	if !validContainerID(container) {
+	// Databases have a stable name, not a Deployment's persisted container ID.
+	db, named := strings.CutPrefix(container, domain.DatabaseContainerPrefix)
+	if !validContainerID(container) && (!named || db == "" || strings.IndexFunc(db, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '2' && r <= '7')
+	}) >= 0) {
 		return "", netip.Addr{}, domain.ErrNotFound
 	}
 	var c struct {
+		Config          struct{ Labels map[string]string }
 		State           struct{ Running bool }
 		NetworkSettings struct {
 			Networks map[string]struct {
@@ -162,6 +167,9 @@ func (d *Docker) ProjectAddress(ctx context.Context, container, network string) 
 	}
 	if err := d.get(ctx, "", "/containers/"+container+"/json", nil, &c); err != nil {
 		return "", netip.Addr{}, err
+	}
+	if named && c.Config.Labels[domain.DatabaseLabel] != db {
+		return "", netip.Addr{}, domain.ErrNotFound
 	}
 	n := c.NetworkSettings.Networks[network]
 	ip, err := netip.ParseAddr(n.IPAddress)

@@ -15,6 +15,7 @@ import (
 // and only it has Persistence.
 type DatabaseSettings struct {
 	ProjectID    string        `json:"project_id"`
+	NodeID       string        `json:"node_id,omitempty"`
 	Name         string        `json:"name"`
 	Engine       domain.Engine `json:"engine" tstype:"domain.Engine"`
 	Version      string        `json:"version"`
@@ -96,7 +97,7 @@ func (h *handler) createDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	db, err := h.deps.Databases.Create(r.Context(), domain.Database{
-		ProjectID: req.ProjectID, Name: req.Name, Engine: req.Engine, Version: req.Version, Size: req.Size,
+		ProjectID: req.ProjectID, NodeID: req.NodeID, Name: req.Name, Engine: req.Engine, Version: req.Version, Size: req.Size,
 		Username: req.Username, DatabaseName: req.DatabaseName, Password: req.Password, Persistence: req.Persistence,
 	})
 	if err != nil {

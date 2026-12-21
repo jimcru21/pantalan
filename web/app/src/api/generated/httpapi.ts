@@ -187,6 +187,7 @@ export interface DashboardDomainRequest {
  */
 export interface DatabaseSettings {
   project_id: string;
+  node_id?: string;
   name: string;
   engine: domain.Engine;
   version: string;

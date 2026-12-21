@@ -408,6 +408,10 @@ export const CloudflareZoneSettingsEdit: CloudflarePermission = "Zone Settings E
  */
 export const DatabaseLabel = "pantalan.database";
 /**
+ * DatabaseContainerPrefix is followed by the Database ID in its container name.
+ */
+export const DatabaseContainerPrefix = "pantalan-db-";
+/**
  * PgAdminLabel marks a Project's pgAdmin container; its value is the
  * Project's ID.
  */

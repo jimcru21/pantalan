@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -27,12 +28,14 @@ type PrivateRelay struct {
 type PrivateAppStore interface {
 	ListApps(context.Context) ([]domain.App, error)
 	GetApp(context.Context, string) (domain.App, error)
+	ListDatabases(context.Context) ([]domain.Database, error)
+	GetDatabase(context.Context, string) (domain.Database, error)
 	LiveDeployments(context.Context) ([]domain.Deployment, error)
 	LiveDeployment(context.Context, string) (domain.Deployment, error)
 	AppNodeInProject(ctx context.Context, node, project string) (bool, error)
 }
 
-// PrivateApps keeps Docker DNS for remote Apps on participating Nodes. Local
+// PrivateApps keeps Docker DNS for remote workloads on participating Nodes. Local
 // endpoints are left to Docker, even while the Dashboard or a Node agent is down.
 type PrivateApps struct {
 	store PrivateAppStore
@@ -74,7 +77,7 @@ func (p *PrivateApps) Run(ctx context.Context) {
 				call, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
 				if err := p.prepare(call, n.ID, ""); err != nil && ctx.Err() == nil {
-					p.log.Warn("reconcile private App endpoints", "node", n.Name, "err", err)
+					p.log.Warn("reconcile private endpoints", "node", n.Name, "err", err)
 				}
 			})
 		}
@@ -87,8 +90,8 @@ func (p *PrivateApps) Run(ctx context.Context) {
 	}
 }
 
-// Prepare makes private peers available before an App starts or changes
-// Project. Only the local Project is reconciled, not an unrelated workload.
+// Prepare makes private peers available before placing a workload or changing
+// an App's Project. Only the local Project is reconciled.
 func (p *PrivateApps) Prepare(ctx context.Context, node, project string) error {
 	if p == nil {
 		return nil
@@ -133,6 +136,10 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]Priva
 	if err != nil {
 		return nil, err
 	}
+	dbs, err := p.store.ListDatabases(ctx)
+	if err != nil {
+		return nil, err
+	}
 	live, err := p.store.LiveDeployments(ctx)
 	if err != nil {
 		return nil, err
@@ -150,6 +157,11 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]Priva
 			local[app.ProjectID] = true
 		}
 	}
+	for _, db := range dbs {
+		if db.NodeID == node {
+			local[db.ProjectID] = true
+		}
+	}
 	var relays []PrivateRelay
 	for _, app := range apps {
 		if (project != "" && project != app.ProjectID) || !local[app.ProjectID] {
@@ -163,6 +175,11 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]Priva
 			relays = append(relays, PrivateRelay{app.ProjectID, app.ID, domain.InternalName(app.Name), port})
 		}
 	}
+	for _, db := range dbs {
+		if (project == "" || project == db.ProjectID) && local[db.ProjectID] && db.NodeID != node {
+			relays = append(relays, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), engineOf(db.Engine).port})
+		}
+	}
 	slices.SortFunc(relays, func(a, b PrivateRelay) int { return cmp.Compare(a.Endpoint, b.Endpoint) })
 	return relays, nil
 }
@@ -171,6 +188,18 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]Priva
 // address supplied by the caller, a Domain, or a stale Deployment.
 func (p *PrivateApps) Dial(ctx context.Context, source, project, endpoint string, port int) (io.ReadWriteCloser, error) {
 	initial, err := p.store.GetApp(ctx, endpoint)
+	if errors.Is(err, domain.ErrNotFound) {
+		db, err := p.store.GetDatabase(ctx, endpoint)
+		if err != nil || db.ProjectID != project || db.State != domain.DatabaseRunning ||
+			db.NodeID == source || engineOf(db.Engine).port != port {
+			return nil, domain.ErrNotFound
+		}
+		stream, err := p.dial(ctx, source, project, db.NodeID, databaseContainerName(db.ID), port)
+		if err != nil {
+			return nil, err
+		}
+		return stream, nil
+	}
 	if err != nil || initial.ProjectID != project {
 		return nil, domain.ErrNotFound
 	}
@@ -181,32 +210,40 @@ func (p *PrivateApps) Dial(ctx context.Context, source, project, endpoint string
 	if err != nil || app.ProjectID != project {
 		return nil, domain.ErrNotFound
 	}
-	member, err := p.store.AppNodeInProject(ctx, source, project)
-	if err != nil || !member {
-		return nil, domain.ErrNotFound
-	}
 	dep, err := p.store.LiveDeployment(ctx, endpoint)
 	if err != nil || dep.Port != port || cmp.Or(dep.NodeID, domain.FirstNodeID) == source || app.RunState == domain.AppStopped {
+		return nil, domain.ErrNotFound
+	}
+	stream, err := p.dial(ctx, source, project, dep.NodeID, dep.ContainerID, port)
+	if err != nil {
+		return nil, err
+	}
+	stream.member = m
+	m.streams[stream] = struct{}{}
+	return stream, nil
+}
+
+func (p *PrivateApps) dial(ctx context.Context, source, project, node, container string, port int) (*privateStream, error) {
+	member, err := p.store.AppNodeInProject(ctx, source, project)
+	if err != nil || !member {
 		return nil, domain.ErrNotFound
 	}
 	if _, err := p.nodes.Reach(source); err != nil {
 		return nil, err
 	}
-	target, err := p.nodes.Reach(dep.NodeID)
+	target, err := p.nodes.Reach(node)
 	if err != nil {
 		return nil, err
 	}
 	dialCtx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(2*nodeReadTimeout, cancel)
-	conn, err := target.StreamProject(dialCtx, project, dep.ContainerID, port)
+	conn, err := target.StreamProject(dialCtx, project, container, port)
 	timer.Stop()
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	stream := &privateStream{ReadWriteCloser: conn, member: m, cancel: cancel}
-	m.streams[stream] = struct{}{}
-	return stream, nil
+	return &privateStream{ReadWriteCloser: conn, cancel: cancel}, nil
 }
 
 // ProjectBridge finds a running container's own address on a Project bridge.
@@ -278,8 +315,10 @@ func (s *privateStream) CloseWrite() error {
 func (s *privateStream) Close() error {
 	s.cancel()
 	err := s.ReadWriteCloser.Close()
-	s.member.mu.Lock()
-	delete(s.member.streams, s)
-	s.member.mu.Unlock()
+	if s.member != nil {
+		s.member.mu.Lock()
+		delete(s.member.streams, s)
+		s.member.mu.Unlock()
+	}
 	return err
 }

@@ -147,6 +147,14 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		var db string
+		err = tx.QueryRowContext(ctx, `SELECT name FROM databases WHERE node_id = ? LIMIT 1`, id).Scan(&db)
+		if err == nil {
+			return fmt.Errorf("%w: this App Node is assigned to Database %s", domain.ErrConflict, db)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND id != 'node'`, id)
 		if err != nil {
 			return err

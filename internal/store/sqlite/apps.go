@@ -330,12 +330,13 @@ func (s *Store) domains(ctx context.Context, where string, args ...any) (map[str
 	return byApp, rows.Err()
 }
 
-// AppNodeInProject reports whether the Node has an assigned App or holds
-// a live Deployment in the Project.
+// AppNodeInProject reports whether an assignment or live Deployment
+// makes the Node a participant in the Project's private network.
 func (s *Store) AppNodeInProject(ctx context.Context, node, project string) (bool, error) {
 	var member bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM apps WHERE project_id = ?1 AND COALESCE(NULLIF(node_id, ''), 'node') = ?2
+		UNION ALL SELECT 1 FROM databases WHERE project_id = ?1 AND node_id = ?2
 		UNION ALL SELECT 1 FROM apps JOIN deployments ON apps.id = deployments.app_id
 		WHERE apps.project_id = ?1 AND deployments.status = 'live' AND COALESCE(NULLIF(deployments.node_id, ''), 'node') = ?2
 	)`, project, node).Scan(&member)

@@ -15,8 +15,10 @@ import {
   DatabaseRunning,
   DatabaseStarting,
   EngineRedis,
+  FirstNodeID,
 } from "@/api/generated/domain";
 import type { Database } from "@/api/generated/httpapi";
+import { useNodes } from "@/api/nodes";
 import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
@@ -144,6 +146,7 @@ export function DatabasePage() {
 // Under the title: what the Database runs, its Size, Internal name and
 // storage used, then memory and CPU while it runs.
 function About({ db }: { db: Database }) {
+  const name = useNodes().data?.find((n) => n.id === db.node_id)?.name;
   return (
     <section
       aria-label={`About ${db.name}`}
@@ -155,6 +158,15 @@ function About({ db }: { db: Database }) {
             ["Engine", engineLabel(db)],
             ["Size", sizeLabel(db.size)],
             ["Internal name", <Mono>{db.internal_name}</Mono>],
+            [
+              "App Node",
+              <Link
+                to={db.node_id === FirstNodeID ? "/" : `/nodes/${encodeURIComponent(db.node_id)}`}
+                className="hover:underline"
+              >
+                {name ?? <Mono>{db.node_id}</Mono>}
+              </Link>,
+            ],
             ["Storage", <StorageUsed id={db.id} />],
           ] as [string, ReactNode][]
         ).map(([term, value]) => (

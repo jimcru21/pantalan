@@ -37,8 +37,8 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		const repo = "/var/lib/pantalan/private-test"
 		sh(t, a, `runuser -u pantalan -- sh -c 'set -e
 			git init -q -b main "$0" && cd "$0"
-			printf "FROM busybox:1.37\nCOPY serve /serve\nCMD [\"sh\", \"/serve\"]\n" >Dockerfile
-			printf "mkdir -p /www; echo \"\$MARK\" >/www/index.html; exec httpd -f -p 8080 -h /www\n" >serve
+			printf "FROM postgres:17-alpine\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\nCOPY serve /serve\nENTRYPOINT [\"sh\", \"/serve\"]\n" >Dockerfile
+			printf "mkdir -p /www; echo \"\$MARK\" >/www/index.html; exec /busybox httpd -f -p 8080 -h /www\n" >serve
 			git add Dockerfile serve && git -c user.name=t -c user.email=t@example.test commit -qm serve' `+repo)
 		project := func(name string) string {
 			t.Helper()
@@ -46,10 +46,14 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 			mustJSON(t, a.api(t, "POST", "/api/v1/projects", fmt.Sprintf(`{"name":%q}`, name)), &p)
 			return p.ID
 		}
-		deploy := func(project, node, name string) (string, string) {
+		deploy := func(project, node, name string, env map[string]string) (string, string) {
 			t.Helper()
 			var app, dep struct{ ID string }
-			body, _ := json.Marshal(map[string]any{"project_id": project, "node_id": node, "name": name, "repo_url": repo, "port": 8080, "env": map[string]string{"MARK": name}})
+			if env == nil {
+				env = map[string]string{}
+			}
+			env["MARK"] = name
+			body, _ := json.Marshal(map[string]any{"project_id": project, "node_id": node, "name": name, "repo_url": repo, "port": 8080, "env": env})
 			mustJSON(t, a.api(t, "POST", "/api/v1/apps", string(body)), &app)
 			if app.ID == "" {
 				t.Fatalf("no ID creating %s on %s", name, node)
@@ -72,15 +76,44 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 			}
 		}
 		shared := project("Shared")
-		_, client := deploy(shared, "node", "client")
-		_, local := deploy(shared, "node", "local")
-		remoteApp, server := deploy(shared, remote, "remote")
-		_, outsider := deploy(project("Isolated"), "node", "outsider")
+		database := func(node, name string) (id, url string) {
+			t.Helper()
+			var db struct {
+				ID     string
+				NodeID string `json:"node_id"`
+				State  string
+				Error  string
+			}
+			body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"engine":"postgresql","version":"17","username":"fixture","database_name":"fixture","password":"FixturePassword123"}`, shared, node, name)
+			mustJSON(t, a.api(t, "POST", "/api/v1/databases", body), &db)
+			if db.NodeID != node || db.ID == "" {
+				t.Fatalf("Database %s creation = %+v, want assigned to %s", name, db, node)
+			}
+			path := "/api/v1/databases/" + db.ID
+			for deadline := time.Now().Add(3 * time.Minute); db.State != "running"; time.Sleep(time.Second) {
+				mustJSON(t, a.api(t, "GET", path, ""), &db)
+				if db.State == "failed" || time.Now().After(deadline) {
+					t.Fatalf("Database %s = %s: %s", name, db.State, db.Error)
+				}
+			}
+			var connection struct{ URL string }
+			mustJSON(t, a.api(t, "GET", path+"/connection", ""), &connection)
+			if want := "postgresql://fixture:FixturePassword123@" + name + ":5432/fixture"; connection.URL != want {
+				t.Fatalf("Database %s Connection URL = %q, want %q", name, connection.URL, want)
+			}
+			return db.ID, connection.URL
+		}
+		remoteDB, dbURL := database(remote, "remote-db")
+		localDB, localURL := database("node", "local-db")
+		_, client := deploy(shared, "node", "client", map[string]string{"DATABASE_URL": dbURL, "LOCAL_DATABASE_URL": localURL})
+		_, local := deploy(shared, "node", "local", nil)
+		remoteApp, server := deploy(shared, remote, "remote", nil)
+		_, outsider := deploy(project("Isolated"), "node", "outsider", map[string]string{"DATABASE_URL": dbURL})
 		if client == "" || local == "" || server == "" || outsider == "" {
 			t.Fatal("a live App is missing from its assigned Node")
 		}
 		request := func(n Node, container, host string) Result {
-			return n.Run(t, Cmd{Script: `docker exec "$CTR" wget -T 2 -qO- "http://$HOST:8080/"`, Env: []string{"CTR=" + container, "HOST=" + host}})
+			return n.Run(t, Cmd{Script: `docker exec "$CTR" /busybox wget -T 2 -qO- "http://$HOST:8080/"`, Env: []string{"CTR=" + container, "HOST=" + host}})
 		}
 		waitRequest := func(n Node, container, host, want string) {
 			t.Helper()
@@ -94,10 +127,48 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 				}
 			}
 		}
+		query := func(container, urlEnv, address string) Result {
+			return a.Run(t, Cmd{
+				Script: `docker exec -e PGCONNECT_TIMEOUT=2 -e PGHOSTADDR="$ADDRESS" "$CTR" sh -ec 'exec psql -XAt -w "$(printenv "$1")" -c "select current_database()"' sh "$URL_ENV"`,
+				Env:    []string{"CTR=" + container, "URL_ENV=" + urlEnv, "ADDRESS=" + address},
+			})
+		}
+		waitDatabase := func(container, urlEnv string, reachable bool) {
+			t.Helper()
+			for deadline := time.Now().Add(35 * time.Second); ; time.Sleep(time.Second) {
+				got := query(container, urlEnv, "")
+				if (reachable && got.Code == 0 && strings.TrimSpace(got.Stdout) == "fixture") ||
+					(!reachable && got.Code != 0) {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("Database query via %s = exit %d %q, want reachable=%v", urlEnv, got.Code, got.Output(), reachable)
+				}
+			}
+		}
 		waitRequest(a, client, "remote", "remote")
 		waitRequest(b, server, "client", "client")
 		waitRequest(a, client, "local", "local")
-		ip := sh(t, a, "docker exec "+client+` ping -c 1 -W 1 remote | sed -n '1s/.*(\([0-9.]*\)).*/\1/p'`)
+		waitDatabase(client, "DATABASE_URL", true)
+		waitDatabase(client, "LOCAL_DATABASE_URL", true)
+		dbIP := sh(t, a, "docker exec "+client+` /busybox ping -c 1 -W 1 remote-db | sed -n '1s/.*(\([0-9.]*\)).*/\1/p'`)
+		if _, err := netip.ParseAddr(dbIP); err != nil {
+			t.Fatalf("can't find the address presented to the App for remote-db: %q", dbIP)
+		}
+		for _, address := range []string{"", dbIP, b.Addr()} {
+			if got := query(outsider, "DATABASE_URL", address); got.Code == 0 {
+				t.Errorf("a different Project queried the Database at %q: %q", address, got.Stdout)
+			}
+		}
+		for _, target := range []struct {
+			n  Node
+			id string
+		}{{a, localDB}, {b, remoteDB}} {
+			if ports := sh(t, target.n, "docker port pantalan-db-"+target.id); ports != "" {
+				t.Errorf("Database has published ports: %s", ports)
+			}
+		}
+		ip := sh(t, a, "docker exec "+client+` /busybox ping -c 1 -W 1 remote | sed -n '1s/.*(\([0-9.]*\)).*/\1/p'`)
 		if _, err := netip.ParseAddr(ip); err != nil {
 			t.Fatalf("can't find the address presented to the App for remote: %q", ip)
 		}
@@ -125,6 +196,16 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		sh(t, b, "iptables -I"+filter)
 		waitRequest(b, server, "client", "")
 		waitRequest(a, client, "remote", "")
+		waitDatabase(client, "DATABASE_URL", false)
+		waitDatabase(client, "LOCAL_DATABASE_URL", true)
+		var assignment struct {
+			NodeID string `json:"node_id"`
+		}
+		mustJSON(t, a.api(t, "GET", "/api/v1/databases/"+remoteDB, ""), &assignment)
+		if assignment.NodeID != remote {
+			t.Errorf("Database assigned to %q during outage, want %q", assignment.NodeID, remote)
+		}
+		waitRequest(a, client, "localhost", "client")
 		if got := public(); got != "remote" {
 			t.Errorf("public Domain during the private outage = %q, want remote", got)
 		}
@@ -132,6 +213,15 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		waitRequest(a, outsider, "localhost", "outsider")
 		sh(t, b, "iptables -D"+filter)
 		waitRequest(a, client, "remote", "remote")
+		waitRequest(b, server, "client", "client")
+		waitDatabase(client, "DATABASE_URL", true)
+		a.api(t, "DELETE", "/api/v1/databases/"+localDB, "")
+		waitDatabase(client, "LOCAL_DATABASE_URL", false)
+		waitDatabase(client, "DATABASE_URL", true)
+		a.api(t, "DELETE", "/api/v1/databases/"+remoteDB, "")
+		waitDatabase(client, "DATABASE_URL", false)
+		waitRequest(a, client, "remote", "remote")
+		waitRequest(a, client, "local", "local")
 		waitRequest(b, server, "client", "client")
 	})
 }

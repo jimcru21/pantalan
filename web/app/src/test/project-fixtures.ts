@@ -41,7 +41,7 @@ export function projectPageApi(
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases": () => json<Database[]>(databases),
     "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
-    "GET /api/v1/databases/capacity": () =>
+    "GET /api/v1/nodes/node/capacity": () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
   };
 }

@@ -20,7 +20,10 @@ const selectDatabases = `SELECT ` + databaseColumns + `, out_of_memory_at, COALE
 
 func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
 	name := domain.InternalName(db.Name)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	// A Node may have been removed while creation was checking its capacity.
+	res, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?19, ?
+		WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?19)`,
 		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password, db.RootPassword,
 		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, db.RestoreError, db.DailyBackups, db.KeepBackups, db.Persistence, db.NodeID, name)
 	if isUniqueViolation(err) {
@@ -29,7 +32,15 @@ func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
 	if isForeignKeyViolation(err) {
 		return noSuchProject(db.ProjectID)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return domain.InvalidField("node_id", fmt.Sprintf("no Node has ID %s", db.NodeID))
+	}
+	return nil
 }
 
 func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error {

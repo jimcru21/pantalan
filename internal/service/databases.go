@@ -37,10 +37,10 @@ type DatabaseDeps struct {
 	Apps interface {
 		ListApps(ctx context.Context) ([]domain.App, error)
 	}
-	// Runtime is the first Node's, and AppNodes every App Node's: a
-	// Database runs on its Project's.
+	// Runtime is the first Node's, and AppNodes resolves a Database's assignment.
 	Runtime  Runtime
 	AppNodes *AppNodes
+	Private  *PrivateApps
 	// AdminTools is told of each Database created, deleted or given a
 	// new password, so its Project's admin tool lists it as it is.
 	AdminTools *AdminToolService
@@ -112,10 +112,16 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err := db.Validate(); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
-	if errors.Is(err, domain.ErrNotFound) {
+	if _, err := s.deps.Projects.GetProject(ctx, db.ProjectID); errors.Is(err, domain.ErrNotFound) {
 		return domain.Database{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", db.ProjectID))
+	} else if err != nil {
+		return domain.Database{}, err
 	}
+	id, err := s.deps.Nodes.SelectAppNode(ctx, db.NodeID)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	node, d, err := s.deps.AppNodes.Docker(ctx, id)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -124,6 +130,10 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 		return domain.Database{}, err
 	}
 	if err := s.fitsNode(ctx, d.Runtime, db.Size); err != nil {
+		release()
+		return domain.Database{}, err
+	}
+	if err := s.deps.Private.Prepare(ctx, node.ID, db.ProjectID); err != nil {
 		release()
 		return domain.Database{}, err
 	}
@@ -144,17 +154,15 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	return db, nil
 }
 
-// runtimeOf is the Runtime of the App Node db's Project runs on; one
-// whose Node agent isn't connected fails at once (ErrNotConnected).
+// runtimeOf reaches the Database's assigned App Node. An offline Node
+// fails at once (ErrNotConnected).
 func (s *DatabaseService) runtimeOf(ctx context.Context, db domain.Database) (Runtime, error) {
 	d, err := s.dockerOf(ctx, db)
 	return d.Runtime, err
 }
 
-// dockerOf is the Docker of the App Node db's Project runs on, as
-// runtimeOf.
 func (s *DatabaseService) dockerOf(ctx context.Context, db domain.Database) (NodeDocker, error) {
-	_, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
+	_, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
 	return d, err
 }
 
@@ -175,11 +183,7 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 			continue
 		}
 		// Its App Node's Node agent isn't connected yet.
-		p, err := s.deps.Projects.GetProject(ctx, db.ProjectID)
-		if err != nil {
-			return err
-		}
-		node, err := s.deps.Nodes.Get(ctx, p.NodeID)
+		node, err := s.deps.Nodes.Get(ctx, db.NodeID)
 		if err != nil {
 			return err
 		}
@@ -242,7 +246,7 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -279,7 +283,7 @@ func (s *DatabaseService) ChangeSize(ctx context.Context, id string, size domain
 	if size == db.Size {
 		return db, nil
 	}
-	node, d, err := s.deps.AppNodes.Project(ctx, db.ProjectID)
+	node, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -691,7 +695,7 @@ func DatabaseContainer(db domain.Database) ContainerSpec {
 func DatabaseHealthCheck(db domain.Database) []string { return engineOf(db.Engine).healthCheck(db) }
 
 // databaseContainerName names a Database's container and its volume.
-func databaseContainerName(id string) string { return "pantalan-db-" + id }
+func databaseContainerName(id string) string { return domain.DatabaseContainerPrefix + id }
 
 func (s *DatabaseService) start(ctx context.Context, rt Runtime, db domain.Database) {
 	for _, network := range []string{networkName(db.ProjectID), databasesNetworkName(db.ProjectID)} {

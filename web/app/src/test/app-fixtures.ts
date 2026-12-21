@@ -54,8 +54,6 @@ export function appPageApi(
     "GET /api/v1/node": () => json<Node>(aNode()),
     "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
     "GET /api/v1/databases": () => json<Database[]>([]),
-    "GET /api/v1/databases/capacity": () =>
-      json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
     [`GET /api/v1/nodes/${app.node_id}/capacity`]: () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 0 }),
     // The Settings tab's Source panel reads them; none, so it opens on Git URL.

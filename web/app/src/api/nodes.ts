@@ -36,10 +36,13 @@ export function useNodes() {
   );
 }
 
+export const nodeCapacityKey = (nodeId: string) => ["nodes", nodeId, "capacity"] as const;
+
 export function useAppNodeCapacity(nodeId: string) {
   return useQuery({
-    queryKey: ["nodes", nodeId, "capacity"],
+    queryKey: nodeCapacityKey(nodeId),
     queryFn: () => request<NodeCapacity>(nodePaths.capacity(nodeId)),
+    enabled: nodeId !== "",
     retry: retryUnlessAnswered,
   });
 }

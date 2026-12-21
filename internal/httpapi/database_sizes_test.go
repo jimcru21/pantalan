@@ -135,7 +135,7 @@ func TestTheCapacityRouteGivesTheTotalsAndCommittedMemoryOfTheProjectsAppNode(t 
 	node, _, _ := s.readyAppNode("node-b")
 	s.appNode(node).nodeHas(2, 4<<30)
 	s.onNode(node)
-	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "there", "size", `"medium"`), withToken(adminToken)); got.status != http.StatusCreated {
+	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "there", "size", `"medium"`, "node_id", `"`+node+`"`), withToken(adminToken)); got.status != http.StatusCreated {
 		t.Fatalf("POST medium on node-b = %d %q", got.status, got.body)
 	}
 

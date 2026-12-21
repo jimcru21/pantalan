@@ -905,9 +905,10 @@ Apps reconnect by the same name.
   whose App Node couldn't be asked, and leaves that App Node's other
   Domains for the next day's check, so it waits once, not once per
   Domain, while other App Nodes' Domains are still checked.
-- **Capacity.** `GET /api/v1/databases/capacity?project_id=` gives the
-  CPUs and memory of the Project's App Node and what its Databases and
-  Apps have committed; 400 on `project_id` for an unknown Project.
+- **Capacity.** `GET /api/v1/nodes/{id}/capacity` gives the selected App
+  Node's CPUs and memory and what its assigned Apps and Databases have
+  committed across Projects. The Database's create and resize forms use
+  this Node capacity, not its Project's legacy placement.
 
 ### Builds on the Build Node
 

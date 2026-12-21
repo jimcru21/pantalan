@@ -12,6 +12,9 @@ import (
 // Database's ID.
 const DatabaseLabel = "pantalan.database"
 
+// DatabaseContainerPrefix is followed by the Database ID in its container name.
+const DatabaseContainerPrefix = "pantalan-db-"
+
 // PgAdminLabel marks a Project's pgAdmin container; its value is the
 // Project's ID.
 const PgAdminLabel = "pantalan.pgadmin"

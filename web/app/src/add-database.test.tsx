@@ -6,11 +6,13 @@ import type {
   DatabaseSettings,
   ErrorResponse,
   GitHubConnection,
+  NodeListItem,
 } from "@/api/generated/httpapi";
 import type { NodeCapacity } from "@/api/generated/domain";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
+import { anAppNode } from "@/test/node-fixtures";
 import { openAddChoice, projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
@@ -82,10 +84,48 @@ async function openNewDatabase(api: Api = {}) {
 }
 
 describe("New Database", () => {
+  it("requires a choice among eligible App Nodes and uses the selected Node's capacity", async () => {
+    let selected: DatabaseSettings | undefined;
+    const { user, dialog } = await openNewDatabase({
+      "GET /api/v1/nodes": () =>
+        json<NodeListItem[]>([
+          anAppNode(),
+          anAppNode({ id: "remote", name: "Remote" }),
+          anAppNode({ id: "offline", name: "Offline", can_place_app: false }),
+          anAppNode({ id: "build", name: "Build", role: "build", can_place_app: false }),
+        ]),
+      "GET /api/v1/nodes/remote/capacity": () =>
+        json<NodeCapacity>({ cpus: 1, memory: 512 * MiB, committed_memory: 400 * MiB }),
+      "POST /api/v1/databases": async (req) => {
+        selected = (await req.json()) as DatabaseSettings;
+        return json(aDatabase({ node_id: "remote", state: "starting" }), { status: 201 });
+      },
+      "GET /api/v1/databases/db1/connection": () =>
+        json<DatabaseConnection>({ password: "x", url: "postgresql://x" }),
+    });
+    const d = within(dialog);
+    const nodes = await d.findByRole("combobox", { name: "App Node" });
+    await d.findByRole("option", { name: "Remote" });
+    expect(nodes).toHaveValue("");
+    expect(d.queryByRole("option", { name: "Offline" })).not.toBeInTheDocument();
+    expect(d.queryByRole("option", { name: "Build" })).not.toBeInTheDocument();
+    await user.type(d.getByLabelText("Name"), "main-db");
+    const submit = d.getByRole("button", { name: "Create Database" });
+    expect(submit).toBeDisabled();
+
+    await user.selectOptions(nodes, "remote");
+    await waitFor(() => expect(d.getByRole("radio", { name: /^Large/ })).toBeDisabled());
+    expect(d.getByText(/more memory than this Node has/)).toBeInTheDocument();
+    await user.click(submit);
+    expect(await d.findByLabelText("Connection URL")).toBeInTheDocument();
+    expect(selected).toMatchObject({ node_id: "remote" });
+  });
+
   it("opens on PostgreSQL's newest version and Small, with credentials filled in", async () => {
     const { dialog } = await openNewDatabase();
     const d = within(dialog);
 
+    await waitFor(() => expect(d.getByRole("combobox", { name: "App Node" })).toHaveValue("node"));
     expect(d.getByRole("radio", { name: "PostgreSQL" })).toBeChecked();
     expect(d.getByRole("img", { name: "PostgreSQL logo" })).toBeInTheDocument();
     expect(d.getByRole("radio", { name: "19" })).toBeChecked();
@@ -182,11 +222,7 @@ describe("New Database", () => {
     ["memory, at a Size's exact limit", { cpus: 8, memory: 512 * MiB }, ["Small", "Medium"]],
   ])("makes the Sizes larger than the Node's %s unavailable", async (_, node, available) => {
     const { dialog } = await openNewDatabase({
-      // The capacity of the Project's own App Node.
-      "GET /api/v1/databases/capacity": (req) =>
-        new URL(req.url).searchParams.get("project_id") === "p1"
-          ? json<NodeCapacity>({ ...node, committed_memory: 0 })
-          : json({ error: "no project_id" }, { status: 400 }),
+      "GET /api/v1/nodes/node/capacity": () => json<NodeCapacity>({ ...node, committed_memory: 0 }),
     });
     const group = within(within(dialog).getByRole("group", { name: "Size" }));
 
@@ -202,7 +238,7 @@ describe("New Database", () => {
   it("warns, and still creates, when all Databases' memory together would exceed the Node's", async () => {
     let sent: DatabaseSettings | undefined;
     const { user, dialog } = await openNewDatabase({
-      "GET /api/v1/databases/capacity": () =>
+      "GET /api/v1/nodes/node/capacity": () =>
         json<NodeCapacity>({ cpus: 8, memory: 2 * GiB, committed_memory: 1.5 * GiB }),
       "POST /api/v1/databases": async (req) => {
         sent = (await req.json()) as DatabaseSettings;
@@ -261,6 +297,7 @@ describe("creating a Database", () => {
     expect(await d.findByLabelText("Connection URL")).toHaveValue(url);
     expect(sent).toEqual({
       project_id: "p1",
+      node_id: "node",
       name: "main-db",
       engine: "postgresql",
       version: "19",
@@ -327,6 +364,7 @@ describe("creating a Database", () => {
     );
     expect(sent).toEqual({
       project_id: "p1",
+      node_id: "node",
       name: "main-db",
       engine: "redis",
       version: "8.12",

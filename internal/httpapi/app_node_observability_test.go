@@ -16,7 +16,7 @@ import (
 func TestTheAppLogAndDatabaseLogOfAProjectOnAnAddedAppNodeStreamFromThatNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
-	s.onNode(node)
+	s.appNodeID = node
 	b := s.appNode(node)
 	app, ctr := s.liveApp("web")
 	db, dbCtr := s.runningDatabase("main")
@@ -41,7 +41,7 @@ func TestTheAppLogAndDatabaseLogOfAProjectOnAnAddedAppNodeStreamFromThatNode(t *
 func TestTheUsageOfAnAppAndADatabaseOnAnAddedAppNodeIsReadThereAndShowsOver7Days(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
-	s.onNode(node)
+	s.appNodeID = node
 	b := s.appNode(node)
 	app := s.createApp("web")
 	live, status, _ := s.deployed(app)

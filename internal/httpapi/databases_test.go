@@ -35,7 +35,7 @@ func databaseBody(project, name string, overrides ...string) string {
 // returns its ID.
 func (s *seam) createDatabase(name string) string {
 	s.t.Helper()
-	got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), name), withToken(adminToken))
+	got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), name, "node_id", fmt.Sprintf("%q", s.appNodeID)), withToken(adminToken))
 	if got.status != http.StatusCreated {
 		s.t.Fatalf("POST /api/v1/databases = %d %q, want 201", got.status, got.body)
 	}

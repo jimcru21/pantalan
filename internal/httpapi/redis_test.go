@@ -378,7 +378,7 @@ func TestARedisDatabasesPasswordChangeIsRefusedUnlessItRunsAndRedisTakesIt(t *te
 	s := newSeam(t)
 	node, _, agent := s.readyAppNode("node-b")
 	s.onNode(node)
-	id := s.runningRedis()
+	id := s.runningRedis("node_id", `"`+node+`"`)
 	const next = "N3wPassword"
 
 	if got := s.changePassword(id, "not-alphanumeric!"); got.status != http.StatusBadRequest || !strings.Contains(got.body, "letters and digits") {
