@@ -128,6 +128,7 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 		return domain.Database{}, err
 	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
+	db.NodeID = node.ID
 	db.DailyBackups, db.KeepBackups = hasBackups(db), domain.DefaultKeepBackups
 	if engineOf(db.Engine).rootPassword {
 		db.RootPassword = generatePassword()

@@ -21,6 +21,11 @@ func TestADatabaseInAProjectOnAnAddedAppNodeRunsThereOnTheProjectsNetworkUnderIt
 	}
 
 	id := s.runningDatabaseID("Shop DB")
+	for _, path := range []string{"/api/v1/apps/" + web, "/api/v1/databases/" + id, "/api/v1/projects/" + s.project()} {
+		if got := s.get(path, withToken(adminToken)); got.status != http.StatusOK || field(t, got, "node_id") != node {
+			t.Errorf("GET %s = %d %q, want assigned to %s", path, got.status, got.body, node)
+		}
+	}
 
 	b := s.appNode(node)
 	c, ok := b.databaseContainer(id)

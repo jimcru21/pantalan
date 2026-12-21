@@ -25,7 +25,7 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	}
 	want := map[string]any{
 		"name": "shop", "repo_url": "https://example.test/acme/shop.git", "branch": "release",
-		"build_type": "dockerfile", "port": 3000.0,
+		"build_type": "dockerfile", "port": 3000.0, "node_id": "node",
 	}
 	for path, v := range want {
 		if field(t, got, path) != v {

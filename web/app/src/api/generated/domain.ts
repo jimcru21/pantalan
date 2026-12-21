@@ -42,6 +42,10 @@ export const ProjectLabel = "pantalan.project";
 export interface App {
   id: string;
   project_id: string;
+  /**
+   * NodeID is the assigned App Node, not necessarily the live Deployment's Node.
+   */
+  node_id: string;
   name: string;
   repo_url: string;
   branch: string;
@@ -480,6 +484,7 @@ export const DatabaseRestoring: DatabaseActivity = "restoring";
 export interface Database {
   id: string;
   project_id: string;
+  node_id: string;
   name: string;
   engine: Engine;
   version: string;

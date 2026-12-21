@@ -104,6 +104,7 @@ const (
 type Database struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
+	NodeID    string `json:"node_id"`
 	Name      string `json:"name"`
 	Engine    Engine `json:"engine"`
 	Version   string `json:"version"`

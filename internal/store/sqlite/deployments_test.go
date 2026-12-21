@@ -21,7 +21,7 @@ func TestLatestDeploymentsPicksOneNewestDeploymentPerApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"web", "api", "idle"} {
-		if err := s.CreateApp(ctx, domain.App{ID: id, ProjectID: "p", Name: id, CreatedAt: at}); err != nil {
+		if err := s.CreateApp(ctx, domain.App{ID: id, ProjectID: "p", NodeID: "node", Name: id, CreatedAt: at}); err != nil {
 			t.Fatal(err)
 		}
 	}

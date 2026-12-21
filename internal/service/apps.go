@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,6 +53,11 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	if err := app.Validate(); err != nil {
 		return domain.App{}, err
 	}
+	project, err := s.appProject(ctx, app.ProjectID)
+	if err != nil {
+		return domain.App{}, err
+	}
+	app.NodeID = cmp.Or(project.NodeID, domain.FirstNodeID)
 	app.CPULimit, app.MemoryLimitMB = nil, nil // only an update sets them
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
@@ -90,12 +96,11 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 		return domain.App{}, err
 	}
 	// Checked before Reconnect, which would make an unknown Project a network.
-	to, err := s.projects.GetProject(ctx, settings.ProjectID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return domain.App{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", settings.ProjectID))
-	} else if err != nil {
+	to, err := s.appProject(ctx, settings.ProjectID)
+	if err != nil {
 		return domain.App{}, err
 	}
+	settings.NodeID = cmp.Or(to.NodeID, domain.FirstNodeID)
 	if settings.CPULimit != nil || settings.MemoryLimitMB != nil {
 		cpus, memory, err := s.nodeTotals(ctx, to.NodeID)
 		if err != nil {
@@ -122,6 +127,14 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
 	return s.Get(ctx, id)
+}
+
+func (s *AppService) appProject(ctx context.Context, id string) (domain.Project, error) {
+	p, err := s.projects.GetProject(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Project{}, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", id))
+	}
+	return p, err
 }
 
 // AddDomain adds hostname, lowercased, to the Domains of the App with ID

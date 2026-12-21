@@ -22,7 +22,7 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id`
 
 // selectApps reads appColumns, out_of_memory_at, which only
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
@@ -33,10 +33,10 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, env,
-		formatTime(app.CreatedAt), domain.InternalName(app.Name))
+		formatTime(app.CreatedAt), app.NodeID, domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
@@ -51,9 +51,9 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, image = ?, registry_username = ?, registry_password = ?, port = ?,
-			dockerfile_path = ?, docker_context = ?, build_stage = ?, cpu_limit = ?, memory_limit_mb = ? WHERE id = ?`,
+			dockerfile_path = ?, docker_context = ?, build_stage = ?, cpu_limit = ?, memory_limit_mb = ?, node_id = ? WHERE id = ?`,
 		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
-		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, app.ID)
+		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, app.NodeID, app.ID)
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
@@ -389,7 +389,7 @@ func scanApp(row scanner) (domain.App, error) {
 		runState  string
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &outOfMem, &runState); err != nil {
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &outOfMem, &runState); err != nil {
 		return domain.App{}, err
 	}
 	app.BuildType, app.RunState = domain.BuildType(buildType), domain.AppRunState(runState)
