@@ -26,9 +26,10 @@ func withAppNodeToStick(t *testing.T) (s *seam, app string, agent *fakeNodeAgent
 	here := s.createApp("here")
 	s.certs.issue(t, "here.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(here, "here.example.test", "issued")
-	app, _, agent = s.liveOnAppNode("shop")
+	app, node, agent := s.liveOnAppNode("shop")
 	agent.certs.issue(t, "shop.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(app, "shop.example.test", "issued")
+	s.watchingOn(node)
 	return s, app, agent
 }
 
