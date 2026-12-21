@@ -559,18 +559,48 @@ shows both, whether the Firewall is on or off:
   is true. Pantalan doesn't change the default: check first that a rule opens
   SSH and each Required port (**Add explicit allow** makes one), as they
   would be blocked too, then run `sudo ufw default deny incoming` on the Node.
-- **Ports Docker publishes.** Docker forwards them ahead of ufw. The running
-  containers with ports published on every address, IPv4 or IPv6, are listed
-  beneath the rules, and are the API's `published_containers`; ones published
-  on `127.0.0.1` only, as Pantalan's Apps are, can't be reached from outside
-  and aren't listed. One published on another single address isn't either,
-  though ufw doesn't cover it. If the Node's Docker can't be read the page
-  says so (the API's `containers_error`) and still shows the rules. To have
-  a container of yours reached only from the Node, publish its port on
-  `127.0.0.1`.
+- **Ports Docker publishes.** Docker can forward them ahead of ufw, whether
+  they are published on every address or a specific non-loopback address.
+  The page lists both (`published_containers` in the API), including the
+  binding address and container port. It omits loopback-only ports such as
+  those Pantalan's Apps use. If the Node's Docker can't be read, the page
+  says so (`containers_error`) and still shows the Firewall rules.
+
+### Block direct access to Docker-published ports
+
+In a Node's **Security** tab, turn on **Block direct access to
+Docker-published ports**. It is off by default, including after an Upgrade,
+and works separately from the Firewall switch. **Active** means Pantalan
+verified enforcement. **Unsupported** names a configuration it cannot cover;
+**Failed** means it couldn't apply or verify protection. Do not rely on the
+saved switch position to tell whether a port is blocked.
+
+This supports rootful, systemd-managed Docker using the iptables backend
+and NAT-mode bridge networks. It needs IPv4 and IPv6 `DOCKER-USER` chains,
+cgroup v2, and the Linux nftables socket matcher. Docker's native nftables
+backend, direct routing and custom firewall managers are not supported.
+
+When protection is enabled, Docker checks that the default blocks are in
+place before it starts. If that check fails, Docker waits for the problem
+to be resolved rather than publishing ports without protection.
+
+To allow one binding, use **Allow direct access** next to it. A **Published
+port exception** applies only to that container instance, published address
+and port, protocol, and container port. An unchanged restart keeps the
+exception; a replacement container needs approval again. A Firewall rule
+allowing the host port does not grant an exception.
+If Docker's live-restore keeps the container running but loses its published
+listener, Pantalan keeps the exception and applies it when the same container
+publishes that binding again.
+
+The API reads status as `docker_protection` in the Node's Firewall response.
+`PUT /api/v1/nodes/{id}/firewall/docker-protection` accepts `{"enabled":true}`
+or `{"enabled":false}`. To change one exception, send `allow` and an
+`exception` containing `container_id` and the exact `binding` as listed in
+`published_containers`.
 
 When firewalld or an nftables ruleset of your own manages the Node's
-firewall, the page names it and lists wildcard Docker ports, but won't
+firewall, the page names it and lists non-loopback Docker bindings, but won't
 change the Firewall. Without the installer's root helper
 ([The Firewall's root helper](installation.md#the-firewalls-root-helper)),
 as in the dev stack, it says the Firewall isn't available.

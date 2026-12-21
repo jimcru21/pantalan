@@ -41,6 +41,7 @@ type Firewall interface {
 	TurnOn(ctx context.Context) error
 	// TurnOff turns it off and keeps its rules.
 	TurnOff(ctx context.Context) error
+	ChangeDockerProtection(context.Context, domain.DockerProtectionChange) error
 }
 
 // ReadFirewall reads Node id's Firewall.
@@ -89,6 +90,13 @@ func (s *NodeSecurity) TurnFirewallOn(ctx context.Context, id string) error {
 // TurnFirewallOff turns Node id's Firewall off.
 func (s *NodeSecurity) TurnFirewallOff(ctx context.Context, id string) error {
 	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.TurnOff(ctx) })
+}
+
+func (s *NodeSecurity) ChangeDockerProtection(ctx context.Context, id string, req domain.DockerProtectionChange) error {
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.ChangeDockerProtection(ctx, req) })
 }
 
 func (s *NodeSecurity) change(ctx context.Context, id string, do func(context.Context, Firewall) error) error {

@@ -1720,6 +1720,13 @@ remove_service() {
 		systemctl daemon-reload
 		say "Removed the Firewall's root helper $FIREWALL_SOCKET_UNIT and $FIREWALL_UNIT."
 	fi
+	if [ -e "$BIN" ] && [ -e /var/lib/pantalan-docker-protection/state.json ]; then
+		"$BIN" firewall docker-disable || die "Docker published port protection could not be removed; kept the recovery binary."
+		if [ -n "$OPT_PURGE" ]; then
+			rm -f /var/lib/pantalan-docker-protection/state.json /var/lib/pantalan-docker-protection/lock
+			rmdir /var/lib/pantalan-docker-protection
+		fi
+	fi
 	if [ -e "$SSH_PROTECTION_SOCKET_UNIT" ] || [ -e "$SSH_PROTECTION_UNIT" ]; then
 		systemctl disable --now --quiet pantalan-ssh-protection.socket 2>/dev/null || :
 		rm -f "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT"

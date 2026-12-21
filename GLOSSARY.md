@@ -46,6 +46,10 @@ _Avoid_: Node IP, server IP, external IP
 What decides which ports of one **Node** can be reached from outside it, and from where. The **Admin** turns it on or off and opens and closes ports in it. It covers neither the ports Docker publishes on that Node nor a firewall the server's provider puts in front of it.
 _Avoid_: Security group, ufw (for the concept), port settings
 
+**Published port exception**:
+An **Admin**'s permission to reach one Docker-published port from outside its **Node** when direct access is blocked. It applies only to the same container, published address, published port, protocol and container port; a replacement container needs its own exception.
+_Avoid_: Firewall rule, open port
+
 **Required port**:
 A port Pantalan needs open in a **Node**'s **Firewall**, which the **Admin** can't close: those the **Domains** are served on at every **App Node**, and those of the **Dashboard** and the Databases' admin tools on the Node Pantalan is installed on. A **Build Node** has none, and SSH is not one.
 _Avoid_: Locked port, system port, default port

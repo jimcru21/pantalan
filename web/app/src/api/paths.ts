@@ -32,6 +32,7 @@ export const nodePaths = {
   sshStatus: (nodeId: string) => `${node(nodeId)}/ssh`,
   /** GET a Node's Firewall. */
   firewall: (nodeId: string) => `${node(nodeId)}/firewall`,
+  dockerProtection: (nodeId: string) => `${node(nodeId)}/firewall/docker-protection`,
   /** POST a port to open in it. */
   firewallRules: (nodeId: string) => `${node(nodeId)}/firewall/rules`,
   /** PUT or DELETE one of its rules. */

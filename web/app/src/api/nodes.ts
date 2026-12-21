@@ -2,7 +2,13 @@
 // cadence so its readings agree with the Overview's, and one Node's page.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Firewall, Node, PortRule, SSHStatus } from "@/api/generated/domain";
+import type {
+  DockerProtectionChange,
+  Firewall,
+  Node,
+  PortRule,
+  SSHStatus,
+} from "@/api/generated/domain";
 import type {
   AddNode,
   FirewallSwitch,
@@ -59,6 +65,7 @@ export function useNodeFirewall(nodeId: string) {
   return useQuery({
     queryKey: ["nodes", nodeId, "firewall"],
     queryFn: () => request<Firewall>(nodePaths.firewall(nodeId)),
+    refetchInterval: (query) => (query.state.data?.docker_protection?.enabled ? 5000 : false),
     refetchOnWindowFocus: "always",
     retry: false,
   });
@@ -73,6 +80,12 @@ export function useTurnFirewall(nodeId: string) {
       method: "PUT",
       json: { on } satisfies FirewallSwitch,
     }),
+  );
+}
+
+export function useChangeDockerProtection(nodeId: string) {
+  return useFirewallChange(nodeId, (change: DockerProtectionChange) =>
+    request<void>(nodePaths.dockerProtection(nodeId), { method: "PUT", json: change }),
   );
 }
 

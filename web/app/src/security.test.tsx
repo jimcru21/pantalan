@@ -329,7 +329,7 @@ describe("the Security page", () => {
         }),
       );
       const panel = await screen.findByRole("region", { name: "Ports Docker publishes" });
-      expect(panel).toHaveTextContent(/ahead of the Firewall, so they can be reached whatever/);
+      expect(panel).toHaveTextContent(/ahead of the Firewall, even when it denies the host port/);
       expect(rowsOf(within(panel).getByRole("table"))).toEqual([
         ["only6", "8083/tcp"],
         ["web", "53/udp, 8080/tcp"],
@@ -351,6 +351,73 @@ describe("the Security page", () => {
     expect(await screen.findByText(/custom nftables ruleset/)).toBeVisible();
     expect(await screen.findByRole("cell", { name: "8080/tcp" })).toBeVisible();
     expect(screen.queryByRole("switch", { name: "Firewall" })).toBeNull();
+  });
+
+  it("uses verified Docker status and grants only the selected binding", async () => {
+    const v4 = { address: "192.0.2.9", port: 8080, protocol: "tcp", container_port: 80 };
+    const v6 = { ...v4, address: "::" };
+    let report: Firewall = aFirewall({
+      state: "off",
+      docker_protection: { enabled: false, state: "off", exceptions: [] },
+      published_containers: [{ id: "original", name: "web", ports: [v4, v6] }],
+    });
+    const pathForChange = `${path}/docker-protection`;
+    const change = vi.fn(async (request: Request) => {
+      const body = await request.json();
+      if ("enabled" in body) {
+        report = {
+          ...report,
+          docker_protection: report.docker_protection?.enabled
+            ? { enabled: true, state: "active", exceptions: [] }
+            : { enabled: true, state: "failed", reason: "Could not verify rules", exceptions: [] },
+        };
+      } else {
+        report = {
+          ...report,
+          docker_protection: {
+            enabled: true,
+            state: "active",
+            exceptions: [body.exception],
+          },
+        };
+      }
+      return status(204);
+    });
+    const { user } = renderApp("/security", {
+      api: { ...sshReads, [`GET ${path}`]: () => json(report), [`PUT ${pathForChange}`]: change },
+    });
+    const panel = within(await screen.findByRole("region", { name: "Ports Docker publishes" }));
+    const control = panel.getByRole("switch", {
+      name: "Block direct access to Docker-published ports",
+    });
+    expect(control).not.toBeChecked();
+    expect(
+      agent
+        .snapshot()
+        .some((entry) => entry.label === "Block direct access to Docker-published ports"),
+    ).toBe(true);
+    await user.click(control);
+    expect(await panel.findByText("Could not verify rules")).toBeVisible();
+    expect(control).toBeChecked();
+    expect(panel.getByRole("status")).toHaveTextContent("Failed");
+    expect(panel.queryByRole("button", { name: /Allow direct access/ })).not.toBeInTheDocument();
+
+    await user.click(panel.getByRole("button", { name: "Verify protection again" }));
+    const approve = await panel.findByRole("button", {
+      name: "Allow direct access to web 192.0.2.9:8080/tcp → 80",
+    });
+    await user.click(approve);
+    expect(
+      await panel.findByRole("button", {
+        name: "Revoke direct access to web 192.0.2.9:8080/tcp → 80",
+      }),
+    ).toBeVisible();
+    expect(
+      panel.getByRole("button", { name: "Allow direct access to web [::]:8080/tcp → 80" }),
+    ).toBeVisible();
+    expect(report.docker_protection?.exceptions).toEqual([
+      { container_id: "original", binding: v4 },
+    ]);
   });
 
   it("says when the containers can't be read, beneath the rules", async () => {

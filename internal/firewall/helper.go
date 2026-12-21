@@ -64,6 +64,10 @@ func (h Helper) TurnOff(ctx context.Context) error {
 	return h.change(ctx, service.FirewallRequest{Do: "off"})
 }
 
+func (h Helper) ChangeDockerProtection(ctx context.Context, req domain.DockerProtectionChange) error {
+	return h.change(ctx, service.FirewallRequest{Do: "docker-protection", DockerProtection: &req})
+}
+
 func (h Helper) change(ctx context.Context, req service.FirewallRequest) error {
 	r, err := h.ask(ctx, req)
 	if errors.Is(err, fs.ErrNotExist) {
