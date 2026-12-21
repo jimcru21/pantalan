@@ -13,19 +13,15 @@ type SSHProtection interface {
 	SSHProtection(context.Context, domain.SSHProtectionAction, netip.Addr) domain.SSHProtection
 }
 
-func (s *NodeService) SSHProtection(ctx context.Context, id string, first SSHProtection, action domain.SSHProtectionAction, ip netip.Addr) (domain.SSHProtection, error) {
-	link, err := s.sshNodeLink(ctx, id)
+func (s *NodeSecurity) SSHProtection(ctx context.Context, id string, action domain.SSHProtectionAction, ip netip.Addr) (domain.SSHProtection, error) {
+	node, err := s.reach(ctx, id)
 	if errors.Is(err, ErrNotConnected) {
 		return domain.SSHProtection{State: domain.SSHProtectionUnavailable}, nil
 	}
 	if err != nil {
 		return domain.SSHProtection{}, err
 	}
-	protection := first
-	if link != nil {
-		protection = link
-	}
-	if protection == nil {
+	if node.protection == nil {
 		return domain.SSHProtection{State: domain.SSHProtectionUnavailable}, nil
 	}
 	wait := 5 * time.Second
@@ -34,5 +30,5 @@ func (s *NodeService) SSHProtection(ctx context.Context, id string, first SSHPro
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	return protection.SSHProtection(ctx, action, ip), nil
+	return node.protection.SSHProtection(ctx, action, ip), nil
 }

@@ -104,7 +104,7 @@ type Edges struct {
 	UpgradeRunner  service.UpgradeRunner
 	// Firewall is the Firewall of the Node Pantalan is installed on.
 	Firewall      service.Firewall
-	SSHStatus     service.SSHStatusReader
+	SSHStatus     service.SSHSignIn
 	SSHProtection service.SSHProtection
 	Webhook       service.WebhookSender
 	Hasher        service.PasswordHasher
@@ -398,9 +398,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Apps:            r.Apps,
 		Projects:        service.NewProjectService(store, store, store, store, appNodes, adminTools),
 		Nodes:           r.Nodes,
-		Firewalls:       service.NewFirewallService(nodes, e.Firewall),
-		SSHStatus:       e.SSHStatus,
-		SSHProtection:   e.SSHProtection,
+		Security:        service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, ctx.Done()),
 		DashboardPort:   e.DashboardPort,
