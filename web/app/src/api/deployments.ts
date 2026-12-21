@@ -48,10 +48,10 @@ export function useDeployment(appId: string, id: string) {
 export function useDeploy(appId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ redeployOf }: { redeployOf?: string }) =>
+    mutationFn: ({ redeployOf, noCache }: { redeployOf?: string; noCache?: boolean }) =>
       request<Deployment>(
         redeployOf ? appPaths.redeploy(appId, redeployOf) : appPaths.deployments(appId),
-        { method: "POST" },
+        { method: "POST", json: !redeployOf && noCache ? { no_cache: true } : undefined },
       ),
     onSuccess: (dep) => {
       client.setQueryData(appKeys.deployment(appId, dep.id), dep);

@@ -63,6 +63,9 @@ func dockerBuildArgs(req service.BuildRequest, extra ...string) []string {
 		args = append(args, "--target="+req.BuildStage)
 	}
 	args = append(args, extra...)
+	if req.NoCache {
+		args = append(args, "--no-cache")
+	}
 	return append(args, "--tag", req.Image, filepath.Join(req.Dir, buildContext))
 }
 

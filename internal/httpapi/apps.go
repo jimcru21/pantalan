@@ -199,16 +199,17 @@ func (h *handler) getDeployment(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, dep)
 }
 
-// deploy queues a deployment. The body is optional: {"ref": "<branch|tag|sha>"}.
+// deploy queues a Deployment, optionally overriding the ref or bypassing build cache.
 func (h *handler) deploy(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Ref string `json:"ref"`
+		Ref     string `json:"ref"`
+		NoCache bool   `json:"no_cache"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
 		h.writeError(w, err)
 		return
 	}
-	dep, err := h.deps.Deployer.Start(r.Context(), r.PathValue("id"), req.Ref)
+	dep, err := h.deps.Deployer.Start(r.Context(), r.PathValue("id"), req.Ref, req.NoCache)
 	if err != nil {
 		h.writeError(w, err)
 		return

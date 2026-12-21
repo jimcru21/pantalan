@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
 import { describe, expect, it, vi } from "vitest";
 import { deploymentsServer, unknownDeploymentApi } from "@/test/deployment-fixtures";
 import type { Deployment } from "@/api/generated/domain";
@@ -41,6 +42,41 @@ function currentStep() {
 }
 
 describe("the Deploy button", () => {
+  it("queues a Git Deployment without cache and leaves ordinary Deploy available", async () => {
+    const server = deploymentsServer(app, [live]);
+    const { user, calls } = renderApp("/apps/app7", { api: server.api });
+    const release = server.holdNextDeploy();
+
+    const bypass = await screen.findByRole("button", { name: "Deploy without cache" });
+    expect(bypass).toHaveAccessibleDescription(
+      /package caches may still be reused; base images aren’t force-pulled/i,
+    );
+    const agent = createAgent();
+    expect(agent.snapshot().map((entry) => entry.label)).toContain("Deploy without cache");
+    await user.click(bypass);
+
+    const pending = await screen.findByRole("button", { name: /Deploying without cache…/ });
+    expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
+    expect(pending).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+    const [post] = calls.filter((c) => c.method === "POST");
+    expect(post?.path).toBe(historyPath);
+    await expect(post?.request.json()).resolves.toEqual({ no_cache: true });
+
+    release();
+    await within(screen.getByRole("region", { name: "Recent Deployments" })).findByText("Queued");
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
+  });
+
+  it("offers only ordinary Deploy for an Image App", async () => {
+    const server = deploymentsServer(anApp({ ...app, build_type: "image", image: "busybox" }), [
+      live,
+    ]);
+    renderApp("/apps/app7", { api: server.api });
+    expect(await screen.findByRole("button", { name: "Deploy" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Deploy without cache" })).not.toBeInTheDocument();
+  });
+
   it("deploys the branch's latest commit and shows the queued Deployment", async () => {
     const server = deploymentsServer(app, [live]);
     const { user, calls } = renderApp("/apps/app7", { api: server.api });
@@ -137,21 +173,24 @@ describe("the Deploy button", () => {
     expect(historyReads()).toBe(0);
   });
 
-  it("says why when the server refuses the deploy", async () => {
-    const { user } = renderApp("/apps/app7", {
-      api: {
-        ...deploymentsServer(app, [live]).api,
-        "POST /api/v1/apps/app7/deployments": () =>
-          json({ error: "deploy queue is full" }, { status: 503 }),
-      },
-    });
+  it.each(["Deploy", "Deploy without cache"])(
+    "says why when the server refuses %s",
+    async (name) => {
+      const { user } = renderApp("/apps/app7", {
+        api: {
+          ...deploymentsServer(app, [live]).api,
+          "POST /api/v1/apps/app7/deployments": () =>
+            json({ error: "deploy queue is full" }, { status: 503 }),
+        },
+      });
 
-    await user.click(await screen.findByRole("button", { name: "Deploy" }));
+      await user.click(await screen.findByRole("button", { name }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't start a Deployment: deploy queue is full",
-    );
-  });
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Couldn't start a Deployment: deploy queue is full",
+      );
+    },
+  );
 
   it("shows nothing in progress and no queue when every Deployment has finished", async () => {
     renderApp("/apps/app7", { api: deploymentsServer(app, [live]).api });

@@ -7,6 +7,12 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Deploy without cache** reruns build steps for one Git App Deployment.
+  The Deployment Log shows the build Node and whether cached build layers
+  were allowed or bypassed.
+
 ## [0.15.0] - 2026-12-21
 
 Choose an App Node for each App and Database independently. Workloads in

@@ -94,6 +94,7 @@ func TestAppsChooseTheirAppNodesWithinOneProject(t *testing.T) {
 
 func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheAppNode(t *testing.T) {
 	s := newSeam(t)
+	s.renameNode("node", "primary-builder")
 	node, docker, _ := s.readyAppNode("node-b")
 	s.onNode(node)
 	app := s.createApp("shop")
@@ -124,7 +125,7 @@ func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheA
 		t.Errorf("node-b's Docker got %q, want the container run through its link", docker.received())
 	}
 	log := s.plainLog(app, id)
-	inOrder(t, log, "==> deploying on the App Node node-b", "==> building", "==> sending the image to the App Node node-b", "==> live on the App Node node-b", "==> live at shop.example.test")
+	inOrder(t, log, "==> deploying on the App Node node-b", "==> building on the App Node primary-builder", "cached build layers: allowed", "==> sending the image to the App Node node-b", "==> live on the App Node node-b", "==> live at shop.example.test")
 	if took := regexp.MustCompile(`(?m)^==> sending the image to the App Node node-b took [0-9.hms]+: [0-9]+ B$`); !took.MatchString(log) {
 		t.Errorf("the Deployment Log doesn't say how long sending the image took:\n%s", log)
 	}

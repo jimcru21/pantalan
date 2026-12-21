@@ -182,9 +182,10 @@ none, builds run on this Node as before. An App whose Source is an Image
 is pulled on this Node as before. Pantalan still fetches the repository
 and runs `railpack prepare` here, so a GitHub Connection's token never
 leaves this Node; the checkout and the build's secrets (the App's env
-vars) cross the Node agent's link. The Deployment Log says
-`==> building on the Build Node <its hostname>` before the build's own
-lines, then how much crossed the link, and then
+vars) cross the Node agent's link. Before the builder's output, the
+Deployment Log names the Node that builds and says whether cached build
+layers are allowed or bypassed. For a build on the Build Node it then
+says how much crossed the link, followed by
 `==> pulling the image from the Build Node <its hostname>'s registry`
 and how long that pull took and how much it moved.
 

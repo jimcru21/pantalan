@@ -47,6 +47,14 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return err
 	}
 	if !ok || n.State != domain.NodeReady || b.onBuildNode == nil {
+		local := req.Node
+		if local.Added() {
+			local, err = b.nodes.Get(ctx, domain.FirstNodeID)
+			if err != nil {
+				return err
+			}
+		}
+		logBuildMode(req, "App Node", local.Name)
 		return b.local.Build(ctx, req)
 	}
 	name := n.Name
@@ -58,7 +66,7 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return err
 	}
 	defer done()
-	fmt.Fprintf(req.Logs, "==> building on the Build Node %s\n", name)
+	logBuildMode(req, "Build Node", name)
 	end := b.nodes.measure()
 	pushed := req
 	pushed.Image = b.relay + "/" + req.Image
@@ -68,6 +76,14 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return err
 	}
 	return b.pull(ctx, n, req)
+}
+
+func logBuildMode(req BuildRequest, role, name string) {
+	mode := "allowed"
+	if req.NoCache {
+		mode = "bypassed"
+	}
+	fmt.Fprintf(req.Logs, "==> building on the %s %s (cached build layers: %s)\n", role, name, mode)
 }
 
 // toPins puts the Build Node n's pinned containers, when set, back on their

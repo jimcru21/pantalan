@@ -105,6 +105,15 @@ export function AppPage() {
   const state = app.data.state;
   const since = staleSince(app);
   const off = offline(app);
+  const cacheHintId = app.data.build_type !== BuildImage ? "deploy-cache-hint" : undefined;
+  const deploy = (
+    <DeployButton
+      appId={appId}
+      what={deployWhat(app.data)}
+      offline={off}
+      cacheHintId={cacheHintId}
+    />
+  );
   return (
     <Page
       title={app.data.name}
@@ -148,13 +157,21 @@ export function AppPage() {
         )
       }
       actions={
-        hasLiveDeployment(state) ? (
-          <AppStateButtons app={app.data} offline={off}>
-            <DeployButton appId={appId} what={deployWhat(app.data)} offline={off} />
-          </AppStateButtons>
-        ) : (
-          <DeployButton appId={appId} what={deployWhat(app.data)} offline={off} />
-        )
+        <>
+          {hasLiveDeployment(state) ? (
+            <AppStateButtons app={app.data} offline={off}>
+              {deploy}
+            </AppStateButtons>
+          ) : (
+            deploy
+          )}
+          {cacheHintId && (
+            <p id={cacheHintId} className="order-2 m-0 basis-full text-meta text-muted-foreground">
+              Reruns build steps. Package caches may still be reused; base Images aren’t
+              force-pulled.
+            </p>
+          )}
+        </>
       }
       tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments)} />}
     >

@@ -71,7 +71,7 @@ func (h *handler) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	ids := make([]string, 0, len(apps))
 	for _, app := range apps {
-		dep, err := h.deps.Deployer.Start(r.Context(), app.ID, push.After)
+		dep, err := h.deps.Deployer.Start(r.Context(), app.ID, push.After, false)
 		if err != nil {
 			h.writeError(w, err)
 			return

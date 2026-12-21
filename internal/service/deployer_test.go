@@ -96,7 +96,7 @@ func TestStartRejectsFlagLikeRef(t *testing.T) {
 	h := newHarness(t)
 	app := h.createApp(t, "web")
 
-	_, err := h.deployer.Start(context.Background(), app.ID, "--upload-pack=evil")
+	_, err := h.deployer.Start(context.Background(), app.ID, "--upload-pack=evil", false)
 	if !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid", err)
 	}
@@ -247,7 +247,7 @@ func (h *harness) createApp(t *testing.T, name string) domain.App {
 // state and the error from running it.
 func (h *harness) deploy(appID string) (domain.Deployment, error) {
 	ctx := context.Background()
-	dep, err := h.deployer.Start(ctx, appID, "")
+	dep, err := h.deployer.Start(ctx, appID, "", false)
 	if err != nil {
 		return domain.Deployment{}, err
 	}

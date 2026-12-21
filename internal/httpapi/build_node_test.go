@@ -33,17 +33,19 @@ func TestWithAReadyBuildNodeADockerfileBuildRunsOnItAndItsImageGoesLiveOnTheAppN
 	app := s.createApp("shop")
 	s.nodeBuilder.writes("#5 [2/3] RUN make\n")
 
-	id, status, failure := s.deployed(app)
-
-	if status != "live" {
-		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	path := "/api/v1/apps/" + app + "/deployments"
+	d := decodeDeployment(t, "deploy without cache", s.do(http.MethodPost, path, `{"no_cache":true}`, withToken(adminToken)), http.StatusAccepted)
+	s.runQueued()
+	id := d.ID
+	if status := s.deploymentStatus(app, id); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live", status, s.deploymentError(app, id))
 	}
 	if reqs := s.builder.requests(); len(reqs) != 0 {
 		t.Errorf("the App Node built %d times, want none", len(reqs))
 	}
 	reqs := s.nodeBuilder.requests()
-	if len(reqs) != 1 {
-		t.Fatalf("builds on the Build Node = %d, want 1", len(reqs))
+	if len(reqs) != 1 || !reqs[0].NoCache {
+		t.Fatalf("builds on the Build Node = %+v, want one bypassing cache", reqs)
 	}
 	if want := "build " + reqs[0].Image + "\n"; docker.received() != want {
 		t.Errorf("the Build Node's Docker got %q, want %q", docker.received(), want)
@@ -51,7 +53,7 @@ func TestWithAReadyBuildNodeADockerfileBuildRunsOnItAndItsImageGoesLiveOnTheAppN
 	if !strings.HasSuffix(reqs[0].Image, "/pantalan/"+app+":"+id) {
 		t.Errorf("the build's image = %q, want pantalan/%s:%s in the Build Node's registry", reqs[0].Image, app, id)
 	}
-	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", "#5 [2/3] RUN make", "==> using port")
+	inOrder(t, s.plainLog(app, id), "==> building on the Build Node build-1", "cached build layers: bypassed", "#5 [2/3] RUN make", "==> using port")
 }
 
 // measured matches the line a build on the Build Node build-1 logs as it
@@ -197,6 +199,9 @@ func TestABuildNodeWhoseNodeAgentIsntConnectedFailsTheDeploymentAndNothingIsBuil
 	}
 	if log := s.plainLog(app, dep); !strings.Contains(log, "==> deployment failed: build: "+reason) {
 		t.Errorf("the Deployment Log doesn't say why:\n%s", log)
+	}
+	if log := s.plainLog(app, dep); strings.Contains(log, "cached build layers") {
+		t.Errorf("the Deployment Log claims a build ran on an unreachable Build Node:\n%s", log)
 	}
 	if n := len(s.builder.requests()) + len(s.nodeBuilder.requests()); n != 0 {
 		t.Errorf("%d builds ran, want none", n)

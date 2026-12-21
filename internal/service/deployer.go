@@ -112,7 +112,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 // Start records a queued deployment of ref (the app's branch when empty) and
 // hands it to the scheduler. An Image App deploys its Image, or with a
 // ref "sha256:<hex>", that digest of its Image's repository.
-func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deployment, error) {
+func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
 	app, err := d.deps.Apps.GetApp(ctx, appID)
@@ -123,6 +123,9 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 		return domain.Deployment{}, errNodeMovePending
 	}
 	if app.BuildType == domain.BuildImage {
+		if noCache {
+			return domain.Deployment{}, domain.InvalidField("no_cache", "no_cache is only available for Git Apps")
+		}
 		switch {
 		case ref == "":
 			ref = app.Image
@@ -136,7 +139,7 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 		ref = app.Branch
 	}
 	return d.enqueue(ctx, domain.Deployment{
-		AppID: app.ID, Ref: ref,
+		AppID: app.ID, Ref: ref, NoCache: noCache,
 		BuildType: app.BuildType, RepoURL: app.RepoURL,
 		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
 	})
@@ -558,7 +561,7 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, dep.BuildType)
 	req := BuildRequest{
-		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
+		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env, NoCache: dep.NoCache,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
 		Node: node, Runtime: rt, turns: turns, pulled: func() { pulled = true },
 	}
