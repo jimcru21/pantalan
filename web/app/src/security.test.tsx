@@ -1,12 +1,25 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Firewall, FirewallRule, PortRule } from "@/api/generated/domain";
+import {
+  FirstNodeID,
+  SSHProtectionUnverified,
+  type Firewall,
+  type FirewallRule,
+  type PortRule,
+  type SSHChange,
+  type SSHProtection,
+  type SSHStatus,
+} from "@/api/generated/domain";
 import { json, status, type Api } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { overviewApi, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
 const path = "/api/v1/nodes/node/firewall";
+const sshPath = "/api/v1/nodes/node/ssh";
+const agent = createAgent();
+const sshReads = unavailableSSH(FirstNodeID);
 
 const aRule = (over: Partial<FirewallRule>): FirewallRule => ({
   id: over.text ?? "r",
@@ -54,7 +67,7 @@ const empty = {
 };
 
 const renderSecurity = (firewall: Firewall) =>
-  renderApp("/security", { api: { [`GET ${path}`]: () => json(firewall) } });
+  renderApp("/security", { api: { ...sshReads, [`GET ${path}`]: () => json(firewall) } });
 
 const rowsOf = (table: HTMLElement) =>
   within(table)
@@ -67,6 +80,170 @@ const rowsOf = (table: HTMLElement) =>
     );
 
 describe("the Security page", () => {
+  it("lifts only the selected SSH ban even when listener coverage drifted", async () => {
+    const protection = `${sshPath}/protection`;
+    const ip = "2001:db8::2";
+    const problem = "Pantalan couldn't verify that bans cover all active SSH ports.";
+    let report: SSHProtection = {
+      state: SSHProtectionUnverified,
+      managed: true,
+      active_bans: ["192.0.2.1", ip],
+      problem,
+    };
+    const unban = vi.fn(() => {
+      report = { ...report, active_bans: ["192.0.2.1"] };
+      return json<SSHProtection>({ ...report, problem: undefined });
+    });
+    const { user } = renderApp("/security", {
+      api: {
+        ...sshReads,
+        [`GET ${path}`]: () => json(aFirewall()),
+        [`GET ${protection}`]: () => json(report),
+        [`POST ${protection}/unban/${encodeURIComponent(ip)}`]: unban,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH brute-force protection" }));
+    const button = await panel.findByRole("button", { name: `Unban ${ip}` });
+    expect(panel.getByText(ip)).toBeVisible();
+    expect(agent.snapshot().some((entry) => entry.label === `Unban ${ip}`)).toBe(true);
+    const attempt = await agent.act({ steps: [{ ref: `Unban ${ip}`, action: "press" }] });
+    expect(attempt.ok).toBe(false);
+    expect(unban).not.toHaveBeenCalled();
+
+    await user.click(button);
+    expect(await panel.findByText(/Ban lifted for/)).toHaveTextContent(`Ban lifted for ${ip}.`);
+    expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Unban 192.0.2.1" })).toBeVisible();
+    expect(await panel.findByText(problem)).toBeVisible();
+  });
+
+  it("shows read-only SSH sign-in settings separately from the Firewall", async () => {
+    renderApp("/security", {
+      api: {
+        ...sshReads,
+        [`GET ${path}`]: () => json(aFirewall()),
+        [`GET ${sshPath}`]: () =>
+          json<SSHStatus>({
+            state: "available",
+            ports: [22, 2223],
+            password: "disabled",
+            root: "key_only",
+          }),
+      },
+    });
+
+    const ssh = await screen.findByRole("region", { name: "SSH sign-in settings" });
+    expect(await within(ssh).findByText("22, 2223")).toBeVisible();
+    expect(within(ssh).getByText("Key only")).toBeVisible();
+    expect(within(ssh).getByText("Disabled")).toBeVisible();
+    expect(within(ssh).queryByRole("button")).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Firewall" })).not.toContainElement(ssh);
+  });
+
+  it("asks the Admin to test a fresh SSH login and lets them confirm or revert", async () => {
+    let report: SSHStatus = {
+      state: "available",
+      password: "allowed",
+      password_managed: false,
+      root: "key_only",
+      root_managed: false,
+      ports: [2222],
+    };
+    const pending: SSHChange = {
+      id: "latest-change",
+      state: "pending",
+      deadline: "2050-01-01T10:00:00Z",
+    };
+    const { user } = renderApp("/security", {
+      api: {
+        ...sshReads,
+        [`GET ${path}`]: () => json(aFirewall()),
+        [`GET ${sshPath}`]: () => json(report),
+        [`POST ${sshPath}/apply`]: async (req) => {
+          const { root } = await req.json();
+          report = {
+            ...report,
+            root: root === "disable" ? "disabled" : "key_only",
+            change: pending,
+          };
+          return status(204);
+        },
+        [`POST ${sshPath}/confirm`]: async (req) => {
+          expect(await req.json()).toEqual({ id: pending.id });
+          report = { ...report, root_managed: true, change: { ...pending, state: "confirmed" } };
+          return status(204);
+        },
+        [`POST ${sshPath}/revert`]: async (req) => {
+          expect(await req.json()).toEqual({ id: pending.id });
+          report = { ...report, root: "disabled", change: { ...pending, state: "reverted" } };
+          return status(204);
+        },
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
+    const apply = await panel.findByRole("button", { name: "Disable direct root login" });
+    expect(screen.queryByRole("link", { name: /SSH change needs confirmation/ })).toBeNull();
+    expect(agent.snapshot().map((entry) => entry.label)).toEqual(
+      expect.arrayContaining(["Disable direct root login", "Disable password sign-in"]),
+    );
+    apply.focus();
+    await user.keyboard("{Enter}");
+    expect(await panel.findByText(/test a fresh SSH login using your usual client/i)).toBeVisible();
+    expect(panel.getByText(/five minutes/i)).toBeVisible();
+    const notice = screen.getByRole("link", { name: /SSH change needs confirmation by/ });
+    expect(notice.querySelector("time")).toHaveAttribute("datetime", pending.deadline);
+    expect(document.querySelector(notice.getAttribute("href")!)).toContainElement(
+      panel.getByText("Temporary SSH sign-in change"),
+    );
+    const confirm = panel.getByRole("button", { name: "I tested a fresh login — confirm" });
+    expect(panel.getByRole("button", { name: "Revert now" })).toBeVisible();
+    expect(
+      panel.queryByRole("button", { name: "Disable password sign-in" }),
+    ).not.toBeInTheDocument();
+    expect(panel.queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(confirm);
+    expect(await panel.findByText("SSH sign-in change confirmed.")).toBeVisible();
+    expect(notice).not.toBeInTheDocument();
+    await user.click(panel.getByRole("button", { name: "Remove Pantalan’s root restriction" }));
+    await user.click(await panel.findByRole("button", { name: "Revert now" }));
+    expect(await panel.findByText("Previous SSH sign-in settings restored.")).toBeVisible();
+  });
+
+  it("does not offer another SSH change until the Admin checks an uncertain outcome", async () => {
+    const policy: SSHStatus = {
+      state: "available",
+      password: "allowed",
+      password_managed: false,
+      ports: [22],
+    };
+    const apply = vi.fn(() => status(500));
+    let report = policy;
+    const { user } = renderApp("/security", {
+      api: {
+        ...sshReads,
+        [`GET ${path}`]: () => json(aFirewall()),
+        [`GET ${sshPath}`]: () => json(report),
+        [`POST ${sshPath}/apply`]: apply,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
+    await user.click(await panel.findByRole("button", { name: "Disable password sign-in" }));
+    expect(await panel.findByRole("alert")).toHaveTextContent(
+      "Couldn't verify that the SSH change was applied.",
+    );
+    expect(panel.queryByRole("button", { name: "Disable password sign-in" })).toBeNull();
+
+    report = {
+      ...policy,
+      password: "disabled",
+      change: { id: "late-change", state: "pending" },
+    };
+    await user.click(panel.getByRole("button", { name: "Check status now" }));
+    expect(await panel.findByRole("button", { name: "Revert now" })).toBeVisible();
+    expect(panel.queryByRole("alert")).toBeNull();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     setHidden(false);
@@ -74,7 +251,7 @@ describe("the Security page", () => {
 
   it("is in the sidebar and shows the Firewall's rules, what Pantalan needs marked", async () => {
     const { user } = renderApp("/", {
-      api: { ...overviewApi(), [`GET ${path}`]: () => json(aFirewall()) },
+      api: { ...overviewApi(), ...sshReads, [`GET ${path}`]: () => json(aFirewall()) },
     });
     await user.click(await screen.findByRole("link", { name: "Security" }));
 
@@ -90,13 +267,13 @@ describe("the Security page", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows which Required ports are open, and one with no rule as closed", async () => {
+  it("distinguishes Required ports that allow any TCP source from those that don't", async () => {
     renderSecurity(aFirewall());
     expect(rowsOf(await screen.findByRole("table", { name: "Required ports" }))).toEqual([
-      ["80", "Domains and their Certificates", "Open", ""],
-      ["443", "Domains and their Certificates", "Closed", "Open"],
-      ["8443", "The Dashboard", "Open", ""],
-      ["8444", "The databases' admin tools", "Open", ""],
+      ["80", "Domains and their Certificates", "Any source", ""],
+      ["443", "Domains and their Certificates", "Not all sources", "Allow TCP from anyone"],
+      ["8443", "The Dashboard", "Any source", ""],
+      ["8444", "The databases' admin tools", "Any source", ""],
     ]);
   });
 
@@ -104,6 +281,9 @@ describe("the Security page", () => {
     renderSecurity(aFirewall({ state: "off" }));
     expect(await screen.findByText(/The Firewall is off, so it blocks nothing/)).toBeVisible();
     expect(rowsOf(screen.getByRole("table", { name: "Firewall rules" }))).toHaveLength(4);
+    expect(
+      within(screen.getByRole("table", { name: "Required ports" })).getAllByText("Rules inactive"),
+    ).toHaveLength(4);
   });
 
   it("says when there are no rules", async () => {
@@ -202,7 +382,10 @@ describe("the Security page", () => {
 
   it("says when the Firewall can't be read", async () => {
     renderApp("/security", {
-      api: { [`GET ${path}`]: () => json({ error: "internal error" }, { status: 500 }) },
+      api: {
+        ...sshReads,
+        [`GET ${path}`]: () => json({ error: "internal error" }, { status: 500 }),
+      },
     });
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read the Firewall.");
   });
@@ -225,6 +408,7 @@ describe("changing the Firewall", () => {
   // A Firewall whose changes show the next time it is read, as ufw's do.
   function renderChanging(firewall: Firewall, api: Api = {}) {
     const handlers: Api = {
+      ...sshReads,
       [`GET ${path}`]: () => json(firewall),
       [`POST ${path}/rules`]: async (req) => {
         const port = (await req.clone().json()) as PortRule;
@@ -296,10 +480,12 @@ describe("changing the Firewall", () => {
 
   it("opens a Required port that is closed with one click", async () => {
     const { user, calls } = renderChanging(aFirewall());
-    await user.click(await screen.findByRole("button", { name: "Open for port 443" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Allow TCP from anyone for port 443" }),
+    );
 
     const required = screen.getByRole("table", { name: "Required ports" });
-    expect(await within(required).findByRole("row", { name: /^443.*Open/ })).toBeVisible();
+    expect(await within(required).findByRole("row", { name: /^443.*Any source/ })).toBeVisible();
     await waitFor(() => expect(within(required).queryByRole("button")).toBeNull());
     expect((await sent(calls, "POST")).map((b) => JSON.parse(b) as unknown)).toEqual([
       { port: "443", protocol: "tcp" },
@@ -310,9 +496,12 @@ describe("changing the Firewall", () => {
     const { user, calls } = renderChanging(
       aFirewall({ required_ports: [{ port: 8443, for: "dashboard", open: true, by_rule: false }] }),
     );
-    await user.click(await screen.findByRole("button", { name: "Add rule for port 8443" }));
+    expect(await screen.findByText("Any source by default")).toBeVisible();
+    await user.click(
+      await screen.findByRole("button", { name: "Add explicit allow for port 8443" }),
+    );
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Add rule for port 8443" })).toBeNull(),
+      expect(screen.queryByRole("button", { name: "Add explicit allow for port 8443" })).toBeNull(),
     );
     expect(await sent(calls, "POST")).toEqual(['{"port":"8443","protocol":"tcp"}']);
   });
@@ -322,7 +511,9 @@ describe("changing the Firewall", () => {
       [`POST ${path}/rules`]: () =>
         json({ error: 'conflict: the rule "deny 443" comes first' }, { status: 409 }),
     });
-    await user.click(await screen.findByRole("button", { name: "Open for port 443" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Allow TCP from anyone for port 443" }),
+    );
     expect(await screen.findByRole("alert")).toHaveTextContent(/port 443.*"deny 443" comes first/);
   });
 
@@ -505,6 +696,7 @@ describe("changing the Firewall", () => {
 describe("turning the Firewall on and off", () => {
   function renderSwitch(firewall: Firewall, answer?: () => Response | Promise<Response>) {
     const api: Api = {
+      ...sshReads,
       [`GET ${path}`]: () => json(firewall),
       [`PUT ${path}`]: async (req) => {
         const { on } = (await req.clone().json()) as { on: boolean };
@@ -538,16 +730,18 @@ describe("turning the Firewall on and off", () => {
     expect(await theSwitch()).not.toBeChecked();
     await user.click(await theSwitch());
     const dialog = screen.getByRole("dialog", { name: "Turn the Firewall on?" });
+    expect(dialog).toHaveAccessibleDescription(
+      /Rules Pantalan will add.*443.*2222.*Existing rules that allow traffic.*80.*6000:6010/,
+    );
     expect(items(dialog)).toEqual([
-      "80 TCP, anyone: Domains and their Certificates",
       "443 TCP, anyone: Domains and their Certificates",
+      "2222 TCP, anyone: SSH",
+      "80 TCP, anyone: Domains and their Certificates",
       "8443 TCP, anyone: The Dashboard",
       "8444 TCP, anyone: The databases' admin tools",
-      "2222 TCP, anyone: SSH",
       "22 TCP, anyone: SSH",
       "6000:6010 TCP and UDP, 10.0.0.0/8",
     ]);
-    expect(dialog).toHaveAccessibleDescription(/Every other port on this Node is blocked/);
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
 
     await user.click(within(dialog).getByRole("button", { name: "Turn on" }));

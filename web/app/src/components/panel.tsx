@@ -63,15 +63,10 @@ export function Facts({ facts, className }: { facts: [string, ReactNode][]; clas
 
 export type Column = string | { label: string; num: true };
 
-// Below sm, a `stack` table's rows become blocks whose cells wrap, the
-// first on a line of its own; the head stays for screen readers only.
-const stacked =
-  "max-sm:block max-sm:[&_thead]:sr-only max-sm:[&_tbody]:block max-sm:[&_tr]:flex max-sm:[&_tr]:flex-wrap max-sm:[&_tr]:border-b max-sm:[&_tr]:border-hairline max-sm:[&_tr]:py-1.5 max-sm:[&_tr:last-child]:border-b-0 max-sm:[&_td]:border-b-0 max-sm:[&_td]:py-1 max-sm:[&_td]:whitespace-normal max-sm:[&_td]:min-w-0 max-sm:[&_td]:text-left max-sm:[&_td:first-child]:basis-full";
-
 /**
  * A table in its own card, or `bare` inside one. `empty` is the one row a
- * table with no rows shows; `label` names the table. `stack` stacks
- * each row on a phone.
+ * table with no rows shows; `label` names the table. `stack` reflows rows on
+ * a phone, or when the available width is narrow with `"container"`.
  */
 export function Table({
   head,
@@ -84,12 +79,18 @@ export function Table({
   head: Column[];
   empty?: ReactNode;
   bare?: boolean;
-  stack?: boolean;
+  stack?: boolean | "container";
   label?: string;
   children: ReactNode;
 }) {
   const table = (
-    <table aria-label={label} className={cn("w-full border-collapse text-meta", stack && stacked)}>
+    <table
+      aria-label={label}
+      className={cn(
+        "w-full border-collapse text-meta",
+        stack === "container" ? "@max-[36rem]:stack-table" : stack && "max-sm:stack-table",
+      )}
+    >
       <thead>
         <tr>
           {head.map((col) => {
@@ -125,9 +126,10 @@ export function Table({
       </tbody>
     </table>
   );
-  if (bare) return table;
+  const content = stack === "container" ? <div className="@container">{table}</div> : table;
+  if (bare) return content;
   return (
-    <div className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card">{table}</div>
+    <div className="min-w-0 overflow-x-auto rounded-md border bg-card shadow-card">{content}</div>
   );
 }
 

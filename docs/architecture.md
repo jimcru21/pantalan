@@ -603,6 +603,18 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   agent reports), the target of its Domains' DNS A records; 409 for the
   Node Pantalan is installed on (`PANTALAN_PUBLIC_IP` sets it) and for a
   Build Node.
+- `GET /api/v1/nodes/{id}/ssh`: [SSH sign-in settings](administration.md#ssh-sign-in-settings).
+  A Dashboard session or Admin Token can read them. Returns `state: "unavailable"`
+  when it can't reach the added Node's agent or the first Node's root helper.
+  When `state` is `"available"`, an empty `ports` list means there are no SSH
+  listeners; an omitted list means the listeners couldn't be verified.
+- `POST /api/v1/nodes/{id}/ssh/apply`: starts a temporary change with
+  `{"password":"disable"}` or `{"password":"remove_restriction"}`; use `root`
+  instead of `password` to change direct root login. `GET` reports the pending
+  change and its ID. `POST …/ssh/confirm` (after testing a fresh SSH login)
+  and `POST …/ssh/revert` each take `{"id": ...}`. These actions require a
+  signed-in Dashboard session and answer 204 on success, 409 with the reason
+  for a refusal, or 503 if the Node can't be reached.
 - `GET /api/v1/nodes/{id}/firewall`: the Node's Firewall, read from ufw on
   each request (see [Firewall](#firewall)); 503 for an added Node whose Node
   agent isn't connected.

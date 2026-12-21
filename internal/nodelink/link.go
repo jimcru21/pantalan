@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -50,7 +51,9 @@ const (
 	upgradeDockerPath = "/upgrade-docker"
 	// firewallPath is where Pantalan reads the Node's Firewall (GET), and
 	// changes it with a service.FirewallRequest (POST).
-	firewallPath = "/firewall"
+	firewallPath      = "/firewall"
+	sshStatusPath     = "/ssh"
+	sshProtectionPath = "/ssh/protection"
 	// domainsPath is where Pantalan sends an App Node the Domains its
 	// proxy serves; healthPath where it has it check a container's
 	// health; certificatePath where it has it request (POST), read (GET)
@@ -330,6 +333,48 @@ func (l *Link) Refresh(ctx context.Context) (string, error) {
 		return "", errors.New(strings.TrimSpace(string(body)))
 	}
 	return strings.TrimSpace(string(body)), nil
+}
+
+func (l *Link) ReadSSHStatus(ctx context.Context) domain.SSHStatus {
+	body, err := l.call(ctx, http.MethodGet, sshStatusPath, nil, nil, http.StatusOK)
+	if err == nil {
+		var status domain.SSHStatus
+		if json.Unmarshal(body, &status) == nil {
+			return status
+		}
+	}
+	return domain.SSHStatus{State: domain.SSHUnavailable}
+}
+
+func (l *Link) SSHProtection(ctx context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
+	method, path := http.MethodGet, sshProtectionPath
+	if action != domain.SSHProtectionRead {
+		method, path = http.MethodPost, path+"/"+string(action)
+		if action == domain.SSHProtectionUnban {
+			path += "/" + ip.String()
+		}
+	}
+	body, err := l.call(ctx, method, path, nil, nil, http.StatusOK)
+	if err == nil {
+		var status domain.SSHProtection
+		if json.Unmarshal(body, &status) == nil {
+			return status
+		}
+	}
+	return domain.SSHProtection{State: domain.SSHProtectionUnavailable}
+}
+
+func (l *Link) ChangeSSH(ctx context.Context, req service.SSHChangeRequest) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	answer, err := l.call(ctx, http.MethodPost, sshStatusPath, nil, bytes.NewReader(body), http.StatusOK)
+	var reply service.SSHChangeReply
+	if err != nil || json.Unmarshal(answer, &reply) != nil {
+		return fmt.Errorf("%w: SSH sign-in settings unavailable", service.ErrNotConnected)
+	}
+	return reply.Err()
 }
 
 // ReadFirewall has the Node agent read its Node's Firewall.

@@ -11,7 +11,13 @@ import type {
   NodeImage,
   NodeListItem,
 } from "@/api/generated/httpapi";
-import type { Project } from "@/api/generated/domain";
+import {
+  SSHProtectionUnavailable,
+  SSHUnavailable,
+  type Project,
+  type SSHProtection,
+  type SSHStatus,
+} from "@/api/generated/domain";
 import { aProject } from "./fixtures";
 import { json, type Api } from "./network";
 
@@ -153,6 +159,14 @@ export function anEventLog(fields: Partial<NodeEventLog> = {}): NodeEventLog {
 
 export function inventoryPage<T>(items: T[], { page = 1, total = items.length } = {}) {
   return json({ items, page, total, page_size: 25 });
+}
+
+export function unavailableSSH(nodeId: string): Api {
+  const path = `/api/v1/nodes/${nodeId}/ssh`;
+  return {
+    [`GET ${path}`]: () => json<SSHStatus>({ state: SSHUnavailable }),
+    [`GET ${path}/protection`]: () => json<SSHProtection>({ state: SSHProtectionUnavailable }),
+  };
 }
 
 export function overviewApi(): Api {

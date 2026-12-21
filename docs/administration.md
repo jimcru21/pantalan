@@ -340,7 +340,10 @@ removed, nor a Node while it is being set up.
   `/usr/local/bin/pantalan`, `/etc/pantalan/agent.conf`,
   `/var/lib/pantalan-agent`). **Docker stays**, with its images and the
   build cache, as do Pantalan's key in `authorized_keys` if you left it
-  and the server's [Firewall](#firewall), just as it is.
+  and the server's [Firewall](#firewall), just as it is. Pending SSH sign-in
+  changes are reverted before the Node agent's binary is removed. If
+  rollback fails, the binary is kept for recovery; resolve the failure
+  and finish removal on that Node.
 - **The Node's secret** is refused from then on, so a leftover Node agent
   can't connect again, and **its Usage is deleted** with it.
 - **A Node that can't be reached** is removed all the same, but its Node
@@ -348,7 +351,18 @@ removed, nor a Node while it is being set up.
   root on that server:
 
   ```sh
-  sudo sh -c 'systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rm -rf /var/lib/pantalan-agent; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload'
+  sudo sh -ec '
+    if [ -e /etc/systemd/system/pantalan-agent.service ]; then
+      systemctl disable --now pantalan-agent.service
+    fi
+    if [ -e /var/lib/pantalan-ssh/change.json ] && [ -e /usr/local/bin/pantalan ]; then
+      /usr/local/bin/pantalan ssh-recover remove
+    fi
+    rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan
+    rm -rf /var/lib/pantalan-agent
+    rmdir /etc/pantalan 2>/dev/null || :
+    systemctl daemon-reload
+  '
   ```
 
 Once it is removed you can add a Build Node again, the same server or
@@ -426,6 +440,56 @@ nothing is left running to send one: as with a manual upgrade, see
 [Rolling back](installation.md#rolling-back) and the installer's log,
 `/var/log/pantalan-install.log`.
 
+## SSH sign-in settings
+
+Open **Security** to inspect SSH on the Node Pantalan is installed on, or
+open an added App Node or Build Node's page to inspect that Node. The
+listening ports are read-only and show where OpenSSH is listening now,
+including socket activation. They don't say which connections the
+[Firewall](#firewall) lets through.
+
+Before choosing **Disable password sign-in**, make sure you can sign in
+without a password. Pantalan refuses the change if it cannot verify that
+passwords are blocked, or if it would break a configured sign-in method
+such as keyboard-interactive MFA. **Remove Pantalan’s password restriction**
+returns control to the Node's own SSH configuration without removing a
+direct root login restriction.
+
+Keep your current SSH session open. Test a new connection with your usual
+SSH client, then confirm in the Dashboard within five minutes. **Security**
+links to the pending change and shows its deadline. If the test fails,
+choose **Revert now**. The Node restores the previous settings if you
+don't confirm or if it reboots first. If the result of an action is
+unclear, choose **Check status now** before trying it again.
+
+Password sign-in and direct root login describe OpenSSH policy, not
+whether a particular account can sign in. **Key only** isn't the same as
+disabled. Conditional rules or another sign-in method can make the answer
+vary. **Could not verify** means Pantalan couldn't confirm the setting, for
+example when the files changed after the running service started.
+If Pantalan couldn't read the Node's SSH status, choose **Check status now**
+to read it again.
+
+## SSH brute-force protection
+
+On **Security** or an added Node's page, choose **Enable protection** to
+install Fail2Ban if needed and start Pantalan's SSH jail on that Node.
+Five matching failures from the same IP in ten minutes trigger a
+ten-minute ban. Pantalan checks OpenSSH's journal and the ban rules for
+the active SSH listeners before reporting **On**. If the listeners change,
+disable and re-enable protection to check and cover the new ports.
+
+An SSH jail you already manage is read-only in the Dashboard. **Disable
+protection** stops only Pantalan's jail and clears its bans; it leaves
+other jails, Fail2Ban packages and the Node's Firewall alone. Disable
+protection first if you intend to switch to your own SSH jail.
+
+The Admin Token can read `GET /api/v1/nodes/{id}/ssh/protection`. The
+`POST` actions under that path, `/enable` and `/disable`, require a
+signed-in Dashboard session. They return the Node's reported state and
+any problem verifying the operation. **Unavailable** is not **Off**:
+check again when the Node reconnects before trying a change again.
+
 ## Firewall
 
 The Dashboard's **Security** page shows the Firewall of the Node Pantalan
@@ -438,8 +502,10 @@ you come back to its browser tab, so a rule you changed over SSH shows then.
   until it is on.
 - **The Required ports**: the App Node's proxy ports (80 and 443 by default),
   plus the Dashboard's and the admin tools' on the Node Pantalan is
-  installed on. A Build Node has none. A Required port is shown as closed
-  when the rules don't guarantee access from every source over TCP.
+  installed on. A Build Node has none. **Not all sources** means the
+  Firewall doesn't guarantee access from every source over TCP. **Rules
+  inactive** means the Firewall is off. Neither is an external connection
+  test.
 - **Every rule**, whoever made it. One that allows a port, or a range,
   shows its port, protocol, source and note (ufw's comment); any other,
   such as a deny or an app profile, shows as ufw prints it. A rule for both
@@ -471,9 +537,10 @@ You can change it there too, on any Node:
   port may stay open through another rule, or by what the next paragraphs
   describe.
 - **A Required port's allow rule can't be removed or narrowed**, including
-  an allow limited to a source, interface or destination. **Open** adds a
-  public TCP allow with the note `pantalan`; **Add rule** does the same when
-  only ufw's default makes the port open (the API's `by_rule` is false).
+  an allow limited to a source, interface or destination. **Allow TCP from
+  anyone** adds a public TCP allow with the note `pantalan`; **Add explicit
+  allow** does the same when only ufw's default makes the port open (the
+  API's `by_rule` is false).
   ufw uses the first matching rule. If Pantalan names a blocking rule,
   remove it from the Firewall and try again. Pantalan won't replace an
   existing deny or move a new allow ahead of it.
@@ -490,8 +557,8 @@ shows both, whether the Firewall is on or off:
   is neither deny nor reject, every port no rule is about is open, so
   closing one does nothing. The page warns, and the API's `default_allows`
   is true. Pantalan doesn't change the default: check first that a rule opens
-  SSH and each Required port (**Add rule** makes one), as they would be
-  blocked too, then run `sudo ufw default deny incoming` on the Node.
+  SSH and each Required port (**Add explicit allow** makes one), as they
+  would be blocked too, then run `sudo ufw default deny incoming` on the Node.
 - **Ports Docker publishes.** Docker forwards them ahead of ufw. The running
   containers with ports published on every address, IPv4 or IPv6, are listed
   beneath the rules, and are the API's `published_containers`; ones published

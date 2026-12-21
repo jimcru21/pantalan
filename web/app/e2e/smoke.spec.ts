@@ -20,6 +20,19 @@ test("signs in and sees the overview", async ({ page, admin }) => {
   await expect(page.getByRole("region", { name: "Node health" })).toBeVisible();
 });
 
+test("shows SSH protection separately from the Firewall", async ({ page, admin }) => {
+  await page.goto("/security");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Security" }).click();
+
+  const protection = page.getByRole("region", { name: "SSH brute-force protection" });
+  await expect(protection.getByRole("status")).toHaveText("Unavailable");
+  await expect(protection.getByText(/five matching ssh failures/i)).toBeVisible();
+  await expect(protection.getByRole("button")).toHaveCount(0);
+});
+
 test("opens Security and completes a Firewall switch by keyboard", async ({ page, admin }) => {
   await page.goto("/security");
   await page.getByLabel("Username").fill(admin.username);
@@ -27,6 +40,13 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: "Security" }).click();
   await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
+  const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
+  await expect(ssh.getByRole("status")).toHaveText("Couldn't read SSH sign-in settings.");
+  await page.route("**/api/v1/nodes/node/ssh", (route) =>
+    route.fulfill({
+      json: { state: "available", ports: [2222], password: "disabled", root: "key_only" },
+    }),
+  );
   await expect(
     page.getByText("The Firewall isn't available here:", { exact: false }),
   ).toBeVisible();
@@ -56,6 +76,8 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
     });
   });
   await page.reload();
+  await expect(ssh.getByText("2222")).toBeVisible();
+  await expect(ssh.getByText("Key only")).toBeVisible();
   const control = page.getByRole("switch", { name: "Firewall" });
   await control.press("Space");
   await page

@@ -1,5 +1,5 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type {
   ErrorResponse,
   NodeDetail,
@@ -9,11 +9,12 @@ import type {
   NodeUsageBucket,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
-import type { Firewall, Project } from "@/api/generated/domain";
+import type { Firewall, Project, SSHProtection, SSHStatus } from "@/api/generated/domain";
 import { aProject } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
-import { anAddedNode, anAppNode } from "@/test/node-fixtures";
+import { anAddedNode, anAppNode, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
+import { setHidden } from "@/test/visibility";
 
 const GiB = 2 ** 30;
 const start = Date.parse("2026-12-01T10:00:00Z");
@@ -67,6 +68,7 @@ function nodeApi(node: NodeDetail, byRange: Record<string, NodeUsage> = { "1h": 
     [`GET /api/v1/nodes/${node.id}`]: () => json<NodeDetail>(node),
     "GET /api/v1/projects": () => json<Project[]>([]),
     [`GET /api/v1/nodes/${node.id}/firewall`]: () => json<Firewall>(aFirewall()),
+    ...unavailableSSH(node.id),
     [`GET /api/v1/nodes/${node.id}/usage`]: (req) =>
       json<NodeUsage>(byRange[new URL(req.url).searchParams.get("range") ?? ""]!),
   };
@@ -80,6 +82,112 @@ async function chart(name: string) {
 }
 
 describe("an added Node's page", () => {
+  it.each(["refused", "unavailable", "lost reply"])(
+    "does not report success when an SSH unban is %s",
+    async (outcome) => {
+      const node = anAddedNode();
+      const path = `/api/v1/nodes/${node.id}/ssh/protection`;
+      const ip = "192.0.2.1";
+      const refusal = "This address no longer has an active ban in Pantalan's SSH jail.";
+      let report: SSHProtection = { state: "on", managed: true, active_bans: [ip] };
+      const unban = vi.fn(() => {
+        if (outcome === "refused") {
+          report = { ...report, active_bans: [] };
+          return json<SSHProtection>({ ...report, problem: refusal });
+        }
+        report = { state: "unavailable" };
+        return outcome === "lost reply" ? status(503) : json(report);
+      });
+      const { user } = renderApp(`/nodes/${node.id}`, {
+        api: {
+          ...nodeApi(node),
+          [`GET ${path}`]: () => json(report),
+          [`POST ${path}/unban/${ip}`]: unban,
+        },
+      });
+      const panel = within(
+        await screen.findByRole("region", { name: "SSH brute-force protection" }),
+      );
+      await user.click(await panel.findByRole("button", { name: `Unban ${ip}` }));
+      expect(await panel.findByRole("alert")).toHaveTextContent(
+        outcome === "refused" ? refusal : "couldn't verify that the ban was lifted",
+      );
+      expect(panel.queryByText("Ban lifted", { exact: false })).not.toBeInTheDocument();
+      expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
+      expect(
+        await panel.findByText(outcome === "refused" ? "No active bans." : "Unavailable"),
+      ).toBeVisible();
+      expect(unban).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each<[NodeDetail, SSHStatus, string]>([
+    [
+      anAppNode(),
+      { state: "available", ports: [2224], password: "conditional", root: "disabled" },
+      "Varies or depends on sign-in method",
+    ],
+    [anAddedNode(), { state: "unavailable" }, "Couldn't read SSH sign-in settings."],
+  ])("shows SSH status for the selected Node %#", async (node, sshStatus, label) => {
+    renderApp(`/nodes/${node.id}`, {
+      api: {
+        ...nodeApi(node),
+        [`GET /api/v1/nodes/${node.id}/ssh`]: () => json<SSHStatus>(sshStatus),
+      },
+    });
+
+    const ssh = await screen.findByRole("region", { name: "SSH sign-in settings" });
+    expect(await within(ssh).findByText(label)).toBeVisible();
+    if (sshStatus.state === "available") {
+      expect(within(ssh).getByText("2224")).toBeVisible();
+      expect(within(ssh).getByText("Disabled")).toBeVisible();
+    } else {
+      expect(within(ssh).queryByText("Disabled")).not.toBeInTheDocument();
+    }
+  });
+
+  it("reads a failed rollback on reconnect without retrying an uncertain SSH mutation", async () => {
+    const node = anAddedNode();
+    const path = `/api/v1/nodes/${node.id}/ssh`;
+    let report: SSHStatus = {
+      state: "available",
+      password: "allowed",
+      password_managed: false,
+      root: "key_only",
+      ports: [22],
+    };
+    const apply = vi.fn(() => {
+      report = { state: "unavailable" };
+      return status(503);
+    });
+    const { user } = renderApp(`/nodes/${node.id}`, {
+      api: {
+        ...nodeApi(node),
+        [`GET ${path}`]: () => json(report),
+        [`POST ${path}/apply`]: apply,
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
+    await user.click(await panel.findByRole("button", { name: "Disable password sign-in" }));
+    expect(await panel.findByText(/Couldn't verify the result of the SSH action/)).toBeVisible();
+    expect(panel.getByRole("button", { name: "Check status now" })).toBeVisible();
+    expect(panel.queryByRole("button", { name: "Disable password sign-in" })).toBeNull();
+    report = {
+      state: "available",
+      change: {
+        id: "lost-change",
+        state: "rollback_failed",
+        reason: "The Pantalan SSH file was changed outside the Dashboard.",
+      },
+    };
+    act(() => {
+      setHidden(true);
+      setHidden(false);
+    });
+    expect(await panel.findByText(/SSH rollback failed/)).toBeVisible();
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it("shows its hostname with the typed address beneath, its role, status and Docker version", async () => {
     renderApp("/nodes/b1", {
       api: nodeApi(anAddedNode({ address: "203.0.113.7", docker_version: "29.1.2" })),
@@ -305,7 +413,7 @@ describe("an added Node's Firewall", () => {
       within(rules).getByRole("row", { name: /443.*Required port.*TCP.*Anyone.*web/ }),
     ).toBeVisible();
     const required = screen.getByRole("table", { name: "Required ports" });
-    expect(within(required).getByRole("row", { name: /80.*Closed/ })).toBeVisible();
+    expect(within(required).getByRole("row", { name: /80.*Not all sources/ })).toBeVisible();
     expect(
       rules.compareDocumentPosition(removal()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

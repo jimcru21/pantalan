@@ -1130,6 +1130,78 @@ export const MinUploadLimitMB = 2;
 export const MaxUploadLimitMB = 10240;
 
 //////////
+// source: ssh_protection.go
+
+export type SSHProtectionState = string;
+export const SSHProtectionOff: SSHProtectionState = "off";
+export const SSHProtectionOn: SSHProtectionState = "on";
+export const SSHProtectionOperator: SSHProtectionState = "operator";
+export const SSHProtectionUnverified: SSHProtectionState = "unverified";
+export const SSHProtectionUnavailable: SSHProtectionState = "unavailable";
+/**
+ * SSHProtection reports live Node state. Problem explains a failed action or unverified state.
+ */
+export interface SSHProtection {
+  state: SSHProtectionState;
+  managed?: boolean;
+  ports?: number /* int */[];
+  active_bans?: string[];
+  problem?: string;
+}
+export type SSHProtectionAction = string;
+export const SSHProtectionRead: SSHProtectionAction = "read";
+export const SSHProtectionEnable: SSHProtectionAction = "enable";
+export const SSHProtectionDisable: SSHProtectionAction = "disable";
+export const SSHProtectionUnban: SSHProtectionAction = "unban";
+/**
+ * SSHProtectionTimeout also bounds the privileged operation after a dropped request.
+ */
+export const SSHProtectionTimeout = 2 * 60;
+
+//////////
+// source: ssh_status.go
+
+/**
+ * SSHStatus is a live read, not a stored configuration or a login test.
+ */
+export interface SSHStatus {
+  state: SSHState;
+  ports?: number /* int */[]; // nil when listeners couldn't be verified
+  password?: SSHPolicy;
+  root?: SSHPolicy;
+  root_managed?: boolean; // nil when changes can't be verified
+  password_managed?: boolean;
+  change?: SSHChange;
+}
+export interface SSHChange {
+  id: string;
+  state: SSHChangeState;
+  deadline?: string /* RFC 3339 */;
+  reason?: string;
+}
+export type SSHChangeAction = string;
+export const SSHApply: SSHChangeAction = "apply";
+export const SSHConfirm: SSHChangeAction = "confirm";
+export const SSHRevert: SSHChangeAction = "revert";
+export type SSHRestriction = string;
+export const SSHDisable: SSHRestriction = "disable";
+export const SSHRemoveRestriction: SSHRestriction = "remove_restriction";
+export type SSHChangeState = string;
+export const SSHChangePending: SSHChangeState = "pending";
+export const SSHChangeConfirmed: SSHChangeState = "confirmed";
+export const SSHChangeReverted: SSHChangeState = "reverted";
+export const SSHChangeRollbackFailed: SSHChangeState = "rollback_failed";
+export type SSHState = string;
+export const SSHAvailable: SSHState = "available";
+export const SSHUnavailable: SSHState = "unavailable";
+export type SSHPolicy = string;
+export const SSHAllowed: SSHPolicy = "allowed";
+export const SSHDisabled: SSHPolicy = "disabled";
+export const SSHKeyOnly: SSHPolicy = "key_only";
+export const SSHConditional: SSHPolicy = "conditional";
+export const SSHUnverified: SSHPolicy = "unverified";
+
+//////////
 // source: upgrade.go
 
 /**

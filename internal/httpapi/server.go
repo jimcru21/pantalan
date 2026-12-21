@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -22,7 +23,9 @@ type Deps struct {
 	// Nodes are the servers Pantalan manages.
 	Nodes *service.NodeService
 	// Firewalls reads and changes each Node's Firewall.
-	Firewalls *service.FirewallService
+	Firewalls     *service.FirewallService
+	SSHStatus     service.SSHStatusReader
+	SSHProtection service.SSHProtection
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
 	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
@@ -103,7 +106,15 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
+	api.HandleFunc("GET /api/v1/nodes/{id}/ssh/protection", h.nodeSSHProtection(domain.SSHProtectionRead))
+	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/"+string(domain.SSHProtectionEnable), h.nodeSSHProtection(domain.SSHProtectionEnable))
+	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/"+string(domain.SSHProtectionDisable), h.nodeSSHProtection(domain.SSHProtectionDisable))
+	api.HandleFunc("POST /api/v1/nodes/{id}/ssh/protection/"+string(domain.SSHProtectionUnban)+"/{ip}", h.nodeSSHProtection(domain.SSHProtectionUnban))
 	api.HandleFunc("GET /api/v1/nodes/{id}/firewall", h.nodeFirewall)
+	api.HandleFunc("GET /api/v1/nodes/{id}/ssh", h.nodeSSHStatus)
+	for _, action := range []domain.SSHChangeAction{domain.SSHApply, domain.SSHConfirm, domain.SSHRevert} {
+		api.HandleFunc("POST /api/v1/nodes/{id}/ssh/"+string(action), h.changeNodeSSH(action))
+	}
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall", h.turnFirewall)
 	api.HandleFunc("POST /api/v1/nodes/{id}/firewall/rules", h.openPort)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall/rules/{rule}", h.editRule)

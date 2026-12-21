@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Firewall, Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
-import { anAddedNode } from "@/test/node-fixtures";
+import { anAddedNode, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 const publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPantalanKey pantalan";
@@ -29,6 +29,7 @@ const b1: Node = {
 
 const againApi = {
   "GET /api/v1/nodes/b1": () => json<NodeDetail>(broken),
+  ...unavailableSSH("b1"),
   "GET /api/v1/nodes/b1/usage": () =>
     json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
   "GET /api/v1/nodes/b1/firewall": () =>

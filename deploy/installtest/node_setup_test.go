@@ -245,6 +245,9 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 			t.Errorf("setup changed the server's users or firewall:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
 		id := a.addedNodes(t)[0]["id"].(string)
+		if got := readSSHReport(t, a, id); got.State != "available" || !slices.Equal(got.Ports, []int{22}) {
+			t.Errorf("Build Node SSH status = %+v, want available with SSH on port 22", got)
+		}
 		runPublishedContainer(t, b)
 		onBuild := readFirewallOf(t, a, id)
 		wantFirewall(t, onBuild, "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
@@ -288,7 +291,11 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 				ufw allow from 10.0.0.0/8 to any port 9000 proto tcp comment 'office only'
 				ufw deny 3306/tcp
 				ufw disable`)
-			onApp := readFirewallOf(t, a, a.addedNodes(t)[0]["id"].(string))
+			id := a.addedNodes(t)[0]["id"].(string)
+			if got := readSSHReport(t, a, id); got.State != "available" || !slices.Equal(got.Ports, []int{22}) {
+				t.Errorf("App Node SSH status = %+v, want available with SSH on port 22", got)
+			}
+			onApp := readFirewallOf(t, a, id)
 			wantPublishedWeb(t, onApp)
 			wantFirewall(t, onApp, "off", []apiRule{
 				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},
@@ -298,7 +305,6 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 			}, "80 closed, 443 open")
 
 			// Turned on from here, with what is missing opened.
-			id := a.addedNodes(t)[0]["id"].(string)
 			a.api(t, "PUT", "/api/v1/nodes/"+id+"/firewall", `{"on": true}`)
 			wantFirewall(t, readFirewallOf(t, a, id), "on", []apiRule{
 				{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true},

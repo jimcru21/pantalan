@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -65,7 +67,9 @@ type Agent struct {
 	UpgradeDocker func(ctx context.Context) error
 	// Firewall is the Node's, which the Node agent, as root, reads and
 	// changes itself.
-	Firewall service.Firewall
+	Firewall      service.Firewall
+	SSHStatus     service.SSHStatusReader
+	SSHProtection service.SSHProtection
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
 	// them on the Node (ADR 0006), and Health checks a container before
@@ -89,10 +93,19 @@ type Agent struct {
 // Certificates and keys.
 const DataDir = "/var/lib/pantalan-agent"
 
-// RemoveScript stops the Node agent and removes its service, its binary,
-// its file and its Certificates and keys, as root; it leaves Docker. The
-// docs give it for removing a Node agent Pantalan couldn't reach.
-const RemoveScript = "systemctl disable --now pantalan-agent.service; rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan; rm -rf " + DataDir + "; rmdir /etc/pantalan 2>/dev/null; systemctl daemon-reload"
+// RemoveScript stops the Node agent and settles pending SSH sign-in changes
+// before deleting the recovery binary. It leaves Docker.
+const RemoveScript = `set -e
+if [ -e /etc/systemd/system/pantalan-agent.service ]; then
+	systemctl disable --now pantalan-agent.service
+fi
+if [ -e /var/lib/pantalan-ssh/change.json ] && [ -e /usr/local/bin/pantalan ]; then
+	/usr/local/bin/pantalan ssh-recover remove
+fi
+rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan
+rm -rf ` + DataDir + `
+rmdir /etc/pantalan 2>/dev/null || :
+systemctl daemon-reload`
 
 // NodeReader reads the Node agent's Node.
 type NodeReader interface {
@@ -248,7 +261,13 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+removePath, a.remove)
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
+	mux.HandleFunc("GET "+sshProtectionPath, a.sshProtection(domain.SSHProtectionRead))
+	mux.HandleFunc("POST "+sshProtectionPath+"/enable", a.sshProtection(domain.SSHProtectionEnable))
+	mux.HandleFunc("POST "+sshProtectionPath+"/disable", a.sshProtection(domain.SSHProtectionDisable))
+	mux.HandleFunc("POST "+sshProtectionPath+"/unban/{ip}", a.sshProtection(domain.SSHProtectionUnban))
 	mux.HandleFunc("GET "+firewallPath, a.readFirewall)
+	mux.HandleFunc("GET "+sshStatusPath, a.readSSHStatus)
+	mux.HandleFunc("POST "+sshStatusPath, a.changeSSH)
 	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
@@ -399,6 +418,62 @@ func restartInPlace(exe string, log *slog.Logger) {
 func (a *Agent) reading(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(a.Node.Read(r.Context()))
+}
+
+func (a *Agent) readSSHStatus(w http.ResponseWriter, r *http.Request) {
+	if a.SSHStatus == nil {
+		http.Error(w, "SSH sign-in settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(a.SSHStatus.ReadSSHStatus(r.Context()))
+}
+
+func (a *Agent) sshProtection(action domain.SSHProtectionAction) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var ip netip.Addr
+		if action == domain.SSHProtectionUnban {
+			var err error
+			ip, err = netip.ParseAddr(r.PathValue("ip"))
+			if err != nil || ip.Zone() != "" {
+				http.Error(w, "an IPv4 or IPv6 address is required", http.StatusBadRequest)
+				return
+			}
+		}
+		status := domain.SSHProtection{State: domain.SSHProtectionUnavailable}
+		if a.SSHProtection != nil {
+			status = a.SSHProtection.SSHProtection(r.Context(), action, ip)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(status)
+	}
+}
+
+func (a *Agent) changeSSH(w http.ResponseWriter, r *http.Request) {
+	changer, ok := a.SSHStatus.(service.SSHChanger)
+	if !ok {
+		http.Error(w, "SSH sign-in settings unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var req service.SSHChangeRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Validate() != nil {
+		http.Error(w, "invalid SSH sign-in change", http.StatusBadRequest)
+		return
+	}
+	if !a.carry(w) {
+		return
+	}
+	defer a.streams.Done()
+	a.changing.RLock()
+	defer a.changing.RUnlock()
+	var reply service.SSHChangeReply
+	if err := changer.ChangeSSH(r.Context(), req); err != nil {
+		reply.Error = err.Error()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(reply)
 }
 
 // readFirewall answers the Node's Firewall, or why it can't be read.

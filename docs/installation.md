@@ -275,6 +275,14 @@ can't read or change the Firewall,
 `sudo journalctl -u 'pantalan-firewall@*'` and `sudo journalctl -u pantalan`
 say why.
 
+### The SSH status helper
+
+`pantalan-ssh-status.socket` lets the unprivileged `pantalan` user request
+one read of [SSH sign-in settings](administration.md#ssh-sign-in-settings).
+`pantalan-ssh-status@.service` runs `pantalan ssh-status` as root and exits.
+The helper accepts no options and doesn't change SSH or Firewall settings.
+On an added Node, the Node agent reads SSH status itself.
+
 ### Rolling back
 
 The installer doesn't downgrade, because a newer release may have migrated
@@ -329,6 +337,11 @@ drop-ins, `/etc/pantalan/`, `/var/lib/pantalan/`, the app containers, the
 Project networks, the `pantalan/*` images and the `pantalan` user. There's no undo, so it asks you
 to type `purge` on the terminal. With no terminal it refuses unless you add
 `--yes` (`--purge --yes`); `--yes` is accepted only with `--purge`.
+
+Both revert any pending SSH sign-in change before removing Pantalan.
+Confirmed restrictions and your own OpenSSH settings stay. If rollback
+fails, the installer keeps the recovery binary and stops; resolve the
+rollback failure before running removal again.
 
 Both delete Pantalan's `pantalan` ufw rules. Your own rules stay, the
 ports you opened from the Dashboard included. So do the `pantalan-ssh`
