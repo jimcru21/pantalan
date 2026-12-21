@@ -7,7 +7,7 @@ a minor release may break the API.
 
 ## [Unreleased]
 
-## [0.14.0] - 2026-12-21
+## [0.14.1] - 2026-12-21
 
 Store new Database Backups in an S3-compatible bucket without moving
 existing Backups.
@@ -28,6 +28,11 @@ existing Backups.
 - Pantalan validates each Backup locally and removes the staging file only
   after the upload is confirmed. If the upload fails and a validated file
   remains, the Backup row shows its path so you can recover it.
+
+### Fixed
+
+- Enabling SSH brute-force protection can verify brief OpenSSH connections
+  even when the system journal does not retain the SSH service metadata.
 
 ## [0.13.1] - 2026-12-21
 
@@ -828,8 +833,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.14.0...HEAD
-[0.14.0]: https://github.com/jimcru21/pantalan/compare/v0.13.1...v0.14.0
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/jimcru21/pantalan/compare/v0.13.1...v0.14.1
 [0.13.1]: https://github.com/jimcru21/pantalan/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/jimcru21/pantalan/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/jimcru21/pantalan/compare/v0.11.0...v0.12.0
