@@ -7,6 +7,28 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-21
+
+Store new Database Backups in an S3-compatible bucket without moving
+existing Backups.
+
+### Upgrading from 0.13.1
+
+- Local storage stays the default. To switch, configure a private bucket in
+  **Settings → Backup destination**, then take and retrieve a manual Backup
+  before relying on scheduled Backups.
+- Download S3 Backups from the bucket using the location shown in the
+  Dashboard. Dashboard download and restore still work only for local
+  Backups. Set bucket lifecycle rules for S3 retention.
+
+### Added
+
+- Choose UpCloud, Hetzner, or a custom S3-compatible destination for new
+  manual, scheduled, and before-restore Database Backups.
+- Pantalan validates each Backup locally and removes the staging file only
+  after the upload is confirmed. If the upload fails and a validated file
+  remains, the Backup row shows its path so you can recover it.
+
 ## [0.13.1] - 2026-12-21
 
 ### Fixed
@@ -806,7 +828,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/jimcru21/pantalan/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/jimcru21/pantalan/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/jimcru21/pantalan/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/jimcru21/pantalan/compare/v0.11.0...v0.12.0
