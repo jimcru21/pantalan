@@ -90,10 +90,11 @@ func TestALiveAppMovesItsLiveRevisionAndKeepsBothNodesUntilCutover(t *testing.T)
 		entries[0]["node_id"] != from || entries[0]["pending_node_id"] != to {
 		t.Errorf("Apps list while moving = %q, want assigned %s and pending %s", list.body, from, to)
 	}
-	for _, id := range []string{from, to} {
-		if got := s.removeNode(id); got.status != http.StatusConflict {
-			t.Errorf("remove %s while moving = %d %q, want 409", id, got.status, got.body)
-		}
+	if got := s.removeNode(from); got.status != http.StatusConflict || !strings.Contains(got.body, "web") {
+		t.Errorf("remove serving and assigned Node = %d %q, want 409 naming web", got.status, got.body)
+	}
+	if got := s.removeNode(to); got.status != http.StatusConflict || !strings.Contains(got.body, "pending destination") {
+		t.Errorf("remove pending destination = %d %q, want 409 about the pending move", got.status, got.body)
 	}
 	old.waitServes("web.example.test", http.StatusOK)
 	if got := next.request("web.example.test"); got.status != http.StatusNotFound {
@@ -112,6 +113,41 @@ func TestALiveAppMovesItsLiveRevisionAndKeepsBothNodesUntilCutover(t *testing.T)
 	}
 	if got := s.removeNode(from); got.status != http.StatusNoContent {
 		t.Errorf("remove the old Node after cutover = %d %q, want 204", got.status, got.body)
+	}
+}
+
+func TestALegacyAssignmentDoesNotRestartOrStrandItsServingDeployment(t *testing.T) {
+	s := newSeam(t)
+	from, _, old := s.readyAppNode("old")
+	s.appNodeID = from
+	s.backendOn(from)
+	app := s.createApp("web")
+	live := s.deployNow(app, "")
+	to, _, next := s.readyAppNode("new")
+
+	// An Upgrade can inherit an assignment that already differs from the live Node.
+	if err := s.store.SetAppNode(t.Context(), app, to); err != nil {
+		t.Fatal(err)
+	}
+	s.restart()
+	old.reconnect()
+	next.reconnect()
+	old.waitServes("web.example.test", http.StatusOK)
+	if got := next.request("web.example.test"); got.status != http.StatusNotFound {
+		t.Errorf("assigned Node's proxy = %d, want 404: it isn't Serving", got.status)
+	}
+	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if field(t, got, "node_id") != to || field(t, got, "serving_node_id") != from {
+		t.Errorf("GET App after restart = %q, want assigned to %s and Serving on %s", got.body, to, from)
+	}
+	got = s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken))
+	var history []domain.Deployment
+	if err := json.Unmarshal([]byte(got.body), &history); err != nil || len(history) != 1 ||
+		history[0].ID != live || history[0].Status != domain.DeploymentLive {
+		t.Errorf("Deployments after restart = %q, want only the original live Deployment", got.body)
+	}
+	if got := s.removeNode(from); got.status != http.StatusConflict || !strings.Contains(got.body, "web") {
+		t.Errorf("remove live-only Node = %d %q, want 409 naming web", got.status, got.body)
 	}
 }
 
@@ -320,8 +356,7 @@ func TestAMoveDockerRefusesSavesNothing(t *testing.T) {
 			s.deploy(app, "")
 			s.runQueued()
 			ctr := s.runtime.containersOf(app)[0]
-			node, _, _ := s.readyAppNode("node-b")
-			target := s.createProjectOn("Elsewhere", node)
+			target := s.createProject("Elsewhere")
 			tc.refuse(s, target)
 
 			got := s.editApp(app, "web", target, "Web Two")

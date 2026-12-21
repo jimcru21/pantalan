@@ -40,10 +40,10 @@ type AdminToolDeps struct {
 	// Projects give phpMyAdmin its Project's Upload limit.
 	Projects ProjectRepository
 	AppNodes *AppNodes
-	// MariaDBRelays connects the dashboard Node's isolated Databases bridge
-	// to remote MariaDB Databases through their Node agents.
-	MariaDBRelays func(context.Context, string, []PrivateRelay) error
-	Log           *slog.Logger
+	// Relays connects the Dashboard Node's isolated Databases bridge to
+	// remote Databases through their Node agents.
+	Relays func(context.Context, domain.Engine, string, []PrivateRelay) error
+	Log    *slog.Logger
 	// Now is the clock a tool's idle time is measured by; nil means
 	// time.Now.
 	Now func() time.Time
@@ -52,8 +52,8 @@ type AdminToolDeps struct {
 // AdminToolService runs each Project's admin tools: one pgAdmin for all
 // its PostgreSQL Databases and one phpMyAdmin for all its MariaDB ones,
 // each logged in to every Database as its own user, on the Project's
-// Databases network (which no App joins). phpMyAdmin runs on the Dashboard
-// Node regardless of Database placement. A tool's HTTP port is published
+// Databases network (which no App joins) on the Dashboard Node, regardless
+// of Database placement. A tool's HTTP port is published
 // on loopback only, for the Dashboard's second port to proxy to.
 //
 // A tool is created on the first Open, stopped after adminToolIdle
@@ -75,7 +75,7 @@ type toolKey struct {
 // adminTool is what Pantalan knows of a Project's tool: where it
 // answers, or that it is being started, or why its start failed.
 type adminTool struct {
-	node     string // the ID of the App Node it runs on, once known
+	prepared bool // relays were prepared by this process
 	upstream string
 	starting bool
 	err      error
@@ -160,13 +160,13 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 		err, t.err = t.err, nil
 		return nil, err
 	}
-	node, d, err := s.docker(ctx, key)
+	_, d, err := s.deps.AppNodes.Docker(ctx, domain.FirstNodeID)
 	if err != nil {
 		return nil, err
 	}
 	rt := d.Runtime
-	// A phpMyAdmin adopted after a restart may need its relays replaced.
-	prepare := t.node == "" && engine == domain.EngineMariaDB && s.deps.MariaDBRelays != nil
+	// A tool adopted after a restart may need its relays replaced.
+	prepare := !t.prepared && s.deps.Relays != nil
 	p, err := s.deps.Projects.GetProject(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -177,7 +177,6 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 		// The browser gave up on the request: that says nothing about the tool.
 		return nil, ctx.Err()
 	}
-	t.node = node.ID
 	if err == nil && running && !t.stale && !prepare {
 		if t.upstream, err = rt.Upstream(ctx, name, adminToolPort); err != nil {
 			return nil, err
@@ -191,18 +190,11 @@ func (s *AdminToolService) Open(ctx context.Context, projectID string, engine do
 	return nil, ErrToolStarting
 }
 
-func (s *AdminToolService) docker(ctx context.Context, key toolKey) (domain.Node, NodeDocker, error) {
-	if key.engine == domain.EngineMariaDB {
-		return s.deps.AppNodes.Docker(ctx, domain.FirstNodeID)
-	}
-	return s.deps.AppNodes.Project(ctx, key.project)
-}
-
-// DialMariaDB serves only the Dashboard Node's admin relay socket, never the
+// DialDatabase serves only the Dashboard Node's admin relay socket, never the
 // Node-agent or App relay endpoint. It takes no destination address from callers.
-func (s *AdminToolService) DialMariaDB(ctx context.Context, project, endpoint string, port int) (io.ReadWriteCloser, error) {
+func (s *AdminToolService) DialDatabase(ctx context.Context, project, endpoint string, port int) (io.ReadWriteCloser, error) {
 	db, err := s.deps.Databases.GetDatabase(ctx, endpoint)
-	if err != nil || db.ProjectID != project || db.Engine != domain.EngineMariaDB ||
+	if err != nil || db.ProjectID != project || !HasAdminTool(db.Engine) ||
 		db.State != domain.DatabaseRunning || domain.IsFirstNode(db.NodeID) || engineOf(db.Engine).port != port {
 		return nil, domain.ErrNotFound
 	}
@@ -213,8 +205,8 @@ func (s *AdminToolService) DialMariaDB(ctx context.Context, project, endpoint st
 	return stream, nil
 }
 
-func (s *AdminToolService) syncMariaDBRelays(ctx context.Context, key toolKey, dbs []domain.Database) error {
-	if key.engine != domain.EngineMariaDB || s.deps.MariaDBRelays == nil {
+func (s *AdminToolService) syncRelays(ctx context.Context, key toolKey, dbs []domain.Database) error {
+	if s.deps.Relays == nil {
 		return nil
 	}
 	var want []PrivateRelay
@@ -223,7 +215,7 @@ func (s *AdminToolService) syncMariaDBRelays(ctx context.Context, key toolKey, d
 			want = append(want, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), engineOf(db.Engine).port})
 		}
 	}
-	return s.deps.MariaDBRelays(ctx, key.project, want)
+	return s.deps.Relays(ctx, key.engine, key.project, want)
 }
 
 // AdminToolDial connects to an admin tool, as http.Transport's
@@ -233,13 +225,9 @@ type AdminToolDial func(ctx context.Context, network, addr string) (net.Conn, er
 // dial connects to t at its upstream on its App Node's loopback. s.mu
 // must be held.
 func (s *AdminToolService) dial(t *adminTool) AdminToolDial {
-	id, upstream := t.node, t.upstream
+	upstream := t.upstream
 	return func(ctx context.Context, _, _ string) (net.Conn, error) {
-		node, err := s.deps.AppNodes.Reach(id)
-		if err != nil {
-			return nil, err
-		}
-		return node.DialLoopback(ctx, upstream)
+		return s.deps.AppNodes.local.DialLoopback(ctx, upstream)
 	}
 }
 
@@ -277,12 +265,12 @@ func (s *AdminToolService) Changed(ctx context.Context, projectID string, engine
 // the next Open replaces it. s.mu must be held.
 func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 	kind := adminToolOf(key.engine)
-	_, d, err := s.docker(ctx, key)
+	_, d, err := s.deps.AppNodes.Docker(ctx, domain.FirstNodeID)
 	if err == nil {
 		err = d.Runtime.RemoveLabelled(ctx, kind.label, key.project)
 	}
 	if err == nil {
-		err = s.syncMariaDBRelays(ctx, key, nil)
+		err = s.syncRelays(ctx, key, nil)
 	}
 	if err != nil {
 		s.deps.Log.Error("remove "+kind.name, "project", key.project, "err", err)
@@ -292,19 +280,41 @@ func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 	delete(s.tools, key)
 }
 
-// RetireRemotePhpMyAdmin removes the pre-upgrade tools from their old App
-// Node when its agent connects. Only the Dashboard Node runs phpMyAdmin now.
-func (s *AdminToolService) RetireRemotePhpMyAdmin(ctx context.Context, node string, rt Runtime) {
+func (s *AdminToolService) removeProject(ctx context.Context, project string, rt Runtime) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, engine := range []domain.Engine{domain.EnginePostgreSQL, domain.EngineMariaDB} {
+		key := toolKey{project, engine}
+		if t := s.tools[key]; t != nil && t.starting {
+			return fmt.Errorf("%w: %s is still starting", domain.ErrConflict, AdminToolName(engine))
+		}
+		if err := s.syncRelays(ctx, key, nil); err != nil {
+			return fmt.Errorf("remove the Project's admin endpoints: %w", err)
+		}
+		delete(s.tools, key)
+	}
+	return removeProjectTools(ctx, project, rt)
+}
+
+func removeProjectTools(ctx context.Context, project string, rt Runtime) error {
+	for _, label := range []string{domain.PgAdminLabel, domain.PhpMyAdminLabel} {
+		if err := rt.RemoveLabelled(ctx, label, project); err != nil {
+			return fmt.Errorf("remove the Project's admin tools: %w", err)
+		}
+	}
+	return nil
+}
+
+// RetireRemoteTools removes pre-upgrade admin tools, not their Databases.
+func (s *AdminToolService) RetireRemoteTools(ctx context.Context, node string, rt Runtime) {
 	projects, err := s.deps.Projects.ListProjects(ctx)
 	if err != nil {
-		s.deps.Log.Error("list Projects for phpMyAdmin cleanup", "err", err)
+		s.deps.Log.Error("list Projects for admin tool cleanup", "err", err)
 		return
 	}
 	for _, p := range projects {
-		if p.NodeID == node {
-			if err := rt.RemoveLabelled(ctx, domain.PhpMyAdminLabel, p.ID); err != nil {
-				s.deps.Log.Error("remove old phpMyAdmin", "project", p.ID, "node", node, "err", err)
-			}
+		if err := removeProjectTools(ctx, p.ID, rt); err != nil {
+			s.deps.Log.Error("remove old admin tools", "project", p.ID, "node", node, "err", err)
 		}
 	}
 }
@@ -354,12 +364,12 @@ func (s *AdminToolService) stopIdle(ctx context.Context) {
 			s.remove(ctx, key)
 		default:
 			kind := adminToolOf(key.engine)
-			_, d, err := s.docker(ctx, key)
+			_, d, err := s.deps.AppNodes.Docker(ctx, domain.FirstNodeID)
 			if err == nil {
 				err = d.Runtime.Stop(ctx, kind.containerName(key.project))
 			}
 			if err == nil {
-				err = s.syncMariaDBRelays(ctx, key, nil)
+				err = s.syncRelays(ctx, key, nil)
 			}
 			if err != nil {
 				s.deps.Log.Error("stop idle "+kind.name, "project", key.project, "err", err)
@@ -376,7 +386,7 @@ func (s *AdminToolService) start(ctx context.Context, rt Runtime, key toolKey, p
 	kind := adminToolOf(key.engine)
 	name := kind.containerName(key.project)
 	var c Container
-	err := s.syncMariaDBRelays(ctx, key, dbs)
+	err := s.syncRelays(ctx, key, dbs)
 	if err == nil {
 		if resume {
 			if err = rt.Resume(ctx, name); err == nil {
@@ -404,9 +414,7 @@ func (s *AdminToolService) start(ctx context.Context, rt Runtime, key toolKey, p
 		s.remove(ctx, key)
 		return
 	}
-	if err != nil {
-		t.node = ""
-	}
+	t.prepared = err == nil
 	t.upstream, t.err = c.Upstream, err
 }
 

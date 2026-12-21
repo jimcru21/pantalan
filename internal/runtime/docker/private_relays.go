@@ -24,9 +24,9 @@ func (r *Runtime) PrivateRelays(ctx context.Context, binary, socketDir, project 
 	return r.privateRelays(ctx, binary, socketDir, project, privateRelayLabel, "", want)
 }
 
-// MariaDBRelays puts phpMyAdmin's endpoints only on its Project's Databases bridge.
-func (r *Runtime) MariaDBRelays(ctx context.Context, binary, socketDir, project string, want []service.PrivateRelay) error {
-	return r.privateRelays(ctx, binary, socketDir, project, "dev.pantalan.mariadb-relay", "-databases", want)
+// AdminRelays puts a tool's endpoints only on its Project's Databases bridge.
+func (r *Runtime) AdminRelays(ctx context.Context, binary, socketDir string, engine domain.Engine, project string, want []service.PrivateRelay) error {
+	return r.privateRelays(ctx, binary, socketDir, project, "dev.pantalan."+string(engine)+"-relay", "-databases", want)
 }
 
 func (r *Runtime) privateRelays(ctx context.Context, binary, socketDir, project, label, suffix string, want []service.PrivateRelay) error {

@@ -116,15 +116,6 @@ func (h *handler) getDatabase(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, databaseOf(db))
 }
 
-func (h *handler) databaseCapacity(w http.ResponseWriter, r *http.Request) {
-	c, err := h.deps.Databases.Capacity(r.Context(), r.URL.Query().Get("project_id"))
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeJSON(w, http.StatusOK, c)
-}
-
 func (h *handler) databaseConnection(w http.ResponseWriter, r *http.Request) {
 	db, err := h.deps.Databases.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -273,12 +264,7 @@ func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	p, err := h.deps.Projects.Get(ctx, db.ProjectID)
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeContainerStats(w, r, p.NodeID, domain.DatabaseLabel, db.ID, service.ErrDatabaseNotRunning)
+	h.writeContainerStats(w, r, db.NodeID, domain.DatabaseLabel, db.ID, service.ErrDatabaseNotRunning)
 }
 
 func (h *handler) deleteBackup(w http.ResponseWriter, r *http.Request) {

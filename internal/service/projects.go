@@ -1,9 +1,7 @@
 package service
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -16,34 +14,20 @@ type ProjectService struct {
 	projects  ProjectRepository
 	apps      AppRepository
 	databases DatabaseRepository
-	nodes     NodeRepository
 	appNodes  *AppNodes
 	// adminTools is told of each Upload limit change.
 	adminTools *AdminToolService
 	now        func() time.Time
 }
 
-func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, nodes NodeRepository, appNodes *AppNodes, adminTools *AdminToolService) *ProjectService {
-	return &ProjectService{projects: projects, apps: apps, databases: databases, nodes: nodes, appNodes: appNodes, adminTools: adminTools, now: time.Now}
+func NewProjectService(projects ProjectRepository, apps AppRepository, databases DatabaseRepository, appNodes *AppNodes, adminTools *AdminToolService) *ProjectService {
+	return &ProjectService{projects: projects, apps: apps, databases: databases, appNodes: appNodes, adminTools: adminTools, now: time.Now}
 }
 
-// Create makes a Project on the ready App Node with ID nodeID, "" being
-// the Node Pantalan is installed on. Its App Node never changes.
-func (s *ProjectService) Create(ctx context.Context, name, nodeID string) (domain.Project, error) {
-	p := domain.Project{ID: domain.NewID(), Name: name, CreatedAt: s.now().UTC(), NodeID: cmp.Or(nodeID, domain.FirstNodeID), UploadLimitMB: domain.DefaultUploadLimitMB}
+func (s *ProjectService) Create(ctx context.Context, name string) (domain.Project, error) {
+	p := domain.Project{ID: domain.NewID(), Name: name, CreatedAt: s.now().UTC(), UploadLimitMB: domain.DefaultUploadLimitMB}
 	if err := p.Validate(); err != nil {
 		return domain.Project{}, err
-	}
-	n, err := s.nodes.GetNode(ctx, p.NodeID)
-	switch {
-	case errors.Is(err, domain.ErrNotFound):
-		return domain.Project{}, domain.InvalidField("node_id", fmt.Sprintf("no Node has ID %s", p.NodeID))
-	case err != nil:
-		return domain.Project{}, err
-	case n.Role != domain.NodeRoleApp:
-		return domain.Project{}, domain.InvalidField("node_id", fmt.Sprintf("%s is no App Node", n.Name))
-	case n.State != domain.NodeReady:
-		return domain.Project{}, domain.InvalidField("node_id", fmt.Sprintf("%s isn't ready yet", n.Name))
 	}
 	if err := s.projects.CreateProject(ctx, p); err != nil {
 		return domain.Project{}, err
@@ -72,6 +56,9 @@ func (s *ProjectService) SaveSettings(ctx context.Context, id, name string, uplo
 // while the Project has Apps or Databases, and when Docker won't remove
 // the network.
 func (s *ProjectService) Delete(ctx context.Context, id string) error {
+	if _, err := s.projects.GetProject(ctx, id); err != nil {
+		return err
+	}
 	apps, err := s.apps.ListApps(ctx)
 	if err != nil {
 		return err
@@ -90,30 +77,35 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return errProjectHasDatabases
 		}
 	}
-	node, d, err := s.appNodes.Project(ctx, id)
+	nodes, err := s.appNodes.nodes.List(ctx)
 	if err != nil {
 		return err
 	}
-	rt := d.Runtime
-	for _, label := range []string{domain.PgAdminLabel, domain.PhpMyAdminLabel} {
-		if err := rt.RemoveLabelled(ctx, label, id); err != nil {
-			return fmt.Errorf("remove the Project's admin tools: %w", err)
+	for _, node := range nodes {
+		// Disconnected Nodes cannot block deletion of an empty Project.
+		if node.Role != domain.NodeRoleApp || (node.Added() && !s.appNodes.nodes.Connected(node.ID)) {
+			continue
 		}
-	}
-	for _, network := range []string{databasesNetworkName(id), networkName(id)} {
-		if err := rt.RemoveNetwork(ctx, network); err != nil {
-			return fmt.Errorf("%w: Docker didn't remove the Project's network: %v", domain.ErrConflict, err)
-		}
-	}
-	if !domain.IsFirstNode(node.ID) {
-		// phpMyAdmin can use the Dashboard Node's Databases bridge even
-		// for a legacy Project pinned to another Node.
-		_, dashboard, err := s.appNodes.Docker(ctx, domain.FirstNodeID)
+		_, d, err := s.appNodes.Docker(ctx, node.ID)
 		if err != nil {
 			return err
 		}
-		if err := dashboard.Runtime.RemoveNetwork(ctx, databasesNetworkName(id)); err != nil {
-			return fmt.Errorf("%w: Docker didn't remove the Project's Databases network: %v", domain.ErrConflict, err)
+		if domain.IsFirstNode(node.ID) {
+			if err := s.adminTools.removeProject(ctx, id, d.Runtime); err != nil {
+				return err
+			}
+		} else if err := removeProjectTools(ctx, id, d.Runtime); err != nil {
+			return err
+		}
+		if d.SyncPrivateRelays != nil {
+			if err := d.SyncPrivateRelays(ctx, id, nil); err != nil {
+				return fmt.Errorf("remove the Project's private endpoints on %s: %w", node.Name, err)
+			}
+		}
+		for _, network := range []string{databasesNetworkName(id), networkName(id)} {
+			if err := d.Runtime.RemoveNetwork(ctx, network); err != nil {
+				return fmt.Errorf("%w: Docker didn't remove the Project's network on %s: %v", domain.ErrConflict, node.Name, err)
+			}
 		}
 	}
 	return s.projects.DeleteProject(ctx, id)

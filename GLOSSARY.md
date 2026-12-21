@@ -64,8 +64,6 @@ _Avoid_: Firewall, Dashboard login protection
 
 ### Apps
 
-The placement terms below describe the accepted [independent App Node placement design](docs/adr/0023-apps-and-databases-choose-their-app-node.md), not yet shipped.
-
 **Project**:
 A named group of **Apps** and **Databases** that the **Admin** manages together, with no **App Node** of its own. Its Apps can reach its Apps and Databases by their **Internal names**, even on different App Nodes, but share no private access with other Projects.
 _Avoid_: Workspace, stack, environment

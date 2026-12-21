@@ -433,7 +433,7 @@ func TestARedisDatabasesUsageHasItsOpenConnectionsAndDataSizeWithPersistenceOnAn
 func TestARedisDatabasesSizeCountsInItsNodesCommittedMemory(t *testing.T) {
 	s := newSeam(t)
 	s.runningRedis("size", `"medium"`)
-	if got := s.get(capacityOf(s.project()), withToken(adminToken)); field(t, got, "committed_memory") != float64(512<<20) {
+	if got := s.get("/api/v1/nodes/node/capacity", withToken(adminToken)); field(t, got, "committed_memory") != float64(512<<20) {
 		t.Errorf("GET capacity = %d %q, want the Medium Redis Database's 512 MB committed", got.status, got.body)
 	}
 }

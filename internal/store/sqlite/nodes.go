@@ -139,7 +139,8 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		var app string
 		if err := tx.QueryRowContext(ctx, `SELECT apps.name FROM deployments JOIN apps ON apps.id = deployments.app_id
-			WHERE deployments.move_node_id = ? AND deployments.status IN ('queued', 'building', 'starting') LIMIT 1`, id).Scan(&app); err == nil {
+			WHERE (deployments.move_node_id = ?1 OR deployments.node_id = ?1)
+			AND deployments.status IN ('queued', 'building', 'starting') LIMIT 1`, id).Scan(&app); err == nil {
 			return fmt.Errorf("%w: this App Node is the pending destination of App %s", domain.ErrConflict, app)
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err

@@ -200,11 +200,11 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 				return private.Dial(ctx, domain.FirstNodeID, project, endpoint, port)
 			})
 		},
-		MariaDBRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
-			return runtime.MariaDBRelays(ctx, exe, mariaDBRelayDir, project, desired)
+		AdminRelays: func(ctx context.Context, engine domain.Engine, project string, desired []service.PrivateRelay) error {
+			return runtime.AdminRelays(ctx, exe, mariaDBRelayDir, engine, project, desired)
 		},
-		MariaDBSocket: func(tools *service.AdminToolService) error {
-			return nodelink.ServePrivateSocket(ctx, mariaDBRelayDir, tools.DialMariaDB)
+		AdminSocket: func(tools *service.AdminToolService) error {
+			return nodelink.ServePrivateSocket(ctx, mariaDBRelayDir, tools.DialDatabase)
 		},
 		Health:        health.NewHTTP(),
 		Router:        router,

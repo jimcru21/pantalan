@@ -591,18 +591,6 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 	return db
 }
 
-// Capacity looks up the capacity of the Project's legacy App Node.
-func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domain.NodeCapacity, error) {
-	var c domain.NodeCapacity
-	p, err := s.deps.Projects.GetProject(ctx, projectID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return c, domain.InvalidField("project_id", fmt.Sprintf("no Project has ID %s", projectID))
-	} else if err != nil {
-		return c, err
-	}
-	return s.CapacityOnNode(ctx, p.NodeID)
-}
-
 // CapacityOnNode totals limits and sizes assigned to the given App Node.
 func (s *DatabaseService) CapacityOnNode(ctx context.Context, id string) (domain.NodeCapacity, error) {
 	var c domain.NodeCapacity

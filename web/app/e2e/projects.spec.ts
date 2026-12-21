@@ -19,6 +19,7 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
 
   await page.getByRole("button", { name: "New Project" }).click();
   const dialog = page.getByRole("dialog", { name: "New Project" });
+  await expect(dialog.getByLabel("App Node")).toHaveCount(0);
   await dialog.getByLabel("Name").fill(`shop-${suffix}`);
   await dialog.getByRole("button", { name: "Create Project" }).click();
   await expect(page.getByRole("heading", { level: 1, name: `shop-${suffix}` })).toBeVisible();
@@ -26,6 +27,12 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
 
   let appId = "";
   try {
+    await page.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("button", { name: "Database", exact: true }).click();
+    const newDatabase = page.getByRole("dialog", { name: "New Database" });
+    await expect(newDatabase.getByLabel("App Node")).toHaveValue("node");
+    await newDatabase.getByRole("button", { name: "Cancel" }).click();
+
     await page.getByRole("button", { name: "Add" }).click();
     await page.getByRole("button", { name: "GitHub repository" }).click();
     const newApp = page.getByRole("dialog", { name: "New App" });

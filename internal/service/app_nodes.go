@@ -77,7 +77,6 @@ func (u shortUsage) ReadContainers(ctx context.Context) ([]ContainerUsage, error
 // between the Node Pantalan is installed on and an added one.
 type AppNodes struct {
 	nodes       *NodeService
-	projects    ProjectRepository
 	local       localNode
 	addedDocker func(id string) (NodeDocker, error)
 	log         *slog.Logger
@@ -89,8 +88,6 @@ type AppNodes struct {
 type AppNodeDeps struct {
 	// Nodes keep the links an added App Node is reached through.
 	Nodes *NodeService
-	// Projects say which App Node a Project runs on.
-	Projects ProjectRepository
 	// Docker, Health, Router (its proxy), PublicIP and Certificates are
 	// the first Node's, which its adapter is built from; a nil PublicIP is
 	// unknown.
@@ -108,7 +105,7 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
-		nodes: deps.Nodes, projects: deps.Projects,
+		nodes:       deps.Nodes,
 		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates, bridge: deps.Bridge},
 		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
@@ -140,16 +137,6 @@ func (a *AppNodes) adapter(id string) AppNode {
 // isn't connected too: the one the Admin set counts all the same.
 func (a *AppNodes) PublicIP(ctx context.Context, id string) string {
 	return a.adapter(id).PublicIP(ctx)
-}
-
-// Project is the App Node the Project with ID projectID runs on, and its
-// Docker; see Docker.
-func (a *AppNodes) Project(ctx context.Context, projectID string) (domain.Node, NodeDocker, error) {
-	p, err := a.projects.GetProject(ctx, projectID)
-	if err != nil {
-		return domain.Node{}, NodeDocker{}, err
-	}
-	return a.Docker(ctx, p.NodeID)
 }
 
 // awaitDocker is Docker once the added App Node's Node agent is connected

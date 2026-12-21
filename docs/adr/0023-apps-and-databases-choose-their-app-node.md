@@ -6,7 +6,7 @@ status: accepted
 
 A **Project** groups **Apps** and **Databases** and defines their private access; it has no **App Node** or Node default. The **Admin** chooses one **App Node** for each App and Database so, for example, a backend can use a Database on another Node by its existing **Internal name**, without publishing the Database or sharing private access with other Projects.
 
-This decision supersedes [ADR 0014](0014-a-project-lives-on-one-app-node.md) when implemented. It preserves the Project isolation of [ADR 0004](0004-a-project-is-a-private-network.md) and Database access through the runtime from [ADR 0008](0008-pantalan-reaches-a-database-only-through-the-runtime.md).
+This decision supersedes [ADR 0014](0014-a-project-lives-on-one-app-node.md). It preserves the Project isolation of [ADR 0004](0004-a-project-is-a-private-network.md) and Database access through the runtime from [ADR 0008](0008-pantalan-reaches-a-database-only-through-the-runtime.md).
 
 ## Considered options
 

@@ -450,16 +450,16 @@ func TestAnAppMovedBetweenTwoAddedAppNodesStaysServedOnTheFirstUntilLiveOnTheOth
 
 func TestChangingProjectsWithNothingLiveKeepsCertificatesOnTheAssignedAppNode(t *testing.T) {
 	s := newSeam(t)
-	node, _, agent := s.readyAppNode("node-b")
+	_, _, agent := s.readyAppNode("node-b")
 	app := s.createApp("web")
-	if got := s.editApp(app, "web", s.createProjectOn("Elsewhere", node), "web"); got.status != http.StatusOK {
+	if got := s.editApp(app, "web", s.createProject("Elsewhere"), "web"); got.status != http.StatusOK {
 		t.Fatalf("PUT a Project move = %d %q, want 200", got.status, got.body)
 	}
 
 	s.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(app, "web.example.test", "issued")
 	if agent.certs.requested("web.example.test") {
-		t.Error("the destination Project's legacy Node was asked for the App's Certificate")
+		t.Error("another Node was asked for the App's Certificate")
 	}
 }
 

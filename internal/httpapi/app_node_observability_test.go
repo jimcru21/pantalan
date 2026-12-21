@@ -53,6 +53,10 @@ func TestTheUsageOfAnAppAndADatabaseOnAnAddedAppNodeIsReadThereAndShowsOver7Days
 		d.summary.Containers = []nodeinfo.Container{appContainer("c-web", app, live), {ID: "c-db", State: "running", Labels: map[string]string{domain.DatabaseLabel: db}}}
 		d.stats = map[string]nodeinfo.ContainerStats{"c-web": {MemUsed: 100 << 20, MemLimit: 1 << 30}, "c-db": {MemUsed: 50 << 20, MemLimit: 512 << 20}}
 	})
+	if got := s.get("/api/v1/databases/"+db+"/stats", withToken(adminToken)); got.status != http.StatusOK ||
+		field(t, got, "memory_used") != float64(50<<20) || field(t, got, "memory_limit") != float64(512<<20) {
+		t.Errorf("GET Database stats = %d %q, want 50 MiB of 512 MiB read on node-b", got.status, got.body)
+	}
 	b.execAnswers(0, "12 3000000\n")  // node-b's Database's connections, data bytes
 	s.clock.advance(55 * time.Second) // to 03:05:00
 	s.usageMinute()

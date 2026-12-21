@@ -99,8 +99,8 @@ type Edges struct {
 	AppNodeSockets string
 	PrivateRelays  func(context.Context, string, []service.PrivateRelay) error
 	PrivateSocket  func(*service.PrivateApps) error
-	MariaDBRelays  func(context.Context, string, []service.PrivateRelay) error
-	MariaDBSocket  func(*service.AdminToolService) error
+	AdminRelays    func(context.Context, domain.Engine, string, []service.PrivateRelay) error
+	AdminSocket    func(*service.AdminToolService) error
 	ProjectBridge  service.ProjectBridge
 	Health         service.HealthChecker
 	Router         service.Router
@@ -249,7 +249,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r := &Running{}
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
-	nodes := service.NewNodeService(store, store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
+	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
@@ -258,7 +258,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
-	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Projects: store, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, Bridge: e.ProjectBridge, AddedDocker: func(id string) (service.NodeDocker, error) {
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, Bridge: e.ProjectBridge, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -329,10 +329,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:         e.SettleAfter,
 		BuildLimit:    e.BuildLimit,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, MariaDBRelays: e.MariaDBRelays, Log: log, Now: e.Now})
-	if e.MariaDBSocket != nil {
-		if err := e.MariaDBSocket(adminTools); err != nil {
-			return nil, fmt.Errorf("serve private MariaDB endpoints: %w", err)
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Relays: e.AdminRelays, Log: log, Now: e.Now})
+	if e.AdminSocket != nil {
+		if err := e.AdminSocket(adminTools); err != nil {
+			return nil, fmt.Errorf("serve private admin endpoints: %w", err)
 		}
 	}
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
@@ -364,7 +364,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			w.Go(func() { events.Run(watch, e.EventsBackoff) })
 			w.Go(func() { deployer.WatchOutOfMemoryOn(watch, d.Runtime) })
 			w.Go(func() { databases.WatchOutOfMemoryOn(watch, d.Runtime) })
-			w.Go(func() { adminTools.RetireRemotePhpMyAdmin(watch, id, d.Runtime) })
+			w.Go(func() { adminTools.RetireRemoteTools(watch, id, d.Runtime) })
 			w.Wait()
 		})
 	})
@@ -419,7 +419,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	deps := httpapi.Deps{
 		Apps:            r.Apps,
-		Projects:        service.NewProjectService(store, store, store, store, appNodes, adminTools),
+		Projects:        service.NewProjectService(store, store, store, appNodes, adminTools),
 		Nodes:           r.Nodes,
 		Security:        service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
 		NodeSetup:       nodeSetup,

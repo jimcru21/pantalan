@@ -947,13 +947,10 @@ export interface ProjectSettings {
   upload_limit_mb: number /* int */;
 }
 /**
- * NewProject is the body of POST /api/v1/projects: its name, and the App
- * Node it runs on, the Node Pantalan is installed on when empty. Only
- * creation sets the App Node.
+ * NewProject is the body of POST /api/v1/projects.
  */
 export interface NewProject {
   name: string;
-  node_id?: string;
 }
 
 //////////

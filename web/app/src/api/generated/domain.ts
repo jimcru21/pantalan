@@ -1166,18 +1166,13 @@ export interface Notification {
 // source: project.go
 
 /**
- * Project groups Apps that belong together. Its name is unique without
- * regard to case.
+ * Project groups Apps and Databases that share private access. Its name
+ * is unique without regard to case.
  */
 export interface Project {
   id: string;
   name: string;
   created_at: string /* RFC 3339 */;
-  /**
-   * NodeID is the App Node its Apps run on, set when it is created and
-   * never changed.
-   */
-  node_id: string;
   /**
    * UploadLimitMB is its Upload limit: the largest file, in MB, the
    * Admin can upload to its phpMyAdmin.

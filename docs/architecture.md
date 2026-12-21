@@ -728,11 +728,12 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
 
 ### App Nodes
 
-Each App is assigned to an App Node when created (`node_id` on
-`POST /api/v1/apps`). Pantalan preselects the sole reachable App Node;
-when there is more than one, the Admin chooses. The legacy Project Node
-still applies to Databases. Changing an App's Project changes its
-private access, not its assigned App Node, Volumes, or Domain Serving.
+Each App and Database is assigned to an App Node when created (`node_id`
+on `POST /api/v1/apps` and `POST /api/v1/databases`). Pantalan only
+preselects a Node when exactly one is eligible; otherwise the Admin must
+choose. Projects have no App Node and do not prepare networks until
+workloads need them. Changing an App's Project changes its private access,
+not its assigned App Node, Volumes, or Domain Serving.
 
 Apps on the same Node reach each other directly on their Project's
 Docker bridge. Across Nodes, Pantalan relays TCP connections by
@@ -1308,7 +1309,7 @@ network or a read of its volume.
   recorded on its App until dismissed or a new Deployment goes live
   (saving Limits keeps it: they apply from the next Deployment).
 - **Usage.** `GET /api/v1/databases/{id}/stats` (and an App's) is read
-  on the Project's App Node: the Node overview's containers read narrowed
+  on the Database's App Node: the Node overview's containers read narrowed
   to the Database's running container, found by
   its `pantalan.database` label as the containers tab finds an App's, so
   it stays inside that exception: no rule, only data to render.
@@ -1337,9 +1338,9 @@ Admin on the Dashboard, whose API refuses cross-origin requests on every
 state-changing route. Every request needs a live Dashboard session and no
 `Authorization` header. The proxy strips the session cookie and forwards
 the path unchanged (`/pgadmin/<project>/`, `/phpmyadmin/<project>/`) to the
-tool's port, published on the loopback of the Project's App Node (on an
-added one, dialled through its Node agent's `/loopback`, one connection
-per request); a request it proxies, a
+tool's port, published on the Dashboard Node's loopback. The tools reach
+remote Databases through their Node agents without publishing Database ports.
+A request it proxies, a
 WebSocket included, ends within a minute of its session ending, as a log
 stream does. While the tool doesn't answer yet, the proxy answers a
 Starting page that reloads every 2 s. `GET /api/v1/databases/{id}/admin-tool`

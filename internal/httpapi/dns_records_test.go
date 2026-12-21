@@ -371,10 +371,10 @@ func TestChangingProjectsWithNothingLiveKeepsItsMarkedRecords(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.createPrivateApp("shop")
 	s.mustAddDomain(app, "shop.example.com")
-	node, _, agent := s.readyAppNode("node-b")
+	_, _, agent := s.readyAppNode("node-b")
 	agent.publicIP.set(nodeBIP)
 
-	if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", node), "shop"); got.status != http.StatusOK {
+	if got := s.editApp(app, "shop", s.createProject("Elsewhere"), "shop"); got.status != http.StatusOK {
 		t.Fatalf("PUT a Project move = %d %q, want 200", got.status, got.body)
 	}
 
@@ -391,9 +391,9 @@ func TestChangingProjectsWithALiveDeploymentKeepsItsMarkedRecords(t *testing.T) 
 	s.mustAddDomain(app, "shop.example.com")
 	s.deployed(app)
 	s.cloudflare.fail("503 Service Unavailable") // any call to Cloudflare would fail
-	node, _, agent := s.readyAppNode("node-b")
+	_, _, agent := s.readyAppNode("node-b")
 	agent.publicIP.set(nodeBIP)
-	target := s.createProjectOn("Elsewhere", node)
+	target := s.createProject("Elsewhere")
 
 	if got := s.editApp(app, "shop", target, "shop"); got.status != http.StatusOK {
 		t.Fatalf("PUT a move = %d %q", got.status, got.body)

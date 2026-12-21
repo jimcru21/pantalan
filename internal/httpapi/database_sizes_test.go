@@ -100,7 +100,7 @@ func TestTheCapacityRouteGivesTheNodesTotalsAndTheMemoryDatabasesAlreadyHave(t *
 	s := newSeam(t)
 	s.runtime.nodeHas(4, 8<<30)
 	session := withSession(s.signedIn())
-	got := s.get(capacityOf(s.project()), session)
+	got := s.get("/api/v1/nodes/node/capacity", session)
 	if got.status != http.StatusOK || got.body != "{\"cpus\":4,\"memory\":8589934592,\"committed_memory\":0}\n" {
 		t.Fatalf("GET capacity with no Database = %d %q, want the Node's totals and 0", got.status, got.body)
 	}
@@ -113,39 +113,10 @@ func TestTheCapacityRouteGivesTheNodesTotalsAndTheMemoryDatabasesAlreadyHave(t *
 	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(other, "three", "size", `"medium"`), session); got.status != http.StatusCreated {
 		t.Fatalf("POST medium = %d %q", got.status, got.body)
 	}
-	if got := s.get(capacityOf(s.project()), session); field(t, got, "committed_memory") != float64(256<<20+2<<30+512<<20) {
+	if got := s.get("/api/v1/nodes/node/capacity", session); field(t, got, "committed_memory") != float64(256<<20+2<<30+512<<20) {
 		t.Errorf("GET capacity = %q, want committed_memory the sum of their Sizes' memory", got.body)
 	}
-	if got := s.get(capacityOf(s.project())); got.status != http.StatusUnauthorized {
+	if got := s.get("/api/v1/nodes/node/capacity"); got.status != http.StatusUnauthorized {
 		t.Errorf("GET capacity with no credential = %d, want 401", got.status)
-	}
-}
-
-// capacityOf is the capacity route of the App Node of the Project with
-// ID project.
-func capacityOf(project string) string {
-	return "/api/v1/databases/capacity?project_id=" + project
-}
-
-func TestTheCapacityRouteGivesTheTotalsAndCommittedMemoryOfTheProjectsAppNode(t *testing.T) {
-	s := newSeam(t)
-	s.runtime.nodeHas(4, 8<<30)
-	here := s.project()
-	s.createDatabase("here")
-	node, _, _ := s.readyAppNode("node-b")
-	s.appNode(node).nodeHas(2, 4<<30)
-	s.onNode(node)
-	if got := s.do(http.MethodPost, "/api/v1/databases", databaseBody(s.project(), "there", "size", `"medium"`, "node_id", `"`+node+`"`), withToken(adminToken)); got.status != http.StatusCreated {
-		t.Fatalf("POST medium on node-b = %d %q", got.status, got.body)
-	}
-
-	if got := s.get(capacityOf(s.project()), withToken(adminToken)); got.body != "{\"cpus\":2,\"memory\":4294967296,\"committed_memory\":536870912}\n" {
-		t.Errorf("GET node-b's capacity = %d %q, want its totals and its one medium Database", got.status, got.body)
-	}
-	if got := s.get(capacityOf(here), withToken(adminToken)); got.body != "{\"cpus\":4,\"memory\":8589934592,\"committed_memory\":268435456}\n" {
-		t.Errorf("GET the first Node's capacity = %d %q, want its totals and its one small Database", got.status, got.body)
-	}
-	if got := s.get("/api/v1/databases/capacity", withToken(adminToken)); got.status != http.StatusBadRequest {
-		t.Errorf("GET capacity of no Project = %d %q, want 400", got.status, got.body)
 	}
 }

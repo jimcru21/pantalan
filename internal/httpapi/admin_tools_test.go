@@ -288,25 +288,19 @@ func readLine(r *bufio.Reader) string {
 	return line
 }
 
-func TestPgAdminOfAProjectOnAnAddedAppNodeRunsThereAndIsReachedThroughItsLink(t *testing.T) {
+func TestPgAdminUsesOneProjectEntryPointForDatabasesOnDifferentNodes(t *testing.T) {
 	s := newSeam(t)
 	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	s.runningDatabase("local")
 	node, _, _ := s.readyAppNode("node-b")
-	s.onNode(node)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "node-b's tool at "+r.URL.Path)
-	}))
-	t.Cleanup(srv.Close)
-	s.appNode(node).listenAt(srv.Listener.Addr().String())
-	s.runningDatabase("main")
+	s.appNodeID = node
+	s.runningDatabase("remote")
 
-	if got := s.openedPgAdmin(s.project(), session); got.body != "node-b's tool at "+pgAdminPath(s.project()) {
-		t.Errorf("pgAdmin once up = %q, want node-b's", got.body)
+	if got := s.openedPgAdmin(s.project(), session); got.body != "tool at "+pgAdminPath(s.project()) {
+		t.Errorf("pgAdmin once up = %q, want the Project's tool", got.body)
 	}
-	if _, ok := s.appNode(node).labelled("pantalan.pgadmin", s.project()); !ok {
-		t.Error("no pgAdmin on node-b, the Project's App Node")
-	}
-	if _, ok := s.runtime.labelled("pantalan.pgadmin", s.project()); ok {
-		t.Error("pgAdmin runs on the first Node, want it on node-b alone")
+	if config := s.toolConfig("pantalan.pgadmin"); !strings.Contains(config, "local") || !strings.Contains(config, "remote") {
+		t.Errorf("pgAdmin's server list does not include both Databases")
 	}
 }

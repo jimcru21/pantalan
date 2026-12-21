@@ -748,7 +748,7 @@ describe("an App's General", () => {
   });
   const generalApi = (): Api => ({
     ...appPageApi(app),
-    ...projectsListApi([aProject(), aProject({ id: "p2", name: "staging", node_id: "a1" })]),
+    ...projectsListApi([aProject(), aProject({ id: "p2", name: "staging" })]),
     ...noConnections,
   });
   async function openGeneral(api: Api, path = "/apps/app7/settings") {
@@ -805,8 +805,7 @@ describe("an App's General", () => {
     const { user, p, calls } = await openGeneral({
       ...generalApi(),
       ...saving(sent),
-      "GET /api/v1/projects/p2": () =>
-        json<Project>(aProject({ id: "p2", name: "staging", node_id: "a1" })),
+      "GET /api/v1/projects/p2": () => json<Project>(aProject({ id: "p2", name: "staging" })),
     });
 
     await user.selectOptions(await p.findByRole("combobox", { name: "Project" }), "staging");

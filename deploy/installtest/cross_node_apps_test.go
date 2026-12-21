@@ -117,7 +117,7 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		_, local := deploy(shared, "node", "local", nil)
 		remoteApp, server := deploy(shared, remote, "remote", nil)
 		isolated := project("Isolated")
-		_, outsider := deploy(isolated, "node", "outsider", map[string]string{"DATABASE_URL": dbURL})
+		outsiderApp, outsider := deploy(isolated, "node", "outsider", map[string]string{"DATABASE_URL": dbURL})
 		if client == "" || local == "" || server == "" || outsider == "" {
 			t.Fatal("a live App is missing from its assigned Node")
 		}
@@ -249,6 +249,19 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		waitDatabase(client, "DATABASE_URL", false)
 		waitRequest(a, client, "remote", "remote")
 		waitRequest(a, client, "local", "local")
+		waitRequest(b, server, "client", "client")
+
+		isolatedRemote, _ := deploy(isolated, remote, "remote", nil)
+		for _, app := range []string{outsiderApp, isolatedRemote} {
+			a.api(t, "DELETE", "/api/v1/apps/"+app, "")
+		}
+		a.api(t, "DELETE", "/api/v1/projects/"+isolated, "")
+		for _, node := range []Node{a, b} {
+			if networks := sh(t, node, "docker network ls -q --filter label=pantalan.project="+isolated); networks != "" {
+				t.Errorf("deleted Project still has networks on %s", node.Addr())
+			}
+		}
+		waitRequest(a, client, "remote", "remote")
 		waitRequest(b, server, "client", "client")
 	})
 }

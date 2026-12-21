@@ -457,12 +457,12 @@ func TestUpgradeKeepsWorkloadAssignmentsSeparateFromLivePlacement(t *testing.T) 
 			t.Errorf("%s: App on %q (%v), want assigned to %q", project, app.NodeID, err, node)
 		}
 		db, err := s.GetDatabase(ctx, "db-"+project)
-		if err != nil || db.NodeID != node {
-			t.Errorf("%s: Database on %q (%v), want assigned to %q", project, db.NodeID, err, node)
+		if err != nil || db.NodeID != node || db.State != domain.DatabaseRunning || db.Password != "Secret123abc" {
+			t.Errorf("%s: Database on %q, state %q (%v), want assigned to %q and still running with its original credentials", project, db.NodeID, db.State, err, node)
 		}
 		p, err := s.GetProject(ctx, project)
-		if err != nil || p.NodeID != legacyNode {
-			t.Errorf("%s: Project on %q (%v), want its unchanged legacy assignment %q", project, p.NodeID, err, legacyNode)
+		if err != nil || p.ID != project || p.UploadLimitMB != 512 {
+			t.Errorf("%s: Project = %+v (%v), want its identity and Upload limit kept", project, p, err)
 		}
 	}
 	live, err := s.LiveDeployment(ctx, "app-added")
