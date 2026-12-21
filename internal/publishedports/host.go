@@ -128,34 +128,8 @@ func externalFirewall(ctx context.Context) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	tables, err := command(ctx, "nft", "list", "tables")
-	if err != nil {
-		return "", err
-	}
-	for line := range strings.SplitSeq(string(tables), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		if len(fields) != 3 || fields[0] != "table" {
-			return "The Node's nftables tables could not be verified", nil
-		}
-		family, name := fields[1], fields[2]
-		if (family == "inet" || family == "bridge") && name == "pantalan_docker" {
-			continue
-		}
-		if family == "inet" && name == "filter" {
-			stock, err := emptyAcceptTable(ctx)
-			if err != nil {
-				return "", err
-			}
-			if stock {
-				continue
-			}
-		}
-		if (family != "ip" && family != "ip6") || !iptablesTable(name) {
-			return "The Node has a custom nftables table: " + name, nil
-		}
+	if reason, err := nftablesFirewall(ctx); reason != "" || err != nil {
+		return reason, err
 	}
 	for i, tool := range []string{"iptables", "ip6tables"} {
 		for _, table := range []string{"nat", "mangle"} {
@@ -183,6 +157,48 @@ func externalFirewall(ctx context.Context) (string, error) {
 		}
 		if strings.Contains(string(raw), `"fwmark"`) {
 			return "The Node routes by firewall marks", nil
+		}
+	}
+	return "", nil
+}
+
+func nftablesFirewall(ctx context.Context) (string, error) {
+	tables, err := command(ctx, "nft", "list", "tables")
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.SplitSeq(string(tables), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 3 || fields[0] != "table" {
+			return "The Node's nftables tables could not be verified", nil
+		}
+		family, name := fields[1], fields[2]
+		if (family == "inet" || family == "bridge") && name == "pantalan_docker" {
+			continue
+		}
+		if family == "inet" && name == "filter" {
+			stock, err := emptyAcceptTable(ctx)
+			if err != nil {
+				return "", err
+			}
+			if stock {
+				continue
+			}
+		}
+		if family == "inet" && name == "pantalan_ssh" {
+			dropOnly, err := sshDropOnlyTable(ctx)
+			if err != nil {
+				return "", err
+			}
+			if dropOnly {
+				continue
+			}
+		}
+		if (family != "ip" && family != "ip6") || !iptablesTable(name) {
+			return "The Node has a custom nftables table: " + name, nil
 		}
 	}
 	return "", nil
@@ -254,6 +270,56 @@ func emptyAcceptTable(ctx context.Context) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// The SSH jail can only drop local input; a table name alone doesn't prove that.
+func sshDropOnlyTable(ctx context.Context) (bool, error) {
+	var table struct {
+		Nftables []map[string]json.RawMessage
+	}
+	if err := jsonCommand(ctx, &table, "nft", "-j", "-t", "list", "table", "inet", "pantalan_ssh"); err != nil {
+		return false, err
+	}
+	input := false
+	for _, entry := range table.Nftables {
+		for kind, raw := range entry {
+			switch kind {
+			case "metainfo", "table", "set":
+			case "chain":
+				var chain struct{ Name, Type, Hook, Policy string }
+				if err := json.Unmarshal(raw, &chain); err != nil {
+					return false, err
+				}
+				if input || chain.Name != "input" || chain.Type != "filter" || chain.Hook != "input" || chain.Policy != "accept" {
+					return false, nil
+				}
+				input = true
+			case "rule":
+				var rule struct {
+					Chain string
+					Expr  []map[string]json.RawMessage
+				}
+				if err := json.Unmarshal(raw, &rule); err != nil {
+					return false, err
+				}
+				if rule.Chain != "input" || len(rule.Expr) == 0 {
+					return false, nil
+				}
+				matches, drop := rule.Expr[:len(rule.Expr)-1], rule.Expr[len(rule.Expr)-1]
+				for _, expr := range matches {
+					if len(expr) != 1 || expr["match"] == nil {
+						return false, nil
+					}
+				}
+				if len(drop) != 1 || string(drop["drop"]) != "null" {
+					return false, nil
+				}
+			default:
+				return false, nil
+			}
+		}
+	}
+	return input, nil
 }
 
 func iptablesTable(name string) bool {

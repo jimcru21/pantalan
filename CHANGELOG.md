@@ -7,6 +7,14 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-21
+
+### Fixed
+
+- A Node can verify protection for Docker-published ports while Pantalan's
+  SSH brute-force protection is enabled. Other custom nftables rules
+  remain unsupported.
+
 ## [0.13.0] - 2026-12-21
 
 Manage SSH security and direct access to Docker-published ports from the
@@ -798,7 +806,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/jimcru21/pantalan/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/jimcru21/pantalan/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/jimcru21/pantalan/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/jimcru21/pantalan/compare/v0.10.0...v0.11.0
