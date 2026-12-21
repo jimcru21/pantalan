@@ -33,6 +33,7 @@ type DeployerDeps struct {
 	// runs on.
 	Runtime  Runtime
 	AppNodes *AppNodes
+	Private  *PrivateApps
 	// Nodes say whether a Node whose Node agent connects is an App Node
 	// (Reached).
 	Nodes *NodeService
@@ -245,6 +246,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
 	if err != nil {
+		return err
+	}
+	if err := d.deps.Private.Prepare(ctx, node.ID, app.ProjectID); err != nil {
 		return err
 	}
 	// Every container is told its port, unless the App's env vars say.
@@ -624,6 +628,15 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	if live.ID == "" {
 		return save()
 	}
+	if err := d.deps.Private.Prepare(ctx, node, after.ProjectID); err != nil {
+		return domain.ConflictingField("project_id", err.Error())
+	}
+	return d.deps.Private.ChangeMembership(before.ID, func() error {
+		return d.reconnectLive(ctx, rt, live, before, after, from, to, save)
+	})
+}
+
+func (d *Deployer) reconnectLive(ctx context.Context, rt Runtime, live domain.Deployment, before, after domain.App, from, to string, save func() error) error {
 	oldAlias, newAlias := domain.InternalName(before.Name), domain.InternalName(after.Name)
 	// Docker may rebind the published port after its last network is detached.
 	networkCtx := context.WithoutCancel(ctx)

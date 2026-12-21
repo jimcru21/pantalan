@@ -145,6 +145,32 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 	return c.State.Pid, endpoints, nil
 }
 
+// ProjectAddress resolves only a running container's endpoint on the
+// specified Docker bridge. The caller binds the connection to that bridge.
+func (d *Docker) ProjectAddress(ctx context.Context, container, network string) (string, netip.Addr, error) {
+	if !validContainerID(container) {
+		return "", netip.Addr{}, domain.ErrNotFound
+	}
+	var c struct {
+		State           struct{ Running bool }
+		NetworkSettings struct {
+			Networks map[string]struct {
+				NetworkID string
+				IPAddress string
+			}
+		}
+	}
+	if err := d.get(ctx, "", "/containers/"+container+"/json", nil, &c); err != nil {
+		return "", netip.Addr{}, err
+	}
+	n := c.NetworkSettings.Networks[network]
+	ip, err := netip.ParseAddr(n.IPAddress)
+	if err != nil || !c.State.Running || !ip.Is4() || !ip.IsGlobalUnicast() || !validContainerID(n.NetworkID) {
+		return "", netip.Addr{}, domain.ErrNotFound
+	}
+	return "br-" + n.NetworkID[:12], ip, nil
+}
+
 func validContainerID(id string) bool {
 	if len(id) != 64 {
 		return false

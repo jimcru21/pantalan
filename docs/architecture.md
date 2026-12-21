@@ -728,12 +728,18 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
 
 ### App Nodes
 
-A Project's legacy App Node is picked when the Project is created
-(`node_id`, the Node Pantalan is installed on when absent). Changing an
-App's Project changes its private network, not its assigned App Node,
-Volumes, or where its Domains are served. Its live container switches to
-the new Project's network on the Node where it already runs; private
-access to workloads on another App Node is not provided by that switch.
+Each App is assigned to an App Node when created (`node_id` on
+`POST /api/v1/apps`). Pantalan preselects the sole reachable App Node;
+when there is more than one, the Admin chooses. The legacy Project Node
+still applies to Databases. Changing an App's Project changes its
+private access, not its assigned App Node, Volumes, or Domain Serving.
+
+Apps on the same Node reach each other directly on their Project's
+Docker bridge. Across Nodes, Pantalan relays TCP connections by
+Internal name through authenticated Node connectivity without publishing
+relay ports. If a link drops, only the connections using that link fail;
+they never fall back to a Domain or a Public IP. Once the link returns,
+Apps reconnect by the same name.
 
 - **Setup.** As a Build Node's, and also refused while ports 80 or 443
   are in use or its `/etc/docker/daemon.json` turns live-restore off;
@@ -855,14 +861,10 @@ access to workloads on another App Node is not provided by that switch.
   `Serving.Node` where a Domain is. The composition package wires them
   to it (`Serving.Follow`). The answer for every
   App: the App Node its App is live on (a stopped App still counts), or
-  its Project's App Node when nothing is live. Routes, Certificates and
-  managed DNS records all follow it; neither Certificates nor DNS
-  records work it out from the Project. So an App moved to a Project on
-  another App Node keeps its routes, HTTPS and DNS records on its old
-  Node until a Deployment is live on the new one,
-  whatever the Admin edits and however often Pantalan restarts
-  meanwhile; if that Deployment fails, the old Node keeps serving it,
-  and moving the App back leaves it there. At go-live the answer changes
+  its assigned App Node when nothing is live. Routes, Certificates and
+  managed DNS records all follow it; changing Projects doesn't change
+  where the App is served. If a Deployment goes live on a different Node
+  from its predecessor, at go-live the answer changes
   first, then each Domain's Certificate is requested on the new Node
   (the old one stays served until it is issued), and each managed DNS
   record switches to the new Node's Public IP, but a Domain on
@@ -872,9 +874,9 @@ access to workloads on another App Node is not provided by that switch.
   conflicting records replaced, the Cloudflare Connection saved, a
   restart, the new Node's Node agent connecting) points it at the Node
   serving the Domain, as does a failed write's retry, read when the
-  retry runs. An App moved with nothing live gets its Certificates and
-  DNS records on the new Project's App Node at once (`Serving.Moved`). The Public IP the
-  API shows for an App is still its Project's App Node's. The answer is kept in memory, rebuilt by `Deployer.Recover` (`Serving.Restore`) at
+  retry runs. The API reports the assigned App Node's Public IP
+  separately from the one Serving. The answer is kept in memory, rebuilt
+  by `Deployer.Recover` (`Serving.Restore`) at
   startup before Certificates are taken up, and reading it never waits
   for a route change, an App Node or Cloudflare.
 - **The link's endpoints**, beside `/docker`: `/reading` (host and

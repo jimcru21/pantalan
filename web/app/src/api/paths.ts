@@ -42,6 +42,8 @@ export const nodePaths = {
   publicIP: (nodeId: string) => `${node(nodeId)}/public-ip`,
   /** POST to start a Node refresh of the Build Node. */
   refresh: (nodeId: string) => `${node(nodeId)}/refresh`,
+  /** GET an App Node's capacity and committed memory. */
+  capacity: (nodeId: string) => `${node(nodeId)}/capacity`,
   /** GET a Node's Usage over range. */
   usage: (nodeId: string, range: string) =>
     `${node(nodeId)}/usage?range=${encodeURIComponent(range)}`,

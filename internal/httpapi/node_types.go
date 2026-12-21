@@ -37,6 +37,8 @@ type Node struct {
 type NodeListItem struct {
 	ID   string          `json:"id"`
 	Role domain.NodeRole `json:"role" tstype:"domain.NodeRole"`
+	// CanPlaceApp reports whether an Admin can assign a new App here.
+	CanPlaceApp bool `json:"can_place_app,omitempty"`
 	// Name is its Node name, which names it everywhere.
 	Name string `json:"name"`
 	// Hostname is the one the Node reports.

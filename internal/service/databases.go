@@ -587,9 +587,7 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 	return db
 }
 
-// Capacity returns the CPUs and memory of the App Node the Project with
-// ID projectID runs on, and the memory the Sizes of its Databases and the
-// memory Limits of its Apps add up to.
+// Capacity looks up the capacity of the Project's legacy App Node.
 func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domain.NodeCapacity, error) {
 	var c domain.NodeCapacity
 	p, err := s.deps.Projects.GetProject(ctx, projectID)
@@ -598,27 +596,25 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 	} else if err != nil {
 		return c, err
 	}
-	_, d, err := s.deps.AppNodes.Docker(ctx, p.NodeID)
+	return s.CapacityOnNode(ctx, p.NodeID)
+}
+
+// CapacityOnNode totals limits and sizes assigned to the given App Node.
+func (s *DatabaseService) CapacityOnNode(ctx context.Context, id string) (domain.NodeCapacity, error) {
+	var c domain.NodeCapacity
+	node, d, err := s.deps.AppNodes.Docker(ctx, id)
 	if err != nil {
 		return c, err
 	}
 	if c.CPUs, c.Memory, err = d.Runtime.NodeTotals(ctx); err != nil {
 		return c, fmt.Errorf("read the Node's totals: %w", err)
 	}
-	projects, err := s.deps.Projects.ListProjects(ctx)
-	if err != nil {
-		return c, err
-	}
-	onNode := map[string]bool{}
-	for _, q := range projects {
-		onNode[q.ID] = q.NodeID == p.NodeID
-	}
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
 	if err != nil {
 		return c, err
 	}
 	for _, db := range dbs {
-		if onNode[db.ProjectID] {
+		if cmp.Or(db.NodeID, domain.FirstNodeID) == node.ID {
 			c.CommittedMemory += domain.DatabaseSizes[db.Size].Memory
 		}
 	}
@@ -627,7 +623,7 @@ func (s *DatabaseService) Capacity(ctx context.Context, projectID string) (domai
 		return c, err
 	}
 	for _, app := range apps {
-		if onNode[app.ProjectID] {
+		if cmp.Or(app.NodeID, domain.FirstNodeID) == node.ID {
 			c.CommittedMemory += memoryLimit(app)
 		}
 	}

@@ -30,6 +30,7 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
     await page.getByRole("button", { name: "GitHub repository" }).click();
     const newApp = page.getByRole("dialog", { name: "New App" });
     await expect(page).toHaveURL(`/projects/${projectId}`);
+    await expect(newApp.getByLabel("App Node")).toHaveValue("node");
     await newApp.getByRole("tab", { name: "Git URL" }).click();
     await newApp.getByLabel("Name", { exact: true }).fill("web");
     await newApp.getByLabel("Repository").fill("https://example.test/acme/web.git");

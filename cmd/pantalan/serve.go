@@ -154,10 +154,19 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 
 	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	relayDir := filepath.Join(cfg.DataDir, "private-relay", "socket")
 	// An added App Node's Docker, which Pantalan serves on socket.
 	appNodeDocker := func(_, socket string) pantalan.AppNodeDocker {
 		api := nodeinfo.NewDocker(socket, world.Statfs, world.now)
-		return pantalan.AppNodeDocker{Runtime: docker.On(socket), Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log)}
+		rt := docker.On(socket)
+		return pantalan.AppNodeDocker{Runtime: rt, Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log),
+			PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
+				return rt.PrivateRelays(ctx, "/usr/local/bin/pantalan", nodelink.RelaySocketDir, project, desired)
+			}}
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -181,33 +190,42 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Runtime:                runtime,
 		AppNodeDocker:          appNodeDocker,
 		AppNodeSockets:         filepath.Join(cfg.DataDir, "app-nodes"),
-		Health:                 health.NewHTTP(),
-		Router:                 router,
-		Certificates:           authorities,
-		GitHub:                 github.New(),
-		Releases:               releases,
-		Cloudflare:             cloudflare.New(),
-		UpgradeRunner:          upgrader.Files{Dir: cfg.DataDir, PathUnit: "/etc/systemd/system/pantalan-upgrade.path"},
-		Firewall:               firewall.Helper{Socket: firewall.Socket},
-		SSHStatus:              sshstatus.Helper{Socket: sshstatus.Socket},
-		SSHProtection:          sshprotection.Helper{Socket: sshprotection.Socket},
-		Webhook:                webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
-		Hasher:                 password.Hasher{},
-		Containers:             dockerAPI,
-		Docker:                 dockerAPI,
-		PublicIP:               publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: world.WhatsMyIPURL, Now: world.now}),
-		NodeStatus:             &nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI, Now: world.now},
-		Usage:                  nodeinfo.UsageReader{Docker: dockerAPI, Host: sampler},
-		Queue:                  queue.New(100),
-		Workers:                cfg.Workers,
-		Sampler:                sampler,
-		Events:                 nodeinfo.NewEventStream(dockerAPI, log),
-		SSH:                    sshclient.Client{},
-		Version:                bin.Version,
-		Binary:                 openOwnBinary,
-		PrepareNode:            deploy.PrepareNode,
-		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
-			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: log}
+		ProjectBridge:          dockerAPI,
+		PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
+			return runtime.PrivateRelays(ctx, exe, relayDir, project, desired)
+		},
+		PrivateSocket: func(private *service.PrivateApps) error {
+			return nodelink.ServePrivateSocket(ctx, relayDir, func(ctx context.Context, project, endpoint string, port int) (io.ReadWriteCloser, error) {
+				return private.Dial(ctx, domain.FirstNodeID, project, endpoint, port)
+			})
+		},
+		Health:        health.NewHTTP(),
+		Router:        router,
+		Certificates:  authorities,
+		GitHub:        github.New(),
+		Releases:      releases,
+		Cloudflare:    cloudflare.New(),
+		UpgradeRunner: upgrader.Files{Dir: cfg.DataDir, PathUnit: "/etc/systemd/system/pantalan-upgrade.path"},
+		Firewall:      firewall.Helper{Socket: firewall.Socket},
+		SSHStatus:     sshstatus.Helper{Socket: sshstatus.Socket},
+		SSHProtection: sshprotection.Helper{Socket: sshprotection.Socket},
+		Webhook:       webhook.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
+		Hasher:        password.Hasher{},
+		Containers:    dockerAPI,
+		Docker:        dockerAPI,
+		PublicIP:      publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: world.WhatsMyIPURL, Now: world.now}),
+		NodeStatus:    &nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI, Now: world.now},
+		Usage:         nodeinfo.UsageReader{Docker: dockerAPI, Host: sampler},
+		Queue:         queue.New(100),
+		Workers:       cfg.Workers,
+		Sampler:       sampler,
+		Events:        nodeinfo.NewEventStream(dockerAPI, log),
+		SSH:           sshclient.Client{},
+		Version:       bin.Version,
+		Binary:        openOwnBinary,
+		PrepareNode:   deploy.PrepareNode,
+		NodeAgents: func(nodes *service.NodeService, private *service.PrivateApps, stopping <-chan struct{}) http.Handler {
+			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: log, Private: private.Dial}
 		},
 		DashboardKey:     func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
 		DashboardPort:    dashboardPort,

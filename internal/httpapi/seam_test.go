@@ -128,6 +128,7 @@ type seam struct {
 	deploymentReads *countedDeployments
 	// projectID is the Project createApp puts Apps in (see project).
 	projectID string
+	appNodeID string
 }
 
 // The built frontend the seam's Dashboard serves: what `vite build`
@@ -337,7 +338,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Version:                cfg.version,
 		Binary:                 s.ownBinary.open,
 		PrepareNode:            deploy.PrepareNode,
-		NodeAgents: func(nodes *service.NodeService, stopping <-chan struct{}) http.Handler {
+		NodeAgents: func(nodes *service.NodeService, _ *service.PrivateApps, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: slog.New(slog.NewTextHandler(s.notifyLog, &slog.HandlerOptions{Level: slog.LevelWarn}))}
 		},
 		DashboardKey:  func() string { return dashtls.KeyPin(s.srv.Certificate()) },

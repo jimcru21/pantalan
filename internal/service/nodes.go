@@ -256,12 +256,65 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	return nil
 }
 
+// CanPlaceApp reports whether n is eligible for a new App assignment.
+func (s *NodeService) CanPlaceApp(n domain.Node) bool {
+	return n.Role == domain.NodeRoleApp && n.State == domain.NodeReady && (!n.Added() || s.Connected(n.ID))
+}
+
+// SelectAppNode accepts an explicit eligible App Node, or the sole eligible
+// App Node when the Admin left the choice empty.
+func (s *NodeService) SelectAppNode(ctx context.Context, id string) (string, error) {
+	if id == "" {
+		nodes, err := s.List(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, n := range nodes {
+			if !s.CanPlaceApp(n) {
+				continue
+			}
+			if id != "" {
+				return "", domain.InvalidField("node_id", "choose an App Node")
+			}
+			id = n.ID
+		}
+		if id == "" {
+			return "", domain.InvalidField("node_id", "no App Node can be reached")
+		}
+		return id, nil
+	}
+	n, err := s.Get(ctx, id)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return "", domain.InvalidField("node_id", fmt.Sprintf("no Node has ID %s", id))
+	case err != nil:
+		return "", err
+	case n.Role != domain.NodeRoleApp:
+		return "", domain.InvalidField("node_id", fmt.Sprintf("%s is a Build Node", n.Name))
+	case n.State != domain.NodeReady:
+		return "", domain.InvalidField("node_id", fmt.Sprintf("the App Node %s isn't ready", n.Name))
+	case !s.CanPlaceApp(n):
+		return "", domain.InvalidField("node_id", fmt.Sprintf("the App Node %s can't be reached: %s", n.Name, ErrNotConnected))
+	default:
+		return id, nil
+	}
+}
+
 // Connected reports whether Node id's Node agent is connected.
 func (s *NodeService) Connected(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.links[id]
 	return ok
+}
+
+// LinkDone closes when the current authenticated link for id is lost.
+func (s *NodeService) LinkDone(id string) (<-chan struct{}, error) {
+	link, err := s.link(id)
+	if err != nil {
+		return nil, err
+	}
+	return link.Done(), nil
 }
 
 // DialDocker opens a connection to Node id's Docker through its Node

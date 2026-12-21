@@ -119,6 +119,7 @@ type Endpoint struct {
 	// its Node agent connects to the next run.
 	Stopping <-chan struct{}
 	Log      *slog.Logger
+	Private  PrivateDial
 }
 
 func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -131,6 +132,10 @@ func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		e.Log.Error("authenticate a Node agent", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if r.URL.Path == privatePath {
+		e.private(w, r, node)
 		return
 	}
 	if path, ok := strings.CutPrefix(r.URL.Path, registryPath); ok {
@@ -224,14 +229,21 @@ func (l *Link) DialLoopback(ctx context.Context, port string) (io.ReadWriteClose
 
 // dial opens a connection to what the Node agent connects path to, what.
 func (l *Link) dial(ctx context.Context, path, what string) (io.ReadWriteCloser, error) {
+	return dialStream(ctx, l.cc, "http://node-agent"+path, what, "")
+}
+
+func dialStream(ctx context.Context, transport http.RoundTripper, address, what, secret string) (io.ReadWriteCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node-agent"+path, pr)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, pr)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	resp, err := l.cc.RoundTrip(req)
+	if secret != "" {
+		req.Header.Set("Authorization", "Bearer "+secret)
+	}
+	resp, err := transport.RoundTrip(req)
 	if err != nil {
 		cancel()
 		pw.Close()

@@ -45,6 +45,7 @@ export interface AppSettings {
  */
 export interface CreateAppRequest {
   project_id: string;
+  node_id?: string;
   name: string;
   repo_url: string;
   branch?: string;
@@ -400,6 +401,10 @@ export interface Node {
 export interface NodeListItem {
   id: string;
   role: domain.NodeRole;
+  /**
+   * CanPlaceApp reports whether an Admin can assign a new App here.
+   */
+  can_place_app?: boolean;
   /**
    * Name is its Node name, which names it everywhere.
    */

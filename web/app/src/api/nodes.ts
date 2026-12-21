@@ -2,10 +2,12 @@
 // cadence so its readings agree with the Overview's, and one Node's page.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
+import { retryUnlessAnswered } from "@/api/apps";
 import type {
   DockerProtectionChange,
   Firewall,
   Node,
+  NodeCapacity,
   PortRule,
   SSHStatus,
 } from "@/api/generated/domain";
@@ -32,6 +34,14 @@ export function useNodes() {
       retry: false,
     }),
   );
+}
+
+export function useAppNodeCapacity(nodeId: string) {
+  return useQuery({
+    queryKey: ["nodes", nodeId, "capacity"],
+    queryFn: () => request<NodeCapacity>(nodePaths.capacity(nodeId)),
+    retry: retryUnlessAnswered,
+  });
 }
 
 export function useNodeSSHStatus(nodeId: string, enabled = true) {

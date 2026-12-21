@@ -13,7 +13,7 @@ import type {
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
-import { overviewApi } from "@/test/node-fixtures";
+import { anAppNode, overviewApi } from "@/test/node-fixtures";
 import {
   openAddChoice,
   openNewApp,
@@ -68,6 +68,55 @@ const fieldError = (status: number, field: string, error: string) => () =>
   json<ErrorResponse>({ error, field }, { status });
 
 describe("creating an App", () => {
+  it("preselects the sole available App Node, not a Build Node", async () => {
+    const { dialog } = await openNewApp({
+      ...noConnections,
+      "GET /api/v1/nodes": () =>
+        json([
+          anAppNode(),
+          anAppNode({ id: "build", name: "build", role: "build", can_place_app: false }),
+        ]),
+    });
+    const node = await within(dialog).findByLabelText("App Node");
+    expect(node).toHaveValue("node");
+    expect(within(node).queryByRole("option", { name: "build" })).not.toBeInTheDocument();
+  });
+
+  it("requires a choice of App Node and submits the selected assignment", async () => {
+    const node = anAppNode({ id: "b2", name: "node-2" });
+    const app = { ...created, node_id: "b2" };
+    const { dialog, user, calls } = await openNewApp({
+      ...noConnections,
+      ...appPageApi(app),
+      "GET /api/v1/nodes": () => json([anAppNode(), node]),
+      "POST /api/v1/apps": () => json<App>(app, { status: 201 }),
+    });
+    const d = within(dialog);
+    await fillIn(user, dialog);
+    const select = d.getByLabelText("App Node");
+    expect(select).toHaveValue("");
+    expect(d.getByRole("button", { name: "Create App" })).toBeDisabled();
+    await user.selectOptions(select, "b2");
+    await user.click(d.getByRole("button", { name: "Create App" }));
+    expect(await screen.findByRole("heading", { name: app.name })).toBeInTheDocument();
+    const post = calls.find((c) => c.method === "POST");
+    expect(await post?.request.json()).toMatchObject({ node_id: "b2" });
+  });
+
+  it("shows the App's assigned Node by name in Settings", async () => {
+    const app = { ...created, node_id: "b2" };
+    renderApp(`/apps/${app.id}/settings`, {
+      api: {
+        ...appPageApi(app),
+        "GET /api/v1/nodes": () => json([anAppNode(), anAppNode({ id: "b2", name: "node-2" })]),
+      },
+    });
+    expect(await screen.findByRole("link", { name: "node-2" })).toHaveAttribute(
+      "href",
+      "/nodes/b2",
+    );
+  });
+
   it("opens a New App dialog over its Project's page, fetching nothing until then", async () => {
     const { user, calls } = renderApp("/projects/p1", {
       api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
@@ -192,6 +241,7 @@ describe("creating an App", () => {
     expect(posts.map((c) => c.path)).toEqual(["/api/v1/apps"]);
     expect(await posts[0]?.request.json()).toEqual({
       project_id: "p1",
+      node_id: "node",
       name: "shop",
       repo_url: "https://github.com/example/shop.git",
       branch: "release",
@@ -587,7 +637,9 @@ describe("an App's Limits", () => {
     ...appPageApi(a, []),
     ...projectsListApi([aProject()]),
     ...noConnections,
-    ...(capacity && { "GET /api/v1/databases/capacity": () => json<NodeCapacity>(capacity) }),
+    ...(capacity && {
+      [`GET /api/v1/nodes/${a.node_id}/capacity`]: () => json<NodeCapacity>(capacity),
+    }),
   });
   async function openLimits(api: Api) {
     const view = renderApp("/apps/app7/settings", { api });
@@ -665,7 +717,7 @@ describe("an App's Limits", () => {
 
   it("warn, without refusing, when Databases and Apps would get more memory than the Node has", async () => {
     // 1.5 GiB committed, 256 MB of it this App's own Limit.
-    const limited = { ...app, memory_limit_mb: 256 };
+    const limited = { ...app, node_id: "b2", memory_limit_mb: 256 };
     const { user, p } = await openLimits(
       limitsApi(limited, { cpus: 8, memory: 2 * 2 ** 30, committed_memory: 1536 * MiB }),
     );

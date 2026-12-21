@@ -33,7 +33,9 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?
+		WHERE ?18 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?18 AND role = 'app')`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, env,
 		formatTime(app.CreatedAt), app.NodeID, domain.InternalName(app.Name))
@@ -43,7 +45,10 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, domain.InvalidField("node_id", fmt.Sprintf("no App Node has ID %s", app.NodeID)))
 }
 
 // UpdateApp writes the settings columns only, so env vars, Domains and
@@ -323,6 +328,18 @@ func (s *Store) domains(ctx context.Context, where string, args ...any) (map[str
 		byApp[appID] = append(byApp[appID], d)
 	}
 	return byApp, rows.Err()
+}
+
+// AppNodeInProject reports whether the Node has an assigned App or holds
+// a live Deployment in the Project.
+func (s *Store) AppNodeInProject(ctx context.Context, node, project string) (bool, error) {
+	var member bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM apps WHERE project_id = ?1 AND COALESCE(NULLIF(node_id, ''), 'node') = ?2
+		UNION ALL SELECT 1 FROM apps JOIN deployments ON apps.id = deployments.app_id
+		WHERE apps.project_id = ?1 AND deployments.status = 'live' AND COALESCE(NULLIF(deployments.node_id, ''), 'node') = ?2
+	)`, project, node).Scan(&member)
+	return member, err
 }
 
 func (s *Store) ListApps(ctx context.Context) ([]domain.App, error) {

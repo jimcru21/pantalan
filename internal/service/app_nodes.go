@@ -35,6 +35,8 @@ type AppNode interface {
 	// DialLoopback opens a connection to upstream, on its loopback, which
 	// lasts until it is closed; ctx only dials it.
 	DialLoopback(ctx context.Context, upstream string) (net.Conn, error)
+	// StreamProject connects to a container through its Project bridge.
+	StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
@@ -56,6 +58,8 @@ type NodeDocker struct {
 	// Usage reads its containers' Usage (ReadContainers); the Node's own
 	// comes from elsewhere.
 	Usage UsageReader
+	// SyncPrivateRelays changes the private TCP endpoints on this Node's Docker bridges.
+	SyncPrivateRelays func(ctx context.Context, project string, desired []PrivateRelay) error
 }
 
 // shortUsage gives up reading all of an App Node's containers after
@@ -95,6 +99,7 @@ type AppNodeDeps struct {
 	Router       Router
 	PublicIP     interface{ IP() string }
 	Certificates Certificates
+	Bridge       ProjectBridge
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
 	Log         *slog.Logger
@@ -104,7 +109,7 @@ func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
 		nodes: deps.Nodes, projects: deps.Projects,
-		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates},
+		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates, bridge: deps.Bridge},
 		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
@@ -174,6 +179,9 @@ func (a *AppNodes) Docker(ctx context.Context, id string) (domain.Node, NodeDock
 	if err != nil {
 		return domain.Node{}, NodeDocker{}, err
 	}
+	if n.Role != domain.NodeRoleApp {
+		return domain.Node{}, NodeDocker{}, domain.InvalidField("node_id", fmt.Sprintf("%s is a Build Node", n.Name))
+	}
 	node, err := a.Reach(id)
 	if err != nil {
 		return domain.Node{}, NodeDocker{}, fmt.Errorf("the App Node %s can't be reached: %w", n.Name, ErrNotConnected)
@@ -198,6 +206,7 @@ type localNode struct {
 	docker NodeDocker
 	health HealthChecker
 	router Router
+	bridge ProjectBridge
 	// routed is the hostnames the latest table has routes for: the ones
 	// ServeDomains may remove.
 	routed   map[string]bool
@@ -216,6 +225,10 @@ func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
 
 func (n localNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
 	return (&net.Dialer{}).DialContext(ctx, "tcp", upstream)
+}
+
+func (n localNode) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
+	return DialProjectBridge(ctx, n.bridge, project, container, port)
 }
 
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {
@@ -338,6 +351,14 @@ func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
 		return err
 	}
 	return link.WaitHealthy(ctx, upstream)
+}
+
+func (n linkNode) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
+	link, err := n.appNodes.nodes.link(n.id)
+	if err != nil {
+		return nil, err
+	}
+	return link.StreamProject(ctx, project, container, port)
 }
 
 func (n linkNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {

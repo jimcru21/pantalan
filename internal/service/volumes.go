@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -84,7 +85,15 @@ func (d *Deployer) Volumes(ctx context.Context, appID string) ([]VolumeUsage, er
 	if err != nil {
 		return nil, err
 	}
-	rt, err := d.runtimeOn(ctx, app.NodeID)
+	node := app.NodeID
+	dep, err := d.deps.Deployments.LiveDeployment(ctx, appID)
+	switch {
+	case err == nil:
+		node = dep.NodeID
+	case !errors.Is(err, domain.ErrNotFound):
+		return nil, err
+	}
+	rt, err := d.runtimeOn(ctx, node)
 	if err != nil {
 		return nil, err
 	}

@@ -179,6 +179,7 @@ type NodeLink interface {
 	// DialLoopback opens a connection to port on the Node's loopback, as
 	// DialDocker does.
 	DialLoopback(ctx context.Context, port string) (io.ReadWriteCloser, error)
+	StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
 	// RelayRegistry has an added App Node's Node agent listen at addr, a
 	// free port of its Node's loopback, until ctx ends, and pass each
 	// request there on to Pantalan, for the Build Node's registry (see

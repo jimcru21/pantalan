@@ -38,6 +38,7 @@ type AppSettings struct {
 // optionally the App's first env vars.
 type CreateAppRequest struct {
 	ProjectID        string            `json:"project_id"`
+	NodeID           string            `json:"node_id,omitempty"`
 	Name             string            `json:"name"`
 	RepoURL          string            `json:"repo_url"`
 	Branch           string            `json:"branch,omitempty"`
@@ -82,7 +83,7 @@ func (c CreateAppRequest) app() domain.App {
 		RegistryUsername: c.RegistryUsername, RegistryPassword: c.RegistryPassword,
 		Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
 	}.app()
-	app.Env = c.Env
+	app.NodeID, app.Env = c.NodeID, c.Env
 	return app
 }
 

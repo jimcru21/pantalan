@@ -45,6 +45,64 @@ func (s *seam) createProjectOn(name, node string) string {
 func (s *seam) onNode(node string) {
 	s.t.Helper()
 	s.projectID = s.createProjectOn("on "+node, node)
+	s.appNodeID = node
+}
+
+func TestAppsChooseTheirAppNodesWithinOneProject(t *testing.T) {
+	s := newSeam(t)
+	project := s.project()
+	build, _ := s.addBuildNode()
+	offline, _ := s.addAppNode()
+	added, _, _ := s.readyAppNode("node-b")
+	s.appNode(added).nodeHas(2, 4<<30)
+	create := func(name, node string) response {
+		nodeField := ""
+		if node != "" {
+			nodeField = fmt.Sprintf(`,"node_id":%q`, node)
+		}
+		return s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(`{"project_id":%q,"name":%q,"image":"busybox:1","build_type":"image","port":8080%s}`, project, name, nodeField), withToken(adminToken))
+	}
+	for name, target := range map[string]string{"missing": "", "unknown": "unknown", "build": build, "offline": offline} {
+		got := create(name, target)
+		if got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" {
+			t.Errorf("create on %s = %d %q, want 400 about node_id", name, got.status, got.body)
+		}
+	}
+
+	left := create("Web", domain.FirstNodeID)
+	right := create("API", added)
+	if left.status != http.StatusCreated || right.status != http.StatusCreated ||
+		field(t, left, "node_id") != domain.FirstNodeID || field(t, right, "node_id") != added {
+		t.Fatalf("create Apps in one Project = %s; %s, want distinct assignments", left.body, right.body)
+	}
+	if got := create("api", domain.FirstNodeID); got.status != http.StatusConflict || field(t, got, "field") != "name" {
+		t.Errorf("create duplicate Internal name on another Node = %d %q, want 409 about name", got.status, got.body)
+	}
+	if got := s.removeNode(added); got.status != http.StatusConflict || !strings.Contains(got.body, "API") {
+		t.Errorf("remove App's assigned Node = %d %q, want 409 naming API", got.status, got.body)
+	}
+
+	webID, apiID := field(t, left, "id").(string), field(t, right, "id").(string)
+	s.setEnv(webID, "API_URL=http://api:8080\n")
+	for appID, wantNode := range map[string]string{webID: domain.FirstNodeID, apiID: added} {
+		depID := s.deployNow(appID, "")
+		got := s.get("/api/v1/apps/"+appID+"/deployments/"+depID, withToken(adminToken))
+		if field(t, got, "status") != "live" || field(t, got, "node_id") != wantNode {
+			t.Errorf("Deployment = %s, want live on %s", got.body, wantNode)
+		}
+	}
+	if got := s.linksOf(webID); !slices.Equal(got, []string{apiID}) {
+		t.Errorf("Web's Links = %v, want %s", got, apiID)
+	}
+	if got := s.setLimits(apiID, "API", `"memory_limit_mb":256`); got.status != http.StatusOK {
+		t.Fatalf("PUT the remote App's Limits = %d %q", got.status, got.body)
+	}
+	for node, memory := range map[string]int{domain.FirstNodeID: 0, added: 256 << 20} {
+		got := s.get("/api/v1/nodes/"+node+"/capacity", withToken(adminToken))
+		if got.status != http.StatusOK || field(t, got, "committed_memory") != float64(memory) {
+			t.Errorf("capacity on %s = %s, want %d bytes committed", node, got.body, memory)
+		}
+	}
 }
 
 func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheAppNode(t *testing.T) {

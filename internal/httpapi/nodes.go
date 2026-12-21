@@ -37,6 +37,15 @@ func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 	h.writeNode(w, r, http.StatusOK)
 }
 
+func (h *handler) nodeCapacity(w http.ResponseWriter, r *http.Request) {
+	c, err := h.deps.Databases.CapacityOnNode(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, c)
+}
+
 // setNodePublicIP sets an added App Node's Public IP, and answers with
 // the Node as GET /api/v1/nodes/{id} does.
 func (h *handler) setNodePublicIP(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +90,7 @@ func (h *handler) writeNode(w http.ResponseWriter, r *http.Request, status int) 
 // version: the first Node's read as the Node overview reads them, an
 // added Node's through its Node agent.
 func (h *handler) nodeItem(ctx context.Context, n domain.Node) (_ NodeListItem, dockerVersion string) {
-	item := NodeListItem{ID: n.ID, Role: n.Role, Name: n.Name, Hostname: n.Hostname}
+	item := NodeListItem{ID: n.ID, Role: n.Role, Name: n.Name, Hostname: n.Hostname, CanPlaceApp: h.deps.Nodes.CanPlaceApp(n)}
 	switch {
 	case n.Added():
 		item.Address = n.Address

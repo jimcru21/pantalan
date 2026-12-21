@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,6 +29,7 @@ type LiveMover interface {
 type AppService struct {
 	apps     AppRepository
 	projects ProjectRepository
+	nodes    *NodeService
 	live     LiveMover
 	// serving has a Domain edit's route, Certificate and DNS record
 	// follow it.
@@ -44,8 +44,8 @@ type AppService struct {
 	settings sync.Mutex
 }
 
-func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, serving *Serving, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
-	return &AppService{apps: apps, projects: projects, live: live, serving: serving, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
+func NewAppService(apps AppRepository, projects ProjectRepository, nodes *NodeService, live LiveMover, serving *Serving, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
+	return &AppService{apps: apps, projects: projects, nodes: nodes, live: live, serving: serving, certs: certs, dns: dns, nodeTotals: nodeTotals, now: time.Now}
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
@@ -53,11 +53,14 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	if err := app.Validate(); err != nil {
 		return domain.App{}, err
 	}
-	project, err := s.appProject(ctx, app.ProjectID)
+	if _, err := s.appProject(ctx, app.ProjectID); err != nil {
+		return domain.App{}, err
+	}
+	nodeID, err := s.nodes.SelectAppNode(ctx, app.NodeID)
 	if err != nil {
 		return domain.App{}, err
 	}
-	app.NodeID = cmp.Or(project.NodeID, domain.FirstNodeID)
+	app.NodeID = nodeID
 	app.CPULimit, app.MemoryLimitMB = nil, nil // only an update sets them
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
