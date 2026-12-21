@@ -68,11 +68,12 @@ export function DeleteDatabaseButton({ db }: { db: Database }) {
               {hasBackups && (
                 <li>
                   {backups === undefined
-                    ? "its Backups."
-                    : `its ${backups} ${backups === 1 ? "Backup" : "Backups"}.`}
+                    ? "its Backup records and local Backup files."
+                    : `its ${backups} ${backups === 1 ? "Backup" : "Backups"} (records and local files only).`}
                 </li>
               )}
             </ul>
+            {hasBackups && <p className="m-0">No S3 objects will be deleted.</p>}
             <p className="m-0 font-medium">This can't be undone.</p>
           </div>
           {del.error && (

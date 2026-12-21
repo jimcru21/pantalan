@@ -20,6 +20,7 @@ import {
 import type { Database } from "@/api/generated/httpapi";
 import { largePill, pillClass, spinning } from "@/components/status-pill";
 import { Dialog } from "@/components/dialog";
+import { CopyButton } from "@/components/copy-button";
 import { buttonClass, Field, FormAlert, inputClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { explain } from "@/components/read-error";
@@ -38,8 +39,7 @@ const kinds: Record<string, string> = {
 /**
  * The Backups tab's panel: the daily Backup switch and keep-last number,
  * Back up now, why the last restore failed, the
- * total size, every Backup with Download, Restore and Delete, and what a
- * Backup holds.
+ * total size, and each Backup's location and available actions.
  */
 export function BackupsPanel({ db }: { db: Database }) {
   const backups = useDatabaseBackups(db.id);
@@ -147,8 +147,12 @@ function DailyBackups({ db }: { db: Database }) {
             onBlur={saveKeep}
             className={cn(inputClass, "h-8 w-16 px-2 py-0 text-meta")}
           />
-          <span className="text-muted-foreground">scheduled Backups, by the server's clock</span>
+          <span className="text-muted-foreground">local scheduled Backups</span>
         </form>
+        <p className="m-0 basis-full text-muted-foreground">
+          The schedule uses the server's clock. For S3 Backups, set retention with bucket lifecycle
+          rules.
+        </p>
       </div>
       {save.error && <Alert>{save.error.message}</Alert>}
     </>
@@ -182,55 +186,69 @@ function BackupTable({
   failed: boolean;
 }) {
   return (
-    <Table
-      bare
-      label="Backups"
-      head={["Taken (UTC)", "Kind", { label: "Size", num: true }, "Status", ""]}
-      empty={
-        backups?.length === 0 ? (
-          "No Backups yet."
-        ) : !backups ? (
-          failed ? (
-            "Couldn't read the Backups."
-          ) : (
-            // As tall as a Backup's row, with its buttons.
-            <div className="flex min-h-7.5 items-center">
-              <Loading what="Backups" />
-            </div>
-          )
-        ) : undefined
-      }
-    >
-      {backups?.map((b) => (
-        <tr key={b.id}>
-          <Td>{formatUTCDateTime(b.created_at)}</Td>
-          <Td>{kinds[b.kind] ?? b.kind}</Td>
-          <Td num>
-            {b.state === BackupFailed || b.state === BackupRunning ? "–" : formatBytes(b.size)}
-          </Td>
-          <Td>
-            <BackupStatus backup={b} />
-          </Td>
-          <Td>
-            {b.state !== BackupRunning && (
-              <span className="flex justify-end gap-2">
-                {b.state !== BackupFailed && (
-                  <a
-                    className={buttonClass.small}
-                    href={databasePaths.backupDownload(db.id, b.id)}
-                    download
-                  >
-                    Download
-                  </a>
+    <div className="@container @max-[46rem]:[&>table]:stack-table">
+      <Table
+        bare
+        label="Backups"
+        head={["Status", "Taken (UTC)", "Kind", { label: "Size", num: true }, "Destination", ""]}
+        empty={
+          backups?.length === 0 ? (
+            "No Backups yet."
+          ) : !backups ? (
+            failed ? (
+              "Couldn't read the Backups."
+            ) : (
+              // As tall as a Backup's row, with its buttons.
+              <div className="flex min-h-7.5 items-center">
+                <Loading what="Backups" />
+              </div>
+            )
+          ) : undefined
+        }
+      >
+        {backups?.map((b) => (
+          <tr key={b.id}>
+            <Td className="@min-[46rem]:w-px">
+              <BackupStatus backup={b} />
+            </Td>
+            <Td className="@max-[19rem]:basis-full @max-[46rem]:pr-1">
+              {formatUTCDateTime(b.created_at)}
+            </Td>
+            <Td className="@max-[46rem]:px-2 @max-[19rem]:pl-4">{kinds[b.kind] ?? b.kind}</Td>
+            <Td num className="@max-[46rem]:pl-1">
+              {b.state === BackupFailed || b.state === BackupRunning ? "–" : formatBytes(b.size)}
+            </Td>
+            <Td className="whitespace-normal [overflow-wrap:anywhere] @max-[46rem]:basis-full @min-[46rem]:min-w-36">
+              <div className="grid gap-1">
+                {b.state === BackupFailed && b.error && (
+                  <code className="whitespace-pre-wrap text-destructive">{b.error}</code>
                 )}
-                {b.state === BackupDone && <RestoreBackupButton db={db} backup={b} />}
-                <DeleteBackupButton db={db} backup={b} />
-              </span>
-            )}
-          </Td>
-        </tr>
-      ))}
-    </Table>
+                <BackupLocation backup={b} />
+              </div>
+            </Td>
+            <Td className="@max-[46rem]:basis-full @max-[46rem]:empty:hidden">
+              {b.state !== BackupRunning && (
+                <span className="flex flex-wrap gap-2 @min-[46rem]:justify-end @min-[56rem]:flex-nowrap [&>a,&>button]:pointer-coarse:min-h-11">
+                  {b.state === BackupDone && !b.bucket && (
+                    <>
+                      <a
+                        className={buttonClass.small}
+                        href={databasePaths.backupDownload(db.id, b.id)}
+                        download
+                      >
+                        Download
+                      </a>
+                      <RestoreBackupButton db={db} backup={b} />
+                    </>
+                  )}
+                  <DeleteBackupButton db={db} backup={b} />
+                </span>
+              )}
+            </Td>
+          </tr>
+        ))}
+      </Table>
+    </div>
   );
 }
 
@@ -244,34 +262,113 @@ function BackupStatus({ backup }: { backup: Backup }) {
     );
   }
   if (backup.state === BackupFailed) {
-    return (
-      <span className="grid gap-1 whitespace-normal">
-        <span className={cn(pillClass, "w-fit text-destructive")}>Failed</span>
-        <span className="font-mono text-code whitespace-pre-wrap text-destructive">
-          {backup.error}
-        </span>
-      </span>
-    );
+    return <span className={cn(pillClass, "text-destructive")}>Failed</span>;
   }
   return <span className={cn(pillClass, "text-ok")}>Done</span>;
 }
 
+function BackupLocation({ backup }: { backup: Backup }) {
+  if (!backup.bucket) return "Local";
+  const uploaded = backup.state === BackupDone;
+  return (
+    <>
+      <span>{uploaded ? "S3" : "S3 destination"}</span>
+      <span>
+        Bucket: <code>{backup.bucket}</code>
+      </span>
+      {uploaded && backup.object_key && (
+        <>
+          {backup.endpoint && backup.region ? (
+            <>
+              <span>
+                Endpoint: <code>{backup.endpoint}</code>
+              </span>
+              <span>
+                Signing region: <code>{backup.region}</code>
+              </span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">
+              Original endpoint and signing region were not recorded for this Backup.
+            </span>
+          )}
+          <CopyableBackupValue label="Object key" value={backup.object_key} />
+          <span className="text-muted-foreground">
+            Retrieve with the provider console or an S3 client.
+          </span>
+        </>
+      )}
+      {backup.cleanup_error && (
+        <span className="text-warn">Local cleanup failed: {backup.cleanup_error}</span>
+      )}
+      {backup.state !== BackupRunning && backup.staging_path && (
+        <>
+          <CopyableBackupValue
+            label="Staged file on the Node where Pantalan is installed"
+            copyLabel="staged file path"
+            value={backup.staging_path}
+          />
+          <span className="text-muted-foreground">
+            {uploaded
+              ? "Use Discard file to remove the leftover file and its Backup record."
+              : "Copy this file from the Node for recovery, or use Discard file to remove it and its Backup record."}
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
+function CopyableBackupValue({
+  label,
+  copyLabel = label.toLowerCase(),
+  value,
+}: {
+  label: string;
+  copyLabel?: string;
+  value: string;
+}) {
+  return (
+    <div>
+      <span className="flex items-center gap-1 [&>button]:pointer-coarse:size-11">
+        <span className="text-muted-foreground">{label}:</span>{" "}
+        <CopyButton text={value} label={copyLabel} />
+      </span>
+      <code className="block">{value}</code>
+    </div>
+  );
+}
+
 function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
   const del = useDeleteBackup(db.id);
+  const staged = !!backup.staging_path;
   return (
     <Dialog
-      label="Delete"
+      label={staged ? "Discard file" : "Delete"}
       openerClass={buttonClass.dangerSmall}
       width="sm"
+      described
       onOpen={() => del.reset()}
     >
-      {({ titleId, close }) => (
+      {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
-            Delete this Backup?
+            {staged ? "Discard the staged Backup file?" : "Delete this Backup?"}
           </h2>
-          <p className="m-0 text-meta">
-            The Backup taken {formatUTCDateTime(backup.created_at)} UTC is removed from this Node.
+          <p id={descriptionId} className="m-0 text-meta">
+            {backup.bucket ? (
+              <>
+                {staged
+                  ? "The staged file and its Backup record will be deleted from this Node."
+                  : "Only the Backup record will be deleted."}{" "}
+                This does not delete anything from S3.
+              </>
+            ) : (
+              <>
+                The Backup taken {formatUTCDateTime(backup.created_at)} UTC is removed from this
+                Node.
+              </>
+            )}{" "}
             This can't be undone.
           </p>
           {del.error && <FormAlert>Couldn't delete it: {del.error.message}</FormAlert>}
@@ -286,7 +383,7 @@ function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
               className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}
-              Delete Backup
+              {staged ? "Discard staged file" : "Delete Backup"}
             </button>
           </div>
         </div>

@@ -110,6 +110,27 @@ export interface AppListItem extends App {
 }
 
 //////////
+// source: backup_destination.go
+
+/**
+ * BackupDestinationSettings is the current destination, without credentials.
+ */
+export interface BackupDestinationSettings {
+  destination: domain.BackupDestination | null;
+}
+/**
+ * BackupDestinationRequest replaces the destination and its credentials.
+ */
+export interface BackupDestinationRequest {
+  provider: any /* domain.BackupProvider */;
+  endpoint: string;
+  bucket: string;
+  region: string;
+  access_key: string;
+  secret_key: string;
+}
+
+//////////
 // source: cloudflare_connection.go
 
 /**

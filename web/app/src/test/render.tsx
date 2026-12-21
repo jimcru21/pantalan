@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
 import type { Notification } from "@/api/generated/domain";
 import type {
+  BackupDestinationSettings,
   CloudflareConnection,
   CurrentSession,
   DashboardDomain,
@@ -64,6 +65,7 @@ const liveSession: Api = {
     }),
   "GET /api/v1/cloudflare-connection": () =>
     json<CloudflareConnection>({ connection: null, domains: [] }),
+  "GET /api/v1/backup-destination": () => json<BackupDestinationSettings>({ destination: null }),
 };
 
 // No retries, so an error shows at once instead of after the backoff.

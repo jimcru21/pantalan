@@ -38,6 +38,7 @@ type Store interface {
 	service.UpgradeSettings
 	service.DashboardDomainSettings
 	service.CloudflareConnections
+	service.BackupDestinations
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -146,8 +147,9 @@ type Edges struct {
 	Now     func() time.Time
 	DataDir string // Deployment Logs and build checkouts
 	// BackupDir is where Databases' Backups are kept.
-	BackupDir string
-	Files     fs.FS // the built SPA
+	BackupDir    string
+	BackupUpload service.BackupUploader
+	Files        fs.FS // the built SPA
 
 	Hostname       string
 	AdminToken     string
@@ -313,7 +315,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		BuildLimit:    e.BuildLimit,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Log: log, Now: e.Now})
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, AdminTools: adminTools, BackupDir: e.BackupDir, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and

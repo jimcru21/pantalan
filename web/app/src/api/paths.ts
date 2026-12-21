@@ -111,6 +111,8 @@ export const appPaths = {
   action: (appId: string, action: StateAction) => `${app(appId)}/${action}`,
 };
 
+export const backupDestinationPath = "/api/v1/backup-destination";
+
 const databases = "/api/v1/databases";
 const database = (id: string) => `${databases}/${encodeURIComponent(id)}`;
 

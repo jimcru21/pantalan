@@ -255,8 +255,8 @@ type BackupKind string
 const (
 	// BackupManual: the Admin asked for it. It stays until they delete it.
 	BackupManual BackupKind = "manual"
-	// BackupScheduled: the daily Backup. Only the Database's last
-	// KeepBackups done ones are kept.
+	// BackupScheduled: the daily Backup. Local retention keeps the
+	// Database's last KeepBackups done local ones.
 	BackupScheduled BackupKind = "scheduled"
 	// BackupBeforeRestore: taken just before a restore, to get back to.
 	// It stays until the Admin deletes it.
@@ -268,14 +268,13 @@ type BackupState string
 
 const (
 	BackupRunning BackupState = "running"
-	// BackupDone: its file is complete and passed its check.
+	// BackupDone: its file passed validation and is stored at its destination.
 	BackupDone   BackupState = "done"
 	BackupFailed BackupState = "failed"
 )
 
-// Backup is a copy of one Database's data taken at one moment: of the
-// database named at its creation, written by the engine's own dump tool
-// and kept as a file by Pantalan.
+// Backup is a copy of one Database's data taken at one moment, kept
+// locally or in an S3-compatible bucket.
 type Backup struct {
 	ID         string      `json:"id"`
 	DatabaseID string      `json:"database_id"`
@@ -285,6 +284,12 @@ type Backup struct {
 	Size int64 `json:"size"`
 	// Error is why it failed, with the last lines the engine's dump tool
 	// wrote.
-	Error     string    `json:"error,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Error        string    `json:"error,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	Bucket       string    `json:"bucket,omitempty"`
+	Endpoint     string    `json:"endpoint,omitempty"`
+	Region       string    `json:"region,omitempty"`
+	ObjectKey    string    `json:"object_key,omitempty"`
+	StagingPath  string    `json:"staging_path,omitempty"`
+	CleanupError string    `json:"cleanup_error,omitempty"`
 }

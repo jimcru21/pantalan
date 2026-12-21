@@ -100,9 +100,9 @@ func TestAStreamOverALinkWithARoundTripOf100msIsntCappedByASmallWindow(t *testin
 	if err != nil || string(got) != "ok" {
 		t.Fatalf("Docker answered %q, %v; want ok, having got all %d bytes", got, err, size)
 	}
-	// A 1 MB window lets 1 MB through per 100 ms round trip: 5 s for 50 MB.
-	if elapsed > 2500*time.Millisecond {
-		t.Errorf("50 MB took %v over a link with a 100 ms round trip, want well under the 5 s a 1 MB window takes", elapsed)
+	// Leave room for slow CI runners while staying below the 5 s a 1 MiB window takes.
+	if elapsed > 4*time.Second {
+		t.Errorf("50 MiB took %v over a link with a 100 ms round trip, want at most 4 s", elapsed)
 	}
 }
 

@@ -162,6 +162,7 @@ type seamConfig struct {
 	proxy         bool   // run on the real proxy, not the fake router
 	version       string // the running binary's version
 	noUpgradeUnit bool   // an install without the root runner's units
+	backupUpload  service.BackupUploader
 	// noFirewallHelper is an install without the Firewall's root helper.
 	noFirewallHelper bool
 	sshProtection    service.SSHProtection
@@ -325,6 +326,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Now:                    s.clock.Now,
 		DataDir:                s.dataDir,
 		BackupDir:              s.backupDir,
+		BackupUpload:           cfg.backupUpload,
 		Files:                  cfg.frontend,
 		Hostname:               "node",
 		AdminToken:             adminToken,

@@ -1284,15 +1284,17 @@ network or a read of its volume.
 - **Size.** Create and `ChangeSize` refuse a Size above the Node's
   CPUs or memory (`Runtime.NodeTotals`). A Size change recreates the
   container on the same volume; it is refused while the Database starts.
-- **Backups.** Each is a file in `$DATA/backups/<database-id>/` (`.dump`,
-  PostgreSQL's custom format, or `.sql.gz`, which Pantalan gzips),
-  written as `.tmp` and renamed once the engine's dump tool exited 0 and
-  its output passed a check. `RunSchedule` checks at Pantalan's start and
-  once a minute: a Database is due when its daily Backup is on, it runs,
-  and it has had no scheduled attempt since the last 02:00 by the
-  server's clock. After each scheduled Backup the scheduled ones past its
-  keep-last number are pruned. `Recover` fails the Backups a restart cut
-  off and removes their `.tmp` files.
+- **Backups.** Pantalan stages each in `$DATA/backups/<database-id>/`
+  (`.dump` for PostgreSQL, `.sql.gz` for MariaDB), renaming the `.tmp` file
+  only after the dump exited 0 and passed validation. A configured
+  [S3 destination](administration.md#database-backup-destination) gets the
+  validated file; Pantalan records the confirmed object key in SQLite
+  before removing the file. `Recover` removes partial dumps, fails
+  unconfirmed Backups without deleting validated stages, and finishes
+  cleanup for confirmed uploads. `RunSchedule` checks at startup and once
+  a minute: a running Database with daily Backups is due if it hasn't
+  attempted one since 02:00 by the server's clock. The keep-last number
+  prunes only scheduled local Backups.
 - **Restore.** A "Before restore" Backup first, then the Backup's file fed
   to the restore command's stdin. Its error is recorded when it starts as
   "Pantalan stopped while the restore ran", hidden while it runs and

@@ -45,7 +45,9 @@ type DatabaseDeps struct {
 	// new password, so its Project's admin tool lists it as it is.
 	AdminTools *AdminToolService
 	// BackupDir is where Backups are kept, one folder per Database.
-	BackupDir string
+	BackupDir          string
+	BackupDestinations BackupDestinations
+	BackupUpload       BackupUploader
 	// Projects names a Database's Project in its Notifications.
 	Projects ProjectRepository
 	// Notifications records a Notification for each scheduled Backup that

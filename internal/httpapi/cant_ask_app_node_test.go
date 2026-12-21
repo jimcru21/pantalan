@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -112,18 +113,32 @@ func TestADomainWhoseAppNodeCantBeAskedStaysPendingUntilItAnswers(t *testing.T) 
 	})
 }
 
-// settledAsks waits until agent was asked about its Certificates at
-// least n times since it was stuck, gives what follows a moment, and
-// returns how many times it was.
-func settledAsks(t *testing.T, agent *fakeNodeAgent, n int) int {
-	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); agent.certs.timesAsked() < n; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("node-b was asked %d times about its Certificates within 5s, want %d", agent.certs.timesAsked(), n)
+// waitForCertificateAsks counts Pantalan's requests, not the Node agent's
+// own certificate lookups when it receives its routes again.
+func (s *seam) waitForCertificateAsks(host string, n int) {
+	s.t.Helper()
+	warning := `msg="ask an App Node for a certificate" domain=` + host + " "
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if asked := strings.Count(s.notifyLog.String(), warning); asked >= n {
+			return
+		} else if time.Now().After(deadline) {
+			s.t.Fatalf("Pantalan asked for %s's certificate %d times within 5s, want at least %d", host, asked, n)
 		}
 	}
-	time.Sleep(10 * time.Millisecond)
-	return agent.certs.timesAsked()
+}
+
+func (s *seam) wantOnlyCertificateRetryIn(delay time.Duration) {
+	s.t.Helper()
+	c := s.clock
+	c.waitForTimer(s.t)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.timers) != 1 {
+		s.t.Fatalf("pending timers = %d, want one certificate retry", len(c.timers))
+	}
+	if got := c.timers[0].at.Sub(c.now); got != delay {
+		s.t.Fatalf("certificate retry is due in %s, want %s", got, delay)
+	}
 }
 
 func TestAnAppNodeThatCantBeAskedIsAskedAgainOnceAtATime(t *testing.T) {
@@ -133,28 +148,24 @@ func TestAnAppNodeThatCantBeAskedIsAskedAgainOnceAtATime(t *testing.T) {
 		s, app, agent := withAppNodeToStick(t)
 		defer cantBeAsked(agent)()
 		s.mustAddDomain(app, host)
+		s.wantOnlyCertificateRetryIn(firstRetryDelay)
+
 		agent.cut()
 		agent.reconnect()
-		settledAsks(t, agent, 2)
+		s.waitForCertificateAsks(host, 2)
+		s.wantOnlyCertificateRetryIn(firstRetryDelay)
+
 		s.clock.advance(firstRetryDelay)
-		asked := settledAsks(t, agent, 3)
-
-		s.clock.advance(firstRetryDelay) // when a second retry, set on connecting, would be due
-
-		time.Sleep(10 * time.Millisecond)
-		if got := agent.certs.timesAsked(); got != asked {
-			t.Errorf("node-b was asked %d more times 10 minutes in, want none before the next retry, 15 minutes in", got-asked)
-		}
+		s.wantOnlyCertificateRetryIn(2 * firstRetryDelay)
 	})
 
 	t.Run("once it answers, a failed request waits the first retry delay", func(t *testing.T) {
 		s, app, agent := withAppNodeToStick(t)
 		answer := cantBeAsked(agent)
 		s.mustAddDomain(app, host)
-		s.clock.waitForTimer(t)
-		s.clock.advance(firstRetryDelay) // asked again, in vain: next in 10 minutes
-		settledAsks(t, agent, 2)
-		s.clock.waitForTimer(t)
+		s.wantOnlyCertificateRetryIn(firstRetryDelay)
+		s.clock.advance(firstRetryDelay)
+		s.wantOnlyCertificateRetryIn(2 * firstRetryDelay)
 
 		answer()
 		s.clock.advance(2 * firstRetryDelay)

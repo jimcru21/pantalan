@@ -73,7 +73,7 @@ Something the Admin deploys from one **Source**, served at its **Domains** if it
 _Avoid_: Service, application
 
 **Backup**:
-A copy of one **Database**'s data taken at one moment and kept by Pantalan, either by the daily schedule or when the **Admin** asks. The Admin can download it or restore it into the Database it came from, which replaces that Database's current data. A Redis Database has no Backups.
+A copy of one **Database**'s data taken at one moment, kept on the **Node** Pantalan is installed on or in an S3 bucket. The **Admin** can download or restore local Backups from the **Dashboard**, and can retrieve S3 Backups from their bucket. A Redis Database has no Backups.
 _Avoid_: Snapshot, dump, export
 
 **Database**:

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/deploy"
+	"github.com/pantalan/pantalan/internal/backupstorage"
 	"github.com/pantalan/pantalan/internal/build"
 	"github.com/pantalan/pantalan/internal/cloudflare"
 	"github.com/pantalan/pantalan/internal/config"
@@ -215,6 +216,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Now:              world.now,
 		DataDir:          cfg.DataDir,
 		BackupDir:        filepath.Join(cfg.DataDir, "backups"),
+		BackupUpload:     backupstorage.Upload,
 		Files:            web.Dist(),
 		Hostname:         hostname,
 		AdminToken:       cfg.AdminToken,

@@ -280,13 +280,11 @@ type DatabaseRepository interface {
 	// CreateBackup returns domain.ErrNotFound when there is no Database
 	// with b.DatabaseID. DeleteDatabase deletes the Database's Backups.
 	CreateBackup(ctx context.Context, b domain.Backup) error
-	// FinishBackup records the Backup's end: its state, size and, for
-	// failed, why. It returns domain.ErrNotFound when there is no such
-	// Backup.
-	FinishBackup(ctx context.Context, id string, state domain.BackupState, size int64, reason string) error
-	// FailRunningBackups records every running Backup as failed, for
-	// reason.
-	FailRunningBackups(ctx context.Context, reason string) error
+	// ConfirmBackupUpload persists the successful upload before local cleanup.
+	ConfirmBackupUpload(ctx context.Context, id, key string, size int64) error
+	// FinishBackup persists the outcome, including any staging file kept.
+	FinishBackup(ctx context.Context, b domain.Backup) error
+	RunningBackups(ctx context.Context) ([]domain.Backup, error)
 	// DeleteBackup returns domain.ErrNotFound when there is no such
 	// Backup.
 	DeleteBackup(ctx context.Context, id string) error

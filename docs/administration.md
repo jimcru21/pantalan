@@ -647,17 +647,80 @@ configuration, and `ssh_to_open` lists which SSH ports it would open.
 The Dashboard reads again after a change and when the tab regains focus,
 without polling. Neither switch direction makes a Notification.
 
+## Database Backup destination
+
+By default, Pantalan keeps Database Backups on the Node where it is
+installed. In **Settings → Backup destination**, set up one S3-compatible
+destination for new manual, scheduled, and before-restore Backups. Removing
+the destination switches new Backups back to local storage. Neither change
+moves existing Backups; completed local Backups still support Dashboard
+download and restore.
+
+1. Create a private bucket. Give Pantalan its own credentials, scoped to
+   upload objects and abort multipart uploads in that bucket. Use separate
+   read credentials for retrieval if your provider supports that split.
+2. Choose a provider and enter the bucket name, HTTPS endpoint (without the
+   bucket name or a path), signing region, and both keys.
+   - **UpCloud Object Storage:** copy the S3 endpoint from the instance's
+     Overview. Use `us-east-1` if no signing region is specified.
+     See [UpCloud's S3 client guide](https://upcloud.com/docs/guides/connecting-to-an-object-storage-instance).
+   - **Hetzner Object Storage:** use the bucket's location code as the signing
+     region and use its matching endpoint, e.g. `fsn1` and
+     `https://fsn1.your-objectstorage.com`.
+     See [Hetzner's S3 client guide](https://docs.hetzner.com/storage/object-storage/getting-started/using-s3-api-tools/).
+   - **Custom:** use your provider's HTTPS endpoint and signing region. The
+     endpoint must accept path-style S3 requests and have a TLS certificate
+     trusted by the Node.
+3. Take a manual Backup and confirm you can retrieve it before relying on
+   scheduled Backups. Saving the settings does not test the credentials.
+
+An S3 Backup needs enough free disk space on the Node where Pantalan is
+installed for the full staged file, even when the Database runs on an added
+App Node. Pantalan validates the file before uploading and removes it only
+after a confirmed upload. If the upload is not confirmed, the failed Backup
+row shows the local file's path when a validated file is recoverable. Copy it
+from the Node before choosing **Discard file** to delete it and its record.
+If cleanup fails after a successful upload, the Backup still shows as
+done, with a separate warning and the leftover file's path.
+
+**Retrieve a completed S3 Backup manually.** Use the bucket and object key on
+its Backup row and download that exact object in the provider console. With
+the AWS CLI, configure a profile with read access and path-style addressing,
+then use:
+
+```sh
+aws --profile backup-read --endpoint-url "$ENDPOINT" --region "$REGION" \
+  s3 cp "s3://$BUCKET/$OBJECT_KEY" ./
+```
+
+Use the original endpoint and signing region shown on the Backup row, not
+the current settings if they changed. Older S3 Backups show only the bucket
+and object key; look up the original endpoint and region with your provider.
+PostgreSQL Backups are custom
+format (`.dump`, readable with `pg_restore --list`); MariaDB Backups are
+gzipped SQL (`.sql.gz`, check with `gzip -t`). The Dashboard cannot download
+or restore S3 Backups, including on a fresh Pantalan installation.
+
+Set bucket lifecycle rules to expire old S3 objects and, where supported,
+abort incomplete multipart uploads. Configure encryption on the bucket if
+needed. Deleting a Backup record does not delete the object. Pantalan's
+scheduled retention count only controls local Backups.
+
+In the API, use `GET`, `PUT`, or `DELETE /api/v1/backup-destination`.
+`PUT` takes `provider` (`upcloud`, `hetzner`, or `custom`), `endpoint`,
+`bucket`, `region`, `access_key`, and `secret_key`. Responses contain the
+destination metadata (or `null`), never the keys.
+
 ## Secrets on the Node
 
 `$PANTALAN_DATA_DIR/pantalan.db` holds secrets in plain text: every App's env
-vars, each Database's passwords (MariaDB's root one too), and each GitHub
-Connection's private key and webhook secret. `$PANTALAN_DATA_DIR/backups`
-holds every Database's Backups, its data unencrypted. So do its
-`pantalan.db.bak-*` copies, the snapshots taken before each schema upgrade.
-The service creates them readable by its own user only; keep it that way, and
-treat any copy or backup of these files as you would the secrets themselves.
-The API and the Dashboard never show a Connection's private key or webhook
-secret.
+vars, each Database's passwords (MariaDB's root one too), each GitHub
+Connection's private key and webhook secret, and the S3 Backup destination's
+credentials. The `pantalan.db.bak-*` copies taken before each schema upgrade
+hold the same secrets. `$PANTALAN_DATA_DIR/backups` holds local Backups and
+S3 staging files, also unencrypted. Protect these files and any copies as
+you would the secrets themselves. The API and Dashboard never show a
+Connection's private key or webhook secret or saved S3 credentials.
 
 ## Databases' admin tools
 
