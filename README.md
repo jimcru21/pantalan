@@ -265,7 +265,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps/{id}/env` | An app's env vars, as dotenv text: `{"env": "KEY=value\n..."}`, sorted by name. The only response with env values |
 | `PUT` | `/apps/{id}/env` | Replace an app's env vars (`{"env": "<dotenv text>"}`; blank and `#` lines ignored, a bad line refused with its line number). Takes effect on the next Deployment; it doesn't start one |
 | `GET` | `/apps/{id}/deployments` | List an app's Deployments |
-| `POST` | `/apps/{id}/deployments` | Deploy (body optional: `{"ref": "..."}`) |
+| `POST` | `/apps/{id}/deployments` | Deploy (optional `ref` and boolean `no_cache`). `no_cache: true` reruns build steps for this Git Deployment only, without clearing package caches or forcing base Image pulls; Image Apps reject it (`400`) |
 | `GET` | `/apps/{id}/deployments/{deployment-id}` | One Deployment: its ref, commit, image, timing, status and error |
 | `POST` | `/apps/{id}/deployments/{deployment-id}/redeploy` | Roll back: a new Deployment of that Deployment's commit (`409` if it never resolved one) |
 | `POST` | `/apps/{id}/deployments/{deployment-id}/cancel` | Cancel a queued or building Deployment, answering with it once it has ended `cancelled` (`409` once it is starting or has ended) |

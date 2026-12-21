@@ -112,7 +112,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 // Start records a queued deployment of ref (the app's branch when empty) and
 // hands it to the scheduler. An Image App deploys its Image, or with a
 // ref "sha256:<hex>", that digest of its Image's repository.
-func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deployment, error) {
+func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
 	app, err := d.deps.Apps.GetApp(ctx, appID)
@@ -123,6 +123,9 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 		return domain.Deployment{}, errNodeMovePending
 	}
 	if app.BuildType == domain.BuildImage {
+		if noCache {
+			return domain.Deployment{}, domain.InvalidField("no_cache", "no_cache is only available for Git Apps")
+		}
 		switch {
 		case ref == "":
 			ref = app.Image
@@ -136,7 +139,7 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 		ref = app.Branch
 	}
 	return d.enqueue(ctx, domain.Deployment{
-		AppID: app.ID, Ref: ref,
+		AppID: app.ID, Ref: ref, NoCache: noCache,
 		BuildType: app.BuildType, RepoURL: app.RepoURL,
 		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
 	})
@@ -266,40 +269,13 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.startingNow(ctx, dep); err != nil {
 		return err
 	}
-	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
+	before := turns.Worked()
+	err = d.start(ctx, rt, app, dep, logs)
+	logPhaseTime(logs, "start", turns.Worked()-before)
 	if err != nil {
-		return err
-	}
-	if err := d.deps.Private.Prepare(ctx, node.ID, app.ProjectID); err != nil {
-		return err
-	}
-	// Every container is told its port, unless the App's env vars say.
-	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
-	maps.Copy(env, app.Env)
-	alias := domain.InternalName(app.Name)
-	if dep.MoveNodeID != "" {
-		// The destination's relay still owns the Internal name until cutover.
-		alias = containerName(app.ID, dep.ID)
-	}
-	ctr, err := rt.Start(ctx, ContainerSpec{
-		Name:    containerName(app.ID, dep.ID),
-		Image:   dep.Image,
-		Port:    dep.Port,
-		Env:     env,
-		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
-		Network: network,
-		Alias:   alias,
-		Mounts:  mounts(app),
-		CPUs:    cpuLimit(app),
-		Memory:  memoryLimit(app),
-	})
-	if err != nil {
-		return fmt.Errorf("start container: %w", err)
-	}
-	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
-
-	if err := d.healthy(ctx, rt, app.ID, *dep, logs); err != nil {
-		d.removeContainer(ctx, rt, ctr.ID)
+		if dep.ContainerID != "" {
+			d.removeContainer(ctx, rt, dep.ContainerID)
+		}
 		return err
 	}
 
@@ -308,7 +284,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if dep.MoveNodeID != "" {
 		hostnames, app, err = d.cutOverMove(ctx, rt, app, dep, previous)
 		if err != nil {
-			d.removeContainer(ctx, rt, ctr.ID)
+			d.removeContainer(ctx, rt, dep.ContainerID)
 			return err
 		}
 	} else {
@@ -348,6 +324,42 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	}
 	d.dropRemovedVolumes(ctx, rt, started)
 	return nil
+}
+
+// start creates the container and waits until it is ready for cutover.
+func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := d.deps.Private.Prepare(ctx, dep.NodeID, app.ProjectID); err != nil {
+		return err
+	}
+	// Every container is told its port, unless the App's env vars say.
+	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
+	maps.Copy(env, app.Env)
+	alias := domain.InternalName(app.Name)
+	if dep.MoveNodeID != "" {
+		// The destination's relay still owns the Internal name until cutover.
+		alias = containerName(app.ID, dep.ID)
+	}
+	ctr, err := rt.Start(ctx, ContainerSpec{
+		Name:    containerName(app.ID, dep.ID),
+		Image:   dep.Image,
+		Port:    dep.Port,
+		Env:     env,
+		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
+		Network: network,
+		Alias:   alias,
+		Mounts:  mounts(app),
+		CPUs:    cpuLimit(app),
+		Memory:  memoryLimit(app),
+	})
+	if err != nil {
+		return fmt.Errorf("start container: %w", err)
+	}
+	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
+	return d.healthy(ctx, rt, app.ID, *dep, logs)
 }
 
 // takeUp reads dep again, as it may have been cancelled while it waited
@@ -456,11 +468,13 @@ func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Dep
 	} else if err = turns.AppNode(ctx, node); err == nil {
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
-		var digest string
-		if digest, err = rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs); err == nil {
+		before := turns.Worked()
+		digest, pullErr := rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
+		logPhaseTime(logs, "pull", turns.Worked()-before)
+		if pullErr == nil {
 			dep.Commit, pulled = digest, true
 		} else {
-			err = fmt.Errorf("pull: %w", err)
+			err = fmt.Errorf("pull: %w", pullErr)
 		}
 	}
 	if err != nil && context.Cause(ctx) == errBuildLimit {
@@ -549,7 +563,9 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	}()
 
 	fmt.Fprintf(logs, "==> fetching %s at %s\n", dep.RepoURL, dep.Ref)
+	before := turns.Worked()
 	commit, err := d.fetch(ctx, dep.RepoURL, dep.Ref, dir)
+	logPhaseTime(logs, "fetch", turns.Worked()-before)
 	if err != nil {
 		return false, fmt.Errorf("fetch source: %w", err)
 	}
@@ -558,18 +574,21 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 
 	fmt.Fprintf(logs, "==> building %s (%s) with %s\n", dep.Image, commit, dep.BuildType)
 	req := BuildRequest{
-		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env,
+		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env, NoCache: dep.NoCache,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
 		Node: node, Runtime: rt, turns: turns, pulled: func() { pulled = true },
 	}
-	before := turns.Worked()
+	before = turns.Worked()
 	err = builder.Build(ctx, req)
-	took := turns.Worked() - before
-	fmt.Fprintf(logs, "==> the build took %s\n", took.Round(100*time.Millisecond))
+	logPhaseTime(logs, "build", turns.Worked()-before)
 	if err != nil {
 		return false, fmt.Errorf("build: %w", err)
 	}
 	return pulled, nil
+}
+
+func logPhaseTime(logs io.Writer, phase string, elapsed time.Duration) {
+	fmt.Fprintf(logs, "==> the %s took %s\n", phase, elapsed.Round(100*time.Millisecond))
 }
 
 // fetch checks out ref of repoURL into dir. A GitHub repo whose owner

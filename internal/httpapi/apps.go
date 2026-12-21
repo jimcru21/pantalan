@@ -199,16 +199,32 @@ func (h *handler) getDeployment(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, dep)
 }
 
-// deploy queues a deployment. The body is optional: {"ref": "<branch|tag|sha>"}.
+// deployNoCache defaults to false when omitted, but an explicit value must be a boolean.
+type deployNoCache bool
+
+func (b *deployNoCache) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case "true":
+		*b = true
+	case "false":
+		*b = false
+	default:
+		return domain.InvalidField("no_cache", "no_cache must be true or false")
+	}
+	return nil
+}
+
+// deploy queues a Deployment, optionally overriding the ref or bypassing build cache.
 func (h *handler) deploy(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Ref string `json:"ref"`
+		Ref     string        `json:"ref"`
+		NoCache deployNoCache `json:"no_cache"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
 		h.writeError(w, err)
 		return
 	}
-	dep, err := h.deps.Deployer.Start(r.Context(), r.PathValue("id"), req.Ref)
+	dep, err := h.deps.Deployer.Start(r.Context(), r.PathValue("id"), req.Ref, bool(req.NoCache))
 	if err != nil {
 		h.writeError(w, err)
 		return

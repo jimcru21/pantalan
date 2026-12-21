@@ -53,7 +53,7 @@ export function deploymentsServer(
     [`GET ${base}/stats`]: () =>
       json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20 }),
     [`POST ${base}/deployments`]: async (req) => {
-      const text = await req.text();
+      const text = await req.clone().text();
       const ref = (text && (JSON.parse(text) as { ref?: string }).ref) || app.branch;
       return deploy(ref);
     },

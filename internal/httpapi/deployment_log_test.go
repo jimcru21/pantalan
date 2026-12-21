@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +46,31 @@ func logText(t *testing.T, es *eventStream) (text, lastID, done string) {
 	}
 }
 
+func assertPhaseTimings(t *testing.T, log string, want ...string) {
+	t.Helper()
+	var got []string
+	for line := range strings.SplitSeq(log, "\n") {
+		phase, ok := strings.CutPrefix(line, "==> the ")
+		if !ok {
+			continue
+		}
+		phase, duration, ok := strings.Cut(phase, " took ")
+		if !ok {
+			continue
+		}
+		switch phase {
+		case "fetch", "build", "pull", "start":
+			got = append(got, phase)
+			if elapsed, err := time.ParseDuration(duration); err != nil || elapsed < 0 {
+				t.Errorf("%s timing is not a nonnegative duration: %q", phase, line)
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Deployment Log timings = %v, want %v:\n%s", got, want, log)
+	}
+}
+
 func TestAFinishedDeploymentsLogStreamsInFullThenDone(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")
@@ -52,7 +78,10 @@ func TestAFinishedDeploymentsLogStreamsInFullThenDone(t *testing.T) {
 	dep := s.deploy(app, "")
 	s.runQueued()
 	whole := s.plainLog(app, dep)
-	if !strings.Contains(whole, "step 2/2: COPY . .\n") || !strings.HasSuffix(whole, "==> live at web.example.test\n") {
+	assertPhaseTimings(t, whole, "fetch", "build", "start")
+	inOrder(t, whole, "==> fetching", "==> the fetch took", "==> building", "step 2/2: COPY . .\n",
+		"==> the build took", "==> waiting for", "==> the start took", "==> live at web.example.test\n")
+	if !strings.HasSuffix(whole, "==> live at web.example.test\n") {
 		t.Fatalf("plain-text log = %q, want the build's output through go-live", whole)
 	}
 
@@ -99,7 +128,8 @@ func TestARunningDeploymentsLogStreamsAsItIsWritten(t *testing.T) {
 	ran := s.runQueuedInBackground()
 	log := builds.started(t)
 
-	textUntil(t, es, "==> building")
+	text, _ := textUntil(t, es, "==> building")
+	assertPhaseTimings(t, text, "fetch")
 	fmt.Fprint(log, "step 1/2: FROM alpine\n")
 	textUntil(t, es, "step 1/2: FROM alpine\n")
 	fmt.Fprint(log, "step 2/2: COPY ") // the rest of the line is still to come
@@ -111,6 +141,7 @@ func TestARunningDeploymentsLogStreamsAsItIsWritten(t *testing.T) {
 	<-ran
 
 	text, _, done := logText(t, es)
+	assertPhaseTimings(t, text, "build", "start")
 	if !strings.HasSuffix(text, "==> live at web.example.test\n") || done != "live" {
 		t.Errorf("rest of the stream = %q then done %q, want go-live then done live", text, done)
 	}
@@ -322,6 +353,7 @@ func TestAFailedDeploymentsLogEndsWithDoneFailed(t *testing.T) {
 	es := s.stream(logPath(app, dep)+"/stream", withToken(adminToken))
 	text, _, done := logText(t, es)
 
+	assertPhaseTimings(t, text, "fetch", "build")
 	if !strings.HasSuffix(text, "==> deployment failed: build: exit status 1\n") {
 		t.Errorf("streamed log = %q, want it to end saying why the Deployment failed", text)
 	}
@@ -329,6 +361,20 @@ func TestAFailedDeploymentsLogEndsWithDoneFailed(t *testing.T) {
 		t.Errorf("done = %q, want failed", done)
 	}
 	es.ended()
+}
+
+func TestAFailedGitFetchLogsOnlyTheFetchTiming(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	dep := s.deploy(app, unfetchableRef)
+	s.runQueued()
+
+	if got := s.deploymentStatus(app, dep); got != "failed" {
+		t.Errorf("Deployment = %s, want failed", got)
+	}
+	log := s.plainLog(app, dep)
+	assertPhaseTimings(t, log, "fetch")
+	inOrder(t, log, "==> fetching", "==> the fetch took", "==> deployment failed: fetch source:")
 }
 
 func TestTheDeploymentLogHasItsColourCodesStripped(t *testing.T) {

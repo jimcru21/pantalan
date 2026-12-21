@@ -26,7 +26,7 @@ func TestABuildCutShortByShutdownIsRecordedAsInterrupted(t *testing.T) {
 	defer stop()
 	h.builder = stoppedBuilder{stop}
 	h.wire()
-	dep, err := h.deployer.Start(context.Background(), app.ID, "")
+	dep, err := h.deployer.Start(context.Background(), app.ID, "", false)
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}

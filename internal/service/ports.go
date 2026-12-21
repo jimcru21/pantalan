@@ -376,6 +376,7 @@ type BuildRequest struct {
 	DockerContext  string
 	BuildStage     string
 	Env            map[string]string
+	NoCache        bool
 	// Node is the App Node the image is for, and Runtime its Docker: a
 	// build on the Build Node has it pulled there.
 	Node    domain.Node

@@ -170,6 +170,50 @@ func TestABuilderOnThePinnedImageOrNotYetRunningIsLeftAlone(t *testing.T) {
 // to the registry its name is in, over plain HTTP, never loaded.
 const pushes = "--output type=registry,registry.insecure=true"
 
+func TestBuildCacheBypassFlagsOnAppAndBuildNodes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		builder service.Builder
+		command string
+		onNode  bool
+	}{
+		{"Dockerfile on App Node", Dockerfile{}, "build ", false},
+		{"Dockerfile on Build Node", Dockerfile{On: &BuildNode{Socket: buildNodeSocket}}, "build ", true},
+		{"Railpack on App Node", Railpack{}, "buildx build ", false},
+		{"Railpack on Build Node", Railpack{On: &BuildNode{Socket: buildNodeSocket}}, "buildx build ", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := fakeTools(t, "0.46.0")
+			src := t.TempDir()
+			if err := os.WriteFile(filepath.Join(src, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			image := "pantalan/app:1"
+			prefix := "BUILDX_BUILDER= "
+			var wantSetup []string
+			if tc.onNode {
+				image = Registry + "/" + image
+				prefix = "BUILDX_BUILDER=pantalan-build-node "
+				wantSetup = pointsAtTheBuildNode
+			}
+			if err := tc.builder.Build(t.Context(), service.BuildRequest{
+				AppID: "app", Dir: src, Image: image, Logs: &bytes.Buffer{}, NoCache: true,
+			}); err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			calls := lines(t, filepath.Join(dir, "docker.calls"))
+			if len(calls) != len(wantSetup)+1 || !slices.Equal(calls[:len(wantSetup)], wantSetup) {
+				t.Fatalf("docker calls = %q, want only expected setup and one build", calls)
+			}
+			args := lines(t, filepath.Join(dir, "docker.args"))
+			if !strings.HasPrefix(calls[len(wantSetup)], prefix+tc.command) ||
+				!slices.Contains(args, "--no-cache") || slices.Contains(args, "--pull") {
+				t.Errorf("docker calls = %q, want --no-cache and no --pull on the build command", calls)
+			}
+		})
+	}
+}
+
 func TestDockerfileBuildsOnTheBuildNodePushTheirImageToItsRegistryThroughItsBuilder(t *testing.T) {
 	dir := fakeTools(t, "dev")
 	src := t.TempDir()

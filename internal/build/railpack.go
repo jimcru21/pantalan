@@ -62,6 +62,9 @@ func (r Railpack) Build(ctx context.Context, req service.BuildRequest) error {
 		"--build-arg", "BUILDKIT_SYNTAX=" + frontend,
 		"--build-arg", "secrets-hash=" + s.hash,
 		"--build-arg", "cache-key=" + req.AppID}, s.args...)
+	if req.NoCache {
+		args = append(args, "--no-cache")
+	}
 	args = append(args, "--tag", req.Image)
 	buildEnv := os.Environ()
 	if r.On != nil {

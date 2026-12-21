@@ -10,8 +10,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { Page } from "@playwright/test";
-import type { Deployment, Project } from "../src/api/generated/domain";
+import type { APIRequestContext, Page } from "@playwright/test";
+import type { Deployment, Node, Project } from "../src/api/generated/domain";
 import type { App } from "../src/api/generated/httpapi";
 import { expect, test } from "./fixtures";
 
@@ -19,15 +19,16 @@ const run = promisify(execFile);
 
 // The smoke App: a web server that answers on its port, so it goes live,
 // after a line on stdout and one on stderr for its App Log.
-const dockerfile = `FROM busybox:latest
-RUN echo "building the smoke App" && echo smoke > /tmp/index.html
+const dockerfile = (scope: string) => `FROM busybox:latest
+RUN echo "building the smoke App ${scope}" && echo smoke > /tmp/index.html && od -An -tx1 -N16 /dev/urandom | tr -cd '0-9a-f' > /tmp/build-marker
 CMD ["sh", "-c", "echo 'the smoke App on stdout'; echo 'the smoke App on stderr' >&2; exec httpd -f -p 8080 -h /tmp"]
 `;
 
 /** A git repository with the smoke App's Dockerfile committed on main. */
 async function smokeRepo(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "pantalan-smoke-repo-"));
-  await writeFile(join(dir, "Dockerfile"), dockerfile);
+  // Isolate this run's layer from older smoke runs without invalidating the repeat.
+  await writeFile(join(dir, "Dockerfile"), dockerfile(randomBytes(8).toString("hex")));
   const git = (...args: string[]) => run("git", ["-C", dir, ...args]);
   await git("init", "--quiet", "--initial-branch=main");
   await git("add", "Dockerfile");
@@ -76,9 +77,34 @@ async function signIn(page: Page, admin: { username: string; password: string })
   }
 }
 
+async function buildMarker(api: APIRequestContext, hostname: string) {
+  const marker = await api.get(`${process.env.PANTALAN_SMOKE_PROXY_URL}/build-marker`, {
+    headers: { Host: hostname },
+  });
+  const value = await marker.text();
+  expect(marker.status(), value).toBe(200);
+  expect(value).toMatch(/^[a-f0-9]{32}$/);
+  return value;
+}
+
+async function deployFromDashboard(page: Page, app: string, name: string) {
+  const queued = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === `/api/v1/apps/${app}/deployments` &&
+      r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name, exact: true }).click();
+  const response = await queued;
+  expect(response.status(), await response.text()).toBe(202);
+  return (await response.json()) as Deployment;
+}
+
 test.describe("the Deployment Log", () => {
   let repo = "";
   let deployed: Deployment | undefined;
+  let hostname = "";
+  let warmMarker = "";
+  let buildNodeName = "";
 
   test.beforeAll(async () => {
     const docker = await run("docker", ["version"]).then(
@@ -132,12 +158,17 @@ test.describe("the Deployment Log", () => {
     });
     expect(created.status(), await created.text()).toBe(201);
     const app = (await created.json()) as App;
-    const hostname = `smoke-${randomBytes(4).toString("hex")}.test`;
-    const domain = await api.post(`/api/v1/apps/${app.id}/domains`, { data: { hostname } });
+    hostname = `smoke-${randomBytes(4).toString("hex")}.test`;
+    const domain = await api.post(`/api/v1/apps/${app.id}/domains`, {
+      data: { hostname, certificate_authority: "none" },
+    });
     expect(domain.status(), await domain.text()).toBe(201);
     const queued = await api.post(`/api/v1/apps/${app.id}/deployments`);
     expect(queued.status(), await queued.text()).toBe(202);
     deployed = (await queued.json()) as Deployment;
+    const node = await api.get("/api/v1/nodes/node");
+    expect(node.status(), await node.text()).toBe(200);
+    buildNodeName = ((await node.json()) as Node).name;
 
     // A deep link, signed out: sign in, and land on it.
     await openDeploymentPage(page, `/apps/${app.id}/deployments/${deployed.id}`);
@@ -146,6 +177,9 @@ test.describe("the Deployment Log", () => {
 
     const log = page.getByRole("log", { name: "Deployment Log" });
     await expect(log).toContainText(`==> fetching ${repo} at main`);
+    await expect(log).toContainText(
+      `==> building on the App Node ${buildNodeName} (cached build layers: allowed)`,
+    );
     await expect(log).toContainText("building the smoke App", { timeout: 150_000 });
     await expect(log).toContainText(`==> live at ${hostname}`, { timeout: 150_000 });
     await expect(log).toContainText("End of the log.");
@@ -153,19 +187,31 @@ test.describe("the Deployment Log", () => {
       "Live",
     );
 
-    // The plain-text log is the same output, whole.
+    // The plain-text log includes the same timings and go-live line as the stream.
     const whole = await page.request.get(`/api/v1/apps/${app.id}/deployments/${deployed.id}/log`);
     expect(whole.headers()["content-type"]).toBe("text/plain; charset=utf-8");
-    expect(await whole.text()).toContain(`==> live at ${hostname}\n`);
+    const text = await whole.text();
+    for (const phase of ["fetch", "build", "start"]) {
+      const timing = new RegExp(`^==> the ${phase} took (?:\\d+(?:\\.\\d+)?(?:h|ms|m|s))+$`, "m");
+      await expect(log).toContainText(timing);
+      expect(text).toMatch(timing);
+    }
+    expect(text).toContain(`==> live at ${hostname}\n`);
+    warmMarker = await buildMarker(api, hostname);
   });
 
-  test("then the App's page follows its App Log, to the next Deployment", async ({
+  test("then the App follows its App Log and can deploy with or without cache", async ({
     page,
     admin,
+    api,
   }) => {
-    test.skip(deployed === undefined, "the Deployment didn't go live");
+    if (!deployed || !warmMarker) {
+      test.skip(true, "the first Deployment did not warm the build layer");
+      return;
+    }
     test.setTimeout(120_000);
-    await openDeploymentPage(page, `/apps/${deployed?.app_id}`);
+    const app = deployed.app_id;
+    await openDeploymentPage(page, `/apps/${app}`);
     await signIn(page, admin);
 
     const log = page.getByRole("log", { name: "App Log" });
@@ -173,13 +219,45 @@ test.describe("the Deployment Log", () => {
     await expect(log).toContainText("the smoke App on stderr");
 
     // A new Deployment replaces the container the log follows.
-    await page.getByRole("button", { name: "Deploy" }).click();
+    const repeat = await deployFromDashboard(page, app, "Deploy");
     const region = page.getByRole("region", { name: "App Log" });
     await expect(region).toContainText("A new Deployment replaced the container", {
       timeout: 100_000,
     });
     await page.getByRole("button", { name: "Follow the new Deployment" }).click();
     await expect(log).toContainText("the smoke App on stdout");
+    const path = `/api/v1/apps/${app}/deployments`;
+    const read = async (id: string) => {
+      const response = await api.get(`${path}/${id}`);
+      expect(response.status(), await response.text()).toBe(200);
+      return (await response.json()) as Deployment;
+    };
+    const revision = (await read(deployed.id)).commit;
+    expect((await read(repeat.id)).commit).toBe(revision);
+    expect(await buildMarker(api, hostname)).toBe(warmMarker);
+
+    await expect(
+      page.getByRole("button", { name: "Deploy without cache" }),
+    ).toHaveAccessibleDescription(
+      /package caches may still be reused; base images aren’t force-pulled/i,
+    );
+    const bypass = await deployFromDashboard(page, app, "Deploy without cache");
+    await openDeploymentPage(page, `/apps/${app}/deployments/${bypass.id}`);
+    const buildLog = page.getByRole("log", { name: "Deployment Log" });
+    const mode = `==> building on the App Node ${buildNodeName} (cached build layers: bypassed)`;
+    await expect(buildLog).toContainText(mode);
+    await expect(buildLog).toContainText(`==> live at ${hostname}`);
+    await expect(buildLog).toContainText("End of the log.");
+    expect((await read(bypass.id)).commit).toBe(revision);
+    const whole = await page.request.get(`${path}/${bypass.id}/log`);
+    expect(whole.headers()["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(await whole.text()).toContain(`${mode}\n`);
+    const freshMarker = await buildMarker(api, hostname);
+    expect(freshMarker).not.toBe(warmMarker);
+    await test.info().attach("build layer evidence", {
+      body: JSON.stringify({ revision, normalMarker: warmMarker, bypassMarker: freshMarker, mode }),
+      contentType: "application/json",
+    });
   });
 
   test("changes Project private access without changing Domain Serving", async ({

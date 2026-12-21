@@ -12,7 +12,7 @@ import (
 )
 
 const deploymentColumns = `id, app_id, ref, commit_sha, image, build_type, repo_url, dockerfile_path, docker_context, build_stage,
-	container_id, upstream, port, status, error, created_at, started_at, finished_at, node_id, move_node_id`
+	container_id, upstream, port, status, error, created_at, started_at, finished_at, node_id, move_node_id, no_cache`
 
 // SaveDeployment inserts or replaces a deployment by ID. It updates in place
 // rather than using INSERT OR REPLACE, which deletes the old row first.
@@ -25,7 +25,7 @@ func saveDeployment(ctx context.Context, db interface {
 }, dep domain.Deployment) error {
 	startedAt, finishedAt := optionalTime(dep.StartedAt), optionalTime(dep.FinishedAt)
 	res, err := db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentColumns+`)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?20
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?20, ?
 		WHERE ?14 != 'queued' OR ?20 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?20 AND role = 'app' AND state = 'ready')
 		ON CONFLICT (id) DO UPDATE SET
 			app_id = excluded.app_id, ref = excluded.ref, commit_sha = excluded.commit_sha,
@@ -33,10 +33,10 @@ func saveDeployment(ctx context.Context, db interface {
 			dockerfile_path = excluded.dockerfile_path, docker_context = excluded.docker_context,
 			build_stage = excluded.build_stage, container_id = excluded.container_id, upstream = excluded.upstream, port = excluded.port,
 			status = excluded.status, error = excluded.error, created_at = excluded.created_at,
-			started_at = excluded.started_at, finished_at = excluded.finished_at, node_id = excluded.node_id`,
+			started_at = excluded.started_at, finished_at = excluded.finished_at, node_id = excluded.node_id, no_cache = excluded.no_cache`,
 		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image,
 		string(dep.BuildType), dep.RepoURL, dep.DockerfilePath, dep.DockerContext, dep.BuildStage, dep.ContainerID, dep.Upstream, dep.Port,
-		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt, dep.NodeID, dep.MoveNodeID)
+		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt, dep.NodeID, dep.MoveNodeID, dep.NoCache)
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func scanDeployment(row scanner, extra ...any) (domain.Deployment, error) {
 	const extraColumns = 3
 	dest := [...]any{&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, &dep.MoveNodeID, nil, nil, nil}
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, &dep.MoveNodeID, &dep.NoCache, nil, nil, nil}
 	if err := row.Scan(append(dest[:len(dest)-extraColumns], extra...)...); err != nil {
 		return domain.Deployment{}, err
 	}

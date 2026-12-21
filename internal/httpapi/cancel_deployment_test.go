@@ -23,6 +23,7 @@ func TestCancellingABuildingDeploymentEndsItCancelledAndTheNextAppsDeploymentSta
 	dep, nextDep := s.deploy(app, ""), s.deploy(next, "")
 	done := s.runQueuedInBackground() // one worker: next waits for shop
 	held.started(t)
+	assertPhaseTimings(t, s.plainLog(app, dep), "fetch")
 
 	got := s.cancelDeployment(app, dep)
 
@@ -38,7 +39,10 @@ func TestCancellingABuildingDeploymentEndsItCancelledAndTheNextAppsDeploymentSta
 	if got := s.deploymentError(app, dep); got != "" {
 		t.Errorf("the cancelled Deployment's error = %q, want none", got)
 	}
-	if lines := strings.Split(strings.TrimSpace(s.plainLog(app, dep)), "\n"); lines[len(lines)-1] != "==> cancelled by the Admin" {
+	log := s.plainLog(app, dep)
+	assertPhaseTimings(t, log, "fetch", "build")
+	inOrder(t, log, "==> the build took", "==> cancelled by the Admin")
+	if lines := strings.Split(strings.TrimSpace(log), "\n"); lines[len(lines)-1] != "==> cancelled by the Admin" {
 		t.Errorf("the Deployment Log ends %q, want ==> cancelled by the Admin", lines[len(lines)-1])
 	}
 	if n := s.listNotifications(); len(n) != 0 {

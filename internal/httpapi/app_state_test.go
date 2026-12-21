@@ -144,9 +144,10 @@ func TestNoAppResponseCarriesItsRunState(t *testing.T) {
 // through it, counting every read.
 type countedDeployments struct {
 	*sqlite.Store
-	reads        atomic.Int64
-	historyReads atomic.Int64
-	failPolling  atomic.Bool
+	reads            atomic.Int64
+	historyReads     atomic.Int64
+	failPolling      atomic.Bool
+	failFirstNodeGet atomic.Bool
 	// afterProjectRead, when set, runs once, just after the next Project
 	// read: a test's way in to a request under way.
 	afterProjectRead atomic.Pointer[func()]
@@ -154,6 +155,13 @@ type countedDeployments struct {
 	afterLatestRead  atomic.Pointer[func()]
 	beforeRetireSave atomic.Pointer[func()]
 	refuseMoveCommit atomic.Pointer[func() error]
+}
+
+func (c *countedDeployments) GetNode(ctx context.Context, id string) (domain.Node, error) {
+	if id == domain.FirstNodeID && c.failFirstNodeGet.Load() {
+		return domain.Node{}, errors.New("first Node lookup unavailable")
+	}
+	return c.Store.GetNode(ctx, id)
 }
 
 func (c *countedDeployments) GetProject(ctx context.Context, id string) (domain.Project, error) {
