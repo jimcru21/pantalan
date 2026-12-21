@@ -84,10 +84,20 @@ export interface App extends domain.App {
    */
   public_ip?: string;
   /**
+   * ServingNodeID is present only when Serving differs from the assignment.
+   */
+  serving_node_id?: string;
+  /**
    * DeploymentSummary and ServingPublicIP are supplied by GET of one App.
    */
   deployment_summary?: domain.AppDeployments;
   serving_public_ip?: string;
+}
+/**
+ * MoveAppRequest chooses another App Node in the same Project.
+ */
+export interface MoveAppRequest {
+  node_id: string;
 }
 /**
  * AppListItem is one row of GET /api/v1/apps: the App, and its newest
@@ -99,10 +109,6 @@ export interface App extends domain.App {
 export interface AppListItem extends App {
   links: string[];
   latest_deployment?: domain.Deployment;
-  /**
-   * ServingNodeID is present only when Serving differs from the assignment.
-   */
-  serving_node_id?: string;
 }
 
 //////////

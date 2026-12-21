@@ -512,6 +512,10 @@ func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates,
 		case <-ctx.Done():
 		}
 	}()
+	return c.installOrigin(ctx, installCtx, certs, hostname)
+}
+
+func (c *CertificateService) installOrigin(ctx, installCtx context.Context, certs Certificates, hostname string) (time.Time, error) {
 	if err := ctx.Err(); err != nil {
 		return time.Time{}, err
 	}
@@ -530,6 +534,36 @@ func (c *CertificateService) signOrigin(ctx context.Context, certs Certificates,
 		return time.Time{}, err
 	}
 	return certs.Install(installCtx, hostname, domain.AuthorityCloudflareOriginCA, chain)
+}
+
+// prepareOrigin checks or installs the destination's Certificate without
+// changing who serves the Domain.
+func (c *CertificateService) prepareOrigin(ctx context.Context, dest Certificates, hostname string) (time.Time, error) {
+	c.mu.Lock()
+	start, done := c.queue(hostname)
+	c.mu.Unlock()
+	start()
+	defer done()
+	expires, held, err := dest.Held(ctx, hostname, domain.AuthorityCloudflareOriginCA)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !held || expires.Sub(c.now()) <= nearExpiry {
+		expires, err = c.installOrigin(ctx, context.WithoutCancel(ctx), dest, hostname)
+		if err == nil && expires.Sub(c.now()) <= nearExpiry {
+			err = errors.New("the issued Certificate expires too soon")
+		}
+	}
+	return expires, err
+}
+
+func (c *CertificateService) adoptOrigin(hostname, node string, expires time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.replace(hostname, &certificateRequest{
+		node: node, authority: domain.AuthorityCloudflareOriginCA, served: domain.AuthorityCloudflareOriginCA,
+		cert: issued(expires), gone: make(chan struct{}),
+	})
 }
 
 func (c *CertificateService) obtain(ctx context.Context, hostname string, r *certificateRequest) {

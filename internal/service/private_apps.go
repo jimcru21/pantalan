@@ -153,7 +153,7 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]Priva
 		local[project] = true
 	}
 	for _, app := range apps {
-		if cmp.Or(app.NodeID, domain.FirstNodeID) == node || (byApp[app.ID].ID != "" && cmp.Or(byApp[app.ID].NodeID, domain.FirstNodeID) == node) {
+		if app.PendingNodeID == node || cmp.Or(app.NodeID, domain.FirstNodeID) == node || (byApp[app.ID].ID != "" && cmp.Or(byApp[app.ID].NodeID, domain.FirstNodeID) == node) {
 			local[app.ProjectID] = true
 		}
 	}

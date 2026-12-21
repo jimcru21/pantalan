@@ -70,6 +70,8 @@ export const appPaths = {
   apps,
   /** GET, PUT (settings) and DELETE one App. */
   app,
+  /** POST a move to another App Node. */
+  move: (appId: string) => `${app(appId)}/move`,
   /** POST a Domain to the App. */
   domains: (appId: string) => `${app(appId)}/domains`,
   /** PATCH or DELETE one Domain of the App. */

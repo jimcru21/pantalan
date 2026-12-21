@@ -25,6 +25,7 @@ type AppRepository interface {
 	// Domains and creation time. It returns domain.ErrNotFound when there is
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
+	SetAppNode(ctx context.Context, appID, nodeID string) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
 	// domain.ErrNotFound when there is no such App.
 	SetAppEnv(ctx context.Context, id string, env map[string]string) error
@@ -331,6 +332,8 @@ type WebhookSender interface {
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
+	// CommitAppMove makes the destination live and assigned in the same write.
+	CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string) error
 	GetDeployment(ctx context.Context, id string) (domain.Deployment, error)
 	ListDeployments(ctx context.Context, appID string) ([]domain.Deployment, error)
 	CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error)

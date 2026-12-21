@@ -42,11 +42,13 @@ type App struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 	// NodeID is the assigned App Node, not necessarily the live Deployment's Node.
-	NodeID    string    `json:"node_id"`
-	Name      string    `json:"name"`
-	RepoURL   string    `json:"repo_url"`
-	Branch    string    `json:"branch"`
-	BuildType BuildType `json:"build_type"`
+	NodeID string `json:"node_id"`
+	// PendingNodeID is the destination of an in-flight Node move, if any.
+	PendingNodeID string    `json:"pending_node_id,omitempty"`
+	Name          string    `json:"name"`
+	RepoURL       string    `json:"repo_url"`
+	Branch        string    `json:"branch"`
+	BuildType     BuildType `json:"build_type"`
 	// Image is the image reference an App whose BuildType is BuildImage
 	// pulls, as docker pull takes it; "" for any other App.
 	Image string `json:"image"`

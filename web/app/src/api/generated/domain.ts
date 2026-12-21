@@ -46,6 +46,10 @@ export interface App {
    * NodeID is the assigned App Node, not necessarily the live Deployment's Node.
    */
   node_id: string;
+  /**
+   * PendingNodeID is the destination of an in-flight Node move, if any.
+   */
+  pending_node_id?: string;
   name: string;
   repo_url: string;
   branch: string;

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,6 +81,9 @@ type Deployer struct {
 	// volumes is held while an App's Volumes change, and while removed
 	// Volumes' files are deleted after a go-live.
 	volumes sync.Mutex
+	// A move is still retiring its old routes and container after the live
+	// row switches. Do not let placement changes or deletion race that work.
+	cutoverMoves sync.Map
 	// cancels are, by Deployment ID, the runs a worker has taken up, until
 	// they start. Guarded by mu.
 	cancels map[string]cancelRun
@@ -114,6 +118,9 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string) (domain.Deploym
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return domain.Deployment{}, err
+	}
+	if app.PendingNodeID != "" {
+		return domain.Deployment{}, errNodeMovePending
 	}
 	if app.BuildType == domain.BuildImage {
 		switch {
@@ -199,14 +206,21 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 		}
 	}
 	if err := logs.Close(); err != nil {
-		runErr = errors.Join(runErr, fmt.Errorf("close log: %w", err))
+		if dep.MoveNodeID != "" && dep.Status == domain.DeploymentLive {
+			d.deps.Log.Warn("close deployment log", "deployment", dep.ID, "err", err)
+		} else {
+			runErr = errors.Join(runErr, fmt.Errorf("close log: %w", err))
+		}
+	}
+	if dep.MoveNodeID != "" && dep.Status == domain.DeploymentLive {
+		return nil // the cutover transaction already saved it
 	}
 	return d.finish(ctx, &dep, runErr)
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
 	// Still queued while it waits, so the wait isn't part of the build.
-	node, docker, err := d.deps.AppNodes.awaitDocker(ctx, app.NodeID, logs)
+	node, docker, err := d.deps.AppNodes.awaitDocker(ctx, cmp.Or(dep.MoveNodeID, app.NodeID), logs)
 	if err != nil {
 		return err
 	}
@@ -237,7 +251,15 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		}
 	}
 
-	if dep.Port, err = d.port(ctx, rt, app, dep.Image); err != nil {
+	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
+	hasPrevious := err == nil
+	if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("find live deployment: %w", err)
+	}
+	if dep.MoveNodeID != "" && previous.Port != 0 {
+		// Existing private relays listen on the live port.
+		dep.Port = previous.Port
+	} else if dep.Port, err = d.port(ctx, rt, app, dep.Image); err != nil {
 		return err
 	}
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
@@ -254,6 +276,11 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	// Every container is told its port, unless the App's env vars say.
 	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
 	maps.Copy(env, app.Env)
+	alias := domain.InternalName(app.Name)
+	if dep.MoveNodeID != "" {
+		// The destination's relay still owns the Internal name until cutover.
+		alias = containerName(app.ID, dep.ID)
+	}
 	ctr, err := rt.Start(ctx, ContainerSpec{
 		Name:    containerName(app.ID, dep.ID),
 		Image:   dep.Image,
@@ -261,7 +288,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		Env:     env,
 		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
 		Network: network,
-		Alias:   domain.InternalName(app.Name),
+		Alias:   alias,
 		Mounts:  mounts(app),
 		CPUs:    cpuLimit(app),
 		Memory:  memoryLimit(app),
@@ -276,19 +303,21 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return err
 	}
 
-	previous, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
-	hasPrevious := err == nil
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		d.removeContainer(ctx, rt, ctr.ID)
-		return fmt.Errorf("find live deployment: %w", err)
-	}
-
 	started := app // the App as the container started: its Volumes are what it mounts
-	hostnames, app := d.deps.Serving.WentLive(ctx, app, *dep, previous)
-	dep.Status = domain.DeploymentLive
-	// The out-of-memory notice was about the container this one replaces.
-	if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
-		d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
+	var hostnames []string
+	if dep.MoveNodeID != "" {
+		hostnames, app, err = d.cutOverMove(ctx, rt, app, dep, previous, network)
+		if err != nil {
+			d.removeContainer(ctx, rt, ctr.ID)
+			return err
+		}
+	} else {
+		hostnames, app = d.deps.Serving.WentLive(ctx, app, *dep, previous)
+		dep.Status = domain.DeploymentLive
+		// The out-of-memory notice was about the container this one replaces.
+		if err := d.deps.Apps.SetAppOutOfMemory(ctx, app.ID, nil); err != nil {
+			d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
+		}
 	}
 	if node.Added() {
 		fmt.Fprintf(logs, "==> live on the App Node %s\n", node.Name)
@@ -302,6 +331,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		fmt.Fprintln(logs, "==> live, private: the App has no Domain")
 	}
 
+	if dep.MoveNodeID != "" {
+		return nil
+	}
 	if hasPrevious {
 		d.retire(ctx, previous)
 	}
@@ -602,6 +634,10 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	d.starting.Lock()
 	defer d.starting.Unlock()
 
+	before, err := d.deps.Apps.GetApp(ctx, before.ID)
+	if err != nil {
+		return err
+	}
 	if err := d.notInFlight(ctx, before); err != nil {
 		return err
 	}
@@ -662,16 +698,17 @@ func (d *Deployer) reconnectLive(ctx context.Context, rt Runtime, live domain.De
 // notInFlight refuses (domain.ErrConflict) while a Deployment of app is
 // queued, building or starting.
 func (d *Deployer) notInFlight(ctx context.Context, app domain.App) error {
-	deps, err := d.deps.Deployments.ListDeployments(ctx, app.ID)
+	deps, err := d.deps.Deployments.CurrentDeployments(ctx, app.ID)
 	if err != nil {
 		return fmt.Errorf("deployments of %s: %w", app.ID, err)
 	}
-	for _, dep := range deps {
-		switch dep.Status {
-		case domain.DeploymentQueued, domain.DeploymentBuilding, domain.DeploymentStarting:
-			return fmt.Errorf("%w: Deployment %s of %s is %s; wait for the Deployment to finish",
-				domain.ErrConflict, dep.ID, app.Name, dep.Status)
-		}
+	if _, moving := d.cutoverMoves.Load(app.ID); moving {
+		return errNodeMovePending
+	}
+	if len(deps.Active) != 0 {
+		dep := deps.Active[0]
+		return fmt.Errorf("%w: Deployment %s of %s is %s; wait for the Deployment to finish",
+			domain.ErrConflict, dep.ID, app.Name, dep.Status)
 	}
 	return nil
 }
@@ -756,16 +793,23 @@ func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.
 func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return domain.Deployment{}, err
+	}
+	if app.PendingNodeID != "" {
+		return domain.Deployment{}, errNodeMovePending
+	}
 	earlier, err := d.Get(ctx, appID, deploymentID)
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	return d.again(ctx, earlier)
+	return d.again(ctx, earlier, "")
 }
 
 // again queues a new Deployment of the commit (or digest) earlier
 // resolved, from earlier's Source.
-func (d *Deployer) again(ctx context.Context, earlier domain.Deployment) (domain.Deployment, error) {
+func (d *Deployer) again(ctx context.Context, earlier domain.Deployment, moveNode string) (domain.Deployment, error) {
 	revision, ref := "commit", earlier.Commit
 	if earlier.BuildType == domain.BuildImage {
 		revision, ref = "digest", pinned(earlier.Ref, earlier.Commit)
@@ -775,7 +819,7 @@ func (d *Deployer) again(ctx context.Context, earlier domain.Deployment) (domain
 			domain.ErrConflict, earlier.ID, revision)
 	}
 	return d.enqueue(ctx, domain.Deployment{
-		AppID: earlier.AppID, Ref: ref,
+		AppID: earlier.AppID, Ref: ref, MoveNodeID: moveNode,
 		BuildType: earlier.BuildType, RepoURL: earlier.RepoURL,
 		DockerfilePath: earlier.DockerfilePath, DockerContext: earlier.DockerContext, BuildStage: earlier.BuildStage,
 	})
@@ -909,6 +953,10 @@ func (d *Deployer) retire(ctx context.Context, dep domain.Deployment) {
 	if err := d.deps.Deployments.SaveDeployment(context.WithoutCancel(ctx), dep); err != nil {
 		d.deps.Log.Error("mark deployment superseded", "deployment", dep.ID, "err", err)
 	}
+	d.removeRetiredContainer(ctx, dep)
+}
+
+func (d *Deployer) removeRetiredContainer(ctx context.Context, dep domain.Deployment) {
 	rt, err := d.runtimeOn(ctx, dep.NodeID)
 	if err != nil {
 		d.deps.Log.Warn("remove container", "container", dep.ContainerID, "err", err)

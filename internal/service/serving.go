@@ -46,6 +46,9 @@ type Serving struct {
 	// apps is, by ID, the Apps as last read, which each App Node's table
 	// is worked out from (readApps). Guarded by changing.
 	apps map[string]domain.App
+	// retiring keeps the old public route until a Node move writes DNS.
+	// Guarded by changing.
+	retiring map[string]liveRoute
 }
 
 // ServingDeps is what Serving routes Domains with.
@@ -57,7 +60,7 @@ type ServingDeps struct {
 }
 
 func NewServing(deps ServingDeps) *Serving {
-	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}}
+	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}, retiring: map[string]liveRoute{}}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving
@@ -216,6 +219,24 @@ func (s *Serving) switchTo(ctx context.Context, app domain.App) {
 	for _, dom := range current.Domains {
 		s.certs.Track(ctx, current, dom)
 	}
+}
+
+// ChangeAssignment moves Serving for an App with nothing live.
+func (s *Serving) ChangeAssignment(ctx context.Context, app domain.App, node string) error {
+	s.changing.Lock()
+	err := s.deps.Apps.SetAppNode(ctx, app.ID, node)
+	if err == nil {
+		before := s.Node(ctx, app)
+		app.NodeID = node
+		s.readApps(ctx, app)
+		s.handOver(ctx, node)
+		s.handOver(ctx, before)
+	}
+	s.changing.Unlock()
+	if err == nil {
+		s.switchTo(ctx, app)
+	}
+	return err
 }
 
 // Deleted stops serving app, being deleted: no Domain of its is routed

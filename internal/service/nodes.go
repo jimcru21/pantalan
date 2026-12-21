@@ -26,6 +26,9 @@ type NodeService struct {
 	agents NodeAgentVersion
 	// projects are read for those on an App Node, which can't be removed.
 	projects ProjectRepository
+	// A move keeps its old Node until the old route and container are retired.
+	movesMu     sync.Mutex
+	moveSources map[string]int
 
 	mu    sync.Mutex
 	links map[string]NodeLink // by Node ID, while its Node agent is connected
@@ -433,7 +436,14 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 	if len(on) > 0 {
 		return fmt.Errorf("%w: %s runs the Projects %s; delete them first", domain.ErrConflict, n.Name, strings.Join(on, ", "))
 	}
-	if err := s.nodes.DeleteNode(ctx, id); err != nil {
+	s.movesMu.Lock()
+	if s.moveSources[id] != 0 {
+		s.movesMu.Unlock()
+		return fmt.Errorf("%w: %s is still serving an App Node move", domain.ErrConflict, n.Name)
+	}
+	err = s.nodes.DeleteNode(ctx, id)
+	s.movesMu.Unlock()
+	if err != nil {
 		return err
 	}
 	// What runs while it is connected lets go of its Docker, which the
@@ -453,6 +463,22 @@ func (s *NodeService) Remove(ctx context.Context, id string) error {
 		link.Close() // its secret is refused from now on
 	}
 	return nil
+}
+
+func (s *NodeService) keepMoveSource(node string) func() {
+	s.movesMu.Lock()
+	if s.moveSources == nil {
+		s.moveSources = make(map[string]int)
+	}
+	s.moveSources[node]++
+	s.movesMu.Unlock()
+	return func() {
+		s.movesMu.Lock()
+		defer s.movesMu.Unlock()
+		if s.moveSources[node]--; s.moveSources[node] == 0 {
+			delete(s.moveSources, node)
+		}
+	}
 }
 
 // secretSHA256 is what is kept of a Node's secret. A secret is random

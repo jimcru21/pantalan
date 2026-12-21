@@ -17,9 +17,16 @@ type App struct {
 	// PublicIP is that of the assigned App Node; missing when unknown
 	// and in the list. Domains use ServingPublicIP.
 	PublicIP string `json:"public_ip,omitempty"`
+	// ServingNodeID is present only when Serving differs from the assignment.
+	ServingNodeID string `json:"serving_node_id,omitempty"`
 	// DeploymentSummary and ServingPublicIP are supplied by GET of one App.
 	DeploymentSummary *domain.AppDeployments `json:"deployment_summary,omitempty" tstype:"domain.AppDeployments"`
 	ServingPublicIP   string                 `json:"serving_public_ip,omitempty"`
+}
+
+// MoveAppRequest chooses another App Node in the same Project.
+type MoveAppRequest struct {
+	NodeID string `json:"node_id"`
 }
 
 func appOf(a domain.App, state domain.AppState) App {
@@ -35,6 +42,4 @@ type AppListItem struct {
 	App              `tstype:",extends"`
 	Links            []string           `json:"links"`
 	LatestDeployment *domain.Deployment `json:"latest_deployment,omitempty" tstype:"domain.Deployment"`
-	// ServingNodeID is present only when Serving differs from the assignment.
-	ServingNodeID string `json:"serving_node_id,omitempty"`
 }

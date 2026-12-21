@@ -10,8 +10,14 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import { appKeys } from "@/api/apps";
-import type { App, AppListItem, AppSettings, CreateAppRequest } from "@/api/generated/httpapi";
+import { appKeys, refreshAppDeployments } from "@/api/apps";
+import type {
+  App,
+  AppListItem,
+  AppSettings,
+  CreateAppRequest,
+  MoveAppRequest,
+} from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 import type { StateAction } from "@/components/state-buttons";
 
@@ -74,6 +80,18 @@ export function useAppAction(appId: string) {
     onSuccess: (app) => {
       cacheApp(client, app);
       void client.invalidateQueries({ queryKey: appKeys.list, exact: true });
+    },
+  });
+}
+
+export function useMoveApp(appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (json: MoveAppRequest) =>
+      request<App>(appPaths.move(appId), { method: "POST", json }),
+    onSuccess: (app) => {
+      cacheApp(client, app);
+      refreshAppDeployments(client, appId);
     },
   });
 }

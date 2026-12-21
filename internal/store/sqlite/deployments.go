@@ -11,14 +11,21 @@ import (
 )
 
 const deploymentColumns = `id, app_id, ref, commit_sha, image, build_type, repo_url, dockerfile_path, docker_context, build_stage,
-	container_id, upstream, port, status, error, created_at, started_at, finished_at, node_id`
+	container_id, upstream, port, status, error, created_at, started_at, finished_at, node_id, move_node_id`
 
 // SaveDeployment inserts or replaces a deployment by ID. It updates in place
 // rather than using INSERT OR REPLACE, which deletes the old row first.
 func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error {
+	return saveDeployment(ctx, s.db, dep)
+}
+
+func saveDeployment(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, dep domain.Deployment) error {
 	startedAt, finishedAt := optionalTime(dep.StartedAt), optionalTime(dep.FinishedAt)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	res, err := db.ExecContext(ctx, `INSERT INTO deployments (`+deploymentColumns+`)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?20
+		WHERE ?14 != 'queued' OR ?20 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?20 AND role = 'app' AND state = 'ready')
 		ON CONFLICT (id) DO UPDATE SET
 			app_id = excluded.app_id, ref = excluded.ref, commit_sha = excluded.commit_sha,
 			image = excluded.image, build_type = excluded.build_type, repo_url = excluded.repo_url,
@@ -28,8 +35,25 @@ func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error
 			started_at = excluded.started_at, finished_at = excluded.finished_at, node_id = excluded.node_id`,
 		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image,
 		string(dep.BuildType), dep.RepoURL, dep.DockerfilePath, dep.DockerContext, dep.BuildStage, dep.ContainerID, dep.Upstream, dep.Port,
-		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt, dep.NodeID)
-	return err
+		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt, dep.NodeID, dep.MoveNodeID)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, unavailableAppNode(dep.MoveNodeID))
+}
+
+func (s *Store) CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status = 'superseded' WHERE id = ?`, previousID); err != nil {
+			return err
+		}
+		if err := saveDeployment(ctx, tx, dep); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE apps SET node_id = ?, run_state = ?, out_of_memory_at = '' WHERE id = ?`,
+			dep.NodeID, domain.AppRunning, dep.AppID)
+		return err
+	})
 }
 
 func (s *Store) GetDeployment(ctx context.Context, id string) (domain.Deployment, error) {
@@ -182,7 +206,7 @@ func scanDeployment(row scanner, extra ...any) (domain.Deployment, error) {
 	const extraColumns = 3
 	dest := [...]any{&dep.ID, &dep.AppID, &dep.Ref, &dep.Commit, &dep.Image,
 		&buildType, &dep.RepoURL, &dep.DockerfilePath, &dep.DockerContext, &dep.BuildStage, &dep.ContainerID, &dep.Upstream, &dep.Port,
-		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, nil, nil, nil}
+		&status, &dep.Error, &createdAt, &startedAt, &finishedAt, &dep.NodeID, &dep.MoveNodeID, nil, nil, nil}
 	if err := row.Scan(append(dest[:len(dest)-extraColumns], extra...)...); err != nil {
 		return domain.Deployment{}, err
 	}

@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -26,16 +27,206 @@ func (s *seam) editApp(appID, from, project, name string) response {
 	return s.do(http.MethodPut, "/api/v1/apps/"+appID, body, withToken(adminToken))
 }
 
+func (s *seam) moveNode(app, node string) response {
+	s.t.Helper()
+	return s.do(http.MethodPost, "/api/v1/apps/"+app+"/move", fmt.Sprintf(`{"node_id":%q}`, node), withToken(adminToken))
+}
+
+func TestAnAppWithoutALiveDeploymentMovesWithoutDeploying(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	node, _, _ := s.readyAppNode("node-b")
+
+	got := s.moveNode(app, node)
+	if got.status != http.StatusOK || field(t, got, "node_id") != node || field(t, got, "project_id") != s.project() {
+		t.Fatalf("move the undeployed App = %d %s, want 200 on the new Node in the same Project", got.status, got.body)
+	}
+	assertJSON(t, "GET Deployments after move", s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken)), http.StatusOK, `[]`)
+}
+
+func TestAnUndeployedAppKeepsItsAssignmentWhenTheDestinationCannotJoinItsProject(t *testing.T) {
+	s := newSeam(t)
+	from, _, _ := s.readyAppNode("old")
+	s.appNodeID = from
+	app := s.createPrivateApp("web")
+	s.runtime.failNetworks(errors.New("the Docker bridge cannot be created"))
+	got := s.moveNode(app, domain.FirstNodeID)
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "private connectivity") {
+		t.Fatalf("move without private connectivity = %d %q, want 409 explaining it", got.status, got.body)
+	}
+	got = s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if field(t, got, "node_id") != from || field(t, got, "pending_node_id") != nil {
+		t.Errorf("GET App after refusal = %q, want the original assignment and no pending move", got.body)
+	}
+	assertJSON(t, "GET Deployments after refusal", s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken)), http.StatusOK, `[]`)
+}
+
+func TestALiveAppMovesItsLiveRevisionAndKeepsBothNodesUntilCutover(t *testing.T) {
+	s := newSeam(t)
+	s.project()
+	from, _, old := s.readyAppNode("old")
+	s.appNodeID = from
+	s.backendOn(from)
+	app := s.createApp("web")
+	live := s.deployNow(app, "v1")
+	to, _, next := s.readyAppNode("new")
+	s.backendOn(to)
+
+	wantApp := func(assigned string, pending any) {
+		t.Helper()
+		got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+		if field(t, got, "node_id") != assigned || field(t, got, "pending_node_id") != pending || field(t, got, "serving_node_id") != nil {
+			t.Fatalf("GET App = %d %q, want assigned and serving on %s and pending %v", got.status, got.body, assigned, pending)
+		}
+	}
+	got := s.moveNode(app, to)
+	if got.status != http.StatusAccepted {
+		t.Fatalf("move the live App = %d %q, want 202", got.status, got.body)
+	}
+	wantApp(from, to)
+	list := s.get("/api/v1/apps", withToken(adminToken))
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(list.body), &entries); err != nil || len(entries) != 1 ||
+		entries[0]["node_id"] != from || entries[0]["pending_node_id"] != to {
+		t.Errorf("Apps list while moving = %q, want assigned %s and pending %s", list.body, from, to)
+	}
+	for _, id := range []string{from, to} {
+		if got := s.removeNode(id); got.status != http.StatusConflict {
+			t.Errorf("remove %s while moving = %d %q, want 409", id, got.status, got.body)
+		}
+	}
+	old.waitServes("web.example.test", http.StatusOK)
+	if got := next.request("web.example.test"); got.status != http.StatusNotFound {
+		t.Errorf("target before go-live = %d, want 404", got.status)
+	}
+	s.runQueued()
+	wantApp(to, nil)
+	next.waitServes("web.example.test", http.StatusOK)
+	history := s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken))
+	var deployments []domain.Deployment
+	if err := json.Unmarshal([]byte(history.body), &deployments); err != nil || len(deployments) != 2 {
+		t.Fatalf("Deployments after move = %q, want original and moved revision", history.body)
+	}
+	if new, old := deployments[0], deployments[1]; old.ID != live || new.Status != domain.DeploymentLive || new.NodeID != to || new.Ref != old.Commit {
+		t.Errorf("Deployments after move = %+v, want the live revision on %s", deployments, to)
+	}
+	if got := s.removeNode(from); got.status != http.StatusNoContent {
+		t.Errorf("remove the old Node after cutover = %d %q, want 204", got.status, got.body)
+	}
+}
+
+func TestAnUnsuccessfulAppNodeMoveClearsItsTargetAndKeepsLiveOperationsAtHome(t *testing.T) {
+	for _, outcome := range []string{"failed", "cancelled-queued", "cancelled-building"} {
+		t.Run(outcome, func(t *testing.T) {
+			s := newSeam(t)
+			app := s.createApp("web")
+			live := s.deployNow(app, "v1")
+			target, _, next := s.readyAppNode("target")
+			s.backendOn(target)
+			if got := s.moveNode(app, target); got.status != http.StatusAccepted {
+				t.Fatalf("move = %d %q, want 202", got.status, got.body)
+			}
+			read := func() response { return s.get("/api/v1/apps/"+app, withToken(adminToken)) }
+			active := field(t, read(), "deployment_summary").(map[string]any)["active"].([]any)
+			move := active[0].(map[string]any)["id"].(string)
+			var done <-chan struct{}
+			var hold *heldBuilds
+			switch outcome {
+			case "failed":
+				s.builder.fail("cannot build")
+				s.runQueued()
+			case "cancelled-building":
+				hold = s.builder.hold()
+				defer hold.finish()
+				done = s.runQueuedInBackground()
+				hold.started(t)
+				fallthrough
+			case "cancelled-queued":
+				if got := s.cancelDeployment(app, move); got.status != http.StatusOK || field(t, got, "status") != "cancelled" {
+					t.Fatalf("cancel = %d %q, want 200 cancelled", got.status, got.body)
+				}
+			}
+			if done != nil {
+				<-done
+				hold.finish()
+			}
+			got := read()
+			summary := field(t, got, "deployment_summary").(map[string]any)
+			if field(t, got, "node_id") != domain.FirstNodeID || field(t, got, "pending_node_id") != nil ||
+				summary["live"].(map[string]any)["id"] != live || len(summary["active"].([]any)) != 0 {
+				t.Fatalf("GET App after %s move = %q, want original assignment and live revision with no pending move", outcome, got.body)
+			}
+			if got := next.request("web.example.test"); got.status != http.StatusNotFound {
+				t.Errorf("destination after %s move = %d, want 404", outcome, got.status)
+			}
+			if got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/restart", "", withToken(adminToken)); got.status != http.StatusOK {
+				t.Errorf("restart after %s move = %d %q, want 200", outcome, got.status, got.body)
+			}
+			if got := s.removeNode(target); got.status != http.StatusNoContent {
+				t.Errorf("remove the former destination = %d %q, want 204", got.status, got.body)
+			}
+			s.builder.fail("")
+			newDep := s.deployNow(app, "v2")
+			if got := s.get("/api/v1/apps/"+app+"/deployments/"+newDep, withToken(adminToken)); field(t, got, "node_id") != domain.FirstNodeID ||
+				field(t, got, "status") != "live" {
+				t.Errorf("deploy after %s move = %q, want live on the original Node", outcome, got.body)
+			}
+		})
+	}
+}
+
+func TestAppNodeMovesRejectVolumesAndConflictingChanges(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	withVolume := s.createApp("volume")
+	s.mustAddVolume(withVolume, "/data")
+	live := s.deployNow(app, "v1")
+	target, _, _ := s.readyAppNode("destination")
+	build, _ := s.addBuildNode()
+	offline, _ := s.addAppNode()
+	for _, node := range []string{"", "unknown", build, offline, domain.FirstNodeID} {
+		if got := s.moveNode(app, node); got.status != http.StatusBadRequest || field(t, got, "field") != "node_id" {
+			t.Errorf("move to %q = %d %q, want 400 about node_id", node, got.status, got.body)
+		}
+	}
+	if got := s.moveNode(withVolume, target); got.status != http.StatusConflict || !strings.Contains(got.body, "Volumes") {
+		t.Errorf("move with a Volume = %d %q, want a 409 about Volumes", got.status, got.body)
+	}
+	inFlight := s.deploy(app, "v2")
+	if got := s.moveNode(app, target); got.status != http.StatusConflict {
+		t.Errorf("move while an ordinary Deployment is queued = %d %q, want 409", got.status, got.body)
+	}
+	if got := s.cancelDeployment(app, inFlight); got.status != http.StatusOK {
+		t.Fatalf("cancel ordinary Deployment = %d %q", got.status, got.body)
+	}
+	project := s.createProject("Other")
+	if got := s.moveNode(app, target); got.status != http.StatusAccepted {
+		t.Fatalf("queue move = %d %q, want 202", got.status, got.body)
+	}
+	base := "/api/v1/apps/" + app
+	for _, action := range []struct{ path, body string }{
+		{"/move", fmt.Sprintf(`{"node_id":%q}`, target)},
+		{"/deployments", ""},
+		{"/deployments/" + live + "/redeploy", ""},
+		{"/volumes", `{"path":"/data"}`},
+	} {
+		if got := s.do(http.MethodPost, base+action.path, action.body, withToken(adminToken)); got.status != http.StatusConflict {
+			t.Errorf("POST %s while moving = %d %q, want 409", action.path, got.status, got.body)
+		}
+	}
+	if got := s.editApp(app, "web", project, "web"); got.status != http.StatusConflict {
+		t.Errorf("change Project while moving = %d %q, want 409", got.status, got.body)
+	}
+	if got := s.do(http.MethodPost, base+"/restart", "", withToken(adminToken)); got.status != http.StatusOK {
+		t.Errorf("restart while moving = %d %q, want 200 on the live Node", got.status, got.body)
+	}
+}
+
 // queueLegacyNodeMove sets up the assignment left by the former Project-based
 // move, so existing Serving regressions can exercise the next go-live.
 func (s *seam) queueLegacyNodeMove(appID, node string) {
 	s.t.Helper()
-	app, err := s.store.GetApp(s.t.Context(), appID)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	app.NodeID = node
-	if err := s.store.UpdateApp(s.t.Context(), app); err != nil {
+	if err := s.store.SetAppNode(s.t.Context(), appID, node); err != nil {
 		s.t.Fatal(err)
 	}
 	s.deploy(appID, "")

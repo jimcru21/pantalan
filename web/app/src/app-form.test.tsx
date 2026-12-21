@@ -508,6 +508,7 @@ describe("editing an App", () => {
     expect(names).toEqual([
       "Live Deployment", // the page's header, on every tab
       "General",
+      "App Node",
       "Source",
       "Build",
       "Port",

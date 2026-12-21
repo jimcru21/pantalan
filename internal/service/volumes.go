@@ -75,6 +75,9 @@ func (d *Deployer) ChangeVolumes(ctx context.Context, appID string, change func(
 	if err != nil {
 		return err
 	}
+	if before.PendingNodeID != "" {
+		return errNodeMovePending
+	}
 	return change(before)
 }
 

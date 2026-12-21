@@ -74,24 +74,31 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	table := []NodeDomain{}
 	for _, app := range s.apps {
-		if s.Node(ctx, app) != node {
-			continue
+		switch {
+		case s.Node(ctx, app) == node:
+			live, _ := s.route(app.ID)
+			table = appendAppDomains(table, app, live)
+		case s.retiring[app.ID].node == node:
+			table = appendAppDomains(table, app, s.retiring[app.ID])
 		}
-		live, ok := s.route(app.ID)
-		for _, dom := range app.Domains {
-			nd := NodeDomain{Hostname: dom.Hostname, AppID: app.ID, Authority: domain.AuthorityNone}
-			if dom.GetsCertificate() {
-				nd.Authority = dom.CertificateAuthority
-			}
-			switch {
-			case !ok || !dom.Enabled:
-			case dom.Serves():
-				nd.Upstream = live.upstream
-			default:
-				nd.RedirectTo = dom.RedirectTo
-			}
-			table = append(table, nd)
+	}
+	return table
+}
+
+func appendAppDomains(table []NodeDomain, app domain.App, live liveRoute) []NodeDomain {
+	for _, dom := range app.Domains {
+		nd := NodeDomain{Hostname: dom.Hostname, AppID: app.ID, Authority: domain.AuthorityNone}
+		if dom.GetsCertificate() {
+			nd.Authority = dom.CertificateAuthority
 		}
+		switch {
+		case live.deploymentID == "" || !dom.Enabled:
+		case dom.Serves():
+			nd.Upstream = live.upstream
+		default:
+			nd.RedirectTo = dom.RedirectTo
+		}
+		table = append(table, nd)
 	}
 	return table
 }
