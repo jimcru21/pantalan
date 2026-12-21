@@ -13,12 +13,12 @@ type BackupDestinationSettings struct {
 
 // BackupDestinationRequest replaces the destination and its credentials.
 type BackupDestinationRequest struct {
-	Provider  string `json:"provider"`
-	Endpoint  string `json:"endpoint"`
-	Bucket    string `json:"bucket"`
-	Region    string `json:"region"`
-	AccessKey string `json:"access_key"`
-	SecretKey string `json:"secret_key"`
+	Provider  domain.BackupProvider `json:"provider"`
+	Endpoint  string                `json:"endpoint"`
+	Bucket    string                `json:"bucket"`
+	Region    string                `json:"region"`
+	AccessKey string                `json:"access_key"`
+	SecretKey string                `json:"secret_key"`
 }
 
 func (h *handler) backupDestination(w http.ResponseWriter, r *http.Request) {

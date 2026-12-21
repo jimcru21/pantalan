@@ -122,7 +122,7 @@ export interface BackupDestinationSettings {
  * BackupDestinationRequest replaces the destination and its credentials.
  */
 export interface BackupDestinationRequest {
-  provider: string;
+  provider: any /* domain.BackupProvider */;
   endpoint: string;
   bucket: string;
   region: string;

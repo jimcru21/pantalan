@@ -269,11 +269,15 @@ export const AuthorityCloudflareOriginCA: CertificateAuthority = "cloudflare-ori
 //////////
 // source: backup_destination.go
 
+export type BackupProvider = string;
+export const BackupProviderUpCloud: BackupProvider = "upcloud";
+export const BackupProviderHetzner: BackupProvider = "hetzner";
+export const BackupProviderCustom: BackupProvider = "custom";
 /**
  * BackupDestination is the Admin's S3-compatible destination for new Backups.
  */
 export interface BackupDestination {
-  provider: string;
+  provider: BackupProvider;
   endpoint: string;
   bucket: string;
   region: string;

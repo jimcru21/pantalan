@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -177,8 +178,9 @@ func (s *DatabaseService) backupOf(ctx context.Context, id, backupID string) (do
 // recoverBackups finishes a recorded upload or keeps the validated file
 // when confirmation was not recorded. Temporary dumps never count.
 func (s *DatabaseService) recoverBackups(ctx context.Context) error {
-	partial, _ := filepath.Glob(filepath.Join(s.deps.BackupDir, "*", "*.tmp"))
-	for _, p := range partial {
+	partial, _ := fs.Glob(os.DirFS(s.deps.BackupDir), "*/*.tmp")
+	for _, file := range partial {
+		p := filepath.Join(s.deps.BackupDir, file)
 		if err := os.Remove(p); err != nil {
 			s.deps.Log.Error("remove a partial backup", "file", p, "err", err)
 		}
@@ -247,12 +249,8 @@ func (s *DatabaseService) performBackup(ctx context.Context, rt Runtime, db doma
 
 	staged := s.backupPath(db, b)
 	key := path.Join("backups", db.ID, filepath.Base(staged))
-	if err := s.uploadBackup(ctx, c, key, staged); err != nil {
-		b.State, b.StagingPath = domain.BackupFailed, staged
-		b.Error = "The S3 upload was not confirmed. Check the destination and bucket permissions."
-		if ctx.Err() != nil {
-			b.Error = "The S3 upload was not confirmed before the Backup timed out."
-		}
+	if reason := s.uploadBackup(ctx, c, key, staged); reason != "" {
+		b.State, b.StagingPath, b.Error = domain.BackupFailed, staged, reason
 		return b
 	}
 	// The durable receipt must precede unlinking the only local copy.
@@ -267,14 +265,38 @@ func (s *DatabaseService) performBackup(ctx context.Context, rt Runtime, db doma
 	return b
 }
 
-func (s *DatabaseService) uploadBackup(ctx context.Context, c domain.BackupDestinationConfig, key, staged string) error {
+func (s *DatabaseService) uploadBackup(ctx context.Context, c domain.BackupDestinationConfig, key, staged string) string {
 	f, err := os.Open(staged)
 	if err != nil {
-		return err
+		return fmt.Sprintf("open the local staging file: %v", err)
 	}
 	defer f.Close()
-	d := c.Destination
-	return s.deps.BackupUpload(ctx, d.Endpoint, d.Region, d.Bucket, key, c.AccessKey, c.SecretKey, f)
+	if err := syncBackupStageDirs(staged, s.deps.BackupDir); err != nil {
+		return fmt.Sprintf("sync the local staging file: %v", err)
+	}
+	if err := s.deps.BackupUpload(ctx, c, key, f); err == nil {
+		return ""
+	}
+	if ctx.Err() != nil {
+		return "The S3 upload was not confirmed before the Backup timed out."
+	}
+	return "The S3 upload was not confirmed. Check the destination and bucket permissions."
+}
+
+func syncBackupStageDirs(staged, root string) error {
+	// The Database's folder and the Backups folder may both be new.
+	for _, path := range []string{filepath.Dir(staged), root, filepath.Dir(root)} {
+		dir, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		err = dir.Sync()
+		dir.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cleanBackupStage(b *domain.Backup, staged string) {
@@ -327,12 +349,17 @@ func (s *DatabaseService) writeBackup(ctx context.Context, rt Runtime, db domain
 	if err == nil && gz != nil {
 		err = gz.Close()
 	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
 	reason := execFailure(ctx, "Backup", code, stderr, err)
 	if reason == "" && !engine.validDump(check.head, check.tail) {
 		reason = withLastLines("the Backup is incomplete", stderr)
+	}
+	if reason == "" && b.Bucket != "" {
+		if err := f.Sync(); err != nil {
+			reason = fmt.Sprintf("sync the local staging file: %v", err)
+		}
+	}
+	if err := f.Close(); reason == "" && err != nil {
+		reason = fmt.Sprintf("close the backup file: %v", err)
 	}
 	if reason != "" {
 		return 0, reason

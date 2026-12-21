@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -11,7 +10,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-type BackupUploader func(ctx context.Context, endpoint, region, bucket, key, accessKey, secretKey string, file *os.File) error
+type BackupUploader func(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) error
 
 type BackupDestinations interface {
 	BackupDestination(context.Context) (domain.BackupDestinationConfig, error)
@@ -44,16 +43,15 @@ var backupRegionName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
 func (s *DatabaseService) SaveBackupDestination(ctx context.Context, c domain.BackupDestinationConfig) (*domain.BackupDestination, error) {
 	d := &c.Destination
 	switch d.Provider {
-	case "upcloud", "hetzner", "custom":
+	case domain.BackupProviderUpCloud, domain.BackupProviderHetzner, domain.BackupProviderCustom:
 	default:
 		return nil, domain.InvalidField("provider", "Choose an S3-compatible provider.")
 	}
-	endpoint := strings.TrimSpace(d.Endpoint)
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(endpoint, "?#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		return nil, domain.InvalidField("endpoint", "Enter the HTTPS endpoint without a bucket, credentials, query, or fragment.")
+	endpoint, err := domain.BackupEndpoint(d.Endpoint)
+	if err != nil {
+		return nil, err
 	}
-	d.Endpoint = strings.TrimSuffix(u.String(), "/")
+	d.Endpoint = endpoint
 	d.Bucket = strings.TrimSpace(d.Bucket)
 	if !backupBucketName.MatchString(d.Bucket) {
 		return nil, domain.InvalidField("bucket", "Enter a bucket name with 3 to 63 lowercase letters, digits, dots, or hyphens.")

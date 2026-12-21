@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useBackupDestination, useUpdateBackupDestination } from "@/api/backup-destination";
-import type { BackupDestination } from "@/api/generated/domain";
+import {
+  BackupProviderCustom,
+  BackupProviderHetzner,
+  BackupProviderUpCloud,
+  type BackupDestination,
+} from "@/api/generated/domain";
 import type { BackupDestinationRequest } from "@/api/generated/httpapi";
 import { backupDestinationPath } from "@/api/paths";
 import { Dialog } from "@/components/dialog";
@@ -17,30 +22,29 @@ import { explain } from "@/components/read-error";
 import { Spinner } from "@/components/spinner";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
-const providers = {
-  upcloud: {
+const providers = [
+  {
+    id: BackupProviderUpCloud,
     label: "UpCloud Object Storage",
     endpoint: "https://abcd1.upcloudobjects.com",
     region: "us-east-1",
     help: "Copy the S3 endpoint from your UpCloud Object Storage Overview. Use us-east-1 as the signing region if no region is specified.",
   },
-  hetzner: {
+  {
+    id: BackupProviderHetzner,
     label: "Hetzner Object Storage",
     endpoint: "https://fsn1.your-objectstorage.com",
     region: "fsn1",
     help: "Use the bucket’s location code as the region (for example, fsn1) and the matching endpoint without the bucket name.",
   },
-  custom: {
+  {
+    id: BackupProviderCustom,
     label: "Custom S3-compatible storage",
     endpoint: "https://storage.example.com",
     region: "us-east-1",
     help: "Enter the HTTPS endpoint without the bucket name or a path, and the signing region your provider specifies.",
   },
-};
-
-function isProvider(value: string): value is keyof typeof providers {
-  return Object.hasOwn(providers, value);
-}
+] as const;
 
 const fields = ["provider", "endpoint", "bucket", "region", "access_key", "secret_key"] as const;
 
@@ -80,9 +84,8 @@ export function BackupDestinationPanel() {
               facts={[
                 [
                   "Provider",
-                  isProvider(destination.provider)
-                    ? providers[destination.provider].label
-                    : destination.provider,
+                  providers.find((preset) => preset.id === destination.provider)?.label ??
+                    destination.provider,
                 ],
                 ["Endpoint", <code>{destination.endpoint}</code>],
                 ["Bucket", destination.bucket],
@@ -141,13 +144,11 @@ function DestinationForm({
   onSaved: () => void;
 }) {
   const update = useUpdateBackupDestination();
-  const [provider, setProvider] = useState(
-    destination && isProvider(destination.provider) ? destination.provider : "upcloud",
-  );
+  const [provider, setProvider] = useState(destination?.provider ?? BackupProviderUpCloud);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const form = useRef<HTMLFormElement>(null);
-  const preset = providers[provider];
+  const preset = providers.find((option) => option.id === provider) ?? providers[0];
   const { byField, other } = errorsFor(error, fields);
 
   useEffect(() => {
@@ -159,7 +160,7 @@ function DestinationForm({
     const data = new FormData(event.currentTarget);
     const value = (name: (typeof fields)[number]) => String(data.get(name) ?? "");
     const json: BackupDestinationRequest = {
-      provider,
+      provider: preset.id,
       endpoint: value("endpoint").trim(),
       bucket: value("bucket").trim(),
       region: value("region").trim(),
@@ -187,13 +188,11 @@ function DestinationForm({
             <select
               {...control}
               name="provider"
-              value={provider}
-              onChange={(e) => {
-                if (isProvider(e.target.value)) setProvider(e.target.value);
-              }}
+              value={preset.id}
+              onChange={(e) => setProvider(e.target.value)}
               className={inputClass}
             >
-              {Object.entries(providers).map(([id, { label }]) => (
+              {providers.map(({ id, label }) => (
                 <option key={id} value={id}>
                   {label}
                 </option>

@@ -27,9 +27,9 @@ func TestS3BackupsKeepTheirLocationAndDoNotKeepAStagingFile(t *testing.T) {
 			type object struct{ bucket, key, data string }
 			stored := make(chan object, 2)
 			s := newSeam(t, func(c *seamConfig) {
-				c.backupUpload = func(_ context.Context, _, _, bucket, key, _, _ string, f *os.File) error {
+				c.backupUpload = func(_ context.Context, config domain.BackupDestinationConfig, key string, f *os.File) error {
 					data, err := io.ReadAll(f)
-					stored <- object{bucket, key, string(data)}
+					stored <- object{config.Destination.Bucket, key, string(data)}
 					return err
 				}
 			})
@@ -80,10 +80,10 @@ func TestS3BackupsKeepTheirLocationAndDoNotKeepAStagingFile(t *testing.T) {
 func TestS3UploadFailureRetainsOnlyValidatedBackupsAndBlocksRestore(t *testing.T) {
 	uploaded := make(chan string, 3)
 	s := newSeam(t, func(c *seamConfig) {
-		c.backupUpload = func(_ context.Context, _, _, _, _, _, secret string, f *os.File) error {
+		c.backupUpload = func(_ context.Context, config domain.BackupDestinationConfig, _ string, f *os.File) error {
 			data, _ := io.ReadAll(f)
 			uploaded <- string(data)
-			return errors.New("untrusted provider response with " + secret)
+			return errors.New("untrusted provider response with " + config.SecretKey)
 		}
 	})
 	id := s.runningDatabaseID("main")
@@ -141,7 +141,7 @@ func TestS3UploadFailureRetainsOnlyValidatedBackupsAndBlocksRestore(t *testing.T
 
 func TestS3ScheduledBackupFailureNotifiesAndDoesNotPruneLocalBackups(t *testing.T) {
 	s := newSeam(t, func(c *seamConfig) {
-		c.backupUpload = func(context.Context, string, string, string, string, string, string, *os.File) error {
+		c.backupUpload = func(context.Context, domain.BackupDestinationConfig, string, *os.File) error {
 			return errors.New("connection dropped after upload")
 		}
 	})
@@ -166,7 +166,7 @@ func TestS3ScheduledBackupFailureNotifiesAndDoesNotPruneLocalBackups(t *testing.
 
 func TestConfirmedS3UploadWithFailedCleanupStillSucceeds(t *testing.T) {
 	s := newSeam(t, func(c *seamConfig) {
-		c.backupUpload = func(_ context.Context, _, _, _, _, _, _ string, f *os.File) error {
+		c.backupUpload = func(_ context.Context, _ domain.BackupDestinationConfig, _ string, f *os.File) error {
 			// A nonempty directory at the staging pathname makes unlink
 			// fail even if the test runs as root.
 			staged := f.Name()
@@ -194,7 +194,7 @@ func TestConfirmedS3UploadWithFailedCleanupStillSucceeds(t *testing.T) {
 func TestS3BeforeRestoreBackupMustFinishBeforeDatabaseDataIsReplaced(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	s := newSeam(t, func(c *seamConfig) {
-		c.backupUpload = func(ctx context.Context, _, _, _, _, _, _ string, _ *os.File) error {
+		c.backupUpload = func(ctx context.Context, _ domain.BackupDestinationConfig, _ string, _ *os.File) error {
 			close(started)
 			select {
 			case <-release:

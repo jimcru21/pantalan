@@ -1,12 +1,13 @@
 import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { BackupProviderCustom, BackupProviderHetzner } from "@/api/generated/domain";
 import type { BackupDestinationSettings, ErrorResponse } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
 
 it("sets up S3, requires fresh keys on edit, and returns new Backups to local storage", async () => {
   const destination = {
-    provider: "custom" as const,
+    provider: BackupProviderCustom,
     endpoint: "https://storage.example.com",
     bucket: "db-backups",
     region: "test-region",
@@ -23,12 +24,12 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   await user.click(panel.getByRole("button", { name: "Set up S3 destination" }));
 
   const provider = panel.getByRole("combobox", { name: "Provider" });
-  await user.selectOptions(provider, "hetzner");
+  await user.selectOptions(provider, BackupProviderHetzner);
   expect(panel.getByLabelText("HTTPS endpoint")).toHaveAttribute(
     "placeholder",
     "https://fsn1.your-objectstorage.com",
   );
-  await user.selectOptions(provider, "custom");
+  await user.selectOptions(provider, BackupProviderCustom);
   await user.type(panel.getByLabelText("HTTPS endpoint"), destination.endpoint);
   await user.type(panel.getByLabelText("Bucket"), destination.bucket);
   await user.type(panel.getByLabelText("Region"), destination.region);
@@ -65,7 +66,7 @@ it("keeps the existing destination when a replacement is rejected", async () => 
       "GET /api/v1/backup-destination": () =>
         json<BackupDestinationSettings>({
           destination: {
-            provider: "hetzner",
+            provider: BackupProviderHetzner,
             endpoint: "https://fsn1.your-objectstorage.com",
             bucket: "current-backups",
             region: "fsn1",

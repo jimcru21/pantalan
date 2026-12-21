@@ -12,7 +12,11 @@ import (
 const backupColumns = `id, database_id, kind, state, size, error, created_at, bucket, object_key, staging_path, cleanup_error`
 
 func (s *Store) CreateBackup(ctx context.Context, b domain.Backup) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO backups (`+backupColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	exec := s.db.ExecContext
+	if b.Bucket != "" {
+		exec = s.execDurableBackup
+	}
+	_, err := exec(ctx, `INSERT INTO backups (`+backupColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		b.ID, b.DatabaseID, string(b.Kind), string(b.State), b.Size, b.Error, formatTime(b.CreatedAt), b.Bucket, b.ObjectKey, b.StagingPath, b.CleanupError)
 	if isForeignKeyViolation(err) {
 		return databaseNotFound(b.DatabaseID)
@@ -21,11 +25,25 @@ func (s *Store) CreateBackup(ctx context.Context, b domain.Backup) error {
 }
 
 func (s *Store) ConfirmBackupUpload(ctx context.Context, id, key string, size int64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE backups SET object_key = ?, size = ? WHERE id = ?`, key, size, id)
+	res, err := s.execDurableBackup(ctx, `UPDATE backups SET object_key = ?, size = ? WHERE id = ?`, key, size, id)
 	if err != nil {
 		return err
 	}
 	return touchedRow(res, backupNotFound(id))
+}
+
+// The S3 row must outlive a staged file, and the receipt must outlive its unlink.
+func (s *Store) execDurableBackup(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA synchronous = FULL`); err != nil {
+		return nil, err
+	}
+	defer conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA synchronous = NORMAL`)
+	return conn.ExecContext(ctx, query, args...)
 }
 
 func (s *Store) FinishBackup(ctx context.Context, b domain.Backup) error {

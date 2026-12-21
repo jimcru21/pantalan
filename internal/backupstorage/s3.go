@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"time"
 
@@ -14,18 +13,20 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Upload streams a staged Backup to the configured HTTPS S3 origin. The caller
 // owns the file and must keep it unchanged until Upload returns.
-func Upload(ctx context.Context, endpoint, region, bucket, key, accessKey, secretKey string, file *os.File) error {
-	return uploadTo(ctx, nil, endpoint, region, bucket, key, accessKey, secretKey, file)
+func Upload(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) error {
+	return uploadTo(ctx, nil, config, key, file)
 }
 
-func uploadTo(ctx context.Context, transport http.RoundTripper, endpoint, region, bucket, key, accessKey, secretKey string, file *os.File) error {
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-		return errors.New("S3 endpoint must be an HTTPS origin")
+func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.BackupDestinationConfig, key string, file *os.File) error {
+	d := config.Destination
+	endpoint, err := domain.BackupEndpoint(d.Endpoint)
+	if err != nil {
+		return err
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -33,21 +34,21 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, endpoint, region
 	}
 	client := s3.New(s3.Options{
 		BaseEndpoint:               aws.String(endpoint),
-		Region:                     region,
-		Credentials:                credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+		Region:                     d.Region,
+		Credentials:                credentials.NewStaticCredentialsProvider(config.AccessKey, config.SecretKey, ""),
 		UsePathStyle:               true,
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
-		HTTPClient: &http.Client{
+		HTTPClient: &s3HTTPClient{http.Client{
 			Transport: transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
-		},
+		}},
 	})
 
 	size := info.Size()
-	b, k := aws.String(bucket), aws.String(key)
+	b, k := aws.String(d.Bucket), aws.String(key)
 	const minPartSize = 8 << 20
 	const maxParts = 10_000
 	if size <= minPartSize {
@@ -104,6 +105,19 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, endpoint, region
 	}
 	complete = true
 	return nil
+}
+
+type s3HTTPClient struct{ http.Client }
+
+func (c *s3HTTPClient) Do(req *http.Request) (*http.Response, error) {
+	res, err := c.Client.Do(req)
+	// S3 confirms writes with 200. A generic 2xx (such as 202 Accepted)
+	// is not a receipt, even with an ETag. DELETE is only multipart abort.
+	if err == nil && req.Method != http.MethodDelete && res.StatusCode > http.StatusOK && res.StatusCode < http.StatusMultipleChoices {
+		res.Body.Close()
+		return nil, errors.New("unexpected S3 upload response status")
+	}
+	return res, err
 }
 
 func uploadError(ctx context.Context, message string) error {

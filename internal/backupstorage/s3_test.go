@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 const (
@@ -19,6 +21,13 @@ const (
 	accessKey = "fixture-access"
 	secretKey = "fixture-secret"
 )
+
+func destinationAt(endpoint string) domain.BackupDestinationConfig {
+	return domain.BackupDestinationConfig{
+		Destination: domain.BackupDestination{Endpoint: endpoint, Region: "region-1", Bucket: bucket},
+		AccessKey:   accessKey, SecretKey: secretKey,
+	}
+}
 
 func TestUploadHTTPS(t *testing.T) {
 	for _, result := range []int{http.StatusOK, http.StatusAccepted, http.StatusForbidden, http.StatusFound} {
@@ -43,7 +52,7 @@ func TestUploadHTTPS(t *testing.T) {
 				if result == http.StatusFound {
 					w.Header().Set("Location", "/redirect")
 				}
-				if result == http.StatusOK {
+				if result == http.StatusOK || result == http.StatusAccepted {
 					w.Header().Set("ETag", `"backup"`)
 				}
 				w.WriteHeader(result)
@@ -53,7 +62,7 @@ func TestUploadHTTPS(t *testing.T) {
 			}))
 			defer srv.Close()
 			f := backupFile(t, 0, "validated backup")
-			err := uploadTo(t.Context(), srv.Client().Transport, srv.URL, "region-1", bucket, key, accessKey, secretKey, f)
+			err := uploadTo(t.Context(), srv.Client().Transport, destinationAt(srv.URL), key, f)
 			if result == http.StatusOK && err != nil {
 				t.Fatalf("upload failed: %v", err)
 			}
@@ -75,14 +84,14 @@ func TestUploadRejectsInsecureEndpoint(t *testing.T) {
 	defer srv.Close()
 	f := backupFile(t, 0, "validated backup")
 	for _, endpoint := range []string{srv.URL, strings.Replace(srv.URL, "https:", "http:", 1)} {
-		if err := Upload(t.Context(), endpoint, "region-1", bucket, key, accessKey, secretKey, f); err == nil {
+		if err := Upload(t.Context(), destinationAt(endpoint), key, f); err == nil {
 			t.Errorf("upload accepted insecure endpoint %s", endpoint)
 		}
 	}
 }
 
 func TestUploadMultipart(t *testing.T) {
-	for _, outcome := range []string{"complete", "reject completion", "cancel part"} {
+	for _, outcome := range []string{"complete", "reject completion", "defer completion", "cancel part"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -122,6 +131,9 @@ func TestUploadMultipart(t *testing.T) {
 						io.WriteString(w, "<Error><Code>AccessDenied</Code><Message>fixture-secret</Message></Error>")
 						return
 					}
+					if outcome == "defer completion" {
+						w.WriteHeader(http.StatusAccepted)
+					}
 					io.WriteString(w, `<CompleteMultipartUploadResult><ETag>"complete"</ETag></CompleteMultipartUploadResult>`)
 				case r.Method == http.MethodDelete && q.Get("uploadId") == "fixture-id":
 					abort.Store(true)
@@ -133,13 +145,13 @@ func TestUploadMultipart(t *testing.T) {
 			}))
 			defer srv.Close()
 			f := backupFile(t, 8<<20, "tail")
-			err := uploadTo(ctx, srv.Client().Transport, srv.URL, "region-1", bucket, key, accessKey, secretKey, f)
+			err := uploadTo(ctx, srv.Client().Transport, destinationAt(srv.URL), key, f)
 			switch outcome {
 			case "complete":
 				if err != nil || !completion.Load() || abort.Load() {
 					t.Fatalf("expected completed upload without abort, got %v", err)
 				}
-			case "reject completion":
+			case "reject completion", "defer completion":
 				if err == nil || strings.Contains(err.Error(), secretKey) || !completion.Load() || !abort.Load() {
 					t.Fatalf("expected sanitized rejection and abort, got %v", err)
 				}
