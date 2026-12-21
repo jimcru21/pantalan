@@ -68,7 +68,7 @@ type Agent struct {
 	// Firewall is the Node's, which the Node agent, as root, reads and
 	// changes itself.
 	Firewall      service.Firewall
-	SSHStatus     service.SSHStatusReader
+	SSHStatus     service.SSHSignIn
 	SSHProtection service.SSHProtection
 	// Proxy, Certificates and Health serve an App Node's Domains: Proxy
 	// routes them as Pantalan says, Certificates gets theirs and keeps
@@ -450,8 +450,7 @@ func (a *Agent) sshProtection(action domain.SSHProtectionAction) http.HandlerFun
 }
 
 func (a *Agent) changeSSH(w http.ResponseWriter, r *http.Request) {
-	changer, ok := a.SSHStatus.(service.SSHChanger)
-	if !ok {
+	if a.SSHStatus == nil {
 		http.Error(w, "SSH sign-in settings unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -469,7 +468,7 @@ func (a *Agent) changeSSH(w http.ResponseWriter, r *http.Request) {
 	a.changing.RLock()
 	defer a.changing.RUnlock()
 	var reply service.SSHChangeReply
-	if err := changer.ChangeSSH(r.Context(), req); err != nil {
+	if err := a.SSHStatus.ChangeSSH(r.Context(), req); err != nil {
 		reply.Error = err.Error()
 	}
 	w.Header().Set("Content-Type", "application/json")

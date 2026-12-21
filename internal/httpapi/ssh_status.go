@@ -8,7 +8,7 @@ import (
 )
 
 func (h *handler) nodeSSHStatus(w http.ResponseWriter, r *http.Request) {
-	status, err := h.deps.Nodes.SSHStatus(r.Context(), r.PathValue("id"), h.deps.SSHStatus)
+	status, err := h.deps.Security.SSHStatus(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -29,7 +29,7 @@ func (h *handler) changeNodeSSH(action domain.SSHChangeAction) http.HandlerFunc 
 			return
 		}
 		req.Action = action
-		if err := h.deps.Nodes.ChangeSSH(r.Context(), r.PathValue("id"), h.deps.SSHStatus, req); err != nil {
+		if err := h.deps.Security.ChangeSSH(r.Context(), r.PathValue("id"), req); err != nil {
 			h.writeError(w, err)
 			return
 		}

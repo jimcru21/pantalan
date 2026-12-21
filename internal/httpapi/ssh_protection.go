@@ -24,7 +24,7 @@ func (h *handler) nodeSSHProtection(action domain.SSHProtectionAction) http.Hand
 				return
 			}
 		}
-		status, err := h.deps.Nodes.SSHProtection(r.Context(), r.PathValue("id"), h.deps.SSHProtection, action, ip)
+		status, err := h.deps.Security.SSHProtection(r.Context(), r.PathValue("id"), action, ip)
 		if err != nil {
 			h.writeError(w, err)
 			return

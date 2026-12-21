@@ -212,7 +212,7 @@ type NodeLink interface {
 	Certificates
 	// Firewall is the Node's own, whatever its role.
 	Firewall
-	SSHStatusReader
+	SSHSignIn
 	SSHProtection
 }
 

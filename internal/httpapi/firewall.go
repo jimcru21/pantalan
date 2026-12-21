@@ -8,7 +8,7 @@ import (
 
 // nodeFirewall reads a Node's Firewall from the Node, each time.
 func (h *handler) nodeFirewall(w http.ResponseWriter, r *http.Request) {
-	fw, err := h.deps.Firewalls.Read(r.Context(), r.PathValue("id"))
+	fw, err := h.deps.Security.ReadFirewall(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -32,9 +32,9 @@ func (h *handler) turnFirewall(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	turn := h.deps.Firewalls.TurnOff
+	turn := h.deps.Security.TurnOff
 	if *req.On {
-		turn = h.deps.Firewalls.TurnOn
+		turn = h.deps.Security.TurnOn
 	}
 	if err := turn(r.Context(), r.PathValue("id")); err != nil {
 		h.writeError(w, err)
@@ -50,7 +50,7 @@ func (h *handler) openPort(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if err := h.deps.Firewalls.OpenPort(r.Context(), r.PathValue("id"), req); err != nil {
+	if err := h.deps.Security.OpenPort(r.Context(), r.PathValue("id"), req); err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -64,7 +64,7 @@ func (h *handler) editRule(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if err := h.deps.Firewalls.EditRule(r.Context(), r.PathValue("id"), r.PathValue("rule"), req); err != nil {
+	if err := h.deps.Security.EditRule(r.Context(), r.PathValue("id"), r.PathValue("rule"), req); err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -73,7 +73,7 @@ func (h *handler) editRule(w http.ResponseWriter, r *http.Request) {
 
 // closeRule deletes a rule from a Node's Firewall.
 func (h *handler) closeRule(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Firewalls.CloseRule(r.Context(), r.PathValue("id"), r.PathValue("rule")); err != nil {
+	if err := h.deps.Security.CloseRule(r.Context(), r.PathValue("id"), r.PathValue("rule")); err != nil {
 		h.writeError(w, err)
 		return
 	}

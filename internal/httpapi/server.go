@@ -22,10 +22,8 @@ type Deps struct {
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
 	Nodes *service.NodeService
-	// Firewalls reads and changes each Node's Firewall.
-	Firewalls     *service.FirewallService
-	SSHStatus     service.SSHStatusReader
-	SSHProtection service.SSHProtection
+	// Security reads and changes each Node's Firewall and SSH settings.
+	Security *service.NodeSecurity
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
 	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served

@@ -6,16 +6,34 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/sshstatus"
 )
 
-type stubSSHStatus domain.SSHStatus
+type stubSSHStatus struct {
+	mu     sync.Mutex
+	status domain.SSHStatus
+}
 
-func (s stubSSHStatus) ReadSSHStatus(context.Context) domain.SSHStatus {
-	return domain.SSHStatus(s)
+func (s *stubSSHStatus) ReadSSHStatus(context.Context) domain.SSHStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status
+}
+
+func (s *stubSSHStatus) ChangeSSH(_ context.Context, req service.SSHChangeRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if req.Action != domain.SSHApply || req.Password != domain.SSHDisable || s.status.Change != nil {
+		return domain.ErrConflict
+	}
+	s.status.Password = domain.SSHDisabled
+	s.status.Change = &domain.SSHChange{ID: "password", State: domain.SSHChangePending}
+	return nil
 }
 
 func firstNodeSSHStatus(t *testing.T) sshstatus.Helper {
@@ -41,11 +59,40 @@ func firstNodeSSHStatus(t *testing.T) sshstatus.Helper {
 	return sshstatus.Helper{Socket: path}
 }
 
-func agentSSHStatus(role domain.NodeRole) stubSSHStatus {
+func agentSSHStatus(role domain.NodeRole) *stubSSHStatus {
 	if role == domain.NodeRoleApp {
-		return stubSSHStatus{State: domain.SSHAvailable, Ports: &[]int{2201}, Password: domain.SSHAllowed, Root: domain.SSHDisabled}
+		return &stubSSHStatus{status: domain.SSHStatus{State: domain.SSHAvailable, Ports: &[]int{2201}, Password: domain.SSHAllowed, Root: domain.SSHDisabled}}
 	}
-	return stubSSHStatus{State: domain.SSHAvailable, Ports: &[]int{2202}, Password: domain.SSHConditional, Root: domain.SSHConditional}
+	return &stubSSHStatus{status: domain.SSHStatus{State: domain.SSHAvailable, Ports: &[]int{2202}, Password: domain.SSHConditional, Root: domain.SSHConditional}}
+}
+
+func TestSSHSignInChangeOnlyReachesTheSelectedAppNode(t *testing.T) {
+	s := newSeam(t, func(cfg *seamConfig) {
+		cfg.sshStatus = &stubSSHStatus{status: domain.SSHStatus{State: domain.SSHAvailable, Password: domain.SSHAllowed}}
+	})
+	app, _, agent := s.readyAppNode("ssh-app")
+	build, _, _ := s.readyBuildNode("ssh-build")
+	session := withSession(s.signedIn())
+	path := func(id string) string { return "/api/v1/nodes/" + id + "/ssh" }
+	apply := func(id string, want int) {
+		t.Helper()
+		got := s.do(http.MethodPost, path(id)+"/apply", `{"password":"disable"}`, session, s.dashboardOrigin())
+		if got.status != want {
+			t.Fatalf("apply to %s = %d, want %d", id, got.status, want)
+		}
+	}
+	const local = `{"state":"available","password":"allowed"}`
+	apply("missing", http.StatusNotFound)
+	apply(app, http.StatusNoContent)
+	assertJSON(t, "App Node pending", s.get(path(app), session), http.StatusOK,
+		`{"state":"available","ports":[2201],"password":"disabled","root":"disabled","change":{"id":"password","state":"pending"}}`)
+	assertJSON(t, "Build Node unchanged", s.get(path(build), session), http.StatusOK,
+		`{"state":"available","ports":[2202],"password":"conditional","root":"conditional"}`)
+	assertJSON(t, "local Node unchanged", s.get(path("node"), session), http.StatusOK, local)
+	apply(app, http.StatusConflict)
+	agent.cut()
+	apply(app, http.StatusServiceUnavailable)
+	assertJSON(t, "no local fallback", s.get(path("node"), session), http.StatusOK, local)
 }
 
 func TestSSHSignInChangesRequireTheDashboardSession(t *testing.T) {
