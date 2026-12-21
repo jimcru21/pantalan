@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Moving an App to another Project, or renaming it so its Internal name
@@ -22,6 +24,21 @@ func (s *seam) editApp(appID, from, project, name string) response {
 	body := fmt.Sprintf(`{"project_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","port":8080}`,
 		project, name, from)
 	return s.do(http.MethodPut, "/api/v1/apps/"+appID, body, withToken(adminToken))
+}
+
+// queueLegacyNodeMove sets up the assignment left by the former Project-based
+// move, so existing Serving regressions can exercise the next go-live.
+func (s *seam) queueLegacyNodeMove(appID, node string) {
+	s.t.Helper()
+	app, err := s.store.GetApp(s.t.Context(), appID)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	app.NodeID = node
+	if err := s.store.UpdateApp(s.t.Context(), app); err != nil {
+		s.t.Fatal(err)
+	}
+	s.deploy(appID, "")
 }
 
 func TestMovingAnAppReconnectsItsLiveContainerToTheTargetProjectsNetwork(t *testing.T) {
@@ -112,7 +129,8 @@ func TestAMoveDockerRefusesSavesNothing(t *testing.T) {
 			s.deploy(app, "")
 			s.runQueued()
 			ctr := s.runtime.containersOf(app)[0]
-			target := s.createProject("Elsewhere")
+			node, _, _ := s.readyAppNode("node-b")
+			target := s.createProjectOn("Elsewhere", node)
 			tc.refuse(s, target)
 
 			got := s.editApp(app, "web", target, "Web Two")
@@ -124,6 +142,39 @@ func TestAMoveDockerRefusesSavesNothing(t *testing.T) {
 			}
 			if net, alias := s.runtime.networkOf(ctr); net != "pantalan-"+s.project() || alias != "web" {
 				t.Errorf("the live container after the refusal is on %q as %q, want its old network as web", net, alias)
+			}
+		})
+	}
+}
+
+func TestAProjectMoveWithAnInternalNameClashKeepsOriginalMembershipAndAccess(t *testing.T) {
+	for _, kind := range []string{"App", "Database"} {
+		t.Run(kind, func(t *testing.T) {
+			s := newSeam(t)
+			home := s.project()
+			app := s.createApp("web")
+			s.deployNow(app, "")
+			ctr := s.runtime.containersOf(app)[0]
+			node, _, _ := s.readyAppNode("node-b")
+			s.onNode(node)
+			target := s.project()
+			if kind == "App" {
+				s.createPrivateApp("Web")
+			} else {
+				s.createDatabase("web")
+			}
+
+			got := s.editApp(app, "web", target, "web")
+			if got.status != http.StatusConflict || field(t, got, "field") != "name" ||
+				!strings.Contains(got.body, "Internal name web") {
+				t.Fatalf("PUT a move with a %s name clash = %d %q, want 409 naming the clash", kind, got.status, got.body)
+			}
+			read := s.get("/api/v1/apps/"+app, withToken(adminToken))
+			if field(t, read, "project_id") != home || field(t, read, "node_id") != domain.FirstNodeID {
+				t.Errorf("the App after refusal = %s, want its original Project and Node", read.body)
+			}
+			if net, alias := s.runtime.networkOf(ctr); net != "pantalan-"+home || alias != "web" {
+				t.Errorf("the live container is on %q as %q, want its original private network as web", net, alias)
 			}
 		})
 	}

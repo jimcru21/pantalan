@@ -147,16 +147,11 @@ func (a *AppNodes) Project(ctx context.Context, projectID string) (domain.Node, 
 	return a.Docker(ctx, p.NodeID)
 }
 
-// awaitProject is Project once its App Node's Node agent, when that Node
-// is an added one, is connected and runs Pantalan's version, saying in
-// logs what it waits for; see NodeService.awaitAgent.
-func (a *AppNodes) awaitProject(ctx context.Context, projectID string, logs io.Writer) (domain.Node, NodeDocker, error) {
-	p, err := a.projects.GetProject(ctx, projectID)
-	if err != nil {
-		return domain.Node{}, NodeDocker{}, err
-	}
-	if !domain.IsFirstNode(p.NodeID) {
-		n, err := a.nodes.Get(ctx, p.NodeID)
+// awaitDocker is Docker once the added App Node's Node agent is connected
+// and runs Pantalan's version; see NodeService.awaitAgent.
+func (a *AppNodes) awaitDocker(ctx context.Context, id string, logs io.Writer) (domain.Node, NodeDocker, error) {
+	if !domain.IsFirstNode(id) {
+		n, err := a.nodes.Get(ctx, id)
 		if err != nil {
 			return domain.Node{}, NodeDocker{}, err
 		}
@@ -165,7 +160,7 @@ func (a *AppNodes) awaitProject(ctx context.Context, projectID string, logs io.W
 			return domain.Node{}, NodeDocker{}, fmt.Errorf("%s can't be reached: %w", what, err)
 		}
 	}
-	return a.Docker(ctx, p.NodeID)
+	return a.Docker(ctx, id)
 }
 
 // Docker is App Node id, "" being the first Node, as it is stored, and

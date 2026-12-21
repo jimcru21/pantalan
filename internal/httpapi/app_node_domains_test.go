@@ -228,11 +228,7 @@ func TestAnAppMovedToAnAddedAppNodeIsServedThereAndGetsItsCertificateThere(t *te
 	s.deployed(app)
 	s.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(app, "web.example.test", "issued")
-	target := s.createProjectOn("Elsewhere", node)
-
-	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK {
-		t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
-	}
+	s.queueLegacyNodeMove(app, node)
 	s.runQueued()
 
 	if got := agent.request("web.example.test"); got.status != http.StatusOK {
@@ -249,10 +245,9 @@ func TestAnAppMovedToAnAddedAppNodeIsServedThereAndGetsItsCertificateThere(t *te
 }
 
 // midMove has an App web, live on the first Node with its Certificate
-// issued there, moved to a Project on a new App Node node-b, where its
-// Deployment is queued; it returns the App, node-b, its agent, and the
-// Project the App was in.
-func (s *seam) midMove() (app, node string, agent *fakeNodeAgent, home string) {
+// issued there and a queued Deployment targeting a legacy assignment on
+// node-b; it returns the App, node-b and its agent.
+func (s *seam) midMove() (app, node string, agent *fakeNodeAgent) {
 	s.t.Helper()
 	node, _, agent = s.readyAppNode("node-b")
 	s.backendOn(node)
@@ -260,11 +255,8 @@ func (s *seam) midMove() (app, node string, agent *fakeNodeAgent, home string) {
 	s.deployed(app)
 	s.certs.issue(s.t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(app, "web.example.test", "issued")
-	home = s.project()
-	if got := s.editApp(app, "web", s.createProjectOn("Elsewhere", node), "web"); got.status != http.StatusOK {
-		s.t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
-	}
-	return app, node, agent, home
+	s.queueLegacyNodeMove(app, node)
+	return app, node, agent
 }
 
 // wantServedOnFirstNode waits until the first Node routes hostname and
@@ -312,13 +304,13 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	const host = "web.example.test"
 	t.Run("as it is", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, agent, _ := s.midMove()
+		app, _, agent := s.midMove()
 		s.wantServedOnFirstNode(host, "letsencrypt")
 		s.liveOnNodeB(app, agent)
 	})
 	t.Run("a Domain saved unchanged", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, agent, _ := s.midMove()
+		app, _, agent := s.midMove()
 		if got := s.setAuthority(app, host, "letsencrypt"); got.status != http.StatusOK {
 			t.Fatalf("save the Domain = %d %q", got.status, got.body)
 		}
@@ -330,7 +322,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a Domain turned off and on", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, agent, _ := s.midMove()
+		app, _, agent := s.midMove()
 		s.setEnabled(app, host, false)
 		if got := s.setEnabled(app, host, true); got.status != http.StatusOK {
 			t.Fatalf("turn the Domain on = %d %q", got.status, got.body)
@@ -340,7 +332,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a Domain added", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, agent, _ := s.midMove()
+		app, _, agent := s.midMove()
 		s.mustAddDomain(app, "www.web.example.test")
 		s.certs.issue(t, "www.web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 		s.wantServedOnFirstNode("www.web.example.test", "letsencrypt")
@@ -350,7 +342,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a switch of Certificate authority", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, _, _ := s.midMove()
+		app, _, _ := s.midMove()
 		if got := s.setAuthority(app, host, "letsencrypt-staging"); got.status != http.StatusOK {
 			t.Fatalf("switch to staging = %d %q", got.status, got.body)
 		}
@@ -360,7 +352,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a retry", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, _, _ := s.midMove()
+		app, _, _ := s.midMove()
 		s.mustAddDomain(app, "www.web.example.test")
 		s.failAndWait(app, "www.web.example.test", "letsencrypt")
 		if got := s.retryCertificate(app, "www.web.example.test"); got.status != http.StatusOK {
@@ -371,7 +363,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a Domain removed", func(t *testing.T) {
 		s := newSeam(t)
-		app, _, _, _ := s.midMove()
+		app, _, _ := s.midMove()
 		if got := s.removeDomain(app, host); got.status != http.StatusOK {
 			t.Fatalf("remove the Domain = %d %q", got.status, got.body)
 		}
@@ -384,7 +376,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a restart", func(t *testing.T) {
 		s := newSeam(t)
-		app, node, agent, _ := s.midMove()
+		app, node, agent := s.midMove()
 		s.restart()
 		s.reconnected(node, agent)
 		s.wantServedOnFirstNode(host, "letsencrypt")
@@ -392,7 +384,7 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a failed Deployment then a restart", func(t *testing.T) {
 		s := newSeam(t)
-		app, node, agent, _ := s.midMove()
+		app, node, agent := s.midMove()
 		s.builder.fail("the build broke")
 		s.runQueued()
 		s.restart()
@@ -404,20 +396,19 @@ func TestAnAppMovedToAnAddedAppNodeStaysServedOnTheFirstNodeUntilLiveThere(t *te
 	})
 	t.Run("a move back after a failed move", func(t *testing.T) {
 		s := newSeam(t)
-		app, node, agent, home := s.midMove()
+		app, node, agent := s.midMove()
 		s.builder.fail("the build broke")
 		s.runQueued()
 		s.restart()
 		s.reconnected(node, agent)
-		if got := s.editApp(app, "web", home, "web"); got.status != http.StatusOK {
-			t.Fatalf("PUT a move back = %d %q", got.status, got.body)
-		}
+		s.builder.fail("")
+		s.queueLegacyNodeMove(app, domain.FirstNodeID)
 		s.runQueued()
 		s.wantServedOnFirstNode(host, "letsencrypt")
 	})
 	t.Run("the App deleted", func(t *testing.T) {
 		s := newSeam(t)
-		app, node, agent, _ := s.midMove()
+		app, node, agent := s.midMove()
 		s.builder.fail("the build broke")
 		s.runQueued()
 		s.restart()
@@ -439,9 +430,7 @@ func TestAnAppMovedBetweenTwoAddedAppNodesStaysServedOnTheFirstUntilLiveOnTheOth
 	s.waitForCertificate(app, host, "issued")
 	nodeC, _, c := s.readyAppNode("node-c")
 	s.backendOn(nodeC)
-	if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", nodeC), "shop"); got.status != http.StatusOK {
-		t.Fatalf("PUT a move to node-c = %d %q", got.status, got.body)
-	}
+	s.queueLegacyNodeMove(app, nodeC)
 
 	s.setAuthority(app, host, "letsencrypt") // saved unchanged
 	s.restart()
@@ -459,18 +448,18 @@ func TestAnAppMovedBetweenTwoAddedAppNodesStaysServedOnTheFirstUntilLiveOnTheOth
 	b.waitServes(host, http.StatusNotFound)
 }
 
-func TestAnAppMovedWithNothingLiveGetsItsCertificatesOnItsNewAppNodeAtOnce(t *testing.T) {
+func TestChangingProjectsWithNothingLiveKeepsCertificatesOnTheAssignedAppNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, agent := s.readyAppNode("node-b")
 	app := s.createApp("web")
 	if got := s.editApp(app, "web", s.createProjectOn("Elsewhere", node), "web"); got.status != http.StatusOK {
-		t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
+		t.Fatalf("PUT a Project move = %d %q, want 200", got.status, got.body)
 	}
 
-	agent.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
+	s.certs.issue(t, "web.example.test", "letsencrypt", s.clock.Now().Add(90*24*time.Hour))
 	s.waitForCertificate(app, "web.example.test", "issued")
-	if s.servedOverHTTPS("web.example.test") != "" {
-		t.Error("the first Node serves web.example.test over HTTPS, want it on node-b")
+	if agent.certs.requested("web.example.test") {
+		t.Error("the destination Project's legacy Node was asked for the App's Certificate")
 	}
 }
 

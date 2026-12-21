@@ -221,8 +221,9 @@ func TestRenamingOrMovingAnAppKeepsItsVolumes(t *testing.T) {
 	s.deployNow(app, "")
 	volume := s.volumeAt(app, "/data")
 	s.runtime.writeVolume(volume, "uploads")
+	node, _, _ := s.readyAppNode("node-b")
 
-	if got := s.editApp(app, "web", s.createProject("Elsewhere"), "Web Two"); got.status != http.StatusOK {
+	if got := s.editApp(app, "web", s.createProjectOn("Elsewhere", node), "Web Two"); got.status != http.StatusOK {
 		t.Fatalf("move and rename the App = %d %q, want 200", got.status, got.body)
 	}
 	s.deployNow(app, "")

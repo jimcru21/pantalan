@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -20,9 +21,6 @@ type LiveMover interface {
 	// Reconnect moves the App's live container from before's Project or
 	// Internal name to after's, then saves the edit (save).
 	Reconnect(ctx context.Context, before, after domain.App, save func() error) error
-	// Move moves the App from before's Project to after's, on another App
-	// Node, deploying its live revision there, and saves the edit (save).
-	Move(ctx context.Context, before, after domain.App, save func() error) error
 	// ChangeVolumes stores a change to the App's Volumes (change, given
 	// the App as it is before). No two changes, nor a change and the
 	// deletion of removed Volumes' files after a go-live, run at once.
@@ -42,6 +40,8 @@ type AppService struct {
 	// which no Limit may exceed.
 	nodeTotals func(ctx context.Context, nodeID string) (cpus int, memory int64, err error)
 	now        func() time.Time
+	// Keep concurrent settings requests from reconnecting against stale membership.
+	settings sync.Mutex
 }
 
 func NewAppService(apps AppRepository, projects ProjectRepository, live LiveMover, serving *Serving, certs *CertificateService, dns *DNSService, nodeTotals func(context.Context, string) (int, int64, error)) *AppService {
@@ -79,6 +79,9 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 // the Project and the Internal name. A new Project or Internal name
 // moves the live container at once (see Deployer.Reconnect).
 func (s *AppService) Update(ctx context.Context, id string, settings domain.App) (domain.App, error) {
+	s.settings.Lock()
+	defer s.settings.Unlock()
+
 	withDefaults(&settings)
 	settings.ID, settings.Env = id, nil
 	before, err := s.apps.GetApp(ctx, id)
@@ -96,13 +99,12 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 		return domain.App{}, err
 	}
 	// Checked before Reconnect, which would make an unknown Project a network.
-	to, err := s.appProject(ctx, settings.ProjectID)
-	if err != nil {
+	if _, err := s.appProject(ctx, settings.ProjectID); err != nil {
 		return domain.App{}, err
 	}
-	settings.NodeID = cmp.Or(to.NodeID, domain.FirstNodeID)
+	settings.NodeID = before.NodeID
 	if settings.CPULimit != nil || settings.MemoryLimitMB != nil {
-		cpus, memory, err := s.nodeTotals(ctx, to.NodeID)
+		cpus, memory, err := s.nodeTotals(ctx, settings.NodeID)
 		if err != nil {
 			return domain.App{}, fmt.Errorf("read the Node's totals: %w", err)
 		}
@@ -110,14 +112,8 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 			return domain.App{}, err
 		}
 	}
-	from, err := s.projects.GetProject(ctx, before.ProjectID)
-	if err != nil {
-		return domain.App{}, err
-	}
 	save := func() error { return s.apps.UpdateApp(ctx, settings) }
 	switch {
-	case from.NodeID != to.NodeID:
-		err = s.live.Move(ctx, before, settings, save)
 	case before.ProjectID != settings.ProjectID || domain.InternalName(before.Name) != domain.InternalName(settings.Name):
 		err = s.live.Reconnect(ctx, before, settings, save)
 	default:

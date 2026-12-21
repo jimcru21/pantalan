@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
-import type { App, Deployment, Project } from "../src/api/generated/domain";
+import type { Deployment, Project } from "../src/api/generated/domain";
+import type { App } from "../src/api/generated/httpapi";
 import { expect, test } from "./fixtures";
 
 const run = promisify(execFile);
@@ -19,7 +20,7 @@ const run = promisify(execFile);
 // The smoke App: a web server that answers on its port, so it goes live,
 // after a line on stdout and one on stderr for its App Log.
 const dockerfile = `FROM busybox:latest
-RUN echo "building the smoke App"
+RUN echo "building the smoke App" && echo smoke > /tmp/index.html
 CMD ["sh", "-c", "echo 'the smoke App on stdout'; echo 'the smoke App on stderr' >&2; exec httpd -f -p 8080 -h /tmp"]
 `;
 
@@ -179,5 +180,130 @@ test.describe("the Deployment Log", () => {
     });
     await page.getByRole("button", { name: "Follow the new Deployment" }).click();
     await expect(log).toContainText("the smoke App on stdout");
+  });
+
+  test("changes Project private access without changing Domain Serving", async ({
+    page,
+    admin,
+    api,
+  }) => {
+    test.setTimeout(120_000);
+    const suffix = randomBytes(4).toString("hex");
+    const hostname = `membership-${suffix}.test`;
+    const projects: Project[] = [];
+    const peers: string[] = [];
+    const apps: string[] = [];
+    try {
+      for (const role of ["old", "new"]) {
+        const created = await api.post("/api/v1/projects", { data: { name: `${role}-${suffix}` } });
+        expect(created.status(), await created.text()).toBe(201);
+        const project = (await created.json()) as Project;
+        projects.push(project);
+        const network = `pantalan-${project.id}`;
+        await run("docker", [
+          "network",
+          "create",
+          "--label",
+          `pantalan.project=${project.id}`,
+          network,
+        ]);
+        const peer = `${role}-${suffix}`;
+        await run("docker", [
+          "run",
+          "--detach",
+          "--name",
+          peer,
+          "--network",
+          network,
+          "--network-alias",
+          `${role}-peer`,
+          "busybox:latest",
+          "sh",
+          "-c",
+          `echo ${role} > /tmp/index.html; exec httpd -f -p 8080 -h /tmp`,
+        ]);
+        peers.push(peer);
+      }
+      const [old, target] = projects;
+      if (!old || !target) throw new Error("expected both Projects");
+      const createApp = async (project: Project) => {
+        const res = await api.post("/api/v1/apps", {
+          data: { project_id: project.id, name: "mover", repo_url: repo, port: 8080 },
+        });
+        expect(res.status(), await res.text()).toBe(201);
+        const app = (await res.json()) as App;
+        apps.push(app.id);
+        return app;
+      };
+      const app = await createApp(old);
+      const clash = await createApp(target);
+      const path = `/api/v1/apps/${app.id}`;
+      const addDomain = await api.post(`${path}/domains`, {
+        data: { hostname, certificate_authority: "none" },
+      });
+      expect(addDomain.status(), await addDomain.text()).toBe(201);
+      const queued = await api.post(`${path}/deployments`);
+      expect(queued.status(), await queued.text()).toBe(202);
+      const deployment = (await queued.json()) as Deployment;
+      const readApp = async () => (await (await api.get(path)).json()) as App;
+
+      await expect
+        .poll(async () => (await readApp()).deployment_summary?.live?.id)
+        .toBe(deployment.id);
+      const live = (await readApp()).deployment_summary!.live!;
+      const bodyFrom = (host: string) =>
+        run("docker", [
+          "exec",
+          live.container_id!,
+          "wget",
+          "-T",
+          "2",
+          "-qO-",
+          `http://${host}:8080`,
+        ]).then(({ stdout }) => stdout.trim());
+      const serving = async () => {
+        const res = await api.get(process.env.PANTALAN_SMOKE_PROXY_URL!, {
+          headers: { Host: hostname },
+        });
+        expect(res.status(), await res.text()).toBe(200);
+        expect((await res.text()).trim()).toBe("smoke");
+      };
+      await serving();
+      await expect(bodyFrom("old-peer")).resolves.toBe("old");
+      await expect(bodyFrom("new-peer")).rejects.toThrow();
+
+      await openDeploymentPage(page, `/apps/${app.id}/settings`);
+      await signIn(page, admin);
+      const general = page.getByRole("region", { name: "General" });
+      await general.getByLabel("Project").selectOption({ label: target.name });
+      await general.getByRole("button", { name: "Save General" }).click();
+      await expect(general.getByText(/has the Internal name mover/)).toBeVisible();
+      expect((await readApp()).project_id).toBe(old.id);
+      await serving();
+      await expect(bodyFrom("old-peer")).resolves.toBe("old");
+      await expect(bodyFrom("new-peer")).rejects.toThrow();
+
+      const removed = await api.delete(`/api/v1/apps/${clash.id}`);
+      expect(removed.status(), await removed.text()).toBe(204);
+      // Chromium can drop the response when Docker reconfigures a live bridge.
+      const saved = await api.put(path, {
+        data: { project_id: target.id, name: "mover", repo_url: repo, port: 8080 },
+      });
+      expect(saved.status(), await saved.text()).toBe(200);
+      const moved = await readApp();
+      expect(moved.project_id).toBe(target.id);
+      expect(moved.node_id).toBe(app.node_id);
+      expect(moved.deployment_summary).toMatchObject({
+        live: { id: live.id, container_id: live.container_id },
+        total: 1,
+      });
+      await serving();
+      await expect(bodyFrom("old-peer")).rejects.toThrow();
+      await expect(bodyFrom("new-peer")).resolves.toBe("new");
+    } finally {
+      for (const id of apps) await api.delete(`/api/v1/apps/${id}`);
+      for (const peer of peers) await run("docker", ["rm", "--force", peer]);
+      for (const project of projects) await api.delete(`/api/v1/projects/${project.id}`);
+    }
   });
 });

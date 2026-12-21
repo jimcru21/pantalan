@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // An App Node can be connected and still not answer when asked about its
@@ -191,10 +193,7 @@ func TestCertificateLookupsOnTheFirstNodeDontWaitOnAnAppNodeThatDoesntAnswer(t *
 
 	t.Run("finishing a move off it", func(t *testing.T) {
 		s, app, agent := withAppNodeToStick(t)
-		here := s.createProject("Here")
-		if got := s.editApp(app, "shop", here, "shop"); got.status != http.StatusOK {
-			t.Fatalf("PUT a move to the first Node = %d %q", got.status, got.body)
-		}
+		s.queueLegacyNodeMove(app, domain.FirstNodeID)
 		s.runQueued()
 		release := agent.certs.stick()
 		// Issued on the first Node, the move finishes: node-b is asked to

@@ -25,7 +25,7 @@ func (c *countedDeployments) CurrentDeployments(ctx context.Context, appID strin
 func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set("198.51.100.7")
-	app, node, agent, _ := s.midMove()
+	app, node, agent := s.midMove()
 	agent.publicIP.set("203.0.113.20")
 	path := "/api/v1/apps/" + app
 	read := func() (string, domain.Deployment, *domain.AppDeployments) {
@@ -105,7 +105,7 @@ func (c *countedDeployments) SaveDeployment(ctx context.Context, d domain.Deploy
 func TestCurrentAppShowsTheServingNodeBeforeTheReplacementIsRecordedLive(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set("198.51.100.7")
-	app, _, agent, _ := s.midMove()
+	app, _, agent := s.midMove()
 	agent.publicIP.set("203.0.113.20")
 	check := func() {
 		got := s.get("/api/v1/apps/"+app, withToken(adminToken))

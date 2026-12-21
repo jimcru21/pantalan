@@ -40,7 +40,7 @@ type DeployerDeps struct {
 	// its App Node, and each of them for it.
 	Turns *Turns
 	// Serving is where each App's Domains are served: the Deployer tells
-	// it when an App goes live, moves with nothing live or is deleted.
+	// it when an App goes live, changes upstream or is deleted.
 	Serving   *Serving
 	Scheduler Scheduler
 	// Projects names an App's Project in the Notification of its failed
@@ -205,7 +205,7 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
 	// Still queued while it waits, so the wait isn't part of the build.
-	node, docker, err := d.deps.AppNodes.awaitProject(ctx, app.ProjectID, logs)
+	node, docker, err := d.deps.AppNodes.awaitDocker(ctx, app.NodeID, logs)
 	if err != nil {
 		return err
 	}
@@ -443,12 +443,6 @@ func limitText(limit time.Duration) string {
 	return s
 }
 
-// appRuntime is the Runtime of the App Node app's Project runs on.
-func (d *Deployer) appRuntime(ctx context.Context, app domain.App) (Runtime, error) {
-	_, docker, err := d.deps.AppNodes.Project(ctx, app.ProjectID)
-	return docker.Runtime, err
-}
-
 // runtimeOn is the Runtime of App Node id, "" being the first Node.
 func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
 	_, docker, err := d.deps.AppNodes.Docker(ctx, id)
@@ -614,12 +608,11 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return fmt.Errorf("find live deployment: %w", err)
 	}
-	var rt Runtime
+	node := before.NodeID
 	if live.ID != "" {
-		rt, err = d.runtimeOn(ctx, live.NodeID)
-	} else {
-		rt, err = d.appRuntime(ctx, after)
+		node = live.NodeID
 	}
+	rt, err := d.runtimeOn(ctx, node)
 	if err != nil {
 		return err
 	}
@@ -628,64 +621,29 @@ func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save
 	if err != nil {
 		return domain.ConflictingField("project_id", err.Error())
 	}
-	if err := d.moveContainer(ctx, rt, live.ContainerID, from, to, domain.InternalName(before.Name), domain.InternalName(after.Name)); err != nil {
+	if live.ID == "" {
+		return save()
+	}
+	oldAlias, newAlias := domain.InternalName(before.Name), domain.InternalName(after.Name)
+	// Docker may rebind the published port after its last network is detached.
+	networkCtx := context.WithoutCancel(ctx)
+	if err := d.moveContainer(networkCtx, rt, live.ContainerID, from, to, oldAlias, newAlias); err != nil {
+		d.refreshLiveRoute(networkCtx, rt, live)
 		return domain.ConflictingField("project_id", err.Error())
 	}
 	if err := save(); err != nil {
-		back := d.moveContainer(context.WithoutCancel(ctx), rt, live.ContainerID, to, from, domain.InternalName(after.Name), domain.InternalName(before.Name))
+		back := rt.Disconnect(networkCtx, to, live.ContainerID)
+		if back == nil {
+			back = rt.Connect(networkCtx, from, live.ContainerID, oldAlias)
+		}
+		d.refreshLiveRoute(networkCtx, rt, live)
 		if back != nil {
 			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, back))
 		}
 		return err
 	}
+	d.refreshLiveRoute(networkCtx, rt, live)
 	return nil
-}
-
-// Move moves an App to a Project on another App Node than before's, then
-// saves the edit (save): its live revision, if it has one, is deployed
-// there anew, and its old container keeps serving until the new one is
-// live, then is removed from the Node it ran on.
-//
-// It refuses (domain.ErrConflict), and changes nothing, an App with
-// Volumes, whose files would stay behind, and as Reconnect does, while a
-// Deployment of the App is in flight or another App in after's Project
-// has its Internal name.
-func (d *Deployer) Move(ctx context.Context, before, after domain.App, save func() error) error {
-	d.starting.Lock()
-	defer d.starting.Unlock()
-	d.volumes.Lock() // so no Volume is added while it moves
-	defer d.volumes.Unlock()
-
-	now, err := d.deps.Apps.GetApp(ctx, before.ID)
-	if err != nil {
-		return err
-	}
-	if len(now.Volumes) > 0 {
-		return domain.ConflictingField("project_id", "the App has Volumes, whose files can't move to another App Node; remove them, and deploy, first")
-	}
-	if err := d.notInFlight(ctx, before); err != nil {
-		return err
-	}
-	if err := d.internalNameFree(ctx, after); err != nil {
-		return err
-	}
-	live, err := d.deps.Deployments.LiveDeployment(ctx, before.ID)
-	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return fmt.Errorf("find live deployment: %w", err)
-	}
-	if err := save(); err != nil {
-		return err
-	}
-	if live.ID == "" {
-		moved := now
-		moved.ProjectID = after.ProjectID
-		d.deps.Serving.Moved(ctx, moved)
-		return nil
-	}
-	// Its DNS records and Certificates move along with its routes, once
-	// it is live there.
-	_, err = d.again(ctx, live)
-	return err
 }
 
 // notInFlight refuses (domain.ErrConflict) while a Deployment of app is
@@ -721,13 +679,9 @@ func (d *Deployer) internalNameFree(ctx context.Context, app domain.App) error {
 	return nil
 }
 
-// moveContainer takes the container with ID id, if any (""), off network
-// from and onto network to under alias toAlias. A container that can't
-// join is put back on from under fromAlias.
+// moveContainer takes id off network from and onto to under toAlias.
+// A container that can't join is put back on from under fromAlias.
 func (d *Deployer) moveContainer(ctx context.Context, rt Runtime, id, from, to, fromAlias, toAlias string) error {
-	if id == "" {
-		return nil
-	}
 	if err := rt.Disconnect(ctx, from, id); err != nil {
 		return err
 	}

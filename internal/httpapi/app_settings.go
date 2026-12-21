@@ -1,17 +1,16 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // AppSettings is what an Admin chooses for an App, and the body of
-// PUT /api/v1/apps/{id}. ProjectID is required: a different one moves
-// the App. Branch defaults to "main" and BuildType to
-// "dockerfile". Env vars and Domains have their own endpoints, and an
-// App's ID and creation time never change.
+// PUT /api/v1/apps/{id}. ProjectID is required: a different one changes
+// membership without changing placement. Branch defaults to "main" and
+// BuildType to "dockerfile". Env vars and Domains have their own endpoints,
+// and an App's ID and creation time never change.
 type AppSettings struct {
 	ProjectID string           `json:"project_id"`
 	Name      string           `json:"name"`
@@ -108,49 +107,10 @@ func (h *handler) updateApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	before, err := h.deps.Apps.Get(r.Context(), r.PathValue("id"))
+	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), req.app())
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.Update(r.Context(), before.ID, req.app())
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	state, err := h.deps.Deployer.State(r.Context(), app)
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	out := UpdatedApp{App: appOf(app, state)}
-	out.PublicIP = h.publicIPOf(r.Context(), app.ProjectID)
-	if app.ProjectID != before.ProjectID {
-		out.MovedToPublicIP = h.movedToPublicIP(r.Context(), before.ProjectID, app.ProjectID)
-	}
-	h.writeJSON(w, http.StatusOK, out)
-}
-
-// movedToPublicIP is the Public IP of the App Node of the Project with ID
-// to, when it isn't that of the Project with ID from; else "".
-func (h *handler) movedToPublicIP(ctx context.Context, from, to string) string {
-	before, err := h.deps.Projects.Get(ctx, from)
-	if err != nil {
-		return ""
-	}
-	after, err := h.deps.Projects.Get(ctx, to)
-	if err != nil || after.NodeID == before.NodeID {
-		return ""
-	}
-	return h.publicIPOf(ctx, to)
-}
-
-// publicIPOf is the Public IP of the App Node of the Project with ID id,
-// "" while it is unknown.
-func (h *handler) publicIPOf(ctx context.Context, id string) string {
-	p, err := h.deps.Projects.Get(ctx, id)
-	if err != nil {
-		return ""
-	}
-	return h.deps.AppNodes.PublicIP(ctx, p.NodeID)
+	h.writeApp(w, r, http.StatusOK, app)
 }

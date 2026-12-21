@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -11,14 +12,14 @@ import (
 
 // Serving is where each App's Domains are served, and what follows when
 // that changes. A Domain is served on the App Node its App is live on,
-// or its Project's App Node when nothing is live. A stopped App still has
+// or its assigned App Node when nothing is live. A stopped App still has
 // a live Deployment, so it counts as live. Routes, Certificates and
 // managed DNS records all follow it, so an App moving to another App Node
 // keeps all three on the one serving it until it is live on the new one.
 //
 // Callers say what happened to an App: its Domains changed
-// (ChangeDomains), it went live (WentLive), it moved with nothing live
-// (Moved), or it was deleted (Deleted). Serving then updates the routes,
+// (ChangeDomains), it went live (WentLive), or it was deleted (Deleted).
+// Serving then updates the routes,
 // the Certificates and the DNS records, in that order. The routes change
 // the same way on every App Node: it is handed the table of all the
 // Domains it serves, in place of the one before (handOver). The
@@ -50,9 +51,6 @@ type Serving struct {
 // ServingDeps is what Serving routes Domains with.
 type ServingDeps struct {
 	Apps AppRepository
-	// Projects says which App Node an App with nothing live is served on;
-	// nil serves those on the first Node.
-	Projects ProjectRepository
 	// AppNodes reach the App Node whose proxy serves a Domain.
 	AppNodes *AppNodes
 	Log      *slog.Logger
@@ -69,11 +67,11 @@ func (s *Serving) Follow(certs *CertificateService, dns *DNSService) {
 }
 
 // Node is the App Node app's Domains are served on.
-func (s *Serving) Node(ctx context.Context, app domain.App) string {
+func (s *Serving) Node(_ context.Context, app domain.App) string {
 	if live, ok := s.route(app.ID); ok {
 		return live.node
 	}
-	return projectNode(ctx, s.deps.Projects, app.ProjectID)
+	return cmp.Or(app.NodeID, domain.FirstNodeID)
 }
 
 // ChangeDomains stores a change to the Domains of the App with ID appID
@@ -187,11 +185,16 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 	return hostnames, app, moved
 }
 
-// Moved has the DNS records and Certificates of app, moved to another
-// App Node's Project with nothing live and saved, follow it there (see
-// switchTo).
-func (s *Serving) Moved(ctx context.Context, app domain.App) {
-	s.switchTo(ctx, app)
+func (s *Serving) rebind(ctx context.Context, dep domain.Deployment, upstream string) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	live, ok := s.route(dep.AppID)
+	if !ok || live.deploymentID != dep.ID || live.upstream == upstream {
+		return
+	}
+	live.upstream = upstream
+	s.set(dep.AppID, live)
+	s.handOver(ctx, live.node)
 }
 
 // switchTo has app's DNS records, then its Certificates, follow it to the
@@ -258,7 +261,9 @@ func (s *Serving) Reached(ctx context.Context, node string, refresh func(appID s
 		if err != nil {
 			s.deps.Log.Warn("look up upstream, keeping the stored one", "app", appID, "err", err)
 		} else if upstream != "" {
-			s.set(appID, liveRoute{node: node, upstream: upstream})
+			live, _ := s.route(appID)
+			live.upstream = upstream
+			s.set(appID, live)
 		}
 	}
 	s.readApps(ctx)

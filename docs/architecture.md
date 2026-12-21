@@ -728,13 +728,12 @@ agent`, a root systemd service (ADR 0012). Both ends of its link are in
 
 ### App Nodes
 
-A Project lives on one App Node, picked when it is created (`node_id`,
-the Node Pantalan is installed on when absent) and stored on it and on
-each of its Deployments; all its Apps and Databases run there
-([ADR 0014](adr/0014-a-project-lives-on-one-app-node.md)). An App moves
-only by moving to a Project on another App Node, and only without
-Volumes; the update's answer then has `moved_to_public_ip`, which the
-Dashboard shows as where to point its Domains' DNS.
+A Project's legacy App Node is picked when the Project is created
+(`node_id`, the Node Pantalan is installed on when absent). Changing an
+App's Project changes its private network, not its assigned App Node,
+Volumes, or where its Domains are served. Its live container switches to
+the new Project's network on the Node where it already runs; private
+access to workloads on another App Node is not provided by that switch.
 
 - **Setup.** As a Build Node's, and also refused while ports 80 or 443
   are in use or its `/etc/docker/daemon.json` turns live-restore off;
@@ -742,7 +741,7 @@ Dashboard shows as where to point its Domains' DNS.
   while a Node refresh upgrades its Docker.
 - **Waiting for the Node agent.** A Deployment to an added App Node first
   waits, still `queued`, for its agent as a build does for the Build
-  Node's (`NodeService.awaitAgent`, through `AppNodes.awaitProject`): up
+  Node's (`NodeService.awaitAgent`, through `AppNodes.awaitDocker`): up
   to 30 s to connect, logging `==> waiting for the App Node <name>'s Node
   agent to connect`, then up to 2 minutes to replace itself with
   Pantalan's version, as both happen after an Upgrade. Otherwise it fails

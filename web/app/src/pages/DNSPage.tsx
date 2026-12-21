@@ -12,7 +12,6 @@ import {
   type Domain,
 } from "@/api/generated/domain";
 import { useNodes } from "@/api/nodes";
-import { useProjects } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
 import { DNSRecordBadge } from "@/components/domain-badges";
 import { zoneOf } from "@/dns/zone";
@@ -44,20 +43,14 @@ export function DNSPage() {
   const cfQuery = useCloudflareConnection();
   const cf = cfQuery.data?.connection;
   const zones = cf?.zones ?? [];
-  const projects = useProjects().data;
   const nodes = useNodes().data;
   const [filter, setFilter] = useState("");
 
-  const all: AppDomain[] = (query.data ?? []).flatMap((app) =>
-    app.domains.map((domain) => ({ app, domain })),
-  );
+  const all = (query.data ?? []).flatMap((app) => app.domains.map((domain) => ({ app, domain })));
   const attention = all.filter((r) => needsAttention(r.domain)).sort(byHostname);
   const kept = all.filter((r) => r.domain.dns_record.status === DNSRecordManaged);
   const byHand = all.filter((r) => r.domain.dns_record.status === DNSRecordManual).sort(byHostname);
   const canEdit = !cf?.missing_permissions.includes(CloudflareDNSEdit);
-  // The Public IP of the App Node an App runs on; the Apps list leaves it out.
-  const ipOf = (app: { project_id: string }) =>
-    nodes?.find((n) => n.id === projects?.find((p) => p.id === app.project_id)?.node_id)?.public_ip;
 
   const f = filter.trim().toLowerCase();
   const zoneRows = zones
@@ -192,7 +185,10 @@ export function DNSPage() {
                   <ByHandRow
                     key={r.domain.hostname}
                     {...r}
-                    ip={ipOf(r.app)}
+                    ip={
+                      nodes?.find((n) => n.id === (r.app.serving_node_id ?? r.app.node_id))
+                        ?.public_ip
+                    }
                     inZone={!!cf && canEdit && zoneOf(zones, r.domain.hostname) !== ""}
                   />
                 ))}

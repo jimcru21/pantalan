@@ -129,9 +129,11 @@ func TestAMoveWhileCloudflareFailsSwitchesTheRecordOnARetry(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.createPrivateApp("shop")
 	s.mustAddDomain(app, "shop.example.com")
+	s.deployNow(app, "")
 	s.cloudflare.fail("503 Service Unavailable")
 
 	s.moveToNodeB(app)
+	s.runQueued()
 
 	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
 	if st := dnsRecordOf(t, got, "shop.example.com"); st != "failed" {

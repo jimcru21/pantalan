@@ -23,29 +23,16 @@ func appWithDomain(ctx context.Context, apps AppRepository, hostname string) (do
 	return domain.App{}, domain.Domain{}, fmt.Errorf("domain %s: %w", hostname, domain.ErrNotFound)
 }
 
-// projectNode is the App Node of the Project with ID id, which serves its
-// Apps' Domains; the first Node with no projects, or when it can't be
-// read.
-func projectNode(ctx context.Context, projects ProjectRepository, id string) string {
-	if projects == nil {
-		return domain.FirstNodeID
-	}
-	if p, err := projects.GetProject(ctx, id); err == nil && p.NodeID != "" {
-		return p.NodeID
-	}
-	return domain.FirstNodeID
-}
-
 // liveRoute is where an App's Domains route: its live Deployment's
 // upstream, on App Node node.
 type liveRoute struct {
-	node, upstream string
+	node, upstream, deploymentID string
 }
 
 // liveAt is where an App is served with dep live; one that names no App
 // Node is on the first.
 func liveAt(dep domain.Deployment) liveRoute {
-	return liveRoute{node: cmp.Or(dep.NodeID, domain.FirstNodeID), upstream: dep.Upstream}
+	return liveRoute{node: cmp.Or(dep.NodeID, domain.FirstNodeID), upstream: dep.Upstream, deploymentID: dep.ID}
 }
 
 // readApps reads every App again, for the tables handed over next. When
@@ -81,8 +68,8 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 }
 
 // table is every Domain App Node node serves (Node): those of the Apps
-// live there, routed, and those of the Apps not live anywhere whose
-// Project is there, for their Certificates only. A Domain that's off gets
+// live there, routed, and those of the Apps not live anywhere assigned
+// there, for their Certificates only. A Domain that's off gets
 // no route. The caller holds changing.
 func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	table := []NodeDomain{}
@@ -131,6 +118,17 @@ func (d *Deployer) Reached(ctx context.Context, id string) {
 		}
 	}
 	d.deps.Serving.Reached(ctx, id, func(appID string) (string, error) { return d.refreshUpstream(ctx, appID, id) })
+}
+
+func (d *Deployer) refreshLiveRoute(ctx context.Context, rt Runtime, dep domain.Deployment) {
+	upstream, err := rt.Upstream(ctx, dep.ContainerID, dep.Port)
+	if err != nil {
+		if running, _ := rt.Running(ctx, dep.ContainerID); running {
+			d.deps.Log.Warn("look up the live container's published port", "deployment", dep.ID, "err", err)
+		}
+		return
+	}
+	d.deps.Serving.rebind(ctx, dep, upstream)
 }
 
 // refreshUpstream reads the live container of the App with ID appID,

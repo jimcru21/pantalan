@@ -45,6 +45,9 @@ func (d *Deployer) RestartApp(ctx context.Context, appID string) error {
 // once another went live (which records the App running itself). Both run
 // uncancelled, so a caller leaving can't split the container from its state.
 func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state domain.AppRunState, act func(Runtime, context.Context, string) error) error {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
+
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
 		return err
 	}
@@ -63,5 +66,11 @@ func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state do
 	if err := act(rt, ctx, dep.ContainerID); err != nil {
 		return fmt.Errorf("%s the container: %w", verb, err)
 	}
-	return d.deps.Apps.SetAppRunState(ctx, appID, state, dep.ID)
+	if err := d.deps.Apps.SetAppRunState(ctx, appID, state, dep.ID); err != nil {
+		return err
+	}
+	if state == domain.AppRunning {
+		d.refreshLiveRoute(ctx, rt, dep)
+	}
+	return nil
 }

@@ -84,7 +84,7 @@ func (d *Deployer) Volumes(ctx context.Context, appID string) ([]VolumeUsage, er
 	if err != nil {
 		return nil, err
 	}
-	rt, err := d.appRuntime(ctx, app)
+	rt, err := d.runtimeOn(ctx, app.NodeID)
 	if err != nil {
 		return nil, err
 	}

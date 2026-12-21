@@ -1,7 +1,6 @@
 package httpapi_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -9,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // A Project runs on the App Node it was created on: its Apps' containers
@@ -282,83 +283,51 @@ func TestAnAppNodeWithProjectsOnItCantBeRemoved(t *testing.T) {
 	s.nodeInList(node, `{"id":"`+node+`","name":"node-b"}`)
 }
 
-func TestMovingAnAppWithVolumesToAnotherAppNodeIsRefused(t *testing.T) {
-	s := newSeam(t)
-	node, _, _ := s.readyAppNode("node-b")
-	app := s.createApp("web")
-	s.mustAddVolume(app, "/data")
-	s.deployed(app)
-	target := s.createProjectOn("Elsewhere", node)
-
-	got := s.editApp(app, "web", target, "web")
-
-	if got.status != http.StatusConflict || field(t, got, "field") != "project_id" || !strings.Contains(field(t, got, "error").(string), "Volumes") {
-		t.Fatalf("PUT a move of an App with Volumes to node-b = %d %q, want 409 about project_id saying why", got.status, got.body)
-	}
-	if read := s.get("/api/v1/apps/"+app, withToken(adminToken)); field(t, read, "project_id") != s.project() {
-		t.Errorf("the App after the refusal = %s, want it in its Project still", read.body)
-	}
-	if len(s.scheduler.take()) != 0 || len(s.runtime.containersOf(app)) != 1 {
-		t.Errorf("the refused move queued a Deployment or touched the container")
-	}
-}
-
-func TestMovingAnAppToAnotherAppNodeRedeploysItsLiveRevisionThereAndAnswersWithThatNodesPublicIP(t *testing.T) {
+func TestChangingProjectsKeepsTheAppNodeAndLiveDeployment(t *testing.T) {
 	s := newSeam(t)
 	node, _, agent := s.readyAppNode("node-b")
 	agent.publicIP.set("203.0.113.20")
+	s.onNode(node)
+	home := s.project()
 	app := s.createApp("web")
-	live := s.deploy(app, "v1")
-	s.runQueued()
-	s.deploy(app, "v2")
-	s.runQueued()
-	if got := s.redeploy(app, live, withToken(adminToken)); got.status != http.StatusAccepted {
-		t.Fatalf("redeploy = %d %q", got.status, got.body)
-	}
-	s.runQueued() // v1 is live again
-	target := s.createProjectOn("Elsewhere", node)
+	live := s.deployNow(app, "")
+	target := s.createProject("Elsewhere")
 
 	got := s.editApp(app, "web", target, "web")
-
-	if got.status != http.StatusOK || field(t, got, "project_id") != target || field(t, got, "moved_to_public_ip") != "203.0.113.20" {
-		t.Fatalf("PUT a move to node-b = %d %q, want 200 with node-b's Public IP", got.status, got.body)
+	if got.status != http.StatusOK || field(t, got, "project_id") != target ||
+		field(t, got, "node_id") != node || field(t, got, "public_ip") != "203.0.113.20" {
+		t.Fatalf("PUT a move to a Project on the first Node = %d %q, want the new Project on node-b", got.status, got.body)
 	}
-	if ctrs := s.runtime.containersOf(app); len(ctrs) != 1 {
-		t.Errorf("containers on the first Node right after the move = %v, want the live one serving still", ctrs)
+	read := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	summary := field(t, read, "deployment_summary").(map[string]any)
+	if summary["total"] != float64(1) || summary["live"].(map[string]any)["id"] != live ||
+		field(t, read, "serving_public_ip") != "203.0.113.20" {
+		t.Errorf("GET the moved App = %s, want its existing Deployment still serving on node-b", read.body)
 	}
-	s.runQueued()
-	deps := s.get("/api/v1/apps/"+app+"/deployments", withToken(adminToken))
-	var list []map[string]any
-	if err := json.Unmarshal([]byte(deps.body), &list); err != nil || len(list) == 0 {
-		t.Fatalf("GET the Deployments = %q: %v", deps.body, err)
+	if got := s.do(http.MethodDelete, "/api/v1/projects/"+home, "", withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE the former Project = %d %q, want 204", got.status, got.body)
 	}
-	newest := list[0]
-	if newest["status"] != "live" || newest["commit"] != "commit-of-v1" || newest["node_id"] != node {
-		t.Errorf("the newest Deployment = %v, want the live revision commit-of-v1 live on node-b", newest)
-	}
-	if len(s.appNode(node).containersOf(app)) != 1 || len(s.runtime.containersOf(app)) != 0 {
-		t.Errorf("containers: %v on node-b, %v on the first Node; want the App's on node-b only", s.appNode(node).containersOf(app), s.runtime.containersOf(app))
-	}
-	if _, routed := s.router.table()["web.example.test"]; routed {
-		t.Errorf("the first Node still routes web.example.test: %v", s.router.table())
-	}
-
-	if got := s.editApp(app, "web", s.project(), "web"); got.status != http.StatusOK || field(t, got, "moved_to_public_ip") != nil {
-		t.Errorf("PUT a move back with nothing in flight = %d %q, want 200 with no Public IP (the first Node's is unknown)", got.status, got.body)
+	if got := s.removeNode(node); got.status != http.StatusConflict || !strings.Contains(got.body, "web") {
+		t.Errorf("DELETE the moved App's Node = %d %q, want 409 naming web", got.status, got.body)
 	}
 }
 
-func TestMovingAnAppWithNothingLiveToAnotherAppNodeStartsNoDeployment(t *testing.T) {
+func TestChangingProjectsWithNothingLiveKeepsTheAppNode(t *testing.T) {
 	s := newSeam(t)
 	node, _, _ := s.readyAppNode("node-b")
 	app := s.createApp("web")
 	target := s.createProjectOn("Elsewhere", node)
 
-	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK {
-		t.Fatalf("PUT a move to node-b = %d %q, want 200", got.status, got.body)
+	if got := s.editApp(app, "web", target, "web"); got.status != http.StatusOK ||
+		field(t, got, "project_id") != target || field(t, got, "node_id") != domain.FirstNodeID {
+		t.Fatalf("PUT a move to a Project on node-b = %d %q, want the new Project on the first Node", got.status, got.body)
 	}
 	if queued := s.scheduler.take(); len(queued) != 0 {
 		t.Errorf("the move queued %v, want nothing", queued)
+	}
+	s.deployNow(app, "")
+	if len(s.runtime.containersOf(app)) != 1 || len(s.appNode(node).containersOf(app)) != 0 {
+		t.Error("the first Deployment after the membership change did not go live on the assigned Node")
 	}
 }
 

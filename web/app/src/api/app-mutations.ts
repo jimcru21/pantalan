@@ -11,13 +11,7 @@ import {
 } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { appKeys } from "@/api/apps";
-import type {
-  App,
-  AppListItem,
-  AppSettings,
-  CreateAppRequest,
-  UpdatedApp,
-} from "@/api/generated/httpapi";
+import type { App, AppListItem, AppSettings, CreateAppRequest } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
 import type { StateAction } from "@/components/state-buttons";
 
@@ -95,15 +89,14 @@ export function useDismissAppOutOfMemory(appId: string) {
 
 /**
  * PUT /api/v1/apps/{id}: replaces the App's settings (never its env vars)
- * and resolves to the App, already in the cache, with the Public IP of
- * the App Node it moved to, if it did. It starts no Deployment.
+ * and resolves to the App, already in the cache. It starts no Deployment.
  */
 export function useUpdateApp(appId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationKey: updateKey(appId),
     mutationFn: (settings: AppSettings) =>
-      request<UpdatedApp>(appPaths.app(appId), { method: "PUT", json: settings }),
+      request<App>(appPaths.app(appId), { method: "PUT", json: settings }),
     onSuccess: (app) => {
       cacheApp(client, app);
       void client.invalidateQueries({ queryKey: appKeys.list, exact: true });

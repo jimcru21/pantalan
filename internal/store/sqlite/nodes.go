@@ -137,6 +137,16 @@ func (s *Store) SetNodeRefresh(ctx context.Context, id string, at time.Time, ver
 // Pantalan is installed on is never deleted.
 func (s *Store) DeleteNode(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var app string
+		err := tx.QueryRowContext(ctx, `SELECT name FROM apps WHERE node_id = ?1
+			UNION ALL SELECT apps.name FROM apps JOIN deployments ON apps.id = deployments.app_id
+			WHERE deployments.node_id = ?1 AND deployments.status = 'live' LIMIT 1`, id).Scan(&app)
+		if err == nil {
+			return fmt.Errorf("%w: this App Node still runs or is assigned to App %s", domain.ErrConflict, app)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ? AND id != 'node'`, id)
 		if err != nil {
 			return err

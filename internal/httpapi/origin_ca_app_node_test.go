@@ -112,9 +112,11 @@ func TestMovingAnOriginCADomainSwitchesItsRecordOnceTheNewNodeHoldsItsCertificat
 func TestAnOriginCADomainWhoseNewNodeCantGetItsCertificateKeepsItsRecordAtTheOldNodeAndNotifies(t *testing.T) {
 	s := withCloudflare(t)
 	app := s.originDomain("shop.example.com")
+	s.deployNow(app, "")
 	s.cloudflare.fail("Internal error")
 
-	s.moveToNodeB(app) // nothing live: at once
+	s.moveToNodeB(app)
+	s.runQueued()
 
 	s.waitForCertificate(app, "shop.example.com", "failed")
 	s.wantRecords(proxiedRecord("z1", "rec1", "shop.example.com"))
@@ -157,9 +159,7 @@ func TestAnOriginCADomainsRecordSwitchesOnlyOnceTheAppNodeItWentLiveOnHoldsItsCe
 			agent.publicIP.set(nodeBIP)
 			s.backendOn(node)
 			s.otherLiveOn(node)
-			if got := s.editApp(app, "shop", s.createProjectOn("Elsewhere", node), "shop"); got.status != http.StatusOK {
-				t.Fatalf("PUT a move to node-b = %d %q", got.status, got.body)
-			}
+			s.queueLegacyNodeMove(app, node)
 			answer := cantBeAsked(agent)
 			s.runQueued() // live on node-b, which can't say whether it holds shop's Certificate
 
