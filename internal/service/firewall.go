@@ -77,8 +77,8 @@ func (s *NodeSecurity) CloseRule(ctx context.Context, id, rule string) error {
 	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.CloseRule(ctx, rule) })
 }
 
-// TurnOn turns Node id's Firewall on, including waiting for apt if needed.
-func (s *NodeSecurity) TurnOn(ctx context.Context, id string) error {
+// TurnFirewallOn turns Node id's Firewall on, including waiting for apt if needed.
+func (s *NodeSecurity) TurnFirewallOn(ctx context.Context, id string) error {
 	node, err := s.reach(ctx, id)
 	if err != nil {
 		return err
@@ -86,8 +86,8 @@ func (s *NodeSecurity) TurnOn(ctx context.Context, id string) error {
 	return node.firewall.TurnOn(ctx)
 }
 
-// TurnOff turns Node id's Firewall off.
-func (s *NodeSecurity) TurnOff(ctx context.Context, id string) error {
+// TurnFirewallOff turns Node id's Firewall off.
+func (s *NodeSecurity) TurnFirewallOff(ctx context.Context, id string) error {
 	return s.change(ctx, id, func(ctx context.Context, fw Firewall) error { return fw.TurnOff(ctx) })
 }
 

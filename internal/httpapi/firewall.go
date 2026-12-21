@@ -32,9 +32,9 @@ func (h *handler) turnFirewall(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	turn := h.deps.Security.TurnOff
+	turn := h.deps.Security.TurnFirewallOff
 	if *req.On {
-		turn = h.deps.Security.TurnOn
+		turn = h.deps.Security.TurnFirewallOn
 	}
 	if err := turn(r.Context(), r.PathValue("id")); err != nil {
 		h.writeError(w, err)
