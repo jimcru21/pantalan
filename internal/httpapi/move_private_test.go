@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -63,7 +64,7 @@ func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 		runtime := s.appNode(id)
 		runtime.listenAt(addr.String())
 		s.startNodeAgent(secret, name, withDocker(docker.socket), func(a *nodelink.Agent) {
-			a.ProjectBridge = moveBridge{runtime: runtime, address: addr.Addr()}
+			a.ProjectStream = nodeinfo.DialProject(moveBridge{runtime: runtime, address: addr.Addr()})
 		})
 		s.nodeInList(id, `{"can_place_app":true}`)
 		return id
@@ -79,9 +80,9 @@ func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 	s.mustAddDomain(app, "web.example.test")
 	s.deployNow(app, "v1")
 
-	throughRelay := func(want string) {
+	throughRelay := func(source, want string) {
 		t.Helper()
-		conn, err := private.Dial(t.Context(), domain.FirstNodeID, project, app, int(oldAddr.Port()))
+		conn, err := private.Dial(t.Context(), source, project, app, int(oldAddr.Port()))
 		if err != nil {
 			t.Fatalf("connect to web through the private relay: %v", err)
 		}
@@ -99,7 +100,26 @@ func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 			t.Fatalf("private App returned %q (%v), want %q", data, err, want)
 		}
 	}
-	throughRelay("old")
+	throughRelay(domain.FirstNodeID, "old")
+	refuseCommit := func() error {
+		runtime := s.appNode(to)
+		for _, candidate := range runtime.containersOf(app) {
+			if _, alias := runtime.networkOf(candidate); alias == "web" {
+				t.Error("the candidate claimed the destination's canonical alias before commit")
+			}
+		}
+		throughRelay(to, "old")
+		return errors.New("placement cannot commit")
+	}
+	s.deploymentReads.refuseMoveCommit.Store(&refuseCommit)
+	if got := s.moveNode(app, to); got.status != http.StatusAccepted {
+		t.Fatalf("first move = %d %q", got.status, got.body)
+	}
+	s.runQueued()
+	if s.deploymentReads.refuseMoveCommit.Load() != nil {
+		t.Fatal("the move never attempted its placement transaction")
+	}
+	throughRelay(domain.FirstNodeID, "old")
 	if got := s.moveNode(app, to); got.status != http.StatusAccepted {
 		t.Fatalf("move = %d %q", got.status, got.body)
 	}
@@ -107,8 +127,8 @@ func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 	defer held.finish()
 	done := s.runQueuedInBackground()
 	held.started(t)
-	throughRelay("old")
+	throughRelay(domain.FirstNodeID, "old")
 	held.finish()
 	<-done
-	throughRelay("new")
+	throughRelay(domain.FirstNodeID, "new")
 }

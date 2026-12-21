@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { useCreateDatabase, useDatabaseConnection } from "@/api/databases";
 import { EngineRedis, type NodeCapacity } from "@/api/generated/domain";
 import type { Database, DatabaseSettings } from "@/api/generated/httpapi";
-import { useAppNodeCapacity, useNodes } from "@/api/nodes";
+import { useAppNodeCapacity, useAppNodeChoice } from "@/api/nodes";
 import { CopyButton } from "@/components/copy-button";
 import { Modal, type DialogParts } from "@/components/dialog";
 import {
@@ -86,8 +86,6 @@ function Settings({
 }: { projectId: string; create: ReturnType<typeof useCreateDatabase> } & DialogParts) {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(create.error, fields);
-  const nodes = useNodes();
-  const options = nodes.data?.filter((node) => node.can_place_app) ?? [];
   const [values, setValues] = useState<DatabaseSettings>(() => ({
     project_id: projectId,
     name: "",
@@ -99,17 +97,8 @@ function Settings({
     password: generatePassword(),
     persistence: true,
   }));
-  const selected = values.node_id ?? (options.length === 1 ? options[0]?.id : undefined);
-  const nodeId = options.find((node) => node.id === selected)?.id ?? "";
+  const { options, nodeId, placeholder } = useAppNodeChoice(values.node_id);
   const node = useAppNodeCapacity(nodeId).data;
-  const placeholder =
-    nodes.error && !nodes.data
-      ? "Couldn't read the App Nodes"
-      : !nodes.data
-        ? "Reading the App Nodes…"
-        : options.length
-          ? "Choose an App Node"
-          : "No App Nodes can be reached";
   const set = (patch: Partial<DatabaseSettings>) => setValues((v) => ({ ...v, ...patch }));
   const text = (key: "name" | "username" | "password" | "database_name") =>
     function Input(c: object) {

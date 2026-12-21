@@ -7,12 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/netip"
 	"slices"
-	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -23,6 +19,7 @@ import (
 type PrivateRelay struct {
 	Project, Endpoint, Alias string
 	Port                     int
+	CheckEndpoint            bool
 }
 
 type PrivateAppStore interface {
@@ -41,17 +38,11 @@ type PrivateApps struct {
 	store PrivateAppStore
 	nodes *AppNodes
 	log   *slog.Logger
-	local sync.Map // Node ID -> *privateRelayState
+	local sync.Map // Node ID -> *sync.Mutex
 
 	// Changing Project must not leave a stream open or permit a new one to
 	// connect to the App's old loopback address while Docker moves it.
 	members sync.Map // App ID -> *privateMembership
-}
-
-type privateRelayState struct {
-	mu      sync.Mutex
-	applied []PrivateRelay
-	known   bool
 }
 
 func NewPrivateApps(store PrivateAppStore, nodes *AppNodes, log *slog.Logger) *PrivateApps {
@@ -76,7 +67,7 @@ func (p *PrivateApps) Run(ctx context.Context) {
 			group.Go(func() {
 				call, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
-				if err := p.prepare(call, n.ID, ""); err != nil && ctx.Err() == nil {
+				if err := p.prepare(call, n.ID, "", false); err != nil && ctx.Err() == nil {
 					p.log.Warn("reconcile private endpoints", "node", n.Name, "err", err)
 				}
 			})
@@ -98,40 +89,52 @@ func (p *PrivateApps) Prepare(ctx context.Context, node, project string) error {
 	}
 	call, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return p.prepare(call, cmp.Or(node, domain.FirstNodeID), project)
+	return p.prepare(call, cmp.Or(node, domain.FirstNodeID), project, true)
 }
 
-func (p *PrivateApps) prepare(ctx context.Context, node, project string) error {
+func (p *PrivateApps) refresh(ctx context.Context, node, project string) error {
+	if p == nil {
+		return nil
+	}
+	call, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return p.prepare(call, node, project, false)
+}
+
+func (p *PrivateApps) prepare(ctx context.Context, node, project string, verify bool) error {
 	state, ok := p.local.Load(node)
 	if !ok {
-		state, _ = p.local.LoadOrStore(node, new(privateRelayState))
+		state, _ = p.local.LoadOrStore(node, new(sync.Mutex))
 	}
-	s := state.(*privateRelayState)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	mu := state.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	want, err := p.relays(ctx, node, project)
+	member := false
+	if verify {
+		var err error
+		member, err = p.store.AppNodeInProject(ctx, node, project)
+		if err != nil {
+			return err
+		}
+	}
+	want, err := p.relays(ctx, node, project, verify, member)
 	if err != nil {
 		return err
-	}
-	if project == "" && s.known && slices.Equal(s.applied, want) {
-		return nil
 	}
 	_, docker, err := p.nodes.Docker(ctx, node)
 	if err != nil {
 		return err
 	}
 	if err := docker.SyncPrivateRelays(ctx, project, want); err != nil {
-		s.known = false
 		return fmt.Errorf("set up private connectivity on App Node %s: %w", node, err)
 	}
-	s.known, s.applied = project == "", want
 	return nil
 }
 
-func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]PrivateRelay, error) {
+func (p *PrivateApps) relays(ctx context.Context, node, project string, verify, member bool) ([]PrivateRelay, error) {
 	apps, err := p.store.ListApps(ctx)
 	if err != nil {
 		return nil, err
@@ -168,20 +171,43 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string) ([]Priva
 			continue
 		}
 		target, port := app.NodeID, app.Port
-		if dep, ok := byApp[app.ID]; ok {
+		dep, live := byApp[app.ID]
+		if live {
 			target, port = dep.NodeID, dep.Port
 		}
 		if cmp.Or(target, domain.FirstNodeID) != node && port != 0 {
-			relays = append(relays, PrivateRelay{app.ProjectID, app.ID, domain.InternalName(app.Name), port})
+			running := live && app.RunState != domain.AppStopped
+			if verify && !member && running {
+				if err := p.tryPeer(ctx, app.ProjectID, target, dep.ContainerID, app.Name, port); err != nil {
+					return nil, err
+				}
+			}
+			relays = append(relays, PrivateRelay{app.ProjectID, app.ID, domain.InternalName(app.Name), port, verify && member && running})
 		}
 	}
 	for _, db := range dbs {
 		if (project == "" || project == db.ProjectID) && local[db.ProjectID] && db.NodeID != node {
-			relays = append(relays, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), engineOf(db.Engine).port})
+			port, running := engineOf(db.Engine).port, db.State == domain.DatabaseRunning
+			if verify && !member && running {
+				if err := p.tryPeer(ctx, db.ProjectID, db.NodeID, databaseContainerName(db.ID), db.Name, port); err != nil {
+					return nil, err
+				}
+			}
+			relays = append(relays, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), port, verify && member && running})
 		}
 	}
 	slices.SortFunc(relays, func(a, b PrivateRelay) int { return cmp.Compare(a.Endpoint, b.Endpoint) })
 	return relays, nil
+}
+
+// Before membership changes, test the target bridge separately; the
+// source helper must not be allowed to dial the workload yet.
+func (p *PrivateApps) tryPeer(ctx context.Context, project, node, container, name string, port int) error {
+	conn, err := p.nodes.streamProject(ctx, project, node, container, port)
+	if err != nil {
+		return fmt.Errorf("verify the private path to %s: %w", name, err)
+	}
+	return conn.Close()
 }
 
 // Dial resolves a relay request to the current live endpoint, not to an
@@ -231,50 +257,11 @@ func (p *PrivateApps) dial(ctx context.Context, source, project, node, container
 	if _, err := p.nodes.Reach(source); err != nil {
 		return nil, err
 	}
-	return streamPrivateProject(ctx, p.nodes, project, node, container, port)
-}
-
-func streamPrivateProject(ctx context.Context, nodes *AppNodes, project, node, container string, port int) (*privateStream, error) {
-	target, err := nodes.Reach(node)
+	conn, err := p.nodes.streamProject(ctx, project, node, container, port)
 	if err != nil {
 		return nil, err
 	}
-	dialCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(2*nodeReadTimeout, cancel)
-	conn, err := target.StreamProject(dialCtx, project, container, port)
-	timer.Stop()
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	return &privateStream{ReadWriteCloser: conn, cancel: cancel}, nil
-}
-
-// ProjectBridge finds a running container's own address on a Project bridge.
-type ProjectBridge interface {
-	ProjectAddress(ctx context.Context, container, network string) (device string, ip netip.Addr, err error)
-}
-
-// DialProjectBridge cannot reuse a published port or leave the Project's
-// bridge even if the container or bridge goes away during the dial.
-func DialProjectBridge(ctx context.Context, bridge ProjectBridge, project, container string, port int) (io.ReadWriteCloser, error) {
-	if port < 1 || port > 65535 {
-		return nil, domain.ErrNotFound
-	}
-	device, ip, err := bridge.ProjectAddress(ctx, container, networkName(project))
-	if err != nil {
-		return nil, err
-	}
-	dialer := net.Dialer{Timeout: nodeReadTimeout, Control: func(_, _ string, raw syscall.RawConn) error {
-		var bind error
-		if err := raw.Control(func(fd uintptr) {
-			bind = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, device)
-		}); err != nil {
-			return err
-		}
-		return bind
-	}}
-	return dialer.DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+	return &privateStream{ReadWriteCloser: conn}, nil
 }
 
 type privateMembership struct {
@@ -300,7 +287,6 @@ func (p *PrivateApps) ChangeMembership(id string, change func() error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for stream := range m.streams {
-		stream.cancel()
 		_ = stream.ReadWriteCloser.Close()
 	}
 	return change()
@@ -309,7 +295,6 @@ func (p *PrivateApps) ChangeMembership(id string, change func() error) error {
 type privateStream struct {
 	io.ReadWriteCloser
 	member *privateMembership
-	cancel context.CancelFunc
 }
 
 func (s *privateStream) CloseWrite() error {
@@ -317,7 +302,6 @@ func (s *privateStream) CloseWrite() error {
 }
 
 func (s *privateStream) Close() error {
-	s.cancel()
 	err := s.ReadWriteCloser.Close()
 	if s.member != nil {
 		s.member.mu.Lock()

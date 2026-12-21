@@ -48,19 +48,20 @@ type Serving struct {
 	apps map[string]domain.App
 	// retiring keeps the old public route until a Node move writes DNS.
 	// Guarded by changing.
-	retiring map[string]liveRoute
+	retiring map[string]*moveRetirement
 }
 
 // ServingDeps is what Serving routes Domains with.
 type ServingDeps struct {
-	Apps AppRepository
+	Apps        AppRepository
+	Deployments DeploymentRepository
 	// AppNodes reach the App Node whose proxy serves a Domain.
 	AppNodes *AppNodes
 	Log      *slog.Logger
 }
 
 func NewServing(deps ServingDeps) *Serving {
-	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}, retiring: map[string]liveRoute{}}
+	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}, retiring: map[string]*moveRetirement{}}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving
@@ -118,6 +119,12 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bo
 	}
 	s.readApps(ctx, after)
 	s.handOver(ctx, s.Node(ctx, after)) // with nothing live too, for its Certificates
+	if r := s.retiring[appID]; r != nil {
+		s.releaseMoveDomains(ctx, appID, r, func(host string) bool {
+			dom, exists := domain.FindDomain(after.Domains, host)
+			return !exists || !dom.Enabled || dom.ManualDNSRecord
+		})
+	}
 	for _, b := range before.Domains {
 		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
 			if err := s.certs.Drop(ctx, after, b.Hostname); err != nil {
@@ -249,6 +256,10 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deploy
 	s.set(app.ID, liveRoute{})
 	s.readApps(ctx, app)
 	s.handOver(ctx, node)
+	if r := s.retiring[app.ID]; r != nil {
+		delete(s.retiring, app.ID)
+		s.handOver(ctx, liveAt(r.previous).node)
+	}
 	delete(s.apps, app.ID) // another App may take its hostnames
 	s.changing.Unlock()
 	for _, dom := range app.Domains {
@@ -269,6 +280,9 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	s.set(app.ID, now)
 	s.apps[app.ID] = app // just read: listing every App for each one would add up
 	s.handOver(context.Background(), now.node)
+	if r := s.retiring[app.ID]; r != nil {
+		s.handOver(context.Background(), liveAt(r.previous).node)
+	}
 }
 
 // Reached sends added App Node node, whose Node agent has connected, its

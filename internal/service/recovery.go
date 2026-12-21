@@ -51,6 +51,17 @@ func (d *Deployer) Recover(ctx context.Context) error {
 		}
 	}
 
+	retirements, err := d.deps.Deployments.MoveRetirements(ctx)
+	if err != nil {
+		return fmt.Errorf("read retiring App Node moves: %w", err)
+	}
+	for id, hosts := range retirements {
+		dep, err := d.deps.Deployments.GetDeployment(ctx, id)
+		if err != nil {
+			return err
+		}
+		d.deps.Serving.retiring[dep.AppID] = &moveRetirement{previous: dep, hosts: hosts}
+	}
 	for _, app := range apps {
 		if err := d.restoreRoute(ctx, app); err != nil {
 			return err

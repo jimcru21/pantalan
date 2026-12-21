@@ -38,6 +38,9 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
     const newApp = page.getByRole("dialog", { name: "New App" });
     await expect(page).toHaveURL(`/projects/${projectId}`);
     await expect(newApp.getByLabel("App Node")).toHaveValue("node");
+    await expect(
+      newApp.getByRole("status").filter({ hasText: /CPU.*memory.*committed/ }),
+    ).toBeVisible();
     await newApp.getByRole("tab", { name: "Git URL" }).click();
     await newApp.getByLabel("Name", { exact: true }).fill("web");
     await newApp.getByLabel("Repository").fill("https://example.test/acme/web.git");
@@ -45,6 +48,29 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
 
     await expect(page.getByRole("heading", { level: 1, name: "web" })).toBeVisible();
     appId = new URL(page.url()).pathname.split("/").pop()!;
+    // The smoke binary has one real Node. Supply a second read-only
+    // capacity so this browser can exercise the destination picker.
+    await page.route("**/api/v1/nodes", async (route) => {
+      const response = await route.fetch();
+      const nodes = await response.json();
+      await route.fulfill({
+        response,
+        json: [...nodes, { ...nodes[0], id: "smoke-target", name: "Destination" }],
+      });
+    });
+    await page.route("**/api/v1/nodes/smoke-target/capacity", (route) =>
+      route.fulfill({ json: { cpus: 4, memory: 8 * 2 ** 30, committed_memory: 3 * 2 ** 30 } }),
+    );
+    await page
+      .getByRole("navigation", { name: "App" })
+      .getByRole("link", { name: "Settings" })
+      .click();
+    const placement = page.getByRole("region", { name: "App Node" });
+    await placement.getByLabel("Destination App Node").press("Enter");
+    await page.getByRole("option", { name: "Destination" }).click();
+    await expect(placement.getByRole("status")).toHaveText(
+      "4 CPU · 8.0 GiB of memory · 3.0 GiB committed",
+    );
     // Its Domains tab adds a Domain.
     await page.getByRole("link", { name: /^Domains/ }).click();
     const domains = page.getByRole("region", { name: "Domains" });

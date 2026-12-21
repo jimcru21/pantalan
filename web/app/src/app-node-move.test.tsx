@@ -43,6 +43,8 @@ it("submits an eligible Node and shows the pending move without changing the ass
     api: {
       ...api,
       ...nodes,
+      "GET /api/v1/nodes/target/capacity": () =>
+        json({ cpus: 2, memory: 4 * 2 ** 30, committed_memory: 2 * 2 ** 30 }),
       "GET /api/v1/apps/shop": (request) =>
         body
           ? json(appWithDeployments(pending, [queued, live]))
@@ -63,6 +65,7 @@ it("submits an eligible Node and shows the pending move without changing the ass
     steps: [{ ref: "Destination App Node", action: "setValue", args: ["target"] }],
   });
   expect(selection.ok, selection.error?.message).toBe(true);
+  expect(await panel.findByText("2 CPU · 4.0 GiB of memory · 2.0 GiB committed")).toBeVisible();
   expect(button).toBeEnabled();
   await user.click(button);
   expect(await panel.findByRole("status")).toHaveTextContent("until the move goes live");

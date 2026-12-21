@@ -412,6 +412,26 @@ func (r *Runtime) RemoveNetwork(ctx context.Context, name string) error {
 	return err
 }
 
+func (r *Runtime) SetNetworkAlias(ctx context.Context, network, containerID, alias string) error {
+	out, err := execx.Output(r.command(ctx, "container", "inspect", "--format", "{{json .NetworkSettings.Networks}}", containerID))
+	if err != nil {
+		return err
+	}
+	var networks map[string]struct{ Aliases []string }
+	if err := json.Unmarshal([]byte(out), &networks); err != nil {
+		return fmt.Errorf("read container networks: %w", err)
+	}
+	if current, ok := networks[network]; ok {
+		if slices.Contains(current.Aliases, alias) {
+			return nil
+		}
+		if err := r.Disconnect(ctx, network, containerID); err != nil {
+			return err
+		}
+	}
+	return r.Connect(ctx, network, containerID, alias)
+}
+
 func (r *Runtime) Connect(ctx context.Context, network, containerID, alias string) error {
 	_, err := execx.Output(r.command(ctx, "network", "connect", "--alias", alias, network, containerID))
 	return err

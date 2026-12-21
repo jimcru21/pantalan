@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -78,8 +79,15 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 		case s.Node(ctx, app) == node:
 			live, _ := s.route(app.ID)
 			table = appendAppDomains(table, app, live)
-		case s.retiring[app.ID].node == node:
-			table = appendAppDomains(table, app, s.retiring[app.ID])
+		case s.retiring[app.ID] != nil:
+			r := s.retiring[app.ID]
+			if previous := liveAt(r.previous); previous.node == node {
+				for _, dom := range app.Domains {
+					if dom.Enabled && !dom.ManualDNSRecord && slices.Contains(r.hosts, dom.Hostname) {
+						table = appendDomain(table, app.ID, dom, previous)
+					}
+				}
+			}
 		}
 	}
 	return table
@@ -87,20 +95,24 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 
 func appendAppDomains(table []NodeDomain, app domain.App, live liveRoute) []NodeDomain {
 	for _, dom := range app.Domains {
-		nd := NodeDomain{Hostname: dom.Hostname, AppID: app.ID, Authority: domain.AuthorityNone}
-		if dom.GetsCertificate() {
-			nd.Authority = dom.CertificateAuthority
-		}
-		switch {
-		case live.deploymentID == "" || !dom.Enabled:
-		case dom.Serves():
-			nd.Upstream = live.upstream
-		default:
-			nd.RedirectTo = dom.RedirectTo
-		}
-		table = append(table, nd)
+		table = appendDomain(table, app.ID, dom, live)
 	}
 	return table
+}
+
+func appendDomain(table []NodeDomain, appID string, dom domain.Domain, live liveRoute) []NodeDomain {
+	nd := NodeDomain{Hostname: dom.Hostname, AppID: appID, Authority: domain.AuthorityNone}
+	if dom.GetsCertificate() {
+		nd.Authority = dom.CertificateAuthority
+	}
+	switch {
+	case live.deploymentID == "" || !dom.Enabled:
+	case dom.Serves():
+		nd.Upstream = live.upstream
+	default:
+		nd.RedirectTo = dom.RedirectTo
+	}
+	return append(table, nd)
 }
 
 // Reached serves added App Node id's Domains once its Node agent has

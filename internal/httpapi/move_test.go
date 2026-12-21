@@ -116,6 +116,43 @@ func TestALiveAppMovesItsLiveRevisionAndKeepsBothNodesUntilCutover(t *testing.T)
 	}
 }
 
+func TestAStoppedAppMoveKeepsItStoppedAndStartResumesTheMovedRevision(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	old := s.deployNow(app, "v1")
+	s.appAction(app, "stop")
+	to, _, _ := s.readyAppNode("new")
+	if got := s.moveNode(app, to); got.status != http.StatusAccepted {
+		t.Fatalf("move a stopped App = %d %q, want 202", got.status, got.body)
+	}
+	s.runQueued()
+	got := s.get("/api/v1/apps/"+app, withToken(adminToken))
+	if field(t, got, "state") != "stopped" || field(t, got, "node_id") != to {
+		t.Fatalf("App after move = %q, want stopped on the destination", got.body)
+	}
+	current, err := s.store.LiveDeployment(t.Context(), app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := s.store.GetDeployment(t.Context(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.Ref != original.Commit || current.NodeID != to {
+		t.Fatalf("live Deployment after move = %+v, want the original revision on %s", current, to)
+	}
+	runtime := s.appNode(to)
+	if running, err := runtime.Running(t.Context(), current.ContainerID); err != nil || running {
+		t.Fatalf("destination running = %v (%v), want a stopped container ready for Start", running, err)
+	}
+	if got := s.appAction(app, "start"); field(t, got, "state") != "running" {
+		t.Fatalf("Start = %q, want running", got.body)
+	}
+	if running, err := runtime.Running(t.Context(), current.ContainerID); err != nil || !running || s.deploymentCount(app) != 2 {
+		t.Fatalf("destination running = %v (%v), want Start to resume the same Deployment", running, err)
+	}
+}
+
 func TestALegacyAssignmentDoesNotRestartOrStrandItsServingDeployment(t *testing.T) {
 	s := newSeam(t)
 	from, _, old := s.readyAppNode("old")

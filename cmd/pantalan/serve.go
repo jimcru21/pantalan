@@ -191,7 +191,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Runtime:                runtime,
 		AppNodeDocker:          appNodeDocker,
 		AppNodeSockets:         filepath.Join(cfg.DataDir, "app-nodes"),
-		ProjectBridge:          dockerAPI,
+		ProjectStream:          nodeinfo.DialProject(dockerAPI),
 		PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
 			return runtime.PrivateRelays(ctx, exe, relayDir, project, desired)
 		},

@@ -93,6 +93,13 @@ func TestCurrentAppStaysWithTheLiveAppNodeAfterAFailedMove(t *testing.T) {
 	checkNode(replacement, ip, "203.0.113.20", s.appNodeDocker(node), s.appNode(node), 256, "replacement Node\n")
 }
 
+func (c *countedDeployments) CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string, hosts []string) error {
+	if f := c.refuseMoveCommit.Swap(nil); f != nil {
+		return (*f)()
+	}
+	return c.Store.CommitAppMove(ctx, dep, previousID, hosts)
+}
+
 func (c *countedDeployments) SaveDeployment(ctx context.Context, d domain.Deployment) error {
 	if d.Status == domain.DeploymentSuperseded {
 		if f := c.beforeRetireSave.Swap(nil); f != nil {

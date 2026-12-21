@@ -340,8 +340,11 @@ func (*fakeRuntime) Pull(context.Context, string, service.RegistryLogin, string,
 // Project networks are tested at the HTTP seam too.
 func (*fakeRuntime) EnsureNetwork(context.Context, string, map[string]string) error { return nil }
 func (*fakeRuntime) RemoveNetwork(context.Context, string) error                    { return nil }
-func (r *fakeRuntime) Connect(context.Context, string, string, string) error        { return r.connectErr }
-func (*fakeRuntime) Disconnect(context.Context, string, string) error               { return nil }
+func (r *fakeRuntime) SetNetworkAlias(context.Context, string, string, string) error {
+	return r.connectErr
+}
+func (r *fakeRuntime) Connect(context.Context, string, string, string) error { return r.connectErr }
+func (*fakeRuntime) Disconnect(context.Context, string, string) error        { return nil }
 
 // Databases are tested at the HTTP seam too.
 func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error) {

@@ -23,12 +23,13 @@ import (
 // it sees and lacks, the zones' DNS records, and the Origin CA
 // certificates it signed and revoked, whatever token asks.
 type fakeCloudflare struct {
-	mu      sync.Mutex
-	tokens  map[string]domain.CloudflareConnection
-	failure string // non-empty: every call fails with it
-	records []fakeRecord
-	lastID  int
-	now     func() time.Time // when it signs
+	mu            sync.Mutex
+	tokens        map[string]domain.CloudflareConnection
+	failure       string // non-empty: every call fails with it
+	failWriteHost string
+	records       []fakeRecord
+	lastID        int
+	now           func() time.Time // when it signs
 	// signed are the hostnames of the Origin CA certificates signed, the
 	// nth with serial n+1; revoked, the serials revoked.
 	signed, revoked []string
@@ -179,6 +180,9 @@ func (c *fakeCloudflare) Records(ctx context.Context, _, zoneID, hostname string
 func (c *fakeCloudflare) WriteRecord(_ context.Context, _, zoneID, id, hostname, ip string, proxied bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.failWriteHost == hostname {
+		return fmt.Errorf("%w: DNS write unavailable", service.ErrCloudflare)
+	}
 	if c.failure != "" {
 		return fmt.Errorf("%w: %s", service.ErrCloudflare, c.failure)
 	}

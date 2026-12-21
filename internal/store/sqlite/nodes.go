@@ -147,7 +147,8 @@ func (s *Store) DeleteNode(ctx context.Context, id string) error {
 		}
 		err := tx.QueryRowContext(ctx, `SELECT name FROM apps WHERE node_id = ?1
 			UNION ALL SELECT apps.name FROM apps JOIN deployments ON apps.id = deployments.app_id
-			WHERE deployments.node_id = ?1 AND deployments.status = 'live' LIMIT 1`, id).Scan(&app)
+			WHERE COALESCE(NULLIF(deployments.node_id, ''), 'node') = ?1 AND (deployments.status = 'live'
+				OR EXISTS (SELECT 1 FROM app_move_retirements WHERE deployment_id = deployments.id)) LIMIT 1`, id).Scan(&app)
 		if err == nil {
 			return fmt.Errorf("%w: this App Node still runs or is assigned to App %s", domain.ErrConflict, app)
 		}

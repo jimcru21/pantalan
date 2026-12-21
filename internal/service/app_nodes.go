@@ -18,6 +18,17 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+// ProjectStream dials a named container through its own Project bridge.
+type ProjectStream func(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
+
+func (a *AppNodes) streamProject(ctx context.Context, project, node, container string, port int) (io.ReadWriteCloser, error) {
+	target, err := a.Reach(node)
+	if err != nil {
+		return nil, err
+	}
+	return target.StreamProject(ctx, project, container, port)
+}
+
 // AppNode is an App Node as the modules use it, the same way whichever
 // Node it is (ADR 0020): localNode is the Node Pantalan is installed on,
 // and linkNode an added one, reached through its Node agent's link. What
@@ -91,12 +102,12 @@ type AppNodeDeps struct {
 	// Docker, Health, Router (its proxy), PublicIP and Certificates are
 	// the first Node's, which its adapter is built from; a nil PublicIP is
 	// unknown.
-	Docker       NodeDocker
-	Health       HealthChecker
-	Router       Router
-	PublicIP     interface{ IP() string }
-	Certificates Certificates
-	Bridge       ProjectBridge
+	Docker        NodeDocker
+	Health        HealthChecker
+	Router        Router
+	PublicIP      interface{ IP() string }
+	Certificates  Certificates
+	ProjectStream ProjectStream
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
 	Log         *slog.Logger
@@ -106,7 +117,7 @@ func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
 		nodes:       deps.Nodes,
-		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates, bridge: deps.Bridge},
+		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates, projectStream: deps.ProjectStream},
 		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
@@ -190,10 +201,10 @@ func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, image string
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
-	docker NodeDocker
-	health HealthChecker
-	router Router
-	bridge ProjectBridge
+	docker        NodeDocker
+	health        HealthChecker
+	router        Router
+	projectStream ProjectStream
 	// routed is the hostnames the latest table has routes for: the ones
 	// ServeDomains may remove.
 	routed   map[string]bool
@@ -215,7 +226,10 @@ func (n localNode) DialLoopback(ctx context.Context, upstream string) (net.Conn,
 }
 
 func (n localNode) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
-	return DialProjectBridge(ctx, n.bridge, project, container, port)
+	if n.projectStream == nil {
+		return nil, domain.ErrNotFound
+	}
+	return n.projectStream(ctx, project, container, port)
 }
 
 func (n localNode) TakeTraffic(context.Context) (map[string]Traffic, error) {

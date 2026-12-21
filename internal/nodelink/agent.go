@@ -42,7 +42,7 @@ type Agent struct {
 	ProcRoot string
 	// DockerSocket is the Node's Docker Engine API unix socket.
 	DockerSocket  string
-	ProjectBridge service.ProjectBridge
+	ProjectStream service.ProjectStream
 	// Node reads the Node for Pantalan (nodeinfo.AgentReader).
 	Node NodeReader
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.

@@ -295,6 +295,27 @@ func TestServeOnAFreshDataDirCreatesThePrivateMigratedDatabase(t *testing.T) {
 	}
 }
 
+func TestServeKeepsTheLegacyDataDirectorySocketLimit(t *testing.T) {
+	env := serveEnv(t)
+	base := dataDir(t, env)
+	const limit = 107
+	remainder := limit - len(filepath.Join(base, "d", "build-node", "docker.sock"))
+	if remainder < 0 {
+		t.Fatalf("test temp directory %q leaves no room for a boundary path", base)
+	}
+	dir := filepath.Join(base, strings.Repeat("d", 1+remainder))
+	env[len(env)-1] = "PANTALAN_DATA_DIR=" + dir
+	s := startServe(t, env)
+	s.addr(t, "dashboard")
+	for _, relay := range []string{"private-relay", "mariadb-relay"} {
+		info, err := os.Stat(filepath.Join(dir, relay, "socket", "stream.sock"))
+		if err != nil || info.Mode()&os.ModeSocket == 0 {
+			t.Errorf("%s listener not mounted at its data directory path: %v", relay, err)
+		}
+	}
+	stopServe(t, s)
+}
+
 func TestServeRefusesADatabaseNewerThanItKnows(t *testing.T) {
 	env := serveEnv(t)
 	db := filepath.Join(dataDir(t, env), "pantalan.db")

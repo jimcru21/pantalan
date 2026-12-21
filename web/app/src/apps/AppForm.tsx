@@ -23,6 +23,7 @@ import {
   inputClass,
 } from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
 
 /** The settings the form edits: all but the Limits. */
 const { general, source, build, port } = groupFields;
@@ -122,6 +123,7 @@ export function AppForm({
           )}
         </Field>
       )}
+      {placement && <SelectedNodeCapacity nodeId={placement.value} />}
       <SourceFields {...group} initial={initial} />
       {values.build_type !== BuildImage && <BuildTypeField {...group} />}
       <PortField {...group} />

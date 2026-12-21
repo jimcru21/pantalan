@@ -62,27 +62,31 @@ func (d *Deployer) MoveApp(ctx context.Context, appID, node string) (queued bool
 	return false, d.deps.Serving.ChangeAssignment(ctx, app, node)
 }
 
-func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, previous domain.Deployment, network string) ([]string, domain.App, error) {
+func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, previous domain.Deployment) ([]string, domain.App, error) {
 	d.cutoverMoves.Store(app.ID, struct{}{})
 	defer d.cutoverMoves.Delete(app.ID)
 	before := cmp.Or(previous.NodeID, domain.FirstNodeID)
 	release := d.deps.Nodes.keepMoveSource(before)
 	defer release()
 	serving := d.deps.Serving
+	// A Start or Stop may still act on the old live revision during the build,
+	// but not between reading its state and making the candidate live.
+	d.starting.Lock()
 	updated, origins, err := serving.publishMove(ctx, app.ID, dep.NodeID, func(ctx context.Context, dest AppNode, current domain.App) error {
-		if err := rt.Disconnect(ctx, network, dep.ContainerID); err != nil {
-			return fmt.Errorf("detach the candidate's temporary Internal name: %w", err)
-		}
-		if err := rt.Connect(ctx, network, dep.ContainerID, domain.InternalName(current.Name)); err != nil {
-			return fmt.Errorf("publish the App's Internal name on the destination: %w", err)
-		}
-		upstream, err := rt.Upstream(ctx, dep.ContainerID, dep.Port)
-		if err != nil {
-			return err
+		if current.RunState == domain.AppStopped {
+			if err := rt.Stop(ctx, dep.ContainerID); err != nil {
+				return fmt.Errorf("keep the moved App stopped: %w", err)
+			}
 		}
 		live := *dep
 		finished := d.now().UTC()
-		live.Upstream, live.Status, live.FinishedAt = upstream, domain.DeploymentLive, &finished
+		live.Status, live.FinishedAt = domain.DeploymentLive, &finished
+		hosts := make([]string, 0, len(current.Domains))
+		for _, dom := range current.Domains {
+			if before != live.NodeID && dom.Enabled && !dom.ManualDNSRecord && serving.dns.manages(dom.Hostname) {
+				hosts = append(hosts, dom.Hostname)
+			}
+		}
 		// If routing to the candidate fails, neither assignment nor live
 		// Deployment changes. The old proxy table stays in service.
 		table := serving.table(ctx, live.NodeID)
@@ -91,31 +95,24 @@ func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, 
 			serving.handOver(context.WithoutCancel(ctx), live.NodeID)
 			return fmt.Errorf("route the App on the destination: %w", err)
 		}
-		if err := d.deps.Deployments.CommitAppMove(context.WithoutCancel(ctx), live, previous.ID); err != nil {
+		if err := d.deps.Deployments.CommitAppMove(context.WithoutCancel(ctx), live, previous.ID, hosts); err != nil {
 			serving.handOver(context.WithoutCancel(ctx), live.NodeID)
 			return fmt.Errorf("commit the App Node move: %w", err)
 		}
 		*dep = live
-		if before != live.NodeID {
-			serving.retiring[app.ID] = liveAt(previous)
-		}
+		serving.retiring[app.ID] = &moveRetirement{previous: previous, hosts: hosts}
 		serving.set(app.ID, liveAt(live))
 		return nil
 	})
+	d.starting.Unlock()
 	if err != nil {
 		return nil, app, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	for _, node := range []string{dep.NodeID, before} {
-		if err := d.deps.Private.Prepare(ctx, node, updated.ProjectID); err != nil {
-			d.deps.Log.Warn("refresh private endpoints after App Node move", "node", node, "app", app.ID, "err", err)
-		}
-	}
-	serving.finishMove(ctx, updated, before, origins)
-	d.removeRetiredContainer(ctx, previous)
+	d.finishMove(ctx, updated.ID, origins)
 	var hostnames []string
 	for _, dom := range updated.Domains {
-		if dom.Enabled && dom.Serves() {
+		if updated.RunState != domain.AppStopped && dom.Enabled && dom.Serves() {
 			hostnames = append(hostnames, dom.Hostname)
 		}
 	}
@@ -162,26 +159,204 @@ func (s *Serving) publishMove(ctx context.Context, appID, node string, publish f
 	return app, origins, nil
 }
 
-func (s *Serving) finishMove(ctx context.Context, app domain.App, before string, origins map[string]time.Time) {
-	// Leave the old proxy table in place while the DNS writes are in progress.
-	s.dns.Switch(ctx, app.Domains)
-	for hostname := range origins {
-		s.dns.SwitchDomain(ctx, hostname)
-	}
+type moveRetirement struct {
+	previous domain.Deployment
+	hosts    []string // still need the old proxy
+	ready    bool     // the destination has its canonical Internal name
+}
+
+func (d *Deployer) finishMove(ctx context.Context, id string, origins map[string]time.Time) {
+	s := d.deps.Serving
+	d.starting.Lock()
 	s.changing.Lock()
-	delete(s.retiring, app.ID)
-	if before != app.NodeID {
-		s.handOver(ctx, before)
+	unlock := func() {
+		s.changing.Unlock()
+		d.starting.Unlock()
 	}
-	if current, err := s.deps.Apps.GetApp(ctx, app.ID); err == nil {
-		for _, dom := range current.Domains {
-			s.certs.Track(ctx, current, dom)
+	r := s.retiring[id]
+	if r == nil {
+		unlock()
+		return
+	}
+	if r.ready {
+		s.removeMoveSource(ctx, id, r)
+		unlock()
+		return
+	}
+	app, err := d.deps.Apps.GetApp(ctx, id)
+	if err != nil {
+		unlock()
+		d.deps.Log.Warn("read the moved App", "app", id, "err", err)
+		return
+	}
+	dep, err := d.deps.Deployments.LiveDeployment(ctx, id)
+	if err == nil {
+		err = d.moveAliases(ctx, app, dep, r)
+	}
+	if err != nil {
+		unlock()
+		d.deps.Log.Warn("finish App Node move", "app", id, "err", err)
+		return
+	}
+	r.ready = true
+	before := liveAt(r.previous).node
+	s.handOver(ctx, dep.NodeID)
+	s.handOver(ctx, before)
+	s.removeMoveSource(ctx, id, r)
+	for _, dom := range app.Domains {
+		s.certs.Track(ctx, app, dom)
+	}
+	unlock()
+
+	if before != dep.NodeID {
+		if err := d.deps.Private.refresh(ctx, before, app.ProjectID); err != nil {
+			d.deps.Log.Warn("refresh private endpoints on the source App Node", "app", id, "err", err)
+		}
+	}
+	s.dns.Switch(ctx, app.Domains)
+	for _, dom := range app.Domains {
+		if !waitsForCertificate(dom) {
+			continue
+		}
+		if s.certs.servesOn(dep.NodeID, dom.Hostname) {
+			s.dns.SwitchDomain(ctx, dom.Hostname)
+		}
+		if _, prepared := origins[dom.Hostname]; prepared && !s.holdsDomain(id, dom.Hostname) {
+			s.certs.revokeOn(ctx, before, dom.Hostname)
+		}
+	}
+}
+
+func (d *Deployer) moveAliases(ctx context.Context, app domain.App, dep domain.Deployment, r *moveRetirement) error {
+	// The candidate keeps its temporary alias until the proxy accepted it
+	// and the transaction committed. Remove the destination relay first.
+	if err := d.deps.Private.refresh(ctx, dep.NodeID, app.ProjectID); err != nil {
+		return err
+	}
+	rt, err := d.runtimeOn(ctx, dep.NodeID)
+	if err != nil {
+		return err
+	}
+	bridge := networkName(app.ProjectID)
+	if err := rt.SetNetworkAlias(ctx, bridge, dep.ContainerID, domain.InternalName(app.Name)); err != nil {
+		return err
+	}
+	if app.RunState != domain.AppStopped {
+		upstream, err := rt.Upstream(ctx, dep.ContainerID, dep.Port)
+		if err != nil {
+			return err
+		}
+		if upstream != dep.Upstream {
+			dep.Upstream = upstream
+			if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
+				return err
+			}
+			d.deps.Serving.set(app.ID, liveAt(dep))
+		}
+	}
+	if len(r.hosts) > 0 && app.RunState != domain.AppStopped {
+		old := &r.previous
+		rt, err := d.runtimeOn(ctx, old.NodeID)
+		if err != nil {
+			return err
+		}
+		if err := rt.SetNetworkAlias(ctx, bridge, old.ContainerID, containerName(app.ID, old.ID)+"-retiring"); err != nil {
+			return err
+		}
+		upstream, err := rt.Upstream(ctx, old.ContainerID, old.Port)
+		if err != nil {
+			return err
+		}
+		old.Upstream = upstream
+	}
+	return nil
+}
+
+func (s *Serving) hasRetirement(id string) bool {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	return s.retiring[id] != nil
+}
+
+func (s *Serving) holdsDomain(id, hostname string) bool {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	r := s.retiring[id]
+	return r != nil && slices.Contains(r.hosts, hostname)
+}
+
+// dnsSettled releases only the Domain whose record is no longer ours to
+// switch or already points to the destination.
+func (s *Serving) dnsSettled(ctx context.Context, hostname, node string) {
+	s.changing.Lock()
+	for id, r := range s.retiring {
+		if slices.Contains(r.hosts, hostname) && (node == "" || s.Node(ctx, s.apps[id]) == node) {
+			dom, _ := domain.FindDomain(s.apps[id].Domains, hostname)
+			before := liveAt(r.previous).node
+			s.releaseMoveDomains(ctx, id, r, func(name string) bool { return name == hostname })
+			s.changing.Unlock()
+			if !s.holdsDomain(id, hostname) && isOriginCA(dom) {
+				s.certs.revokeOn(ctx, before, hostname)
+			}
+			return
 		}
 	}
 	s.changing.Unlock()
-	if before != app.NodeID {
-		for hostname := range origins {
-			s.certs.revokeOn(ctx, before, hostname)
+}
+
+func (s *Serving) releaseMoveDomains(ctx context.Context, id string, r *moveRetirement, drop func(string) bool) {
+	hosts := slices.DeleteFunc(append([]string{}, r.hosts...), drop)
+	if len(hosts) == len(r.hosts) {
+		return
+	}
+	if err := s.deps.Deployments.SaveMoveRetirement(ctx, r.previous.ID, hosts); err != nil {
+		s.deps.Log.Warn("record DNS cutover", "app", id, "err", err)
+		return
+	}
+	r.hosts = hosts
+	s.handOver(ctx, liveAt(r.previous).node)
+	s.removeMoveSource(ctx, id, r)
+}
+
+// removeMoveSource is retried when Docker is unavailable.
+func (s *Serving) removeMoveSource(ctx context.Context, id string, r *moveRetirement) {
+	if !r.ready || len(r.hosts) != 0 {
+		return
+	}
+	_, docker, err := s.deps.AppNodes.Docker(ctx, r.previous.NodeID)
+	if err == nil {
+		err = docker.Runtime.Remove(ctx, r.previous.ContainerID)
+	}
+	if err == nil {
+		err = s.deps.Deployments.SaveMoveRetirement(ctx, r.previous.ID, nil)
+	}
+	if err != nil {
+		s.deps.Log.Warn("retire the previous App Node container", "app", id, "err", err)
+		return
+	}
+	delete(s.retiring, id)
+}
+
+func (d *Deployer) RunMoveRetirements(ctx context.Context) {
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s := d.deps.Serving
+			s.changing.Lock()
+			ids := make([]string, 0, len(s.retiring))
+			for id := range s.retiring {
+				ids = append(ids, id)
+			}
+			s.changing.Unlock()
+			for _, id := range ids {
+				call, cancel := context.WithTimeout(ctx, 15*time.Second)
+				d.finishMove(call, id, nil)
+				cancel()
+			}
 		}
 	}
 }

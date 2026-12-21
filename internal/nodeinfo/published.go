@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -143,6 +147,32 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 		return a.Address.Compare(b.Address)
 	})
 	return c.State.Pid, endpoints, nil
+}
+
+// DialProject binds the dial to the container's own Docker bridge, not
+// a published port or an address supplied by the relay.
+func DialProject(bridge interface {
+	ProjectAddress(context.Context, string, string) (string, netip.Addr, error)
+}) func(context.Context, string, string, int) (io.ReadWriteCloser, error) {
+	return func(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
+		if port < 1 || port > 65535 {
+			return nil, domain.ErrNotFound
+		}
+		device, ip, err := bridge.ProjectAddress(ctx, container, "pantalan-"+project)
+		if err != nil {
+			return nil, err
+		}
+		dialer := net.Dialer{Timeout: requestTimeout, Control: func(_, _ string, raw syscall.RawConn) error {
+			var bind error
+			if err := raw.Control(func(fd uintptr) {
+				bind = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, device)
+			}); err != nil {
+				return err
+			}
+			return bind
+		}}
+		return dialer.DialContext(ctx, "tcp4", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+	}
 }
 
 // ProjectAddress resolves only a running container's endpoint on the

@@ -198,11 +198,7 @@ func (s *AdminToolService) DialDatabase(ctx context.Context, project, endpoint s
 		db.State != domain.DatabaseRunning || domain.IsFirstNode(db.NodeID) || engineOf(db.Engine).port != port {
 		return nil, domain.ErrNotFound
 	}
-	stream, err := streamPrivateProject(ctx, s.deps.AppNodes, project, db.NodeID, databaseContainerName(db.ID), port)
-	if err != nil {
-		return nil, err
-	}
-	return stream, nil
+	return s.deps.AppNodes.streamProject(ctx, project, db.NodeID, databaseContainerName(db.ID), port)
 }
 
 func (s *AdminToolService) syncRelays(ctx context.Context, key toolKey, dbs []domain.Database) error {
@@ -212,7 +208,7 @@ func (s *AdminToolService) syncRelays(ctx context.Context, key toolKey, dbs []do
 	var want []PrivateRelay
 	for _, db := range dbs {
 		if !domain.IsFirstNode(db.NodeID) {
-			want = append(want, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), engineOf(db.Engine).port})
+			want = append(want, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), engineOf(db.Engine).port, db.State == domain.DatabaseRunning})
 		}
 	}
 	return s.deps.Relays(ctx, key.engine, key.project, want)
@@ -227,7 +223,11 @@ type AdminToolDial func(ctx context.Context, network, addr string) (net.Conn, er
 func (s *AdminToolService) dial(t *adminTool) AdminToolDial {
 	upstream := t.upstream
 	return func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return s.deps.AppNodes.local.DialLoopback(ctx, upstream)
+		node, err := s.deps.AppNodes.Reach(domain.FirstNodeID)
+		if err != nil {
+			return nil, err
+		}
+		return node.DialLoopback(ctx, upstream)
 	}
 }
 

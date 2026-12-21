@@ -5,29 +5,30 @@ import {
   SelectContent,
   SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
-} from "@ui-sdk/react/select";
-import { ChevronDown } from "lucide-react";
+} from "@/components/ui/select";
 import { useMoveApp } from "@/api/app-mutations";
 import type { App } from "@/api/generated/httpapi";
-import { useNodes } from "@/api/nodes";
-import { FormAlert, inputClass } from "@/components/form";
+import { useAppNodeChoice } from "@/api/nodes";
+import { FormAlert } from "@/components/form";
+import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
 import { Facts, Panel } from "@/components/panel";
 import { Button } from "@/components/ui/button";
 
 export function AppNodePanel({ app, offline }: { app: App; offline: boolean }) {
-  const nodes = useNodes();
   const move = useMoveApp(app.id);
   const [chosen, choose] = useState<string | null>(null);
-  const options = (nodes.data ?? [])
-    .filter((node) => node.can_place_app && node.id !== app.node_id)
-    .map((node) => ({ value: node.id, label: node.name }));
-  const target = options.some((option) => option.value === chosen) ? chosen : null;
+  const {
+    nodes,
+    options,
+    nodeId: target,
+    placeholder,
+  } = useAppNodeChoice(chosen ?? undefined, app.node_id);
+  const items = options.map((node) => ({ value: node.id, label: node.name }));
   const nodeLink = (id: string) => (
     <Link to={`/nodes/${encodeURIComponent(id)}`}>
-      {nodes.data?.find((node) => node.id === id)?.name ?? id}
+      {nodes.data?.find((node) => node.id === id)?.name ?? <span className="font-mono">{id}</span>}
     </Link>
   );
   const serving = app.serving_node_id ?? app.node_id;
@@ -72,34 +73,37 @@ export function AppNodePanel({ app, offline }: { app: App; offline: boolean }) {
         >
           <p className="m-0 text-meta text-muted-foreground">
             {live
-              ? "Deploys the live revision on the destination. Private traffic and Domains stay on the serving Node until cutover."
+              ? app.state === "stopped"
+                ? "Moves the live revision to the destination and leaves the App stopped."
+                : "Deploys the live revision on the destination. Private traffic and Domains stay on the serving Node until cutover."
               : "Changes the assignment without starting a Deployment."}
           </p>
           {move.error && <FormAlert>{move.error.message}</FormAlert>}
           <div className="flex flex-wrap items-end gap-3">
             <Select
-              items={options}
-              value={target}
+              items={items}
+              value={target || null}
               onValueChange={choose}
-              placeholder="Choose an App Node"
+              placeholder={placeholder}
               disabled={offline || move.isPending}
             >
               <div className="grid gap-1.5">
-                <SelectLabel className="text-meta font-medium">Destination App Node</SelectLabel>
-                <SelectTrigger className={`${inputClass} flex items-center justify-between gap-3`}>
+                <label htmlFor="move-app-node" className="text-meta font-medium">
+                  Destination App Node
+                </label>
+                <SelectTrigger
+                  id="move-app-node"
+                  aria-label="Destination App Node"
+                  className="min-w-40"
+                >
                   <SelectValue />
-                  <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
                 </SelectTrigger>
               </div>
-              <SelectContent className="max-h-64 overflow-auto rounded-sm border bg-card p-1 text-meta text-foreground">
+              <SelectContent alignItemWithTrigger={false}>
                 <SelectGroup>
-                  {options.map((option) => (
-                    <SelectItem
-                      key={option.value}
-                      value={option.value}
-                      className="cursor-default rounded-sm px-3 py-2 data-[highlighted]:bg-secondary data-[selected]:font-semibold"
-                    >
-                      {option.label}
+                  {items.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -114,6 +118,7 @@ export function AppNodePanel({ app, offline }: { app: App; offline: boolean }) {
               {move.isPending ? "Moving…" : "Move App"}
             </Button>
           </div>
+          <SelectedNodeCapacity nodeId={target} bytes={(app.memory_limit_mb ?? 0) * 2 ** 20} />
         </form>
       )}
     </Panel>

@@ -101,7 +101,7 @@ type Edges struct {
 	PrivateSocket  func(*service.PrivateApps) error
 	AdminRelays    func(context.Context, domain.Engine, string, []service.PrivateRelay) error
 	AdminSocket    func(*service.AdminToolService) error
-	ProjectBridge  service.ProjectBridge
+	ProjectStream  service.ProjectStream
 	Health         service.HealthChecker
 	Router         service.Router
 	Certificates   service.Certificates // the certificate authorities
@@ -258,7 +258,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
-	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, Bridge: e.ProjectBridge, AddedDocker: func(id string) (service.NodeDocker, error) {
+	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, ProjectStream: e.ProjectStream, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
 		if err != nil {
@@ -283,7 +283,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 	usage.UseAppNodes(appNodes)
-	serving := service.NewServing(service.ServingDeps{Apps: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
+	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
 	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, AppNodes: appNodes, Serving: serving, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	serving.Follow(certificates, dns)
@@ -463,6 +463,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
 		func() { deployer.WatchOutOfMemory(ctx) },
+		func() { deployer.RunMoveRetirements(ctx) },
 		func() { service.WatchNodeStatus(ctx, nodeWatch, e.NodeTicks) },
 		func() { usage.Run(ctx, e.UsageTicks) },
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },

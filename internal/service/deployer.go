@@ -306,7 +306,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	started := app // the App as the container started: its Volumes are what it mounts
 	var hostnames []string
 	if dep.MoveNodeID != "" {
-		hostnames, app, err = d.cutOverMove(ctx, rt, app, dep, previous, network)
+		hostnames, app, err = d.cutOverMove(ctx, rt, app, dep, previous)
 		if err != nil {
 			d.removeContainer(ctx, rt, ctr.ID)
 			return err
@@ -319,10 +319,13 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 			d.deps.Log.Error("clear the out-of-memory notice", "app", app.ID, "err", err)
 		}
 	}
-	if node.Added() {
+	stoppedMove := dep.MoveNodeID != "" && app.RunState == domain.AppStopped
+	if node.Added() && !stoppedMove {
 		fmt.Fprintf(logs, "==> live on the App Node %s\n", node.Name)
 	}
 	switch {
+	case stoppedMove:
+		fmt.Fprintf(logs, "==> moved to the App Node %s, still stopped\n", node.Name)
 	case len(hostnames) > 0:
 		fmt.Fprintf(logs, "==> live at %s\n", strings.Join(hostnames, ", "))
 	case slices.ContainsFunc(app.Domains, domain.Domain.Serves):
@@ -702,7 +705,7 @@ func (d *Deployer) notInFlight(ctx context.Context, app domain.App) error {
 	if err != nil {
 		return fmt.Errorf("deployments of %s: %w", app.ID, err)
 	}
-	if _, moving := d.cutoverMoves.Load(app.ID); moving {
+	if _, moving := d.cutoverMoves.Load(app.ID); moving || d.deps.Serving.hasRetirement(app.ID) {
 		return errNodeMovePending
 	}
 	if len(deps.Active) != 0 {

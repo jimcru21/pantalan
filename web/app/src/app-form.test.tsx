@@ -89,6 +89,8 @@ describe("creating an App", () => {
       ...noConnections,
       ...appPageApi(app),
       "GET /api/v1/nodes": () => json([anAppNode(), node]),
+      "GET /api/v1/nodes/b2/capacity": () =>
+        json({ cpus: 4, memory: 8 * 2 ** 30, committed_memory: 3 * 2 ** 30 }),
       "POST /api/v1/apps": () => json<App>(app, { status: 201 }),
     });
     const d = within(dialog);
@@ -97,6 +99,7 @@ describe("creating an App", () => {
     expect(select).toHaveValue("");
     expect(d.getByRole("button", { name: "Create App" })).toBeDisabled();
     await user.selectOptions(select, "b2");
+    expect(await d.findByText("4 CPU · 8.0 GiB of memory · 3.0 GiB committed")).toBeVisible();
     await user.click(d.getByRole("button", { name: "Create App" }));
     expect(await screen.findByRole("heading", { name: app.name })).toBeInTheDocument();
     const post = calls.find((c) => c.method === "POST");

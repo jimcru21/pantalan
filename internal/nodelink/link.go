@@ -229,11 +229,15 @@ func (l *Link) DialLoopback(ctx context.Context, port string) (io.ReadWriteClose
 
 // dial opens a connection to what the Node agent connects path to, what.
 func (l *Link) dial(ctx context.Context, path, what string) (io.ReadWriteCloser, error) {
-	return dialStream(ctx, l.cc, "http://node-agent"+path, what, "")
+	return dialStream(ctx, l.cc, "http://node-agent"+path, what, "", 0)
 }
 
-func dialStream(ctx context.Context, transport http.RoundTripper, address, what, secret string) (io.ReadWriteCloser, error) {
+func dialStream(ctx context.Context, transport http.RoundTripper, address, what, secret string, setupTimeout time.Duration) (io.ReadWriteCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
+	if setupTimeout > 0 {
+		timer := time.AfterFunc(setupTimeout, cancel)
+		defer timer.Stop()
+	}
 	pr, pw := io.Pipe()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, pr)
 	if err != nil {

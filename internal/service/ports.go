@@ -333,7 +333,10 @@ type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
 	// CommitAppMove makes the destination live and assigned in the same write.
-	CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string) error
+	CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string, hostnames []string) error
+	MoveRetirements(ctx context.Context) (map[string][]string, error)
+	// SaveMoveRetirement records the remaining Domains; nil deletes the retirement.
+	SaveMoveRetirement(ctx context.Context, depID string, hostnames []string) error
 	GetDeployment(ctx context.Context, id string) (domain.Deployment, error)
 	ListDeployments(ctx context.Context, appID string) ([]domain.Deployment, error)
 	CurrentDeployments(ctx context.Context, appID string) (domain.AppDeployments, error)
@@ -452,6 +455,8 @@ type RegistryLogin struct {
 
 type Runtime interface {
 	Start(ctx context.Context, spec ContainerSpec) (Container, error)
+	// SetNetworkAlias replaces this container's alias on its Project bridge.
+	SetNetworkAlias(ctx context.Context, network, containerID, alias string) error
 	// Remove force-removes a container, given its ID or its name.
 	Remove(ctx context.Context, containerID string) error
 	// Stop stops a container, given its ID or its name, waiting its

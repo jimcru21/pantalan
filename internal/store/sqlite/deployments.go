@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -42,7 +43,11 @@ func saveDeployment(ctx context.Context, db interface {
 	return touchedRow(res, unavailableAppNode(dep.MoveNodeID))
 }
 
-func (s *Store) CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string) error {
+func (s *Store) CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string, hostnames []string) error {
+	encoded, err := json.Marshal(hostnames)
+	if err != nil {
+		return err
+	}
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status = 'superseded' WHERE id = ?`, previousID); err != nil {
 			return err
@@ -50,10 +55,46 @@ func (s *Store) CommitAppMove(ctx context.Context, dep domain.Deployment, previo
 		if err := saveDeployment(ctx, tx, dep); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE apps SET node_id = ?, run_state = ?, out_of_memory_at = '' WHERE id = ?`,
-			dep.NodeID, domain.AppRunning, dep.AppID)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO app_move_retirements (deployment_id, hostnames) VALUES (?, ?)`, previousID, string(encoded)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE apps SET node_id = ?, out_of_memory_at = '' WHERE id = ?`, dep.NodeID, dep.AppID)
 		return err
 	})
+}
+
+func (s *Store) MoveRetirements(ctx context.Context) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT deployment_id, hostnames FROM app_move_retirements`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	retirements := make(map[string][]string)
+	for rows.Next() {
+		var id, encoded string
+		if err := rows.Scan(&id, &encoded); err != nil {
+			return nil, err
+		}
+		var hosts []string
+		if err := json.Unmarshal([]byte(encoded), &hosts); err != nil {
+			return nil, err
+		}
+		retirements[id] = hosts
+	}
+	return retirements, rows.Err()
+}
+
+func (s *Store) SaveMoveRetirement(ctx context.Context, depID string, hostnames []string) error {
+	if hostnames == nil {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM app_move_retirements WHERE deployment_id = ?`, depID)
+		return err
+	}
+	encoded, err := json.Marshal(hostnames)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE app_move_retirements SET hostnames = ? WHERE deployment_id = ?`, string(encoded), depID)
+	return err
 }
 
 func (s *Store) GetDeployment(ctx context.Context, id string) (domain.Deployment, error) {

@@ -36,6 +36,22 @@ export function useNodes() {
   );
 }
 
+export function useAppNodeChoice(chosen: string | undefined, exclude?: string) {
+  const nodes = useNodes();
+  const options = nodes.data?.filter((node) => node.can_place_app && node.id !== exclude) ?? [];
+  const selected = chosen ?? (exclude === undefined && options.length === 1 ? options[0]?.id : "");
+  const nodeId = options.find((node) => node.id === selected)?.id ?? "";
+  const placeholder =
+    nodes.error && !nodes.data
+      ? "Couldn't read the App Nodes"
+      : !nodes.data
+        ? "Reading the App Nodes…"
+        : options.length
+          ? "Choose an App Node"
+          : "No App Nodes can be reached";
+  return { nodes, options, nodeId, placeholder };
+}
+
 export const nodeCapacityKey = (nodeId: string) => ["nodes", nodeId, "capacity"] as const;
 
 export function useAppNodeCapacity(nodeId: string) {
