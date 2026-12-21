@@ -20,8 +20,7 @@ func (d *Docker) FirewallInfo(ctx context.Context) (string, []domain.PublishedCo
 	return s.Info.FirewallBackend.Driver, s.PublishedPorts(), nil
 }
 
-// PublishedPorts lists running containers with wildcard bindings. A port
-// published over both families is listed once.
+// PublishedPorts lists every non-loopback binding on running containers.
 func (s DockerSummary) PublishedPorts() []domain.PublishedContainer {
 	var containers []domain.PublishedContainer
 	for _, c := range s.Containers {
@@ -31,8 +30,11 @@ func (s DockerSummary) PublishedPorts() []domain.PublishedContainer {
 		var ports []domain.PublishedPort
 		for _, p := range c.Ports {
 			addr, err := netip.ParseAddr(p.IP)
-			port := domain.PublishedPort{Port: p.PublicPort, Protocol: p.Type}
-			if err == nil && addr.IsUnspecified() && p.PublicPort != 0 && !slices.Contains(ports, port) {
+			if err != nil || addr.Unmap().IsLoopback() || p.PublicPort == 0 {
+				continue
+			}
+			port := domain.PublishedPort{Address: addr.Unmap().String(), Port: p.PublicPort, Protocol: p.Type, ContainerPort: p.PrivatePort}
+			if !slices.Contains(ports, port) {
 				ports = append(ports, port)
 			}
 		}
@@ -40,9 +42,9 @@ func (s DockerSummary) PublishedPorts() []domain.PublishedContainer {
 			continue
 		}
 		slices.SortFunc(ports, func(a, b domain.PublishedPort) int {
-			return cmp.Or(a.Port-b.Port, strings.Compare(a.Protocol, b.Protocol))
+			return cmp.Or(a.Port-b.Port, strings.Compare(a.Protocol, b.Protocol), strings.Compare(a.Address, b.Address), a.ContainerPort-b.ContainerPort)
 		})
-		containers = append(containers, domain.PublishedContainer{Name: c.Name(), Ports: ports})
+		containers = append(containers, domain.PublishedContainer{ID: c.ID, Name: c.Name(), Ports: ports})
 	}
 	slices.SortFunc(containers, func(a, b domain.PublishedContainer) int { return strings.Compare(a.Name, b.Name) })
 	return containers

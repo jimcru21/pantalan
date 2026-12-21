@@ -1,0 +1,152 @@
+package nodeinfo
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+// PublishedInventory describes the Docker networks and bindings the Node can verify.
+type PublishedInventory struct {
+	Bridges     map[string]string // network ID to host bridge name
+	Containers  []domain.PublishedContainer
+	Unsupported string
+}
+
+func (d *Docker) PublishedInventory(ctx context.Context) (PublishedInventory, error) {
+	summary, err := d.summary(ctx)
+	if err != nil {
+		return PublishedInventory{}, err
+	}
+	if summary.Info.FirewallBackend.Driver == "nftables" {
+		return PublishedInventory{Unsupported: "Docker uses its native nftables backend"}, nil
+	}
+	if summary.Info.Swarm.LocalNodeState != "" && summary.Info.Swarm.LocalNodeState != "inactive" {
+		return PublishedInventory{Unsupported: "Docker Swarm traffic is not covered"}, nil
+	}
+	if slices.Contains(summary.Info.SecurityOptions, "name=rootless") {
+		return PublishedInventory{Unsupported: "Rootless Docker is not covered"}, nil
+	}
+	var networks []struct {
+		ID      string `json:"Id"`
+		Name    string
+		Driver  string
+		Options map[string]string
+	}
+	if err := d.get(ctx, summary.APIVersion, "/networks", nil, &networks); err != nil {
+		return PublishedInventory{}, err
+	}
+	inv := PublishedInventory{Bridges: make(map[string]string), Containers: summary.PublishedPorts()}
+	for _, n := range networks {
+		switch n.Driver {
+		case "host", "null":
+			continue
+		case "bridge":
+		default:
+			inv.Unsupported = fmt.Sprintf("Docker network %s uses the %s driver", n.Name, n.Driver)
+			return inv, nil
+		}
+		for _, f := range []string{"ipv4", "ipv6"} {
+			if mode := n.Options["com.docker.network.bridge.gateway_mode_"+f]; mode != "" && mode != "nat" {
+				inv.Unsupported = fmt.Sprintf("Docker network %s uses %s gateway mode", n.Name, mode)
+				return inv, nil
+			}
+		}
+		if n.Options["com.docker.network.bridge.trusted_host_interfaces"] != "" {
+			inv.Unsupported = fmt.Sprintf("Docker network %s permits direct routing", n.Name)
+			return inv, nil
+		}
+		bridge := n.Options["com.docker.network.bridge.name"]
+		if bridge == "" {
+			if n.Name == "bridge" {
+				bridge = "docker0"
+			} else if validContainerID(n.ID) {
+				bridge = "br-" + n.ID[:12]
+			} else {
+				return inv, fmt.Errorf("Docker did not identify bridge %q", n.Name)
+			}
+		}
+		inv.Bridges[n.ID] = bridge
+	}
+	return inv, nil
+}
+
+// PublishedEndpoint identifies a Docker-assigned address in an exact running container.
+type PublishedEndpoint struct {
+	Network string
+	Address netip.Addr
+}
+
+func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortException) (int, []PublishedEndpoint, error) {
+	if !validContainerID(e.ContainerID) {
+		return 0, nil, domain.InvalidField("container_id", "use the full running container ID")
+	}
+	version, _, err := d.ping(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	var c struct {
+		ID    string `json:"Id"`
+		State struct {
+			Running bool
+			Pid     int
+		}
+		NetworkSettings struct {
+			Ports map[string][]struct {
+				HostIP   string `json:"HostIp"`
+				HostPort string
+			}
+			Networks map[string]struct {
+				NetworkID         string
+				IPAddress         string
+				GlobalIPv6Address string
+			}
+		}
+	}
+	if err := d.get(ctx, version, "/containers/"+e.ContainerID+"/json", nil, &c); err != nil {
+		return 0, nil, err
+	}
+	if c.ID != e.ContainerID || !c.State.Running || c.State.Pid <= 1 {
+		return 0, nil, fmt.Errorf("container %s is no longer running", e.ContainerID[:12])
+	}
+	binding := e.Binding
+	bindings := c.NetworkSettings.Ports[fmt.Sprintf("%d/%s", binding.ContainerPort, binding.Protocol)]
+	if !slices.ContainsFunc(bindings, func(p struct {
+		HostIP   string `json:"HostIp"`
+		HostPort string
+	}) bool {
+		ip, err := netip.ParseAddr(p.HostIP)
+		return err == nil && ip.Unmap().String() == binding.Address && p.HostPort == fmt.Sprint(binding.Port)
+	}) {
+		return 0, nil, fmt.Errorf("the exact Docker binding no longer exists")
+	}
+	var endpoints []PublishedEndpoint
+	for _, n := range c.NetworkSettings.Networks {
+		for _, raw := range []string{n.IPAddress, n.GlobalIPv6Address} {
+			if ip, err := netip.ParseAddr(raw); err == nil && ip.IsGlobalUnicast() {
+				endpoints = append(endpoints, PublishedEndpoint{Network: n.NetworkID, Address: ip})
+			}
+		}
+	}
+	slices.SortFunc(endpoints, func(a, b PublishedEndpoint) int {
+		if a.Network != b.Network {
+			return strings.Compare(a.Network, b.Network)
+		}
+		return a.Address.Compare(b.Address)
+	})
+	return c.State.Pid, endpoints, nil
+}
+
+func validContainerID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
+	var bytes [32]byte
+	_, err := hex.Decode(bytes[:], []byte(id))
+	return err == nil
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/publishedports"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -27,6 +28,13 @@ func firewallCmd(ctx context.Context, inv invocation) int {
 		err = answerFirewall(ctx, inv)
 	case inv.args[0] == "required-ports" && len(inv.args) > 1:
 		err = printMissingRequiredPorts(ctx, inv)
+	case len(inv.args) == 1 && inv.args[0] == "docker-prepare":
+		err = dockerProtection(nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil)).PrepareDocker(ctx)
+	case len(inv.args) == 1 && inv.args[0] == "docker-reconcile":
+		err = dockerProtection(nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil)).Reconcile(ctx)
+	case len(inv.args) == 1 && inv.args[0] == "docker-disable":
+		off := false
+		err = dockerProtection(nodeinfo.NewDocker(inv.world.DockerSocket, nil, nil)).Change(ctx, domain.DockerProtectionChange{Enabled: &off})
 	default:
 		fmt.Fprintln(inv.stdio.Err, "Usage: pantalan firewall [required-ports PORT...]")
 		return 2
@@ -75,5 +83,12 @@ func answerFirewall(ctx context.Context, inv invocation) error {
 }
 
 func nodeFirewall(docker *nodeinfo.Docker, required []domain.RequiredPort) *firewall.Firewall {
-	return &firewall.Firewall{UFW: firewall.System{}, Docker: docker, Required: required, Lock: firewall.LockFile}
+	return &firewall.Firewall{
+		UFW: firewall.System{}, Docker: docker, Required: required, Lock: firewall.LockFile,
+		PublishedProtection: dockerProtection(docker),
+	}
+}
+
+func dockerProtection(docker *nodeinfo.Docker) publishedports.Controller {
+	return publishedports.Controller{Docker: docker, Manager: (firewall.System{}).Manager}
 }

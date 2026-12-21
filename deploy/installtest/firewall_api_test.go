@@ -4,13 +4,14 @@ package installtest
 
 import (
 	"encoding/json"
-	"fmt"
 	"net"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // The Firewall through the API (ADR 0021): the service asks the root helper
@@ -26,19 +27,14 @@ type apiFirewall struct {
 		Port int
 		Open bool
 	} `json:"required_ports"`
-	SSHPorts            []int `json:"ssh_ports"`
-	DefaultAllows       bool  `json:"default_allows"`
-	PublishedContainers []struct {
-		Name  string
-		Ports []struct {
-			Port     int
-			Protocol string
-		}
-	} `json:"published_containers"`
-	ContainersError string `json:"containers_error"`
-	CantTurnOn      string `json:"cant_turn_on"`
-	TurningOn       bool   `json:"turning_on"`
-	TurnOnError     string `json:"turn_on_error"`
+	SSHPorts            []int                        `json:"ssh_ports"`
+	DefaultAllows       bool                         `json:"default_allows"`
+	PublishedContainers []domain.PublishedContainer  `json:"published_containers"`
+	DockerProtection    *domain.DockerPortProtection `json:"docker_protection"`
+	ContainersError     string                       `json:"containers_error"`
+	CantTurnOn          string                       `json:"cant_turn_on"`
+	TurningOn           bool                         `json:"turning_on"`
+	TurnOnError         string                       `json:"turn_on_error"`
 }
 
 type apiRule struct {
@@ -176,8 +172,13 @@ func TestTheAPIReadsTheFirewallFromUfw(t *testing.T) {
 			run only4 --publish 0.0.0.0:8082:80
 			run only6 --publish '[::]:8083:80'
 			run loopback --publish 127.0.0.1:8084:80`)
-		if got := fmt.Sprint(readFirewall(t, n).PublishedContainers); got != "[{dns [{5353 tcp} {5353 udp}]} {only4 [{8082 tcp}]} {only6 [{8083 tcp}]} {published-web [{8081 tcp}]}]" {
-			t.Errorf("the API lists the containers %s, want dns, only4, only6 and published-web with their ports\n%s", got, sh(t, n, "docker ps"))
+		got := readFirewall(t, n).PublishedContainers
+		if len(got) != 4 || got[0].Name != "dns" || got[1].Name != "only4" || got[2].Name != "only6" || got[3].Name != "published-web" ||
+			!slices.Contains(got[0].Ports, domain.PublishedPort{Address: "0.0.0.0", Port: 5353, Protocol: "udp", ContainerPort: 53}) ||
+			!slices.Contains(got[0].Ports, domain.PublishedPort{Address: "0.0.0.0", Port: 5353, Protocol: "tcp", ContainerPort: 53}) ||
+			!slices.Equal(got[1].Ports, []domain.PublishedPort{{Address: "0.0.0.0", Port: 8082, Protocol: "tcp", ContainerPort: 80}}) ||
+			!slices.Equal(got[2].Ports, []domain.PublishedPort{{Address: "::", Port: 8083, Protocol: "tcp", ContainerPort: 80}}) {
+			t.Errorf("the API lists %+v, want the DNS, IPv4, IPv6 and web bindings\n%s", got, sh(t, n, "docker ps"))
 		}
 
 		sh(t, n, "ufw disable")

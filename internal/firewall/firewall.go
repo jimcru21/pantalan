@@ -73,6 +73,11 @@ type Firewall struct {
 	// EnvFile is Pantalan's own settings, whose PANTALAN_FIREWALL turning
 	// the Firewall on sets to ufw; "" on an added Node, which has none.
 	EnvFile string
+	// PublishedProtection is independent of the Node's UFW rules.
+	PublishedProtection interface {
+		Status(context.Context) domain.DockerPortProtection
+		Change(context.Context, domain.DockerProtectionChange) error
+	}
 }
 
 // RolePorts are the Required ports every Node of role has: an App Node's
@@ -125,6 +130,10 @@ func (f *Firewall) ReadFirewall(ctx context.Context) (domain.Firewall, error) {
 		fw.ContainersError = err.Error()
 	} else {
 		fw.PublishedContainers = append(fw.PublishedContainers, containers...)
+	}
+	if f.PublishedProtection != nil {
+		status := f.PublishedProtection.Status(ctx)
+		fw.DockerProtection = &status
 	}
 	if fw.State == domain.FirewallManagedElsewhere {
 		return fw, nil

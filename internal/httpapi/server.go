@@ -114,6 +114,7 @@ func NewHandler(deps Deps) http.Handler {
 		api.HandleFunc("POST /api/v1/nodes/{id}/ssh/"+string(action), h.changeNodeSSH(action))
 	}
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall", h.turnFirewall)
+	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall/docker-protection", h.changeDockerProtection)
 	api.HandleFunc("POST /api/v1/nodes/{id}/firewall/rules", h.openPort)
 	api.HandleFunc("PUT /api/v1/nodes/{id}/firewall/rules/{rule}", h.editRule)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}/firewall/rules/{rule}", h.closeRule)

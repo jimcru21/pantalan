@@ -22,6 +22,7 @@ import {
   protocols,
 } from "@/components/firewall-changes";
 import { FirewallSwitch, requiredFor } from "@/components/firewall-switch";
+import { DockerPublishedPorts } from "@/components/docker-published-ports";
 import { buttonClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { ReadError } from "@/components/read-error";
@@ -75,124 +76,126 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
         <Panel title="Firewall">
           <p className="m-0 max-w-[70ch] p-4">{whyNone(firewall)}</p>
         </Panel>
-        <PublishedContainers firewall={firewall} />
+        <DockerPublishedPorts nodeId={nodeId} firewall={firewall} />
       </>
     );
   }
   const on = state === FirewallOn;
   return (
-    <fieldset disabled={turningOn} className="m-0 grid min-w-0 gap-5 border-0 p-0">
-      <Panel
-        title="Firewall"
-        action={
-          <span className="flex items-center gap-3">
-            {turningOn ? (
-              <span className="inline-flex items-center gap-1.5 text-meta text-muted-foreground">
-                <Spinner /> Turning on…
-              </span>
-            ) : (
-              <span className={cn(pillClass, on ? "text-ok" : idle)}>{on ? "On" : "Off"}</span>
-            )}
-            <FirewallSwitch firewall={firewall} describedBy={cantId} turn={turn} />
-            {installed && !turningOn && <OpenPortButton nodeId={nodeId} />}
-          </span>
-        }
-      >
-        {turningOn && (
-          <p role="status" className="m-0 max-w-[70ch] px-4 pt-4">
-            The Firewall is being turned on.{" "}
-            {!installed && "Installing ufw can take a few minutes. "}
-            It goes on if you leave this page.
-          </p>
-        )}
-        {!turningOn && turnOnError && (
-          <Alert>The Firewall couldn't be turned on: {turnOnError}</Alert>
-        )}
-        {firewall.cant_turn_on && (
-          <p
-            id={cantId}
-            className="mx-4 mt-4 mb-0 max-w-[70ch] rounded-sm bg-warn-soft px-3 py-2.5 text-meta text-warn"
-          >
-            The Firewall can't be turned on: {firewall.cant_turn_on}.
-          </p>
-        )}
-        <p className="m-0 max-w-[70ch] p-4">
-          {!installed
-            ? "ufw isn't installed on this Node, so it has no Firewall and nothing is blocked. Turning it on installs ufw. "
-            : on
-              ? `The Firewall lets in what its rules ${firewall.default_allows ? "don't block" : "allow"}. `
-              : "The Firewall is off, so it blocks nothing. Its rules apply once it is on. "}
-          {ssh_ports.length > 0 && (
-            <>
-              SSH listens on port{" "}
-              <span className="font-mono text-code">{ssh_ports.join(", ")}</span>.{" "}
-            </>
+    <>
+      <fieldset disabled={turningOn} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+        <Panel
+          title="Firewall"
+          action={
+            <span className="flex items-center gap-3">
+              {turningOn ? (
+                <span className="inline-flex items-center gap-1.5 text-meta text-muted-foreground">
+                  <Spinner /> Turning on…
+                </span>
+              ) : (
+                <span className={cn(pillClass, on ? "text-ok" : idle)}>{on ? "On" : "Off"}</span>
+              )}
+              <FirewallSwitch firewall={firewall} describedBy={cantId} turn={turn} />
+              {installed && !turningOn && <OpenPortButton nodeId={nodeId} />}
+            </span>
+          }
+        >
+          {turningOn && (
+            <p role="status" className="m-0 max-w-[70ch] px-4 pt-4">
+              The Firewall is being turned on.{" "}
+              {!installed && "Installing ufw can take a few minutes. "}
+              It goes on if you leave this page.
+            </p>
           )}
-          <a href={docs.firewallPage}>Learn more</a>
-        </p>
-        {firewall.default_allows && <DefaultAllows required={required_ports.length > 0} />}
-      </Panel>
-      {installed && required_ports.length > 0 && (
-        <Panel title="Required ports">
-          <p className="m-0 max-w-[70ch] px-4 py-3 text-meta text-muted-foreground">
-            This checks who this Node’s Firewall lets in over TCP. It doesn’t test connections from
-            outside the Node.
+          {!turningOn && turnOnError && (
+            <Alert>The Firewall couldn't be turned on: {turnOnError}</Alert>
+          )}
+          {firewall.cant_turn_on && (
+            <p
+              id={cantId}
+              className="mx-4 mt-4 mb-0 max-w-[70ch] rounded-sm bg-warn-soft px-3 py-2.5 text-meta text-warn"
+            >
+              The Firewall can't be turned on: {firewall.cant_turn_on}.
+            </p>
+          )}
+          <p className="m-0 max-w-[70ch] p-4">
+            {!installed
+              ? "ufw isn't installed on this Node, so it has no Firewall and nothing is blocked. Turning it on installs ufw. "
+              : on
+                ? `The Firewall lets in what its rules ${firewall.default_allows ? "don't block" : "allow"}. `
+                : "The Firewall is off, so it blocks nothing. Its rules apply once it is on. "}
+            {ssh_ports.length > 0 && (
+              <>
+                SSH listens on port{" "}
+                <span className="font-mono text-code">{ssh_ports.join(", ")}</span>.{" "}
+              </>
+            )}
+            <a href={docs.firewallPage}>Learn more</a>
           </p>
-          <Table
-            bare
-            stack="container"
-            label="Required ports"
-            head={[{ label: "Port", num: true }, "For", "TCP access", "Actions"]}
-          >
-            {required_ports.map((p) => (
-              <tr key={`${p.for} ${p.port}`}>
-                <Td num mono>
-                  {p.port}
-                </Td>
-                <Td className="whitespace-normal">{requiredFor[p.for] ?? p.for}</Td>
-                <Td className="whitespace-normal">
-                  <span className={cn(pillClass, !on ? idle : p.open ? "text-ok" : "text-warn")}>
-                    {!on
-                      ? "Rules inactive"
-                      : !p.open
-                        ? "Not all sources"
-                        : p.by_rule
-                          ? "Any source"
-                          : "Any source by default"}
-                  </span>
-                </Td>
-                <Td className="whitespace-normal @max-[36rem]:basis-full @max-[36rem]:empty:hidden">
-                  {!p.by_rule && <OpenRequiredPortButton nodeId={nodeId} required={p} />}
-                </Td>
-              </tr>
-            ))}
-          </Table>
+          {firewall.default_allows && <DefaultAllows required={required_ports.length > 0} />}
         </Panel>
-      )}
-      {installed && (
-        <Panel title="Firewall rules">
-          <Table
-            bare
-            stack="container"
-            label="Firewall rules"
-            head={[{ label: "Port or rule", num: true }, "Protocol", "Source", "Note", "Actions"]}
-            empty={rules.length === 0 && "The Firewall has no rules."}
-          >
-            {rules.map((rule) => (
-              <RuleRow
-                key={rule.id}
-                rule={rule}
-                onEdit={() => setToEdit(rule)}
-                onClose={() => setToClose(rule)}
-              />
-            ))}
-          </Table>
-        </Panel>
-      )}
-      <PublishedContainers firewall={firewall} />
-      <EditRuleDialog nodeId={nodeId} rule={toEdit} onClose={() => setToEdit(undefined)} />
-      <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
-    </fieldset>
+        {installed && required_ports.length > 0 && (
+          <Panel title="Required ports">
+            <p className="m-0 max-w-[70ch] px-4 py-3 text-meta text-muted-foreground">
+              This checks who this Node’s Firewall lets in over TCP. It doesn’t test connections
+              from outside the Node.
+            </p>
+            <Table
+              bare
+              stack="container"
+              label="Required ports"
+              head={[{ label: "Port", num: true }, "For", "TCP access", "Actions"]}
+            >
+              {required_ports.map((p) => (
+                <tr key={`${p.for} ${p.port}`}>
+                  <Td num mono>
+                    {p.port}
+                  </Td>
+                  <Td className="whitespace-normal">{requiredFor[p.for] ?? p.for}</Td>
+                  <Td className="whitespace-normal">
+                    <span className={cn(pillClass, !on ? idle : p.open ? "text-ok" : "text-warn")}>
+                      {!on
+                        ? "Rules inactive"
+                        : !p.open
+                          ? "Not all sources"
+                          : p.by_rule
+                            ? "Any source"
+                            : "Any source by default"}
+                    </span>
+                  </Td>
+                  <Td className="whitespace-normal @max-[36rem]:basis-full @max-[36rem]:empty:hidden">
+                    {!p.by_rule && <OpenRequiredPortButton nodeId={nodeId} required={p} />}
+                  </Td>
+                </tr>
+              ))}
+            </Table>
+          </Panel>
+        )}
+        {installed && (
+          <Panel title="Firewall rules">
+            <Table
+              bare
+              stack="container"
+              label="Firewall rules"
+              head={[{ label: "Port or rule", num: true }, "Protocol", "Source", "Note", "Actions"]}
+              empty={rules.length === 0 && "The Firewall has no rules."}
+            >
+              {rules.map((rule) => (
+                <RuleRow
+                  key={rule.id}
+                  rule={rule}
+                  onEdit={() => setToEdit(rule)}
+                  onClose={() => setToClose(rule)}
+                />
+              ))}
+            </Table>
+          </Panel>
+        )}
+        <EditRuleDialog nodeId={nodeId} rule={toEdit} onClose={() => setToEdit(undefined)} />
+        <CloseRuleDialog nodeId={nodeId} rule={toClose} onClose={() => setToClose(undefined)} />
+      </fieldset>
+      <DockerPublishedPorts nodeId={nodeId} firewall={firewall} />
+    </>
   );
 }
 
@@ -217,43 +220,6 @@ function DefaultAllows({ required }: { required: boolean }) {
         <CopyButton text={denyCommand} />
       </div>
     </div>
-  );
-}
-
-/** The containers that can be reached whatever the Firewall says; nothing when there are none. */
-function PublishedContainers({ firewall }: { firewall: Firewall }) {
-  const { published_containers: containers, containers_error: error } = firewall;
-  if (!error && containers.length === 0) return null;
-  return (
-    <Panel title="Ports Docker publishes">
-      {error ? (
-        <Alert>
-          This Node's containers couldn't be read, so any whose ports can be reached whatever the
-          Firewall says aren't listed: {error}
-        </Alert>
-      ) : (
-        <>
-          <p className="m-0 max-w-[70ch] p-4">
-            Docker forwards these containers' ports ahead of the Firewall, so they can be reached
-            whatever it says.
-          </p>
-          <Table
-            bare
-            label="Ports Docker publishes"
-            head={["Container", { label: "Ports", num: true }]}
-          >
-            {containers.map((c) => (
-              <tr key={c.name}>
-                <Td mono>{c.name}</Td>
-                <Td num mono className="whitespace-normal">
-                  {c.ports.map((p) => `${p.port}/${p.protocol}`).join(", ")}
-                </Td>
-              </tr>
-            ))}
-          </Table>
-        </>
-      )}
-    </Panel>
   );
 }
 

@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   FirewallNotInstalled,
+  DockerProtectionActive,
   FirewallOn,
   RequiredForAdminTools,
   RequiredForDashboard,
@@ -68,7 +69,13 @@ export function FirewallSwitch({
               Turn the Firewall {turnTo}?
             </h2>
             <div id={descriptionId} className="grid gap-3 text-meta">
-              {turnTo === "on" ? <StaysReachable firewall={firewall} /> : <BecomesReachable />}
+              {turnTo === "on" ? (
+                <StaysReachable firewall={firewall} />
+              ) : (
+                <BecomesReachable
+                  dockerProtected={firewall.docker_protection?.state === DockerProtectionActive}
+                />
+              )}
             </div>
             {turnTo === "off" && turn.error && (
               <FormAlert>
@@ -104,12 +111,13 @@ export function FirewallSwitch({
   );
 }
 
-function BecomesReachable() {
+function BecomesReachable({ dockerProtected }: { dockerProtected: boolean }) {
   return (
     <>
       <p className="m-0 rounded-sm bg-warn-soft px-3 py-2.5 text-warn">
-        Every port something listens on at this Node becomes reachable by anyone, unless your server
-        provider's own firewall blocks it.
+        {dockerProtected
+          ? "Host ports may become reachable by anyone. Docker published port protection stays on."
+          : "Every port something listens on at this Node becomes reachable by anyone, unless your server provider's own firewall blocks it."}
       </p>
       <p className="m-0">Its rules are kept, and apply again once you turn it back on.</p>
     </>
@@ -175,16 +183,17 @@ function StaysReachable({ firewall }: { firewall: Firewall }) {
         {firewall.default_allows
           ? "ufw's default on this Node lets in every other port too, unless a rule blocks it."
           : "The Firewall blocks incoming traffic not allowed by its rules."}
-        {published_containers.length > 0 && (
-          <>
-            {" "}
-            The ports Docker publishes stay reachable whatever the Firewall says:{" "}
-            <span className="font-mono text-code">
-              {published_containers.map((c) => c.name).join(", ")}
-            </span>
-            .
-          </>
-        )}
+        {published_containers.length > 0 &&
+          firewall.docker_protection?.state !== DockerProtectionActive && (
+            <>
+              {" "}
+              The ports Docker publishes stay reachable whatever the Firewall says:{" "}
+              <span className="font-mono text-code">
+                {published_containers.map((c) => c.name).join(", ")}
+              </span>
+              .
+            </>
+          )}
       </p>
       {!sshForAnyone && (
         <p className="m-0 rounded-sm bg-warn-soft px-3 py-2.5 text-warn">

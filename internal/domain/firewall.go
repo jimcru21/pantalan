@@ -52,10 +52,9 @@ type Firewall struct {
 	// DefaultAllows is whether ufw's default lets in the ports no rule is
 	// about, so that closing one does nothing.
 	DefaultAllows bool `json:"default_allows"`
-	// PublishedContainers are the running containers that can be reached
-	// whatever the Firewall says, by name: Docker forwards the ports it
-	// publishes ahead of ufw.
-	PublishedContainers []PublishedContainer `json:"published_containers"`
+	// PublishedContainers lists running containers' non-loopback bindings.
+	PublishedContainers []PublishedContainer  `json:"published_containers"`
+	DockerProtection    *DockerPortProtection `json:"docker_protection,omitempty"`
 	// ContainersError is why the Node's Docker couldn't be asked for them;
 	// missing when it could.
 	ContainersError string `json:"containers_error,omitempty"`
@@ -78,17 +77,59 @@ func EmptyFirewall(state FirewallState) Firewall {
 	return Firewall{State: state, Rules: []FirewallRule{}, RequiredPorts: []RequiredPort{}, SSHPorts: []int{}, SSHToOpen: []int{}, PublishedContainers: []PublishedContainer{}}
 }
 
-// PublishedContainer is a container with ports Docker publishes on every
-// address of its Node, IPv4 or IPv6.
+// PublishedContainer is a running container with non-loopback Docker bindings.
 type PublishedContainer struct {
+	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name"`
 	Ports []PublishedPort `json:"ports"`
 }
 
-// PublishedPort is the Node's port, not the container's.
+// PublishedPort identifies one Docker binding on its container.
 type PublishedPort struct {
-	Port     int    `json:"port"`
-	Protocol string `json:"protocol"` // "tcp", "udp" or "sctp"
+	Address       string `json:"address,omitempty"`
+	Port          int    `json:"port"`
+	Protocol      string `json:"protocol"` // "tcp", "udp" or "sctp"
+	ContainerPort int    `json:"container_port,omitempty"`
+}
+
+// PublishedPortException applies to one binding of one container instance.
+type PublishedPortException struct {
+	ContainerID string        `json:"container_id"`
+	Binding     PublishedPort `json:"binding"`
+}
+
+type DockerProtectionState string
+
+const (
+	DockerProtectionOff         DockerProtectionState = "off"
+	DockerProtectionActive      DockerProtectionState = "active"
+	DockerProtectionUnsupported DockerProtectionState = "unsupported"
+	DockerProtectionFailed      DockerProtectionState = "failed"
+)
+
+// DockerPortProtection reports the saved setting and verified enforcement separately.
+type DockerPortProtection struct {
+	Enabled    bool                     `json:"enabled"`
+	State      DockerProtectionState    `json:"state"`
+	Reason     string                   `json:"reason,omitempty"`
+	Exceptions []PublishedPortException `json:"exceptions"`
+}
+
+// DockerProtectionChange toggles protection or changes one exception, not both.
+type DockerProtectionChange struct {
+	Enabled   *bool                   `json:"enabled,omitempty"`
+	Exception *PublishedPortException `json:"exception,omitempty"`
+	Allow     *bool                   `json:"allow,omitempty"`
+}
+
+func (c DockerProtectionChange) Validate() error {
+	if c.Enabled != nil && c.Exception == nil && c.Allow == nil {
+		return nil
+	}
+	if c.Enabled == nil && c.Exception != nil && c.Allow != nil {
+		return nil
+	}
+	return InvalidField("docker_protection", "set enabled or supply an exception and allow")
 }
 
 // FirewallRule is one of ufw's rules, whoever made it; one for both IPv4

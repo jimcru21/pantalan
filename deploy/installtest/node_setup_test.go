@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Adding a Build Node: a Node with Pantalan installed (the App Node) sets a
@@ -252,6 +253,18 @@ func TestAddingABareBuildNodeOverSSHInstallsDockerAndTheNodeAgent(t *testing.T) 
 		onBuild := readFirewallOf(t, a, id)
 		wantFirewall(t, onBuild, "on", []apiRule{{Text: "allow 22/tcp", Port: "22", Protocol: "tcp", SSH: true}}, "")
 		wantPublishedWeb(t, onBuild)
+		if p := onBuild.DockerProtection; p == nil || p.State != domain.DockerProtectionOff {
+			t.Fatalf("new Build Node Docker protection = %+v, want Off", p)
+		}
+		dockerProtection := "/api/v1/nodes/" + id + "/firewall/docker-protection"
+		a.api(t, "PUT", dockerProtection, `{"enabled":true}`)
+		if p := readFirewallOf(t, a, id).DockerProtection; p == nil || p.State != domain.DockerProtectionActive {
+			t.Fatalf("Build Node Docker protection = %+v, want Active", p)
+		}
+		a.api(t, "PUT", dockerProtection, `{"enabled":false}`)
+		if p := readFirewallOf(t, a, id).DockerProtection; p == nil || p.State != domain.DockerProtectionOff {
+			t.Fatalf("Build Node Docker protection = %+v, want Off", p)
+		}
 
 		// Its Node agent opens, edits and closes ports there.
 		rules := "/api/v1/nodes/" + id + "/firewall/rules"
@@ -346,8 +359,10 @@ func wantFirewall(t *testing.T, fw apiFirewall, state string, rules []apiRule, r
 // container.
 func wantPublishedWeb(t *testing.T, fw apiFirewall) {
 	t.Helper()
-	if got := fmt.Sprint(fw.PublishedContainers); got != "[{published-web [{8081 tcp}]}]" || fw.ContainersError != "" {
-		t.Errorf("the Firewall lists the containers %s (error %q), want published-web on 8081", got, fw.ContainersError)
+	got := fw.PublishedContainers
+	if len(got) != 1 || got[0].Name != "published-web" ||
+		!slices.Contains(got[0].Ports, domain.PublishedPort{Address: "0.0.0.0", Port: 8081, Protocol: "tcp", ContainerPort: 80}) || fw.ContainersError != "" {
+		t.Errorf("the Firewall lists %+v (error %q), want published-web on 8081", got, fw.ContainersError)
 	}
 }
 

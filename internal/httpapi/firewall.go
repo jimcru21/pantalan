@@ -43,6 +43,19 @@ func (h *handler) turnFirewall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *handler) changeDockerProtection(w http.ResponseWriter, r *http.Request) {
+	var req domain.DockerProtectionChange
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Security.ChangeDockerProtection(r.Context(), r.PathValue("id"), req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // openPort adds a simple rule to a Node's Firewall.
 func (h *handler) openPort(w http.ResponseWriter, r *http.Request) {
 	var req domain.PortRule

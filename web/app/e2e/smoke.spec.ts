@@ -93,6 +93,46 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
   await expect(control).toBeEnabled();
 });
 
+test("operates Docker published port protection separately from UFW", async ({ page, admin }) => {
+  const binding = { address: "2001:db8::51", port: 18080, protocol: "tcp", container_port: 80 };
+  let enabled = false;
+  await page.route("**/api/v1/nodes/node/firewall", (route) =>
+    route.fulfill({
+      json: {
+        state: "off",
+        rules: [],
+        required_ports: [],
+        ssh_ports: [],
+        ssh_to_open: [],
+        default_allows: false,
+        published_containers: [{ id: "fixture-web", name: "web", ports: [binding] }],
+        docker_protection: { enabled, state: enabled ? "active" : "off", exceptions: [] },
+        turning_on: false,
+      },
+    }),
+  );
+  await page.route("**/api/v1/nodes/node/firewall/docker-protection", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ enabled: true });
+    enabled = true;
+    await route.fulfill({ status: 204 });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/security");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("link", { name: "Security" }).click();
+  const panel = page.getByRole("region", { name: "Ports Docker publishes" });
+  const control = panel.getByRole("switch", {
+    name: "Block direct access to Docker-published ports",
+  });
+  await expect(control).not.toBeChecked();
+  await control.press("Space");
+  await expect(panel.getByRole("status")).toHaveText("Active");
+  await expect(panel.getByRole("button", { name: /Allow direct access to web/ })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Firewall", exact: true })).not.toBeChecked();
+});
+
 // Both typefaces come from the Dashboard's own files (the CSP's default-src
 // 'self' would refuse any other), and text shows in the fallback font while
 // they load.

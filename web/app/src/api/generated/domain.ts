@@ -699,11 +699,10 @@ export interface Firewall {
    */
   default_allows: boolean;
   /**
-   * PublishedContainers are the running containers that can be reached
-   * whatever the Firewall says, by name: Docker forwards the ports it
-   * publishes ahead of ufw.
+   * PublishedContainers lists running containers' non-loopback bindings.
    */
   published_containers: PublishedContainer[];
+  docker_protection?: DockerPortProtection;
   /**
    * ContainersError is why the Node's Docker couldn't be asked for them;
    * missing when it could.
@@ -731,19 +730,50 @@ export interface Firewall {
   turn_on_error?: string;
 }
 /**
- * PublishedContainer is a container with ports Docker publishes on every
- * address of its Node, IPv4 or IPv6.
+ * PublishedContainer is a running container with non-loopback Docker bindings.
  */
 export interface PublishedContainer {
+  id?: string;
   name: string;
   ports: PublishedPort[];
 }
 /**
- * PublishedPort is the Node's port, not the container's.
+ * PublishedPort identifies one Docker binding on its container.
  */
 export interface PublishedPort {
+  address?: string;
   port: number /* int */;
   protocol: string; // "tcp", "udp" or "sctp"
+  container_port?: number /* int */;
+}
+/**
+ * PublishedPortException applies to one binding of one container instance.
+ */
+export interface PublishedPortException {
+  container_id: string;
+  binding: PublishedPort;
+}
+export type DockerProtectionState = string;
+export const DockerProtectionOff: DockerProtectionState = "off";
+export const DockerProtectionActive: DockerProtectionState = "active";
+export const DockerProtectionUnsupported: DockerProtectionState = "unsupported";
+export const DockerProtectionFailed: DockerProtectionState = "failed";
+/**
+ * DockerPortProtection reports the saved setting and verified enforcement separately.
+ */
+export interface DockerPortProtection {
+  enabled: boolean;
+  state: DockerProtectionState;
+  reason?: string;
+  exceptions: PublishedPortException[];
+}
+/**
+ * DockerProtectionChange toggles protection or changes one exception, not both.
+ */
+export interface DockerProtectionChange {
+  enabled?: boolean;
+  exception?: PublishedPortException;
+  allow?: boolean;
 }
 /**
  * FirewallRule is one of ufw's rules, whoever made it; one for both IPv4

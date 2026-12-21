@@ -13,10 +13,11 @@ import (
 
 // FirewallRequest is shared by the root helper and the Node agent.
 type FirewallRequest struct {
-	Do    string           `json:"do"`
-	Open  *domain.PortRule `json:"open,omitempty"`
-	Edit  string           `json:"edit,omitempty"`
-	Close string           `json:"close,omitempty"`
+	Do               string                         `json:"do"`
+	Open             *domain.PortRule               `json:"open,omitempty"`
+	Edit             string                         `json:"edit,omitempty"`
+	Close            string                         `json:"close,omitempty"`
+	DockerProtection *domain.DockerProtectionChange `json:"docker_protection,omitempty"`
 }
 
 // FirewallReply carries a result or its domain error across either link.
@@ -84,6 +85,8 @@ func AnswerFirewall(ctx context.Context, f Firewall, in io.Reader, out io.Writer
 		err = f.TurnOn(ctx)
 	case req.Do == "off":
 		err = f.TurnOff(ctx)
+	case req.Do == "docker-protection" && req.DockerProtection != nil:
+		err = f.ChangeDockerProtection(ctx, *req.DockerProtection)
 	default:
 		err = fmt.Errorf("can't do %q", req.Do)
 	}

@@ -82,12 +82,14 @@ type DockerSummary struct {
 
 // DockerInfo is the part of GET /info the Dashboard shows.
 type DockerInfo struct {
-	ServerVersion string
-	DockerRootDir string
-	Driver        string // storage driver
-	CgroupVersion string
-	CgroupDriver  string
-	Warnings      []string
+	ServerVersion   string
+	DockerRootDir   string
+	Driver          string // storage driver
+	CgroupVersion   string
+	CgroupDriver    string
+	Warnings        []string
+	SecurityOptions []string
+	Swarm           struct{ LocalNodeState string }
 	// FirewallBackend's Driver is "nftables" when Docker doesn't use
 	// iptables; empty before API 1.49.
 	FirewallBackend struct{ Driver string }

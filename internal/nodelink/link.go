@@ -416,6 +416,10 @@ func (l *Link) TurnOff(ctx context.Context) error {
 	return l.changeFirewall(ctx, service.FirewallRequest{Do: "off"})
 }
 
+func (l *Link) ChangeDockerProtection(ctx context.Context, req domain.DockerProtectionChange) error {
+	return l.changeFirewall(ctx, service.FirewallRequest{Do: "docker-protection", DockerProtection: &req})
+}
+
 func (l *Link) changeFirewall(ctx context.Context, req service.FirewallRequest) error {
 	body, err := json.Marshal(req)
 	if err != nil {

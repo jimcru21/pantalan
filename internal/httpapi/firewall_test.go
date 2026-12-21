@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/service"
@@ -313,10 +314,7 @@ type firewallBody struct {
 
 type publishedContainer struct {
 	Name  string
-	Ports []struct {
-		Port     int
-		Protocol string
-	}
+	Ports []domain.PublishedPort
 }
 
 type firewallRule struct {
@@ -656,10 +654,9 @@ func TestADefaultThatLetsPortsInIsSaidOnEveryNode(t *testing.T) {
 	}
 }
 
-// Docker forwards a port it publishes on every address ahead of ufw. One
-// published on loopback only, as an App's is, can't be reached from
-// outside.
-func TestContainersPublishedOnEveryAddressAreListedOnEveryNode(t *testing.T) {
+// Docker can expose wildcard and specific non-loopback mappings, but not
+// a loopback-only publish such as Pantalan's Apps use.
+func TestNonLoopbackPublishedBindingsAreListedOnEveryNode(t *testing.T) {
 	s := newSeam(t)
 	app, _, appAgent := s.readyAppNode("node-b")
 	build, _, buildAgent := s.readyBuildNode("build-1")
@@ -683,8 +680,16 @@ func TestContainersPublishedOnEveryAddressAreListedOnEveryNode(t *testing.T) {
 				{Names: []string{"/only6"}, State: "running", Ports: []nodeinfo.Port{{IP: "::", PrivatePort: 80, PublicPort: 8083, Type: "tcp"}}},
 			}
 		})
-		if got := fmt.Sprint(s.firewallOf(id).PublishedContainers); got != "[{only6 [{8083 tcp}]} {web [{53 udp} {8080 tcp}]}]" {
-			t.Errorf("Node %s lists the containers %s, want only6 on 8083 and web on 53/udp and 8080", id, got)
+		got := s.firewallOf(id).PublishedContainers
+		if len(got) != 2 || got[0].Name != "only6" || got[1].Name != "web" ||
+			!slices.Equal(got[0].Ports, []domain.PublishedPort{{Address: "::", Port: 8083, Protocol: "tcp", ContainerPort: 80}}) ||
+			!slices.Equal(got[1].Ports, []domain.PublishedPort{
+				{Address: "0.0.0.0", Port: 53, Protocol: "udp", ContainerPort: 53},
+				{Address: "0.0.0.0", Port: 8080, Protocol: "tcp", ContainerPort: 80},
+				{Address: "::", Port: 8080, Protocol: "tcp", ContainerPort: 80},
+				{Address: "192.0.2.6", Port: 8092, Protocol: "tcp", ContainerPort: 82},
+			}) {
+			t.Errorf("Node %s lists %+v, want the four distinct web bindings and only6", id, got)
 		}
 	}
 }
@@ -698,7 +703,9 @@ func TestWildcardDockerPortsStillShowUnderAnotherFirewallManager(t *testing.T) {
 		}
 	})
 	fw := s.firewallOf("node")
-	if fw.State != "managed_elsewhere" || len(fw.Rules) != 0 || fmt.Sprint(fw.PublishedContainers) != "[{web [{8080 tcp}]}]" {
+	if fw.State != "managed_elsewhere" || len(fw.Rules) != 0 || len(fw.PublishedContainers) != 1 ||
+		fw.PublishedContainers[0].Name != "web" ||
+		!slices.Equal(fw.PublishedContainers[0].Ports, []domain.PublishedPort{{Address: "0.0.0.0", Port: 8080, Protocol: "tcp"}}) {
 		t.Errorf("under nftables the Firewall is %+v, want the Docker binding but no ufw rules", fw)
 	}
 	if got := s.openPort("node", `{"port":"9000","protocol":"tcp"}`); got.status != http.StatusConflict {

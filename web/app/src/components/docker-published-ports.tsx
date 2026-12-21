@@ -1,0 +1,204 @@
+import { useId, useRef, useState } from "react";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import {
+  DockerProtectionActive,
+  DockerProtectionOff,
+  type Firewall,
+  type PublishedPort,
+  type PublishedPortException,
+} from "@/api/generated/domain";
+import { useChangeDockerProtection } from "@/api/nodes";
+import { Modal } from "@/components/dialog";
+import { buttonClass } from "@/components/form";
+import { Alert, Panel, Table, Td } from "@/components/panel";
+import { Spinner } from "@/components/spinner";
+import { idle, pillClass } from "@/components/status-pill";
+import { cn } from "@/lib/utils";
+
+const setting = "Block direct access to Docker-published ports";
+
+export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
+  const {
+    published_containers: containers,
+    containers_error: error,
+    docker_protection: protection,
+  } = firewall;
+  const change = useChangeDockerProtection(nodeId);
+  const description = useId();
+  const control = useRef<HTMLButtonElement>(null);
+  const [disabling, setDisabling] = useState(false);
+  if (!protection && !error && containers.length === 0) return null;
+
+  const active = protection?.state === DockerProtectionActive;
+  const label = protection && protection.state.charAt(0).toUpperCase() + protection.state.slice(1);
+  return (
+    <Panel title="Ports Docker publishes">
+      {protection && (
+        <div className="grid gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-3 font-semibold">
+              <Switch
+                ref={control}
+                checked={protection.enabled}
+                disabled={change.isPending}
+                aria-describedby={description}
+                onCheckedChange={(enabled, details) => {
+                  details.cancel();
+                  if (enabled) change.mutate({ enabled });
+                  else setDisabling(true);
+                }}
+                className="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-muted-foreground/60 p-0.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 data-checked:bg-primary"
+              >
+                <SwitchThumb className="size-4 rounded-full bg-card transition-transform data-checked:translate-x-4 motion-reduce:transition-none" />
+              </Switch>
+              {setting}
+            </label>
+            <span role="status" className={cn(pillClass, active ? "text-ok" : idle)}>
+              {change.isPending ? "Applying…" : label}
+            </span>
+          </div>
+          <p id={description} className="m-0 max-w-[70ch]">
+            {active
+              ? "Remote connections to these bindings are blocked unless you allow a Published port exception. Host Firewall rules do not grant exceptions."
+              : "Docker can forward these ports ahead of the Firewall. Turn on protection to block direct access without changing host Firewall rules."}
+          </p>
+          {protection.reason && <Alert>{protection.reason}</Alert>}
+          {protection.enabled && !active && protection.state !== DockerProtectionOff && (
+            <button
+              type="button"
+              className={cn(buttonClass.small, "justify-self-start")}
+              disabled={change.isPending}
+              onClick={() => change.mutate({ enabled: true })}
+            >
+              Verify protection again
+            </button>
+          )}
+        </div>
+      )}
+      {error ? (
+        <Alert>This Node's containers couldn't be read: {error}</Alert>
+      ) : protection ? (
+        <Table
+          bare
+          stack="container"
+          label="Ports Docker publishes"
+          head={["Container", "Published binding", "Published port exception"]}
+          empty={containers.length === 0 && "No containers publish on non-loopback addresses."}
+        >
+          {containers.flatMap((container) =>
+            container.ports.map((binding) => {
+              const exception = container.id ? { container_id: container.id, binding } : undefined;
+              const allowed =
+                exception && protection.exceptions.some((e) => sameBinding(e, exception));
+              const canChange =
+                exception &&
+                binding.address &&
+                binding.container_port &&
+                (binding.protocol === "tcp" || binding.protocol === "udp");
+              const port = bindingLabel(binding);
+              return (
+                <tr key={`${container.id ?? container.name}:${port}`}>
+                  <Td mono>{container.name}</Td>
+                  <Td mono className="whitespace-normal">
+                    {port}
+                  </Td>
+                  <Td>
+                    {canChange && active ? (
+                      <button
+                        type="button"
+                        className={buttonClass.small}
+                        disabled={change.isPending}
+                        aria-label={`${allowed ? "Revoke direct access to" : "Allow direct access to"} ${container.name} ${port}`}
+                        onClick={() => change.mutate({ exception, allow: !allowed })}
+                      >
+                        {allowed ? "Revoke direct access" : "Allow direct access"}
+                      </button>
+                    ) : allowed ? (
+                      "Saved"
+                    ) : (
+                      "—"
+                    )}
+                  </Td>
+                </tr>
+              );
+            }),
+          )}
+        </Table>
+      ) : (
+        <>
+          <p className="m-0 max-w-[70ch] p-4">
+            Docker can forward these containers' ports ahead of the Firewall, even when it denies
+            the host port.
+          </p>
+          <Table
+            bare
+            label="Ports Docker publishes"
+            head={["Container", { label: "Ports", num: true }]}
+          >
+            {containers.map((c) => (
+              <tr key={c.name}>
+                <Td mono>{c.name}</Td>
+                <Td num mono className="whitespace-normal">
+                  {c.ports.map(bindingLabel).join(", ")}
+                </Td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
+      {change.error && <Alert>{change.error.message}</Alert>}
+      <Modal
+        open={disabling}
+        described
+        lazy
+        width="md"
+        onClose={() => {
+          setDisabling(false);
+          control.current?.focus();
+        }}
+      >
+        {({ titleId, descriptionId, close }) => (
+          <div className="grid gap-4 p-5">
+            <h2 id={titleId} className="m-0 text-sm font-semibold">
+              Turn off Docker published port protection?
+            </h2>
+            <p id={descriptionId} className="m-0 text-meta">
+              Remote connections may reach Docker-published ports even if the host Firewall denies
+              them.
+            </p>
+            {change.error && <Alert>{change.error.message}</Alert>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={close} className={buttonClass.secondary}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={change.isPending}
+                onClick={() => change.mutate({ enabled: false }, { onSuccess: close })}
+                className={buttonClass.dangerConfirm}
+              >
+                {change.isPending && <Spinner />}
+                Turn off
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </Panel>
+  );
+}
+
+function bindingLabel(p: PublishedPort) {
+  const host = p.address?.includes(":") ? `[${p.address}]` : p.address;
+  return `${host ? `${host}:` : ""}${p.port}/${p.protocol}${p.container_port ? ` → ${p.container_port}` : ""}`;
+}
+
+function sameBinding(a: PublishedPortException, b: PublishedPortException) {
+  return (
+    a.container_id === b.container_id &&
+    a.binding.address === b.binding.address &&
+    a.binding.port === b.binding.port &&
+    a.binding.protocol === b.binding.protocol &&
+    a.binding.container_port === b.binding.container_port
+  );
+}

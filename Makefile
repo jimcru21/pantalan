@@ -113,7 +113,7 @@ installtest:
 # /dev/kvm, libvirt's default network, virt-install, qemu-img and
 # cloud-localds (see .github/workflows/installer-vm.yml); without them every
 # path skips, unless INSTALLTEST_VM_REQUIRED is set.
-INSTALLTEST_VM_PATHS = ^(TestVM.*|TestSSHSocketOnAnotherPortIsAllowed|TestUpgradeFromThePreviousRelease)$$
+INSTALLTEST_VM_PATHS = ^(TestVM.*|TestSSHSocketOnAnotherPortIsAllowed|TestUpgradeFromThePreviousRelease|TestDockerPublishedPortProtection)$$
 installtest-vm:
 	INSTALLTEST_SUBSTRATE=vm go test -tags installtest -count=1 -v -timeout 38m \
 		-run '$(INSTALLTEST_VM_PATHS)' ./deploy/installtest/

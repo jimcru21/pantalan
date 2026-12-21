@@ -102,6 +102,11 @@ fi
 if [ -e /var/lib/pantalan-ssh/change.json ] && [ -e /usr/local/bin/pantalan ]; then
 	/usr/local/bin/pantalan ssh-recover remove
 fi
+if [ -e /var/lib/pantalan-docker-protection/state.json ] && [ -e /usr/local/bin/pantalan ]; then
+	/usr/local/bin/pantalan firewall docker-disable
+	rm -f /var/lib/pantalan-docker-protection/state.json /var/lib/pantalan-docker-protection/lock
+	rmdir /var/lib/pantalan-docker-protection
+fi
 rm -f /etc/systemd/system/pantalan-agent.service /etc/pantalan/agent.conf /usr/local/bin/pantalan
 rm -rf ` + DataDir + `
 rmdir /etc/pantalan 2>/dev/null || :
