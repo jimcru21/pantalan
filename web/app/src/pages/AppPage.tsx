@@ -62,6 +62,7 @@ import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
 import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
+const cacheBypass = { descriptionId: "deploy-cache-hint" };
 
 // offline: Pantalan can't be reached, so nothing it would act on can be asked for.
 export type AppTab = { app: App; offline: boolean };
@@ -105,13 +106,13 @@ export function AppPage() {
   const state = app.data.state;
   const since = staleSince(app);
   const off = offline(app);
-  const cacheHintId = app.data.build_type !== BuildImage ? "deploy-cache-hint" : undefined;
+  const canBypassCache = app.data.build_type !== BuildImage;
   const deploy = (
     <DeployButton
       appId={appId}
       what={deployWhat(app.data)}
       offline={off}
-      cacheHintId={cacheHintId}
+      cacheBypass={canBypassCache ? cacheBypass : undefined}
     />
   );
   return (
@@ -165,8 +166,11 @@ export function AppPage() {
           ) : (
             deploy
           )}
-          {cacheHintId && (
-            <p id={cacheHintId} className="order-2 m-0 basis-full text-meta text-muted-foreground">
+          {canBypassCache && (
+            <p
+              id={cacheBypass.descriptionId}
+              className="order-2 m-0 basis-full text-meta text-muted-foreground"
+            >
               Reruns build steps. Package caches may still be reused; base Images aren’t
               force-pulled.
             </p>

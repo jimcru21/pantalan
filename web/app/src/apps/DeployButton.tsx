@@ -15,15 +15,14 @@ export function DeployButton({
   what,
   onDeployed,
   offline,
-  cacheHintId,
+  cacheBypass,
 }: {
   appId: string;
   /** Pantalan can't be reached: a Deployment couldn't start. */
   offline?: boolean;
   /** What a Deployment would run, for the tooltip: "nginx:alpine". */
   what?: string;
-  /** When set, offer a cache bypass described by this hint. */
-  cacheHintId?: string;
+  cacheBypass?: { descriptionId: string };
   onDeployed?: (deployment: Deployment) => void;
 }) {
   const deploy = useDeploy(appId);
@@ -44,10 +43,10 @@ export function DeployButton({
         {deploying && <Spinner />}
         {deploying ? "Deploying…" : "Deploy"}
       </Button>
-      {cacheHintId && (
+      {cacheBypass && (
         <Button
           variant="secondary"
-          aria-describedby={cacheHintId}
+          aria-describedby={cacheBypass.descriptionId}
           onClick={() => deploy.mutate({ noCache: true }, { onSuccess: onDeployed })}
           disabled={deploy.isPending || offline}
         >

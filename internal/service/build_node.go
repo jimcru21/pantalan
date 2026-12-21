@@ -19,10 +19,10 @@ import (
 
 // Builders are the builders the Deployer builds with: once a Build Node
 // is ready every build runs on it, through onBuildNode, and until then on
-// the App Node, through local. A ready Build Node whose Node agent doesn't
-// connect within agentReconnectWait fails the build: it never falls back to
-// the App Node. Before each build there, the Build Node's pinned
-// containers, when set, are put back on their pins. A build there pushes
+// the App Node Pantalan runs on, through local. A ready Build Node whose
+// Node agent doesn't connect within agentReconnectWait fails the build:
+// it never falls back to the App Node. Before each build there, the Build
+// Node's pinned containers, when set, are put back on their pins. A build there pushes
 // its image to the Build Node's registry, at registry on its loopback,
 // and the App Node the image is for pulls it from there (ADR 0019).
 // relay is where Pantalan relays the registry on its own Node's loopback.
@@ -42,19 +42,20 @@ type whereBuilt struct {
 }
 
 func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
-	n, ok, err := b.nodes.buildNode(ctx)
+	nodes, err := b.nodes.List(ctx)
 	if err != nil {
 		return err
 	}
+	n, ok := buildNodeIn(nodes)
 	if !ok || n.State != domain.NodeReady || b.onBuildNode == nil {
-		local := req.Node
-		if local.Added() {
-			local, err = b.nodes.Get(ctx, domain.FirstNodeID)
-			if err != nil {
-				return err
+		name := req.Node.Name
+		if req.Node.Added() {
+			name = "running Pantalan"
+			if len(nodes) > 0 && nodes[0].ID == domain.FirstNodeID && nodes[0].Name != "" {
+				name = nodes[0].Name
 			}
 		}
-		logBuildMode(req, "App Node", local.Name)
+		logBuildMode(req, "App Node", name)
 		return b.local.Build(ctx, req)
 	}
 	name := n.Name

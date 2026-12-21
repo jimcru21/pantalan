@@ -31,10 +31,11 @@ func TestManualBuildCacheChoiceBelongsToOneDeployment(t *testing.T) {
 	bypass := launch(`{"no_cache":true,"ref":"v1"}`, "v1", withToken(adminToken))
 	ordinary := launch("", "main", session)
 	omitted := launch(`{"ref":"v2"}`, "v2", withToken(adminToken))
+	nullBody := launch(`null`, "main", withToken(adminToken))
 	falseMode := launch(`{"no_cache":false}`, "main", withToken(adminToken))
 	s.runQueued()
 	check(bypass, "bypassed")
-	for _, id := range []string{ordinary, omitted, falseMode} {
+	for _, id := range []string{ordinary, omitted, nullBody, falseMode} {
 		check(id, "allowed")
 	}
 	if got := s.deploymentStatus(app, falseMode); got != "live" {
@@ -81,6 +82,26 @@ func TestManualBuildCacheChoiceBelongsToOneDeployment(t *testing.T) {
 	}
 }
 
+func TestManualBuildCacheChoiceRejectsNonBooleans(t *testing.T) {
+	s := newSeam(t)
+	app := s.appOn("web", "https://github.com/alice/web.git")
+	path := "/api/v1/apps/" + app + "/deployments"
+	admin := withToken(adminToken)
+	before := s.get(path, admin)
+	for _, body := range []string{
+		`{"no_cache":null}`, `{"no_cache":"true"}`, `{"no_cache":1}`,
+		`{"no_cache":[]}`, `{"no_cache":{}}`, `{"no_cache":null,"no_cache":true}`,
+	} {
+		got := s.do(http.MethodPost, path, body, admin)
+		if got.status != http.StatusBadRequest || field(t, got, "field") != "no_cache" {
+			t.Errorf("deploy %s: %d %q, want 400 identifying no_cache", body, got.status, got.body)
+		}
+	}
+	if after := s.get(path, admin); after.status != http.StatusOK || after.body != before.body {
+		t.Errorf("invalid requests changed Deployment history from %q to %q", before.body, after.body)
+	}
+}
+
 func TestAnImageAppCannotBypassBuildCache(t *testing.T) {
 	s := newSeam(t)
 	app := s.imageApp("web", "busybox:latest")
@@ -90,10 +111,6 @@ func TestAnImageAppCannotBypassBuildCache(t *testing.T) {
 	got := s.do(http.MethodPost, path, `{"no_cache":true}`, session)
 	if got.status != http.StatusBadRequest || !strings.Contains(got.body, "no_cache") || !strings.Contains(got.body, "Git") {
 		t.Errorf("bypass on Image App: %d %q, want 400 explaining no_cache only applies to Git", got.status, got.body)
-	}
-	if invalid := s.do(http.MethodPost, path, `{"no_cache":"true"}`, session); invalid.status != http.StatusBadRequest ||
-		field(t, invalid, "field") != "no_cache" {
-		t.Errorf("non-boolean no_cache: %d %q, want 400 identifying the field", invalid.status, invalid.body)
 	}
 	if after := s.get(path, session); after.status != http.StatusOK || after.body != before.body {
 		t.Errorf("the rejected request changed Deployment history from %q to %q", before.body, after.body)

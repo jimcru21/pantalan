@@ -187,10 +187,16 @@ test.describe("the Deployment Log", () => {
       "Live",
     );
 
-    // The plain-text log is the same output, whole.
+    // The plain-text log includes the same timings and go-live line as the stream.
     const whole = await page.request.get(`/api/v1/apps/${app.id}/deployments/${deployed.id}/log`);
     expect(whole.headers()["content-type"]).toBe("text/plain; charset=utf-8");
-    expect(await whole.text()).toContain(`==> live at ${hostname}\n`);
+    const text = await whole.text();
+    for (const phase of ["fetch", "build", "start"]) {
+      const timing = new RegExp(`^==> the ${phase} took (?:\\d+(?:\\.\\d+)?(?:h|ms|m|s))+$`, "m");
+      await expect(log).toContainText(timing);
+      expect(text).toMatch(timing);
+    }
+    expect(text).toContain(`==> live at ${hostname}\n`);
     warmMarker = await buildMarker(api, hostname);
   });
 

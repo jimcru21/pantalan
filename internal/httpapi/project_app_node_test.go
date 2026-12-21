@@ -99,10 +99,13 @@ func TestAGitAppInAProjectOnAnAddedAppNodeIsBuiltOnTheFirstNodeAndGoesLiveOnTheA
 	s.onNode(node)
 	app := s.createApp("shop")
 
-	id, status, failure := s.deployed(app)
+	id := s.deploy(app, "")
+	s.deploymentReads.failFirstNodeGet.Store(true)
+	s.runQueued()
+	s.deploymentReads.failFirstNodeGet.Store(false)
 
-	if status != "live" {
-		t.Fatalf("the Deployment = %s %q, want live", status, failure)
+	if status := s.deploymentStatus(app, id); status != "live" {
+		t.Fatalf("the Deployment = %s %q, want live without a separate lookup of the first Node", status, s.deploymentError(app, id))
 	}
 	if reqs := s.builder.requests(); len(reqs) != 1 {
 		t.Errorf("builds on the first Node = %d, want 1", len(reqs))
