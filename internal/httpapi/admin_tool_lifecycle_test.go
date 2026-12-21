@@ -143,6 +143,9 @@ func TestPhpMyAdminKeepsOneEntryPointThroughCrossNodeDatabaseChanges(t *testing.
 	if got := s.toolGet(path, session); got.status != http.StatusNotFound {
 		t.Errorf("phpMyAdmin after deleting the last Database = %d, want 404", got.status)
 	}
+	if got := s.do(http.MethodDelete, "/api/v1/projects/"+s.project(), "", session); got.status != http.StatusNoContent {
+		t.Errorf("delete empty Project after using phpMyAdmin = %d %q, want 204", got.status, got.body)
+	}
 }
 
 // saveProjectSettings PUTs the Project's name and Upload limit.

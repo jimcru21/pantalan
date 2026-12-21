@@ -292,6 +292,23 @@ func (s *AdminToolService) remove(ctx context.Context, key toolKey) {
 	delete(s.tools, key)
 }
 
+// RetireRemotePhpMyAdmin removes the pre-upgrade tools from their old App
+// Node when its agent connects. Only the Dashboard Node runs phpMyAdmin now.
+func (s *AdminToolService) RetireRemotePhpMyAdmin(ctx context.Context, node string, rt Runtime) {
+	projects, err := s.deps.Projects.ListProjects(ctx)
+	if err != nil {
+		s.deps.Log.Error("list Projects for phpMyAdmin cleanup", "err", err)
+		return
+	}
+	for _, p := range projects {
+		if p.NodeID == node {
+			if err := rt.RemoveLabelled(ctx, domain.PhpMyAdminLabel, p.ID); err != nil {
+				s.deps.Log.Error("remove old phpMyAdmin", "project", p.ID, "node", node, "err", err)
+			}
+		}
+	}
+}
+
 // RunIdleStop stops, without removing, every tool that has had no
 // request for adminToolIdle, checking on each tick until ctx ends. A
 // tool left running from before Pantalan started counts as used at the

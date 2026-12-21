@@ -364,6 +364,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			w.Go(func() { events.Run(watch, e.EventsBackoff) })
 			w.Go(func() { deployer.WatchOutOfMemoryOn(watch, d.Runtime) })
 			w.Go(func() { databases.WatchOutOfMemoryOn(watch, d.Runtime) })
+			w.Go(func() { adminTools.RetireRemotePhpMyAdmin(watch, id, d.Runtime) })
 			w.Wait()
 		})
 	})

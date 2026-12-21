@@ -90,7 +90,7 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return errProjectHasDatabases
 		}
 	}
-	_, d, err := s.appNodes.Project(ctx, id)
+	node, d, err := s.appNodes.Project(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -103,6 +103,17 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 	for _, network := range []string{databasesNetworkName(id), networkName(id)} {
 		if err := rt.RemoveNetwork(ctx, network); err != nil {
 			return fmt.Errorf("%w: Docker didn't remove the Project's network: %v", domain.ErrConflict, err)
+		}
+	}
+	if !domain.IsFirstNode(node.ID) {
+		// phpMyAdmin can use the Dashboard Node's Databases bridge even
+		// for a legacy Project pinned to another Node.
+		_, dashboard, err := s.appNodes.Docker(ctx, domain.FirstNodeID)
+		if err != nil {
+			return err
+		}
+		if err := dashboard.Runtime.RemoveNetwork(ctx, databasesNetworkName(id)); err != nil {
+			return fmt.Errorf("%w: Docker didn't remove the Project's Databases network: %v", domain.ErrConflict, err)
 		}
 	}
 	return s.projects.DeleteProject(ctx, id)
