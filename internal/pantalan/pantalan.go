@@ -99,6 +99,8 @@ type Edges struct {
 	AppNodeSockets string
 	PrivateRelays  func(context.Context, string, []service.PrivateRelay) error
 	PrivateSocket  func(*service.PrivateApps) error
+	MariaDBRelays  func(context.Context, string, []service.PrivateRelay) error
+	MariaDBSocket  func(*service.AdminToolService) error
 	ProjectBridge  service.ProjectBridge
 	Health         service.HealthChecker
 	Router         service.Router
@@ -327,7 +329,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:         e.SettleAfter,
 		BuildLimit:    e.BuildLimit,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Log: log, Now: e.Now})
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, MariaDBRelays: e.MariaDBRelays, Log: log, Now: e.Now})
+	if e.MariaDBSocket != nil {
+		if err := e.MariaDBSocket(adminTools); err != nil {
+			return nil, fmt.Errorf("serve private MariaDB endpoints: %w", err)
+		}
+	}
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its

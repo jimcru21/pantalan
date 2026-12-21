@@ -231,7 +231,11 @@ func (p *PrivateApps) dial(ctx context.Context, source, project, node, container
 	if _, err := p.nodes.Reach(source); err != nil {
 		return nil, err
 	}
-	target, err := p.nodes.Reach(node)
+	return streamPrivateProject(ctx, p.nodes, project, node, container, port)
+}
+
+func streamPrivateProject(ctx context.Context, nodes *AppNodes, project, node, container string, port int) (*privateStream, error) {
+	target, err := nodes.Reach(node)
 	if err != nil {
 		return nil, err
 	}

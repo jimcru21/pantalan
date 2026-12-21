@@ -100,6 +100,51 @@ func TestOpenPhpMyAdminLogsInToEachMariaDBDatabaseAsItsOwnUserNeverAsRoot(t *tes
 	}
 }
 
+func TestPhpMyAdminKeepsOneEntryPointThroughCrossNodeDatabaseChanges(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	s.pgAdminAnswers()
+	node, _, _ := s.readyAppNode("node-b")
+	s.onNode(node) // A Project created before independent placement could be pinned here.
+	path := phpMyAdminPath(s.project())
+	local := s.runningDatabaseFrom(mariaDBBody(s.project(), "shop", "node_id", `"node"`))
+	check := func(want, gone string) {
+		t.Helper()
+		s.openedTool(path, session)
+		config := s.toolConfig("pantalan.phpmyadmin")
+		if !strings.Contains(config, want) || (gone != "" && strings.Contains(config, gone)) {
+			t.Errorf("phpMyAdmin config should contain %q and omit %q", want, gone)
+		}
+	}
+	check("Secret123abc", "writer")
+
+	remote := s.runningDatabaseFrom(mariaDBBody(s.project(), "blog", "node_id", fmt.Sprintf("%q", node),
+		"username", `"writer"`, "database_name", `"posts"`, "password", `"Other456def"`))
+	for _, id := range []string{local, remote} {
+		got := s.get("/api/v1/databases/"+id+"/admin-tool", session)
+		if got.status != http.StatusSeeOther || got.header.Get("Location") != s.tools.URL+path {
+			t.Fatalf("Database %s admin-tool = %d, Location %q, want a redirect to %s", id, got.status, got.header.Get("Location"), path)
+		}
+	}
+	check("Other456def", "")
+	if got := s.changePassword(remote, "N3wPassword"); got.status != http.StatusNoContent {
+		t.Fatalf("rekey remote Database = %d %q, want 204", got.status, got.body)
+	}
+	check("N3wPassword", "Other456def")
+
+	s.saveProjectSettings("default", 100)
+	check("N3wPassword", "")
+	if pma, _ := s.runtime.labelled("pantalan.phpmyadmin", s.project()); pma.env["UPLOAD_LIMIT"] != "100M" {
+		t.Errorf("updated Project Upload limit = %q, want 100M", pma.env["UPLOAD_LIMIT"])
+	}
+	s.deleteDatabase(local)
+	check("N3wPassword", "Secret123abc")
+	s.deleteDatabase(remote)
+	if got := s.toolGet(path, session); got.status != http.StatusNotFound {
+		t.Errorf("phpMyAdmin after deleting the last Database = %d, want 404", got.status)
+	}
+}
+
 // saveProjectSettings PUTs the Project's name and Upload limit.
 func (s *seam) saveProjectSettings(name string, uploadLimitMB int) {
 	s.t.Helper()

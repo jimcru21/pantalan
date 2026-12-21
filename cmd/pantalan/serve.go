@@ -159,6 +159,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		return err
 	}
 	relayDir := filepath.Join(cfg.DataDir, "private-relay", "socket")
+	mariaDBRelayDir := filepath.Join(cfg.DataDir, "mariadb-relay", "socket")
 	// An added App Node's Docker, which Pantalan serves on socket.
 	appNodeDocker := func(_, socket string) pantalan.AppNodeDocker {
 		api := nodeinfo.NewDocker(socket, world.Statfs, world.now)
@@ -198,6 +199,12 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 			return nodelink.ServePrivateSocket(ctx, relayDir, func(ctx context.Context, project, endpoint string, port int) (io.ReadWriteCloser, error) {
 				return private.Dial(ctx, domain.FirstNodeID, project, endpoint, port)
 			})
+		},
+		MariaDBRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
+			return runtime.MariaDBRelays(ctx, exe, mariaDBRelayDir, project, desired)
+		},
+		MariaDBSocket: func(tools *service.AdminToolService) error {
+			return nodelink.ServePrivateSocket(ctx, mariaDBRelayDir, tools.DialMariaDB)
 		},
 		Health:        health.NewHTTP(),
 		Router:        router,

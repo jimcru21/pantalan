@@ -76,7 +76,7 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 			}
 		}
 		shared := project("Shared")
-		database := func(node, name string) (id, url string) {
+		database := func(node, name, engine, version, user string) (id, url string) {
 			t.Helper()
 			var db struct {
 				ID     string
@@ -84,7 +84,11 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 				State  string
 				Error  string
 			}
-			body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"engine":"postgresql","version":"17","username":"fixture","database_name":"fixture","password":"FixturePassword123"}`, shared, node, name)
+			password := "FixturePassword123"
+			if user == "writer" {
+				password = "OtherFixture456"
+			}
+			body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"engine":%q,"version":%q,"username":%q,"database_name":%q,"password":%q}`, shared, node, name, engine, version, user, user, password)
 			mustJSON(t, a.api(t, "POST", "/api/v1/databases", body), &db)
 			if db.NodeID != node || db.ID == "" {
 				t.Fatalf("Database %s creation = %+v, want assigned to %s", name, db, node)
@@ -96,6 +100,9 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 					t.Fatalf("Database %s = %s: %s", name, db.State, db.Error)
 				}
 			}
+			if engine == "mariadb" {
+				return db.ID, ""
+			}
 			var connection struct{ URL string }
 			mustJSON(t, a.api(t, "GET", path+"/connection", ""), &connection)
 			if want := "postgresql://fixture:FixturePassword123@" + name + ":5432/fixture"; connection.URL != want {
@@ -103,12 +110,14 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 			}
 			return db.ID, connection.URL
 		}
-		remoteDB, dbURL := database(remote, "remote-db")
-		localDB, localURL := database("node", "local-db")
+		remoteDB, dbURL := database(remote, "remote-db", "postgresql", "17", "fixture")
+		localDB, localURL := database("node", "local-db", "postgresql", "17", "fixture")
+		localMariaDB, _ := database("node", "local-maria", "mariadb", "11.8", "shop")
 		_, client := deploy(shared, "node", "client", map[string]string{"DATABASE_URL": dbURL, "LOCAL_DATABASE_URL": localURL})
 		_, local := deploy(shared, "node", "local", nil)
 		remoteApp, server := deploy(shared, remote, "remote", nil)
-		_, outsider := deploy(project("Isolated"), "node", "outsider", map[string]string{"DATABASE_URL": dbURL})
+		isolated := project("Isolated")
+		_, outsider := deploy(isolated, "node", "outsider", map[string]string{"DATABASE_URL": dbURL})
 		if client == "" || local == "" || server == "" || outsider == "" {
 			t.Fatal("a live App is missing from its assigned Node")
 		}
@@ -160,10 +169,24 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 				t.Errorf("a different Project queried the Database at %q: %q", address, got.Stdout)
 			}
 		}
+		// Open once before adding the second MariaDB. Its creation must
+		// replace the existing tool without changing the Dashboard link.
+		pma := openFixturePhpMyAdmin(t, a, shared, localMariaDB)
+		pma.check(t, 100, "shop")
+		remoteMariaDB, _ := database(remote, "remote-maria", "mariadb", "11.8", "writer")
+		pma.checkRedirect(t, remoteMariaDB)
+		pma.check(t, 100, "shop", "writer")
+		if out := a.api(t, "POST", "/api/v1/databases/"+remoteMariaDB+"/password", `{"password":"ChangedPassword456"}`); out != "" {
+			t.Fatalf("rekey remote MariaDB: %s", out)
+		}
+		pma.check(t, 100, "shop", "writer")
+		pma.setLimit(t, 128)
+		pma.check(t, 128, "shop", "writer")
+		pma.checkIsolation(t, client, outsider, isolated)
 		for _, target := range []struct {
 			n  Node
 			id string
-		}{{a, localDB}, {b, remoteDB}} {
+		}{{a, localDB}, {b, remoteDB}, {a, localMariaDB}, {b, remoteMariaDB}} {
 			if ports := sh(t, target.n, "docker port pantalan-db-"+target.id); ports != "" {
 				t.Errorf("Database has published ports: %s", ports)
 			}
@@ -215,6 +238,10 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		waitRequest(a, client, "remote", "remote")
 		waitRequest(b, server, "client", "client")
 		waitDatabase(client, "DATABASE_URL", true)
+		a.api(t, "DELETE", "/api/v1/databases/"+localMariaDB, "")
+		pma.check(t, 128, "writer")
+		a.api(t, "DELETE", "/api/v1/databases/"+remoteMariaDB, "")
+		pma.checkMissing(t, shared)
 		a.api(t, "DELETE", "/api/v1/databases/"+localDB, "")
 		waitDatabase(client, "LOCAL_DATABASE_URL", false)
 		waitDatabase(client, "DATABASE_URL", true)
@@ -224,4 +251,106 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		waitRequest(a, client, "local", "local")
 		waitRequest(b, server, "client", "client")
 	})
+}
+
+type fixturePhpMyAdmin struct {
+	a       appNode
+	project string
+}
+
+const fixtureToolSession = "/tmp/cross-node-tool-session"
+
+func openFixturePhpMyAdmin(t *testing.T, a appNode, project, db string) fixturePhpMyAdmin {
+	t.Helper()
+	r := a.Run(t, Cmd{
+		Script: `curl -ksSf -c ` + fixtureToolSession + ` -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/api/v1/sessions`,
+		Stdin:  fmt.Sprintf(`{"username":"alice","password":%q}`, a.adminPassword),
+	})
+	if r.Code != 0 {
+		t.Fatalf("sign in to open phpMyAdmin: %s", r.Output())
+	}
+	p := fixturePhpMyAdmin{a, project}
+	p.setLimit(t, 100)
+	p.checkRedirect(t, db)
+	return p
+}
+
+func (p fixturePhpMyAdmin) setLimit(t *testing.T, mb int) {
+	t.Helper()
+	var project struct {
+		UploadLimitMB int `json:"upload_limit_mb"`
+	}
+	mustJSON(t, p.a.api(t, "PUT", "/api/v1/projects/"+p.project, fmt.Sprintf(`{"name":"Shared","upload_limit_mb":%d}`, mb)), &project)
+	if project.UploadLimitMB != mb {
+		t.Fatalf("Project Upload limit = %d, want %d", project.UploadLimitMB, mb)
+	}
+}
+
+func (p fixturePhpMyAdmin) checkRedirect(t *testing.T, db string) {
+	t.Helper()
+	got := sh(t, p.a, `curl -ksS -b `+fixtureToolSession+` -o /dev/null -w '%{http_code} %{redirect_url}' https://127.0.0.1:8443/api/v1/databases/`+db+`/admin-tool`)
+	if want := "303 https://127.0.0.1:8444/phpmyadmin/" + p.project + "/"; got != want {
+		t.Fatalf("Dashboard link for Database %s = %q, want %q", db, got, want)
+	}
+}
+
+func (p fixturePhpMyAdmin) get(t *testing.T, project, query string) Result {
+	t.Helper()
+	return p.a.Run(t, Cmd{
+		Script: `curl -ksSL --max-time 8 -b ` + fixtureToolSession + ` -w '\n%{http_code}' "$URL"`,
+		Env:    []string{"URL=https://127.0.0.1:8444/phpmyadmin/" + project + "/" + query},
+	})
+}
+
+func (p fixturePhpMyAdmin) check(t *testing.T, mb int, users ...string) {
+	t.Helper()
+	seen := map[string]bool{}
+	for i := range users {
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+			page := p.get(t, p.project, fmt.Sprintf("index.php?route=/&server=%d", i+1))
+			if page.Code == 0 && strings.HasSuffix(page.Stdout, "\n200") && !strings.Contains(page.Stdout, "pma_username") {
+				for _, user := range users {
+					if !seen[user] && strings.Contains(page.Stdout, user+"@") {
+						seen[user] = true
+						break
+					}
+				}
+			}
+			if len(seen) == i+1 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("phpMyAdmin server %d didn't log in as a distinct Database user among %v: %.1500s", i+1, users, page.Output())
+			}
+		}
+		page := p.get(t, p.project, fmt.Sprintf("index.php?route=/server/import&server=%d", i+1))
+		if want := fmt.Sprintf("Max: %dMiB", mb); page.Code != 0 || !strings.HasSuffix(page.Stdout, "\n200") || !strings.Contains(page.Stdout, want) {
+			t.Fatalf("phpMyAdmin server %d import didn't show %q: %.1500s", i+1, want, page.Output())
+		}
+	}
+}
+
+func (p fixturePhpMyAdmin) checkMissing(t *testing.T, project string) {
+	t.Helper()
+	if got := p.get(t, project, ""); got.Code != 0 || !strings.HasSuffix(got.Stdout, "\n404") {
+		t.Errorf("phpMyAdmin for a Project without MariaDB = %.300s, want 404", got.Output())
+	}
+}
+
+func (p fixturePhpMyAdmin) checkIsolation(t *testing.T, client, outsider, isolated string) {
+	t.Helper()
+	p.checkMissing(t, isolated)
+	ip := sh(t, p.a, `docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' pantalan-phpmyadmin-`+p.project)
+	if _, err := netip.ParseAddr(ip); err != nil {
+		t.Fatalf("can't find the phpMyAdmin address: %q", ip)
+	}
+	for _, ctr := range []string{client, outsider} {
+		got := p.a.Run(t, Cmd{
+			Script: `docker exec "$CTR" /busybox wget -S -T 2 -O- "$URL"`,
+			Env:    []string{"CTR=" + ctr, "URL=http://" + ip + "/phpmyadmin/" + p.project + "/"},
+		})
+		if got.Code == 0 || strings.Contains(got.Output(), "HTTP/") {
+			t.Errorf("an App could reach phpMyAdmin directly")
+		}
+	}
 }

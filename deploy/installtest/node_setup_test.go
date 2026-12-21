@@ -25,20 +25,21 @@ import (
 // appNode is a Node with Pantalan installed, and its Admin Token.
 type appNode struct {
 	Node
-	token string
+	token, adminPassword string
 }
 
 func installAppNode(t *testing.T, d Distro) appNode {
 	t.Helper()
 	n := substrate.Boot(t, d, Bare)
-	if r := (installer{}).run(t, n, "--admin-user", "alice"); r.Code != 0 {
+	r := (installer{}).run(t, n, "--admin-user", "alice")
+	if r.Code != 0 {
 		t.Fatalf("install exited %d", r.Code)
 	}
 	m := adminTokenLine.FindStringSubmatch(sh(t, n, "cat /etc/pantalan/pantalan.env"))
 	if m == nil {
 		t.Fatal("the App Node has no Admin Token")
 	}
-	return appNode{Node: n, token: m[1]}
+	return appNode{Node: n, token: m[1], adminPassword: summaryField(t, r.Output(), "admin password")}
 }
 
 // api calls the App Node's API with the Admin Token, from the App Node,
