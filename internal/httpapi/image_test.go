@@ -60,7 +60,9 @@ func TestAnImageAppNeedsNoRepositoryAndDeploysByPullingTheImage(t *testing.T) {
 	if got := s.router.table()["db-ui.example.test"]; got == "" {
 		t.Errorf("routes = %v, want db-ui.example.test served", s.router.table())
 	}
-	if log := s.plainLog(app, id); !strings.Contains(log, "==> pulling ghcr.io/acme/db-ui:1.4\n") || strings.Contains(log, "==> fetching") {
+	log := s.plainLog(app, id)
+	assertPhaseTimings(t, log, "pull", "start")
+	if !strings.Contains(log, "==> pulling ghcr.io/acme/db-ui:1.4\n") || strings.Contains(log, "==> fetching") {
 		t.Errorf("Deployment Log = %q, want the pull", log)
 	}
 }
@@ -133,11 +135,14 @@ func TestAnImageDeploymentIsBuildingWhilePulling(t *testing.T) {
 	if got := field(t, s.get("/api/v1/apps/"+app+"/deployments/"+dep, withToken(adminToken)), "status"); got != "building" {
 		t.Errorf("status while pulling = %v, want building", got)
 	}
-	if log := s.plainLog(app, dep); !strings.Contains(log, "==> pulling nginx\nnginx: Pulling from registry\n") {
+	log := s.plainLog(app, dep)
+	assertPhaseTimings(t, log)
+	if !strings.Contains(log, "==> pulling nginx\nnginx: Pulling from registry\n") {
 		t.Errorf("Deployment Log while pulling = %q, want the pull", log)
 	}
 	pulls.finish()
 	<-ran
+	assertPhaseTimings(t, s.plainLog(app, dep), "pull", "start")
 }
 
 func TestAFailedPullFailsTheDeploymentWithTheRegistrysMessageAndTheLiveOneKeepsServing(t *testing.T) {
@@ -153,9 +158,9 @@ func TestAFailedPullFailsTheDeploymentWithTheRegistrysMessageAndTheLiveOneKeepsS
 	if status != "failed" || !strings.Contains(failure, registry) {
 		t.Errorf("Deployment = %s %q, want failed with the registry's message", status, failure)
 	}
-	if log := s.plainLog(app, id); !strings.Contains(log, registry) {
-		t.Errorf("Deployment Log = %q, want the registry's message", log)
-	}
+	log := s.plainLog(app, id)
+	assertPhaseTimings(t, log, "pull")
+	inOrder(t, log, registry, "==> the pull took", "==> deployment failed: pull:")
 	if got := field(t, s.get("/api/v1/apps/"+app+"/deployments/"+live, withToken(adminToken)), "status"); got != "live" {
 		t.Errorf("the earlier Deployment is %v, want still live", got)
 	}

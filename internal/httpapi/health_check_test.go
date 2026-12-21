@@ -51,6 +51,7 @@ func TestADeploymentOfAnAppWithNoDomainGoesLiveWithoutTheHealthCheckOnceItsConta
 	if got := s.deploymentStatus(app, dep); got != "starting" {
 		t.Errorf("status during the settle period = %q, want starting", got)
 	}
+	assertPhaseTimings(t, s.plainLog(app, dep), "fetch", "build")
 	s.clock.advance(settle)
 	<-done
 
@@ -61,11 +62,9 @@ func TestADeploymentOfAnAppWithNoDomainGoesLiveWithoutTheHealthCheckOnceItsConta
 		t.Errorf("health checks = %v, want none", got)
 	}
 	log := s.plainLog(app, dep)
-	for _, want := range []string{"skipping the HTTP health check: the App has no serving Domain", "live, private"} {
-		if !strings.Contains(log, want) {
-			t.Errorf("Deployment Log %q does not say %q", log, want)
-		}
-	}
+	assertPhaseTimings(t, log, "fetch", "build", "start")
+	inOrder(t, log, "skipping the HTTP health check: the App has no serving Domain",
+		"==> the start took", "==> live, private")
 }
 
 func TestADeploymentWhoseContainerExitsDuringTheSettlePeriodFailsAndThePreviousStaysLive(t *testing.T) {
@@ -82,9 +81,10 @@ func TestADeploymentWhoseContainerExitsDuringTheSettlePeriodFailsAndThePreviousS
 	if got := s.deploymentStatus(app, next); got != "failed" {
 		t.Errorf("status of the Deployment whose container exited = %q, want failed", got)
 	}
-	if log := s.plainLog(app, next); !strings.Contains(log, "stopped") {
-		t.Errorf("Deployment Log %q does not say the container stopped", log)
-	}
+	log := s.plainLog(app, next)
+	assertPhaseTimings(t, log, "fetch", "build", "start")
+	inOrder(t, log, "for the container to keep running", "==> the start took",
+		"==> deployment failed: the container stopped")
 	if got := s.deploymentStatus(app, live); got != "live" {
 		t.Errorf("status of the previous Deployment = %q, want live", got)
 	}
