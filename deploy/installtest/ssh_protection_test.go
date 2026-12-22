@@ -190,7 +190,6 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			t.Fatalf("active bans after five fresh failures = %v, want [%s]", got.ActiveBans, ip)
 		}
 
-		// Verify real expiry using a shorter duration in the fixture only.
 		liftShared(ip, domain.SSHProtectionOn)
 		for property, changed := range map[string]string{"findtime": "90", "maxretry": "6"} {
 			sh(t, n, ownFail2Ban+"set pantalan-sshd "+property+" "+changed)
@@ -204,17 +203,30 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			sh(t, n, ownFail2Ban+"set pantalan-sshd "+property+" "+restore)
 			read(domain.SSHProtectionOn)
 		}
-		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 4")
+		// Use a fresh address so a previous fleet lift can't affect local expiry.
+		const expiryIP = "2001:db8::a"
+		sh(t, n, "ip -6 addr add "+expiryIP+"/128 dev lo nodad")
+		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 8")
 		if got := read(domain.SSHProtectionUnverified); !strings.Contains(got.Problem, "policy") {
 			t.Fatalf("live bantime drift had no policy explanation: %+v", got)
 		}
-		for range 5 {
-			failOnce()
+		sh(t, n, ownFail2Ban+"set pantalan-sshd banip "+expiryIP)
+		const element = `nft get element inet pantalan_ssh v6 "{ ` + expiryIP + ` }" >/dev/null 2>&1`
+		sh(t, n, `timeout 5 sh -c 'until `+element+`; do sleep .1; done' &&
+			timeout 15 sh -c 'while `+element+`; do sleep .1; done'`)
+		if got := sh(t, n, `timeout 1 bash -c 'head -1 </dev/tcp/`+expiryIP+`/2222'`); !strings.HasPrefix(got, "SSH-2.0-") {
+			t.Fatalf("expiry did not restore SSH over IPv6: %q", got)
 		}
-		banner(false)
-		banner(true)
-		if got := read(domain.SSHProtectionUnverified); len(got.ActiveBans) != 0 || got.ActiveBans == nil {
-			t.Fatalf("expired ban still shown: %+v", got)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got := read(domain.SSHProtectionUnverified)
+			if got.ActiveBans != nil && len(got.ActiveBans) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expired ban still shown: %+v\n%s", got, protectionDiagnostics(t, n))
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 
 		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 600")
