@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -32,6 +35,8 @@ type AppSettings struct {
 	// take effect on the next Deployment, and only an update sets them.
 	CPULimit      *float64 `json:"cpu_limit,omitempty"`
 	MemoryLimitMB *int64   `json:"memory_limit_mb,omitempty"`
+	// Omit to keep the policy, send null to disable, or send an object to enable.
+	RateLimit json.RawMessage `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
 }
 
 // CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -51,6 +56,7 @@ type CreateAppRequest struct {
 	DockerContext    string            `json:"docker_context,omitempty"`
 	BuildStage       string            `json:"build_stage,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
+	RateLimit        json.RawMessage   `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
 }
 
 func (s AppSettings) app() domain.App {
@@ -87,13 +93,39 @@ func (c CreateAppRequest) app() domain.App {
 	return app
 }
 
+func appRateLimit(raw json.RawMessage) (*domain.AppRateLimit, error) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	rate, burst := 20, 60
+	input := struct {
+		RequestsPerSecond *int `json:"requests_per_second"`
+		Burst             *int `json:"burst"`
+	}{&rate, &burst}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		return nil, domain.InvalidField("rate_limit", fmt.Sprintf("invalid rate_limit: %v", err))
+	}
+	if input.RequestsPerSecond == nil || input.Burst == nil {
+		return nil, domain.InvalidField("rate_limit", "requests_per_second and burst must be positive integers")
+	}
+	return &domain.AppRateLimit{RequestsPerSecond: rate, Burst: burst}, nil
+}
+
 func (h *handler) createApp(w http.ResponseWriter, r *http.Request) {
 	var req CreateAppRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.Create(r.Context(), req.app())
+	settings := req.app()
+	var err error
+	if settings.RateLimit, err = appRateLimit(req.RateLimit); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	app, err := h.deps.Apps.Create(r.Context(), settings)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -108,7 +140,13 @@ func (h *handler) updateApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), req.app())
+	settings := req.app()
+	var err error
+	if settings.RateLimit, err = appRateLimit(req.RateLimit); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), settings, req.RateLimit != nil)
 	if err != nil {
 		h.writeError(w, err)
 		return

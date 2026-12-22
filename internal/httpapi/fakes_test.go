@@ -1263,17 +1263,22 @@ func (r *fakeRouter) TakeTraffic() map[string]service.Traffic {
 	return t
 }
 
-func (r *fakeRouter) SetRoute(host, _, upstream string) {
+func (r *fakeRouter) SetAppRoutes(table []service.NodeDomain) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.routes[host] = upstream
-}
-
-// SetRedirect writes the redirect as "redirect:<target>".
-func (r *fakeRouter) SetRedirect(host, target string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.routes[host] = "redirect:" + target
+	for host, target := range r.routes {
+		if target != "dashboard" {
+			delete(r.routes, host)
+		}
+	}
+	for _, d := range table {
+		switch {
+		case d.Upstream != "":
+			r.routes[d.Hostname] = d.Upstream
+		case d.RedirectTo != "":
+			r.routes[d.Hostname] = "redirect:" + d.RedirectTo
+		}
+	}
 }
 
 func (r *fakeRouter) RemoveRoute(host string) {

@@ -84,6 +84,10 @@ export interface App {
   cpu_limit: number | null;
   memory_limit_mb: number | null;
   /**
+   * RateLimit applies to public requests on the serving App Node; nil disables it.
+   */
+  rate_limit?: AppRateLimit;
+  /**
    * OutOfMemoryAt is when the kernel last killed something in its
    * container for running out of memory, while the Admin hasn't
    * dismissed it and no new Deployment has gone live since; nil for
@@ -101,6 +105,13 @@ export interface App {
    */
   volumes: Volume[];
   created_at: string /* RFC 3339 */;
+}
+/**
+ * AppRateLimit is the effective per-client policy shared by all serving Domains.
+ */
+export interface AppRateLimit {
+  requests_per_second: number /* int */;
+  burst: number /* int */;
 }
 /**
  * AppState is where an App stands, as the Dashboard shows it: whether

@@ -68,6 +68,26 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 	}
 }
 
+// rateLimitChanged refreshes the proxies still serving this App, including
+// the old Node while managed DNS is cutting over.
+func (s *Serving) rateLimitChanged(ctx context.Context, appID string, policy *domain.AppRateLimit) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	app, ok := s.apps[appID]
+	if !ok {
+		return // not routed yet; go-live will read the saved policy
+	}
+	app.RateLimit = policy
+	s.apps[appID] = app
+	ctx = context.WithoutCancel(ctx)
+	if live, ok := s.route(appID); ok {
+		s.handOver(ctx, live.node)
+	}
+	if r := s.retiring[appID]; r != nil {
+		s.handOver(ctx, liveAt(r.previous).node)
+	}
+}
+
 // table is every Domain App Node node serves (Node): those of the Apps
 // live there, routed, and those of the Apps not live anywhere assigned
 // there, for their Certificates only. A Domain that's off gets
@@ -84,7 +104,7 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 			if previous := liveAt(r.previous); previous.node == node {
 				for _, dom := range app.Domains {
 					if dom.Enabled && !dom.ManualDNSRecord && slices.Contains(r.hosts, dom.Hostname) {
-						table = appendDomain(table, app.ID, dom, previous)
+						table = appendDomain(table, app, dom, previous)
 					}
 				}
 			}
@@ -95,13 +115,13 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 
 func appendAppDomains(table []NodeDomain, app domain.App, live liveRoute) []NodeDomain {
 	for _, dom := range app.Domains {
-		table = appendDomain(table, app.ID, dom, live)
+		table = appendDomain(table, app, dom, live)
 	}
 	return table
 }
 
-func appendDomain(table []NodeDomain, appID string, dom domain.Domain, live liveRoute) []NodeDomain {
-	nd := NodeDomain{Hostname: dom.Hostname, AppID: appID, Authority: domain.AuthorityNone}
+func appendDomain(table []NodeDomain, app domain.App, dom domain.Domain, live liveRoute) []NodeDomain {
+	nd := NodeDomain{Hostname: dom.Hostname, AppID: app.ID, Authority: domain.AuthorityNone}
 	if dom.GetsCertificate() {
 		nd.Authority = dom.CertificateAuthority
 	}
@@ -109,6 +129,7 @@ func appendDomain(table []NodeDomain, appID string, dom domain.Domain, live live
 	case live.deploymentID == "" || !dom.Enabled:
 	case dom.Serves():
 		nd.Upstream = live.upstream
+		nd.RateLimit = app.RateLimit
 	default:
 		nd.RedirectTo = dom.RedirectTo
 	}

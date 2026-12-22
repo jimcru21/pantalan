@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"net/http"
 	"net/http/httputil"
 	"net/netip"
 )
@@ -31,23 +32,40 @@ var cloudflare = func() []netip.Prefix {
 // dropped. Call it after SetXForwarded.
 func forwardCloudflareClient(r *httputil.ProxyRequest) {
 	r.Out.Header.Del("X-Real-IP")
-	if !fromCloudflare(r.In.RemoteAddr) {
+	peer, _ := netip.ParseAddrPort(r.In.RemoteAddr)
+	if !fromCloudflare(peer.Addr().Unmap()) {
 		r.Out.Header.Del("CF-Connecting-IP")
 		r.Out.Header.Del("True-Client-IP")
 		return
 	}
-	if client, err := netip.ParseAddr(r.In.Header.Get("CF-Connecting-IP")); err == nil {
+	if client := cloudflareClient(r.In.Header); client.IsValid() {
 		r.Out.Header.Set("X-Forwarded-For", client.String())
 	}
 }
 
-func fromCloudflare(remoteAddr string) bool {
-	source, err := netip.ParseAddrPort(remoteAddr)
-	if err != nil {
-		return false
+func clientIP(r *http.Request) netip.Addr {
+	source, _ := netip.ParseAddrPort(r.RemoteAddr)
+	peer := source.Addr().Unmap().WithZone("")
+	if fromCloudflare(peer) {
+		if client := cloudflareClient(r.Header); client.IsValid() {
+			return client.Unmap()
+		}
 	}
+	return peer
+}
+
+func cloudflareClient(h http.Header) netip.Addr {
+	if values := h.Values("CF-Connecting-IP"); len(values) == 1 {
+		if ip, err := netip.ParseAddr(values[0]); err == nil && ip.Zone() == "" {
+			return ip
+		}
+	}
+	return netip.Addr{}
+}
+
+func fromCloudflare(peer netip.Addr) bool {
 	for _, p := range cloudflare {
-		if p.Contains(source.Addr().Unmap()) { // Unmap: IPv4 on a dual-stack listener
+		if p.Contains(peer) {
 			return true
 		}
 	}

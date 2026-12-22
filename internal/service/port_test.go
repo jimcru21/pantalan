@@ -16,7 +16,7 @@ func (h *harness) createAppOn(t *testing.T, name string, port int, env map[strin
 	app := h.createApp(t, name)
 	app, err := h.apps.Update(context.Background(), app.ID, domain.App{
 		ProjectID: app.ProjectID, Name: app.Name, RepoURL: app.RepoURL, Port: port,
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("set port: %v", err)
 	}

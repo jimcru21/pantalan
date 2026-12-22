@@ -71,6 +71,8 @@ type App struct {
 	// aren't limited.
 	CPULimit      *float64 `json:"cpu_limit" tstype:"number | null,required"`
 	MemoryLimitMB *int64   `json:"memory_limit_mb" tstype:"number | null,required"`
+	// RateLimit applies to public requests on the serving App Node; nil disables it.
+	RateLimit *AppRateLimit `json:"rate_limit,omitempty"`
 	// OutOfMemoryAt is when the kernel last killed something in its
 	// container for running out of memory, while the Admin hasn't
 	// dismissed it and no new Deployment has gone live since; nil for
@@ -90,6 +92,12 @@ type App struct {
 	// their files are deleted. Each is added, changed and removed on its own.
 	Volumes   []Volume  `json:"volumes"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// AppRateLimit is the effective per-client policy shared by all serving Domains.
+type AppRateLimit struct {
+	RequestsPerSecond int `json:"requests_per_second"`
+	Burst             int `json:"burst"`
 }
 
 // AppState is where an App stands, as the Dashboard shows it: whether
@@ -345,6 +353,10 @@ func (a App) Validate() error {
 		return InvalidField("docker_context", "docker_context must be a relative path inside the repository")
 	case strings.HasPrefix(a.BuildStage, "-"):
 		return InvalidField("build_stage", "build_stage is invalid")
+	case a.RateLimit != nil && a.RateLimit.RequestsPerSecond <= 0:
+		return InvalidField("rate_limit", "requests_per_second must be a positive integer")
+	case a.RateLimit != nil && a.RateLimit.Burst <= 0:
+		return InvalidField("rate_limit", "burst must be a positive integer")
 	}
 	if err := ValidateEnv(a.Env); err != nil {
 		return err

@@ -128,6 +128,28 @@ Dashboard asks first. The panel lists the GitHub Connections still sending
 pushes to a hostname that is no longer the Dashboard Domain: move each with
 **Send pushes here**.
 
+## Public App rate limits
+
+Rate limiting is off by default. To enable it, include `"rate_limit": {}` in
+`POST /api/v1/apps` or `PUT /api/v1/apps/{id}`. The object can set
+`requests_per_second` (default **20**) and `burst` (default **60**)
+independently; both must be positive integers. App reads return the effective
+values when enabled. On update, omit `rate_limit` to keep the policy or send
+`"rate_limit": null` to turn it off. Changes don't need a Deployment.
+
+Each client IP has one budget across an App's serving Domains, on the App
+Node serving it. Pantalan uses the connection's IP unless a Cloudflare peer
+supplies a valid `CF-Connecting-IP`. Once the budget is used, requests get
+`429` with `Retry-After` instead of reaching the App. Redirects, the Dashboard,
+and private requests by Internal name aren't limited.
+
+Each App tracks up to 4,096 client IPs; extra clients share an overflow budget
+until an idle entry is reclaimed. Budgets start fresh when the policy changes,
+the App moves to a new serving App Node, or its proxy restarts. Rejected
+requests don't count as App Traffic. Their count is logged once per minute
+per affected App on the serving App Node (`journalctl -u pantalan` on the
+installation Node, `journalctl -u pantalan-agent` on an added Node).
+
 ## Nodes
 
 The Nodes page lists every server Pantalan manages: the one it is installed

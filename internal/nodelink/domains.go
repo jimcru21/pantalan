@@ -15,8 +15,7 @@ import (
 // serves: Pantalan's pushes, kept in memory only, so a restarted Node
 // agent serves nothing until it is connected again.
 type domains struct {
-	dmu    sync.Mutex
-	routed map[string]bool // hostnames the proxy has a route for
+	dmu sync.Mutex
 	// certs is, by hostname, the authority each Domain gets its
 	// Certificate from and the one whose issued Certificate is served
 	// ("" for none yet): the previous authority's while a switch waits.
@@ -82,16 +81,7 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 	if a.certs == nil {
 		a.certs = map[string]hostCertificate{}
 	}
-	routed := map[string]bool{}
 	for _, d := range table {
-		switch {
-		case d.Upstream != "":
-			a.Proxy.SetRoute(d.Hostname, d.AppID, d.Upstream)
-			routed[d.Hostname] = true
-		case d.RedirectTo != "":
-			a.Proxy.SetRedirect(d.Hostname, d.RedirectTo)
-			routed[d.Hostname] = true
-		}
 		if d.Authority == "" || d.Authority == domain.AuthorityNone {
 			delete(a.certs, d.Hostname) // HTTPS stops at once; its files stay
 			continue
@@ -105,12 +95,7 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 		}
 		a.certs[d.Hostname] = c
 	}
-	for host := range a.routed {
-		if !routed[host] {
-			a.Proxy.RemoveRoute(host)
-		}
-	}
-	a.routed = routed
+	a.Proxy.SetAppRoutes(table)
 	w.WriteHeader(http.StatusNoContent)
 }
 

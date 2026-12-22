@@ -57,20 +57,21 @@ func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 	}
 	oldAddr := serve("127.0.0.1:0", "old")
 	newAddr := serve(fmt.Sprintf("127.0.0.2:%d", oldAddr.Port()), "new")
-	add := func(name string, addr netip.AddrPort) string {
+	add := func(name string, addr netip.AddrPort) (string, *fakeNodeAgent) {
 		t.Helper()
 		id, secret := s.addAppNode()
 		docker := newFakeNodeDocker(t)
 		runtime := s.appNode(id)
 		runtime.listenAt(addr.String())
-		s.startNodeAgent(secret, name, withDocker(docker.socket), func(a *nodelink.Agent) {
+		agent := s.startNodeAgent(secret, name, withDocker(docker.socket), func(a *nodelink.Agent) {
 			a.ProjectStream = nodeinfo.DialProject(moveBridge{runtime: runtime, address: addr.Addr()})
 		})
 		s.nodeInList(id, `{"can_place_app":true}`)
-		return id
+		return id, agent
 	}
-	from, to := add("old", oldAddr), add("new", newAddr)
-	body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":"web","repo_url":"https://example.test/acme/web.git","port":%d}`,
+	from, oldAgent := add("old", oldAddr)
+	to, _ := add("new", newAddr)
+	body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":"web","repo_url":"https://example.test/acme/web.git","port":%d,"rate_limit":{"requests_per_second":1,"burst":1}}`,
 		project, from, oldAddr.Port())
 	created := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
 	if created.status != http.StatusCreated {
@@ -79,6 +80,11 @@ func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 	app := field(t, created, "id").(string)
 	s.mustAddDomain(app, "web.example.test")
 	s.deployNow(app, "v1")
+	for _, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		if got := oldAgent.request("web.example.test"); got.status != want {
+			t.Fatalf("public request = %d, want %d", got.status, want)
+		}
+	}
 
 	throughRelay := func(source, want string) {
 		t.Helper()
