@@ -1,6 +1,8 @@
 package httpapi_test
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -416,13 +418,24 @@ var theRangeOfBoth = []string{"ufw allow 6000:6010/tcp", "ufw allow 6000:6010/ud
 func TestAChangeGoesOnWhenItsRequestDrops(t *testing.T) {
 	everyNode(t, func(t *testing.T, s *seam, id string, ufw *fakeUFW) {
 		began, release := ufw.holdChanges(t)
+		path := "/api/v1/nodes/" + id + "/firewall/rules"
+		dropped := make(chan struct{})
+		handler := *s.handler.Load()
+		var observe http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == path {
+				context.AfterFunc(r.Context(), func() { close(dropped) })
+			}
+			handler.ServeHTTP(w, r)
+		})
+		s.handler.Store(&observe)
+
 		conn := make(chan net.Conn, 1)
 		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
-			GotConn: func(info httptrace.GotConnInfo) { conn <- info.Conn },
+			GotConn: func(info httptrace.GotConnInfo) { conn <- info.Conn.(*tls.Conn).NetConn() },
 		})
-		done := make(chan error)
+		done := make(chan error, 1)
 		go func() {
-			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.srv.URL+"/api/v1/nodes/"+id+"/firewall/rules", strings.NewReader(aRangeOfBoth))
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.srv.URL+path, strings.NewReader(aRangeOfBoth))
 			withToken(adminToken)(req)
 			res, err := s.client.Do(req)
 			if err == nil {
@@ -430,15 +443,25 @@ func TestAChangeGoesOnWhenItsRequestDrops(t *testing.T) {
 			}
 			done <- err
 		}()
-		<-began
-		// Close the connection itself so the server can't race cancellation with an error response.
+		select {
+		case <-began:
+		case err := <-done:
+			t.Fatalf("request returned before the firewall change began: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("firewall change did not begin")
+		}
+		// TLS Close sends close_notify first, giving the server a chance to reply before the socket closes.
 		if err := (<-conn).Close(); err != nil {
 			t.Fatalf("drop the request: %v", err)
 		}
 		if err := <-done; !errors.Is(err, net.ErrClosed) {
 			t.Fatalf("the dropped request returned %v, want a closed connection error", err)
 		}
-		time.Sleep(50 * time.Millisecond) // for the drop to reach the Node
+		select {
+		case <-dropped:
+		case <-time.After(5 * time.Second):
+			t.Fatal("server did not observe the dropped request")
+		}
 		release()
 		ufw.wantRules(t, theRangeOfBoth...)
 	})

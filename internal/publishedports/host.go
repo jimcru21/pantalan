@@ -188,8 +188,8 @@ func nftablesFirewall(ctx context.Context) (string, error) {
 				continue
 			}
 		}
-		if family == "inet" && name == "pantalan_ssh" {
-			dropOnly, err := sshDropOnlyTable(ctx)
+		if family == "inet" && (name == "pantalan_ssh" || name == "pantalan_ssh_shared") {
+			dropOnly, err := sshDropOnlyTable(ctx, name)
 			if err != nil {
 				return "", err
 			}
@@ -272,12 +272,12 @@ func emptyAcceptTable(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// The SSH jail can only drop local input; a table name alone doesn't prove that.
-func sshDropOnlyTable(ctx context.Context) (bool, error) {
+// Both SSH ban tables can only drop local input; a name alone doesn't prove that.
+func sshDropOnlyTable(ctx context.Context, name string) (bool, error) {
 	var table struct {
 		Nftables []map[string]json.RawMessage
 	}
-	if err := jsonCommand(ctx, &table, "nft", "-j", "-t", "list", "table", "inet", "pantalan_ssh"); err != nil {
+	if err := jsonCommand(ctx, &table, "nft", "-j", "-t", "list", "table", "inet", name); err != nil {
 		return false, err
 	}
 	input := false
