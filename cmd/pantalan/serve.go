@@ -220,6 +220,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		Hasher:        password.Hasher{},
 		Containers:    dockerAPI,
 		Docker:        dockerAPI,
+		LinkedImages:  nodeinfo.ReadLinkedImages,
 		PublicIP:      publicip.New(publicip.Deps{Override: cfg.PublicIP, InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: world.WhatsMyIPURL, Now: world.now}),
 		NodeStatus:    &nodeinfo.StatusReader{Host: sampler, Docker: dockerAPI, Now: world.now},
 		Usage:         nodeinfo.UsageReader{Docker: dockerAPI, Host: sampler},

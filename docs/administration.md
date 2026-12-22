@@ -326,6 +326,15 @@ apt-get update && apt-get install --only-upgrade --allow-change-held-packages do
 - **This Node is never refreshed by Pantalan**: upgrade its Docker as you
   always have.
 
+### Local images
+
+In **Nodes**, choose **Images** on a Node to see what its Docker engine
+holds. Each Local image is listed by its ID with all its tags (or
+**Untagged**), image size, and whether a container or Deployment still
+needs it. Stopped containers and containers Pantalan didn't create count.
+Image size isn't the space deletion would free: images can share layers.
+This view doesn't include the Build Node's registry or BuildKit cache.
+
 ### Removing a Node
 
 

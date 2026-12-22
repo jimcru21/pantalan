@@ -971,6 +971,33 @@ export interface GitHubHook {
 }
 
 //////////
+// source: local_image.go
+
+/**
+ * LocalImageBlock names what currently prevents deleting a Local image.
+ */
+export type LocalImageBlock = string;
+export const LocalImageContainer: LocalImageBlock = "container";
+export const LocalImageDeployment: LocalImageBlock = "deployment";
+/**
+ * LocalImage is an image in a single Node's Docker engine. Its size isn't
+ * an estimate of the space deletion would free.
+ */
+export interface LocalImage {
+  id: string;
+  tags: string[];
+  size_bytes: number /* int64 */;
+  blocked_by?: LocalImageBlock;
+}
+/**
+ * LocalImageInventory is a successful read of the selected Node's Docker.
+ */
+export interface LocalImageInventory {
+  node_name: string;
+  images: LocalImage[];
+}
+
+//////////
 // source: node.go
 
 /**

@@ -30,10 +30,11 @@ import (
 // ever runs alone on the Node Pantalan is installed on, so no Node refresh
 // holds work there.
 type Turns struct {
-	now   func() time.Time
-	after func(time.Duration) <-chan time.Time
-	mu    sync.Mutex
-	gates map[string]*semaphore.Weighted // by Node ID; see wholeGate
+	now    func() time.Time
+	after  func(time.Duration) <-chan time.Time
+	mu     sync.Mutex
+	gates  map[string]*semaphore.Weighted // by Node ID; see wholeGate
+	images map[string]map[string]int      // active Deployment references by Node
 
 	// work is the work under way that an Upgrade waits for.
 	work UpgradeWork
@@ -57,6 +58,7 @@ func NewTurns(now func() time.Time, after func(time.Duration) <-chan time.Time) 
 		now:            now,
 		after:          after,
 		gates:          map[string]*semaphore.Weighted{},
+		images:         map[string]map[string]int{},
 		upgradeStarted: make(chan struct{}),
 		upgradeRuns:    func() bool { return false },
 	}
@@ -278,9 +280,10 @@ func (t *Turns) gate(id string) *semaphore.Weighted {
 // worked: its time so far, less what it waited for those turns. Waiting is
 // queueing, so neither the build time limit nor the "took" line counts it.
 type DeploymentTurns struct {
-	turns *Turns
-	logs  io.Writer
-	done  func() // gives back its turn on its App Node; nil before it has one
+	turns  *Turns
+	logs   io.Writer
+	done   func() // gives back its turn on its App Node; nil before it has one
+	staged func() // releases an image built on Pantalan's Node for an added App Node
 
 	mu      sync.Mutex
 	worked  time.Duration // as of since
@@ -316,8 +319,11 @@ func (d *DeploymentTurns) Build(ctx context.Context, n domain.Node, ready func()
 	return d.turns.share(ctx, n.ID, "the Build Node", d.logs)
 }
 
-// Done gives back the turn on the App Node, if the Deployment has one.
+// Done releases the staged image, if any, and the Deployment's App Node turn.
 func (d *DeploymentTurns) Done() {
+	if d.staged != nil {
+		d.staged()
+	}
 	if d.done != nil {
 		d.done()
 	}

@@ -55,6 +55,7 @@ export function NodesPage() {
             { label: "CPU", num: true },
             { label: "Memory", num: true },
             "Disks",
+            "Images",
           ]}
         >
           {data.map((node) => (
@@ -193,6 +194,15 @@ function NodeRow({ node }: { node: NodeListItem }) {
           <NoReading node={node} />
         </Td>
       )}
+      <Td>
+        <Link
+          to={`/nodes/${id}/images`}
+          aria-label={`Images on ${node.name}`}
+          className={cn(buttonClass.small, "relative")}
+        >
+          Images
+        </Link>
+      </Td>
     </tr>
   );
 }

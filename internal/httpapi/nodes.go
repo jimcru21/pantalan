@@ -31,8 +31,16 @@ func (h *handler) listNodes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// getNode reads one Node as the Nodes list has it, with its Docker
-// version.
+func (h *handler) localImages(w http.ResponseWriter, r *http.Request) {
+	inventory, err := h.deps.LocalImages(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, inventory)
+}
+
+// getNode reads one Node as the Nodes list has it, with its Docker version.
 func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 	h.writeNode(w, r, http.StatusOK)
 }

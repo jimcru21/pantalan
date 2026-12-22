@@ -241,6 +241,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	// so a Node refresh there waits for the run's end.
 	turns := d.deps.Turns.OfDeployment(logs)
 	defer turns.Done()
+	defer d.deps.Turns.needImage(node.ID, localImage(app.ID, dep.ID))()
 	pulled, err := d.building(ctx, app, dep, node, rt, logs, turns)
 	if err != nil {
 		return err
@@ -469,7 +470,9 @@ func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Dep
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
 		before := turns.Worked()
+		release := d.deps.Turns.needImage(node.ID, dep.Ref)
 		digest, pullErr := rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
+		release()
 		logPhaseTime(logs, "pull", turns.Worked()-before)
 		if pullErr == nil {
 			dep.Commit, pulled = digest, true

@@ -592,6 +592,12 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   `hostname` it reports, and its `status`, `host` and `host_error`
   read as `GET /api/v1/node` reads them (wire type `NodeListItem`), so
   they agree with the Overview.
+- `GET /api/v1/nodes/{id}/images`: the selected Node's Local images
+  (`node_name`, `images`). Each `id` is Docker's immutable image ID;
+  `tags` lists all tags and `size_bytes` is the image size. `blocked_by`
+  is `container` or `deployment` when the image is in use, and is omitted
+  otherwise. An empty array means the inventory was read successfully;
+  503 means the Node can't be reached, and 500 means the read failed.
 - `PUT /api/v1/nodes/{id}`: renames any Node (`{"name": ...}`), and
   changes nothing else; 409 on `name` when another Node has it without
   regard to case, 400 when it is empty once trimmed.

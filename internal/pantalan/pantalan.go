@@ -116,9 +116,10 @@ type Edges struct {
 	Webhook       service.WebhookSender
 	Hasher        service.PasswordHasher
 	// Containers reads App and Database Logs.
-	Containers service.ContainerLogs
-	Docker     httpapi.NodeDocker
-	PublicIP   httpapi.NodePublicIP
+	Containers   service.ContainerLogs
+	Docker       httpapi.NodeDocker
+	LinkedImages service.LinkedImageReader
+	PublicIP     httpapi.NodePublicIP
 	// NodeStatus reads the Node for its status's background check.
 	NodeStatus service.NodeReader
 	// Usage reads the containers of Apps and Databases for their Usage.
@@ -258,6 +259,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
+	if e.Docker != nil {
+		firstDocker.ReadLocalImages = e.Docker.ReadLocalImages
+	}
 	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, ProjectStream: e.ProjectStream, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
 		ln, err := listenOwnerOnly(socket)
@@ -273,7 +277,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Lock()
 		appNodeEvents[id] = d.Events
 		eventsMu.Unlock()
-		return service.NodeDocker{Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage, SyncPrivateRelays: d.PrivateRelays}, nil
+		return service.NodeDocker{
+			Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage, SyncPrivateRelays: d.PrivateRelays,
+			ReadLocalImages: func(ctx context.Context) (service.DockerInventory, error) {
+				return nodes.ReadLinkedImages(ctx, id, e.LinkedImages)
+			},
+		}, nil
 	}})
 	var private *service.PrivateApps
 	if e.PrivateRelays != nil {
@@ -418,9 +427,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return d.Runtime.NodeTotals(ctx)
 	})
 	deps := httpapi.Deps{
-		Apps:            r.Apps,
-		Projects:        service.NewProjectService(store, store, store, appNodes, adminTools),
-		Nodes:           r.Nodes,
+		Apps:     r.Apps,
+		Projects: service.NewProjectService(store, store, store, appNodes, adminTools),
+		Nodes:    r.Nodes,
+		LocalImages: func(ctx context.Context, id string) (domain.LocalImageInventory, error) {
+			return nodes.LocalImages(ctx, appNodes, e.LinkedImages, id)
+		},
 		Security:        service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, private, ctx.Done()),

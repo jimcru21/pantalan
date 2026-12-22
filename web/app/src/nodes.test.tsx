@@ -14,6 +14,90 @@ const nodesApi = (nodes: NodeListItem[] = [anAppNode()]) => ({
 });
 
 describe("the Nodes page", () => {
+  it("opens the selected Node's Local images and shows all tags, sizes and blocking reasons", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    const { user } = renderApp("/nodes", {
+      api: {
+        ...nodesApi([
+          anAppNode(),
+          anAddedNode({ id: "a1", name: "extra-app", role: "app" }),
+          anAddedNode(),
+        ]),
+        "GET /api/v1/nodes/b1/images": () =>
+          json({
+            node_name: "build-1",
+            images: [
+              {
+                id,
+                tags: ["worker:latest", "worker:stable"],
+                size_bytes: 32 * 2 ** 20,
+                blocked_by: "container",
+              },
+              {
+                id: `sha256:${"b".repeat(64)}`,
+                tags: [],
+                size_bytes: 1024,
+                blocked_by: "deployment",
+              },
+              { id: `sha256:${"c".repeat(64)}`, tags: ["base:latest"], size_bytes: 0 },
+            ],
+          }),
+      },
+    });
+
+    expect(await screen.findByRole("link", { name: "Images on node-1" })).toHaveAttribute(
+      "href",
+      "/nodes/node/images",
+    );
+    expect(screen.getByRole("link", { name: "Images on extra-app" })).toHaveAttribute(
+      "href",
+      "/nodes/a1/images",
+    );
+    screen.getByRole("link", { name: "Images on build-1" }).focus();
+    await user.keyboard("{Enter}");
+
+    const table = await screen.findByRole("table", { name: "Local images" });
+    const [used, needed, eligible] = within(table).getAllByRole("row").slice(1);
+    expect(used).toHaveTextContent(id);
+    expect(used).toHaveTextContent("worker:latest");
+    expect(used).toHaveTextContent("worker:stable");
+    expect(used).toHaveTextContent("32.0 MiB");
+    expect(used).toHaveTextContent("Referenced by a container");
+    expect(needed).toHaveTextContent("Untagged");
+    expect(needed).toHaveTextContent("Needed by a Deployment");
+    expect(eligible).toHaveTextContent("Eligible");
+    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("distinguishes an unreachable Node and a Docker read error from an empty inventory", async () => {
+    let status = 503;
+    const { user } = renderApp("/nodes/a1/images", {
+      api: {
+        "GET /api/v1/nodes/a1/images": () =>
+          status === 200
+            ? json({ node_name: "extra-app", images: [] })
+            : json(
+                { error: status === 503 ? "Node can't be reached" : "internal error" },
+                { status },
+              ),
+      },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Node can't be reached");
+    expect(screen.queryByText("No Local images on this Node.")).not.toBeInTheDocument();
+    status = 500;
+    await user.click(screen.getByRole("button", { name: "Try again now" }));
+    expect(await screen.findByText(/Pantalan answered “internal error”/)).toHaveTextContent(
+      "Couldn't read Local images",
+    );
+    expect(screen.queryByText("No Local images on this Node.")).not.toBeInTheDocument();
+
+    status = 200;
+    await user.click(screen.getByRole("button", { name: "Try again now" }));
+    expect(await screen.findByText("No Local images on this Node.")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("lists the Node Pantalan is installed on with its role, status and current CPU, memory and disk", async () => {
     renderApp("/nodes", { api: nodesApi([anAppNode({ public_ip: "203.0.113.10" })]) });
 
@@ -29,6 +113,7 @@ describe("the Nodes page", () => {
       "CPU 30%",
       "Memory 75%6.0 of 8.0 GiB",
       "Disks25.0 GiB free of 100.0 GiB on /var/lib/docker30.0 GiB free of 40.0 GiB on /",
+      "Images",
     ]);
     expect(within(rows[0]!).queryByRole("button")).not.toBeInTheDocument();
     expect(within(rows[0]!).getByRole("link", { name: "node-1" })).toHaveAttribute("href", "/");
@@ -110,6 +195,7 @@ describe("the Nodes page", () => {
       "CPU 50%",
       "Memory 25%1.0 of 4.0 GiB",
       "Disks5.0 GiB free of 100.0 GiB on /",
+      "Images",
     ]);
     expect(unreachable).toHaveTextContent(
       "Pantalan can't read this Node.Its Node agent isn't connected",
@@ -166,7 +252,10 @@ describe("the Nodes page", () => {
     expect(within(row).getByText("Setting up")).toBeInTheDocument();
     expect(within(row).getByText("named by its hostname once set up")).toBeInTheDocument();
     expect(row).toHaveTextContent("Being set up. Open it to follow the setup log.");
-    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expect(within(row).getByRole("link", { name: "Images on 10.0.0.5" })).toHaveAttribute(
+      "href",
+      "/nodes/b1/images",
+    );
     expect(within(row).getByRole("link", { name: "10.0.0.5" })).toHaveAttribute(
       "href",
       "/nodes/b1/setup",

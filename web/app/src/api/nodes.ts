@@ -6,6 +6,7 @@ import { retryUnlessAnswered } from "@/api/apps";
 import type {
   DockerProtectionChange,
   Firewall,
+  LocalImageInventory,
   Node,
   NodeCapacity,
   PortRule,
@@ -84,6 +85,15 @@ export function useNodeDetail(nodeId: string) {
       retry: false,
     }),
   );
+}
+
+export function useNodeImages(nodeId: string) {
+  return useQuery({
+    queryKey: ["nodes", nodeId, "images"],
+    queryFn: ({ signal }) => request<LocalImageInventory>(nodePaths.images(nodeId), { signal }),
+    refetchOnWindowFocus: "always",
+    retry: false,
+  });
 }
 
 /**

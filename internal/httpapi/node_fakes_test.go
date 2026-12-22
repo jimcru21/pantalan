@@ -148,6 +148,25 @@ func (d *fakeDocker) Images(context.Context, string) ([]nodeinfo.Image, error) {
 	return d.images, nil
 }
 
+func (d *fakeDocker) ReadLocalImages(context.Context) (service.DockerInventory, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.down != nil {
+		return service.DockerInventory{}, d.down
+	}
+	if d.listErr != nil {
+		return service.DockerInventory{}, d.listErr
+	}
+	out := service.DockerInventory{Used: map[string]bool{}}
+	for _, image := range d.images {
+		out.Images = append(out.Images, service.DockerImage{ID: image.ID, RepoTags: image.RepoTags, Size: image.Size})
+	}
+	for _, c := range d.summary.Containers {
+		out.Used[c.ImageID] = true
+	}
+	return out, nil
+}
+
 func (d *fakeDocker) Version(context.Context, string) (nodeinfo.DockerVersion, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

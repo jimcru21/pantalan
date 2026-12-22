@@ -56,6 +56,9 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 			}
 		}
 		logBuildMode(req, "App Node", name)
+		if req.Node.Added() {
+			req.turns.staged = b.nodes.turns.needImage(domain.FirstNodeID, req.Image)
+		}
 		return b.local.Build(ctx, req)
 	}
 	name := n.Name
@@ -130,7 +133,11 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	}
 	fmt.Fprintf(req.Logs, "==> pulling %s\n", what)
 	start, before := time.Now(), received.Load()
-	if _, err := req.Runtime.Pull(ctx, addr+"/"+req.Image, RegistryLogin{}, req.Image, req.Logs); err != nil {
+	ref := addr + "/" + req.Image
+	release := b.nodes.turns.needImage(req.Node.ID, ref)
+	_, err := req.Runtime.Pull(ctx, ref, RegistryLogin{}, req.Image, req.Logs)
+	release()
+	if err != nil {
 		return fmt.Errorf("pull %s: %w", what, err)
 	}
 	fmt.Fprintf(req.Logs, "==> pulling %s took %s: %s\n", what,

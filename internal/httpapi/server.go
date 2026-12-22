@@ -5,6 +5,7 @@
 package httpapi
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -21,7 +22,8 @@ type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
-	Nodes *service.NodeService
+	Nodes       *service.NodeService
+	LocalImages func(context.Context, string) (domain.LocalImageInventory, error)
 	// Security reads and changes each Node's Firewall and SSH settings.
 	Security *service.NodeSecurity
 	// NodeSetup adds Build Nodes over SSH.
@@ -102,6 +104,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}/setup/stream", h.streamNodeSetup)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
+	api.HandleFunc("GET /api/v1/nodes/{id}/images", h.localImages)
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("GET /api/v1/nodes/{id}/capacity", h.nodeCapacity)
