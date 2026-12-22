@@ -18,8 +18,8 @@ import { Link, Outlet, useLocation, useNavigate, useNavigation } from "react-rou
 import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
-import { NotificationBell } from "@/notifications/NotificationBell";
 import { Release } from "@/components/release";
+import { NotificationBell } from "@/notifications/NotificationBell";
 import { Connection } from "@/shell/Connection";
 import { PagePending } from "@/shell/Page";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -51,8 +51,7 @@ const nav: { to: string; label: string; icon: LucideIcon; under: string[] }[] = 
 
 /**
  * The frame around every signed-in page: a dark sidebar that collapses to
- * an icon rail (remembered across reloads), then the page. The sidebar
- * also holds Notifications, so there is no bar above the page. Below the small
+ * an icon rail (remembered across reloads), then the page. Below the small
  * breakpoint it is always the rail, so a phone has room for the page.
  */
 export function Shell({ pageKey }: { pageKey: (pathname: string) => string }) {
@@ -126,11 +125,6 @@ export function Shell({ pageKey }: { pageKey: (pathname: string) => string }) {
               </Link>
             </RailTip>
           ))}
-          <NotificationBell
-            className={navItem}
-            collapsed={collapsed}
-            label={<Label collapsed={collapsed}>Notifications</Label>}
-          />
         </nav>
         <div className="mt-auto grid gap-0.5 border-t border-sidebar-border p-2">
           <Connection collapsed={collapsed} />
@@ -208,7 +202,10 @@ export function Shell({ pageKey }: { pageKey: (pathname: string) => string }) {
           )}
         </div>
       </aside>
-      <div className="min-w-0">
+      <div className="relative min-w-0">
+        <div className="absolute end-6 top-5 max-sm:end-4">
+          <NotificationBell />
+        </div>
         {loadingPage && <PagePending mainId={mainId} />}
         <div hidden={loadingPage}>
           <Outlet />

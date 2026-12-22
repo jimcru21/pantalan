@@ -40,6 +40,19 @@ func TestTheNotificationStreamSignalsNotificationsMarkedSeen(t *testing.T) {
 	wantChanged(t, es)
 }
 
+func TestTheNotificationStreamSignalsClearedNotifications(t *testing.T) {
+	s := newSeam(t)
+	s.failDeployment(s.createApp("web"), "boom")
+	session := s.signedIn()
+	es := s.stream(notificationStream, withSession(session))
+
+	if got := s.do(http.MethodPost, "/api/v1/notifications/clear", seenBody(s.listNotifications()), withSession(session)); got.status != http.StatusNoContent {
+		t.Fatalf("POST clear = %d %q, want 204", got.status, got.body)
+	}
+
+	wantChanged(t, es)
+}
+
 func TestTheNotificationStreamSendsNothingForARepeatDroppedByTheHourlyLimit(t *testing.T) {
 	s := newSeam(t)
 	app := s.createApp("web")

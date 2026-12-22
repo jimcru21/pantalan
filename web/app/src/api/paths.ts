@@ -205,6 +205,8 @@ export const notificationPaths = {
   unseen: `${notifications}/unseen`,
   /** POST: mark the shown ones seen. */
   seen: `${notifications}/seen`,
+  /** POST: clear the named Notifications. */
+  clear: `${notifications}/clear`,
   /** GET a Server-Sent Event stream: a NotificationsChanged event each time they change. */
   stream: `${notifications}/stream`,
   /** GET the Notification Webhook's host, PUT its URL ("" turns it off). */

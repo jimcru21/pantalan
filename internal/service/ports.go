@@ -305,6 +305,7 @@ type NotificationRepository interface {
 	ListNotifications(ctx context.Context) ([]domain.Notification, error)
 	CountUnseenNotifications(ctx context.Context) (int, error)
 	MarkNotificationsSeen(ctx context.Context, ids []string) error
+	ClearNotifications(ctx context.Context, ids []string) error
 	// NotificationWebhook returns the Notification Webhook's URL, "" when
 	// none is set; SetNotificationWebhook saves it, "" removing it.
 	NotificationWebhook(ctx context.Context) (string, error)

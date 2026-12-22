@@ -202,6 +202,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/notifications", h.listNotifications)
 	api.HandleFunc("GET /api/v1/notifications/unseen", h.unseenNotifications)
 	api.HandleFunc("POST /api/v1/notifications/seen", h.markNotificationsSeen)
+	api.HandleFunc("POST /api/v1/notifications/clear", h.clearNotifications)
 	api.HandleFunc("GET /api/v1/notifications/stream", h.streamNotifications)
 	api.HandleFunc("GET /api/v1/notifications/webhook", h.notificationWebhook)
 	api.HandleFunc("PUT /api/v1/notifications/webhook", h.setNotificationWebhook)
