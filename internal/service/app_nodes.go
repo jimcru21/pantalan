@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -130,7 +129,7 @@ func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
 		nodes:       deps.Nodes,
-		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, routed: map[string]bool{}, publicIP: deps.PublicIP, Certificates: deps.Certificates, projectStream: deps.ProjectStream},
+		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, publicIP: deps.PublicIP, Certificates: deps.Certificates, projectStream: deps.ProjectStream},
 		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
@@ -218,10 +217,7 @@ type localNode struct {
 	health        HealthChecker
 	router        Router
 	projectStream ProjectStream
-	// routed is the hostnames the latest table has routes for: the ones
-	// ServeDomains may remove.
-	routed   map[string]bool
-	publicIP interface{ IP() string }
+	publicIP      interface{ IP() string }
 	Certificates
 }
 
@@ -256,30 +252,10 @@ func (n localNode) PublicIP(context.Context) string {
 	return n.publicIP.IP()
 }
 
-// ServeDomains sets every route and redirect of table, then removes those
-// of the table before that aren't in it. Any other route on the proxy
-// stays: the Dashboard Domain's is there too, and is never in a table.
-// The Certificates aren't the table's here: CertificateService serves them.
+// ServeDomains replaces the App routes. CertificateService serves the
+// Certificates on this Node.
 func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
-	routed := map[string]bool{}
-	for _, d := range table {
-		switch {
-		case d.Upstream != "":
-			n.router.SetRoute(d.Hostname, d.AppID, d.Upstream)
-		case d.RedirectTo != "":
-			n.router.SetRedirect(d.Hostname, d.RedirectTo)
-		default:
-			continue
-		}
-		routed[d.Hostname] = true
-	}
-	for hostname := range n.routed {
-		if !routed[hostname] {
-			n.router.RemoveRoute(hostname)
-		}
-	}
-	clear(n.routed)
-	maps.Copy(n.routed, routed)
+	n.router.SetAppRoutes(table)
 	return nil
 }
 

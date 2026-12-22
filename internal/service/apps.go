@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -78,10 +79,10 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 // defaults as Create apply; a blank registry password keeps the saved
 // one, and a blank username removes both) and returns the App. Its ID,
 // creation time, env vars and Domains stay as they are, and no
-// Deployment starts: the settings take effect on the next one, but for
-// the Project and the Internal name. A new Project or Internal name
-// moves the live container at once (see Deployer.Reconnect).
-func (s *AppService) Update(ctx context.Context, id string, settings domain.App) (domain.App, error) {
+// Deployment starts. The Project and the Internal name change at once
+// (see Deployer.Reconnect). RateLimit is only replaced when setRateLimit
+// is true.
+func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool) (domain.App, error) {
 	s.settings.Lock()
 	defer s.settings.Unlock()
 
@@ -97,6 +98,14 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 		settings.RegistryPassword = ""
 	} else if settings.RegistryPassword == "" {
 		settings.RegistryPassword = before.RegistryPassword
+	}
+	if !setRateLimit {
+		settings.RateLimit = before.RateLimit
+	}
+	settings.RateLimitRevision = before.RateLimitRevision
+	policyChanged := !reflect.DeepEqual(before.RateLimit, settings.RateLimit)
+	if policyChanged {
+		settings.RateLimitRevision++
 	}
 	if err := settings.Validate(); err != nil {
 		return domain.App{}, err
@@ -124,6 +133,9 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App)
 	}
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
+	}
+	if policyChanged {
+		s.serving.rateLimitChanged(ctx, settings)
 	}
 	return s.Get(ctx, id)
 }

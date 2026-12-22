@@ -484,6 +484,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { databases.WatchOutOfMemory(ctx) },
 		func() { deployer.WatchOutOfMemory(ctx) },
 		func() { deployer.RunMoveRetirements(ctx) },
+		func() { serving.RunRouteRetries(ctx) },
 		func() { service.WatchNodeStatus(ctx, nodeWatch, e.NodeTicks) },
 		func() { usage.Run(ctx, e.UsageTicks) },
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },

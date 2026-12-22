@@ -55,7 +55,7 @@ func TestPlainHTTPOnAHostWithACertificateGets308ToHTTPSKeepingThePathAndQuery(t 
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"shop.example.test": true}.has)
-	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "shop.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -78,7 +78,7 @@ func TestAHostServesPlainHTTPUntilItsCertificateAppearsThenRedirectsToHTTPS(t *t
 	defer backend.Close()
 	certs := certificates{}
 	p := proxy.New(slog.New(slog.DiscardHandler), certs.has)
-	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "shop.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -96,7 +96,7 @@ func TestHTTPSOnAHostWithACertificateIsServed(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"shop.example.test": true}.has)
-	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "shop.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()}})
 	front := httptest.NewTLSServer(p)
 	defer front.Close()
 
@@ -107,9 +107,11 @@ func TestHTTPSOnAHostWithACertificateIsServed(t *testing.T) {
 
 func TestARedirectTargetsHTTPSOnlyWhenTheTargetHasACertificateInOneHop(t *testing.T) {
 	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"secure.example.test": true, "www.secure.example.test": true}.has)
-	p.SetRedirect("secure.example.test", "www.secure.example.test")
-	p.SetRedirect("plain.example.test", "www.plain.example.test")
-	p.SetRedirect("www.secure.example.test", "WWW.Plain.example.test")
+	p.SetAppRoutes([]service.NodeDomain{
+		{Hostname: "secure.example.test", RedirectTo: "www.secure.example.test"},
+		{Hostname: "plain.example.test", RedirectTo: "www.plain.example.test"},
+		{Hostname: "www.secure.example.test", RedirectTo: "WWW.Plain.example.test"},
+	})
 	httpFront := httptest.NewServer(p)
 	defer httpFront.Close()
 	httpsFront := httptest.NewTLSServer(p)
@@ -136,7 +138,7 @@ func TestProxyRoutesByHostAndPreservesHostHeader(t *testing.T) {
 	defer backend.Close()
 
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("App.Example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "App.Example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()}})
 
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://app.example.test:8080/", nil))
@@ -160,7 +162,7 @@ func TestAnAppSeesHTTPSAsTheForwardedSchemeOfARequestOverHTTPS(t *testing.T) {
 	}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()}})
 	front := httptest.NewTLSServer(p)
 	defer front.Close()
 
@@ -187,7 +189,7 @@ func headersSeen(t *testing.T, source string, sent map[string]string) http.Heade
 	}))
 	defer backend.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()}})
 	req := httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil)
 	req.RemoteAddr = source
 	for k, v := range sent {
@@ -274,7 +276,7 @@ func TestARequestFromCloudflareWithoutCFConnectingIPIsUnchanged(t *testing.T) {
 
 func TestARedirectAnswers308ToTheTargetKeepingThePathAndQuery(t *testing.T) {
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRedirect("Example.test", "www.example.test")
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "Example.test", RedirectTo: "www.example.test"}})
 
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://example.TEST:8080/cart/items?id=7&q=a+b", nil))
@@ -285,11 +287,11 @@ func TestARedirectAnswers308ToTheTargetKeepingThePathAndQuery(t *testing.T) {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
 
-	p.RemoveRoute("example.test")
+	p.SetAppRoutes(nil)
 	rec = httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
 	if rec.Code != http.StatusNotFound {
-		t.Errorf("status after RemoveRoute = %d, want 404", rec.Code)
+		t.Errorf("status after clearing App routes = %d, want 404", rec.Code)
 	}
 }
 
@@ -303,18 +305,22 @@ func TestTrafficIsCountedPerAppAcrossItsDomainsAndRedirectsAddNothing(t *testing
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer other.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), certificates{"secure.example.test": true}.has)
-	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRoute("www.shop.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRoute("secure.example.test", "app1", strings.TrimPrefix(backend.URL, "http://"))
-	p.SetRedirect("old.example.test", "shop.example.test")
-	p.SetRoute("blog.example.test", "app2", strings.TrimPrefix(other.URL, "http://"))
+	table := []service.NodeDomain{
+		{Hostname: "shop.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()},
+		{Hostname: "www.shop.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()},
+		{Hostname: "secure.example.test", AppID: "app1", Upstream: backend.Listener.Addr().String()},
+		{Hostname: "old.example.test", RedirectTo: "shop.example.test"},
+		{Hostname: "blog.example.test", AppID: "app2", Upstream: other.Listener.Addr().String()},
+	}
+	p.SetAppRoutes(table)
 	front := httptest.NewServer(p)
 	defer front.Close()
 
 	get(t, front.Client(), front.URL+"/", "shop.example.test")
 	get(t, front.Client(), front.URL+"/fail", "www.shop.example.test")
 	// A new Deployment mid-minute: the same App, a new upstream.
-	p.SetRoute("shop.example.test", "app1", strings.TrimPrefix(other.URL, "http://"))
+	table[0].Upstream = other.Listener.Addr().String()
+	p.SetAppRoutes(table)
 	get(t, front.Client(), front.URL+"/", "shop.example.test")
 	get(t, front.Client(), front.URL+"/", "old.example.test")    // a redirecting Domain
 	get(t, front.Client(), front.URL+"/", "secure.example.test") // plain HTTP sent to HTTPS
@@ -341,7 +347,7 @@ func TestAnUnreachableAppCountsAsA5xx(t *testing.T) {
 	gone.Close()
 	var logs bytes.Buffer
 	p := proxy.New(slog.New(slog.NewTextHandler(&logs, nil)), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(gone.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: gone.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -363,7 +369,7 @@ func TestAVisitorWhoLeavesBeforeTheAppAnswersCountsAsARequestNotAnError(t *testi
 	defer app.Close()
 	var logs bytes.Buffer
 	p := proxy.New(slog.New(slog.NewTextHandler(&logs, nil)), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: app.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -396,7 +402,7 @@ func TestAnAppThatDropsTheConnectionCountsAsA5xxAndIsLogged(t *testing.T) {
 	defer app.Close()
 	var logs bytes.Buffer
 	p := proxy.New(slog.New(slog.NewTextHandler(&logs, nil)), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: app.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -450,7 +456,7 @@ func TestConcurrentRequestsReuseConnectionsToTheAppAcrossARouteReplacement(t *te
 	const clients, rounds = 20, 10
 	for round := range rounds {
 		// Each round, a new Deployment to the same upstream replaces the route.
-		p.SetRoute("app.example.test", "app1", upstream)
+		p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: upstream}})
 		var wg sync.WaitGroup
 		for range clients {
 			wg.Go(func() {
@@ -492,7 +498,7 @@ func TestAnAppsCompressedResponseReachesTheVisitorUnchanged(t *testing.T) {
 	}))
 	defer app.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: app.Listener.Addr().String()}})
 
 	rec := httptest.NewRecorder() // a visitor sending no Accept-Encoding
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://app.example.test/", nil))
@@ -520,7 +526,7 @@ func TestAStreamReachesTheVisitorAsTheAppFlushesIt(t *testing.T) {
 	}))
 	defer app.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: app.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -553,7 +559,7 @@ func TestAWebSocketPassesThroughBothWays(t *testing.T) {
 	}))
 	defer app.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: app.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 
@@ -584,7 +590,7 @@ func TestALongDownloadReachesTheVisitorWhole(t *testing.T) {
 	}))
 	defer app.Close()
 	p := proxy.New(slog.New(slog.DiscardHandler), noCertificates)
-	p.SetRoute("app.example.test", "app1", strings.TrimPrefix(app.URL, "http://"))
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.example.test", AppID: "app1", Upstream: app.Listener.Addr().String()}})
 	front := httptest.NewServer(p)
 	defer front.Close()
 

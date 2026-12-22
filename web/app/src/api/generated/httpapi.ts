@@ -38,6 +38,10 @@ export interface AppSettings {
    */
   cpu_limit?: number /* float64 */;
   memory_limit_mb?: number /* int64 */;
+  /**
+   * Omit to keep the policy, send null to disable, or send an object to enable.
+   */
+  rate_limit?: Partial<domain.AppRateLimit> | null;
 }
 /**
  * CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -58,6 +62,7 @@ export interface CreateAppRequest {
   docker_context?: string;
   build_stage?: string;
   env?: { [key: string]: string};
+  rate_limit?: Partial<domain.AppRateLimit> | null;
 }
 
 //////////

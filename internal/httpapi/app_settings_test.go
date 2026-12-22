@@ -40,6 +40,59 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	}
 }
 
+func TestAppRateLimitSettings(t *testing.T) {
+	s := newSeam(t)
+	base := `{"project_id":"` + s.project() + `","name":"shop","repo_url":"https://example.test/shop.git"`
+	token := withToken(adminToken)
+	assertPolicy := func(r response, status int, want map[string]any) {
+		t.Helper()
+		if r.status != status {
+			t.Fatalf("status = %d, want %d: %s", r.status, status, r.body)
+		}
+		policy := field(t, r, "rate_limit")
+		if want == nil {
+			if policy != nil {
+				t.Fatalf("unexpected rate limit: %v", policy)
+			}
+			return
+		}
+		got, ok := policy.(map[string]any)
+		if !ok || len(got) != len(want) || got["requests_per_second"] != want["requests_per_second"] || got["burst"] != want["burst"] {
+			t.Fatalf("rate limit = %v, want %v", policy, want)
+		}
+	}
+	created := s.do(http.MethodPost, "/api/v1/apps", base+`}`, token)
+	assertPolicy(created, http.StatusCreated, nil)
+	path := "/api/v1/apps/" + field(t, created, "id").(string)
+	put := func(extra string) response { return s.do(http.MethodPut, path, base+extra+`}`, token) }
+	for _, tc := range []struct {
+		extra       string
+		rate, burst float64
+	}{
+		{`,"rate_limit":{}`, 20, 60},
+		{`,"rate_limit":{"burst":3}`, 20, 3},
+		{`,"rate_limit":{"requests_per_second":7}`, 7, 60},
+		{`,"rate_limit":{"requests_per_second":7,"burst":3}`, 7, 3},
+		{"", 7, 3},
+	} {
+		want := map[string]any{"requests_per_second": tc.rate, "burst": tc.burst}
+		assertPolicy(put(tc.extra), http.StatusOK, want)
+		assertPolicy(s.get(path, token), http.StatusOK, want)
+	}
+	for _, value := range []string{`false`, `[]`, `{"requests_per_second":0}`, `{"burst":-1}`, `{"burst":1.5}`, `{"burst":null}`, `{"burst":null,"burst":0}`, `{"burst":"2"}`, `{"burst":9223372036854775808}`, `{"unknown":1}`} {
+		if got := put(`,"rate_limit":` + value); got.status != http.StatusBadRequest {
+			t.Fatalf("PUT rate_limit %s = %d %s, want 400", value, got.status, got.body)
+		}
+		assertPolicy(s.get(path, token), http.StatusOK, map[string]any{"requests_per_second": 7.0, "burst": 3.0})
+	}
+	assertPolicy(put(`,"rate_limit":null`), http.StatusOK, nil)
+	assertPolicy(s.get(path, token), http.StatusOK, nil)
+
+	created = s.do(http.MethodPost, "/api/v1/apps", `{"project_id":"`+s.project()+`","name":"blog","repo_url":"https://example.test/blog.git","rate_limit":{"burst":5}}`, token)
+	assertPolicy(created, http.StatusCreated, map[string]any{"requests_per_second": 20.0, "burst": 5.0})
+	assertPolicy(s.get("/api/v1/apps/"+field(t, created, "id").(string), token), http.StatusOK, map[string]any{"requests_per_second": 20.0, "burst": 5.0})
+}
+
 func TestACreatedAppDefaultsToBranchMainAndADockerfile(t *testing.T) {
 	s := newSeam(t)
 

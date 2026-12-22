@@ -29,6 +29,10 @@ type Proxy struct {
 	https     func(host string) bool
 	mu        sync.RWMutex
 	routes    map[string]route // by lowercased host
+	limits    map[string]*appLimiter
+	clientCap int
+	rejectMu  sync.Mutex
+	rejected  map[string]uint64 // pending log windows, independent of policy changes
 	// traffic is each App's counts since the last TakeTraffic.
 	trafficMu sync.Mutex
 	traffic   map[string]*counter
@@ -43,6 +47,7 @@ type route struct {
 	proxy     *httputil.ReverseProxy
 	redirect  string
 	dashboard bool
+	limiter   *appLimiter
 }
 
 // New asks https, at each request, whether a lowercased host has a
@@ -57,16 +62,60 @@ func New(log *slog.Logger, https func(host string) bool) *Proxy {
 	// Without it, a visitor sending no Accept-Encoding would get the
 	// App's gzip unpacked by the proxy, losing its Content-Length.
 	t.DisableCompression = true
-	return &Proxy{log: log, transport: t, https: https, routes: map[string]route{}, traffic: map[string]*counter{}}
+	return &Proxy{log: log, transport: t, https: https, routes: map[string]route{},
+		clientCap: 4096, traffic: map[string]*counter{}}
 }
 
-// SetRoute sends requests for host to upstream (host:port), counting
-// them as the Traffic of the App with ID app. Replacing a route is
-// atomic, so in-flight requests finish on the old upstream and new ones
-// go to the new one.
-func (p *Proxy) SetRoute(host, app, upstream string) {
+// SetAppRoutes replaces the public App routes as one snapshot. In-flight
+// requests keep their old route; unchanged policies keep their budgets.
+func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	routes := make(map[string]route, len(table))
+	var limits map[string]*appLimiter
+	for host, rt := range p.routes {
+		if rt.dashboard {
+			routes[host] = rt
+		}
+	}
+	for _, d := range table {
+		host := strings.ToLower(d.Hostname)
+		switch {
+		case d.Upstream != "":
+			rp := p.routes[host].proxy
+			if rp == nil || p.routes[host].upstream != d.Upstream {
+				rp = p.reverseProxy(d.Upstream)
+			}
+			var limit *appLimiter
+			if policy := d.RateLimit; policy != nil && policy.RequestsPerSecond > 0 && policy.Burst > 0 {
+				limit = limits[d.AppID]
+				if limit == nil {
+					limit = p.limits[d.AppID]
+					if limit == nil || limit.policy != *policy || limit.revision != d.RateLimitRevision {
+						limit = &appLimiter{policy: *policy, revision: d.RateLimitRevision}
+					}
+					if limits == nil {
+						limits = make(map[string]*appLimiter)
+					}
+					limits[d.AppID] = limit
+				}
+			}
+			routes[host] = route{app: d.AppID, upstream: d.Upstream, proxy: rp, limiter: limit}
+		case d.RedirectTo != "":
+			routes[host] = route{redirect: d.RedirectTo}
+		}
+	}
+	for app, old := range p.limits {
+		if limits[app] != old {
+			old.retire()
+		}
+	}
+	p.routes, p.limits = routes, limits
+}
+
+func (p *Proxy) reverseProxy(upstream string) *httputil.ReverseProxy {
 	target := &url.URL{Scheme: "http", Host: upstream}
-	rp := &httputil.ReverseProxy{
+	return &httputil.ReverseProxy{
 		Transport:  p.transport,
 		BufferPool: copyBuffers,
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -85,18 +134,6 @@ func (p *Proxy) SetRoute(host, app, upstream string) {
 			http.Error(w, "bad gateway", http.StatusBadGateway)
 		},
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.routes[strings.ToLower(host)] = route{app: app, upstream: upstream, proxy: rp}
-}
-
-// SetRedirect answers requests for host with a 308 to the same path and
-// query on target, over https when target has a Certificate and http
-// otherwise, replacing any route host had.
-func (p *Proxy) SetRedirect(host, target string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.routes[strings.ToLower(host)] = route{redirect: target}
 }
 
 // ServeDashboard serves the Dashboard at host over HTTPS; plain HTTP
@@ -107,12 +144,13 @@ func (p *Proxy) ServeDashboard(host string) {
 	p.routes[strings.ToLower(host)] = route{dashboard: true}
 }
 
-// RemoveRoute removes host's route, whether it proxies, redirects or
-// serves the Dashboard.
+// RemoveRoute stops serving the Dashboard at host.
 func (p *Proxy) RemoveRoute(host string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.routes, strings.ToLower(host))
+	if host = strings.ToLower(host); p.routes[host].dashboard {
+		delete(p.routes, host)
+	}
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +192,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// No HSTS: a staging Certificate, or going back to none, would
 		// lock browsers out.
 		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
+		return
+	}
+	if rt.limiter != nil && !rt.limiter.allow(clientIP(r), p.clientCap) {
+		p.recordRejection(rt.app)
+		// With a positive integer rate, the next token is at most one second away.
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return
 	}
 	start := time.Now()

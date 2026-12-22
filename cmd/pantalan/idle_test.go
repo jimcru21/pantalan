@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/proxy"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // shortIdleTimeout lowers idleTimeout for one test.
@@ -59,7 +60,7 @@ func proxyTo(t *testing.T, app http.Handler) string {
 	upstream := httptest.NewServer(app)
 	t.Cleanup(upstream.Close)
 	p := proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
-	p.SetRoute("app.test", "app", upstream.Listener.Addr().String())
+	p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.test", AppID: "app", Upstream: upstream.Listener.Addr().String()}})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

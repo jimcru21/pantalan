@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -32,6 +35,8 @@ type AppSettings struct {
 	// take effect on the next Deployment, and only an update sets them.
 	CPULimit      *float64 `json:"cpu_limit,omitempty"`
 	MemoryLimitMB *int64   `json:"memory_limit_mb,omitempty"`
+	// Omit to keep the policy, send null to disable, or send an object to enable.
+	RateLimit json.RawMessage `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
 }
 
 // CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -51,9 +56,14 @@ type CreateAppRequest struct {
 	DockerContext    string            `json:"docker_context,omitempty"`
 	BuildStage       string            `json:"build_stage,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
+	RateLimit        json.RawMessage   `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
 }
 
-func (s AppSettings) app() domain.App {
+func (s AppSettings) app() (domain.App, error) {
+	policy, err := appRateLimit(s.RateLimit)
+	if err != nil {
+		return domain.App{}, err
+	}
 	return domain.App{
 		ProjectID: s.ProjectID,
 		Name:      s.Name,
@@ -72,19 +82,41 @@ func (s AppSettings) app() domain.App {
 
 		CPULimit:      s.CPULimit,
 		MemoryLimitMB: s.MemoryLimitMB,
-	}
+		RateLimit:     policy,
+	}, nil
 }
 
 // CreateAppRequest spells the settings out rather than embedding
 // AppSettings, so a decode error names "port", not "AppSettings.port".
-func (c CreateAppRequest) app() domain.App {
-	app := AppSettings{
+func (c CreateAppRequest) app() (domain.App, error) {
+	app, err := (AppSettings{
 		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType, Image: c.Image,
 		RegistryUsername: c.RegistryUsername, RegistryPassword: c.RegistryPassword,
 		Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
-	}.app()
+		RateLimit: c.RateLimit,
+	}).app()
 	app.NodeID, app.Env = c.NodeID, c.Env
-	return app
+	return app, err
+}
+
+func appRateLimit(raw json.RawMessage) (*domain.AppRateLimit, error) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, nil
+	}
+	rate, burst := 20, 60
+	input := struct {
+		RequestsPerSecond *int `json:"requests_per_second"`
+		Burst             *int `json:"burst"`
+	}{&rate, &burst}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		return nil, domain.InvalidField("rate_limit", fmt.Sprintf("invalid rate_limit: %v", err))
+	}
+	if input.RequestsPerSecond == nil || input.Burst == nil {
+		return nil, domain.InvalidField("rate_limit", "requests_per_second and burst must be positive integers")
+	}
+	return &domain.AppRateLimit{RequestsPerSecond: *input.RequestsPerSecond, Burst: *input.Burst}, nil
 }
 
 func (h *handler) createApp(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +125,12 @@ func (h *handler) createApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.Create(r.Context(), req.app())
+	settings, err := req.app()
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	app, err := h.deps.Apps.Create(r.Context(), settings)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -108,7 +145,12 @@ func (h *handler) updateApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), req.app())
+	settings, err := req.app()
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), settings, req.RateLimit != nil)
 	if err != nil {
 		h.writeError(w, err)
 		return

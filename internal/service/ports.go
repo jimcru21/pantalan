@@ -223,11 +223,13 @@ type NodeLink interface {
 // live there or it is off; and gets its Certificate from Authority,
 // AuthorityNone when it gets none.
 type NodeDomain struct {
-	Hostname   string
-	AppID      string
-	Upstream   string
-	RedirectTo string
-	Authority  domain.CertificateAuthority
+	Hostname          string
+	AppID             string
+	Upstream          string
+	RedirectTo        string
+	Authority         domain.CertificateAuthority
+	RateLimit         *domain.AppRateLimit `json:",omitempty"`
+	RateLimitRevision int64                `json:",omitempty"`
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over
@@ -568,13 +570,9 @@ type HealthChecker interface {
 }
 
 type Router interface {
-	// SetRoute sends host's requests to upstream, counting them as the
-	// Traffic of the App with ID app.
-	SetRoute(host, app, upstream string)
-	// SetRedirect answers host with a 308 to the same path and query on
-	// target, replacing any route host had.
-	SetRedirect(host, target string)
-	// RemoveRoute removes host's route, whether it proxies or redirects.
+	// SetAppRoutes replaces the public App routes without changing the Dashboard.
+	SetAppRoutes(table []NodeDomain)
+	// RemoveRoute removes the Dashboard Domain's route.
 	RemoveRoute(host string)
 	// ServeDashboard serves the Dashboard at host, the Dashboard Domain:
 	// over HTTPS, and plain HTTP with a 308 to HTTPS. RemoveRoute stops it.

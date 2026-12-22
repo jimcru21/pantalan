@@ -400,8 +400,21 @@ func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
 
 type fakeRouter struct{ routes map[string]string }
 
-func (r *fakeRouter) SetRoute(host, _, upstream string)     { r.routes[host] = upstream }
-func (r *fakeRouter) SetRedirect(host, target string)       { r.routes[host] = "redirect:" + target }
+func (r *fakeRouter) SetAppRoutes(table []service.NodeDomain) {
+	for host, target := range r.routes {
+		if target != "dashboard" {
+			delete(r.routes, host)
+		}
+	}
+	for _, d := range table {
+		switch {
+		case d.Upstream != "":
+			r.routes[d.Hostname] = d.Upstream
+		case d.RedirectTo != "":
+			r.routes[d.Hostname] = "redirect:" + d.RedirectTo
+		}
+	}
+}
 func (r *fakeRouter) RemoveRoute(host string)               { delete(r.routes, host) }
 func (r *fakeRouter) ServeDashboard(host string)            { r.routes[host] = "dashboard" }
 func (*fakeRouter) TakeTraffic() map[string]service.Traffic { return nil }
