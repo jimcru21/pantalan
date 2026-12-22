@@ -38,7 +38,6 @@ type PrivateApps struct {
 	store PrivateAppStore
 	nodes *AppNodes
 	log   *slog.Logger
-	local sync.Map // Node ID -> *sync.Mutex
 
 	// Changing Project must not leave a stream open or permit a new one to
 	// connect to the App's old loopback address while Docker moves it.
@@ -102,13 +101,8 @@ func (p *PrivateApps) refresh(ctx context.Context, node, project string) error {
 }
 
 func (p *PrivateApps) prepare(ctx context.Context, node, project string, verify bool) error {
-	state, ok := p.local.Load(node)
-	if !ok {
-		state, _ = p.local.LoadOrStore(node, new(sync.Mutex))
-	}
-	mu := state.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	unlock := p.nodes.lockPrivateBridges(node)
+	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

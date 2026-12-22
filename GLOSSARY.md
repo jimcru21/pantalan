@@ -216,6 +216,9 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Domain**'s DNS record can't be kept pointing at its **Public IP** through the **Cloudflare Connection**, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or an automatic **Upgrade** fails. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
+**Cleared Notification**:
+A **Notification** the **Admin** removed from the Dashboard, not one they merely saw. Clearing a **Notification** doesn't resolve the failure or recall a message sent to the **Notification Webhook**.
+
 **Notification Webhook**:
 The one URL every **Notification** is sent to, whichever **Node** it is about, set by the **Admin**. Pantalan shapes each message for Discord or Slack when the URL is theirs, and sends plain JSON otherwise.
 _Avoid_: Target, channel, notifier, hook

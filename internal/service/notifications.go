@@ -110,8 +110,20 @@ func (s *NotificationService) MarkSeen(ctx context.Context, ids []string) error 
 	return nil
 }
 
+// Clear removes only the named Notifications; it does not reset repeat limits.
+func (s *NotificationService) Clear(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := s.repo.ClearNotifications(ctx, ids); err != nil {
+		return err
+	}
+	s.changes.signal()
+	return nil
+}
+
 // Changes subscribes to the Notifications changing: one is recorded, or
-// some are marked seen. The channel holds one waiting signal; more while
+// some are marked seen or cleared. The channel holds one waiting signal; more while
 // it waits are dropped, since they mean the same. stop unsubscribes.
 func (s *NotificationService) Changes() (changed <-chan struct{}, stop func()) {
 	return s.changes.subscribe()

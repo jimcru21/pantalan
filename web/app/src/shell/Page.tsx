@@ -44,8 +44,9 @@ export function Page({
   tabs?: ReactNode;
   children?: ReactNode;
 }) {
+  // Leave room for the shell's bell, which stays mounted across page loads.
   const heading = (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 pe-44 max-sm:pe-14">
       {up && (
         <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
           <span aria-hidden>← </span>
@@ -55,7 +56,7 @@ export function Page({
       {crumbs && <Breadcrumb crumbs={crumbs} current={title ?? "…"} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className={cn("text-xl font-semibold", mono && "font-mono")}>
+          <h1 className={cn("min-w-0 text-xl font-semibold wrap-anywhere", mono && "font-mono")}>
             {title ?? (
               <>
                 <span aria-hidden className="text-muted-foreground">

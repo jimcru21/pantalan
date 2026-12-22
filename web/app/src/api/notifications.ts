@@ -1,12 +1,13 @@
 // The Notifications (under /api/v1/notifications): the list, the count of
 // unseen ones for the bell, the stream that says when either changed,
-// marking the shown ones seen, and the Notification Webhook.
+// marking the shown ones seen, clearing them, and the Notification Webhook.
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import type { Notification } from "@/api/generated/domain";
 import {
   NotificationsChanged,
+  type ClearNotifications,
   type NotificationWebhook,
   type NotificationWebhookURL,
   type SeenNotifications,
@@ -88,6 +89,23 @@ function useMarkNotificationsSeen() {
         json: { ids } satisfies SeenNotifications,
       }),
     onSuccess: () => client.invalidateQueries({ queryKey: keys.unseen }),
+  });
+}
+
+export function useClearNotifications() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: string[]) =>
+      request<void>(notificationPaths.clear, {
+        method: "POST",
+        json: { ids } satisfies ClearNotifications,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: keys.list, exact: true }),
+        client.invalidateQueries({ queryKey: keys.unseen }),
+      ]);
+    },
   });
 }
 

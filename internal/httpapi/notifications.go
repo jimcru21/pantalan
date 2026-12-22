@@ -74,6 +74,25 @@ func (h *handler) markNotificationsSeen(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ClearNotifications is the body of POST /api/v1/notifications/clear:
+// the ids of the Notifications to remove from the Dashboard.
+type ClearNotifications struct {
+	IDs []string `json:"ids"`
+}
+
+func (h *handler) clearNotifications(w http.ResponseWriter, r *http.Request) {
+	var req ClearNotifications
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Notifications.Clear(r.Context(), req.IDs); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // NotificationWebhook is the body of GET and PUT
 // /api/v1/notifications/webhook: the Notification Webhook's host, "" when
 // none is set. Its URL is never answered: it carries a token.

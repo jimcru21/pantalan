@@ -5,6 +5,7 @@ package installtest
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"strings"
 	"testing"
@@ -279,7 +280,9 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		for _, app := range []string{outsiderApp, isolatedRemote} {
 			a.api(t, "DELETE", "/api/v1/apps/"+app, "")
 		}
-		a.api(t, "DELETE", "/api/v1/projects/"+isolated, "")
+		if status, body := api(t, a, "DELETE", "/api/v1/projects/"+isolated); status != http.StatusNoContent {
+			t.Fatalf("delete empty Project = %d %s, want 204", status, body)
+		}
 		for _, node := range []Node{a, b} {
 			if networks := sh(t, node, "docker network ls -q --filter label=pantalan.project="+isolated); networks != "" {
 				t.Errorf("deleted Project still has networks on %s", node.Addr())

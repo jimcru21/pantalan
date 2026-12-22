@@ -265,6 +265,9 @@ func (s *UpgradeService) upgradeAutomatically(ctx context.Context, check Release
 	if !on {
 		return
 	}
+	// The runner may have finished during the release check. Consume its
+	// result before replacing the marker for the next request.
+	s.ReadAutomaticUpgrade(ctx)
 	// Before the request: the runner's result must start after it.
 	marker := filepath.Join(s.dataDir, automaticUpgradeFile)
 	if err := os.WriteFile(marker, []byte(s.now().UTC().Format(time.RFC3339Nano)), 0o600); err != nil {

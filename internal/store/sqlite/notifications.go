@@ -78,6 +78,15 @@ func (s *Store) MarkNotificationsSeen(ctx context.Context, ids []string) error {
 	return err
 }
 
+func (s *Store) ClearNotifications(ctx context.Context, ids []string) error {
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM notifications WHERE id IN (SELECT value FROM json_each(?))`, string(list))
+	return err
+}
+
 func (s *Store) NotificationWebhook(ctx context.Context) (string, error) {
 	var url string
 	err := s.db.QueryRowContext(ctx, `SELECT url FROM notification_webhook`).Scan(&url)

@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -461,8 +462,22 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 	s := newSeam(t)
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
+	checking, resume := make(chan struct{}), make(chan struct{})
+	checks := 0
+	s.github.beforeLatest = func(ctx context.Context) {
+		checks++
+		if checks == 2 {
+			close(checking)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+		}
+	}
 	tick(s.releaseTicks)
+	<-checking
 	s.runnerEnds(false)
+	close(resume)
 
 	tick(s.releaseTicks)
 

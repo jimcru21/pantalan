@@ -932,6 +932,13 @@ export interface SeenNotifications {
   ids: string[];
 }
 /**
+ * ClearNotifications is the body of POST /api/v1/notifications/clear:
+ * the ids of the Notifications to remove from the Dashboard.
+ */
+export interface ClearNotifications {
+  ids: string[];
+}
+/**
  * NotificationWebhook is the body of GET and PUT
  * /api/v1/notifications/webhook: the Notification Webhook's host, "" when
  * none is set. Its URL is never answered: it carries a token.

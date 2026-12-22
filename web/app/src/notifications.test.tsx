@@ -1,9 +1,11 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
 import { describe, expect, it } from "vitest";
 import * as domain from "@/api/generated/domain";
 import type { Notification } from "@/api/generated/domain";
 import {
   NotificationsChanged,
+  type ClearNotifications,
   type ErrorResponse,
   type LoginInfo,
   type NotificationWebhook,
@@ -38,6 +40,13 @@ function notificationsApi(kept: Notification[]): Api {
     "POST /api/v1/notifications/seen": async (request) => {
       const { ids } = (await request.clone().json()) as SeenNotifications;
       for (const n of kept) if (ids.includes(n.id)) n.seen = true;
+      return status(204);
+    },
+    "POST /api/v1/notifications/clear": async (request) => {
+      const { ids } = (await request.json()) as ClearNotifications;
+      for (let i = kept.length - 1; i >= 0; i--) {
+        if (ids.includes(kept[i]!.id)) kept.splice(i, 1);
+      }
       return status(204);
     },
     ...webhookApi(),
@@ -76,7 +85,7 @@ function webhookApi(host = ""): Api {
 }
 
 describe("the bell", () => {
-  it("counts the unseen Notifications in the sidebar, after its label", async () => {
+  it("counts unseen Notifications in the page header and not in the sidebar", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -85,11 +94,7 @@ describe("the bell", () => {
     });
 
     const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
-    expect(
-      within(screen.getByRole("navigation", { name: "Dashboard" })).getByRole("button", {
-        name: "Notifications, 2 unseen",
-      }),
-    ).toBe(bell);
+    expect(screen.getByRole("complementary")).not.toContainElement(bell);
     expect(bell).toHaveTextContent(/^Notifications2$/);
     expect(screen.queryByRole("banner")).not.toBeInTheDocument();
   });
@@ -325,7 +330,7 @@ describe("the Notifications panel", () => {
 
     expect(
       await within(panel).findByText(
-        "No Notifications yet. Pantalan tells you here when something fails while you aren't watching.",
+        "No Notifications. Pantalan tells you here when something fails while you aren't watching.",
       ),
     ).toBeInTheDocument();
   });
@@ -354,17 +359,76 @@ describe("the Notifications panel", () => {
     const panel = await screen.findByRole("dialog", { name: "Notifications" });
     await within(panel).findByRole("link", { name: "Open storefront" });
     const visited: string[] = [];
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       await user.tab();
       visited.push(document.activeElement?.textContent ?? "");
     }
-    expect(visited).toEqual(["Open storefront", "All notifications"]);
+    expect(visited).toEqual(["Open storefront", "Clear", "All notifications"]);
 
     await user.keyboard("{Escape}");
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument(),
     );
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Notifications/ }));
+  });
+});
+
+describe("clearing Notifications", () => {
+  it("clears one from the bell and keeps it cleared on the Notifications page", async () => {
+    const n = aNotification();
+    const { user } = renderApp("/", { api: { ...overviewApi(), ...notificationsApi([n]) } });
+    await user.click(await screen.findByRole("button", { name: /^Notifications/ }));
+    const panel = await screen.findByRole("dialog", { name: "Notifications" });
+    await user.click(
+      await within(panel).findByRole("button", { name: `Clear Notification: ${n.message}` }),
+    );
+    expect(await within(panel).findByText(/^No Notifications\./)).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("link", { name: "All notifications" }));
+    expect(await screen.findByText("No Notifications.")).toBeInTheDocument();
+  });
+
+  it("lets an agent clear one on the page only with approval", async () => {
+    const n = aNotification();
+    const other = aNotification({ id: "n2", message: "Another failure" });
+    let approved = false;
+    const agent = createAgent({ allow: (step) => !step.confirm || approved });
+    renderApp("/notifications", { api: notificationsApi([n, other]) });
+    const label = `Clear Notification: ${n.message}`;
+    await screen.findByRole("button", { name: label });
+
+    const action = { steps: [{ ref: label, action: "press" }] };
+    expect((await agent.act(action)).ok).toBe(false);
+    expect(screen.getByText(n.message)).toBeInTheDocument();
+
+    approved = true;
+    const result = await agent.act(action);
+    expect(result.ok, result.error?.message).toBe(true);
+    await waitFor(() => expect(screen.queryByText(n.message)).not.toBeInTheDocument());
+    expect(screen.getByText(other.message)).toBeInTheDocument();
+  });
+
+  it("doesn't clear on Cancel and keeps arrivals after Clear all was opened", async () => {
+    const stream = "/api/v1/notifications/stream";
+    const kept = [aNotification(), aNotification({ id: "n2", message: "Another failure" })];
+    const { user, eventSources } = renderApp("/notifications", { api: notificationsApi(kept) });
+    const bulk = await screen.findByRole("button", { name: "Clear all" });
+    const original = kept[0]!.message;
+    await user.click(bulk);
+    const dialog = () => screen.getByRole("dialog", { name: "Clear all shown Notifications?" });
+    await user.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText(original)).toBeInTheDocument();
+    expect(bulk).toHaveFocus();
+
+    await user.click(bulk);
+    const incoming = aNotification({ id: "n3", message: "New failure" });
+    kept.unshift(incoming);
+    act(() => eventSources.latest(stream)!.emit("", { type: NotificationsChanged }));
+    await screen.findByText(incoming.message);
+    await user.click(within(dialog()).getByRole("button", { name: "Clear all shown" }));
+    await waitFor(() => expect(screen.queryByText(original)).not.toBeInTheDocument());
+    expect(screen.queryByText("Another failure")).not.toBeInTheDocument();
+    expect(screen.getByText(incoming.message)).toBeInTheDocument();
   });
 });
 
@@ -589,7 +653,7 @@ describe("the Notifications page", () => {
   it("says so when there are none", async () => {
     renderApp("/notifications", { api: notificationsApi([]) });
 
-    expect(await screen.findByText("No Notifications yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No Notifications.")).toBeInTheDocument();
   });
 });
 
@@ -603,7 +667,7 @@ describe("the Notification Webhook form", () => {
   it("is on the Notifications page, under the Notifications", async () => {
     renderPage(webhookApi());
 
-    expect(await screen.findByText("No Notifications yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No Notifications.")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Notification Webhook" })).toBeInTheDocument();
   });
 

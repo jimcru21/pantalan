@@ -284,7 +284,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` `POST` | `/databases/{id}/backups` | List Backups, or back up now; under `/backups/{backup-id}`: `GET /download`, `DELETE`, `POST /restore`. A Redis Database has none: `409` |
 | `GET` | `/databases/{id}/admin-tool` | Redirect to the Project's pgAdmin or phpMyAdmin (Redis has no admin tool: `409`) on the admin tools' port, which lets in only a signed-in Dashboard session |
 | `GET` `POST` | `/github-connections` | List or make GitHub Connections; `/{id}/repositories` and `/{id}/repositories/{owner}/{repo}/branches` list what one reaches |
-| `GET` | `/notifications` | Notifications, newest first; `/unseen` counts them, `POST /seen` marks them seen, `/stream` follows them live, `/webhook` reads or sets the Notification Webhook |
+| `GET` | `/notifications` | Notifications, newest first; `/unseen` counts them, `POST /seen` marks them seen, `POST /clear` removes the Notifications named in `{"ids":[...]}`, `/stream` follows them live, `/webhook` reads or sets the Notification Webhook |
 | `GET` | `/node` | The Node's health, with Pantalan's own CPU and memory (`host.pantalan`, its cgroup's, or `host.pantalan_error`); `/node/docker` and `/node/events` go deeper |
 | `GET` | `/node/containers` | All containers as an array, or with `?page=` a page, newest first. With paging, `q` searches names, images and IDs; `state=running\|not-running\|trouble` filters by state |
 | `GET` | `/node/images` | All images as an array, or with `?page=` a page, newest first. With paging, `q` searches repository:tags and IDs; `state=unused` shows only unused images, and `sort=size` puts the largest first |

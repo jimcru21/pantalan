@@ -159,12 +159,39 @@ func TestMarkingSeenNeedsAListOfIds(t *testing.T) {
 	}
 }
 
+func TestClearingNotificationsLeavesNewArrivalsAndKeepsTheRepeatLimit(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("web")
+	s.failDeployment(app, "first")
+	shown := s.listNotifications()
+	s.failDeployment(s.createApp("api"), "new arrival")
+
+	for _, body := range []string{`{"ids": "bad"}`, seenBody(shown), seenBody(shown)} {
+		want := http.StatusNoContent
+		if body == `{"ids": "bad"}` {
+			want = http.StatusBadRequest
+		}
+		if got := s.do(http.MethodPost, "/api/v1/notifications/clear", body, withToken(adminToken)); got.status != want {
+			t.Fatalf("POST clear with %s = %d %q, want %d", body, got.status, got.body, want)
+		}
+	}
+	s.clock.advance(time.Minute)
+	s.failDeployment(app, "repeat")
+	if ns := s.listNotifications(); len(ns) != 1 || !strings.Contains(ns[0].Message, "new arrival") {
+		t.Fatalf("Notifications = %+v, want only the newer one", ns)
+	}
+	if got := s.unseen(); got != 1 {
+		t.Errorf("unseen = %v, want 1", got)
+	}
+}
+
 func TestTheNotificationsNeedACredential(t *testing.T) {
 	s := newSeam(t)
 	for _, r := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/notifications"},
 		{http.MethodGet, "/api/v1/notifications/unseen"},
 		{http.MethodPost, "/api/v1/notifications/seen"},
+		{http.MethodPost, "/api/v1/notifications/clear"},
 	} {
 		if got := s.do(r.method, r.path, ""); got.status != http.StatusUnauthorized {
 			t.Errorf("%s %s with no credential = %d, want 401", r.method, r.path, got.status)

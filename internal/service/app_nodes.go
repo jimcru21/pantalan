@@ -93,8 +93,20 @@ type AppNodes struct {
 	addedDocker func(id string) (NodeDocker, error)
 	log         *slog.Logger
 
-	mu   sync.Mutex
-	made map[string]NodeDocker // added App Nodes', by Node ID
+	mu             sync.Mutex
+	made           map[string]NodeDocker // added App Nodes', by Node ID
+	privateBridges sync.Map              // Node ID -> *sync.Mutex
+}
+
+// lockPrivateBridges serializes relay reconciliation with Project bridge removal.
+func (a *AppNodes) lockPrivateBridges(node string) func() {
+	state, ok := a.privateBridges.Load(node)
+	if !ok {
+		state, _ = a.privateBridges.LoadOrStore(node, new(sync.Mutex))
+	}
+	mu := state.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 type AppNodeDeps struct {
