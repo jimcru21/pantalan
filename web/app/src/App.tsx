@@ -41,7 +41,12 @@ const dashboardPages: RouteObject[] = [
     path: nodeInventoryPath.slice(1),
     lazy: loadPage(() => import("@/pages/NodeInventoryPage"), "NodeInventoryPage"),
   },
-  { path: "nodes/:nodeId", lazy: loadPage(() => import("@/pages/NodePage"), "NodePage") },
+  {
+    path: "nodes/:nodeId",
+    handle: "tabbed-page",
+    lazy: loadPage(() => import("@/pages/NodePage"), "NodePage"),
+    children: [{ path: "bans", element: null }],
+  },
   {
     path: "nodes/:nodeId/images",
     lazy: loadPage(() => import("@/pages/NodeImagesPage"), "NodeImagesPage"),
@@ -52,7 +57,10 @@ const dashboardPages: RouteObject[] = [
     path: "security",
     handle: "tabbed-page",
     lazy: loadPage(() => import("@/pages/SecurityPage"), "SecurityPage"),
-    children: [{ path: "ssh", element: null }],
+    children: [
+      { path: "ssh", element: null },
+      { path: "bans", element: null },
+    ],
   },
   { path: "ssh-keys", lazy: loadPage(() => import("@/pages/SSHKeysPage"), "SSHKeysPage") },
   { path: "dns", lazy: loadPage(() => import("@/pages/DNSPage"), "DNSPage") },

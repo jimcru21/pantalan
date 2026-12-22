@@ -55,6 +55,8 @@ type AppNode interface {
 	// ServeDomains has its proxy serve table, all the Domains it serves,
 	// in place of the table before. The caller hands over one at a time.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
+	// SyncAppBans optionally installs a route table only after applying its ban policies.
+	SyncAppBans(ctx context.Context, change AppBanSync) (map[string]domain.AppBanReport, appBanSession, error)
 	// Certificates are its own (ADR 0006): requested, held and forgotten
 	// there.
 	Certificates
@@ -162,6 +164,19 @@ func (a *AppNodes) PublicIP(ctx context.Context, id string) string {
 	return a.adapter(id).PublicIP(ctx)
 }
 
+type appBanSession struct {
+	link      NodeLink
+	reachable bool
+}
+
+func (a *AppNodes) banSession(id string) appBanSession {
+	if domain.IsFirstNode(id) {
+		return appBanSession{reachable: true}
+	}
+	link, err := a.nodes.link(id)
+	return appBanSession{link: link, reachable: err == nil}
+}
+
 // awaitDocker is Docker once the added App Node's Node agent is connected
 // and runs Pantalan's version; see NodeService.awaitAgent.
 func (a *AppNodes) awaitDocker(ctx context.Context, id string, logs io.Writer) (domain.Node, NodeDocker, error) {
@@ -257,6 +272,11 @@ func (n localNode) PublicIP(context.Context) string {
 func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
 	n.router.SetAppRoutes(table)
 	return nil
+}
+
+func (n localNode) SyncAppBans(_ context.Context, change AppBanSync) (map[string]domain.AppBanReport, appBanSession, error) {
+	reports, err := ApplyAppBanSync(n.router, change, n.router.SetAppRoutes)
+	return reports, appBanSession{reachable: true}, err
 }
 
 // linkNode is added App Node id, reached through its Node agent's link
@@ -378,6 +398,21 @@ func (n linkNode) PublicIP(ctx context.Context) string {
 
 func (n linkNode) ServeDomains(ctx context.Context, table []NodeDomain) error {
 	return n.short(ctx, func(ctx context.Context, link NodeLink) error { return link.ServeDomains(ctx, table) })
+}
+
+func (n linkNode) SyncAppBans(ctx context.Context, change AppBanSync) (reports map[string]domain.AppBanReport, session appBanSession, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) error {
+		session = appBanSession{link: link, reachable: true}
+		p, ok := link.(interface {
+			SyncAppBans(context.Context, AppBanSync) (map[string]domain.AppBanReport, error)
+		})
+		if !ok {
+			return ErrAppBanUpgrade
+		}
+		reports, err = p.SyncAppBans(ctx, change)
+		return err
+	})
+	return
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {

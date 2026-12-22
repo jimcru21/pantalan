@@ -41,6 +41,8 @@ type Store interface {
 	service.CloudflareConnections
 	service.BackupDestinations
 	service.ImageCleanupStore
+	service.SSHBanStore
+	service.AppBanStore
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -253,6 +255,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
 	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
+	sshBans, err := service.NewSSHBans(ctx, nodes, e.SSHProtection, store, e.Now)
+	if err != nil {
+		return nil, fmt.Errorf("open shared SSH bans: %w", err)
+	}
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
@@ -294,7 +300,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 	usage.UseAppNodes(appNodes)
-	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
+	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, BanStore: store, Log: log})
+	if err := serving.LoadAppBans(ctx); err != nil {
+		return nil, fmt.Errorf("open shared App IP bans: %w", err)
+	}
 	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, AppNodes: appNodes, Serving: serving, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	serving.Follow(certificates, dns)
@@ -355,6 +364,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// DNS records are taken up; and while it is connected, its Docker's events are heard
 	// for Crashes, and its out-of-memory kills watched.
 	nodes.OnConnect(func(linked context.Context, id string) {
+		sshBans.Wake()
 		deployer.Reached(ctx, id)
 		certificates.Reached(ctx, id)
 		r.spawn(func() { dns.Reached(ctx, id) }) // it waits on Cloudflare
@@ -430,6 +440,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 		return d.Runtime.NodeTotals(ctx)
 	})
+	r.spawn(func() { sshBans.Run(ctx, log) })
+	r.spawn(func() { serving.RunAppBans(ctx) })
 	deps := httpapi.Deps{
 		Apps:         r.Apps,
 		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),
@@ -442,6 +454,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			return nodes.DeleteLocalImage(ctx, appNodes, e.LinkedImages, node, image, tags, nil)
 		},
 		Security:        service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
+		SSHBans:         sshBans,
 		NodeSetup:       nodeSetup,
 		NodeAgents:      e.NodeAgents(nodes, private, ctx.Done()),
 		DashboardPort:   e.DashboardPort,

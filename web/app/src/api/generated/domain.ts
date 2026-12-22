@@ -87,6 +87,7 @@ export interface App {
    * RateLimit applies to public requests on the serving App Node; nil disables it.
    */
   rate_limit?: AppRateLimit;
+  ip_bans: boolean;
   /**
    * OutOfMemoryAt is when the kernel last killed something in its
    * container for running out of memory, while the Admin hasn't
@@ -284,6 +285,27 @@ export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-st
  * Domain is served to browsers through Cloudflare's proxy.
  */
 export const AuthorityCloudflareOriginCA: CertificateAuthority = "cloudflare-origin-ca";
+
+//////////
+// source: app_ban_view.go
+
+export interface AppBanView {
+  app_id: string;
+  app_name: string;
+  ip: string;
+  reason: string;
+  expires_at: string /* RFC 3339 */;
+  origins: { [key: string]: BanOrigin};
+  nodes: { [key: string]: BanStatus};
+  removing: boolean;
+}
+export interface AppBanProtection {
+  app_id: string;
+  app_name: string;
+  node_id: string;
+  status: BanStatus;
+  degraded?: boolean;
+}
 
 //////////
 // source: backup_destination.go
@@ -1259,6 +1281,31 @@ export const MinUploadLimitMB = 2;
 export const MaxUploadLimitMB = 10240;
 
 //////////
+// source: ssh_ban_view.go
+
+export type BanStatus = string;
+export const BanConfirmed: BanStatus = "confirmed";
+export const BanPending: BanStatus = "pending_enforcement";
+export const BanRemoving: BanStatus = "pending_removal";
+export const BanOffline: BanStatus = "unreachable";
+export const BanUpgrade: BanStatus = "upgrade_required";
+export const BanOff: BanStatus = "not_enforcing";
+export interface BanOrigin {
+  node_name: string;
+  started_at: string /* RFC 3339 */;
+  expires_at: string /* RFC 3339 */;
+}
+export interface SharedSSHBan {
+  ip: string;
+  scope: string;
+  reason: string;
+  expires_at: string /* RFC 3339 */;
+  origins: { [key: string]: BanOrigin};
+  nodes: { [key: string]: BanStatus};
+  removing: boolean;
+}
+
+//////////
 // source: ssh_protection.go
 
 export type SSHProtectionState = string;
@@ -1275,6 +1322,9 @@ export interface SSHProtection {
   managed?: boolean;
   ports?: number /* int */[];
   active_bans?: string[];
+  ban_sync?: boolean;
+  legacy_bans?: string[];
+  captured_bans?: { [key: string]: string /* RFC 3339 */};
   problem?: string;
 }
 export type SSHProtectionAction = string;

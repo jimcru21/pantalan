@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useMatch, useNavigate, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import { FirstNodeID, NodeRoleApp, NodeRoleBuild } from "@/api/generated/domain";
 import { type NodeDetail, StatusSettingUp } from "@/api/generated/httpapi";
@@ -11,6 +11,7 @@ import {
   useRenameNode,
   useSetNodePublicIP,
 } from "@/api/nodes";
+import { BansPanel } from "@/components/bans";
 import { Dialog } from "@/components/dialog";
 import { FirewallPanel } from "@/components/firewall";
 import { SSHProtectionPanel } from "@/components/ssh-protection";
@@ -26,6 +27,7 @@ import { Time } from "@/components/time";
 import { StatusDot, UnknownSince } from "@/overview/NodeSummary";
 import { nodeLevels } from "@/components/node-level";
 import { MetaReserve, NotFoundPage, Page } from "@/shell/Page";
+import { Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/nodes", label: "Nodes" };
 
@@ -37,6 +39,8 @@ const toList = { to: "/nodes", label: "Nodes" };
  */
 export function NodePage() {
   const { nodeId = "" } = useParams();
+  const onBans = useMatch("/nodes/:nodeId/bans") !== null;
+  const nodePath = `/nodes/${encodeURIComponent(nodeId)}`;
   const node = useNodeDetail(nodeId);
   const rename = useRenameNode(nodeId);
 
@@ -66,6 +70,15 @@ export function NodePage() {
       mono
       crumbs={[toList]}
       meta={<About node={node.data} title={title} since={staleSince(node)} />}
+      tabs={
+        <Tabs
+          label="Node"
+          tabs={[
+            [nodePath, "Overview"],
+            [`${nodePath}/bans`, "Bans"],
+          ]}
+        />
+      }
       actions={
         <>
           {node.data.status.level === StatusSettingUp ? (
@@ -91,33 +104,42 @@ export function NodePage() {
       }
     >
       <ReadError query={node} what="the Node" every="5 s" />
-      <Arrive>
-        <NodeUsageHistory nodeId={node.data.id} />
-        {node.data.status.level !== StatusSettingUp && (
-          <>
-            <FirewallPanel nodeId={node.data.id} />
-            <SSHProtectionPanel key={node.data.id} nodeId={node.data.id} />
-            <SSHStatusPanel nodeId={node.data.id} />
-          </>
-        )}
-        <section
-          aria-label="Remove this Node"
-          className="rounded-md border border-destructive/30 bg-card shadow-card"
-        >
-          <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
-            Remove this Node
-          </h2>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-              {node.data.role === NodeRoleBuild
-                ? "Builds go back to the App Node, and Pantalan takes"
-                : "Pantalan takes"}{" "}
-              its Node agent off the server.
-            </p>
-            <RemoveNodeButton node={node.data} title={title} />
-          </div>
-        </section>
-      </Arrive>
+      <div
+        hidden={onBans}
+        data-agent-hidden={onBans || undefined}
+        className={onBans ? undefined : "contents"}
+      >
+        <Arrive>
+          <NodeUsageHistory nodeId={node.data.id} />
+          {node.data.status.level !== StatusSettingUp && (
+            <>
+              <FirewallPanel nodeId={node.data.id} />
+              <SSHProtectionPanel key={node.data.id} nodeId={node.data.id} />
+              <SSHStatusPanel nodeId={node.data.id} />
+            </>
+          )}
+          {node.data.id !== FirstNodeID && (
+            <section
+              aria-label="Remove this Node"
+              className="rounded-md border border-destructive/30 bg-card shadow-card"
+            >
+              <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
+                Remove this Node
+              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
+                  {node.data.role === NodeRoleBuild
+                    ? "Builds go back to the App Node, and Pantalan takes"
+                    : "Pantalan takes"}{" "}
+                  its Node agent off the server.
+                </p>
+                <RemoveNodeButton node={node.data} title={title} />
+              </div>
+            </section>
+          )}
+        </Arrive>
+      </div>
+      {onBans && <BansPanel key={nodeId} nodeId={nodeId} />}
     </Page>
   );
 }

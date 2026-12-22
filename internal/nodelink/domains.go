@@ -78,9 +78,14 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	a.dmu.Lock()
 	defer a.dmu.Unlock()
-	if r.Context().Err() != nil {
-		return
+	if r.Context().Err() == nil {
+		a.applyDomains(r, table)
+		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// The caller holds dmu across policy and route installation.
+func (a *Agent) applyDomains(r *http.Request, table []service.NodeDomain) {
 	if a.certs == nil {
 		a.certs = map[string]hostCertificate{}
 	}
@@ -100,7 +105,6 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Context().Err() == nil {
 		a.Proxy.SetAppRoutes(table)
-		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

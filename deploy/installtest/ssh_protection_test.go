@@ -41,6 +41,30 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			out := sh(t, n, "curl --max-time 145 -ksSf -b /tmp/protection-session -X POST https://127.0.0.1:8443"+protectionAPI+"/"+action)
 			return checkProtection(t, n, out, want)
 		}
+		liftShared := func(ip string, state domain.SSHProtectionState) {
+			t.Helper()
+			deadline := time.Now().Add(12 * time.Second)
+			for {
+				r := n.Run(t, Cmd{Script: "curl --max-time 5 -ksS -b /tmp/protection-session -o /dev/null -w '%{http_code}' -X DELETE https://127.0.0.1:8443/api/v1/bans/ssh/" + ip})
+				if strings.TrimSpace(r.Stdout) == "204" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("lift %s: %s\n%s", ip, r.Output(), protectionDiagnostics(t, n))
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			for {
+				got := read(state)
+				if got.ActiveBans != nil && !slices.Contains(got.ActiveBans, ip) {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("lift did not remove %s: %+v\n%s", ip, got, protectionDiagnostics(t, n))
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
 		sh(t, n, "DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends ufw && ufw allow 57433/tcp >/dev/null")
 		firewall := sh(t, n, "ufw status && ufw show added")
 		read(domain.SSHProtectionOff)
@@ -123,9 +147,7 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			t.Fatalf("listener drift should not hide existing bans: %+v", got)
 		}
 		banner(false)
-		if got := change(unban, domain.SSHProtectionUnverified); got.Problem != "" || got.ActiveBans == nil || len(got.ActiveBans) != 0 {
-			t.Fatalf("unban during drift did not confirm an empty list: %+v", got)
-		}
+		liftShared(ip, domain.SSHProtectionUnverified)
 		banner(true)
 		read(domain.SSHProtectionUnverified)
 		sh(t, n, `sed -i '/:2223$/d' /etc/systemd/system/ssh.socket.d/zz-protection-test.conf
@@ -151,9 +173,7 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 		change("disable", domain.SSHProtectionUnverified)
 		sh(t, n, "nft get element inet pantalan_ssh v6 '{ "+ipv6+" }'")
 		sh(t, n, `sed -i '$d' /etc/pantalan-ssh-protection/jail.local`)
-		if got := change("unban/"+ipv6, domain.SSHProtectionOn); got.Problem != "" || len(got.ActiveBans) != 0 {
-			t.Fatalf("IPv6 unban failed: %+v", got)
-		}
+		liftShared(ipv6, domain.SSHProtectionOn)
 		if got := sh(t, n, ipv6Banner); !strings.HasPrefix(got, "SSH-2.0-") {
 			t.Fatalf("unban did not restore SSH over IPv6: %q", got)
 		}
@@ -170,10 +190,7 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			t.Fatalf("active bans after five fresh failures = %v, want [%s]", got.ActiveBans, ip)
 		}
 
-		// Verify real expiry using a shorter duration in the fixture only.
-		if got := change(unban, domain.SSHProtectionOn); got.Problem != "" {
-			t.Fatalf("second unban failed: %+v", got)
-		}
+		liftShared(ip, domain.SSHProtectionOn)
 		for property, changed := range map[string]string{"findtime": "90", "maxretry": "6"} {
 			sh(t, n, ownFail2Ban+"set pantalan-sshd "+property+" "+changed)
 			if got := read(domain.SSHProtectionUnverified); !strings.Contains(got.Problem, "policy") {
@@ -186,17 +203,30 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			sh(t, n, ownFail2Ban+"set pantalan-sshd "+property+" "+restore)
 			read(domain.SSHProtectionOn)
 		}
-		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 4")
+		// Use a fresh address so a previous fleet lift can't affect local expiry.
+		const expiryIP = "2001:db8::a"
+		sh(t, n, "ip -6 addr add "+expiryIP+"/128 dev lo nodad")
+		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 8")
 		if got := read(domain.SSHProtectionUnverified); !strings.Contains(got.Problem, "policy") {
 			t.Fatalf("live bantime drift had no policy explanation: %+v", got)
 		}
-		for range 5 {
-			failOnce()
+		sh(t, n, ownFail2Ban+"set pantalan-sshd banip "+expiryIP)
+		const element = `nft get element inet pantalan_ssh v6 "{ ` + expiryIP + ` }" >/dev/null 2>&1`
+		sh(t, n, `timeout 5 sh -c 'until `+element+`; do sleep .1; done' &&
+			timeout 15 sh -c 'while `+element+`; do sleep .1; done'`)
+		if got := sh(t, n, `timeout 1 bash -c 'head -1 </dev/tcp/`+expiryIP+`/2222'`); !strings.HasPrefix(got, "SSH-2.0-") {
+			t.Fatalf("expiry did not restore SSH over IPv6: %q", got)
 		}
-		banner(false)
-		banner(true)
-		if got := read(domain.SSHProtectionUnverified); len(got.ActiveBans) != 0 || got.ActiveBans == nil {
-			t.Fatalf("expired ban still shown: %+v", got)
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got := read(domain.SSHProtectionUnverified)
+			if got.ActiveBans != nil && len(got.ActiveBans) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("expired ban still shown: %+v\n%s", got, protectionDiagnostics(t, n))
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 
 		sh(t, n, ownFail2Ban+"set pantalan-sshd bantime 600")

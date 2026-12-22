@@ -16,8 +16,21 @@ const projects = "/api/v1/projects";
 
 const nodes = "/api/v1/nodes";
 const node = (nodeId: string) => `${nodes}/${encodeURIComponent(nodeId)}`;
+const sshProtection = (nodeId: string) => `${node(nodeId)}/ssh/protection`;
+
+export const banPaths = {
+  list: "/api/v1/bans",
+  node: (nodeId: string) => `${node(nodeId)}/bans`,
+  liftSharedSSH: (ip: string, nodeId?: string) =>
+    `${nodeId ? `${node(nodeId)}/bans` : "/api/v1/bans"}/ssh/${encodeURIComponent(ip)}`,
+  liftApp: (appId: string, ip: string, nodeId?: string) =>
+    `${nodeId ? `${node(nodeId)}/bans` : "/api/v1/bans"}/apps/${encodeURIComponent(appId)}/${encodeURIComponent(ip)}`,
+  unbanSSH: (nodeId: string, ip: string) =>
+    `${sshProtection(nodeId)}/unban/${encodeURIComponent(ip)}`,
+};
 
 export const nodePaths = {
+  sshProtection,
   /** GET the Nodes list, POST a Node to add. */
   nodes,
   /** GET one Node, DELETE (remove) it. */

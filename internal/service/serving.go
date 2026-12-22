@@ -52,6 +52,8 @@ type Serving struct {
 	// pendingRoutes is the connected Nodes that didn't acknowledge a handover.
 	// Guarded by changing.
 	pendingRoutes map[string]bool
+	bans          domain.AppBanState
+	banReadings   map[string]map[string]appBanReading
 }
 
 // ServingDeps is what Serving routes Domains with.
@@ -60,12 +62,14 @@ type ServingDeps struct {
 	Deployments DeploymentRepository
 	// AppNodes reach the App Node whose proxy serves a Domain.
 	AppNodes *AppNodes
+	BanStore AppBanStore
 	Log      *slog.Logger
 }
 
 func NewServing(deps ServingDeps) *Serving {
 	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
-		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{}}
+		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{},
+		banReadings: make(map[string]map[string]appBanReading)}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving

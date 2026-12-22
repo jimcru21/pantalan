@@ -65,6 +65,10 @@ _Avoid_: SSH port settings, Firewall rules
 **SSH brute-force protection**:
 A **Node**'s temporary block on an address after repeated failed SSH sign-ins from it. It protects SSH, not the **Dashboard** or **Apps**.
 _Avoid_: Firewall, Dashboard login protection
++
++**IP ban**:
++A temporary block Pantalan applies to one client IP for SSH or for one **App**. It records why it was set and the **Node** where it originated; sharing it across Nodes does not widen what it blocks.
++_Avoid_: Firewall rule, global block
 
 ### Apps
 

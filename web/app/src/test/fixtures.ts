@@ -51,6 +51,7 @@ export function anApp(fields: Partial<App> = {}): App {
     build_stage: "",
     cpu_limit: null,
     memory_limit_mb: null,
+    ip_bans: false,
     env_names: [],
     state: "running",
     created_at: "2026-11-01T09:00:00Z",

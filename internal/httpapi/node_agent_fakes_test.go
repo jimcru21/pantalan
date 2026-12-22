@@ -90,19 +90,25 @@ func (fa *fakeNodeAgent) restartProcess() {
 
 // proxied is what the agent's proxy answered.
 type proxied struct {
-	status         int
-	location, body string
+	status                     int
+	location, body, retryAfter string
 }
 
 // request sends GET / for host to the agent's proxy, as a visitor
 // whose DNS points host at its machine does.
 func (fa *fakeNodeAgent) request(host string) proxied {
+	return fa.requestFrom(host, "192.0.2.1:1234")
+}
+
+func (fa *fakeNodeAgent) requestFrom(host, addr string) proxied {
 	fa.mu.Lock()
 	p := fa.proxy
 	fa.mu.Unlock()
 	rec := httptest.NewRecorder()
-	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
-	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String()}
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+	req.RemoteAddr = addr
+	p.ServeHTTP(rec, req)
+	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String(), retryAfter: rec.Header().Get("Retry-After")}
 }
 
 // agentOption changes the agent before it starts.
@@ -216,6 +222,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 		a.Certificates, a.Health = fa.certs, fa.health
 		fa.mu.Lock()
 		fa.proxy = proxy.New(slog.New(slog.DiscardHandler), a.HasCertificate)
+		fa.proxy.PersistAppBans(filepath.Join(machine, "app-bans"))
 		a.Proxy = fa.proxy
 		fa.mu.Unlock()
 		for _, opt := range opts {

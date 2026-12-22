@@ -6,7 +6,6 @@ import {
   SSHProtectionOn,
   SSHProtectionOperator,
   SSHProtectionUnavailable,
-  SSHProtectionUnban,
   SSHProtectionUnverified,
   type SSHProtectionState,
 } from "@/api/generated/domain";
@@ -54,21 +53,13 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
   }
   const action = data?.managed ? SSHProtectionDisable : SSHProtectionEnable;
   const canChange = data?.state === SSHProtectionOff || data?.managed;
-  const unban = change.variables?.action === SSHProtectionUnban ? change.variables.ip : undefined;
   const report = change.data;
-  const lifted =
-    unban && report?.active_bans && !report.problem && !report.active_bans.includes(unban);
   const uncertain = change.isError || report?.state === SSHProtectionUnavailable;
-  const problem = unban
-    ? (report?.problem ??
-      (uncertain
-        ? "Pantalan couldn't verify that the ban was lifted. Check the current bans before trying again."
-        : undefined))
-    : uncertain
-      ? "Pantalan couldn't verify the change. Check this Node’s protection status before trying again."
-      : report?.state === SSHProtectionUnverified
-        ? report.problem
-        : undefined;
+  const problem = uncertain
+    ? "Pantalan couldn't verify the change. Check this Node’s protection status before trying again."
+    : report?.state === SSHProtectionUnverified
+      ? report.problem
+      : undefined;
   const unverified = data?.state === SSHProtectionUnverified;
   const needsCheck =
     unverified ||
@@ -96,12 +87,6 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
             {status.isError && <FormAlert>Couldn’t read SSH protection status.</FormAlert>}
             {data?.problem && data.problem !== problem && <p className="m-0">{data.problem}</p>}
             {problem && <FormAlert>{problem}</FormAlert>}
-            {unverified && !!data.active_bans?.length && (
-              <p className="m-0">
-                Active bans are listed below, but Pantalan hasn’t verified that they cover every
-                active SSH port.
-              </p>
-            )}
             <Button
               variant="small"
               disabled={status.isFetching || change.isPending}
@@ -112,48 +97,11 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
             </Button>
           </div>
         )}
-        {data?.managed && (
-          <div className="w-full">
-            <h3 className="m-0 mb-2 text-sm font-semibold">Active bans</h3>
-            {data.active_bans?.length ? (
-              <ul className="m-0 list-none p-0">
-                {data.active_bans.map((ip) => (
-                  <li
-                    key={ip}
-                    className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline py-2"
-                  >
-                    <span className="font-mono text-code [overflow-wrap:anywhere]">{ip}</span>
-                    <Button
-                      variant="small"
-                      aria-label={`Unban ${ip}`}
-                      aria-busy={change.isPending && unban === ip}
-                      data-agent-confirm={`Lifts the current SSH ban for ${ip} on this Node.`}
-                      disabled={change.isPending}
-                      onClick={() => change.mutate({ action: SSHProtectionUnban, ip })}
-                    >
-                      {change.isPending && unban === ip && <Spinner />}
-                      Unban
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="m-0 text-meta text-muted-foreground">
-                {data.active_bans ? "No active bans." : "Active bans are unavailable."}
-              </p>
-            )}
-          </div>
-        )}
-        {lifted && (
-          <p role="status" className="m-0 text-meta">
-            Ban lifted for <span className="font-mono text-code">{unban}</span>.
-          </p>
-        )}
         {canChange && (
           <Button
             ref={data?.managed ? disableButton : undefined}
             variant={data?.managed ? "danger" : "primary"}
-            aria-busy={change.isPending && !unban}
+            aria-busy={change.isPending}
             data-agent-confirm={
               data?.managed
                 ? undefined
@@ -162,10 +110,10 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
             disabled={change.isPending}
             onClick={() => {
               if (data?.managed) setConfirmDisable(true);
-              else change.mutate({ action });
+              else change.mutate(action);
             }}
           >
-            {change.isPending && !unban && <Spinner />}
+            {change.isPending && <Spinner />}
             {data?.managed ? "Disable protection" : "Enable protection"}
           </Button>
         )}
@@ -198,7 +146,7 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
                   data-agent-confirm="Stops Pantalan’s SSH brute-force protection and clears its active bans."
                   onClick={() => {
                     close();
-                    change.mutate({ action: SSHProtectionDisable });
+                    change.mutate(SSHProtectionDisable);
                   }}
                 >
                   Turn off SSH protection

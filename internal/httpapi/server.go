@@ -28,6 +28,7 @@ type Deps struct {
 	ImageCleanup     *service.ImageCleanupService
 	// Security reads and changes each Node's Firewall and SSH settings.
 	Security *service.NodeSecurity
+	SSHBans  *service.SSHBans
 	// NodeSetup adds Build Nodes over SSH.
 	NodeSetup *service.NodeSetupService
 	// NodeAgents is the Node agents' endpoint (nodelink.Endpoint), served
@@ -99,6 +100,12 @@ func NewHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
 
 	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/bans", h.listBans)
+	api.HandleFunc("GET /api/v1/nodes/{id}/bans", h.nodeBans)
+	api.HandleFunc("DELETE /api/v1/bans/ssh/{ip}", h.liftSharedSSHBan)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}/bans/ssh/{ip}", h.liftSharedSSHBan)
+	api.HandleFunc("DELETE /api/v1/bans/apps/{app}/{ip}", h.liftAppBan)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}/bans/apps/{app}/{ip}", h.liftAppBan)
 	api.HandleFunc("GET /api/v1/nodes", h.listNodes)
 	api.HandleFunc("POST /api/v1/nodes", h.addNode)
 	api.HandleFunc("GET /api/v1/nodes/new", h.newNode)

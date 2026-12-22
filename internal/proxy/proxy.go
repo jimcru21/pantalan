@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -31,6 +32,8 @@ type Proxy struct {
 	routes    map[string]route // by lowercased host
 	limits    map[string]*appLimiter
 	clientCap int
+	bans      map[string]*appBanTracker
+	banDir    string
 	rejectMu  sync.Mutex
 	rejected  map[string]uint64 // pending log windows, independent of policy changes
 	// traffic is each App's counts since the last TakeTraffic.
@@ -48,6 +51,8 @@ type route struct {
 	redirect  string
 	dashboard bool
 	limiter   *appLimiter
+	bans      *appBanTracker
+	banRev    domain.AppBanRevision
 }
 
 // New asks https, at each request, whether a lowercased host has a
@@ -100,7 +105,28 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 					limits[d.AppID] = limit
 				}
 			}
-			routes[host] = route{app: d.AppID, upstream: d.Upstream, proxy: rp, limiter: limit}
+			var bans *appBanTracker
+			if d.IPBanRevision.Enabled() {
+				bans = p.appBans(d.AppID)
+				bans.mu.Lock()
+				prepared := bans.revision == d.IPBanRevision
+				bans.mu.Unlock()
+				if !prepared {
+					continue
+				}
+			} else if tracker := p.bans[d.AppID]; tracker != nil {
+				tracker.mu.Lock()
+				tracker.setRevision(d.IPBanRevision)
+				if tracker.dirty {
+					if err := tracker.save(); err != nil {
+						p.log.Error("clear App IP bans", "app", d.AppID, "err", err)
+					}
+				}
+				tracker.retired = true
+				tracker.mu.Unlock()
+				delete(p.bans, d.AppID)
+			}
+			routes[host] = route{app: d.AppID, upstream: d.Upstream, proxy: rp, limiter: limit, bans: bans, banRev: d.IPBanRevision}
 		case d.RedirectTo != "":
 			routes[host] = route{redirect: d.RedirectTo}
 		}
@@ -108,6 +134,14 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 	for app, old := range p.limits {
 		if limits[app] != old {
 			old.retire()
+		}
+	}
+	for app, tracker := range p.bans {
+		if limits[app] == nil {
+			tracker.mu.Lock()
+			tracker.retired = true
+			tracker.mu.Unlock()
+			delete(p.bans, app)
 		}
 	}
 	p.routes, p.limits = routes, limits
@@ -194,12 +228,25 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
-	if rt.limiter != nil && !rt.limiter.allow(clientIP(r), p.clientCap) {
-		p.recordRejection(rt.app)
-		// With a positive integer rate, the next token is at most one second away.
-		w.Header().Set("Retry-After", "1")
-		http.Error(w, "too many requests", http.StatusTooManyRequests)
-		return
+	if rt.limiter != nil {
+		ip, attributable := clientIP(r)
+		if rt.bans != nil && attributable {
+			if wait := rt.bans.remaining(ip, time.Now(), rt.banRev); wait > 0 {
+				rejectPublicRequest(w, wait)
+				return
+			}
+		}
+		if allowed, tracked := rt.limiter.allow(ip, p.clientCap); !allowed {
+			p.recordRejection(rt.app)
+			wait := time.Second
+			if rt.bans != nil && attributable {
+				if banned := rt.bans.reject(ip, rt.banRev, tracked, p.clientCap); banned > 0 {
+					wait = banned
+				}
+			}
+			rejectPublicRequest(w, wait)
+			return
+		}
 	}
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w, answered: func(status int) { p.count(rt.app, time.Since(start), status) }}

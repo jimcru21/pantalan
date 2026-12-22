@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Check } from "lucide-react";
+import { useId, useRef, useState } from "react";
 import { useUpdateApp, useUpdatingApp } from "@/api/app-mutations";
 import type { App } from "@/api/generated/httpapi";
 import { settingsOf, valuesOf } from "@/apps/AppFields";
@@ -15,19 +17,23 @@ export function RateLimitPanel({ app, offline }: { app: App; offline: boolean })
   const update = useUpdateApp(app.id);
   const busy = useUpdatingApp(app.id);
   const form = useRef<HTMLFormElement>(null);
-  const [draft, setDraft] = useState<({ enabled: boolean } & Record<RateField, string>) | null>(
-    null,
-  );
+  const banDescription = useId();
+  const [draft, setDraft] = useState<
+    ({ enabled: boolean; ip_bans: boolean } & Record<RateField, string>) | null
+  >(null);
   const [invalid, setInvalid] = useState<RateField>();
   const saved = {
     enabled: app.rate_limit != null,
+    ip_bans: app.ip_bans,
     requests_per_second: String(app.rate_limit?.requests_per_second ?? 20),
     burst: String(app.rate_limit?.burst ?? 60),
   };
   const values = draft ?? saved;
   const dirty =
     values.enabled !== saved.enabled ||
-    (values.enabled && fields.some(({ name }) => values[name] !== saved[name]));
+    (values.enabled &&
+      (values.ip_bans !== saved.ip_bans ||
+        fields.some(({ name }) => values[name] !== saved[name])));
 
   function change(patch: Partial<typeof values>) {
     update.reset();
@@ -52,6 +58,7 @@ export function RateLimitPanel({ app, offline }: { app: App; offline: boolean })
     update.mutate(
       {
         ...settingsOf(valuesOf(app)),
+        ip_bans: values.enabled && values.ip_bans,
         rate_limit: values.enabled
           ? { requests_per_second: Number(values.requests_per_second), burst: Number(values.burst) }
           : null,
@@ -112,6 +119,28 @@ export function RateLimitPanel({ app, offline }: { app: App; offline: boolean })
               )}
             </Field>
           ))}
+        </div>
+      )}
+      {values.enabled && (
+        <div className="grid gap-1">
+          <label className="flex w-fit items-center gap-2 text-meta font-medium">
+            <Checkbox
+              checked={values.ip_bans}
+              onCheckedChange={(checked) => change({ ip_bans: checked === true })}
+              aria-describedby={banDescription}
+              className="grid size-4 place-items-center rounded-sm border border-input outline-none focus-visible:ring-2 focus-visible:ring-ring data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
+            >
+              <CheckboxIndicator>
+                <Check className="size-3" aria-hidden="true" />
+              </CheckboxIndicator>
+            </Checkbox>
+            Enable App IP bans
+          </label>
+          <p id={banDescription} className="m-0 max-w-[70ch] text-meta text-muted-foreground">
+            Ban an IP for 10 minutes after 30 rate-limit rejections in one minute. This affects only
+            this App’s public Domains. Turning off IP bans clears them without changing the rate
+            limit.
+          </p>
         </div>
       )}
     </SettingsPanel>

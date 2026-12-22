@@ -65,6 +65,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	app.CPULimit, app.MemoryLimitMB = nil, nil // only an update sets them
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
+	app.IPBanRevision = domain.AppBanRevision(0).WithEnabled(app.IPBans)
 	app.RunState = domain.AppRunning
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
 	app.Volumes = []domain.Volume{} // likewise
@@ -82,7 +83,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 // Deployment starts. The Project and the Internal name change at once
 // (see Deployer.Reconnect). RateLimit is only replaced when setRateLimit
 // is true.
-func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool) (domain.App, error) {
+func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool, ipBans *bool) (domain.App, error) {
 	s.settings.Lock()
 	defer s.settings.Unlock()
 
@@ -102,6 +103,12 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	if !setRateLimit {
 		settings.RateLimit = before.RateLimit
 	}
+	settings.IPBans = before.IPBans && settings.RateLimit != nil
+	if ipBans != nil {
+		settings.IPBans = *ipBans
+	}
+	settings.IPBanRevision = before.IPBanRevision.WithEnabled(settings.IPBans)
+	bansChanged := settings.IPBanRevision != before.IPBanRevision
 	settings.RateLimitRevision = before.RateLimitRevision
 	policyChanged := !reflect.DeepEqual(before.RateLimit, settings.RateLimit)
 	if policyChanged {
@@ -134,7 +141,7 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
-	if policyChanged {
+	if policyChanged || bansChanged {
 		s.serving.rateLimitChanged(ctx, settings)
 	}
 	return s.Get(ctx, id)

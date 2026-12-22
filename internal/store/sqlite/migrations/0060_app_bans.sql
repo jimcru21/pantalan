@@ -1,0 +1,6 @@
+ALTER TABLE apps ADD COLUMN ip_ban_revision INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE app_bans (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state TEXT NOT NULL
+);

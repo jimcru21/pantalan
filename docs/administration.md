@@ -147,6 +147,18 @@ supplies a valid `CF-Connecting-IP`. Once the budget is used, requests get
 `429` with `Retry-After` instead of reaching the App. Redirects, the Dashboard,
 and private requests by Internal name aren't limited.
 
+**Enable App IP bans** is a separate, off-by-default setting under
+**Settings → Rate limit**. Set `"ip_bans": true` to opt in through the API.
+Thirty individually tracked rejections in one minute ban that IP from the
+App's public serving Domains for ten minutes. The triggering request and
+later requests during the ban receive `429` with the remaining wait in
+`Retry-After`. A request without a trustworthy client IP or throttled by
+the shared overflow budget can't start a ban. When IP ban tracking reaches
+capacity, Bans shows a warning; existing bans and rate limiting continue.
+Turning off IP bans clears them without changing the rate limit. Turning
+off rate limiting clears them too. An opted-in App's destination must
+confirm its bans before it can take over, without restarting their expiry.
+
 Each App tracks up to 4,096 client IPs; extra clients share an overflow budget
 until an idle entry is reclaimed. Budgets start fresh when the policy changes,
 the App moves to a new serving App Node, or its proxy restarts. Rejected
@@ -541,7 +553,7 @@ Five matching failures from the same IP in ten minutes trigger a
 ten-minute ban. Pantalan checks OpenSSH's journal and the ban rules for
 the active SSH listeners before reporting **On**. If coverage is unclear,
 choose **Check protection now** to read the current status without
-changing it. Active bans can still be listed when coverage is unverified.
+changing it.
 If the listeners change, disable and re-enable protection to cover the
 new ports.
 
@@ -555,6 +567,31 @@ The Admin Token can read `GET /api/v1/nodes/{id}/ssh/protection`. The
 signed-in Dashboard session. They return the Node's reported state and
 any problem verifying the operation. **Unavailable** is not **Off**:
 check again when the Node reconnects before trying a change again.
+
+## Bans
+
+**Security → Bans** also shows App IP bans, with the App, IP, reason,
+originating Node, expiry, and enforcement status. Unbanning an App IP
+affects only that App, including when you start from a Node's Bans tab.
+For an App ban use `DELETE /api/v1/bans/apps/{app}/{ip}` with a signed-in
+Dashboard session. A pending removal hasn't been confirmed by the Node.
+
+**Security → Bans** shows Pantalan-managed SSH bans across Nodes. A Node's
+**Bans** tab shows just that Node. The bans are local: an SSH ban here
+doesn't block the Dashboard, Apps, or SSH on other Nodes. Pantalan shows
+the originating Node and why it banned the IP, not an estimated expiry.
+An unavailable list is not an empty list. A list can be readable even
+when Pantalan couldn't verify enforcement on all SSH listeners.
+
+Choose **Unban** and confirm to lift only that IP's SSH ban on the named
+Node. An SSH ban for the same IP on another Node stays in place. Pantalan
+doesn't list or lift bans in operator-managed jails.
+
+The Admin Token can read `GET /api/v1/bans` for all Nodes or
+`GET /api/v1/nodes/{id}/bans` for one Node. Both return Node reports;
+an omitted `bans` field means no list was read, not zero bans.
+`POST /api/v1/nodes/{id}/ssh/protection/unban/{ip}` requires a signed-in
+Dashboard session.
 
 ## Firewall
 

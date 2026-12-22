@@ -96,24 +96,45 @@ describe("an added Node's page", () => {
         report = { state: "unavailable" };
         return outcome === "lost reply" ? status(503) : json(report);
       });
-      const { user } = renderApp(`/nodes/${node.id}`, {
+      const { user } = renderApp(`/nodes/${node.id}/bans`, {
         api: {
           ...nodeApi(node),
-          [`GET ${path}`]: () => json(report),
+          [`GET /api/v1/nodes/${node.id}/bans`]: () =>
+            json({
+              nodes: [
+                {
+                  node_id: node.id,
+                  node_name: node.name,
+                  state: report.state,
+                  bans: report.active_bans?.map((ip) => ({
+                    ip,
+                    scope: "ssh",
+                    reason: "Repeated failed SSH sign-ins",
+                    local_only: true,
+                  })),
+                },
+              ],
+              shared: [],
+              apps: [],
+            }),
           [`POST ${path}/unban/${ip}`]: unban,
         },
       });
-      const panel = within(
-        await screen.findByRole("region", { name: "SSH brute-force protection" }),
+      const panel = within(await screen.findByRole("region", { name: "Active bans" }));
+      const name = `Unban ${ip} on ${node.name}`;
+      await user.click(await panel.findByRole("button", { name }));
+      await user.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Lift ban" }),
       );
-      await user.click(await panel.findByRole("button", { name: `Unban ${ip}` }));
       expect(await panel.findByRole("alert")).toHaveTextContent(
         outcome === "refused" ? refusal : "couldn't verify that the ban was lifted",
       );
       expect(panel.queryByText("Ban lifted", { exact: false })).not.toBeInTheDocument();
-      expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
+      expect(panel.queryByRole("button", { name })).not.toBeInTheDocument();
       expect(
-        await panel.findByText(outcome === "refused" ? "No active bans." : "Unavailable"),
+        await panel.findByText(
+          outcome === "refused" ? "No active SSH bans." : "Active SSH bans are unavailable.",
+        ),
       ).toBeVisible();
       expect(unban).toHaveBeenCalledTimes(1);
     },

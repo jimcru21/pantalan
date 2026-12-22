@@ -91,7 +91,16 @@ func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, 
 		// Deployment changes. The old proxy table stays in service.
 		table := serving.table(ctx, live.NodeID)
 		table = slices.DeleteFunc(table, func(entry NodeDomain) bool { return entry.AppID == app.ID })
-		if err := dest.ServeDomains(ctx, appendAppDomains(table, current, liveAt(live))); err != nil {
+		table = appendAppDomains(table, current, liveAt(live))
+		var err error
+		if current.IPBans {
+			// Resume detection on the source if it is still serving, including on rollback.
+			defer serving.handOver(context.WithoutCancel(ctx), before)
+			err = serving.prepareAppBanMove(ctx, current, before, live.NodeID, dest, table)
+		} else {
+			err = dest.ServeDomains(ctx, table)
+		}
+		if err != nil {
 			serving.handOver(context.WithoutCancel(ctx), live.NodeID)
 			return fmt.Errorf("route the App on the destination: %w", err)
 		}
@@ -309,12 +318,22 @@ func (s *Serving) releaseMoveDomains(ctx context.Context, id string, r *moveReti
 	if len(hosts) == len(r.hosts) {
 		return
 	}
+	source := liveAt(r.previous).node
+	if app := s.apps[id]; app.IPBans && len(hosts) == 0 {
+		if err := s.recordBanRetirement(ctx, app, source); err != nil {
+			s.deps.Log.Warn("record retiring App IP ban source", "app", id, "err", err)
+			return
+		}
+	}
 	if err := s.deps.Deployments.SaveMoveRetirement(ctx, r.previous.ID, hosts); err != nil {
 		s.deps.Log.Warn("record DNS cutover", "app", id, "err", err)
 		return
 	}
 	r.hosts = hosts
-	s.handOver(ctx, liveAt(r.previous).node)
+	s.handOver(ctx, source)
+	if app := s.apps[id]; app.IPBans && len(hosts) == 0 {
+		s.handOver(ctx, s.Node(ctx, app))
+	}
 	s.removeMoveSource(ctx, id, r)
 }
 
