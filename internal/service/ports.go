@@ -230,6 +230,7 @@ type NodeDomain struct {
 	Authority         domain.CertificateAuthority
 	RateLimit         *domain.AppRateLimit `json:",omitempty"`
 	RateLimitRevision int64                `json:",omitempty"`
+	IPBanRevision     int64                `json:",omitempty"`
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over

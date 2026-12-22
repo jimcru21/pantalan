@@ -104,6 +104,8 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/nodes/{id}/bans", h.nodeBans)
 	api.HandleFunc("DELETE /api/v1/bans/ssh/{ip}", h.liftSharedSSHBan)
 	api.HandleFunc("DELETE /api/v1/nodes/{id}/bans/ssh/{ip}", h.liftSharedSSHBan)
+	api.HandleFunc("DELETE /api/v1/bans/apps/{app}/{ip}", h.liftAppBan)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}/bans/apps/{app}/{ip}", h.liftAppBan)
 	api.HandleFunc("GET /api/v1/nodes", h.listNodes)
 	api.HandleFunc("POST /api/v1/nodes", h.addNode)
 	api.HandleFunc("GET /api/v1/nodes/new", h.newNode)

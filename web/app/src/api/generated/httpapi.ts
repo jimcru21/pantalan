@@ -42,6 +42,7 @@ export interface AppSettings {
    * Omit to keep the policy, send null to disable, or send an object to enable.
    */
   rate_limit?: Partial<domain.AppRateLimit> | null;
+  ip_bans?: boolean;
 }
 /**
  * CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -63,6 +64,7 @@ export interface CreateAppRequest {
   build_stage?: string;
   env?: { [key: string]: string};
   rate_limit?: Partial<domain.AppRateLimit> | null;
+  ip_bans?: boolean;
 }
 
 //////////
@@ -155,6 +157,8 @@ export interface NodeBans {
 export interface BanList {
   nodes: NodeBans[];
   shared: any /* domain.SharedSSHBan */[];
+  apps: any /* domain.AppBanView */[];
+  app_protection?: any /* domain.AppBanProtection */[];
 }
 export interface IPBan {
   ip: string;

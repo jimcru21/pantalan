@@ -117,6 +117,7 @@ describe("the Security page", () => {
                   },
                 ],
                 shared: [],
+                apps: [],
               }),
         [`POST ${protection}/unban/${encodeURIComponent(ip)}`]: unban,
       },
@@ -143,7 +144,7 @@ describe("the Security page", () => {
     readFails = true;
     await user.click(panel.getByRole("button", { name: "Check bans now" }));
     expect(await panel.findByText("Couldn’t read active bans. Check again.")).toBeVisible();
-    expect(panel.queryByText("No active bans.")).not.toBeInTheDocument();
+    expect(panel.queryByText("No active SSH bans.")).not.toBeInTheDocument();
     readFails = false;
     await user.click(panel.getByRole("button", { name: "Check bans now" }));
     expect(await panel.findByRole("button", { name: "Unban 192.0.2.1 on Origin" })).toBeVisible();

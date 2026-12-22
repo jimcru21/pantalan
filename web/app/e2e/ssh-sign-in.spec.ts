@@ -100,10 +100,10 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
     }),
   );
   await page.route("**/api/v1/bans", (route) =>
-    route.fulfill({ json: { nodes: [origin, other, offline, operator], shared: [] } }),
+    route.fulfill({ json: { nodes: [origin, other, offline, operator], shared: [], apps: [] } }),
   );
   await page.route("**/api/v1/nodes/node/bans", (route) =>
-    route.fulfill({ json: { nodes: [origin], shared: [] } }),
+    route.fulfill({ json: { nodes: [origin], shared: [], apps: [] } }),
   );
   const unbanning = Promise.withResolvers<void>();
   let requests = 0;
@@ -134,9 +134,9 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   await expect(fleet.getByText(ip, { exact: true })).toHaveCount(2);
   await expect(fleet.getByText("SSH · Repeated failed SSH sign-ins · Local only")).toHaveCount(2);
   await expect(fleet.getByText(problem)).toBeVisible();
-  await expect(fleet.getByText("Active bans are unavailable.")).toBeVisible();
+  await expect(fleet.getByText("Active SSH bans are unavailable.")).toBeVisible();
   await expect(fleet.getByText("Operator-managed SSH jail; not listed by Pantalan.")).toBeVisible();
-  await expect(fleet.getByText("No active bans.")).toHaveCount(0);
+  await expect(fleet.getByText("No active SSH bans.")).toHaveCount(0);
   await fleet.getByRole("link", { name: "Origin App Node" }).press("Enter");
 
   await expect(page).toHaveURL("/nodes/node/bans");
@@ -159,7 +159,7 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   await expect(button.getByRole("img", { name: "In progress" })).toBeVisible();
   unbanning.resolve();
   await expect(panel.getByText(`Ban lifted for ${ip} on Origin App Node.`)).toBeVisible();
-  await expect(panel.getByText("No active bans.")).toBeVisible();
+  await expect(panel.getByText("No active SSH bans.")).toBeVisible();
   await expect(panel.getByText(problem)).toBeVisible();
   expect(requests).toBe(1);
 
@@ -202,6 +202,7 @@ test("shows fleet SSH enforcement and queues a keyboard lift from a Node", async
     route.fulfill({
       json: {
         nodes: Object.values(family),
+        apps: [],
         shared: [
           {
             ...ban,
@@ -223,6 +224,7 @@ test("shows fleet SSH enforcement and queues a keyboard lift from a Node", async
     route.fulfill({
       json: {
         nodes: [family.node],
+        apps: [],
         shared: lifted ? [] : [{ ...ban, nodes: { node: "confirmed" } }],
       },
     }),
@@ -243,7 +245,7 @@ test("shows fleet SSH enforcement and queues a keyboard lift from a Node", async
   await expect(panel.getByText("Pending enforcement")).toBeVisible();
   await expect(panel.getByText("Unreachable")).toBeVisible();
   await expect(panel.getByText("Upgrade required", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Active bans are unavailable.")).toBeVisible();
+  await expect(panel.getByText("Active SSH bans are unavailable.")).toBeVisible();
   await expect(panel.locator(`time[datetime="${expiry}"]`)).toHaveCount(2);
   await panel.getByRole("link", { name: family.node.node_name }).press("Enter");
   await expect(page).toHaveURL("/nodes/node/bans");

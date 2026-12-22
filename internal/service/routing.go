@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -65,7 +66,31 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 		return
 	}
 	// As in readApps, ctx may have ended.
-	if err := n.ServeDomains(ctx, s.table(context.WithoutCancel(ctx), node)); err != nil {
+	table := s.table(context.WithoutCancel(ctx), node)
+	var policies map[string]domain.AppBanPolicy
+	for _, d := range table {
+		if d.Upstream != "" && d.IPBanRevision%2 != 0 {
+			if policies == nil {
+				policies = make(map[string]domain.AppBanPolicy)
+			}
+			if _, found := policies[d.AppID]; !found {
+				policies[d.AppID] = s.banPolicy(s.apps[d.AppID], time.Now())
+			}
+		}
+	}
+	if len(policies) > 0 {
+		err = s.syncAppBans(ctx, n, node, AppBanSync{Policies: policies, Domains: &table})
+	}
+	if len(policies) == 0 || errors.Is(err, ErrAppBanUpgrade) {
+		err = n.ServeDomains(ctx, table)
+	} else if err != nil {
+		// Capable proxies omit protected routes whose revision wasn't
+		// installed. An unrelated App doesn't wait on their protection.
+		if routeErr := n.ServeDomains(ctx, table); routeErr != nil {
+			err = errors.Join(err, routeErr)
+		}
+	}
+	if err != nil {
 		s.pendingRoutes[node] = true
 		s.deps.Log.Warn("send an App Node its Domains", "node", node, "err", err)
 	} else {
@@ -114,6 +139,7 @@ func (s *Serving) rateLimitChanged(ctx context.Context, settings domain.App) {
 		return // not routed yet; go-live will read the saved policy
 	}
 	app.RateLimit, app.RateLimitRevision = settings.RateLimit, settings.RateLimitRevision
+	app.IPBans, app.IPBanRevision = settings.IPBans, settings.IPBanRevision
 	s.apps[appID] = app
 	ctx = context.WithoutCancel(ctx)
 	if live, ok := s.route(appID); ok {
@@ -166,6 +192,7 @@ func appendDomain(table []NodeDomain, app domain.App, dom domain.Domain, live li
 	case dom.Serves():
 		nd.Upstream = live.upstream
 		nd.RateLimit, nd.RateLimitRevision = app.RateLimit, app.RateLimitRevision
+		nd.IPBanRevision = app.IPBanRevision
 	default:
 		nd.RedirectTo = dom.RedirectTo
 	}

@@ -43,12 +43,13 @@ func forwardCloudflareClient(r *httputil.ProxyRequest) {
 	}
 }
 
-func clientIP(r *http.Request) netip.Addr {
-	peer, client, _ := cloudflareIdentity(r)
+// clientIP also says whether the rate limit identity can accrue IP bans.
+func clientIP(r *http.Request) (netip.Addr, bool) {
+	peer, client, trusted := cloudflareIdentity(r)
 	if client.IsValid() {
-		return client.Unmap()
+		return client.Unmap(), true
 	}
-	return peer
+	return peer, peer.IsValid() && !trusted
 }
 
 func cloudflareIdentity(r *http.Request) (peer, client netip.Addr, trusted bool) {

@@ -23,6 +23,8 @@ export const banPaths = {
   node: (nodeId: string) => `${node(nodeId)}/bans`,
   liftSharedSSH: (ip: string, nodeId?: string) =>
     `${nodeId ? `${node(nodeId)}/bans` : "/api/v1/bans"}/ssh/${encodeURIComponent(ip)}`,
+  liftApp: (appId: string, ip: string, nodeId?: string) =>
+    `${nodeId ? `${node(nodeId)}/bans` : "/api/v1/bans"}/apps/${encodeURIComponent(appId)}/${encodeURIComponent(ip)}`,
   unbanSSH: (nodeId: string, ip: string) =>
     `${sshProtection(nodeId)}/unban/${encodeURIComponent(ip)}`,
 };

@@ -31,11 +31,18 @@ func proxyRequest(t *testing.T, p *Proxy, url, peer, cf string, want int) {
 }
 
 // inProcessUpstream avoids real network waits in the virtual-time tests.
-type inProcessUpstream struct{ hits atomic.Int32 }
+type inProcessUpstream struct {
+	hits   atomic.Int32
+	status int
+}
 
 func (u *inProcessUpstream) RoundTrip(*http.Request) (*http.Response, error) {
 	u.hits.Add(1)
-	return &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: http.NoBody}, nil
+	status := u.status
+	if status == 0 {
+		status = http.StatusNoContent
+	}
+	return &http.Response{StatusCode: status, Header: make(http.Header), Body: http.NoBody}, nil
 }
 
 type logLines chan string
@@ -115,6 +122,133 @@ func TestRateLimitUsesOnlyTrustedClientIdentity(t *testing.T) {
 		proxyRequest(t, p, url, "173.245.48.1:3", "", 204)
 		proxyRequest(t, p, url, "173.245.48.1:4", "not an IP", 429)
 		proxyRequest(t, p, url, "173.245.48.1:5", "fe80::1%eth0", 429)
+	})
+}
+
+func TestPublicAppBanThresholdAndScope(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New(slog.New(slog.DiscardHandler), func(string) bool { return false })
+		p.transport.RegisterProtocol("http", &inProcessUpstream{})
+		policy := &domain.AppRateLimit{RequestsPerSecond: 1, Burst: 1}
+		table := []service.NodeDomain{
+			{Hostname: "app.test", AppID: "app", Upstream: "127.0.0.1:8080", RateLimit: policy, IPBanRevision: 1},
+			{Hostname: "second.test", AppID: "app", Upstream: "127.0.0.1:8080", RateLimit: policy, IPBanRevision: 1},
+			{Hostname: "other.test", AppID: "other", Upstream: "127.0.0.1:8080", RateLimit: policy},
+			{Hostname: "old.test", AppID: "app", RedirectTo: "app.test"},
+		}
+		if _, err := p.SyncAppBans("app", domain.AppBanPolicy{Revision: 1}); err != nil {
+			t.Fatal(err)
+		}
+		p.SetAppRoutes(table)
+		const peer = "192.0.2.1:1234"
+		retry := func(url, want string) {
+			t.Helper()
+			r := httptest.NewRequest(http.MethodGet, url, nil)
+			r.RemoteAddr = peer
+			w := httptest.NewRecorder()
+			p.ServeHTTP(w, r)
+			if got := w.Header().Get("Retry-After"); w.Code != 429 || got != want {
+				t.Fatalf("%s: status = %d, Retry-After = %q; want 429, %q", url, w.Code, got, want)
+			}
+		}
+		proxyRequest(t, p, "http://app.test/", peer, "", 204)
+		for range 29 {
+			retry("http://app.test/", "1")
+		}
+		retry("http://second.test/", "600")
+		time.Sleep(time.Minute)
+		retry("http://app.test/", "540")
+		proxyRequest(t, p, "http://other.test/", peer, "", 204)
+		proxyRequest(t, p, "http://old.test/", peer, "", 308)
+		time.Sleep(9 * time.Minute)
+		proxyRequest(t, p, "http://second.test/", peer, "", 204)
+	})
+}
+
+func TestAppIPBansRequireIndividualIdentityAndSurviveTrackerPressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New(slog.New(slog.DiscardHandler), func(string) bool { return false })
+		p.transport.RegisterProtocol("http", &inProcessUpstream{})
+		p.clientCap = 2
+		policy := domain.AppBanPolicy{Revision: 1}
+		if _, err := p.SyncAppBans("app", policy); err != nil {
+			t.Fatal(err)
+		}
+		p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.test", AppID: "app", Upstream: "127.0.0.1:8080",
+			RateLimit: &domain.AppRateLimit{RequestsPerSecond: 1, Burst: 1}, IPBanRevision: 1}})
+		hit := func(peer, cf, retry string, status int) {
+			t.Helper()
+			r := httptest.NewRequest(http.MethodGet, "http://app.test/", nil)
+			r.RemoteAddr = peer
+			r.Header.Set("CF-Connecting-IP", cf)
+			w := httptest.NewRecorder()
+			p.ServeHTTP(w, r)
+			if w.Code != status || w.Header().Get("Retry-After") != retry {
+				t.Fatalf("from %s (CF client %q): got %d / %q, want %d / %q", peer, cf, w.Code, w.Header().Get("Retry-After"), status, retry)
+			}
+		}
+		const cfPeer, client = "173.245.48.1:1234", "192.0.2.2"
+		hit(cfPeer, "", "", 204)
+		for range 30 {
+			hit(cfPeer, "invalid", "1", 429)
+		}
+		hit(cfPeer, client, "", 204)
+		for range 29 {
+			hit(cfPeer, client, "1", 429)
+		}
+		hit(cfPeer, client, "600", 429)
+		hit("192.0.2.3:1234", "", "", 204) // shared overflow
+		for range 30 {
+			hit("192.0.2.3:1234", "", "1", 429)
+		}
+		report, err := p.SyncAppBans("app", policy)
+		if err != nil || !report.Degraded {
+			t.Fatalf("tracking pressure wasn't reported: %+v, %v", report, err)
+		}
+		hit("[::ffff:192.0.2.2]:1234", "", "600", 429)
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		p.clientCap = 1 // a live ban fills tracking, even after its rate budget ages out
+		hit("192.0.2.3:1234", "", "", 204)
+		for range 30 {
+			hit("192.0.2.3:1234", "", "1", 429)
+		}
+		hit("192.0.2.2:9876", "", "300", 429)
+	})
+}
+
+func TestAppIPBanWindowCountsOnlyLimiterRejections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New(slog.New(slog.DiscardHandler), func(string) bool { return false })
+		p.transport.RegisterProtocol("http", &inProcessUpstream{status: 429})
+		if _, err := p.SyncAppBans("app", domain.AppBanPolicy{Revision: 1}); err != nil {
+			t.Fatal(err)
+		}
+		p.SetAppRoutes([]service.NodeDomain{{Hostname: "app.test", AppID: "app", Upstream: "127.0.0.1:8080",
+			RateLimit: &domain.AppRateLimit{RequestsPerSecond: 1, Burst: 1}, IPBanRevision: 1}})
+		hit := func(want string) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			p.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://app.test/", nil))
+			if w.Code != 429 || w.Header().Get("Retry-After") != want {
+				t.Fatalf("got %d / %q, want 429 / %q", w.Code, w.Header().Get("Retry-After"), want)
+			}
+		}
+		for range 31 {
+			hit("") // App-generated 429, not a limiter rejection.
+			time.Sleep(time.Second)
+		}
+		hit("")
+		for range 29 {
+			hit("1")
+		}
+		time.Sleep(61 * time.Second)
+		hit("")
+		hit("1")
+		for range 28 {
+			hit("1")
+		}
+		hit("600")
 	})
 }
 

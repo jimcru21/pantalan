@@ -93,6 +93,30 @@ func TestAppRateLimitSettings(t *testing.T) {
 	assertPolicy(s.get("/api/v1/apps/"+field(t, created, "id").(string), token), http.StatusOK, map[string]any{"requests_per_second": 20.0, "burst": 5.0})
 }
 
+func TestAppIPBanSettingsRequireRateLimitingAndStayOptedIn(t *testing.T) {
+	s := newSeam(t)
+	token := withToken(adminToken)
+	base := `{"project_id":"` + s.project() + `","name":"shop","repo_url":"https://example.test/shop.git"`
+	created := s.do(http.MethodPost, "/api/v1/apps", base+`,"rate_limit":{}}`, token)
+	path := "/api/v1/apps/" + field(t, created, "id").(string)
+	want := func(r response, enabled bool) {
+		t.Helper()
+		if got := field(t, r, "ip_bans"); got != enabled {
+			t.Fatalf("ip_bans = %v, want %v: %s", got, enabled, r.body)
+		}
+	}
+	put := func(extra string) response { return s.do(http.MethodPut, path, base+extra+`}`, token) }
+	want(created, false)
+	want(put(`,"ip_bans":true`), true)
+	want(put(""), true)
+	want(s.get(path, token), true)
+	want(put(`,"rate_limit":null`), false)
+	if r := put(`,"ip_bans":true`); r.status != http.StatusBadRequest {
+		t.Fatalf("opt-in without rate limiting = %d: %s", r.status, r.body)
+	}
+	want(put(`,"rate_limit":{}`), false)
+}
+
 func TestACreatedAppDefaultsToBranchMainAndADockerfile(t *testing.T) {
 	s := newSeam(t)
 

@@ -293,6 +293,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+sshStatusPath, a.changeSSH)
 	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
+	mux.HandleFunc("POST "+appBansPath, a.syncAppBans)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
 	mux.HandleFunc("POST "+certificatePath, a.obtain)
 	mux.HandleFunc("GET "+certificatePath, a.held)

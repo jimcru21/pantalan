@@ -55,6 +55,8 @@ type AppNode interface {
 	// ServeDomains has its proxy serve table, all the Domains it serves,
 	// in place of the table before. The caller hands over one at a time.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
+	// SyncAppBans optionally installs a route table only after applying its ban policies.
+	SyncAppBans(ctx context.Context, change AppBanSync) (map[string]domain.AppBanReport, error)
 	// Certificates are its own (ADR 0006): requested, held and forgotten
 	// there.
 	Certificates
@@ -259,6 +261,10 @@ func (n localNode) ServeDomains(_ context.Context, table []NodeDomain) error {
 	return nil
 }
 
+func (n localNode) SyncAppBans(_ context.Context, change AppBanSync) (map[string]domain.AppBanReport, error) {
+	return ApplyAppBanSync(n.router, change, n.router.SetAppRoutes)
+}
+
 // linkNode is added App Node id, reached through its Node agent's link
 // as it is at each call: one made while the Node agent isn't connected
 // fails at once (ErrNotConnected), but for Docker, which is given all the
@@ -378,6 +384,20 @@ func (n linkNode) PublicIP(ctx context.Context) string {
 
 func (n linkNode) ServeDomains(ctx context.Context, table []NodeDomain) error {
 	return n.short(ctx, func(ctx context.Context, link NodeLink) error { return link.ServeDomains(ctx, table) })
+}
+
+func (n linkNode) SyncAppBans(ctx context.Context, change AppBanSync) (reports map[string]domain.AppBanReport, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) error {
+		p, ok := link.(interface {
+			SyncAppBans(context.Context, AppBanSync) (map[string]domain.AppBanReport, error)
+		})
+		if !ok {
+			return ErrAppBanUpgrade
+		}
+		reports, err = p.SyncAppBans(ctx, change)
+		return err
+	})
+	return
 }
 
 func (n linkNode) Obtain(ctx context.Context, hostname string, authority domain.CertificateAuthority) (time.Time, error) {

@@ -22,8 +22,10 @@ type NodeBans struct {
 }
 
 type BanList struct {
-	Nodes  []NodeBans            `json:"nodes"`
-	Shared []domain.SharedSSHBan `json:"shared"`
+	Nodes         []NodeBans                `json:"nodes"`
+	Shared        []domain.SharedSSHBan     `json:"shared"`
+	Apps          []domain.AppBanView       `json:"apps"`
+	AppProtection []domain.AppBanProtection `json:"app_protection,omitempty"`
 }
 
 type IPBan struct {
@@ -62,7 +64,8 @@ func (h *handler) writeBans(w http.ResponseWriter, r *http.Request, filter strin
 		out[i] = h.bansOnNode(ctx, visible[i])
 	})
 	if ctx.Err() == nil {
-		h.writeJSON(w, http.StatusOK, BanList{Nodes: out, Shared: h.deps.SSHBans.List(nodes, filter)})
+		apps, protection := h.deps.Serving.ListAppBans(nodes, filter)
+		h.writeJSON(w, http.StatusOK, BanList{Nodes: out, Shared: h.deps.SSHBans.List(nodes, filter), Apps: apps, AppProtection: protection})
 	}
 }
 
@@ -84,6 +87,30 @@ func (h *handler) liftSharedSSHBan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.deps.SSHBans.Lift(ctx, ip.String()); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handler) liftAppBan(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "" {
+		unauthorized(w)
+		return
+	}
+	ctx := r.Context()
+	if id := r.PathValue("id"); id != "" {
+		if _, err := h.deps.Nodes.Get(ctx, id); err != nil {
+			h.writeError(w, err)
+			return
+		}
+	}
+	ip, err := netip.ParseAddr(r.PathValue("ip"))
+	if err != nil || ip.Zone() != "" {
+		h.writeError(w, fmt.Errorf("%w: an IPv4 or IPv6 address is required", domain.ErrInvalid))
+		return
+	}
+	if err := h.deps.Serving.LiftAppBan(ctx, r.PathValue("app"), ip.Unmap().String()); err != nil {
 		h.writeError(w, err)
 		return
 	}

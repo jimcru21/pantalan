@@ -42,6 +42,7 @@ type Store interface {
 	service.BackupDestinations
 	service.ImageCleanupStore
 	service.SSHBanStore
+	service.AppBanStore
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -299,7 +300,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 	usage.UseAppNodes(appNodes)
-	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, Log: log}) // where each App's Domains are served: routes, Certificates and DNS records follow it
+	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, BanStore: store, Log: log})
+	if err := serving.LoadAppBans(ctx); err != nil {
+		return nil, fmt.Errorf("open shared App IP bans: %w", err)
+	}
 	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, AppNodes: appNodes, Serving: serving, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log})
 	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
 	serving.Follow(certificates, dns)
@@ -437,6 +441,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return d.Runtime.NodeTotals(ctx)
 	})
 	r.spawn(func() { sshBans.Run(ctx, log) })
+	r.spawn(func() { serving.RunAppBans(ctx) })
 	deps := httpapi.Deps{
 		Apps:         r.Apps,
 		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),

@@ -147,6 +147,18 @@ supplies a valid `CF-Connecting-IP`. Once the budget is used, requests get
 `429` with `Retry-After` instead of reaching the App. Redirects, the Dashboard,
 and private requests by Internal name aren't limited.
 
+**Enable App IP bans** is a separate, off-by-default setting under
+**Settings → Rate limit**. Set `"ip_bans": true` to opt in through the API.
+Thirty individually tracked rejections in one minute ban that IP from the
+App's public serving Domains for ten minutes. The triggering request and
+later requests during the ban receive `429` with the remaining wait in
+`Retry-After`. A request without a trustworthy client IP or throttled by
+the shared overflow budget can't start a ban. When IP ban tracking reaches
+capacity, Bans shows a warning; existing bans and rate limiting continue.
+Turning off IP bans clears them without changing the rate limit. Turning
+off rate limiting clears them too. An opted-in App's destination must
+confirm its bans before it can take over, without restarting their expiry.
+
 Each App tracks up to 4,096 client IPs; extra clients share an overflow budget
 until an idle entry is reclaimed. Budgets start fresh when the policy changes,
 the App moves to a new serving App Node, or its proxy restarts. Rejected
@@ -557,6 +569,12 @@ any problem verifying the operation. **Unavailable** is not **Off**:
 check again when the Node reconnects before trying a change again.
 
 ## Bans
+
+**Security → Bans** also shows App IP bans, with the App, IP, reason,
+originating Node, expiry, and enforcement status. Unbanning an App IP
+affects only that App, including when you start from a Node's Bans tab.
+For an App ban use `DELETE /api/v1/bans/apps/{app}/{ip}` with a signed-in
+Dashboard session. A pending removal hasn't been confirmed by the Node.
 
 **Security → Bans** shows Pantalan-managed SSH bans across Nodes. A Node's
 **Bans** tab shows just that Node. The bans are local: an SSH ban here

@@ -100,6 +100,127 @@ async function deployFromDashboard(page: Page, app: string, name: string) {
   return (await response.json()) as Deployment;
 }
 
+test("opts in to App IP bans and lifts a live ban from the Dashboard", async ({
+  page,
+  admin,
+  api,
+}) => {
+  test.setTimeout(90_000);
+  if (!process.env.CI) {
+    const docker = await run("docker", ["version"]).then(
+      () => true,
+      () => false,
+    );
+    test.skip(!docker, "needs docker (try make smoke-docker)");
+  }
+  const name = `app-bans-${randomBytes(4).toString("hex")}`;
+  const hostname = `${name}.test`;
+  const repo = await smokeRepo();
+  let projectId = "";
+  let appId = "";
+  try {
+    const project = await api.post("/api/v1/projects", { data: { name } });
+    expect(project.status(), await project.text()).toBe(201);
+    projectId = ((await project.json()) as Project).id;
+    const created = await api.post("/api/v1/apps", {
+      data: { project_id: projectId, name, repo_url: repo, port: 8080 },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    appId = ((await created.json()) as App).id;
+    const path = `/api/v1/apps/${appId}`;
+    const domain = await api.post(`${path}/domains`, {
+      data: { hostname, certificate_authority: "none" },
+    });
+    expect(domain.status(), await domain.text()).toBe(201);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openDeploymentPage(page, `/apps/${appId}/settings#rate-limit`);
+    await signIn(page, admin);
+    const settings = page.getByRole("region", { name: "Rate limit" });
+    const bans = settings.getByRole("checkbox", { name: "Enable App IP bans" });
+    await settings.getByRole("checkbox", { name: "Enable rate limiting" }).press("Space");
+    await expect(bans).not.toBeChecked();
+    await settings.getByLabel("Requests per second").fill("1");
+    await settings.getByLabel("Burst").fill("1");
+    await bans.press("Space");
+    await settings.getByRole("button", { name: "Save Rate limit" }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved. No redeploy needed.");
+    await page.reload();
+    await expect(bans).toBeChecked();
+    await bans.scrollIntoViewIfNeeded();
+    await test.info().attach("App IP ban opt-in", {
+      body: await settings.screenshot(),
+      contentType: "image/png",
+    });
+
+    const queued = await api.post(`${path}/deployments`);
+    expect(queued.status(), await queued.text()).toBe(202);
+    const { id: deploymentId } = (await queued.json()) as Deployment;
+    await expect
+      .poll(
+        async () => {
+          const response = await api.get(`${path}/deployments/${deploymentId}`);
+          const deployment = (await response.json()) as Deployment;
+          if (deployment.status === "failed") throw new Error(JSON.stringify(deployment));
+          return deployment.status;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe("live");
+    const publicRequest = () =>
+      api.get(process.env.PANTALAN_SMOKE_PROXY_URL!, { headers: { Host: hostname } });
+    expect((await publicRequest()).status()).toBe(200);
+    for (let i = 0; i < 29; i++) {
+      const limited = await publicRequest();
+      expect(limited.status()).toBe(429);
+      expect(limited.headers()["retry-after"]).toBe("1");
+    }
+    const blocked = await publicRequest();
+    expect(blocked.status()).toBe(429);
+    expect(blocked.headers()["retry-after"]).toBe("600");
+
+    await openDeploymentPage(page, "/security/bans");
+    const panel = page.getByRole("region", { name: "Active bans" });
+    await expect(panel).toBeVisible();
+    const unban = panel.getByRole("button", { name: `Unban 127.0.0.1 for ${name}` });
+    await expect
+      .poll(async () => ((await (await api.get("/api/v1/bans")).json()).apps ?? []).length)
+      .toBeGreaterThan(0);
+    await panel.getByRole("button", { name: "Check bans now" }).click();
+    await expect(unban).toBeVisible();
+    await expect(
+      panel.getByText("Repeated public rate-limit rejections", { exact: false }),
+    ).toBeVisible();
+    await expect(panel.getByText("Confirmed", { exact: true })).toBeVisible();
+    await unban.scrollIntoViewIfNeeded();
+    await test
+      .info()
+      .attach("Live App IP ban", { body: await page.screenshot(), contentType: "image/png" });
+    await unban.press("Enter");
+    const confirmation = page.getByRole("dialog", { name: "Lift App IP ban?" });
+    await expect(confirmation).toHaveAccessibleDescription(new RegExp(name));
+    await confirmation.getByRole("button", { name: "Lift ban" }).press("Enter");
+    await expect(panel.getByRole("status")).toContainText("Ban removal requested for 127.0.0.1");
+    await expect(unban).toHaveCount(0);
+    await expect.poll(async () => (await publicRequest()).status()).toBe(200);
+  } finally {
+    if (appId) {
+      await api.delete(`/api/v1/apps/${appId}`);
+      const { stdout } = await run("docker", [
+        "image",
+        "ls",
+        "--format",
+        "{{.Repository}}:{{.Tag}}",
+        "--filter",
+        `reference=pantalan/${appId}:*`,
+      ]);
+      const images = stdout.split("\n").filter(Boolean);
+      if (images.length) await run("docker", ["image", "rm", ...images]);
+    }
+    if (projectId) await api.delete(`/api/v1/projects/${projectId}`);
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
 function atBottom(log: Locator) {
   return expect.poll(() =>
     log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),

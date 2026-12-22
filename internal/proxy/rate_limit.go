@@ -28,13 +28,13 @@ type bucket struct {
 	fraction uint64 // billionths of a token
 }
 
-func (l *appLimiter) allow(ip netip.Addr, cap int) bool {
+func (l *appLimiter) allow(ip netip.Addr, cap int) (allowed, tracked bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
 	b, tracked := l.clients[ip]
 	if !tracked && len(l.clients) >= cap {
-		return l.overflow.take(now, l.policy)
+		return l.overflow.take(now, l.policy), false
 	}
 	if l.clients == nil {
 		l.clients = make(map[netip.Addr]bucket)
@@ -47,7 +47,7 @@ func (l *appLimiter) allow(ip netip.Addr, cap int) bool {
 	}
 	ok := b.take(now, l.policy)
 	l.clients[ip] = b
-	return ok
+	return ok, true
 }
 
 // expire reclaims idle entries even while the Node is disconnected.

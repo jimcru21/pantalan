@@ -90,8 +90,8 @@ func (fa *fakeNodeAgent) restartProcess() {
 
 // proxied is what the agent's proxy answered.
 type proxied struct {
-	status         int
-	location, body string
+	status                     int
+	location, body, retryAfter string
 }
 
 // request sends GET / for host to the agent's proxy, as a visitor
@@ -102,7 +102,7 @@ func (fa *fakeNodeAgent) request(host string) proxied {
 	fa.mu.Unlock()
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
-	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String()}
+	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String(), retryAfter: rec.Header().Get("Retry-After")}
 }
 
 // agentOption changes the agent before it starts.
@@ -216,6 +216,7 @@ func (s *seam) startNodeAgent(secret, hostname string, opts ...agentOption) *fak
 		a.Certificates, a.Health = fa.certs, fa.health
 		fa.mu.Lock()
 		fa.proxy = proxy.New(slog.New(slog.DiscardHandler), a.HasCertificate)
+		fa.proxy.PersistAppBans(filepath.Join(machine, "app-bans"))
 		a.Proxy = fa.proxy
 		fa.mu.Unlock()
 		for _, opt := range opts {

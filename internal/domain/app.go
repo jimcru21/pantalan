@@ -75,6 +75,9 @@ type App struct {
 	RateLimit *AppRateLimit `json:"rate_limit,omitempty"`
 	// A reconnecting proxy can miss intervening changes back to the same policy.
 	RateLimitRevision int64 `json:"-"`
+	IPBans            bool  `json:"ip_bans"`
+	// Changing opt-in invalidates detections queued under the previous policy.
+	IPBanRevision int64 `json:"-"`
 	// OutOfMemoryAt is when the kernel last killed something in its
 	// container for running out of memory, while the Admin hasn't
 	// dismissed it and no new Deployment has gone live since; nil for
@@ -355,6 +358,8 @@ func (a App) Validate() error {
 		return InvalidField("docker_context", "docker_context must be a relative path inside the repository")
 	case strings.HasPrefix(a.BuildStage, "-"):
 		return InvalidField("build_stage", "build_stage is invalid")
+	case a.IPBans && a.RateLimit == nil:
+		return InvalidField("ip_bans", "App IP bans require a public rate limit")
 	case a.RateLimit != nil && a.RateLimit.RequestsPerSecond <= 0:
 		return InvalidField("rate_limit", "requests_per_second must be a positive integer")
 	case a.RateLimit != nil && a.RateLimit.Burst <= 0:

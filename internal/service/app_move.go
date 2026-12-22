@@ -91,7 +91,14 @@ func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, 
 		// Deployment changes. The old proxy table stays in service.
 		table := serving.table(ctx, live.NodeID)
 		table = slices.DeleteFunc(table, func(entry NodeDomain) bool { return entry.AppID == app.ID })
-		if err := dest.ServeDomains(ctx, appendAppDomains(table, current, liveAt(live))); err != nil {
+		table = appendAppDomains(table, current, liveAt(live))
+		var err error
+		if current.IPBans {
+			err = serving.prepareAppBanMove(ctx, current, before, live.NodeID, dest, table)
+		} else {
+			err = dest.ServeDomains(ctx, table)
+		}
+		if err != nil {
 			serving.handOver(context.WithoutCancel(ctx), live.NodeID)
 			return fmt.Errorf("route the App on the destination: %w", err)
 		}
@@ -312,6 +319,15 @@ func (s *Serving) releaseMoveDomains(ctx context.Context, id string, r *moveReti
 	if err := s.deps.Deployments.SaveMoveRetirement(ctx, r.previous.ID, hosts); err != nil {
 		s.deps.Log.Warn("record DNS cutover", "app", id, "err", err)
 		return
+	}
+	if app := s.apps[id]; app.IPBans && len(hosts) == 0 {
+		// Collect decisions made while the old Node still served cached DNS.
+		source := liveAt(r.previous).node
+		if n, err := s.deps.AppNodes.Reach(source); err == nil {
+			if err := s.syncAppBans(ctx, n, source, AppBanSync{Policies: map[string]domain.AppBanPolicy{id: s.banPolicy(app, time.Now())}}); err == nil {
+				s.handOver(ctx, s.Node(ctx, app))
+			}
+		}
 	}
 	r.hosts = hosts
 	s.handOver(ctx, liveAt(r.previous).node)

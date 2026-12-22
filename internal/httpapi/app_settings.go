@@ -37,6 +37,7 @@ type AppSettings struct {
 	MemoryLimitMB *int64   `json:"memory_limit_mb,omitempty"`
 	// Omit to keep the policy, send null to disable, or send an object to enable.
 	RateLimit json.RawMessage `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
+	IPBans    *bool           `json:"ip_bans,omitempty"`
 }
 
 // CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -57,6 +58,7 @@ type CreateAppRequest struct {
 	BuildStage       string            `json:"build_stage,omitempty"`
 	Env              map[string]string `json:"env,omitempty"`
 	RateLimit        json.RawMessage   `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
+	IPBans           bool              `json:"ip_bans,omitempty"`
 }
 
 func (s AppSettings) app() (domain.App, error) {
@@ -96,6 +98,7 @@ func (c CreateAppRequest) app() (domain.App, error) {
 		RateLimit: c.RateLimit,
 	}).app()
 	app.NodeID, app.Env = c.NodeID, c.Env
+	app.IPBans = c.IPBans
 	return app, err
 }
 
@@ -150,7 +153,7 @@ func (h *handler) updateApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), settings, req.RateLimit != nil)
+	app, err := h.deps.Apps.Update(r.Context(), r.PathValue("id"), settings, req.RateLimit != nil, req.IPBans)
 	if err != nil {
 		h.writeError(w, err)
 		return

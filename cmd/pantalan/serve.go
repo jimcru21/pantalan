@@ -111,6 +111,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	// Wiring: this is the only place that knows which adapter backs which port.
 	certificates := &certificatesLater{}
 	router := proxy.New(log, certificates.hasCertificate)
+	router.PersistAppBans(filepath.Join(cfg.DataDir, "app-bans"))
 	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
 	runtime := docker.New()
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)

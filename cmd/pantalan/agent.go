@@ -97,6 +97,7 @@ func privateRelayCmd(ctx context.Context, inv invocation) int {
 // there, without 443 its Domains are served over plain HTTP only.
 func serveDomains(ctx context.Context, a *nodelink.Agent) {
 	router := proxy.New(a.Log, a.HasCertificate)
+	router.PersistAppBans(nodelink.DataDir + "/app-bans")
 	authorities := letsencrypt.New(agentCertsDir, a)
 	a.Proxy, a.Certificates, a.Health = router, authorities, health.NewHTTP()
 	for _, s := range []struct {

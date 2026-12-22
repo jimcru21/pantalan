@@ -115,6 +115,7 @@ describe("an added Node's page", () => {
                 },
               ],
               shared: [],
+              apps: [],
             }),
           [`POST ${path}/unban/${ip}`]: unban,
         },
@@ -132,7 +133,7 @@ describe("an added Node's page", () => {
       expect(panel.queryByRole("button", { name })).not.toBeInTheDocument();
       expect(
         await panel.findByText(
-          outcome === "refused" ? "No active bans." : "Active bans are unavailable.",
+          outcome === "refused" ? "No active SSH bans." : "Active SSH bans are unavailable.",
         ),
       ).toBeVisible();
       expect(unban).toHaveBeenCalledTimes(1);

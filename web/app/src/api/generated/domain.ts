@@ -87,6 +87,7 @@ export interface App {
    * RateLimit applies to public requests on the serving App Node; nil disables it.
    */
   rate_limit?: AppRateLimit;
+  ip_bans: boolean;
   /**
    * OutOfMemoryAt is when the kernel last killed something in its
    * container for running out of memory, while the Admin hasn't
@@ -284,6 +285,27 @@ export const AuthorityLetsEncryptStaging: CertificateAuthority = "letsencrypt-st
  * Domain is served to browsers through Cloudflare's proxy.
  */
 export const AuthorityCloudflareOriginCA: CertificateAuthority = "cloudflare-origin-ca";
+
+//////////
+// source: app_ban_view.go
+
+export interface AppBanView {
+  app_id: string;
+  app_name: string;
+  ip: string;
+  reason: string;
+  expires_at: string /* RFC 3339 */;
+  origins: { [key: string]: SSHBanOrigin};
+  nodes: { [key: string]: SSHBanStatus};
+  removing: boolean;
+}
+export interface AppBanProtection {
+  app_id: string;
+  app_name: string;
+  node_id: string;
+  status: SSHBanStatus;
+  degraded?: boolean;
+}
 
 //////////
 // source: backup_destination.go

@@ -11,6 +11,7 @@ packages:
     output_path: web/app/src/api/generated/domain.ts
     include_files:
       - app.go
+      - app_ban_view.go
       - backup_destination.go
       - cloudflare.go
       - database.go

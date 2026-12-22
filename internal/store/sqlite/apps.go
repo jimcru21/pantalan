@@ -22,7 +22,7 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id, rate_limit_rps, rate_limit_burst`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id, rate_limit_rps, rate_limit_burst, ip_ban_revision`
 
 // selectApps reads appColumns, the rate limit revision, out_of_memory_at, which only
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
@@ -37,11 +37,11 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	}
 	rate, burst := rateLimitColumns(app.RateLimit)
 	res, err := s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?, ?, ?
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?, ?, ?, ?
 		WHERE ?18 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?18 AND role = 'app')`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, env,
-		formatTime(app.CreatedAt), app.NodeID, rate, burst, domain.InternalName(app.Name))
+		formatTime(app.CreatedAt), app.NodeID, rate, burst, app.IPBanRevision, domain.InternalName(app.Name))
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
@@ -60,9 +60,9 @@ func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	rate, burst := rateLimitColumns(app.RateLimit)
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, image = ?, registry_username = ?, registry_password = ?, port = ?,
-			dockerfile_path = ?, docker_context = ?, build_stage = ?, cpu_limit = ?, memory_limit_mb = ?, rate_limit_rps = ?, rate_limit_burst = ?, rate_limit_revision = ? WHERE id = ?`,
+			dockerfile_path = ?, docker_context = ?, build_stage = ?, cpu_limit = ?, memory_limit_mb = ?, rate_limit_rps = ?, rate_limit_burst = ?, rate_limit_revision = ?, ip_ban_revision = ? WHERE id = ?`,
 		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
-		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, rate, burst, app.RateLimitRevision, app.ID)
+		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, rate, burst, app.RateLimitRevision, app.IPBanRevision, app.ID)
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
@@ -435,13 +435,14 @@ func scanApp(row scanner) (domain.App, error) {
 		rate, burst *int
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.RateLimitRevision,
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.IPBanRevision, &app.RateLimitRevision,
 		&outOfMem, &runState, &app.PendingNodeID); err != nil {
 		return domain.App{}, err
 	}
 	if rate != nil {
 		app.RateLimit = &domain.AppRateLimit{RequestsPerSecond: *rate, Burst: *burst}
 	}
+	app.IPBans = app.IPBanRevision%2 != 0
 	app.BuildType, app.RunState = domain.BuildType(buildType), domain.AppRunState(runState)
 	if err := json.Unmarshal([]byte(env), &app.Env); err != nil {
 		return domain.App{}, fmt.Errorf("app %s env: %w", app.ID, err)

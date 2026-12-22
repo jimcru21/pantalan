@@ -11,7 +11,8 @@ export function useBans(nodeId?: string) {
       request<BanList>(nodeId ? banPaths.node(nodeId) : banPaths.list, { signal }),
     refetchOnWindowFocus: "always",
     refetchInterval: ({ state }) =>
-      state.data?.shared.some((row) =>
+      state.data &&
+      [...state.data.shared, ...state.data.apps].some((row) =>
         Object.values(row.nodes).some(
           (status) => status === "pending_enforcement" || status === "pending_removal",
         ),
@@ -22,17 +23,25 @@ export function useBans(nodeId?: string) {
   });
 }
 
-export type SSHUnban =
+export type Unban =
   | { kind: "local"; nodeId: string; nodeName: string; ip: string }
-  | { kind: "shared"; nodeId?: string; ip: string };
+  | { kind: "shared"; nodeId?: string; ip: string }
+  | { kind: "app"; appId: string; appName: string; nodeId?: string; ip: string };
 
-export function useUnbanSSH() {
+export function useUnban() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ kind, nodeId, ip }: SSHUnban) =>
-      kind === "shared"
-        ? request<undefined>(banPaths.liftSharedSSH(ip, nodeId), { method: "DELETE" })
-        : request<SSHProtection>(banPaths.unbanSSH(nodeId, ip), { method: "POST" }),
+    mutationFn: (ban: Unban) => {
+      const { kind, nodeId, ip } = ban;
+      if (kind === "local") {
+        return request<SSHProtection>(banPaths.unbanSSH(nodeId, ip), { method: "POST" });
+      }
+      const path =
+        kind === "app"
+          ? banPaths.liftApp(ban.appId, ip, nodeId)
+          : banPaths.liftSharedSSH(ip, nodeId);
+      return request<undefined>(path, { method: "DELETE" });
+    },
     onSettled: () => client.invalidateQueries({ queryKey: ["bans"] }),
     retry: false,
   });
