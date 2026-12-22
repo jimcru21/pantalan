@@ -13,8 +13,9 @@ import type { App } from "@/api/generated/httpapi";
 import { useAppNodeChoice } from "@/api/nodes";
 import { FormAlert } from "@/components/form";
 import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
-import { Facts, Panel } from "@/components/panel";
+import { Facts } from "@/components/panel";
 import { Button } from "@/components/ui/button";
+import { SettingsSection } from "@/settings/SettingsSection";
 
 export function AppNodePanel({ app, offline }: { app: App; offline: boolean }) {
   const move = useMoveApp(app.id);
@@ -51,7 +52,7 @@ export function AppNodePanel({ app, offline }: { app: App; offline: boolean }) {
               ? "No other App Node can be reached."
               : "";
   return (
-    <Panel title="App Node">
+    <SettingsSection id="app-node" title="App Node" description={null}>
       <Facts className="text-meta" facts={facts} />
       {unavailable ? (
         <p
@@ -121,6 +122,6 @@ export function AppNodePanel({ app, offline }: { app: App; offline: boolean }) {
           <SelectedNodeCapacity nodeId={target} bytes={(app.memory_limit_mb ?? 0) * 2 ** 20} />
         </form>
       )}
-    </Panel>
+    </SettingsSection>
   );
 }

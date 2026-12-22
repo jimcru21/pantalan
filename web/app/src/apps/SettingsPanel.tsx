@@ -1,17 +1,92 @@
-import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type RefObject,
+  type SetStateAction,
+} from "react";
+import { useBlocker } from "react-router";
 import { useUpdateApp, useUpdatingApp } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
+import { BuildImage } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import {
   groupFields,
+  portError,
   settingsWith,
   valuesOf,
   type GroupProps,
   type Values,
 } from "@/apps/AppFields";
+import { Modal } from "@/components/dialog";
 import { buttonClass, errorsFor, focusFieldOf, FormAlert } from "@/components/form";
-import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
+import { SettingsSection } from "@/settings/SettingsSection";
+
+const Drafts = createContext<{
+  dirty: ReadonlySet<string>;
+  setDirty: Dispatch<SetStateAction<ReadonlySet<string>>>;
+} | null>(null);
+
+/** One navigation guard for all of the independently saved sections. */
+export function SettingsDraftGuard({ children }: { children: ReactNode }) {
+  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
+  const hasDrafts = dirty.size > 0;
+  const blocker = useBlocker(
+    useCallback(
+      ({ currentLocation, nextLocation }) =>
+        hasDrafts && currentLocation.pathname !== nextLocation.pathname,
+      [hasDrafts],
+    ),
+  );
+
+  useEffect(() => {
+    if (!hasDrafts) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasDrafts]);
+
+  const blocked = blocker.state === "blocked";
+  return (
+    <Drafts.Provider value={{ dirty, setDirty }}>
+      {children}
+      <Modal open={blocked} onClose={() => blocker.reset?.()} width="sm" described lazy>
+        {({ titleId, descriptionId, close }) => (
+          <div className="grid gap-4 p-5">
+            <h2 id={titleId} className="m-0 text-base font-semibold">
+              Leave App Settings?
+            </h2>
+            <p id={descriptionId} className="m-0 text-meta">
+              Changes you haven’t saved will be discarded.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" className={buttonClass.primary} onClick={close}>
+                Keep editing
+              </button>
+              <button
+                type="button"
+                className={buttonClass.secondary}
+                onClick={() => {
+                  blocker.proceed?.();
+                  close();
+                }}
+              >
+                Discard and leave
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </Drafts.Provider>
+  );
+}
 
 /**
  * A panel of the App's Settings tab: a region named `title`, at the
@@ -26,6 +101,9 @@ export function SettingsPanel({
   offline,
   pending,
   busy,
+  dirty,
+  onDiscard,
+  saveBlocked,
   error,
   saved,
   note,
@@ -38,32 +116,80 @@ export function SettingsPanel({
   offline: boolean;
   pending: boolean;
   busy: boolean;
+  dirty: boolean;
+  onDiscard: () => void;
+  saveBlocked?: string;
   error?: string;
   saved?: ReactNode;
   note?: ReactNode;
   form: RefObject<HTMLFormElement | null>;
-  onSubmit: (event: FormEvent) => void;
+  onSubmit: () => void;
   children: ReactNode;
 }) {
+  const setDirty = useContext(Drafts)?.setDirty;
+  useEffect(() => {
+    if (!dirty || !setDirty) return;
+    setDirty((previous) => new Set(previous).add(id));
+    return () => {
+      setDirty((previous) => {
+        const next = new Set(previous);
+        next.delete(id);
+        return next;
+      });
+    };
+  }, [dirty, id, setDirty]);
+
+  const noteId = note ? `${id}-note` : undefined;
   return (
-    <Panel id={id} title={title}>
-      <form ref={form} aria-label={title} noValidate onSubmit={onSubmit} className="p-4">
-        <fieldset disabled={offline} className="grid min-w-0 gap-4.5">
+    <SettingsSection id={id} title={title} description={noteId && <div id={noteId}>{note}</div>}>
+      <form
+        ref={form}
+        aria-label={title}
+        aria-describedby={noteId}
+        tabIndex={-1}
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!offline && !pending && !busy && !saveBlocked) onSubmit();
+        }}
+      >
+        <fieldset
+          disabled={offline || pending}
+          className="grid min-w-0 grid-cols-1 gap-4 p-4 [overflow-wrap:anywhere]"
+        >
           {error && <FormAlert>{error}</FormAlert>}
           {children}
-          {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}
-          <div className="flex items-center gap-2.5">
-            <button type="submit" disabled={pending || busy} className={buttonClass.primary}>
-              {pending && <Spinner />}
-              Save {title}
-            </button>
-            <p role="status" className="m-0 text-meta text-muted-foreground">
-              {saved}
-            </p>
-          </div>
         </fieldset>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-4 py-3">
+          {saveBlocked && <p className="m-0 basis-full text-meta">{saveBlocked}</p>}
+          <button
+            type="submit"
+            disabled={offline || pending || busy || !!saveBlocked}
+            className={buttonClass.primary}
+          >
+            {pending && <Spinner />}
+            Save {title}
+          </button>
+          {dirty && (
+            <button
+              type="button"
+              disabled={pending}
+              className={buttonClass.secondary}
+              aria-label={`Discard changes to ${title}`}
+              onClick={() => {
+                form.current?.focus();
+                onDiscard();
+              }}
+            >
+              Discard changes
+            </button>
+          )}
+          <p role="status" className="m-0 text-meta text-muted-foreground">
+            {pending ? "Saving…" : saved}
+          </p>
+        </div>
       </form>
-    </Panel>
+    </SettingsSection>
   );
 }
 
@@ -94,26 +220,41 @@ export function GroupPanel({
 }) {
   const update = useUpdateApp(app.id);
   const busy = useUpdatingApp(app.id);
+  const drafts = useContext(Drafts);
   const saved = valuesOf(app);
-  // Null until edited, and again once saved: the App's saved settings.
   const [edited, setEdited] = useState<Values | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [invalid, setInvalid] = useState<ApiError | null>(null);
   const values = edited ?? saved;
-  // A setting that isn't a number (a Limit), refused here: JSON can't carry it.
-  const [notNumber, setNotNumber] = useState<ApiError | null>(null);
+  const imageSwitch =
+    group === "source" && (values.build_type === BuildImage) !== (saved.build_type === BuildImage);
+  const dirty = imageSwitch || groupFields[group].some((field) => values[field] !== saved[field]);
   const form = useRef<HTMLFormElement>(null);
-  const { byField, other } = errorsFor(notNumber ?? update.error, groupFields[group]);
+  const { byField, other } = errorsFor(invalid ?? update.error, groupFields[group]);
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  // Focus the refused field after the failed request has unlocked its controls.
+  useEffect(() => focusFieldOf(form.current, update.error), [update.error]);
+
+  function submit() {
+    const invalidPort = group === "port" && portError(values.port);
     const settings = settingsWith(app, group, values);
-    const field = groupFields[group].find((f) => Number.isNaN(settings[f]));
-    const refused = field ? new ApiError(400, `${field} must be a number`, undefined, field) : null;
-    setNotNumber(refused);
+    const invalidLimit =
+      group === "limits" && groupFields.limits.find((field) => Number.isNaN(settings[field]));
+    let refused = null;
+    if (invalidPort) {
+      refused = new ApiError(400, invalidPort, undefined, "port");
+    } else if (invalidLimit) {
+      const label = invalidLimit === "cpu_limit" ? "CPU limit" : "Memory limit";
+      refused = new ApiError(
+        400,
+        `Enter ${label} as a number, or leave it empty.`,
+        undefined,
+        invalidLimit,
+      );
+    }
+    setInvalid(refused);
     if (refused) return focusFieldOf(form.current, refused);
-    update.mutateAsync(settings).then(
-      () => setEdited(null),
-      (err: unknown) => focusFieldOf(form.current, err),
-    );
+    update.mutate(settings, { onSuccess: () => setEdited(null) });
   }
 
   return (
@@ -125,20 +266,35 @@ export function GroupPanel({
       onSubmit={submit}
       pending={update.isPending}
       busy={busy}
+      dirty={dirty}
+      onDiscard={() => {
+        setEdited(null);
+        setInvalid(null);
+        update.reset();
+        setRevision((value) => value + 1);
+      }}
+      saveBlocked={
+        imageSwitch && drafts?.dirty.has("build")
+          ? "Save or discard the Build changes before switching to a Docker image."
+          : undefined
+      }
       error={other}
       saved={update.isSuccess && savedText}
     >
-      {children(
-        {
-          values,
-          errors: byField,
-          onChange: (change) => {
-            update.reset();
-            setEdited((v) => ({ ...(v ?? saved), ...change }));
+      <Fragment key={revision}>
+        {children(
+          {
+            values,
+            errors: byField,
+            onChange: (change) => {
+              setInvalid(null);
+              update.reset();
+              setEdited((v) => ({ ...(v ?? saved), ...change }));
+            },
           },
-        },
-        saved,
-      )}
+          saved,
+        )}
+      </Fragment>
     </SettingsPanel>
   );
 }

@@ -87,6 +87,72 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
   }
 });
 
+test("saves and disables an App's public rate limit without deploying", async ({
+  page,
+  admin,
+  api,
+}) => {
+  const name = `rate-limit-${randomBytes(4).toString("hex")}`;
+  const project = await api.post("/api/v1/projects", { data: { name } });
+  expect(project.status(), await project.text()).toBe(201);
+  const { id: projectId } = (await project.json()) as Project;
+  let appId = "";
+  try {
+    const created = await api.post("/api/v1/apps", {
+      data: { project_id: projectId, name, repo_url: "https://example.test/acme/web.git" },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    appId = ((await created.json()) as App).id;
+
+    await page.goto(`/apps/${appId}/settings#rate-limit`);
+    await page.getByLabel("Username").fill(admin.username);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    const settings = page.getByRole("region", { name: "Rate limit" });
+    const enabled = settings.getByRole("checkbox", { name: "Enable rate limiting" });
+    const rate = settings.getByLabel("Requests per second");
+    const burst = settings.getByLabel("Burst");
+    const save = settings.getByRole("button", { name: "Save Rate limit" });
+    const saved = settings.getByRole("status");
+
+    await expect(enabled).not.toBeChecked();
+    await expect(rate).toBeHidden();
+    await enabled.press("Space");
+    await expect(rate).toHaveValue("20");
+    await expect(burst).toHaveValue("60");
+    await rate.fill("0");
+    await save.click();
+    await expect(rate).toBeFocused();
+    await expect(rate).toHaveAccessibleDescription(/Enter a positive whole number/);
+    await rate.fill("30");
+    await burst.fill("90");
+    await save.click();
+    await expect(saved).toHaveText("Saved. No redeploy needed.");
+
+    await page.reload();
+    await expect(enabled).toBeChecked();
+    await expect(rate).toHaveValue("30");
+    await expect(burst).toHaveValue("90");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await enabled.scrollIntoViewIfNeeded();
+    await expect(burst).toBeVisible();
+
+    await enabled.uncheck();
+    await save.click();
+    await expect(saved).toHaveText("Saved. No redeploy needed.");
+    await page.reload();
+    await expect(enabled).not.toBeChecked();
+    await expect(burst).toBeHidden();
+    const app = (await (await api.get(`/api/v1/apps/${appId}`)).json()) as App;
+    expect(app.rate_limit).toBeUndefined();
+    const deployments = await api.get(`/api/v1/apps/${appId}/deployments`);
+    expect(await deployments.json()).toEqual([]);
+  } finally {
+    if (appId) await api.delete(`/api/v1/apps/${appId}`);
+    await api.delete(`/api/v1/projects/${projectId}`);
+  }
+});
+
 test("moves an App to another Project", async ({ page, admin, api }) => {
   const docker = await run("docker", ["version"]).then(
     () => true,

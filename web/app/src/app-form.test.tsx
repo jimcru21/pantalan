@@ -501,24 +501,11 @@ describe("editing an App", () => {
     ...noConnections,
   });
 
-  it("is done in the Settings tab's panels, in order, with no settings list or Edit button", async () => {
+  it("edits directly in the Settings tab, without an Edit button or dialog", async () => {
     renderApp("/apps/app7/settings", { api: editApi() });
 
-    await screen.findByRole("region", { name: "General" });
-    const names = screen
-      .getAllByRole("region")
-      .map((r) => r.getAttribute("aria-label") ?? within(r).getByRole("heading").textContent);
-    expect(names).toEqual([
-      "Live Deployment", // the page's header, on every tab
-      "General",
-      "App Node",
-      "Source",
-      "Build",
-      "Port",
-      "Limits",
-      "API",
-      "Delete this App",
-    ]);
+    const general = await screen.findByRole("region", { name: "General" });
+    expect(within(general).getByLabelText("Name")).toHaveValue(app.name);
     expect(screen.queryByRole("region", { name: "Settings" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -744,11 +731,13 @@ describe("an App's Limits", () => {
     await user.type(cpu, "two");
     await user.click(p.getByRole("button", { name: "Save Limits" }));
 
-    expect(await p.findByText("cpu_limit must be a number")).toBeVisible();
+    expect(await p.findByText("Enter CPU limit as a number, or leave it empty.")).toBeVisible();
     expect(cpu).toHaveAttribute("aria-invalid", "true");
     expect(cpu).toHaveFocus();
     expect(p.getByLabelText(/Memory limit/)).not.toHaveAttribute("aria-invalid", "true");
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    await user.clear(cpu);
+    expect(cpu).not.toHaveAttribute("aria-invalid");
   });
 
   it("warn, without refusing, when Databases and Apps would get more memory than the Node has", async () => {
@@ -1021,22 +1010,23 @@ describe("an App's Port", () => {
     expect(sent.body).toMatchObject({ port: 0 });
   });
 
-  it("shows a refused port beside its field, keeping what was typed", async () => {
-    const { user, p } = await openPort({
-      ...portApi(),
-      "PUT /api/v1/apps/app7": fieldError(400, "port", "port must be from 1 to 65535"),
-    });
-
+  it("rejects invalid Port values without saving or changing what was typed", async () => {
+    const { user, p, calls } = await openPort(portApi());
     const port = p.getByRole("textbox", { name: "Port" });
-    await user.clear(port);
-    await user.type(port, "70000");
-    await user.click(p.getByRole("button", { name: "Save Port" }));
+    const save = p.getByRole("button", { name: "Save Port" });
 
-    expect(await p.findByText("port must be from 1 to 65535")).toBeVisible();
-    expect(port).toHaveAttribute("aria-invalid", "true");
-    expect(port).toHaveFocus();
-    expect(port).toHaveValue("70000");
-    expect(p.queryByRole("alert")).not.toBeInTheDocument();
+    for (const bad of ["not-a-port", "0", "1.5", "65536", "0x50"]) {
+      await user.clear(port);
+      await user.type(port, bad);
+      await user.click(save);
+      expect(port).toHaveAccessibleDescription(/Enter a whole number from 1 to 65535/);
+      expect(port).toHaveFocus();
+      expect(port).toHaveValue(bad);
+    }
+
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    await user.clear(port);
+    expect(port).not.toHaveAttribute("aria-invalid");
   });
 
   it("shows an error naming no field at the top of the panel", async () => {
@@ -1484,6 +1474,8 @@ describe("the Settings tab's panels", () => {
     await user.clear(general.getByRole("textbox", { name: "Name" }));
     await user.type(general.getByRole("textbox", { name: "Name" }), "store");
     await user.click(general.getByRole("button", { name: "Save General" }));
+    await vi.waitFor(() => expect(general.getByRole("status")).toHaveTextContent("Saving"));
+    expect(general.getByRole("textbox", { name: "Name" })).toBeDisabled();
     await user.clear(port.getByRole("textbox", { name: "Port" }));
     await user.type(port.getByRole("textbox", { name: "Port" }), "9000");
     await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -1495,6 +1487,56 @@ describe("the Settings tab's panels", () => {
     expect(await port.findByRole("status")).toHaveTextContent("Saved");
     expect(sent).toHaveLength(2);
     expect(sent[1]).toMatchObject({ name: "store", port: 9000 });
+  });
+
+  it("keeps a draft when staying and discards it only after confirming the tab change", async () => {
+    const { user } = renderApp("/apps/app7/settings", { api });
+    const panel = within(await screen.findByRole("region", { name: "Port" }));
+    const port = panel.getByRole("textbox", { name: "Port" });
+    await user.clear(port);
+    await user.type(port, "8123");
+    const overview = within(screen.getByRole("navigation", { name: "App" })).getByRole("link", {
+      name: "Overview",
+    });
+
+    await user.click(overview);
+    let dialog = within(await screen.findByRole("dialog", { name: "Leave App Settings?" }));
+    await user.click(dialog.getByRole("button", { name: "Keep editing" }));
+    expect(port).toHaveValue("8123");
+    expect(location.pathname).toBe("/apps/app7/settings");
+
+    await user.click(overview);
+    dialog = within(await screen.findByRole("dialog", { name: "Leave App Settings?" }));
+    await user.click(dialog.getByRole("button", { name: "Discard and leave" }));
+    await vi.waitFor(() => expect(location.pathname).toBe("/apps/app7"));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "App" })).getByRole("link", {
+        name: "Settings",
+      }),
+    );
+    expect(
+      within(await screen.findByRole("region", { name: "Port" })).getByRole("textbox", {
+        name: "Port",
+      }),
+    ).toHaveValue(app.port ? String(app.port) : "");
+  });
+
+  it("requires resolving a Build draft before saving an Image source that hides Build", async () => {
+    const { user } = renderApp("/apps/app7/settings", { api });
+    const build = within(await screen.findByRole("region", { name: "Build" }));
+    const source = within(screen.getByRole("region", { name: "Source" }));
+    await user.type(build.getByLabelText("Dockerfile path"), "services/Dockerfile");
+    await user.click(source.getByRole("tab", { name: "Docker image" }));
+    await user.type(source.getByLabelText("Image"), "nginx:stable");
+
+    const save = source.getByRole("button", { name: "Save Source" });
+    expect(save).toBeDisabled();
+    expect(source.getByText(/Save or discard the Build changes/)).toBeVisible();
+    await user.click(build.getByRole("button", { name: "Discard changes to Build" }));
+
+    expect(build.getByLabelText("Dockerfile path")).not.toHaveValue("services/Dockerfile");
+    expect(save).toBeEnabled();
+    expect(source.getByLabelText("Image")).toHaveValue("nginx:stable");
   });
 
   it("follow the App's saved settings when it changes elsewhere", async () => {

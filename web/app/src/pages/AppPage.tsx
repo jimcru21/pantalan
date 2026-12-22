@@ -35,6 +35,8 @@ import { AppNodePanel } from "@/apps/AppNodePanel";
 import { LimitsPanel } from "@/apps/LimitsPanel";
 import { BuildPanel } from "@/apps/BuildPanel";
 import { PortPanel } from "@/apps/PortPanel";
+import { RateLimitPanel } from "@/apps/RateLimitPanel";
+import { SettingsDraftGuard } from "@/apps/SettingsPanel";
 import { SourcePanel } from "@/apps/SourcePanel";
 import { EnvVars } from "@/apps/EnvVars";
 import { appLooks, AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
@@ -58,6 +60,7 @@ import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { SettingsSection } from "@/settings/SettingsSection";
 import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
 import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 
@@ -620,30 +623,35 @@ export function AppSettingsTab() {
   useFocusAnchor();
   const live = app.deployment_summary?.live;
   return (
-    <>
-      <GeneralPanel app={app} offline={offline} />
-      <AppNodePanel app={app} offline={offline} />
-      <SourcePanel app={app} offline={offline} />
-      <BuildPanel app={app} offline={offline} />
-      <PortPanel app={app} detected={live?.port} offline={offline} />
-      <LimitsPanel app={app} offline={offline} />
-      <ApiPanel app={app} />
-      <section
-        aria-label="Delete this App"
-        className="rounded-md border border-destructive/30 bg-card shadow-card"
-      >
-        <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
-          Delete this App
-        </h2>
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-            Removes its container, images, routes, Domains, Volumes and their files, Deployment
-            Logs, history, settings and env vars from this Node. This can't be undone.
-          </p>
-          <DeleteAppButton app={app} deployments={app.deployment_summary?.total} />
+    <SettingsDraftGuard key={app.id}>
+      <div className="grid max-w-[60.5rem] gap-6">
+        <div className="grid divide-y">
+          <GeneralPanel app={app} offline={offline} />
+          <AppNodePanel app={app} offline={offline} />
+          <SourcePanel app={app} offline={offline} />
+          <BuildPanel app={app} offline={offline} />
+          <PortPanel app={app} detected={live?.port} offline={offline} />
+          <LimitsPanel app={app} offline={offline} />
+          <RateLimitPanel app={app} offline={offline} />
+          <ApiPanel app={app} />
         </div>
-      </section>
-    </>
+        <section
+          aria-label="Delete this App"
+          className="rounded-md border border-destructive/30 bg-card shadow-card"
+        >
+          <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
+            Delete this App
+          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
+              Removes its container, images, routes, Domains, Volumes and their files, Deployment
+              Logs, history, settings and env vars from this Node. This can't be undone.
+            </p>
+            <DeleteAppButton app={app} deployments={app.deployment_summary?.total} />
+          </div>
+        </section>
+      </div>
+    </SettingsDraftGuard>
   );
 }
 
@@ -651,15 +659,20 @@ export function AppSettingsTab() {
 function ApiPanel({ app }: { app: App }) {
   const curl = `curl -X POST ${window.location.origin}/api/v1/apps/${app.id}/deployments -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN"`;
   return (
-    <Panel title="API">
-      <div className="grid gap-2 px-4 py-3 text-meta">
-        <p className="m-0 max-w-[70ch] text-muted-foreground">
+    <SettingsSection
+      id="api"
+      title="API"
+      description={
+        <p className="[overflow-wrap:anywhere]">
           Deploy from a script or CI with the Admin Token, kept as PANTALAN_ADMIN_TOKEN in{" "}
           <Mono>/etc/pantalan/pantalan.env</Mono> on the Node.{" "}
           <a href={docs.adminAccount} target="_blank" rel="noreferrer">
             Learn more
           </a>
         </p>
+      }
+    >
+      <div className="p-4 text-meta">
         <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2">
           <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
             {curl}
@@ -667,7 +680,7 @@ function ApiPanel({ app }: { app: App }) {
           <CopyButton text={curl} />
         </div>
       </div>
-    </Panel>
+    </SettingsSection>
   );
 }
 
