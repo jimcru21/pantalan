@@ -40,7 +40,9 @@ export function DatabaseLog({
   return (
     <Panel title="Database Log" action={action}>
       <LogView
+        key={db.id}
         stream={stream}
+        pauseWhileReading
         label="Database Log"
         className={logClass}
         end={
