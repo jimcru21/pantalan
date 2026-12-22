@@ -32,26 +32,32 @@ var cloudflare = func() []netip.Prefix {
 // dropped. Call it after SetXForwarded.
 func forwardCloudflareClient(r *httputil.ProxyRequest) {
 	r.Out.Header.Del("X-Real-IP")
-	peer, _ := netip.ParseAddrPort(r.In.RemoteAddr)
-	if !fromCloudflare(peer.Addr().Unmap()) {
+	_, client, trusted := cloudflareIdentity(r.In)
+	if !trusted {
 		r.Out.Header.Del("CF-Connecting-IP")
 		r.Out.Header.Del("True-Client-IP")
 		return
 	}
-	if client := cloudflareClient(r.In.Header); client.IsValid() {
+	if client.IsValid() {
 		r.Out.Header.Set("X-Forwarded-For", client.String())
 	}
 }
 
 func clientIP(r *http.Request) netip.Addr {
-	source, _ := netip.ParseAddrPort(r.RemoteAddr)
-	peer := source.Addr().Unmap().WithZone("")
-	if fromCloudflare(peer) {
-		if client := cloudflareClient(r.Header); client.IsValid() {
-			return client.Unmap()
-		}
+	peer, client, _ := cloudflareIdentity(r)
+	if client.IsValid() {
+		return client.Unmap()
 	}
 	return peer
+}
+
+func cloudflareIdentity(r *http.Request) (peer, client netip.Addr, trusted bool) {
+	source, _ := netip.ParseAddrPort(r.RemoteAddr)
+	peer = source.Addr().Unmap().WithZone("")
+	if fromCloudflare(peer) {
+		return peer, cloudflareClient(r.Header), true
+	}
+	return peer, netip.Addr{}, false
 }
 
 func cloudflareClient(h http.Header) netip.Addr {

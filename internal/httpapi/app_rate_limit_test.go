@@ -67,6 +67,16 @@ func TestAppRateLimitFollowsLiveRoutesAndMoveCutover(t *testing.T) {
 	remote(429)
 	put(`{"requests_per_second":1,"burst":2}`)
 	remote(429)
+	// The agent keeps its in-memory budget while disconnected. Re-enabling
+	// the same policy while it's away must still reset that budget.
+	agent.cut()
+	s.nodeInList(node, `{"status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	put(`null`)
+	put(`{"requests_per_second":1,"burst":2}`)
+	agent.reconnect()
+	agent.waitServes(host, http.StatusOK)
+	remote(200)
+	remote(429)
 	put(`null`)
 	remote(200)
 	remote(200)

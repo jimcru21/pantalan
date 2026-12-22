@@ -49,6 +49,9 @@ type Serving struct {
 	// retiring keeps the old public route until a Node move writes DNS.
 	// Guarded by changing.
 	retiring map[string]*moveRetirement
+	// pendingRoutes is the connected Nodes that didn't acknowledge a handover.
+	// Guarded by changing.
+	pendingRoutes map[string]bool
 }
 
 // ServingDeps is what Serving routes Domains with.
@@ -61,7 +64,8 @@ type ServingDeps struct {
 }
 
 func NewServing(deps ServingDeps) *Serving {
-	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{}, retiring: map[string]*moveRetirement{}}
+	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
+		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{}}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving

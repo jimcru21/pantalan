@@ -59,7 +59,11 @@ type CreateAppRequest struct {
 	RateLimit        json.RawMessage   `json:"rate_limit,omitempty" tstype:"Partial<domain.AppRateLimit> | null"`
 }
 
-func (s AppSettings) app() domain.App {
+func (s AppSettings) app() (domain.App, error) {
+	policy, err := appRateLimit(s.RateLimit)
+	if err != nil {
+		return domain.App{}, err
+	}
 	return domain.App{
 		ProjectID: s.ProjectID,
 		Name:      s.Name,
@@ -78,19 +82,21 @@ func (s AppSettings) app() domain.App {
 
 		CPULimit:      s.CPULimit,
 		MemoryLimitMB: s.MemoryLimitMB,
-	}
+		RateLimit:     policy,
+	}, nil
 }
 
 // CreateAppRequest spells the settings out rather than embedding
 // AppSettings, so a decode error names "port", not "AppSettings.port".
-func (c CreateAppRequest) app() domain.App {
-	app := AppSettings{
+func (c CreateAppRequest) app() (domain.App, error) {
+	app, err := (AppSettings{
 		ProjectID: c.ProjectID, Name: c.Name, RepoURL: c.RepoURL, Branch: c.Branch, BuildType: c.BuildType, Image: c.Image,
 		RegistryUsername: c.RegistryUsername, RegistryPassword: c.RegistryPassword,
 		Port: c.Port, DockerfilePath: c.DockerfilePath, DockerContext: c.DockerContext, BuildStage: c.BuildStage,
-	}.app()
+		RateLimit: c.RateLimit,
+	}).app()
 	app.NodeID, app.Env = c.NodeID, c.Env
-	return app
+	return app, err
 }
 
 func appRateLimit(raw json.RawMessage) (*domain.AppRateLimit, error) {
@@ -110,7 +116,7 @@ func appRateLimit(raw json.RawMessage) (*domain.AppRateLimit, error) {
 	if input.RequestsPerSecond == nil || input.Burst == nil {
 		return nil, domain.InvalidField("rate_limit", "requests_per_second and burst must be positive integers")
 	}
-	return &domain.AppRateLimit{RequestsPerSecond: rate, Burst: burst}, nil
+	return &domain.AppRateLimit{RequestsPerSecond: *input.RequestsPerSecond, Burst: *input.Burst}, nil
 }
 
 func (h *handler) createApp(w http.ResponseWriter, r *http.Request) {
@@ -119,9 +125,8 @@ func (h *handler) createApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	settings := req.app()
-	var err error
-	if settings.RateLimit, err = appRateLimit(req.RateLimit); err != nil {
+	settings, err := req.app()
+	if err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -140,9 +145,8 @@ func (h *handler) updateApp(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	settings := req.app()
-	var err error
-	if settings.RateLimit, err = appRateLimit(req.RateLimit); err != nil {
+	settings, err := req.app()
+	if err != nil {
 		h.writeError(w, err)
 		return
 	}

@@ -91,8 +91,8 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 				limit = limits[d.AppID]
 				if limit == nil {
 					limit = p.limits[d.AppID]
-					if limit == nil || limit.policy != *policy {
-						limit = &appLimiter{policy: *policy}
+					if limit == nil || limit.policy != *policy || limit.revision != d.RateLimitRevision {
+						limit = &appLimiter{policy: *policy, revision: d.RateLimitRevision}
 					}
 					if limits == nil {
 						limits = make(map[string]*appLimiter)
@@ -103,6 +103,11 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 			routes[host] = route{app: d.AppID, upstream: d.Upstream, proxy: rp, limiter: limit}
 		case d.RedirectTo != "":
 			routes[host] = route{redirect: d.RedirectTo}
+		}
+	}
+	for app, old := range p.limits {
+		if limits[app] != old {
+			old.retire()
 		}
 	}
 	p.routes, p.limits = routes, limits
@@ -211,11 +216,6 @@ func (p *Proxy) TakeTraffic() map[string]service.Traffic {
 		if rt.proxy != nil {
 			out[rt.app] = service.Traffic{}
 		}
-	}
-	for _, limit := range p.limits {
-		limit.mu.Lock()
-		limit.sweep(time.Now())
-		limit.mu.Unlock()
 	}
 	p.mu.RUnlock()
 	p.trafficMu.Lock()

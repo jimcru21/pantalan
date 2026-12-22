@@ -135,6 +135,7 @@ func TestRateLimitSharesOverflowWithoutEvictingActiveClients(t *testing.T) {
 		time.Sleep(5*time.Minute - time.Millisecond)
 		hit(active, 204)
 		time.Sleep(time.Millisecond)
+		synctest.Wait()
 		hit(extra, 204) // takes the idle client's slot
 		hit(other, 204) // the extra client didn't spend the overflow token
 		hit(active, 429)

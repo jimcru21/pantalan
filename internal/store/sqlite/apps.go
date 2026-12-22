@@ -24,9 +24,9 @@ func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano
 
 const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id, rate_limit_rps, rate_limit_burst`
 
-// selectApps reads appColumns, out_of_memory_at, which only
+// selectApps reads appColumns, the rate limit revision, out_of_memory_at, which only
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
-const selectApps = `SELECT ` + appColumns + `, out_of_memory_at, run_state,
+const selectApps = `SELECT ` + appColumns + `, rate_limit_revision, out_of_memory_at, run_state,
 	COALESCE((SELECT move_node_id FROM deployments WHERE app_id = apps.id AND move_node_id != ''
 		AND status IN ('queued', 'building', 'starting')), '') FROM apps`
 
@@ -60,9 +60,9 @@ func (s *Store) UpdateApp(ctx context.Context, app domain.App) error {
 	rate, burst := rateLimitColumns(app.RateLimit)
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE apps SET project_id = ?, name = ?, internal_name = ?, repo_url = ?, branch = ?, build_type = ?, image = ?, registry_username = ?, registry_password = ?, port = ?,
-			dockerfile_path = ?, docker_context = ?, build_stage = ?, cpu_limit = ?, memory_limit_mb = ?, rate_limit_rps = ?, rate_limit_burst = ? WHERE id = ?`,
+			dockerfile_path = ?, docker_context = ?, build_stage = ?, cpu_limit = ?, memory_limit_mb = ?, rate_limit_rps = ?, rate_limit_burst = ?, rate_limit_revision = ? WHERE id = ?`,
 		app.ProjectID, app.Name, domain.InternalName(app.Name), app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
-		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, rate, burst, app.ID)
+		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, rate, burst, app.RateLimitRevision, app.ID)
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
@@ -435,7 +435,8 @@ func scanApp(row scanner) (domain.App, error) {
 		rate, burst *int
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &outOfMem, &runState, &app.PendingNodeID); err != nil {
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.RateLimitRevision,
+		&outOfMem, &runState, &app.PendingNodeID); err != nil {
 		return domain.App{}, err
 	}
 	if rate != nil {

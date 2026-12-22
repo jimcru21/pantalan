@@ -79,7 +79,7 @@ func TestAppRateLimitSettings(t *testing.T) {
 		assertPolicy(put(tc.extra), http.StatusOK, want)
 		assertPolicy(s.get(path, token), http.StatusOK, want)
 	}
-	for _, value := range []string{`false`, `[]`, `{"requests_per_second":0}`, `{"burst":-1}`, `{"burst":1.5}`, `{"burst":null}`, `{"burst":"2"}`, `{"burst":9223372036854775808}`, `{"unknown":1}`} {
+	for _, value := range []string{`false`, `[]`, `{"requests_per_second":0}`, `{"burst":-1}`, `{"burst":1.5}`, `{"burst":null}`, `{"burst":null,"burst":0}`, `{"burst":"2"}`, `{"burst":9223372036854775808}`, `{"unknown":1}`} {
 		if got := put(`,"rate_limit":` + value); got.status != http.StatusBadRequest {
 			t.Fatalf("PUT rate_limit %s = %d %s, want 400", value, got.status, got.body)
 		}

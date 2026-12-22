@@ -102,6 +102,11 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	if !setRateLimit {
 		settings.RateLimit = before.RateLimit
 	}
+	settings.RateLimitRevision = before.RateLimitRevision
+	policyChanged := !reflect.DeepEqual(before.RateLimit, settings.RateLimit)
+	if policyChanged {
+		settings.RateLimitRevision++
+	}
 	if err := settings.Validate(); err != nil {
 		return domain.App{}, err
 	}
@@ -129,8 +134,8 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	if err != nil {
 		return domain.App{}, fmt.Errorf("update app: %w", err)
 	}
-	if !reflect.DeepEqual(before.RateLimit, settings.RateLimit) {
-		s.serving.rateLimitChanged(ctx, id, settings.RateLimit)
+	if policyChanged {
+		s.serving.rateLimitChanged(ctx, settings)
 	}
 	return s.Get(ctx, id)
 }

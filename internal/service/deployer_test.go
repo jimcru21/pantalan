@@ -401,7 +401,11 @@ func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
 type fakeRouter struct{ routes map[string]string }
 
 func (r *fakeRouter) SetAppRoutes(table []service.NodeDomain) {
-	clear(r.routes)
+	for host, target := range r.routes {
+		if target != "dashboard" {
+			delete(r.routes, host)
+		}
+	}
 	for _, d := range table {
 		switch {
 		case d.Upstream != "":

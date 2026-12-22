@@ -73,6 +73,8 @@ type App struct {
 	MemoryLimitMB *int64   `json:"memory_limit_mb" tstype:"number | null,required"`
 	// RateLimit applies to public requests on the serving App Node; nil disables it.
 	RateLimit *AppRateLimit `json:"rate_limit,omitempty"`
+	// A reconnecting proxy can miss intervening changes back to the same policy.
+	RateLimitRevision int64 `json:"-"`
 	// OutOfMemoryAt is when the kernel last killed something in its
 	// container for running out of memory, while the Admin hasn't
 	// dismissed it and no new Deployment has gone live since; nil for

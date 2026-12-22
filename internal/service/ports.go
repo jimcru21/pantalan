@@ -223,12 +223,13 @@ type NodeLink interface {
 // live there or it is off; and gets its Certificate from Authority,
 // AuthorityNone when it gets none.
 type NodeDomain struct {
-	Hostname   string
-	AppID      string
-	Upstream   string
-	RedirectTo string
-	Authority  domain.CertificateAuthority
-	RateLimit  *domain.AppRateLimit `json:",omitempty"`
+	Hostname          string
+	AppID             string
+	Upstream          string
+	RedirectTo        string
+	Authority         domain.CertificateAuthority
+	RateLimit         *domain.AppRateLimit `json:",omitempty"`
+	RateLimitRevision int64                `json:",omitempty"`
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over

@@ -78,6 +78,9 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	a.dmu.Lock()
 	defer a.dmu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	if a.certs == nil {
 		a.certs = map[string]hostCertificate{}
 	}
@@ -95,8 +98,10 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 		}
 		a.certs[d.Hostname] = c
 	}
-	a.Proxy.SetAppRoutes(table)
-	w.WriteHeader(http.StatusNoContent)
+	if r.Context().Err() == nil {
+		a.Proxy.SetAppRoutes(table)
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // takeTraffic answers the Traffic the proxy counted for each App since

@@ -12,12 +12,14 @@ import (
 const clientIdle = 5 * time.Minute
 
 type appLimiter struct {
-	policy domain.AppRateLimit
+	policy   domain.AppRateLimit
+	revision int64
 
-	mu        sync.Mutex
-	clients   map[netip.Addr]bucket
-	overflow  bucket
-	nextSweep time.Time
+	mu       sync.Mutex
+	clients  map[netip.Addr]bucket
+	overflow bucket
+	expiry   *time.Timer
+	retired  bool
 }
 
 type bucket struct {
@@ -32,13 +34,13 @@ func (l *appLimiter) allow(ip netip.Addr, cap int) bool {
 	now := time.Now()
 	b, tracked := l.clients[ip]
 	if !tracked && len(l.clients) >= cap {
-		l.sweep(now)
-		if len(l.clients) >= cap {
-			return l.overflow.take(now, l.policy)
-		}
+		return l.overflow.take(now, l.policy)
 	}
 	if l.clients == nil {
 		l.clients = make(map[netip.Addr]bucket)
+		if !l.retired {
+			l.expiry = time.AfterFunc(clientIdle, l.expire)
+		}
 	}
 	if tracked && now.Sub(b.last) >= clientIdle {
 		b = bucket{}
@@ -48,17 +50,33 @@ func (l *appLimiter) allow(ip netip.Addr, cap int) bool {
 	return ok
 }
 
-// sweep reclaims idle entries without scanning the entire table for every
-// new address at capacity. The caller holds mu.
-func (l *appLimiter) sweep(now time.Time) {
-	if now.Before(l.nextSweep) {
+// expire reclaims idle entries even while the Node is disconnected.
+func (l *appLimiter) expire() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.retired {
 		return
 	}
-	l.nextSweep = now.Add(time.Minute)
+	now := time.Now()
 	for ip, b := range l.clients {
 		if now.Sub(b.last) >= clientIdle {
 			delete(l.clients, ip)
 		}
+	}
+	if len(l.clients) == 0 {
+		l.clients, l.expiry = nil, nil
+	} else {
+		l.expiry.Reset(time.Minute)
+	}
+}
+
+func (l *appLimiter) retire() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.retired = true
+	if l.expiry != nil {
+		l.expiry.Stop()
+		l.expiry = nil
 	}
 }
 
