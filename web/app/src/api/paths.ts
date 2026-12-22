@@ -24,6 +24,9 @@ export const nodePaths = {
   node,
   /** GET the selected Node's Local images. */
   images: (nodeId: string) => `${node(nodeId)}/images`,
+  /** DELETE one Local image by its immutable ID. */
+  image: (nodeId: string, imageId: string) =>
+    `${node(nodeId)}/images/${encodeURIComponent(imageId)}`,
   /** GET what the Add Node form starts from: Pantalan's public key and the Node agent's address. */
   new: `${nodes}/new`,
   /** POST to set an added Node up again. */

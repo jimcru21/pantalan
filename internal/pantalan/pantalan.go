@@ -118,7 +118,7 @@ type Edges struct {
 	// Containers reads App and Database Logs.
 	Containers   service.ContainerLogs
 	Docker       httpapi.NodeDocker
-	LinkedImages service.LinkedImageReader
+	LinkedImages service.LinkedImageDocker
 	PublicIP     httpapi.NodePublicIP
 	// NodeStatus reads the Node for its status's background check.
 	NodeStatus service.NodeReader
@@ -260,7 +260,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
 	if e.Docker != nil {
-		firstDocker.ReadLocalImages = e.Docker.ReadLocalImages
+		firstDocker.ImageDocker = func() (service.ImageDocker, error) { return e.Docker, nil }
 	}
 	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, ProjectStream: e.ProjectStream, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")
@@ -279,8 +279,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Unlock()
 		return service.NodeDocker{
 			Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage, SyncPrivateRelays: d.PrivateRelays,
-			ReadLocalImages: func(ctx context.Context) (service.DockerInventory, error) {
-				return nodes.ReadLinkedImages(ctx, id, e.LinkedImages)
+			ImageDocker: func() (service.ImageDocker, error) {
+				return nodes.ImageDockerOnLink(id, e.LinkedImages)
 			},
 		}, nil
 	}})
@@ -432,6 +432,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Nodes:    r.Nodes,
 		LocalImages: func(ctx context.Context, id string) (domain.LocalImageInventory, error) {
 			return nodes.LocalImages(ctx, appNodes, e.LinkedImages, id)
+		},
+		DeleteLocalImage: func(ctx context.Context, node, image string, tags []string) error {
+			return nodes.DeleteLocalImage(ctx, appNodes, e.LinkedImages, node, image, tags, nil)
 		},
 		Security:        service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
 		NodeSetup:       nodeSetup,

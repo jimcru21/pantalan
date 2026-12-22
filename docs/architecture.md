@@ -598,6 +598,12 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   is `container` or `deployment` when the image is in use, and is omitted
   otherwise. An empty array means the inventory was read successfully;
   503 means the Node can't be reached, and 500 means the read failed.
+- `DELETE /api/v1/nodes/{id}/images/{image}`: deletes one Local image by
+  full Docker image ID, with `{"tags": [...]}` (an empty array for an
+  untagged image). Returns 204 on deletion, 409 if the confirmation is
+  stale, the image is in use, the Node is busy or Docker refuses with
+  a conflict, 503 if the Node can't be reached, and 502 for other Docker
+  errors. Never forces deletion, follows a tag, or prunes parents.
 - `PUT /api/v1/nodes/{id}`: renames any Node (`{"name": ...}`), and
   changes nothing else; 409 on `name` when another Node has it without
   regard to case, 400 when it is empty once trimmed.

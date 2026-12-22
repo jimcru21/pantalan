@@ -3,10 +3,12 @@ package nodeinfo
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -34,10 +36,41 @@ func (d *Docker) ReadLocalImages(ctx context.Context) (service.DockerInventory, 
 	return out, nil
 }
 
-// ReadLinkedImages reads Docker over the selected Node agent's byte stream.
-func ReadLinkedImages(ctx context.Context, dial func(context.Context) (io.ReadWriteCloser, error)) (service.DockerInventory, error) {
-	d := Docker{client: &http.Client{Transport: dockerStream(dial)}}
-	return d.ReadLocalImages(ctx)
+// RemoveLocalImage removes only the confirmed full ID. Docker can refuse
+// in-use or multi-tag images; never retry against a mutable tag.
+func (d *Docker) RemoveLocalImage(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	version, _, err := d.ping(ctx)
+	if err != nil {
+		return err
+	}
+	path := "/images/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, "http://docker/v"+version+path+"?force=false&noprune=true", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		io.Copy(io.Discard, resp.Body)
+		return nil
+	case http.StatusNotFound:
+		return service.ErrLocalImageChanged
+	case http.StatusConflict:
+		return fmt.Errorf("%w: %w", domain.ErrConflict, engineError("remove Local image", resp))
+	default:
+		return engineError("remove Local image", resp)
+	}
+}
+
+// OpenLinkedImageDocker uses only the selected Node agent's Docker stream.
+func OpenLinkedImageDocker(dial func(context.Context) (io.ReadWriteCloser, error)) service.ImageDocker {
+	return &Docker{client: &http.Client{Transport: dockerStream(dial)}}
 }
 
 type dockerStream func(context.Context) (io.ReadWriteCloser, error)

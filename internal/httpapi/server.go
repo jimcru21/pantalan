@@ -22,8 +22,9 @@ type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
-	Nodes       *service.NodeService
-	LocalImages func(context.Context, string) (domain.LocalImageInventory, error)
+	Nodes            *service.NodeService
+	LocalImages      func(context.Context, string) (domain.LocalImageInventory, error)
+	DeleteLocalImage func(context.Context, string, string, []string) error
 	// Security reads and changes each Node's Firewall and SSH settings.
 	Security *service.NodeSecurity
 	// NodeSetup adds Build Nodes over SSH.
@@ -105,6 +106,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("DELETE /api/v1/nodes/{id}", h.removeNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}", h.getNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/images", h.localImages)
+	api.HandleFunc("DELETE /api/v1/nodes/{id}/images/{image}", h.deleteLocalImage)
 	api.HandleFunc("PUT /api/v1/nodes/{id}", h.renameNode)
 	api.HandleFunc("GET /api/v1/nodes/{id}/usage", h.nodeUsage)
 	api.HandleFunc("GET /api/v1/nodes/{id}/capacity", h.nodeCapacity)

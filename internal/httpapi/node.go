@@ -35,7 +35,7 @@ type NodeDocker interface {
 	// the API version a Summary negotiated.
 	Stats(ctx context.Context, apiVersion string, ids []string) map[string]nodeinfo.ContainerStats
 	Images(ctx context.Context, apiVersion string) ([]nodeinfo.Image, error)
-	ReadLocalImages(context.Context) (service.DockerInventory, error)
+	service.ImageDocker
 	Version(ctx context.Context, apiVersion string) (nodeinfo.DockerVersion, error)
 	// DiskUsage is system/df, which is slow; the handler shares its
 	// answer between requests for diskUsageTTL.

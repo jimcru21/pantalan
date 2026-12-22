@@ -57,7 +57,12 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		}
 		logBuildMode(req, "App Node", name)
 		if req.Node.Added() {
-			req.turns.staged = b.nodes.turns.needImage(domain.FirstNodeID, req.Image)
+			err = req.turns.stageLocal(ctx, name, req.Image)
+		} else {
+			err = req.turns.AppNode(ctx, req.Node)
+		}
+		if err != nil {
+			return err
 		}
 		return b.local.Build(ctx, req)
 	}

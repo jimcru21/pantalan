@@ -3,6 +3,7 @@ package httpapi
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -38,6 +39,23 @@ func (h *handler) localImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, http.StatusOK, inventory)
+}
+
+func (h *handler) deleteLocalImage(w http.ResponseWriter, r *http.Request) {
+	var req DeleteLocalImage
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	err := h.deps.DeleteLocalImage(r.Context(), r.PathValue("id"), r.PathValue("image"), req.Tags)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, service.ErrLocalImageDocker) && !errors.Is(err, domain.ErrConflict):
+		h.writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: err.Error()})
+	default:
+		h.writeError(w, err)
+	}
 }
 
 // getNode reads one Node as the Nodes list has it, with its Docker version.

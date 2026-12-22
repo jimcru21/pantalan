@@ -3,7 +3,7 @@ import { focusManager } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { Notification } from "@/api/generated/domain";
 import type { NodeListItem } from "@/api/generated/httpapi";
-import { json } from "@/test/network";
+import { json, status as emptyResponse } from "@/test/network";
 import { anAddedNode, anAppNode, overviewApi } from "@/test/node-fixtures";
 
 const GiB = 1024 ** 3;
@@ -66,7 +66,64 @@ describe("the Nodes page", () => {
     expect(needed).toHaveTextContent("Untagged");
     expect(needed).toHaveTextContent("Needed by a Deployment");
     expect(eligible).toHaveTextContent("Eligible");
-    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(used!).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(needed!).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(eligible!).getByRole("button", { name: /Delete/ })).toBeVisible();
+  });
+
+  it("confirms the displayed Node, ID and tags, then refreshes after stale and successful deletion", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    let tags = ["worker:latest", "worker:stable"];
+    let deleted = false;
+    const confirmations: unknown[] = [];
+    const { user } = renderApp("/nodes/b1/images", {
+      api: {
+        "GET /api/v1/nodes/b1/images": () =>
+          json({ node_name: "build-1", images: deleted ? [] : [{ id, tags, size_bytes: 0 }] }),
+        [`DELETE /api/v1/nodes/b1/images/${encodeURIComponent(id)}`]: async (request) => {
+          const body: unknown = await request.json();
+          confirmations.push(body);
+          if (confirmations.length === 1) {
+            tags = ["worker:new"];
+            return json(
+              { error: "The tags changed; reload the inventory and confirm again" },
+              { status: 409 },
+            );
+          }
+          deleted = true;
+          return emptyResponse(204);
+        },
+      },
+    });
+
+    const opener = await screen.findByRole("button", { name: `Delete image ${id}` });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    let dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    expect(dialog).toHaveTextContent("build-1");
+    expect(dialog).toHaveTextContent(id);
+    expect(dialog).toHaveTextContent("worker:latest");
+    expect(dialog).toHaveTextContent("worker:stable");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(confirmations).toEqual([]);
+
+    await user.click(opener);
+    dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("confirm again");
+    expect(within(dialog).getByRole("button", { name: "Delete Local image" })).toBeDisabled();
+    expect(confirmations).toEqual([{ tags: ["worker:latest", "worker:stable"] }]);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(await screen.findByRole("button", { name: `Delete image ${id}` }));
+    dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    expect(dialog).toHaveTextContent("worker:new");
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await screen.findByText("No Local images on this Node.")).toBeVisible();
+    expect(confirmations).toEqual([
+      { tags: ["worker:latest", "worker:stable"] },
+      { tags: ["worker:new"] },
+    ]);
   });
 
   it("distinguishes an unreachable Node and a Docker read error from an empty inventory", async () => {

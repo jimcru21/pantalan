@@ -1,10 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -25,53 +28,88 @@ type DockerImage struct {
 	Containers            int
 }
 
-// LinkedImageReader reads inventory over a Node agent's Docker stream.
-type LinkedImageReader func(context.Context, func(context.Context) (io.ReadWriteCloser, error)) (DockerInventory, error)
+type ImageDocker interface {
+	ReadLocalImages(context.Context) (DockerInventory, error)
+	RemoveLocalImage(context.Context, string) error
+}
 
-// ReadLinkedImages pins the inventory read to the selected Node's current link.
-func (s *NodeService) ReadLinkedImages(ctx context.Context, id string, read LinkedImageReader) (DockerInventory, error) {
+type LinkedImageDocker func(func(context.Context) (io.ReadWriteCloser, error)) ImageDocker
+
+// ImageDockerOnLink pins the inspection and removal to one Node agent link.
+func (s *NodeService) ImageDockerOnLink(id string, open LinkedImageDocker) (ImageDocker, error) {
 	link, err := s.link(id)
 	if err != nil {
-		return DockerInventory{}, err
+		return nil, err
 	}
-	out, err := read(ctx, link.DialDocker)
+	return linkedImageEngine{open(link.DialDocker), link.Done()}, nil
+}
+
+type linkedImageEngine struct {
+	ImageDocker
+	done <-chan struct{}
+}
+
+func (d linkedImageEngine) linkError(err error) error {
 	if err != nil {
 		select {
-		case <-link.Done():
-			return DockerInventory{}, fmt.Errorf("Node %s can't be reached: %w", id, ErrNotConnected)
+		case <-d.done:
+			return ErrNotConnected
 		default:
 		}
 	}
-	return out, err
+	return err
+}
+
+func (d linkedImageEngine) ReadLocalImages(ctx context.Context) (DockerInventory, error) {
+	out, err := d.ImageDocker.ReadLocalImages(ctx)
+	return out, d.linkError(err)
+}
+
+func (d linkedImageEngine) RemoveLocalImage(ctx context.Context, id string) error {
+	return d.linkError(d.ImageDocker.RemoveLocalImage(ctx, id))
+}
+
+func (s *NodeService) imageDocker(appNodes *AppNodes, linked LinkedImageDocker, n domain.Node) (ImageDocker, error) {
+	if n.Role == domain.NodeRoleBuild {
+		return s.ImageDockerOnLink(n.ID, linked)
+	}
+	node, err := appNodes.Reach(n.ID)
+	if err != nil {
+		return nil, err
+	}
+	docker, err := node.Docker()
+	if err != nil {
+		return nil, err
+	}
+	if docker.ImageDocker == nil {
+		return nil, errors.New("no Docker image adapter")
+	}
+	return docker.ImageDocker()
 }
 
 // LocalImages reads only the selected Node, through the App Node seam for
 // App Nodes and the Node agent's Docker link for the Build Node.
-func (s *NodeService) LocalImages(ctx context.Context, appNodes *AppNodes, linked LinkedImageReader, id string) (domain.LocalImageInventory, error) {
+func (s *NodeService) LocalImages(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, id string) (domain.LocalImageInventory, error) {
 	n, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.LocalImageInventory{}, err
 	}
-	needed := s.turns.neededImages(id)
-	var snapshot DockerInventory
-	if n.Role == domain.NodeRoleBuild {
-		snapshot, err = s.ReadLinkedImages(ctx, id, linked)
-	} else {
-		node, reachErr := appNodes.Reach(id)
-		if reachErr != nil {
-			return domain.LocalImageInventory{}, fmt.Errorf("the App Node %s can't be reached: %w", n.Name, reachErr)
-		}
-		docker, dockerErr := node.Docker()
-		if dockerErr != nil {
-			return domain.LocalImageInventory{}, dockerErr
-		}
-		if docker.ReadLocalImages == nil {
-			return domain.LocalImageInventory{}, fmt.Errorf("no Docker inventory reader on %s", n.Name)
-		}
-		snapshot, err = docker.ReadLocalImages(ctx)
-	}
+	docker, err := s.imageDocker(appNodes, linked, n)
 	if err != nil {
-		return domain.LocalImageInventory{}, fmt.Errorf("read Local images on %s: %w", n.Name, err)
+		return domain.LocalImageInventory{}, imageEngineError(n, err)
+	}
+	images, err := s.localImages(ctx, docker, id)
+	if err != nil {
+		return domain.LocalImageInventory{}, imageEngineError(n, err)
+	}
+	return domain.LocalImageInventory{NodeName: n.Name, Images: images}, nil
+}
+
+func (s *NodeService) localImages(ctx context.Context, docker ImageDocker, id string) ([]domain.LocalImage, error) {
+	needed := s.turns.neededImages(id)
+	snapshot, err := docker.ReadLocalImages(ctx)
+	if err != nil {
+		return nil, err
 	}
 	if current := s.turns.neededImages(id); needed == nil {
 		needed = current
@@ -105,7 +143,73 @@ func (s *NodeService) LocalImages(ctx context.Context, appNodes *AppNodes, linke
 		images[i].Tags = slices.Compact(images[i].Tags)
 	}
 	slices.SortFunc(images, func(a, b domain.LocalImage) int { return strings.Compare(a.ID, b.ID) })
-	return domain.LocalImageInventory{NodeName: n.Name, Images: images}, nil
+	return images, nil
+}
+
+var (
+	fullLocalImageID     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	ErrLocalImageBusy    = fmt.Errorf("%w: the Node is busy; try again when its work finishes", domain.ErrConflict)
+	ErrLocalImageChanged = fmt.Errorf("%w: the Local image or its tags changed; reload the inventory and confirm again", domain.ErrConflict)
+	ErrLocalImageInUse   = fmt.Errorf("%w: the Local image is in use", domain.ErrConflict)
+	ErrLocalImageDocker  = errors.New("Docker image operation failed")
+)
+
+// DeleteLocalImage rechecks the confirmation and usage on one engine while
+// holding its Node turn. An optional check revalidates the caller's policy
+// against the current image before deletion; it must not acquire that turn.
+func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage) error) error {
+	if !fullLocalImageID.MatchString(imageID) {
+		return domain.InvalidField("image", "enter the full image ID from the inventory")
+	}
+	if tags == nil {
+		return domain.InvalidField("tags", "confirm all tags, or use an empty array for an untagged image")
+	}
+	n, err := s.Get(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	release, ok := s.turns.tryAlone(n.ID)
+	if !ok {
+		return ErrLocalImageBusy
+	}
+	defer release()
+	docker, err := s.imageDocker(appNodes, linked, n)
+	if err != nil {
+		return imageEngineError(n, err)
+	}
+	images, err := s.localImages(ctx, docker, n.ID)
+	if err != nil {
+		return imageEngineError(n, err)
+	}
+	i := slices.IndexFunc(images, func(image domain.LocalImage) bool { return image.ID == imageID })
+	confirmed := slices.Clone(tags)
+	slices.Sort(confirmed)
+	if i < 0 || !slices.Equal(images[i].Tags, slices.Compact(confirmed)) {
+		return ErrLocalImageChanged
+	}
+	image := images[i]
+	switch image.BlockedBy {
+	case domain.LocalImageContainer:
+		return fmt.Errorf("%w: referenced by a container", ErrLocalImageInUse)
+	case domain.LocalImageDeployment:
+		return fmt.Errorf("%w: needed by a Deployment; try again when it finishes", ErrLocalImageInUse)
+	}
+	if check != nil {
+		if err := check(image); err != nil {
+			return err
+		}
+	}
+	if err := docker.RemoveLocalImage(ctx, imageID); err != nil {
+		return imageEngineError(n, err)
+	}
+	return nil
+}
+
+func imageEngineError(n domain.Node, err error) error {
+	if errors.Is(err, ErrNotConnected) {
+		return fmt.Errorf("Node %s can't be reached: %w", cmp.Or(n.Name, n.ID), ErrNotConnected)
+	}
+	return fmt.Errorf("%w on %s: %w", ErrLocalImageDocker, n.Name, err)
 }
 
 func needsImage(needed map[string]int, refs []string) bool {

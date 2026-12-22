@@ -335,6 +335,13 @@ needs it. Stopped containers and containers Pantalan didn't create count.
 Image size isn't the space deletion would free: images can share layers.
 This view doesn't include the Build Node's registry or BuildKit cache.
 
+Choose **Delete** on an eligible Local image to confirm its Node, image
+ID and all tags. Deletion affects only that Node and doesn't require
+Pantalan to have created the image. If the inventory changed, reload it
+and confirm again. If the Node is busy, try again when its work finishes.
+Docker may refuse deletion, including when an image has several tags.
+Pantalan doesn't force deletion or prune other images.
+
 ### Removing a Node
 
 

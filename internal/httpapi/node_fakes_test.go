@@ -167,6 +167,18 @@ func (d *fakeDocker) ReadLocalImages(context.Context) (service.DockerInventory, 
 	return out, nil
 }
 
+func (d *fakeDocker) RemoveLocalImage(_ context.Context, id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, image := range d.images {
+		if image.ID == id {
+			d.images = append(d.images[:i], d.images[i+1:]...)
+			return nil
+		}
+	}
+	return domain.ErrNotFound
+}
+
 func (d *fakeDocker) Version(context.Context, string) (nodeinfo.DockerVersion, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

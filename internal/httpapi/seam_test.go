@@ -318,7 +318,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hasher:                 s.hasher,
 		Containers:             s.runtime,
 		Docker:                 s.docker,
-		LinkedImages:           nodeinfo.ReadLinkedImages,
+		LinkedImages:           nodeinfo.OpenLinkedImageDocker,
 		PublicIP:               s.publicIP,
 		NodeStatus:             &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
 		Usage:                  nodeinfo.UsageReader{Docker: s.docker, Host: s.host},

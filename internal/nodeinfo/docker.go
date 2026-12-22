@@ -26,8 +26,8 @@ const MaxAPIVersion = "1.56"
 const requestTimeout = 5 * time.Second
 
 // Docker reads the Node's Docker through the Engine API on its unix
-// socket, with net/http and no SDK. It only reads: container lifecycle for
-// deployments stays on the docker CLI (internal/runtime/docker).
+// socket, with net/http and no SDK. Container lifecycle for deployments
+// stays on the docker CLI (internal/runtime/docker).
 type Docker struct {
 	statfs func(path string, buf *syscall.Statfs_t) error
 	now    func() time.Time

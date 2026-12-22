@@ -14,6 +14,7 @@ import type {
 } from "@/api/generated/domain";
 import type {
   AddNode,
+  DeleteLocalImage,
   FirewallSwitch,
   NewBuildNode,
   NodeDetail,
@@ -87,12 +88,23 @@ export function useNodeDetail(nodeId: string) {
   );
 }
 
+const nodeImagesKey = (nodeId: string) => ["nodes", nodeId, "images"] as const;
+
 export function useNodeImages(nodeId: string) {
   return useQuery({
-    queryKey: ["nodes", nodeId, "images"],
+    queryKey: nodeImagesKey(nodeId),
     queryFn: ({ signal }) => request<LocalImageInventory>(nodePaths.images(nodeId), { signal }),
     refetchOnWindowFocus: "always",
     retry: false,
+  });
+}
+
+export function useDeleteLocalImage(nodeId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tags }: { id: string } & DeleteLocalImage) =>
+      request<void>(nodePaths.image(nodeId, id), { method: "DELETE", json: { tags } }),
+    onSettled: () => client.invalidateQueries({ queryKey: nodeImagesKey(nodeId) }),
   });
 }
 
