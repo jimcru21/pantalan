@@ -35,12 +35,13 @@ export function DeploymentLog({
   deploymentId: string;
   className?: string;
 }) {
-  const stream = useLogStream(appPaths.deploymentLogStream(appId, deploymentId), {
-    keepRunning: true,
-  });
+  const path = appPaths.deploymentLogStream(appId, deploymentId);
+  const stream = useLogStream(path, { keepRunning: true });
   return (
     <LogView
+      key={path}
       stream={stream}
+      pauseWhileReading
       label="Deployment Log"
       className={className}
       end={
