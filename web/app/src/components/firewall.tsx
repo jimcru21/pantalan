@@ -137,8 +137,7 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
         {installed && required_ports.length > 0 && (
           <Panel title="Required ports">
             <p className="m-0 max-w-[70ch] px-4 py-3 text-meta text-muted-foreground">
-              This checks who this Node’s Firewall lets in over TCP. It doesn’t test connections
-              from outside the Node.
+              This shows TCP access allowed by the Firewall, not whether outside connections work.
             </p>
             <Table
               bare
@@ -157,7 +156,7 @@ function Read({ nodeId, firewall }: { nodeId: string; firewall: Firewall }) {
                       {!on
                         ? "Rules inactive"
                         : !p.open
-                          ? "Not all sources"
+                          ? "Not guaranteed for every source"
                           : p.by_rule
                             ? "Any source"
                             : "Any source by default"}

@@ -167,6 +167,9 @@ describe("an added Node's page", () => {
     });
     const panel = within(await screen.findByRole("region", { name: "SSH sign-in settings" }));
     await user.click(await panel.findByRole("button", { name: "Disable password sign-in" }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Start temporary change" }),
+    );
     expect(await panel.findByText(/Couldn't verify the result of the SSH action/)).toBeVisible();
     expect(panel.getByRole("button", { name: "Check status now" })).toBeVisible();
     expect(panel.queryByRole("button", { name: "Disable password sign-in" })).toBeNull();
@@ -412,7 +415,9 @@ describe("an added Node's Firewall", () => {
       within(rules).getByRole("row", { name: /443.*Required port.*TCP.*Anyone.*web/ }),
     ).toBeVisible();
     const required = screen.getByRole("table", { name: "Required ports" });
-    expect(within(required).getByRole("row", { name: /80.*Not all sources/ })).toBeVisible();
+    expect(
+      within(required).getByRole("row", { name: /80.*Not guaranteed for every source/ }),
+    ).toBeVisible();
     expect(
       rules.compareDocumentPosition(removal()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();

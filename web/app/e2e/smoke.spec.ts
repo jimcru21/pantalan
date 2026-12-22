@@ -49,7 +49,8 @@ test("shows SSH protection separately from the Firewall", async ({ page, admin }
   const protection = page.getByRole("region", { name: "SSH brute-force protection" });
   await expect(protection.getByRole("status")).toHaveText("Unavailable");
   await expect(protection.getByText(/five matching ssh failures/i)).toBeVisible();
-  await expect(protection.getByRole("button")).toHaveCount(0);
+  await expect(protection.getByRole("button", { name: "Check protection now" })).toBeVisible();
+  await expect(protection.getByRole("button", { name: "Enable protection" })).toHaveCount(0);
   await page.reload();
   await expect(protection).toBeVisible();
   await firewall.click();
@@ -116,7 +117,7 @@ test("operates Docker published port protection separately from UFW", async ({ p
       json: {
         state: "off",
         rules: [],
-        required_ports: [],
+        required_ports: [{ port: 443, for: "domains", open: false, by_rule: false }],
         ssh_ports: [],
         ssh_to_open: [],
         default_allows: false,
@@ -144,8 +145,27 @@ test("operates Docker published port protection separately from UFW", async ({ p
   await expect(control).not.toBeChecked();
   await control.press("Space");
   await expect(panel.getByRole("status")).toHaveText("Active");
-  await expect(panel.getByRole("button", { name: /Allow direct access to web/ })).toBeVisible();
+  const allowBinding = panel.getByRole("button", { name: /Allow direct access to web/ });
+  await allowBinding.press("Enter");
+  const bindingReview = page.getByRole("dialog", { name: "Allow direct access to this binding?" });
+  await expect(bindingReview).toHaveAccessibleDescription(/web.*\[2001:db8::51\]:18080\/tcp → 80/);
+  await expect(
+    bindingReview.getByRole("button", { name: "Grant binding exception" }),
+  ).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(bindingReview).not.toBeVisible();
+  await expect(allowBinding).toBeFocused();
   await expect(page.getByRole("switch", { name: "Firewall", exact: true })).not.toBeChecked();
+
+  const allowPort = page.getByRole("button", { name: "Allow TCP from anyone for port 443" });
+  await allowPort.press("Enter");
+  const portReview = page.getByRole("dialog", { name: "Add a Firewall rule for port 443?" });
+  await expect(portReview).toHaveAccessibleDescription(/allows TCP to port 443 from any source/);
+  await expect(portReview.getByRole("button", { name: "Add TCP allow rule" })).toBeInViewport();
+  await expect(portReview.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await portReview.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(portReview).not.toBeVisible();
+  await expect(allowPort).toBeFocused();
 });
 
 // Both typefaces come from the Dashboard's own files (the CSP's default-src

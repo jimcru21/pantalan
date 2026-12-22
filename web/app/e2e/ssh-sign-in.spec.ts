@@ -7,6 +7,7 @@ test("shares the fresh-login controls for a password restriction change", async 
 }) => {
   // The smoke Dashboard must not change the OpenSSH policy of the test runner.
   let pending = false;
+  const deadline = new Date(Date.now() + 300_000).toISOString();
   await page.route("**/api/v1/nodes/node/ssh", (route) =>
     route.fulfill({
       json: {
@@ -16,9 +17,7 @@ test("shares the fresh-login controls for a password restriction change", async 
         password_managed: pending,
         root: "key_only",
         root_managed: false,
-        change: pending
-          ? { id: "pending", state: "pending", deadline: "2050-01-01T10:00:00Z" }
-          : undefined,
+        change: pending ? { id: "pending", state: "pending", deadline } : undefined,
       },
     }),
   );
@@ -29,6 +28,7 @@ test("shares the fresh-login controls for a password restriction change", async 
     pending = true;
     return route.fulfill({ status: 204 });
   });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/security/ssh");
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password").fill(admin.password);
@@ -36,8 +36,16 @@ test("shares the fresh-login controls for a password restriction change", async 
   await expect(page).toHaveURL("/security/ssh");
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await expect(ssh.getByText("2222")).toBeVisible();
-  const apply = ssh.getByRole("button", { name: /Disable password sign-in/ });
+  const apply = ssh.getByRole("button", { name: "Disable password sign-in" });
   await apply.press("Enter");
+  const review = page.getByRole("dialog", { name: "Disable password sign-in?" });
+  await expect(review).toHaveAccessibleDescription(/without a password.*five minutes/);
+  await expect(review.getByRole("button", { name: "Start temporary change" })).toBeInViewport();
+  await expect(review.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(apply).toBeFocused();
+  await apply.press("Enter");
+  await review.getByRole("button", { name: "Start temporary change" }).press("Enter");
   await expect(apply).toBeDisabled();
   await expect(apply.getByRole("img", { name: "In progress" })).toBeVisible();
   applying.resolve();
@@ -46,6 +54,8 @@ test("shares the fresh-login controls for a password restriction change", async 
   );
   await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toBeVisible();
   await expect(ssh.getByRole("button", { name: "Revert now" })).toBeVisible();
+  await expect(ssh.getByText(/\d:\d{2} left/)).toBeVisible();
+  await expect(ssh.getByText(/temporary, unconfirmed change/)).toBeInViewport();
 
   await page.getByRole("link", { name: "Firewall", exact: true }).click();
   await expect(ssh).toHaveCount(0);
@@ -122,6 +132,10 @@ test("explains an MFA refusal without reporting that passwords were disabled", a
   await expect(page).toHaveURL("/security/ssh");
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await ssh.getByRole("button", { name: "Disable password sign-in" }).press("Enter");
+  await page
+    .getByRole("dialog", { name: "Disable password sign-in?" })
+    .getByRole("button", { name: "Start temporary change" })
+    .press("Enter");
   await expect(ssh.getByRole("alert")).toHaveText(reason);
   await expect(ssh.getByText("Varies or depends on sign-in method")).toBeVisible();
   await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toHaveCount(
