@@ -30,7 +30,7 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
         ? { state: SSHProtectionOn, managed: true, ports: protectedPorts }
         : { state: SSHProtectionOff },
     );
-  const { user } = renderApp("/security", {
+  const { user } = renderApp("/security/ssh", {
     api: {
       ...noSSH,
       [`GET ${path}`]: report,
@@ -82,7 +82,7 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
 
 it("explains an unverified enable without claiming protection is on", async () => {
   const path = "/api/v1/nodes/node/ssh/protection";
-  const { user } = renderApp("/security", {
+  const { user } = renderApp("/security/ssh", {
     api: {
       ...noSSH,
       "GET /api/v1/nodes/node/firewall": noFirewall,

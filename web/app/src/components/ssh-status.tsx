@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { ApiError, isUnreachable, request } from "@/api/client";
 import {
   SSHAllowed,
@@ -50,25 +51,35 @@ function Deadline({ deadline }: { deadline: string }) {
   return <time dateTime={deadline}>{new Date(deadline).toLocaleTimeString()}</time>;
 }
 
-export function SSHSignInNotice({ nodeId }: { nodeId: string }) {
+export function SSHSignInNotice({ nodeId, to }: { nodeId: string; to?: string }) {
   // The panel owns fetching; the header reads the same result.
   const { data, isError } = useNodeSSHStatus(nodeId, false);
   const change = !isError && data?.state === SSHAvailable ? data.change : undefined;
   const pending = change?.state === SSHChangePending;
   const needsAction = pending || change?.state === SSHChangeRollbackFailed;
+  const label = needsAction && (
+    <>
+      {pending ? "SSH change needs confirmation" : "SSH rollback needs attention"}
+      {pending && change.deadline && (
+        <>
+          {" "}
+          by <Deadline deadline={change.deadline} />
+        </>
+      )}
+    </>
+  );
   return (
     <div role="status" className={needsAction ? "text-meta" : "sr-only"}>
-      {needsAction && (
-        <a href={`#${sshActionId}`} className="font-semibold">
-          {pending ? "SSH change needs confirmation" : "SSH rollback needs attention"}
-          {pending && change.deadline && (
-            <>
-              {" "}
-              by <Deadline deadline={change.deadline} />
-            </>
-          )}
-        </a>
-      )}
+      {label &&
+        (to ? (
+          <Link to={to} className="font-semibold">
+            {label}
+          </Link>
+        ) : (
+          <a href={`#${sshActionId}`} className="font-semibold">
+            {label}
+          </a>
+        ))}
     </div>
   );
 }

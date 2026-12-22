@@ -29,11 +29,11 @@ test("shares the fresh-login controls for a password restriction change", async 
     pending = true;
     return route.fulfill({ status: 204 });
   });
-  await page.goto("/security");
+  await page.goto("/security/ssh");
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Security" }).click();
+  await expect(page).toHaveURL("/security/ssh");
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await expect(ssh.getByText("2222")).toBeVisible();
   const apply = ssh.getByRole("button", { name: /Disable password sign-in/ });
@@ -46,6 +46,12 @@ test("shares the fresh-login controls for a password restriction change", async 
   );
   await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toBeVisible();
   await expect(ssh.getByRole("button", { name: "Revert now" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Firewall", exact: true }).click();
+  await expect(ssh).toHaveCount(0);
+  await page.getByRole("link", { name: /SSH change needs confirmation/ }).press("Enter");
+  await expect(page).toHaveURL("/security/ssh");
+  await expect(ssh.getByRole("button", { name: "I tested a fresh login — confirm" })).toBeVisible();
 });
 
 test("lifts an SSH ban with the keyboard while listener coverage is unverified", async ({
@@ -69,11 +75,11 @@ test("lifts an SSH ban with the keyboard while listener coverage is unverified",
     report = { ...report, active_bans: [] };
     return route.fulfill({ json: { ...report, problem: undefined } satisfies SSHProtection });
   });
-  await page.goto("/security");
+  await page.goto("/security/ssh");
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Security" }).click();
+  await expect(page).toHaveURL("/security/ssh");
   const panel = page.getByRole("region", { name: "SSH brute-force protection" });
   await expect(panel.getByText("Could not verify")).toBeVisible();
   await expect(panel.getByText(problem)).toBeVisible();
@@ -109,11 +115,11 @@ test("explains an MFA refusal without reporting that passwords were disabled", a
     expect(route.request().postDataJSON()).toEqual({ password: "disable" });
     return route.fulfill({ status: 409, json: { error: reason } });
   });
-  await page.goto("/security");
+  await page.goto("/security/ssh");
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Security" }).click();
+  await expect(page).toHaveURL("/security/ssh");
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await ssh.getByRole("button", { name: "Disable password sign-in" }).press("Enter");
   await expect(ssh.getByRole("alert")).toHaveText(reason);

@@ -94,7 +94,7 @@ describe("the Security page", () => {
       report = { ...report, active_bans: ["192.0.2.1"] };
       return json<SSHProtection>({ ...report, problem: undefined });
     });
-    const { user } = renderApp("/security", {
+    const { user } = renderApp("/security/ssh", {
       api: {
         ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
@@ -118,7 +118,7 @@ describe("the Security page", () => {
   });
 
   it("shows read-only SSH sign-in settings separately from the Firewall", async () => {
-    renderApp("/security", {
+    const { user } = renderApp("/security", {
       api: {
         ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
@@ -132,12 +132,15 @@ describe("the Security page", () => {
       },
     });
 
+    expect(await screen.findByRole("region", { name: "Firewall" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "SSH sign-in settings" })).toBeNull();
+    await user.click(screen.getByRole("link", { name: "SSH" }));
     const ssh = await screen.findByRole("region", { name: "SSH sign-in settings" });
     expect(await within(ssh).findByText("22, 2223")).toBeVisible();
     expect(within(ssh).getByText("Key only")).toBeVisible();
     expect(within(ssh).getByText("Disabled")).toBeVisible();
     expect(within(ssh).queryByRole("button")).not.toBeInTheDocument();
-    expect(await screen.findByRole("region", { name: "Firewall" })).not.toContainElement(ssh);
+    expect(screen.queryByRole("region", { name: "Firewall" })).toBeNull();
   });
 
   it("asks the Admin to test a fresh SSH login and lets them confirm or revert", async () => {
@@ -154,7 +157,7 @@ describe("the Security page", () => {
       state: "pending",
       deadline: "2050-01-01T10:00:00Z",
     };
-    const { user } = renderApp("/security", {
+    const { user } = renderApp("/security/ssh", {
       api: {
         ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
@@ -218,7 +221,7 @@ describe("the Security page", () => {
     };
     const apply = vi.fn(() => status(500));
     let report = policy;
-    const { user } = renderApp("/security", {
+    const { user } = renderApp("/security/ssh", {
       api: {
         ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
@@ -231,6 +234,10 @@ describe("the Security page", () => {
     expect(await panel.findByRole("alert")).toHaveTextContent(
       "Couldn't verify that the SSH change was applied.",
     );
+    await user.click(screen.getByRole("link", { name: "Firewall" }));
+    expect(screen.queryByRole("region", { name: "SSH sign-in settings" })).toBeNull();
+    await user.click(screen.getByRole("link", { name: "SSH" }));
+    expect(await panel.findByRole("alert")).toBeVisible();
     expect(panel.queryByRole("button", { name: "Disable password sign-in" })).toBeNull();
 
     report = {

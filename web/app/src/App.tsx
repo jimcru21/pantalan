@@ -48,7 +48,12 @@ const dashboardPages: RouteObject[] = [
   },
   { path: "nodes/:nodeId/setup", lazy: loadPage(loadNodeSetup, "NodeSetupPage") },
   { path: "nodes/:nodeId/setup-again", lazy: loadPage(loadNodeSetup, "SetUpAgainPage") },
-  { path: "security", lazy: loadPage(() => import("@/pages/SecurityPage"), "SecurityPage") },
+  {
+    path: "security",
+    handle: "tabbed-page",
+    lazy: loadPage(() => import("@/pages/SecurityPage"), "SecurityPage"),
+    children: [{ path: "ssh", element: null }],
+  },
   { path: "ssh-keys", lazy: loadPage(() => import("@/pages/SSHKeysPage"), "SSHKeysPage") },
   { path: "dns", lazy: loadPage(() => import("@/pages/DNSPage"), "DNSPage") },
   { path: "projects", lazy: loadPage(() => import("@/pages/ProjectsPage"), "ProjectsPage") },
