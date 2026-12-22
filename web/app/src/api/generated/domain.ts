@@ -1259,6 +1259,31 @@ export const MinUploadLimitMB = 2;
 export const MaxUploadLimitMB = 10240;
 
 //////////
+// source: ssh_ban_view.go
+
+export type SSHBanStatus = string;
+export const SSHBanConfirmed: SSHBanStatus = "confirmed";
+export const SSHBanPending: SSHBanStatus = "pending_enforcement";
+export const SSHBanRemoving: SSHBanStatus = "pending_removal";
+export const SSHBanOffline: SSHBanStatus = "unreachable";
+export const SSHBanUpgrade: SSHBanStatus = "upgrade_required";
+export const SSHBanOff: SSHBanStatus = "not_enforcing";
+export interface SSHBanOrigin {
+  node_name: string;
+  started_at: string /* RFC 3339 */;
+  expires_at: string /* RFC 3339 */;
+}
+export interface SharedSSHBan {
+  ip: string;
+  scope: string;
+  reason: string;
+  expires_at: string /* RFC 3339 */;
+  origins: { [key: string]: SSHBanOrigin};
+  nodes: { [key: string]: SSHBanStatus};
+  removing: boolean;
+}
+
+//////////
 // source: ssh_protection.go
 
 export type SSHProtectionState = string;
@@ -1275,6 +1300,8 @@ export interface SSHProtection {
   managed?: boolean;
   ports?: number /* int */[];
   active_bans?: string[];
+  ban_sync?: boolean;
+  legacy_bans?: string[];
   problem?: string;
 }
 export type SSHProtectionAction = string;

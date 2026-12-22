@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/netip"
 	"os"
@@ -39,24 +40,68 @@ func (s System) SSHProtection(ctx context.Context, action domain.SSHProtectionAc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), domain.SSHProtectionTimeout*time.Second)
 		defer cancel()
 	}
-	lock, err := os.OpenFile("/run/pantalan-ssh-protection.lock", os.O_CREATE|os.O_RDONLY, 0600)
+	lock, err := protectionLock(ctx)
 	if err != nil {
-		return problem(false, "Pantalan couldn't read the SSH protection lock.")
+		return failure(false, "Pantalan couldn't acquire the SSH protection lock.", err)
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return problem(false, "Another SSH protection request is running. Check this Node again in a moment.")
-	}
+	var status domain.SSHProtection
 	switch action {
 	case domain.SSHProtectionEnable:
-		return s.enable(ctx)
+		status = s.enable(ctx)
 	case domain.SSHProtectionDisable:
-		return s.disable(ctx)
+		status = s.disable(ctx)
 	case domain.SSHProtectionUnban:
-		return s.unban(ctx, ip)
+		status = s.unbanLegacy(ctx, ip)
 	default:
-		return s.status(ctx)
+		status = s.status(ctx)
 	}
+	status.BanSync = true
+	if status.ActiveBans != nil {
+		detected, err := detections(time.Now(), false)
+		if err == nil {
+			status.LegacyBans = legacyBans(status.ActiveBans, detected)
+		}
+	}
+	return status
+}
+
+func (s System) unbanLegacy(ctx context.Context, ip netip.Addr) domain.SSHProtection {
+	detected, err := detections(time.Now(), false)
+	if err != nil {
+		return failure(false, "Pantalan couldn't read its SSH ban decisions.", err)
+	}
+	for _, d := range detected {
+		if d.IP == ip.Unmap().String() {
+			status := s.status(ctx)
+			status.Problem = "Lift this shared SSH ban from Bans."
+			return status
+		}
+	}
+	return s.unban(ctx, ip)
+}
+
+func protectionLock(ctx context.Context) (*os.File, error) {
+	lock, err := os.OpenFile("/run/pantalan-ssh-protection.lock", os.O_CREATE|os.O_RDONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	for ctx.Err() == nil {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			lock.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	lock.Close()
+	return nil, ctx.Err()
 }
 
 func (s System) status(ctx context.Context) domain.SSHProtection {
@@ -82,8 +127,8 @@ func (s System) status(ctx context.Context) domain.SSHProtection {
 	if err != nil {
 		return failure(true, "Pantalan couldn't read active SSH bans from its Fail2Ban jail.", err)
 	}
-	ports, _ := s.Listeners(ctx)
-	if reason := coverageProblem(ctx, ports); reason != "" {
+	ports, listeners := s.Listeners(ctx)
+	if reason := coverageProblem(ctx, ports, listeners); reason != "" {
 		current := problem(true, reason)
 		current.ActiveBans = bans
 		return current
@@ -112,7 +157,7 @@ func (s System) enable(ctx context.Context) domain.SSHProtection {
 	if exists, err := hasTable(ctx); err != nil || exists {
 		return failure(false, "Pantalan couldn't reserve a separate SSH ban table. Check nftables support and existing rules.", err)
 	}
-	if err := prepareJail(ctx, ports); err != nil {
+	if err := prepareJail(ctx, ports, addresses); err != nil {
 		return failedEnable("Pantalan couldn't start its SSH jail and verify ban enforcement. Check Fail2Ban and nftables on the Node.", err)
 	}
 	// Recheck live ports and ownership after package installation and jail startup.
@@ -142,6 +187,9 @@ func (s System) disable(ctx context.Context) domain.SSHProtection {
 	if !ownsJail() {
 		return problem(false, "Pantalan couldn't verify ownership of its SSH jail.")
 	}
+	if err := writeSharedRules(ctx, nil, nil, time.Now()); err != nil {
+		return failure(true, "Pantalan couldn't remove its shared SSH bans. Try disabling again or check the Node.", err)
+	}
 	if err := removeJail(ctx); err != nil {
 		return failure(true, "Pantalan couldn't completely remove its SSH jail or bans. Try disabling again or check the Node.", err)
 	}
@@ -160,7 +208,12 @@ func failure(managed bool, message string, err error) domain.SSHProtection {
 }
 
 func command(ctx context.Context, path string, args ...string) (string, error) {
+	return commandInput(ctx, nil, path, args...)
+}
+
+func commandInput(ctx context.Context, input io.Reader, path string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Stdin = input
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive"}
 	if path == "/usr/bin/apt-get" {
 		// Kill a timed-out apt transaction's children before undoing the temporary unit masks.

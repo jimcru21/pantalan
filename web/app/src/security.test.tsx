@@ -101,20 +101,23 @@ describe("the Security page", () => {
         "GET /api/v1/bans": () =>
           readFails
             ? status(503)
-            : json([
-                {
-                  node_id: FirstNodeID,
-                  node_name: "Origin",
-                  state: SSHProtectionUnverified,
-                  problem,
-                  bans: ips.map((ip) => ({
-                    ip,
-                    scope: "ssh",
-                    reason: "Repeated failed SSH sign-ins",
-                    local_only: true,
-                  })),
-                },
-              ]),
+            : json({
+                nodes: [
+                  {
+                    node_id: FirstNodeID,
+                    node_name: "Origin",
+                    state: SSHProtectionUnverified,
+                    problem,
+                    bans: ips.map((ip) => ({
+                      ip,
+                      scope: "ssh",
+                      reason: "Repeated failed SSH sign-ins",
+                      local_only: true,
+                    })),
+                  },
+                ],
+                shared: [],
+              }),
         [`POST ${protection}/unban/${encodeURIComponent(ip)}`]: unban,
       },
     });

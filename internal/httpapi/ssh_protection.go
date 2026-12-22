@@ -29,6 +29,9 @@ func (h *handler) nodeSSHProtection(action domain.SSHProtectionAction) http.Hand
 			h.writeError(w, err)
 			return
 		}
+		if action == domain.SSHProtectionEnable || action == domain.SSHProtectionDisable {
+			h.deps.SSHBans.Wake()
+		}
 		h.writeJSON(w, http.StatusOK, status)
 	}
 }

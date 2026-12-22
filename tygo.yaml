@@ -21,6 +21,7 @@ packages:
       - node.go
       - notification.go
       - project.go
+      - ssh_ban_view.go
       - ssh_protection.go
       - ssh_status.go
       - upgrade.go

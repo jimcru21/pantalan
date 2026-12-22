@@ -100,9 +100,11 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
     }),
   );
   await page.route("**/api/v1/bans", (route) =>
-    route.fulfill({ json: [origin, other, offline, operator] }),
+    route.fulfill({ json: { nodes: [origin, other, offline, operator], shared: [] } }),
   );
-  await page.route("**/api/v1/nodes/node/bans", (route) => route.fulfill({ json: [origin] }));
+  await page.route("**/api/v1/nodes/node/bans", (route) =>
+    route.fulfill({ json: { nodes: [origin], shared: [] } }),
+  );
   const unbanning = Promise.withResolvers<void>();
   let requests = 0;
   await page.route(`**${unban}`, async (route) => {
@@ -167,6 +169,95 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   await expect(fleet.getByRole("button", { name: `Unban ${ip} on Origin App Node` })).toHaveCount(
     0,
   );
+});
+
+test("shows fleet SSH enforcement and queues a keyboard lift from a Node", async ({
+  page,
+  admin,
+  api,
+}) => {
+  const ip = "2001:db8::8";
+  const expiry = "2026-12-22T13:05:00Z";
+  const started = "2026-12-22T12:55:00Z";
+  const family = {
+    node: { node_id: "node", node_name: "Origin App Node", state: "on", bans: [] },
+    pending: { node_id: "pending", node_name: "Pending Node", state: "on", bans: [] },
+    old: { node_id: "old", node_name: "Old Node", state: "on", upgrade_required: true, bans: [] },
+    offline: { node_id: "offline", node_name: "Offline Node", state: "unavailable" },
+  };
+  const ban = {
+    ip,
+    scope: "ssh",
+    reason: "Repeated failed SSH sign-ins",
+    expires_at: expiry,
+    origins: {
+      node: { node_name: family.node.node_name, started_at: started, expires_at: expiry },
+    },
+    removing: false,
+  };
+  let lifted = false;
+  const lift = `/api/v1/nodes/node/bans/ssh/${encodeURIComponent(ip)}`;
+  expect((await api.delete(lift)).status()).toBe(401);
+  await page.route("**/api/v1/bans", (route) =>
+    route.fulfill({
+      json: {
+        nodes: Object.values(family),
+        shared: [
+          {
+            ...ban,
+            nodes: lifted
+              ? { offline: "pending_removal", node: "not_enforcing" }
+              : {
+                  node: "confirmed",
+                  pending: "pending_enforcement",
+                  old: "upgrade_required",
+                  offline: "unreachable",
+                },
+            removing: lifted,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/v1/nodes/node/bans", (route) =>
+    route.fulfill({
+      json: {
+        nodes: [family.node],
+        shared: lifted ? [] : [{ ...ban, nodes: { node: "confirmed" } }],
+      },
+    }),
+  );
+  await page.route(`**${lift}`, (route) => {
+    expect(route.request().method()).toBe("DELETE");
+    lifted = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/security/bans");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const panel = page.getByRole("region", { name: "Active bans" });
+  await expect(panel.getByText(ip, { exact: true })).toHaveCount(1);
+  await expect(panel.getByText("Confirmed")).toBeVisible();
+  await expect(panel.getByText("Pending enforcement")).toBeVisible();
+  await expect(panel.getByText("Unreachable")).toBeVisible();
+  await expect(panel.getByText("Upgrade required", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Active bans are unavailable.")).toBeVisible();
+  await expect(panel.locator(`time[datetime="${expiry}"]`)).toHaveCount(2);
+  await panel.getByRole("link", { name: family.node.node_name }).press("Enter");
+  await expect(page).toHaveURL("/nodes/node/bans");
+  await expect(panel.getByText("Pending enforcement")).toHaveCount(0);
+  await panel.getByRole("button", { name: `Unban ${ip} across Nodes` }).press("Enter");
+  const confirm = page.getByRole("dialog", { name: "Lift SSH ban?" });
+  await expect(confirm).toHaveAccessibleDescription(`Lift the SSH ban for ${ip} across Nodes.`);
+  await confirm.getByRole("button", { name: "Lift ban" }).press("Enter");
+  await expect(panel.getByRole("status")).toContainText(
+    `Ban removal requested for ${ip} across Nodes.`,
+  );
+  await page.goBack();
+  await expect(panel.getByText("Pending removal")).toBeVisible();
+  await expect(panel.getByRole("button", { name: `Unban ${ip} across Nodes` })).toHaveCount(0);
 });
 
 test("explains an MFA refusal without reporting that passwords were disabled", async ({

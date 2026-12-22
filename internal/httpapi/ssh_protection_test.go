@@ -151,6 +151,7 @@ func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
 	})
 	s.nodeInList(operator, `{"id":"`+operator+`","role":"app","name":"operator-app","status":{"level":"ok","reasons":["Healthy"]}}`)
 
+	wantList := func(node string) string { return `{"nodes":[` + node + `],"shared":[]}` }
 	const fleet = "/api/v1/bans"
 	appPath := "/api/v1/nodes/" + app + "/bans"
 	buildPath := "/api/v1/nodes/" + build + "/bans"
@@ -158,9 +159,9 @@ func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
 	unban := "/api/v1/nodes/" + app + "/ssh/protection/unban/" + ip
 	session, token := withSession(s.signedIn()), withToken(adminToken)
 	const ban = `{"ip":"2001:db8::2","scope":"ssh","reason":"Repeated failed SSH sign-ins","local_only":true}`
-	appStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"protected-app","state":"unverified","problem":"SSH listener coverage changed.","bans":[%s]}`, app, ban)
-	buildStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"protected-build","state":"on","bans":[%s]}`, build, ban)
-	operatorStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"operator-app","state":"operator","problem":"The SSH jail is managed outside Pantalan."}`, operator)
+	appStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"protected-app","state":"unverified","upgrade_required":true,"problem":"SSH listener coverage changed.","bans":[%s]}`, app, ban)
+	buildStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"protected-build","state":"on","upgrade_required":true,"bans":[%s]}`, build, ban)
+	operatorStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"operator-app","state":"operator","upgrade_required":true,"problem":"The SSH jail is managed outside Pantalan."}`, operator)
 	for _, path := range []string{fleet, appPath} {
 		if got := s.get(path); got.status != http.StatusUnauthorized {
 			t.Errorf("anonymous GET %s = %d, want 401", path, got.status)
@@ -171,8 +172,10 @@ func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
 	}
 	for _, cred := range []option{session, token} {
 		got := s.get(fleet, cred)
-		var entries []json.RawMessage
-		if err := json.Unmarshal([]byte(got.body), &entries); got.status != http.StatusOK || err != nil || len(entries) != 4 {
+		var envelope struct{ Nodes []json.RawMessage }
+		err := json.Unmarshal([]byte(got.body), &envelope)
+		entries := envelope.Nodes
+		if got.status != http.StatusOK || err != nil || len(entries) != 4 {
 			t.Fatalf("fleet = %d %q, want reports for four Nodes", got.status, got.body)
 		}
 		for _, want := range []string{appStatus, buildStatus, operatorStatus} {
@@ -195,9 +198,9 @@ func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
 				t.Errorf("fleet report missing Node %s", node.ID)
 			}
 		}
-		assertJSON(t, "filtered to App Node", s.get(appPath, cred), http.StatusOK, `[`+appStatus+`]`)
+		assertJSON(t, "filtered to App Node", s.get(appPath, cred), http.StatusOK, wantList(appStatus))
 	}
-	assertJSON(t, "operator jail is not a verified empty list", s.get(operatorPath, token), http.StatusOK, `[`+operatorStatus+`]`)
+	assertJSON(t, "operator jail is not a verified empty list", s.get(operatorPath, token), http.StatusOK, wantList(operatorStatus))
 	for _, creds := range [][]option{{token}, {token, session}, nil} {
 		if got := s.do(http.MethodPost, unban, "", creds...); got.status != http.StatusUnauthorized {
 			t.Errorf("unban without session alone = %d, want 401", got.status)
@@ -206,14 +209,14 @@ func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
 	if got := s.do(http.MethodPost, unban, "", session, withHeader("Origin", "https://elsewhere.test")); got.status != http.StatusForbidden {
 		t.Errorf("cross-origin unban = %d, want 403", got.status)
 	}
-	assertJSON(t, "refused mutations didn't unban", s.get(appPath, token), http.StatusOK, `[`+appStatus+`]`)
+	assertJSON(t, "refused mutations didn't unban", s.get(appPath, token), http.StatusOK, wantList(appStatus))
 	if got := s.do(http.MethodPost, unban, "", session); got.status != http.StatusOK {
 		t.Fatalf("session unban = %d %q, want 200", got.status, got.body)
 	}
-	assertJSON(t, "only selected occurrence lifted", s.get(appPath, token), http.StatusOK, fmt.Sprintf(`[{"node_id":%q,"node_name":"protected-app","state":"unverified","problem":"SSH listener coverage changed.","bans":[]}]`, app))
-	assertJSON(t, "same IP stays banned on the other Node", s.get(buildPath, token), http.StatusOK, `[`+buildStatus+`]`)
+	assertJSON(t, "only selected occurrence lifted", s.get(appPath, token), http.StatusOK, wantList(fmt.Sprintf(`{"node_id":%q,"node_name":"protected-app","state":"unverified","upgrade_required":true,"problem":"SSH listener coverage changed.","bans":[]}`, app)))
+	assertJSON(t, "same IP stays banned on the other Node", s.get(buildPath, token), http.StatusOK, wantList(buildStatus))
 	agent.cut()
-	assertJSON(t, "disconnected Node does not appear clear", s.get(buildPath, session), http.StatusOK, fmt.Sprintf(`[{"node_id":%q,"node_name":"protected-build","state":"unavailable"}]`, build))
+	assertJSON(t, "disconnected Node does not appear clear", s.get(buildPath, session), http.StatusOK, wantList(fmt.Sprintf(`{"node_id":%q,"node_name":"protected-build","state":"unavailable"}`, build)))
 }
 
 func TestSSHProtectionRequiresADashboardSessionToChange(t *testing.T) {

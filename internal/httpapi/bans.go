@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/netip"
 
@@ -12,11 +13,17 @@ import (
 // NodeBans reports SSH ban visibility and coverage for one Node. Omitted bans
 // means Pantalan didn't read the list; an empty array means it read no bans.
 type NodeBans struct {
-	NodeID   string                    `json:"node_id"`
-	NodeName string                    `json:"node_name"`
-	State    domain.SSHProtectionState `json:"state"`
-	Problem  string                    `json:"problem,omitempty"`
-	Bans     []IPBan                   `json:"bans,omitzero"`
+	NodeID          string                    `json:"node_id"`
+	NodeName        string                    `json:"node_name"`
+	State           domain.SSHProtectionState `json:"state"`
+	UpgradeRequired bool                      `json:"upgrade_required,omitempty"`
+	Problem         string                    `json:"problem,omitempty"`
+	Bans            []IPBan                   `json:"bans,omitzero"`
+}
+
+type BanList struct {
+	Nodes  []NodeBans            `json:"nodes"`
+	Shared []domain.SharedSSHBan `json:"shared"`
 }
 
 type IPBan struct {
@@ -27,29 +34,60 @@ type IPBan struct {
 }
 
 func (h *handler) listBans(w http.ResponseWriter, r *http.Request) {
+	h.writeBans(w, r, "")
+}
+
+func (h *handler) nodeBans(w http.ResponseWriter, r *http.Request) {
+	h.writeBans(w, r, r.PathValue("id"))
+}
+
+func (h *handler) writeBans(w http.ResponseWriter, r *http.Request, filter string) {
 	ctx := r.Context()
 	nodes, err := h.deps.Nodes.List(ctx)
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	out := make([]NodeBans, len(nodes))
-	poll.For(ctx, len(nodes), func(i int) {
-		out[i] = h.bansOnNode(ctx, nodes[i])
+	visible := nodes
+	if filter != "" {
+		node, err := h.deps.Nodes.Get(ctx, filter)
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		visible = []domain.Node{node}
+	}
+	out := make([]NodeBans, len(visible))
+	poll.For(ctx, len(visible), func(i int) {
+		out[i] = h.bansOnNode(ctx, visible[i])
 	})
 	if ctx.Err() == nil {
-		h.writeJSON(w, http.StatusOK, out)
+		h.writeJSON(w, http.StatusOK, BanList{Nodes: out, Shared: h.deps.SSHBans.List(nodes, filter)})
 	}
 }
 
-func (h *handler) nodeBans(w http.ResponseWriter, r *http.Request) {
+func (h *handler) liftSharedSSHBan(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "" {
+		unauthorized(w)
+		return
+	}
 	ctx := r.Context()
-	node, err := h.deps.Nodes.Get(ctx, r.PathValue("id"))
-	if err != nil {
+	if id := r.PathValue("id"); id != "" {
+		if _, err := h.deps.Nodes.Get(ctx, id); err != nil {
+			h.writeError(w, err)
+			return
+		}
+	}
+	ip, ok := domain.SSHBanAddress(r.PathValue("ip"))
+	if !ok {
+		h.writeError(w, fmt.Errorf("%w: an IPv4 or IPv6 address is required", domain.ErrInvalid))
+		return
+	}
+	if err := h.deps.SSHBans.Lift(ctx, ip.String()); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, []NodeBans{h.bansOnNode(ctx, node)})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) bansOnNode(ctx context.Context, node domain.Node) NodeBans {
@@ -59,9 +97,14 @@ func (h *handler) bansOnNode(ctx context.Context, node domain.Node) NodeBans {
 		return out
 	}
 	out.State, out.Problem = report.State, report.Problem
-	if report.Managed && report.ActiveBans != nil {
-		out.Bans = make([]IPBan, len(report.ActiveBans))
-		for i, ip := range report.ActiveBans {
+	legacy := report.ActiveBans
+	out.UpgradeRequired = node.Added() && report.State != domain.SSHProtectionUnavailable && !report.BanSync
+	if report.BanSync {
+		legacy = report.LegacyBans
+	}
+	if report.Managed && legacy != nil {
+		out.Bans = make([]IPBan, len(legacy))
+		for i, ip := range legacy {
 			out.Bans[i] = IPBan{IP: ip, Scope: "ssh", Reason: "Repeated failed SSH sign-ins", LocalOnly: true}
 		}
 	}

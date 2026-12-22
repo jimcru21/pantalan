@@ -16,6 +16,8 @@ type SSHProtection struct {
 	Managed    bool               `json:"managed,omitempty"`
 	Ports      []int              `json:"ports,omitempty"`
 	ActiveBans []string           `json:"active_bans,omitzero"`
+	BanSync    bool               `json:"ban_sync,omitempty"`
+	LegacyBans []string           `json:"legacy_bans,omitzero"`
 	Problem    string             `json:"problem,omitempty"`
 }
 

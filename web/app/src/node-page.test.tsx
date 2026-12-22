@@ -100,19 +100,22 @@ describe("an added Node's page", () => {
         api: {
           ...nodeApi(node),
           [`GET /api/v1/nodes/${node.id}/bans`]: () =>
-            json([
-              {
-                node_id: node.id,
-                node_name: node.name,
-                state: report.state,
-                bans: report.active_bans?.map((ip) => ({
-                  ip,
-                  scope: "ssh",
-                  reason: "Repeated failed SSH sign-ins",
-                  local_only: true,
-                })),
-              },
-            ]),
+            json({
+              nodes: [
+                {
+                  node_id: node.id,
+                  node_name: node.name,
+                  state: report.state,
+                  bans: report.active_bans?.map((ip) => ({
+                    ip,
+                    scope: "ssh",
+                    reason: "Repeated failed SSH sign-ins",
+                    local_only: true,
+                  })),
+                },
+              ],
+              shared: [],
+            }),
           [`POST ${path}/unban/${ip}`]: unban,
         },
       });

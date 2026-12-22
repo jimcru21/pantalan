@@ -21,6 +21,8 @@ const sshProtection = (nodeId: string) => `${node(nodeId)}/ssh/protection`;
 export const banPaths = {
   list: "/api/v1/bans",
   node: (nodeId: string) => `${node(nodeId)}/bans`,
+  liftSharedSSH: (ip: string, nodeId?: string) =>
+    `${nodeId ? `${node(nodeId)}/bans` : "/api/v1/bans"}/ssh/${encodeURIComponent(ip)}`,
   unbanSSH: (nodeId: string, ip: string) =>
     `${sshProtection(nodeId)}/unban/${encodeURIComponent(ip)}`,
 };

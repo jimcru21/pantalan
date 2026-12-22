@@ -148,8 +148,13 @@ export interface NodeBans {
   node_id: string;
   node_name: string;
   state: any /* domain.SSHProtectionState */;
+  upgrade_required?: boolean;
   problem?: string;
   bans?: IPBan[];
+}
+export interface BanList {
+  nodes: NodeBans[];
+  shared: any /* domain.SharedSSHBan */[];
 }
 export interface IPBan {
   ip: string;

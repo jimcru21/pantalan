@@ -1,28 +1,115 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Link } from "react-router";
-import { useBans, useUnbanSSH } from "@/api/bans";
+import { useBans, useUnbanSSH, type SSHUnban } from "@/api/bans";
 import {
   SSHProtectionOff,
   SSHProtectionOperator,
   SSHProtectionUnavailable,
   SSHProtectionUnverified,
+  type SharedSSHBan,
+  type SSHBanStatus,
 } from "@/api/generated/domain";
 import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
 import { Panel } from "@/components/panel";
 import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
+import { formatLocalDateTime } from "@/lib/format";
 
-type Selection = { nodeId: string; nodeName: string; ip: string };
+const enforcement: Record<SSHBanStatus, string> = {
+  confirmed: "Confirmed",
+  pending_enforcement: "Pending enforcement",
+  pending_removal: "Pending removal",
+  unreachable: "Unreachable",
+  upgrade_required: "Upgrade required",
+  not_enforcing: "Not enforcing",
+};
+
+function BanTime({ value }: { value: string }) {
+  return <time dateTime={value}>{formatLocalDateTime(value)}</time>;
+}
+
+function SharedBan({
+  ban,
+  names,
+  disabled,
+  pending,
+  onUnban,
+}: {
+  ban: SharedSSHBan;
+  names: Map<string, string>;
+  disabled: boolean;
+  pending: boolean;
+  onUnban: ComponentProps<typeof Button>["onClick"];
+}) {
+  return (
+    <li className="grid gap-2 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <code className="font-mono text-code [overflow-wrap:anywhere]">{ban.ip}</code>
+          <p className="m-0 text-muted-foreground">SSH · {ban.reason}</p>
+          {!ban.removing && (
+            <p className="m-0">
+              Expires <BanTime value={ban.expires_at} />
+            </p>
+          )}
+        </div>
+        {!ban.removing && (
+          <Button
+            variant="small"
+            aria-label={`Unban ${ban.ip} across Nodes`}
+            aria-busy={pending}
+            disabled={disabled}
+            onClick={onUnban}
+          >
+            {pending && <Spinner />}
+            Unban
+          </Button>
+        )}
+      </div>
+      {Object.keys(ban.origins).length > 0 && (
+        <div>
+          <p className="m-0 font-semibold">Detected on</p>
+          <ul className="m-0 list-none p-0">
+            {Object.entries(ban.origins).map(([id, origin]) => (
+              <li key={id} className="[overflow-wrap:anywhere]">
+                {origin.node_name || id} · <BanTime value={origin.started_at} /> to{" "}
+                <BanTime value={origin.expires_at} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div>
+        <p className="m-0 font-semibold">Enforcement</p>
+        <dl className="m-0 grid gap-1">
+          {Object.entries(ban.nodes).map(([id, status]) => (
+            <div key={id} className="flex flex-wrap gap-x-2 [overflow-wrap:anywhere]">
+              <dt>{names.get(id) ?? id}</dt>
+              <dd className="m-0 text-muted-foreground">{enforcement[status]}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </li>
+  );
+}
 
 export function BansPanel({ nodeId }: { nodeId?: string }) {
   const bans = useBans(nodeId);
   const unban = useUnbanSSH();
-  const [selected, setSelected] = useState<Selection>();
+  const [selected, setSelected] = useState<SSHUnban>();
   const opener = useRef<HTMLElement>(null);
   const refresh = useRef<HTMLButtonElement>(null);
   const result = unban.variables;
   const report = unban.data;
+  const names = new Map(bans.data?.nodes.map((node) => [node.node_id, node.node_name]));
+  const description =
+    selected?.kind === "shared"
+      ? `Lift the SSH ban for ${selected.ip} across Nodes.`
+      : selected
+        ? `Lift the SSH ban for ${selected.ip} on ${selected.nodeName} only.`
+        : "";
   const uncertain =
     unban.isError ||
     (report &&
@@ -60,14 +147,23 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
     >
       <div className="grid gap-3 px-4 py-3 text-meta">
         <p className="m-0 text-muted-foreground">
-          Pantalan-managed SSH bans only affect SSH on the Node that applied them. Individual expiry
-          times are unavailable.
+          Shared SSH bans apply only to SSH on Nodes with Pantalan-managed protection. Bans from
+          before the Upgrade and bans on older Nodes stay local.
         </p>
         {problem && <FormAlert>{problem}</FormAlert>}
         {unban.isSuccess && !problem && result && (
           <p role="status" className="m-0">
-            Ban lifted for <code className="font-mono text-code">{result.ip}</code> on{" "}
-            {result.nodeName}.
+            {result.kind === "shared" ? (
+              <>
+                Ban removal requested for <code className="font-mono text-code">{result.ip}</code>{" "}
+                across Nodes.
+              </>
+            ) : (
+              <>
+                Ban lifted for <code className="font-mono text-code">{result.ip}</code> on{" "}
+                {result.nodeName}.
+              </>
+            )}
           </p>
         )}
         {bans.isPending && <Loading what="active bans" />}
@@ -75,7 +171,24 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
           <FormAlert>Couldn’t read active bans. Check again.</FormAlert>
         ) : (
           <div className="divide-y divide-hairline border-t border-hairline">
-            {bans.data?.map((node) => (
+            {!!bans.data?.shared.length && (
+              <ul className="m-0 list-none divide-y divide-hairline p-0">
+                {bans.data.shared.map((ban) => (
+                  <SharedBan
+                    key={ban.ip}
+                    ban={ban}
+                    names={names}
+                    disabled={unban.isPending}
+                    pending={unban.isPending && result?.kind === "shared" && result.ip === ban.ip}
+                    onUnban={(event) => {
+                      opener.current = event.currentTarget;
+                      setSelected({ kind: "shared", ip: ban.ip, nodeId });
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+            {bans.data?.nodes.map((node) => (
               <section key={node.node_id} className="grid gap-2 py-3">
                 <h3 className="m-0 text-sm font-semibold [overflow-wrap:anywhere]">
                   {nodeId ? (
@@ -93,11 +206,17 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
                   <p className="m-0 text-warn">SSH enforcement unverified.</p>
                 )}
                 {node.problem && <p className="m-0 text-muted-foreground">{node.problem}</p>}
+                {node.upgrade_required && (
+                  <p className="m-0 text-warn">Upgrade required to sync SSH bans.</p>
+                )}
                 {node.bans?.length ? (
                   <ul className="m-0 list-none divide-y divide-hairline p-0">
                     {node.bans.map((ban) => {
                       const pending =
-                        unban.isPending && result?.nodeId === node.node_id && result?.ip === ban.ip;
+                        unban.isPending &&
+                        result?.kind === "local" &&
+                        result.nodeId === node.node_id &&
+                        result.ip === ban.ip;
                       return (
                         <li
                           key={ban.ip}
@@ -120,6 +239,7 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
                             onClick={(event) => {
                               opener.current = event.currentTarget;
                               setSelected({
+                                kind: "local",
                                 nodeId: node.node_id,
                                 nodeName: node.node_name,
                                 ip: ban.ip,
@@ -140,7 +260,9 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
                       : node.state === SSHProtectionOff
                         ? "Pantalan-managed SSH protection is off."
                         : node.bans
-                          ? "No active bans."
+                          ? bans.data.shared.length
+                            ? "No local-only bans."
+                            : "No active bans."
                           : "Active bans are unavailable."}
                   </p>
                 )}
@@ -165,7 +287,7 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
               Lift SSH ban?
             </h2>
             <p id={descriptionId} className="m-0 text-meta [overflow-wrap:anywhere]">
-              Lift the SSH ban for {selected?.ip} on {selected?.nodeName} only.
+              {description}
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" onClick={close}>
@@ -173,7 +295,7 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
               </Button>
               <Button
                 variant="primary"
-                data-agent-confirm={`Lifts the SSH ban for ${selected?.ip} on ${selected?.nodeName} only.`}
+                data-agent-confirm={description}
                 onClick={() => {
                   if (!selected) return;
                   close();

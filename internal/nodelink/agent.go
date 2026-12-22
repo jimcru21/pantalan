@@ -137,9 +137,23 @@ func (a *Agent) Run(ctx context.Context) {
 	if backoff == nil {
 		backoff = time.After
 	}
+	restore, _ := a.SSHProtection.(interface{ RestoreSSHBans(context.Context) })
+	var stopRestore context.CancelFunc
+	online := func() {
+		if stopRestore != nil {
+			stopRestore()
+			stopRestore = nil
+		}
+	}
+	defer online()
 	wait := firstRetry
 	for {
-		connected, err := a.connect(ctx)
+		if restore != nil && stopRestore == nil {
+			var offline context.Context
+			offline, stopRestore = context.WithCancel(ctx)
+			go restore.RestoreSSHBans(offline)
+		}
+		connected, err := a.connect(ctx, online)
 		if ctx.Err() != nil {
 			return
 		}
@@ -170,7 +184,7 @@ func (a *Agent) Run(ctx context.Context) {
 
 // connect makes one link and serves it until it drops. connected reports
 // whether Pantalan took the link.
-func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
+func (a *Agent) connect(ctx context.Context, online func()) (connected bool, err error) {
 	raw, err := a.dial(ctx, "tcp", a.Server)
 	if err != nil {
 		return false, err
@@ -205,6 +219,7 @@ func (a *Agent) connect(ctx context.Context) (connected bool, err error) {
 		return false, fmt.Errorf("Pantalan refused the Node agent: %s", resp.Status)
 	}
 	a.Log.Info("connected to Pantalan", "server", a.Server, "version", a.Version)
+	online()
 
 	// One connection, served until it closes.
 	ln := &oneConn{conn: bufConn{Conn: conn, r: br}, closed: make(chan struct{})}
@@ -269,6 +284,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+replacePath, a.replace)
 	mux.HandleFunc("POST "+upgradeDockerPath, a.upgradeDocker)
 	mux.HandleFunc("GET "+sshProtectionPath, a.sshProtection(domain.SSHProtectionRead))
+	mux.HandleFunc("POST "+sshBansPath, a.syncSSHBans)
 	mux.HandleFunc("POST "+sshProtectionPath+"/enable", a.sshProtection(domain.SSHProtectionEnable))
 	mux.HandleFunc("POST "+sshProtectionPath+"/disable", a.sshProtection(domain.SSHProtectionDisable))
 	mux.HandleFunc("POST "+sshProtectionPath+"/unban/{ip}", a.sshProtection(domain.SSHProtectionUnban))

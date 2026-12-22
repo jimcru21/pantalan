@@ -81,23 +81,26 @@ func nftPorts(ports []int) string {
 	return "{ " + strings.Join(values, ", ") + " }"
 }
 
-func prepareJail(ctx context.Context, ports []int) error {
+func prepareJail(ctx context.Context, ports []int, listeners []string) error {
+	config, _, err := captureConfig(ports, listeners)
+	if err != nil {
+		return err
+	}
 	existing, err := os.ReadFile(unitFile)
 	newUnit := errors.Is(err, os.ErrNotExist)
 	if !newUnit && (err != nil || string(existing) != unitConfig) {
 		return errors.New("the Pantalan Fail2Ban unit isn't owned by Pantalan")
 	}
-	for _, dir := range []string{configDir, configDir + "/filter.d", configDir + "/action.d"} {
+	for _, dir := range []string{configDir, configDir + "/filter.d", configDir + "/action.d", detectionDir} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
 		}
 	}
-	portsText := nftPorts(ports)
 	for _, file := range []struct{ path, data string }{
 		{configDir + "/fail2ban.conf", "[Definition]\nlogtarget = STDOUT\ndbfile = None\nallowipv6 = yes\n"},
 		{configDir + "/jail.conf", "[DEFAULT]\n"},
 		{configDir + "/filter.d/pantalan-sshd.conf", "[INCLUDES]\nbefore = /etc/fail2ban/filter.d/sshd.conf\n\n[Definition]\njournalmatch = " + journalMatch + "\n"},
-		{configDir + "/action.d/pantalan-nft.conf", fmt.Sprintf(actionConfig, portsText, portsText)},
+		{actionFile, config},
 		{jailFile, jailConfig},
 	} {
 		if err := os.WriteFile(file.path, []byte(file.data), 0600); err != nil {
@@ -180,7 +183,7 @@ func ownsJail() bool {
 	return true
 }
 
-func coverageProblem(ctx context.Context, ports []int) string {
+func coverageProblem(ctx context.Context, ports []int, listeners []string) string {
 	if len(ports) == 0 {
 		return "Pantalan couldn't verify the Node's active OpenSSH listeners."
 	}
@@ -197,10 +200,12 @@ func coverageProblem(ctx context.Context, ports []int) string {
 		return "Pantalan couldn't verify that its SSH jail can read OpenSSH's system journal."
 	}
 	chain, err := command(ctx, "/usr/sbin/nft", "--numeric", "list", "chain", "inet", table, "input")
-	portMatch := "tcp dport " + nftPorts(ports)
-	want := "table inet " + table + " { chain input { type filter hook input priority -1; policy accept; " +
-		portMatch + " ip saddr @v4 drop " + portMatch + " ip6 saddr @v6 drop } }"
-	if err != nil || strings.Join(strings.Fields(chain), " ") != want {
+	rules, ruleErr := listenerRules(listeners)
+	prefix := "table inet " + table + " { chain input { type filter hook input priority -1; policy accept; "
+	got := strings.Join(strings.Fields(chain), " ")
+	port := nftPorts(ports)
+	legacy := prefix + "tcp dport " + port + " ip saddr @v4 drop tcp dport " + port + " ip6 saddr @v6 drop } }"
+	if err != nil || ruleErr != nil || (got != legacy && got != prefix+strings.Join(rules, " ")+" } }") {
 		return "Pantalan couldn't verify that bans cover all active SSH ports. Disable protection and enable it again after checking the Node's listeners and nftables support."
 	}
 	return ""
