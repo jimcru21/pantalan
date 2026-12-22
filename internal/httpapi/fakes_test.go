@@ -1606,6 +1606,7 @@ type fakeGitHub struct {
 	used          []string                            // the tokens lists were asked with
 	latest        string                              // Pantalan's newest published Release
 	latestFailure string                              // non-empty: asking for latest fails with it
+	beforeLatest  func(context.Context)
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -1677,7 +1678,10 @@ func (g *fakeGitHub) failLatest(failure string) {
 	g.latestFailure = failure
 }
 
-func (g *fakeGitHub) LatestRelease(context.Context) (string, error) {
+func (g *fakeGitHub) LatestRelease(ctx context.Context) (string, error) {
+	if g.beforeLatest != nil {
+		g.beforeLatest(ctx)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.latestFailure != "" {

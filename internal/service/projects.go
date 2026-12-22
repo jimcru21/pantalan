@@ -97,18 +97,27 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 		} else if err := removeProjectTools(ctx, id, d.Runtime); err != nil {
 			return err
 		}
-		if d.SyncPrivateRelays != nil {
-			if err := d.SyncPrivateRelays(ctx, id, nil); err != nil {
-				return fmt.Errorf("remove the Project's private endpoints on %s: %w", node.Name, err)
-			}
-		}
-		for _, network := range []string{databasesNetworkName(id), networkName(id)} {
-			if err := d.Runtime.RemoveNetwork(ctx, network); err != nil {
-				return fmt.Errorf("%w: Docker didn't remove the Project's network on %s: %v", domain.ErrConflict, node.Name, err)
-			}
+		if err := s.removeBridges(ctx, id, node, d); err != nil {
+			return err
 		}
 	}
 	return s.projects.DeleteProject(ctx, id)
+}
+
+func (s *ProjectService) removeBridges(ctx context.Context, id string, node domain.Node, d NodeDocker) error {
+	unlock := s.appNodes.lockPrivateBridges(node.ID)
+	defer unlock()
+	if d.SyncPrivateRelays != nil {
+		if err := d.SyncPrivateRelays(ctx, id, nil); err != nil {
+			return fmt.Errorf("remove the Project's private endpoints on %s: %w", node.Name, err)
+		}
+	}
+	for _, network := range []string{databasesNetworkName(id), networkName(id)} {
+		if err := d.Runtime.RemoveNetwork(ctx, network); err != nil {
+			return fmt.Errorf("%w: Docker didn't remove the Project's network on %s: %v", domain.ErrConflict, node.Name, err)
+		}
+	}
+	return nil
 }
 
 var (
