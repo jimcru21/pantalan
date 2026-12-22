@@ -218,9 +218,65 @@ test.describe("the Deployment Log", () => {
     await expect(log).toContainText("the smoke App on stdout");
     await expect(log).toContainText("the smoke App on stderr");
 
+    const region = page.getByRole("region", { name: "App Log" });
+    const readApp = await api.get(`/api/v1/apps/${app}`);
+    expect(readApp.status()).toBe(200);
+    const container = ((await readApp.json()) as App).deployment_summary?.live?.container_id;
+    if (!container) throw new Error("expected the live container");
+    const print = (text: string, lines = 1) =>
+      run("docker", [
+        "exec",
+        container,
+        "sh",
+        "-c",
+        'for i in $(seq "$2"); do printf "%s %s\\n" "$1" "$i"; done > /proc/1/fd/1',
+        "smoke-log",
+        text,
+        String(lines),
+      ]);
+    const atBottom = () =>
+      log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1);
+    const jump = region.getByRole("button", { name: "Jump to latest" });
+
+    await print("scrollable output", 80);
+    for (const tab of ["Overview", "Logs"]) {
+      if (tab === "Logs") await region.getByRole("link", { name: "Open Logs" }).click();
+      await expect(log).toContainText("scrollable output 80");
+      await expect.poll(atBottom).toBe(true);
+      await log.focus();
+      if (tab === "Overview") {
+        await log.hover();
+        await page.mouse.wheel(0, -180);
+      } else {
+        await page.keyboard.press("Home");
+      }
+      await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+      await expect.poll(atBottom).toBe(false);
+      await print(`${tab} output while paused`);
+      await page.keyboard.press("End");
+      await expect.poll(atBottom).toBe(true);
+      await expect(log).not.toContainText(`${tab} output while paused`);
+      await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+
+      await page.keyboard.press("Tab");
+      await expect(jump).toBeFocused();
+      await test.info().attach(`${tab} paused App Log`, {
+        body: await region.screenshot(),
+        contentType: "image/png",
+      });
+      await page.keyboard.press("Enter");
+      await expect(log).toBeFocused();
+      await expect(log).toContainText(`${tab} output while paused`);
+      await expect(jump).toHaveCount(0);
+      await expect.poll(atBottom).toBe(true);
+
+      await print(`${tab} output after resuming`);
+      await expect(log).toContainText(`${tab} output after resuming`);
+      await expect.poll(atBottom).toBe(true);
+    }
+
     // A new Deployment replaces the container the log follows.
     const repeat = await deployFromDashboard(page, app, "Deploy");
-    const region = page.getByRole("region", { name: "App Log" });
     await expect(region).toContainText("A new Deployment replaced the container", {
       timeout: 100_000,
     });

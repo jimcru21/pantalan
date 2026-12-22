@@ -57,7 +57,9 @@ export function AppLog({
   return (
     <Panel title="App Log" action={action}>
       <LogView
+        key={app.id}
         stream={stream}
+        pauseWhileReading
         label="App Log"
         className={logClass}
         end={

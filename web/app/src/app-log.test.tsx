@@ -1,9 +1,9 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { anAppListItem, appsListApi } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
-import { aDeployment, anApp } from "@/test/fixtures";
-import { json, type FakeEventSource } from "@/test/network";
+import { aDeployment, anApp, appWithDeployments } from "@/test/fixtures";
+import { json, type Api, type FakeEventSource } from "@/test/network";
 import { renderApp } from "@/test/render";
 
 const app = anApp({ id: "app7", name: "shop" });
@@ -16,9 +16,9 @@ afterEach(() => {
 
 // The App's page, and the App Log stream it opened.
 // Never deployed, the Overview shows no App Log; the Logs tab always does.
-async function openAppLog(deployments = [live], path = "/apps/app7") {
+async function openAppLog(deployments = [live], path = "/apps/app7", overrides: Api = {}) {
   const server = deploymentsServer(app, deployments);
-  const api = { ...appsListApi([anAppListItem(app)]), ...server.api };
+  const api = { ...appsListApi([anAppListItem(app)]), ...server.api, ...overrides };
   const view = renderApp(path, { api });
   const log = await screen.findByRole("log", { name: "App Log" });
   const stream = latest(view.eventSources);
@@ -43,6 +43,15 @@ function region() {
   return screen.getByRole("region", { name: "App Log" });
 }
 
+// jsdom does not lay out the log; Chromium covers actual scrolling.
+function scrollLog(log: HTMLElement, top: number) {
+  Object.defineProperties(log, {
+    scrollHeight: { configurable: true, value: 500 },
+    clientHeight: { configurable: true, value: 100 },
+  });
+  fireEvent.scroll(log, { target: { scrollTop: top } });
+}
+
 describe("the App Log", () => {
   it("follows what the live container prints, stdout and stderr both", async () => {
     const { log, stream } = await openAppLog();
@@ -53,6 +62,31 @@ describe("the App Log", () => {
 
     expect(log.textContent).toContain("listening on :8080\nwarning: disk is slow\nGET / 200\n");
     expect(stream.readyState).toBe(stream.OPEN);
+  });
+
+  it("keeps paused output through eviction and follows again only after Jump to latest", async () => {
+    const { user, log, stream } = await openAppLog();
+    print(stream, "a stack trace\n");
+    scrollLog(log, 100);
+
+    const paused = within(region()).getByText("Auto-scroll paused");
+    const jump = within(region()).getByRole("button", { name: "Jump to latest" });
+    expect(log).not.toContainElement(paused);
+    expect(log).not.toContainElement(jump);
+
+    print(stream, "line to evict the trace\n".repeat(12_000) + "latest retained line\n");
+    scrollLog(log, 400);
+    expect(log.textContent).toBe("a stack trace\n");
+
+    await user.click(jump);
+    expect(log).toHaveFocus();
+    expect(log).not.toHaveTextContent("a stack trace");
+    expect(log).toHaveTextContent("latest retained line");
+    expect(within(log).getByText("Earlier output omitted")).toBeInTheDocument();
+    expect(paused).not.toBeInTheDocument();
+
+    print(stream, "following again\n");
+    expect(log).toHaveTextContent("following again");
   });
 
   it("keeps only the last 256 KiB on screen, with the omission line", async () => {
@@ -70,16 +104,16 @@ describe("the App Log", () => {
     expect(shown).toMatch(/omitted\s*GET \/item\/\d{6} 200\n/); // from a line's start
   });
 
-  it("says when a new Deployment replaced the container, and follows the new one when asked", async () => {
+  it("follows a replacement Deployment without losing the paused output", async () => {
     const { user, log, stream, eventSources } = await openAppLog();
     print(stream, "serving v1\n");
+    scrollLog(log, 100);
 
     act(() => stream.emit("replaced", { type: "done" }));
 
     expect(stream.readyState).toBe(stream.CLOSED);
-    expect(
-      within(region()).getByText(/A new Deployment replaced the container/),
-    ).toBeInTheDocument();
+    const ending = within(region()).getByText(/A new Deployment replaced the container/);
+    expect(log).not.toContainElement(ending);
     expect(log).toHaveTextContent("serving v1"); // what it had stays until then
     expect(within(region()).queryByText("End of the log.")).not.toBeInTheDocument();
 
@@ -89,12 +123,73 @@ describe("the App Log", () => {
     expect(next).not.toBe(stream);
     act(() => next.open());
     act(() => next.emit("serving v2\n", { id: "dep-2@1794230239000000000" }));
-    const shown = screen.getByRole("log", { name: "App Log" });
-    expect(shown.textContent).toContain("serving v2\n");
-    expect(shown.textContent).not.toContain("serving v1");
+    expect(log.textContent).toBe("serving v1\n");
+    await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(log.textContent).toBe("serving v2\n");
     expect(
       screen.queryByRole("button", { name: "Follow the new Deployment" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("jumps to the final output after the stream ends, then scrolls normally", async () => {
+    const { user, log, stream } = await openAppLog([], "/apps/app7/logs");
+    print(stream, "a trace\n");
+    act(() => stream.emit("", { type: "omitted" }));
+    scrollLog(log, 100);
+
+    print(stream, "last line\n");
+    act(() => stream.emit("", { type: "done" }));
+
+    expect(log).toHaveTextContent("a trace");
+    expect(log).not.toHaveTextContent(/last line|End of the log/);
+    expect(within(region()).getByText("End of the log.")).toBeInTheDocument();
+    expect(within(log).getByText("Earlier output omitted")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(log).toHaveTextContent("last line");
+    expect(log).toHaveFocus();
+
+    scrollLog(log, 100);
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+  });
+
+  it("scrolls normally when the log finished before the Admin started reading", async () => {
+    const { log, stream } = await openAppLog();
+    print(stream, "final output\n");
+    act(() => stream.emit("", { type: "done" }));
+    scrollLog(log, 100);
+    expect(log).toHaveTextContent("final output");
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+  });
+
+  it("keeps reading the same output through Stop and Start", async () => {
+    let current = app;
+    const action = (state: typeof app.state) => () => json((current = { ...current, state }));
+    const { user, log, stream, eventSources } = await openAppLog([live], "/apps/app7/logs", {
+      "GET /api/v1/apps/app7": () => json(appWithDeployments(current, [live])),
+      "POST /api/v1/apps/app7/stop": action("stopped"),
+      "POST /api/v1/apps/app7/start": action("running"),
+    });
+    print(stream, "output before Stop\n");
+    scrollLog(log, 100);
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop App" }),
+    );
+    act(() => stream.emit("stopped", { type: "done" }));
+    const ending = await within(region()).findByText(/The App is stopped/);
+    expect(log).not.toContainElement(ending);
+
+    await user.click(await screen.findByRole("button", { name: "Start" }));
+    await screen.findByRole("button", { name: "Stop" });
+    const next = latest(eventSources);
+    act(() => next.open());
+    print(next, "output after Start\n");
+    expect(log.textContent).toBe("output before Stop\n");
+    expect(ending).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(log.textContent).toBe("output after Start\n");
   });
 
   it("says so when the App has no live Deployment, rather than showing an empty log", async () => {
@@ -140,14 +235,54 @@ describe("the App Log", () => {
     expect(log).toHaveTextContent("GET / 200");
   });
 
-  it("says the server refused the stream when the session is still live", async () => {
-    const { stream } = await openAppLog();
+  it("shows a refused connection without replacing the paused output", async () => {
+    const { user, log, stream } = await openAppLog();
+    print(stream, "reading this\n");
+    scrollLog(log, 100);
+    print(stream, "last available line\n");
 
     act(() => stream.fail({ closed: true })); // the App was deleted: a 404
 
-    expect(await within(region()).findByRole("status")).toHaveTextContent(
-      "The server refused this log stream. Reload to try again.",
-    );
+    const refusal = await within(region()).findByRole("status");
+    expect(refusal).toHaveTextContent("The server refused this log stream. Reload to try again.");
+    expect(log).not.toContainElement(refusal);
+    expect(log.textContent).toBe("reading this\n");
+
+    await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(log).toHaveTextContent("last available line");
+  });
+
+  it("opens a fresh view when changing tabs, changing Apps, or returning to the Overview", async () => {
+    const other = anApp({ id: "app8", name: "worker", project_id: app.project_id });
+    const { user, log, stream, eventSources } = await openAppLog([live], "/apps/app7", {
+      ...appPageApi(other, [aDeployment({ id: "dep-2", app_id: "app8" })]),
+      ...appsListApi([anAppListItem(app), anAppListItem(other)]),
+    });
+    print(stream, "Overview output\n");
+    scrollLog(log, 100);
+
+    await user.click(screen.getByRole("link", { name: "Open Logs" }));
+    const logsTab = await screen.findByRole("log", { name: "App Log" });
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+    print(latest(eventSources), "Logs tab output\n");
+    expect(logsTab).toHaveTextContent("Logs tab output");
+    scrollLog(logsTab, 100);
+
+    await user.click(screen.getByRole("link", { name: "Shop" })); // its Project
+    await user.click(await screen.findByRole("link", { name: "worker" }));
+    const otherLog = await screen.findByRole("log", { name: "App Log" });
+    const otherStream = eventSources.latest("/api/v1/apps/app8/log/stream")!;
+    print(otherStream, "Worker output\n");
+    expect(otherLog.textContent).toBe("Worker output\n");
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+    scrollLog(otherLog, 100);
+
+    await user.click(screen.getByRole("link", { name: "Shop" }));
+    await user.click(await screen.findByRole("link", { name: "shop" }));
+    const overview = await screen.findByRole("log", { name: "App Log" });
+    print(latest(eventSources), "Back on the Overview\n");
+    expect(overview.textContent).toBe("Back on the Overview\n");
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
   });
 
   it("closes the stream when the Admin leaves the App's page", async () => {
