@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { Deployment, Node, Project } from "../src/api/generated/domain";
 import type { App } from "../src/api/generated/httpapi";
 import { expect, test } from "./fixtures";
@@ -100,6 +100,28 @@ async function deployFromDashboard(page: Page, app: string, name: string) {
   return (await response.json()) as Deployment;
 }
 
+function atBottom(log: Locator) {
+  return expect.poll(() =>
+    log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
+  );
+}
+
+async function jumpToLatestWithKeyboard(
+  page: Page,
+  region: Locator,
+  log: Locator,
+  evidence: string,
+) {
+  const jump = region.getByRole("button", { name: "Jump to latest" });
+  await page.keyboard.press("Tab");
+  await expect(jump).toBeFocused();
+  await test.info().attach(evidence, { body: await region.screenshot(), contentType: "image/png" });
+  await page.keyboard.press("Enter");
+  await expect(log).toBeFocused();
+  await expect(jump).toHaveCount(0);
+  await atBottom(log).toBe(true);
+}
+
 test.describe("the Deployment Log", () => {
   let repo = "";
   let deployed: Deployment | undefined;
@@ -176,6 +198,8 @@ test.describe("the Deployment Log", () => {
     expect(node.status(), await node.text()).toBe(200);
     buildNodeName = ((await node.json()) as Node).name;
 
+    const deploymentId = deployed.id;
+
     // A deep link, signed out: sign in, and land on it.
     await openDeploymentPage(page, `/apps/${app.id}/deployments/${deployed.id}`);
     await expect(page).toHaveURL(/\/login\?next=/);
@@ -187,16 +211,44 @@ test.describe("the Deployment Log", () => {
       `==> building on the App Node ${buildNodeName} (cached build layers: allowed)`,
     );
     await expect(log).toContainText("building the smoke App", { timeout: 150_000 });
-    await expect(log).toContainText(/waiting for .* to become healthy/);
+    const waiting = /waiting for .* to become healthy/;
+    await expect(log).toContainText(waiting);
+
+    await test.step("opens and reopens a quiet retained Deployment Log at the latest line", async () => {
+      const retained = await log.innerText();
+      await page.getByRole("link", { name: app.name, exact: true }).click();
+      const opener = page
+        .getByRole("region", { name: "Recent Deployments" })
+        .getByRole("button", { name: deploymentId, exact: true });
+      const dialog = page.getByRole("dialog", { name: /Deployment/ });
+      const dialogLog = dialog.getByRole("log", { name: "Deployment Log" });
+
+      for (let opening = 0; opening < 2; opening++) {
+        await opener.click();
+        await expect(dialogLog).toHaveText(retained);
+        await expect(dialog.getByText("End of the log.")).toHaveCount(0);
+        await expect(dialog.getByText("Auto-scroll paused")).toHaveCount(0);
+        await expect.poll(() => dialogLog.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        await atBottom(dialogLog).toBe(true);
+        await dialogLog.press("Home");
+        await expect(dialog.getByText("Auto-scroll paused")).toBeVisible();
+        if (opening === 0) {
+          await dialogLog.press("Escape");
+          await expect(dialog).toBeHidden();
+        }
+      }
+
+      await dialog.getByRole("link", { name: "Open Deployment page" }).click();
+      await expect(log).toContainText(waiting);
+    });
+
     const region = page.getByRole("region", { name: "Deployment Log" });
     const jump = region.getByRole("button", { name: "Jump to latest" });
-    const atBottom = () =>
-      log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1);
-    await expect.poll(atBottom).toBe(true);
+    await atBottom(log).toBe(true);
     await log.focus();
     await page.keyboard.press("Home");
     await expect(region.getByText("Auto-scroll paused")).toBeVisible();
-    await expect.poll(atBottom).toBe(false);
+    await atBottom(log).toBe(false);
 
     const { stdout } = await run("docker", [
       "ps",
@@ -209,22 +261,13 @@ test.describe("the Deployment Log", () => {
     await expect(log).not.toContainText(`==> live at ${hostname}`);
 
     await page.keyboard.press("End");
-    await expect.poll(atBottom).toBe(true);
+    await atBottom(log).toBe(true);
     await expect(log).not.toContainText(`==> live at ${hostname}`);
-    await page.keyboard.press("Tab");
-    await expect(jump).toBeFocused();
-    await test.info().attach("Deployment Log paused after completion", {
-      body: await region.screenshot(),
-      contentType: "image/png",
-    });
-    await page.keyboard.press("Enter");
-    await expect(log).toBeFocused();
+    await jumpToLatestWithKeyboard(page, region, log, "Deployment Log paused after completion");
     await expect(log).toContainText(`==> live at ${hostname}`);
-    await expect(jump).toHaveCount(0);
-    await expect.poll(atBottom).toBe(true);
 
     await page.keyboard.press("Home");
-    await expect.poll(atBottom).toBe(false);
+    await atBottom(log).toBe(false);
     await expect(jump).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Deployment", exact: true })).toContainText(
       "Live",
@@ -279,15 +322,12 @@ test.describe("the Deployment Log", () => {
         text,
         String(lines),
       ]);
-    const atBottom = () =>
-      log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1);
-    const jump = region.getByRole("button", { name: "Jump to latest" });
 
     await print("scrollable output", 80);
     for (const tab of ["Overview", "Logs"]) {
       if (tab === "Logs") await region.getByRole("link", { name: "Open Logs" }).click();
       await expect(log).toContainText("scrollable output 80");
-      await expect.poll(atBottom).toBe(true);
+      await atBottom(log).toBe(true);
       await log.focus();
       if (tab === "Overview") {
         await log.hover();
@@ -296,28 +336,19 @@ test.describe("the Deployment Log", () => {
         await page.keyboard.press("Home");
       }
       await expect(region.getByText("Auto-scroll paused")).toBeVisible();
-      await expect.poll(atBottom).toBe(false);
+      await atBottom(log).toBe(false);
       await print(`${tab} output while paused`);
       await page.keyboard.press("End");
-      await expect.poll(atBottom).toBe(true);
+      await atBottom(log).toBe(true);
       await expect(log).not.toContainText(`${tab} output while paused`);
       await expect(region.getByText("Auto-scroll paused")).toBeVisible();
 
-      await page.keyboard.press("Tab");
-      await expect(jump).toBeFocused();
-      await test.info().attach(`${tab} paused App Log`, {
-        body: await region.screenshot(),
-        contentType: "image/png",
-      });
-      await page.keyboard.press("Enter");
-      await expect(log).toBeFocused();
+      await jumpToLatestWithKeyboard(page, region, log, `${tab} paused App Log`);
       await expect(log).toContainText(`${tab} output while paused`);
-      await expect(jump).toHaveCount(0);
-      await expect.poll(atBottom).toBe(true);
 
       await print(`${tab} output after resuming`);
       await expect(log).toContainText(`${tab} output after resuming`);
-      await expect.poll(atBottom).toBe(true);
+      await atBottom(log).toBe(true);
     }
 
     // A new Deployment replaces the container the log follows.

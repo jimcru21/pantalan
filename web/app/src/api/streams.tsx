@@ -208,6 +208,13 @@ export function useLogStream(url: string | undefined, options: StreamOptions = {
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
+/** Reads the current lifecycle in an event handler, before the next render. */
+export function useIsLogStreamOpen(url: string): () => boolean {
+  const streams = useContext(StreamsContext);
+  if (!streams) throw new Error("useIsLogStreamOpen needs a <StreamsProvider>");
+  return useCallback(() => streams.snapshot(url)?.state === "open", [streams, url]);
+}
+
 /**
  * A function that follows the stream at `url` afresh (see
  * Streams.restart), for a view that shows it with useLogStream.

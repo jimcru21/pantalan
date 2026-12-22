@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { DatabaseRunning, DatabaseStarting } from "@/api/generated/domain";
 import { type Database, DatabaseLogStopped } from "@/api/generated/httpapi";
 import { databasePaths } from "@/api/paths";
-import { useLogStream, useRestartLogStream } from "@/api/streams";
+import { useIsLogStreamOpen, useLogStream, useRestartLogStream } from "@/api/streams";
 import { Panel } from "@/components/panel";
 import { LogView } from "@/logs/LogView";
 
@@ -24,6 +24,7 @@ export function DatabaseLog({
 }) {
   const url = databasePaths.logStream(db.id);
   const stream = useLogStream(url);
+  const isStreamOpen = useIsLogStreamOpen(url);
   const followAgain = useRestartLogStream(url);
   const ended = stream.state === "done" ? stream.done : undefined;
 
@@ -42,7 +43,7 @@ export function DatabaseLog({
       <LogView
         key={db.id}
         stream={stream}
-        pauseWhileReading
+        isStreamOpen={isStreamOpen}
         label="Database Log"
         className={logClass}
         end={

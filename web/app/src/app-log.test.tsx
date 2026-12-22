@@ -1,13 +1,22 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppStateRunning, AppStateStopped, DeploymentLive } from "@/api/generated/domain";
+import {
+  AppLogNoLiveDeployment,
+  AppLogReplaced,
+  AppLogStopped,
+  StreamDone,
+  StreamOmitted,
+} from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { deploymentsServer } from "@/test/deployment-fixtures";
 import { aDeployment, anApp, appWithDeployments } from "@/test/fixtures";
+import { scrollLog } from "@/test/log-scroll";
 import { json, type Api, type FakeEventSource } from "@/test/network";
 import { renderApp } from "@/test/render";
 
 const app = anApp({ id: "app7", name: "shop" });
-const live = aDeployment({ id: "dep-1", app_id: "app7", status: "live" });
+const live = aDeployment({ id: "dep-1", app_id: "app7", status: DeploymentLive });
 const logURL = "/api/v1/apps/app7/log/stream";
 
 afterEach(() => {
@@ -41,15 +50,6 @@ function print(stream: FakeEventSource, line: string) {
 
 function region() {
   return screen.getByRole("region", { name: "App Log" });
-}
-
-// jsdom does not lay out the log; Chromium covers actual scrolling.
-function scrollLog(log: HTMLElement, top: number) {
-  Object.defineProperties(log, {
-    scrollHeight: { configurable: true, value: 500 },
-    clientHeight: { configurable: true, value: 100 },
-  });
-  fireEvent.scroll(log, { target: { scrollTop: top } });
 }
 
 describe("the App Log", () => {
@@ -109,7 +109,7 @@ describe("the App Log", () => {
     print(stream, "serving v1\n");
     scrollLog(log, 100);
 
-    act(() => stream.emit("replaced", { type: "done" }));
+    act(() => stream.emit(AppLogReplaced, { type: StreamDone }));
 
     expect(stream.readyState).toBe(stream.CLOSED);
     const ending = within(region()).getByText(/A new Deployment replaced the container/);
@@ -134,11 +134,11 @@ describe("the App Log", () => {
   it("jumps to the final output after the stream ends, then scrolls normally", async () => {
     const { user, log, stream } = await openAppLog([], "/apps/app7/logs");
     print(stream, "a trace\n");
-    act(() => stream.emit("", { type: "omitted" }));
+    act(() => stream.emit("", { type: StreamOmitted }));
     scrollLog(log, 100);
 
     print(stream, "last line\n");
-    act(() => stream.emit("", { type: "done" }));
+    act(() => stream.emit("", { type: StreamDone }));
 
     expect(log).toHaveTextContent("a trace");
     expect(log).not.toHaveTextContent(/last line|End of the log/);
@@ -155,7 +155,7 @@ describe("the App Log", () => {
   it("scrolls normally when the log finished before the Admin started reading", async () => {
     const { log, stream } = await openAppLog();
     print(stream, "final output\n");
-    act(() => stream.emit("", { type: "done" }));
+    act(() => stream.emit("", { type: StreamDone }));
     scrollLog(log, 100);
     expect(log).toHaveTextContent("final output");
     expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
@@ -166,8 +166,8 @@ describe("the App Log", () => {
     const action = (state: typeof app.state) => () => json((current = { ...current, state }));
     const { user, log, stream, eventSources } = await openAppLog([live], "/apps/app7/logs", {
       "GET /api/v1/apps/app7": () => json(appWithDeployments(current, [live])),
-      "POST /api/v1/apps/app7/stop": action("stopped"),
-      "POST /api/v1/apps/app7/start": action("running"),
+      "POST /api/v1/apps/app7/stop": action(AppStateStopped),
+      "POST /api/v1/apps/app7/start": action(AppStateRunning),
     });
     print(stream, "output before Stop\n");
     scrollLog(log, 100);
@@ -176,7 +176,7 @@ describe("the App Log", () => {
     await user.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop App" }),
     );
-    act(() => stream.emit("stopped", { type: "done" }));
+    act(() => stream.emit(AppLogStopped, { type: StreamDone }));
     const ending = await within(region()).findByText(/The App is stopped/);
     expect(log).not.toContainElement(ending);
 
@@ -195,7 +195,7 @@ describe("the App Log", () => {
   it("says so when the App has no live Deployment, rather than showing an empty log", async () => {
     const { stream } = await openAppLog([], "/apps/app7/logs");
 
-    act(() => stream.emit("no-live-deployment", { type: "done" }));
+    act(() => stream.emit(AppLogNoLiveDeployment, { type: StreamDone }));
 
     expect(stream.readyState).toBe(stream.CLOSED);
     expect(
@@ -208,10 +208,10 @@ describe("the App Log", () => {
   it("starts following once a Deployment goes live", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { user, server, stream, eventSources } = await openAppLog([], "/apps/app7/logs");
-    act(() => stream.emit("no-live-deployment", { type: "done" }));
+    act(() => stream.emit(AppLogNoLiveDeployment, { type: StreamDone }));
 
     await user.click(screen.getByRole("button", { name: "Deploy" }));
-    server.set("dep-1", { status: "live" });
+    server.set("dep-1", { status: DeploymentLive });
     await act(() => vi.advanceTimersByTimeAsync(2_000)); // the page's status polling
 
     const next = latest(eventSources);
@@ -262,8 +262,8 @@ describe("the App Log", () => {
     scrollLog(log, 100);
 
     await user.click(screen.getByRole("link", { name: "Open Logs" }));
+    await waitFor(() => expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument());
     const logsTab = await screen.findByRole("log", { name: "App Log" });
-    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
     print(latest(eventSources), "Logs tab output\n");
     expect(logsTab).toHaveTextContent("Logs tab output");
     scrollLog(logsTab, 100);

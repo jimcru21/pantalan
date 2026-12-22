@@ -1,21 +1,31 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Project } from "@/api/generated/domain";
-import type { Backup, NodeCapacity } from "@/api/generated/domain";
-import type {
-  AppListItem,
-  ContainerStats,
-  Database,
-  DatabaseConnection,
-  BackupSchedule,
-  DatabasePassword,
-  DatabaseSize,
-  ErrorResponse,
-  DatabaseStorage,
-  NodeListItem,
+import {
+  type Backup,
+  DatabaseFailed,
+  DatabaseStarting,
+  DatabaseStopped,
+  type NodeCapacity,
+  type Project,
+} from "@/api/generated/domain";
+import {
+  type AppListItem,
+  type ContainerStats,
+  type Database,
+  type DatabaseConnection,
+  DatabaseLogStopped,
+  type BackupSchedule,
+  type DatabasePassword,
+  type DatabaseSize,
+  type ErrorResponse,
+  type DatabaseStorage,
+  type NodeListItem,
+  StreamDone,
+  StreamOmitted,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
+import { scrollLog } from "@/test/log-scroll";
 import { json, status, type Api, type FakeEventSource } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -323,15 +333,6 @@ describe("the Database page", () => {
   });
 });
 
-// jsdom does not lay out the log; Chromium covers actual scrolling.
-function scrollLog(log: HTMLElement, top: number) {
-  Object.defineProperties(log, {
-    scrollHeight: { configurable: true, value: 500 },
-    clientHeight: { configurable: true, value: 100 },
-  });
-  fireEvent.scroll(log, { target: { scrollTop: top } });
-}
-
 describe("the Database Log", () => {
   it("follows what the Database's container writes on the Logs tab", async () => {
     const { eventSources } = await openPage("/databases/db1/logs");
@@ -363,7 +364,7 @@ describe("the Database Log", () => {
     scrollLog(log, 400);
     expect(log.textContent).toBe("checkpoint starting: time\n");
 
-    act(() => stream.emit("stopped", { type: "done" }));
+    act(() => stream.emit(DatabaseLogStopped, { type: StreamDone }));
     const ending = screen.getByText(/isn't running/);
     expect(log).not.toContainElement(ending);
     await user.click(screen.getByRole("button", { name: "Stop" }));
@@ -375,7 +376,7 @@ describe("the Database Log", () => {
     const next = logStream(eventSources);
     expect(next).not.toBe(stream);
     act(() => next.open());
-    act(() => next.emit("", { type: "omitted" }));
+    act(() => next.emit("", { type: StreamOmitted }));
     act(() => next.emit("starting PostgreSQL 17\n", { id: "3" }));
     expect(log.textContent).toBe("checkpoint starting: time\n");
     expect(ending).not.toBeInTheDocument();
@@ -393,7 +394,7 @@ describe("the Database Log", () => {
   it("keeps the paused text when the Database fails and can jump to its final output", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      let state: Database["state"] = "starting";
+      let state: Database["state"] = DatabaseStarting;
       const { user, eventSources } = await openPage("/databases/db1/logs", {
         ...databasePageApi(),
         "GET /api/v1/databases/db1": () => json({ ...db, state }),
@@ -404,9 +405,9 @@ describe("the Database Log", () => {
       act(() => stream.emit("starting PostgreSQL 17\n", { id: "1" }));
       scrollLog(log, 100);
 
-      state = "failed";
+      state = DatabaseFailed;
       act(() => stream.emit("could not open configuration file\n", { id: "2" }));
-      act(() => stream.emit("stopped", { type: "done" }));
+      act(() => stream.emit(DatabaseLogStopped, { type: StreamDone }));
       await act(() => vi.advanceTimersByTimeAsync(2_000));
       expect(await screen.findByText("Failed")).toBeInTheDocument();
       expect(screen.getByText(/isn't running/)).toBeInTheDocument();
@@ -425,13 +426,13 @@ describe("the Database Log", () => {
   it("scrolls normally when the Database Log finished before the Admin started reading", async () => {
     const { eventSources } = await openPage(
       "/databases/db1/logs",
-      databasePageApi({ state: "stopped" }),
+      databasePageApi({ state: DatabaseStopped }),
     );
     const log = screen.getByRole("log", { name: "Database Log" });
     const stream = logStream(eventSources);
     act(() => stream.open());
     act(() => stream.emit("database system is shut down\n", { id: "1" }));
-    act(() => stream.emit("stopped", { type: "done" }));
+    act(() => stream.emit(DatabaseLogStopped, { type: StreamDone }));
 
     scrollLog(log, 100);
     expect(log.textContent).toBe("database system is shut down\n");
@@ -444,7 +445,7 @@ describe("the Database Log", () => {
       ...databasePageApi(),
       "GET /api/v1/databases": () => json([db, other]),
       "GET /api/v1/databases/db2": () => json(other),
-      "GET /api/v1/databases/db2/backups": () => json([]),
+      "GET /api/v1/databases/db2/backups": () => json<Backup[]>([]),
       "GET /api/v1/databases/db2/connection": () => json<DatabaseConnection>({ password, url }),
       "GET /api/v1/databases/db2/stats": () =>
         json<ContainerStats>({ memory_used: 0, memory_limit: 0, cpu: 0 }),

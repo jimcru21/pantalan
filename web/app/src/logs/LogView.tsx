@@ -10,21 +10,21 @@ const refusals: Partial<Record<LogStream["state"], string>> = {
   unreachable: "Can't reach Pantalan to check the session. Reload to try again.",
 };
 
-// With pauseWhileReading, only the displayed buffer freezes; status stays live outside it.
+// With isStreamOpen, only the displayed buffer freezes; status stays live outside it.
 export function LogView({
   stream,
   label,
   empty = "No output yet.",
   end = "End of the log.",
   className,
-  pauseWhileReading = false,
+  isStreamOpen,
 }: {
   stream: LogStream;
   label: string;
   empty?: ReactNode;
   end?: ReactNode;
   className?: string;
-  pauseWhileReading?: boolean;
+  isStreamOpen?: () => boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const refusal = refusals[stream.state];
@@ -35,14 +35,28 @@ export function LogView({
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && !paused && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [text, omitted, paused]);
+    if (!el || paused || !pinned.current) return;
+    const dialog = isStreamOpen && el.closest<HTMLDialogElement>("dialog:not([open])");
+    if (!dialog) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    // A lazy native dialog mounts its log before showModal gives it a layout.
+    const opened = new MutationObserver(() => {
+      if (!dialog.open) return;
+      el.scrollTop = el.scrollHeight;
+      opened.disconnect();
+    });
+    opened.observe(dialog, { attributeFilter: ["open"] });
+    return () => opened.disconnect();
+  }, [text, omitted, paused, isStreamOpen]);
 
   function onScroll({ currentTarget: el }: UIEvent<HTMLDivElement>) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
-    if (!pauseWhileReading) {
+    if (!isStreamOpen) {
       pinned.current = atBottom;
-    } else if (!paused && !atBottom && stream.state === "open") {
+    } else if (!paused && !atBottom && isStreamOpen()) {
       setPaused({ text, omitted });
     }
   }
@@ -74,7 +88,7 @@ export function LogView({
         ) : (
           (paused || stream.state === "open") && <p className="m-0 text-log-muted">{empty}</p>
         )}
-        {!pauseWhileReading && done && <p className="m-0 text-log-muted">{end}</p>}
+        {!isStreamOpen && done && <p className="m-0 text-log-muted">{end}</p>}
       </div>
       {paused && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
@@ -84,7 +98,7 @@ export function LogView({
           </button>
         </div>
       )}
-      {pauseWhileReading && (
+      {isStreamOpen && (
         <div aria-live="polite">
           {done && <div className="border-t px-4 py-3 text-meta text-muted-foreground">{end}</div>}
         </div>
