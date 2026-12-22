@@ -85,48 +85,65 @@ describe("the Security page", () => {
     const ip = "2001:db8::2";
     const problem = "Pantalan couldn't verify that bans cover all active SSH ports.";
     let readFails = false;
-    let report: SSHProtection = {
-      state: SSHProtectionUnverified,
-      managed: true,
-      active_bans: ["192.0.2.1", ip],
-      problem,
-    };
+    let ips = ["192.0.2.1", ip];
     const unban = vi.fn(() => {
-      report = { ...report, active_bans: ["192.0.2.1"] };
-      return json<SSHProtection>({ ...report, problem: undefined });
+      ips = ["192.0.2.1"];
+      return json<SSHProtection>({
+        state: SSHProtectionUnverified,
+        managed: true,
+        active_bans: ips,
+      });
     });
-    const { user } = renderApp("/security/ssh", {
+    const { user } = renderApp("/security/bans", {
       api: {
         ...sshReads,
         [`GET ${path}`]: () => json(aFirewall()),
-        [`GET ${protection}`]: () => (readFails ? status(503) : json(report)),
+        "GET /api/v1/bans": () =>
+          readFails
+            ? status(503)
+            : json([
+                {
+                  node_id: FirstNodeID,
+                  node_name: "Origin",
+                  state: SSHProtectionUnverified,
+                  problem,
+                  bans: ips.map((ip) => ({
+                    ip,
+                    scope: "ssh",
+                    reason: "Repeated failed SSH sign-ins",
+                    local_only: true,
+                  })),
+                },
+              ]),
         [`POST ${protection}/unban/${encodeURIComponent(ip)}`]: unban,
       },
     });
-    const panel = within(await screen.findByRole("region", { name: "SSH brute-force protection" }));
-    const button = await panel.findByRole("button", { name: `Unban ${ip}` });
+    const panel = within(await screen.findByRole("region", { name: "Active bans" }));
+    const button = await panel.findByRole("button", { name: `Unban ${ip} on Origin` });
     expect(panel.getByText(ip)).toBeVisible();
-    expect(agent.snapshot().some((entry) => entry.label === `Unban ${ip}`)).toBe(true);
-    const attempt = await agent.act({ steps: [{ ref: `Unban ${ip}`, action: "press" }] });
+    await user.click(button);
+    const dialog = within(screen.getByRole("dialog", { name: "Lift SSH ban?" }));
+    expect(agent.snapshot().some((entry) => entry.label === "Lift ban")).toBe(true);
+    const attempt = await agent.act({ steps: [{ ref: "Lift ban", action: "press" }] });
     expect(attempt.ok).toBe(false);
     expect(unban).not.toHaveBeenCalled();
 
-    await user.click(button);
-    expect(await panel.findByText(/Ban lifted for/)).toHaveTextContent(`Ban lifted for ${ip}.`);
-    expect(panel.queryByRole("button", { name: `Unban ${ip}` })).not.toBeInTheDocument();
-    expect(panel.getByRole("button", { name: "Unban 192.0.2.1" })).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Lift ban" }));
+    expect(await panel.findByText(/Ban lifted for/)).toHaveTextContent(
+      `Ban lifted for ${ip} on Origin.`,
+    );
+    expect(panel.queryByRole("button", { name: `Unban ${ip} on Origin` })).not.toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "Unban 192.0.2.1 on Origin" })).toBeVisible();
     expect(await panel.findByText(problem)).toBeVisible();
-    expect(panel.getByText(/hasn’t verified that they cover every active SSH port/)).toBeVisible();
+    expect(panel.getByText("SSH enforcement unverified.")).toBeVisible();
 
     readFails = true;
-    await user.click(panel.getByRole("button", { name: "Check protection now" }));
-    expect(await panel.findByText("Couldn’t read SSH protection status.")).toBeVisible();
+    await user.click(panel.getByRole("button", { name: "Check bans now" }));
+    expect(await panel.findByText("Couldn’t read active bans. Check again.")).toBeVisible();
+    expect(panel.queryByText("No active bans.")).not.toBeInTheDocument();
     readFails = false;
-    report = { ...report, state: "on", problem: undefined, ports: [22] };
-    await user.click(panel.getByRole("button", { name: "Check protection now" }));
-    expect(await panel.findByText("On")).toBeVisible();
-    expect(panel.queryByText(problem)).not.toBeInTheDocument();
-    expect(panel.getByRole("button", { name: "Unban 192.0.2.1" })).toBeVisible();
+    await user.click(panel.getByRole("button", { name: "Check bans now" }));
+    expect(await panel.findByRole("button", { name: "Unban 192.0.2.1 on Origin" })).toBeVisible();
     expect(unban).toHaveBeenCalledTimes(1);
   });
 

@@ -138,6 +138,27 @@ export interface BackupDestinationRequest {
 }
 
 //////////
+// source: bans.go
+
+/**
+ * NodeBans reports SSH ban visibility and coverage for one Node. Omitted bans
+ * means Pantalan didn't read the list; an empty array means it read no bans.
+ */
+export interface NodeBans {
+  node_id: string;
+  node_name: string;
+  state: any /* domain.SSHProtectionState */;
+  problem?: string;
+  bans?: IPBan[];
+}
+export interface IPBan {
+  ip: string;
+  scope: string;
+  reason: string;
+  local_only: boolean;
+}
+
+//////////
 // source: cloudflare_connection.go
 
 /**

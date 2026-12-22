@@ -99,6 +99,8 @@ func NewHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
 
 	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/bans", h.listBans)
+	api.HandleFunc("GET /api/v1/nodes/{id}/bans", h.nodeBans)
 	api.HandleFunc("GET /api/v1/nodes", h.listNodes)
 	api.HandleFunc("POST /api/v1/nodes", h.addNode)
 	api.HandleFunc("GET /api/v1/nodes/new", h.newNode)

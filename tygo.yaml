@@ -35,6 +35,7 @@ packages:
       - app_settings.go
       - app_types.go
       - backup_destination.go
+      - bans.go
       - cloudflare_connection.go
       - dashboard_domain.go
       - databases.go

@@ -2,18 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import {
   SSHProtectionUnavailable,
-  SSHProtectionUnban,
   type SSHProtection,
   type SSHProtectionAction,
 } from "@/api/generated/domain";
 import { nodePaths } from "@/api/paths";
 
-type ProtectionChange = { action: SSHProtectionAction; ip?: string };
-
 export function useSSHProtection(nodeId: string) {
   const client = useQueryClient();
   const queryKey = ["nodes", nodeId, "ssh-protection"];
-  const path = `${nodePaths.node(nodeId)}/ssh/protection`;
+  const path = nodePaths.sshProtection(nodeId);
   const status = useQuery({
     queryKey,
     queryFn: () => request<SSHProtection>(path),
@@ -22,20 +19,17 @@ export function useSSHProtection(nodeId: string) {
     retry: false,
   });
   const change = useMutation({
-    mutationFn: async (change: ProtectionChange) => {
+    mutationFn: async (action: SSHProtectionAction) => {
       await client.cancelQueries({ queryKey });
-      const action = change.ip
-        ? `${change.action}/${encodeURIComponent(change.ip)}`
-        : change.action;
       return request<SSHProtection>(`${path}/${action}`, { method: "POST" });
     },
     retry: false,
-    onSettled: async (report, _error, { action }) => {
-      // An unban response reports the action's result, not a fresh coverage explanation.
-      if (!report || action !== SSHProtectionUnban) {
-        client.setQueryData<SSHProtection>(queryKey, report ?? { state: SSHProtectionUnavailable });
-      }
-      await client.invalidateQueries({ queryKey });
+    onSettled: async (report) => {
+      client.setQueryData<SSHProtection>(queryKey, report ?? { state: SSHProtectionUnavailable });
+      await Promise.all([
+        client.invalidateQueries({ queryKey }),
+        client.invalidateQueries({ queryKey: ["bans"] }),
+      ]);
     },
   });
   return { status, change };

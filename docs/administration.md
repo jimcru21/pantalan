@@ -541,7 +541,7 @@ Five matching failures from the same IP in ten minutes trigger a
 ten-minute ban. Pantalan checks OpenSSH's journal and the ban rules for
 the active SSH listeners before reporting **On**. If coverage is unclear,
 choose **Check protection now** to read the current status without
-changing it. Active bans can still be listed when coverage is unverified.
+changing it.
 If the listeners change, disable and re-enable protection to cover the
 new ports.
 
@@ -555,6 +555,25 @@ The Admin Token can read `GET /api/v1/nodes/{id}/ssh/protection`. The
 signed-in Dashboard session. They return the Node's reported state and
 any problem verifying the operation. **Unavailable** is not **Off**:
 check again when the Node reconnects before trying a change again.
+
+## Bans
+
+**Security → Bans** shows Pantalan-managed SSH bans across Nodes. A Node's
+**Bans** tab shows just that Node. The bans are local: an SSH ban here
+doesn't block the Dashboard, Apps, or SSH on other Nodes. Pantalan shows
+the originating Node and why it banned the IP, not an estimated expiry.
+An unavailable list is not an empty list. A list can be readable even
+when Pantalan couldn't verify enforcement on all SSH listeners.
+
+Choose **Unban** and confirm to lift only that IP's SSH ban on the named
+Node. An SSH ban for the same IP on another Node stays in place. Pantalan
+doesn't list or lift bans in operator-managed jails.
+
+The Admin Token can read `GET /api/v1/bans` for all Nodes or
+`GET /api/v1/nodes/{id}/bans` for one Node. Both return Node reports;
+an omitted `bans` field means no list was read, not zero bans.
+`POST /api/v1/nodes/{id}/ssh/protection/unban/{ip}` requires a signed-in
+Dashboard session.
 
 ## Firewall
 

@@ -1,4 +1,5 @@
 import { useMatch } from "react-router";
+import { BansPanel } from "@/components/bans";
 import { FirewallPanel } from "@/components/firewall";
 import { SSHProtectionPanel } from "@/components/ssh-protection";
 import { SSHSignInNotice, SSHStatusPanel } from "@/components/ssh-status";
@@ -7,21 +8,26 @@ import { Page } from "@/shell/Page";
 import { Tabs, type Tab } from "@/shell/Tabs";
 
 const sshPath = "/security/ssh";
+const bansPath = "/security/bans";
 const securityTabs: Tab[] = [
   ["/security", "Firewall"],
   [sshPath, "SSH"],
+  [bansPath, "Bans"],
 ];
 
-/** Read or manage security on the Node Pantalan is installed on. */
 export function SecurityPage() {
   const onSSH = useMatch(sshPath) !== null;
+  const onBans = useMatch(bansPath) !== null;
+  const onFirewall = !onSSH && !onBans;
   return (
     <Page
       title="Security"
       meta={
         <>
           <p className="m-0 text-meta text-muted-foreground">
-            Firewall and SSH security for the Node Pantalan is installed on
+            {onBans
+              ? "Service-scoped bans across Nodes"
+              : "Firewall and SSH security for the Node Pantalan is installed on"}
           </p>
           <SSHSignInNotice nodeId={FirstNodeID} to={onSSH ? undefined : sshPath} />
         </>
@@ -30,9 +36,9 @@ export function SecurityPage() {
     >
       {/* Keep in-progress changes and uncertain outcomes across tab switches. */}
       <div
-        hidden={onSSH}
-        data-agent-hidden={onSSH || undefined}
-        className={onSSH ? undefined : "contents"}
+        hidden={!onFirewall}
+        data-agent-hidden={!onFirewall || undefined}
+        className={onFirewall ? "contents" : undefined}
       >
         <FirewallPanel nodeId={FirstNodeID} />
       </div>
@@ -44,6 +50,7 @@ export function SecurityPage() {
         <SSHStatusPanel nodeId={FirstNodeID} />
         <SSHProtectionPanel nodeId={FirstNodeID} />
       </div>
+      {onBans && <BansPanel />}
     </Page>
   );
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -19,9 +20,11 @@ import (
 )
 
 type protectionNode struct {
-	mu   sync.Mutex
-	on   bool
-	bans []string
+	mu      sync.Mutex
+	on      bool
+	bans    []string
+	state   domain.SSHProtectionState
+	problem string
 }
 
 func (n *protectionNode) SSHProtection(_ context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
@@ -36,7 +39,11 @@ func (n *protectionNode) SSHProtection(_ context.Context, action domain.SSHProte
 		n.bans = slices.DeleteFunc(n.bans, func(ban string) bool { return ban == ip.String() })
 	}
 	if n.on {
-		return domain.SSHProtection{State: domain.SSHProtectionOn, Managed: true, Ports: []int{2222}, ActiveBans: slices.Clone(n.bans)}
+		state := n.state
+		if state == "" {
+			state = domain.SSHProtectionOn
+		}
+		return domain.SSHProtection{State: state, Managed: true, Ports: []int{2222}, ActiveBans: slices.Clone(n.bans), Problem: n.problem}
 	}
 	return domain.SSHProtection{State: domain.SSHProtectionOff}
 }
@@ -123,6 +130,90 @@ func TestSSHProtectionUnbansOnlyTheSelectedAddressOnTheSelectedNode(t *testing.T
 	agent.cut()
 	assertJSON(t, "disconnected Node has no current list", s.get(path, session), http.StatusOK, `{"state":"unavailable"}`)
 	assertJSON(t, "disconnected unban is not success", s.do(http.MethodPost, path+"/unban/192.0.2.1", "", session), http.StatusOK, `{"state":"unavailable"}`)
+}
+
+func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
+	s := newSeam(t)
+	const ip = "2001:db8::2"
+	app, secret := s.addAppNode()
+	s.startNodeAgent(secret, "protected-app", func(a *nodelink.Agent) {
+		a.SSHProtection = &protectionNode{on: true, bans: []string{ip}, state: domain.SSHProtectionUnverified, problem: "SSH listener coverage changed."}
+	})
+	s.nodeInList(app, `{"id":"`+app+`","role":"app","name":"protected-app","status":{"level":"ok","reasons":["Healthy"]}}`)
+	build, secret := s.addBuildNode()
+	agent := s.startNodeAgent(secret, "protected-build", func(a *nodelink.Agent) {
+		a.SSHProtection = &protectionNode{on: true, bans: []string{ip}}
+	})
+	s.nodeInList(build, readyNode(build, "protected-build"))
+	operator, secret := s.addAppNode()
+	s.startNodeAgent(secret, "operator-app", func(a *nodelink.Agent) {
+		a.SSHProtection = &protectionNode{on: true, state: domain.SSHProtectionOperator, problem: "The SSH jail is managed outside Pantalan."}
+	})
+	s.nodeInList(operator, `{"id":"`+operator+`","role":"app","name":"operator-app","status":{"level":"ok","reasons":["Healthy"]}}`)
+
+	const fleet = "/api/v1/bans"
+	appPath := "/api/v1/nodes/" + app + "/bans"
+	buildPath := "/api/v1/nodes/" + build + "/bans"
+	operatorPath := "/api/v1/nodes/" + operator + "/bans"
+	unban := "/api/v1/nodes/" + app + "/ssh/protection/unban/" + ip
+	session, token := withSession(s.signedIn()), withToken(adminToken)
+	const ban = `{"ip":"2001:db8::2","scope":"ssh","reason":"Repeated failed SSH sign-ins","local_only":true}`
+	appStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"protected-app","state":"unverified","problem":"SSH listener coverage changed.","bans":[%s]}`, app, ban)
+	buildStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"protected-build","state":"on","bans":[%s]}`, build, ban)
+	operatorStatus := fmt.Sprintf(`{"node_id":%q,"node_name":"operator-app","state":"operator","problem":"The SSH jail is managed outside Pantalan."}`, operator)
+	for _, path := range []string{fleet, appPath} {
+		if got := s.get(path); got.status != http.StatusUnauthorized {
+			t.Errorf("anonymous GET %s = %d, want 401", path, got.status)
+		}
+	}
+	if got := s.get("/api/v1/nodes/missing/bans", session); got.status != http.StatusNotFound {
+		t.Errorf("unknown Node = %d, want 404", got.status)
+	}
+	for _, cred := range []option{session, token} {
+		got := s.get(fleet, cred)
+		var entries []json.RawMessage
+		if err := json.Unmarshal([]byte(got.body), &entries); got.status != http.StatusOK || err != nil || len(entries) != 4 {
+			t.Fatalf("fleet = %d %q, want reports for four Nodes", got.status, got.body)
+		}
+		for _, want := range []string{appStatus, buildStatus, operatorStatus} {
+			var matched bool
+			var node struct {
+				ID string `json:"node_id"`
+			}
+			json.Unmarshal([]byte(want), &node)
+			for _, entry := range entries {
+				var actual struct {
+					ID string `json:"node_id"`
+				}
+				json.Unmarshal(entry, &actual)
+				if actual.ID == node.ID {
+					assertJSON(t, "fleet report", response{status: got.status, header: got.header, body: string(entry)}, http.StatusOK, want)
+					matched = true
+				}
+			}
+			if !matched {
+				t.Errorf("fleet report missing Node %s", node.ID)
+			}
+		}
+		assertJSON(t, "filtered to App Node", s.get(appPath, cred), http.StatusOK, `[`+appStatus+`]`)
+	}
+	assertJSON(t, "operator jail is not a verified empty list", s.get(operatorPath, token), http.StatusOK, `[`+operatorStatus+`]`)
+	for _, creds := range [][]option{{token}, {token, session}, nil} {
+		if got := s.do(http.MethodPost, unban, "", creds...); got.status != http.StatusUnauthorized {
+			t.Errorf("unban without session alone = %d, want 401", got.status)
+		}
+	}
+	if got := s.do(http.MethodPost, unban, "", session, withHeader("Origin", "https://elsewhere.test")); got.status != http.StatusForbidden {
+		t.Errorf("cross-origin unban = %d, want 403", got.status)
+	}
+	assertJSON(t, "refused mutations didn't unban", s.get(appPath, token), http.StatusOK, `[`+appStatus+`]`)
+	if got := s.do(http.MethodPost, unban, "", session); got.status != http.StatusOK {
+		t.Fatalf("session unban = %d %q, want 200", got.status, got.body)
+	}
+	assertJSON(t, "only selected occurrence lifted", s.get(appPath, token), http.StatusOK, fmt.Sprintf(`[{"node_id":%q,"node_name":"protected-app","state":"unverified","problem":"SSH listener coverage changed.","bans":[]}]`, app))
+	assertJSON(t, "same IP stays banned on the other Node", s.get(buildPath, token), http.StatusOK, `[`+buildStatus+`]`)
+	agent.cut()
+	assertJSON(t, "disconnected Node does not appear clear", s.get(buildPath, session), http.StatusOK, fmt.Sprintf(`[{"node_id":%q,"node_name":"protected-build","state":"unavailable"}]`, build))
 }
 
 func TestSSHProtectionRequiresADashboardSessionToChange(t *testing.T) {
