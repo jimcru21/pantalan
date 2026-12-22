@@ -156,7 +156,7 @@ func TestVMSharedSSHBanEnforcement(t *testing.T) {
 			for {
 				var fleet struct{ Shared []domain.SharedSSHBan }
 				mustJSON(t, apiGet(t, a, "/api/v1/bans"), &fleet)
-				if len(fleet.Shared) == 1 && fleet.Shared[0].IP == tc.ip && fleet.Shared[0].Nodes[id] == domain.SSHBanConfirmed &&
+				if len(fleet.Shared) == 1 && fleet.Shared[0].IP == tc.ip && fleet.Shared[0].Nodes[id] == domain.BanConfirmed &&
 					len(fleet.Shared[0].Origins) == 1 && !fleet.Shared[0].Origins["node"].StartedAt.IsZero() {
 					break
 				}
@@ -164,9 +164,16 @@ func TestVMSharedSSHBanEnforcement(t *testing.T) {
 					t.Fatalf("expected a single origin and confirmed replica, got %+v", fleet.Shared)
 				}
 			}
+			if tc.ip == source.Addr() {
+				// Fail2Ban drops the ticket even when its nft action fails.
+				sh(t, a, `/usr/bin/fail2ban-client -c /etc/pantalan-ssh-protection -s /run/pantalan-fail2ban/fail2ban.sock set pantalan-sshd action pantalan-nft actionunban /usr/bin/false`)
+			}
 			session("DELETE", "/api/v1/nodes/"+id+"/bans/ssh/"+tc.ip)
 			banner(tc.replica, true)
 			banner(tc.origin, true)
+			if tc.ip == source.Addr() {
+				sh(t, a, `/usr/bin/fail2ban-client -c /etc/pantalan-ssh-protection -s /run/pantalan-fail2ban/fail2ban.sock set pantalan-sshd action pantalan-nft actionunban "/usr/sbin/nft 'delete element inet pantalan_ssh <set> { <ip> }'"`)
+			}
 		}
 		if after := sh(t, a, "ufw status && ufw show added"); before != after {
 			t.Fatalf("SSH bans changed the Firewall: before %q, after %q", before, after)

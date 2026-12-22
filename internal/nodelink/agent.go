@@ -146,12 +146,15 @@ func (a *Agent) Run(ctx context.Context) {
 		}
 	}
 	defer online()
+	startRestore := func() context.CancelFunc {
+		offline, cancel := context.WithCancel(ctx)
+		go restore.RestoreSSHBans(offline)
+		return cancel
+	}
 	wait := firstRetry
 	for {
 		if restore != nil && stopRestore == nil {
-			var offline context.Context
-			offline, stopRestore = context.WithCancel(ctx)
-			go restore.RestoreSSHBans(offline)
+			stopRestore = startRestore()
 		}
 		connected, err := a.connect(ctx, online)
 		if ctx.Err() != nil {

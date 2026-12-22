@@ -488,8 +488,13 @@ func (s *seam) start() {
 func (s *seam) restart() {
 	s.t.Helper()
 	s.stop()
-	s.router = newFakeRouter()
-	s.edges.Router = s.router
+	if s.proxy != nil {
+		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
+		s.edges.Router = s.proxy
+	} else {
+		s.router = newFakeRouter()
+		s.edges.Router = s.router
+	}
 	s.start()
 }
 

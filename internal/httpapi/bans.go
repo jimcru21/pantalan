@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/poll"
@@ -19,6 +21,7 @@ type NodeBans struct {
 	UpgradeRequired bool                      `json:"upgrade_required,omitempty"`
 	Problem         string                    `json:"problem,omitempty"`
 	Bans            []IPBan                   `json:"bans,omitzero"`
+	PendingSSH      []string                  `json:"pending_ssh_bans,omitempty"`
 }
 
 type BanList struct {
@@ -60,12 +63,26 @@ func (h *handler) writeBans(w http.ResponseWriter, r *http.Request, filter strin
 		visible = []domain.Node{node}
 	}
 	out := make([]NodeBans, len(visible))
+	captured := make([]map[string]time.Time, len(visible))
 	poll.For(ctx, len(visible), func(i int) {
-		out[i] = h.bansOnNode(ctx, visible[i])
+		out[i], captured[i] = h.bansOnNode(ctx, visible[i])
 	})
 	if ctx.Err() == nil {
 		apps, protection := h.deps.Serving.ListAppBans(nodes, filter)
-		h.writeJSON(w, http.StatusOK, BanList{Nodes: out, Shared: h.deps.SSHBans.List(nodes, filter), Apps: apps, AppProtection: protection})
+		shared := h.deps.SSHBans.List(nodes, filter)
+		origins := make(map[string]map[string]domain.BanOrigin, len(shared))
+		for _, ban := range shared {
+			origins[ban.IP] = ban.Origins
+		}
+		for i, tickets := range captured {
+			for ip, started := range tickets {
+				if started.After(origins[ip][out[i].NodeID].StartedAt) {
+					out[i].PendingSSH = append(out[i].PendingSSH, ip)
+				}
+			}
+			slices.Sort(out[i].PendingSSH)
+		}
+		h.writeJSON(w, http.StatusOK, BanList{Nodes: out, Shared: shared, Apps: apps, AppProtection: protection})
 	}
 }
 
@@ -117,11 +134,11 @@ func (h *handler) liftAppBan(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handler) bansOnNode(ctx context.Context, node domain.Node) NodeBans {
+func (h *handler) bansOnNode(ctx context.Context, node domain.Node) (NodeBans, map[string]time.Time) {
 	out := NodeBans{NodeID: node.ID, NodeName: node.Name, State: domain.SSHProtectionUnavailable}
 	report, err := h.deps.Security.SSHProtection(ctx, node.ID, domain.SSHProtectionRead, netip.Addr{})
 	if err != nil {
-		return out
+		return out, nil
 	}
 	out.State, out.Problem = report.State, report.Problem
 	legacy := report.ActiveBans
@@ -135,5 +152,5 @@ func (h *handler) bansOnNode(ctx context.Context, node domain.Node) NodeBans {
 			out.Bans[i] = IPBan{IP: ip, Scope: "ssh", Reason: "Repeated failed SSH sign-ins", LocalOnly: true}
 		}
 	}
-	return out
+	return out, report.CapturedBans
 }

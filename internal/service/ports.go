@@ -228,9 +228,9 @@ type NodeDomain struct {
 	Upstream          string
 	RedirectTo        string
 	Authority         domain.CertificateAuthority
-	RateLimit         *domain.AppRateLimit `json:",omitempty"`
-	RateLimitRevision int64                `json:",omitempty"`
-	IPBanRevision     int64                `json:",omitempty"`
+	RateLimit         *domain.AppRateLimit  `json:",omitempty"`
+	RateLimitRevision int64                 `json:",omitempty"`
+	IPBanRevision     domain.AppBanRevision `json:",omitempty"`
 }
 
 // NodeAgentReading is what a Node agent reads of its Node: its Usage over

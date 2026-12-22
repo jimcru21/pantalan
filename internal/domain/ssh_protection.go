@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 type SSHProtectionState string
 
 const (
@@ -12,13 +14,14 @@ const (
 
 // SSHProtection reports live Node state. Problem explains a failed action or unverified state.
 type SSHProtection struct {
-	State      SSHProtectionState `json:"state"`
-	Managed    bool               `json:"managed,omitempty"`
-	Ports      []int              `json:"ports,omitempty"`
-	ActiveBans []string           `json:"active_bans,omitzero"`
-	BanSync    bool               `json:"ban_sync,omitempty"`
-	LegacyBans []string           `json:"legacy_bans,omitzero"`
-	Problem    string             `json:"problem,omitempty"`
+	State        SSHProtectionState   `json:"state"`
+	Managed      bool                 `json:"managed,omitempty"`
+	Ports        []int                `json:"ports,omitempty"`
+	ActiveBans   []string             `json:"active_bans,omitzero"`
+	BanSync      bool                 `json:"ban_sync,omitempty"`
+	LegacyBans   []string             `json:"legacy_bans,omitzero"`
+	CapturedBans map[string]time.Time `json:"captured_bans,omitempty"`
+	Problem      string               `json:"problem,omitempty"`
 }
 
 type SSHProtectionAction string

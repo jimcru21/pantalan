@@ -8,7 +8,7 @@ import {
   SSHProtectionUnverified,
   type AppBanView,
   type SharedSSHBan,
-  type SSHBanStatus,
+  type BanStatus,
 } from "@/api/generated/domain";
 import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
@@ -17,7 +17,7 @@ import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import { formatLocalDateTime } from "@/lib/format";
 
-const enforcement: Record<SSHBanStatus, string> = {
+const enforcement: Record<BanStatus, string> = {
   confirmed: "Confirmed",
   pending_enforcement: "Pending enforcement",
   pending_removal: "Pending removal",
@@ -254,6 +254,16 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
                 {node.upgrade_required && (
                   <p className="m-0 text-warn">Upgrade required to sync SSH bans.</p>
                 )}
+                {!!node.pending_ssh_bans?.length && (
+                  <ul className="m-0 list-none p-0">
+                    {node.pending_ssh_bans.map((ip) => (
+                      <li key={ip} className="py-2">
+                        <code className="font-mono text-code [overflow-wrap:anywhere]">{ip}</code>
+                        <p className="m-0 text-muted-foreground">SSH · Pending sync across Nodes</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {node.bans?.length ? (
                   <ul className="m-0 list-none divide-y divide-hairline p-0">
                     {node.bans.map((ban) => {
@@ -298,7 +308,7 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
                       );
                     })}
                   </ul>
-                ) : (
+                ) : !node.pending_ssh_bans?.length ? (
                   <p className="m-0 text-muted-foreground">
                     {node.state === SSHProtectionOperator
                       ? "Operator-managed SSH jail; not listed by Pantalan."
@@ -310,7 +320,7 @@ export function BansPanel({ nodeId }: { nodeId?: string }) {
                             : "No active SSH bans."
                           : "Active SSH bans are unavailable."}
                   </p>
-                )}
+                ) : null}
               </section>
             ))}
           </div>

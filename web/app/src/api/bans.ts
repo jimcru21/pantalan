@@ -12,11 +12,12 @@ export function useBans(nodeId?: string) {
     refetchOnWindowFocus: "always",
     refetchInterval: ({ state }) =>
       state.data &&
-      [...state.data.shared, ...state.data.apps].some((row) =>
-        Object.values(row.nodes).some(
-          (status) => status === "pending_enforcement" || status === "pending_removal",
-        ),
-      )
+      (state.data.nodes.some((node) => node.pending_ssh_bans?.length) ||
+        [...state.data.shared, ...state.data.apps].some((row) =>
+          Object.values(row.nodes).some(
+            (status) => status === "pending_enforcement" || status === "pending_removal",
+          ),
+        ))
         ? 2_000
         : 15_000,
     retry: false,

@@ -25,7 +25,7 @@ type rejectionWindow struct {
 
 type appBanTracker struct {
 	mu        sync.Mutex
-	revision  int64
+	revision  domain.AppBanRevision
 	file      string
 	log       *slog.Logger
 	attempts  map[netip.Addr]*rejectionWindow
@@ -36,6 +36,7 @@ type appBanTracker struct {
 	nextPrune time.Time
 	dirty     bool
 	retired   bool
+	quiesced  bool
 }
 
 // The caller holds p.mu. The tracker outlives a rate budget or an upstream.
@@ -53,7 +54,7 @@ func (p *Proxy) appBans(app string) *appBanTracker {
 	return p.bans[app]
 }
 
-func (b *appBanTracker) remaining(ip netip.Addr, now time.Time, revision int64) time.Duration {
+func (b *appBanTracker) remaining(ip netip.Addr, now time.Time, revision domain.AppBanRevision) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.retired || b.revision != revision {
@@ -70,7 +71,7 @@ func (b *appBanTracker) expiry(ip netip.Addr) time.Time {
 	return local
 }
 
-func (b *appBanTracker) reject(ip netip.Addr, revision int64, tracked bool, capacity int) time.Duration {
+func (b *appBanTracker) reject(ip netip.Addr, revision domain.AppBanRevision, tracked bool, capacity int) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.retired || b.revision != revision {
@@ -79,6 +80,9 @@ func (b *appBanTracker) reject(ip netip.Addr, revision int64, tracked bool, capa
 	now := time.Now()
 	if wait := b.expiry(ip).Sub(now); wait > 0 {
 		return wait
+	}
+	if b.quiesced {
+		return 0
 	}
 	if !tracked {
 		b.degraded = now.Add(appBanWindow)
@@ -146,17 +150,17 @@ func (p *Proxy) PersistAppBans(dir string) {
 }
 
 type appBanJournal struct {
-	Revision int64
+	Revision domain.AppBanRevision
 	Local    map[netip.Addr]domain.AppBanDecision
 }
 
-func (b *appBanTracker) setRevision(revision int64) {
+func (b *appBanTracker) setRevision(revision domain.AppBanRevision) {
 	if b.revision == revision {
 		return
 	}
 	b.revision, b.attempts, b.local, b.active, b.removed = revision, nil, nil, nil, nil
 	b.degraded = time.Time{}
-	b.dirty = revision%2 == 0
+	b.dirty = !revision.Enabled()
 }
 
 // SyncAppBans exchanges only decisions. Replicas never become detections.
@@ -169,7 +173,7 @@ func (p *Proxy) SyncAppBans(app string, policy domain.AppBanPolicy) (domain.AppB
 	b.mu.Lock()
 	p.mu.Unlock()
 	defer b.mu.Unlock()
-	load := b.revision == 0 && b.file != "" && policy.Revision%2 != 0
+	load := b.revision == 0 && b.file != "" && policy.Revision.Enabled()
 	var saved appBanJournal
 	if load {
 		raw, err := os.ReadFile(b.file)
@@ -187,8 +191,17 @@ func (p *Proxy) SyncAppBans(app string, policy domain.AppBanPolicy) (domain.AppB
 	}
 	now := time.Now()
 	b.prune(now)
+	if !policy.ReportBefore.IsZero() {
+		for ip, d := range b.local {
+			if d.StartedAt.After(policy.ReportBefore) {
+				delete(b.local, ip)
+				b.dirty = true
+			}
+		}
+	}
 	clear(b.active)
-	report := domain.AppBanReport{Degraded: b.degraded.After(now)}
+	b.quiesced = policy.Quiesce
+	report := domain.AppBanReport{Degraded: b.degraded.After(now), Quiesced: b.quiesced}
 	if len(policy.Active) != 0 {
 		if b.active == nil {
 			b.active = make(map[netip.Addr]time.Time, len(policy.Active))

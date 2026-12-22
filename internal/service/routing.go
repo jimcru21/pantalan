@@ -68,13 +68,24 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 	// As in readApps, ctx may have ended.
 	table := s.table(context.WithoutCancel(ctx), node)
 	var policies map[string]domain.AppBanPolicy
+	now := time.Now()
+	addPolicy := func(app string, policy domain.AppBanPolicy) {
+		if policies == nil {
+			policies = make(map[string]domain.AppBanPolicy)
+		}
+		policies[app] = policy
+	}
 	for _, d := range table {
-		if d.Upstream != "" && d.IPBanRevision%2 != 0 {
-			if policies == nil {
-				policies = make(map[string]domain.AppBanPolicy)
-			}
+		if d.Upstream != "" && d.IPBanRevision.Enabled() {
 			if _, found := policies[d.AppID]; !found {
-				policies[d.AppID] = s.banPolicy(s.apps[d.AppID], time.Now())
+				addPolicy(d.AppID, s.banPolicy(s.apps[d.AppID], now))
+			}
+		}
+	}
+	for id := range s.bans.Retired {
+		if _, serving := policies[id]; !serving {
+			if policy, ok := s.retiredBanPolicy(s.apps[id], node, now); ok {
+				addPolicy(id, policy)
 			}
 		}
 	}

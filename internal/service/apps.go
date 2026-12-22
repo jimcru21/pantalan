@@ -65,9 +65,7 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	app.CPULimit, app.MemoryLimitMB = nil, nil // only an update sets them
 	app.ID = domain.NewID()
 	app.CreatedAt = s.now().UTC()
-	if app.IPBans {
-		app.IPBanRevision = 1
-	}
+	app.IPBanRevision = domain.AppBanRevision(0).WithEnabled(app.IPBans)
 	app.RunState = domain.AppRunning
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
 	app.Volumes = []domain.Volume{} // likewise
@@ -109,11 +107,8 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	if ipBans != nil {
 		settings.IPBans = *ipBans
 	}
-	settings.IPBanRevision = before.IPBanRevision
-	bansChanged := settings.IPBans != before.IPBans
-	if bansChanged {
-		settings.IPBanRevision++
-	}
+	settings.IPBanRevision = before.IPBanRevision.WithEnabled(settings.IPBans)
+	bansChanged := settings.IPBanRevision != before.IPBanRevision
 	settings.RateLimitRevision = before.RateLimitRevision
 	policyChanged := !reflect.DeepEqual(before.RateLimit, settings.RateLimit)
 	if policyChanged {

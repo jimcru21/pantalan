@@ -69,7 +69,7 @@ type ServingDeps struct {
 func NewServing(deps ServingDeps) *Serving {
 	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
 		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{},
-		bans: make(domain.AppBanState), banReadings: make(map[string]map[string]appBanReading)}
+		banReadings: make(map[string]map[string]appBanReading)}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving

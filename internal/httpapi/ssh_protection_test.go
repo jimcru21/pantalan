@@ -151,7 +151,7 @@ func TestBansReportLocalSSHProtectionByOrigin(t *testing.T) {
 	})
 	s.nodeInList(operator, `{"id":"`+operator+`","role":"app","name":"operator-app","status":{"level":"ok","reasons":["Healthy"]}}`)
 
-	wantList := func(node string) string { return `{"nodes":[` + node + `],"shared":[]}` }
+	wantList := func(node string) string { return `{"nodes":[` + node + `],"shared":[],"apps":[]}` }
 	const fleet = "/api/v1/bans"
 	appPath := "/api/v1/nodes/" + app + "/bans"
 	buildPath := "/api/v1/nodes/" + build + "/bans"

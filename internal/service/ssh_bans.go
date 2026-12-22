@@ -125,7 +125,10 @@ func (s *SSHBans) reconcile(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	next := domain.SSHBanState{Active: maps.Clone(s.state.Active), Removed: maps.Clone(s.state.Removed)}
+	next := s.state
+	next.Active = maps.Clone(next.Active)
+	next.Removed = maps.Clone(next.Removed)
+	next.ConfirmedRemovals = maps.Clone(next.ConfirmedRemovals)
 	changed := false
 	for ip, origins := range next.Active {
 		copied := false
@@ -148,6 +151,7 @@ func (s *SSHBans) reconcile(ctx context.Context) error {
 	for ip, removed := range next.Removed {
 		if now.Sub(removed) >= domain.SSHBanDuration {
 			delete(next.Removed, ip)
+			delete(next.ConfirmedRemovals, ip)
 			changed = true
 		}
 	}
@@ -155,6 +159,22 @@ func (s *SSHBans) reconcile(ctx context.Context) error {
 	for i, n := range nodes {
 		r := replies[i]
 		readings[n.ID] = r
+		for ip, cutoff := range r.removed {
+			if !next.Removed[ip].Equal(cutoff) || next.ConfirmedRemovals[ip][n.ID].Equal(cutoff) {
+				continue
+			}
+			if next.ConfirmedRemovals == nil {
+				next.ConfirmedRemovals = make(map[string]map[string]time.Time)
+			}
+			if next.ConfirmedRemovals[ip] == nil {
+				next.ConfirmedRemovals[ip] = make(map[string]time.Time)
+			}
+			if _, copied := s.state.ConfirmedRemovals[ip]; copied {
+				next.ConfirmedRemovals[ip] = maps.Clone(next.ConfirmedRemovals[ip])
+			}
+			next.ConfirmedRemovals[ip][n.ID] = cutoff
+			changed = true
+		}
 		if r.failed {
 			continue
 		}
@@ -212,8 +232,12 @@ func (s *SSHBans) Lift(ctx context.Context, ip string) error {
 	if _, ok := s.policy(now).Active[ip]; !ok {
 		return domain.ErrNotFound
 	}
-	next := domain.SSHBanState{Active: maps.Clone(s.state.Active), Removed: maps.Clone(s.state.Removed)}
+	next := s.state
+	next.Active = maps.Clone(next.Active)
+	next.Removed = maps.Clone(next.Removed)
+	next.ConfirmedRemovals = maps.Clone(next.ConfirmedRemovals)
 	delete(next.Active, ip)
+	delete(next.ConfirmedRemovals, ip)
 	next.Removed[ip] = now
 	if err := s.store.WriteSSHBans(ctx, next); err != nil {
 		return err
@@ -249,10 +273,10 @@ func (s *SSHBans) List(nodes []domain.Node, filter string) []domain.SharedSSHBan
 	rows := make([]domain.SharedSSHBan, 0, len(policy.Active))
 	row := func(ip string, expiry, removed time.Time) domain.SharedSSHBan {
 		b := domain.SharedSSHBan{IP: ip, Scope: "ssh", Reason: "Repeated failed SSH sign-ins", ExpiresAt: expiry,
-			Origins: make(map[string]domain.SSHBanOrigin), Nodes: make(map[string]domain.SSHBanStatus), Removing: expiry.IsZero()}
+			Origins: make(map[string]domain.BanOrigin), Nodes: make(map[string]domain.BanStatus), Removing: expiry.IsZero()}
 		for id, d := range s.state.Active[ip] {
 			if d.ExpiresAt.After(now) {
-				b.Origins[id] = domain.SSHBanOrigin{NodeName: names[id], StartedAt: d.StartedAt, ExpiresAt: d.ExpiresAt}
+				b.Origins[id] = domain.BanOrigin{NodeName: names[id], StartedAt: d.StartedAt, ExpiresAt: d.ExpiresAt}
 			}
 		}
 		for _, n := range nodes {
@@ -261,33 +285,31 @@ func (s *SSHBans) List(nodes []domain.Node, filter string) []domain.SharedSSHBan
 			}
 			r := s.reading(n)
 			switch {
+			case b.Removing && s.state.ConfirmedRemovals[ip][n.ID].Equal(removed):
+				b.Nodes[n.ID] = domain.BanOff
 			case r.upgrade:
-				b.Nodes[n.ID] = domain.SSHBanUpgrade
+				b.Nodes[n.ID] = domain.BanUpgrade
 			case b.Removing:
-				if r.removed[ip].Equal(removed) {
-					b.Nodes[n.ID] = domain.SSHBanOff
-				} else {
-					b.Nodes[n.ID] = domain.SSHBanRemoving
-				}
+				b.Nodes[n.ID] = domain.BanRemoving
 			case r.offline:
-				b.Nodes[n.ID] = domain.SSHBanOffline
+				b.Nodes[n.ID] = domain.BanOffline
 			case r.failed || r.report.State == "":
-				b.Nodes[n.ID] = domain.SSHBanPending
+				b.Nodes[n.ID] = domain.BanPending
 			case r.report.State == domain.SSHProtectionOff || r.report.State == domain.SSHProtectionOperator:
-				b.Nodes[n.ID] = domain.SSHBanOff
+				b.Nodes[n.ID] = domain.BanOff
 			case r.report.State == domain.SSHProtectionOn && !slices.Contains(r.report.Families, domain.SSHBanFamily(ip)):
-				b.Nodes[n.ID] = domain.SSHBanOff
+				b.Nodes[n.ID] = domain.BanOff
 			case r.report.State == domain.SSHProtectionOn && r.report.Enforced[ip].Equal(expiry):
-				b.Nodes[n.ID] = domain.SSHBanConfirmed
+				b.Nodes[n.ID] = domain.BanConfirmed
 			default:
-				b.Nodes[n.ID] = domain.SSHBanPending
+				b.Nodes[n.ID] = domain.BanPending
 			}
 		}
 		return b
 	}
 	for ip, expiry := range policy.Active {
 		b := row(ip, expiry, policy.Removed[ip])
-		if filter == "" || b.Nodes[filter] != domain.SSHBanOff || b.Origins[filter].NodeName != "" {
+		if filter == "" || b.Nodes[filter] != domain.BanOff || b.Origins[filter].NodeName != "" {
 			rows = append(rows, b)
 		}
 	}
@@ -297,7 +319,7 @@ func (s *SSHBans) List(nodes []domain.Node, filter string) []domain.SharedSSHBan
 		}
 		b := row(ip, time.Time{}, removed)
 		for status := range maps.Values(b.Nodes) {
-			if status == domain.SSHBanRemoving {
+			if status == domain.BanRemoving {
 				rows = append(rows, b)
 				break
 			}

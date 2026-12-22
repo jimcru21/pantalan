@@ -442,7 +442,7 @@ func scanApp(row scanner) (domain.App, error) {
 	if rate != nil {
 		app.RateLimit = &domain.AppRateLimit{RequestsPerSecond: *rate, Burst: *burst}
 	}
-	app.IPBans = app.IPBanRevision%2 != 0
+	app.IPBans = app.IPBanRevision.Enabled()
 	app.BuildType, app.RunState = domain.BuildType(buildType), domain.AppRunState(runState)
 	if err := json.Unmarshal([]byte(env), &app.Env); err != nil {
 		return domain.App{}, fmt.Errorf("app %s env: %w", app.ID, err)

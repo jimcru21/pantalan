@@ -94,6 +94,8 @@ func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, 
 		table = appendAppDomains(table, current, liveAt(live))
 		var err error
 		if current.IPBans {
+			// Resume detection on the source if it is still serving, including on rollback.
+			defer serving.handOver(context.WithoutCancel(ctx), before)
 			err = serving.prepareAppBanMove(ctx, current, before, live.NodeID, dest, table)
 		} else {
 			err = dest.ServeDomains(ctx, table)
@@ -316,21 +318,22 @@ func (s *Serving) releaseMoveDomains(ctx context.Context, id string, r *moveReti
 	if len(hosts) == len(r.hosts) {
 		return
 	}
+	source := liveAt(r.previous).node
+	if app := s.apps[id]; app.IPBans && len(hosts) == 0 {
+		if err := s.recordBanRetirement(ctx, app, source); err != nil {
+			s.deps.Log.Warn("record retiring App IP ban source", "app", id, "err", err)
+			return
+		}
+	}
 	if err := s.deps.Deployments.SaveMoveRetirement(ctx, r.previous.ID, hosts); err != nil {
 		s.deps.Log.Warn("record DNS cutover", "app", id, "err", err)
 		return
 	}
-	if app := s.apps[id]; app.IPBans && len(hosts) == 0 {
-		// Collect decisions made while the old Node still served cached DNS.
-		source := liveAt(r.previous).node
-		if n, err := s.deps.AppNodes.Reach(source); err == nil {
-			if err := s.syncAppBans(ctx, n, source, AppBanSync{Policies: map[string]domain.AppBanPolicy{id: s.banPolicy(app, time.Now())}}); err == nil {
-				s.handOver(ctx, s.Node(ctx, app))
-			}
-		}
-	}
 	r.hosts = hosts
-	s.handOver(ctx, liveAt(r.previous).node)
+	s.handOver(ctx, source)
+	if app := s.apps[id]; app.IPBans && len(hosts) == 0 {
+		s.handOver(ctx, s.Node(ctx, app))
+	}
 	s.removeMoveSource(ctx, id, r)
 }
 

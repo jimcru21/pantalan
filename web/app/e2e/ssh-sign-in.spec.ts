@@ -84,6 +84,13 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   const other = { node_id: "build", node_name: "Build Node", state: "on", bans: [ban] };
   const offline = { node_id: "offline", node_name: "Offline App Node", state: "unavailable" };
   const operator = { node_id: "operator", node_name: "Operator App Node", state: "operator" };
+  const pending = {
+    node_id: "pending",
+    node_name: "Pending App Node",
+    state: "on",
+    bans: [],
+    pending_ssh_bans: ["192.0.2.52"],
+  };
 
   expect((await page.request.get("/api/v1/bans")).status()).toBe(401);
   expect((await api.get("/api/v1/bans")).status()).toBe(200);
@@ -100,7 +107,9 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
     }),
   );
   await page.route("**/api/v1/bans", (route) =>
-    route.fulfill({ json: { nodes: [origin, other, offline, operator], shared: [], apps: [] } }),
+    route.fulfill({
+      json: { nodes: [origin, other, offline, operator, pending], shared: [], apps: [] },
+    }),
   );
   await page.route("**/api/v1/nodes/node/bans", (route) =>
     route.fulfill({ json: { nodes: [origin], shared: [], apps: [] } }),
@@ -137,6 +146,9 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   await expect(fleet.getByText("Active SSH bans are unavailable.")).toBeVisible();
   await expect(fleet.getByText("Operator-managed SSH jail; not listed by Pantalan.")).toBeVisible();
   await expect(fleet.getByText("No active SSH bans.")).toHaveCount(0);
+  await expect(fleet.getByText("192.0.2.52", { exact: true })).toBeVisible();
+  await expect(fleet.getByText("SSH · Pending sync across Nodes")).toBeVisible();
+  await expect(fleet.getByRole("button", { name: /Unban 192\.0\.2\.52/ })).toHaveCount(0);
   await fleet.getByRole("link", { name: "Origin App Node" }).press("Enter");
 
   await expect(page).toHaveURL("/nodes/node/bans");

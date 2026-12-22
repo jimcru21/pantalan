@@ -58,16 +58,16 @@ func (s System) SSHProtection(ctx context.Context, action domain.SSHProtectionAc
 	}
 	status.BanSync = true
 	if status.ActiveBans != nil {
-		detected, err := detections(time.Now(), false)
+		detected, err := detections(time.Now(), nil, false)
 		if err == nil {
-			status.LegacyBans = legacyBans(status.ActiveBans, detected)
+			status.LegacyBans, status.CapturedBans = classifyBans(status.ActiveBans, detected)
 		}
 	}
 	return status
 }
 
 func (s System) unbanLegacy(ctx context.Context, ip netip.Addr) domain.SSHProtection {
-	detected, err := detections(time.Now(), false)
+	detected, err := detections(time.Now(), nil, false)
 	if err != nil {
 		return failure(false, "Pantalan couldn't read its SSH ban decisions.", err)
 	}
@@ -187,7 +187,7 @@ func (s System) disable(ctx context.Context) domain.SSHProtection {
 	if !ownsJail() {
 		return problem(false, "Pantalan couldn't verify ownership of its SSH jail.")
 	}
-	if err := writeSharedRules(ctx, nil, nil, time.Now()); err != nil {
+	if err := writeSharedRules(ctx, nil, nil); err != nil {
 		return failure(true, "Pantalan couldn't remove its shared SSH bans. Try disabling again or check the Node.", err)
 	}
 	if err := removeJail(ctx); err != nil {

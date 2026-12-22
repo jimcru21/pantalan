@@ -153,6 +153,7 @@ export interface NodeBans {
   upgrade_required?: boolean;
   problem?: string;
   bans?: IPBan[];
+  pending_ssh_bans?: string[];
 }
 export interface BanList {
   nodes: NodeBans[];

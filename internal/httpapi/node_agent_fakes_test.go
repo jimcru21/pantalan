@@ -97,11 +97,17 @@ type proxied struct {
 // request sends GET / for host to the agent's proxy, as a visitor
 // whose DNS points host at its machine does.
 func (fa *fakeNodeAgent) request(host string) proxied {
+	return fa.requestFrom(host, "192.0.2.1:1234")
+}
+
+func (fa *fakeNodeAgent) requestFrom(host, addr string) proxied {
 	fa.mu.Lock()
 	p := fa.proxy
 	fa.mu.Unlock()
 	rec := httptest.NewRecorder()
-	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+	req.RemoteAddr = addr
+	p.ServeHTTP(rec, req)
 	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String(), retryAfter: rec.Header().Get("Retry-After")}
 }
 

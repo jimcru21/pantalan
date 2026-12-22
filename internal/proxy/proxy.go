@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -51,7 +52,7 @@ type route struct {
 	dashboard bool
 	limiter   *appLimiter
 	bans      *appBanTracker
-	banRev    int64
+	banRev    domain.AppBanRevision
 }
 
 // New asks https, at each request, whether a lowercased host has a
@@ -105,7 +106,7 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 				}
 			}
 			var bans *appBanTracker
-			if d.IPBanRevision%2 != 0 {
+			if d.IPBanRevision.Enabled() {
 				bans = p.appBans(d.AppID)
 				bans.mu.Lock()
 				prepared := bans.revision == d.IPBanRevision

@@ -47,4 +47,6 @@ type SSHBanState struct {
 	// IP -> authenticated originating Node -> its latest occurrence
 	Active  map[string]map[string]SSHBan
 	Removed map[string]time.Time
+	// IP -> Node -> cutoff for which removal was verified.
+	ConfirmedRemovals map[string]map[string]time.Time `json:",omitempty"`
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -65,7 +66,7 @@ func TestSharedSSHBanGroupsAuthenticatedOriginsAndLiftsFromNodeView(t *testing.T
 			}
 			row := list.Shared[0]
 			return row.IP == ip && row.Scope == "ssh" && row.ExpiresAt.Equal(later.Add(10*time.Minute)) &&
-				len(row.Origins) == 2 && row.Origins["node"].ExpiresAt.Equal(start.Add(10*time.Minute)) && row.Origins[app].ExpiresAt.Equal(later.Add(10*time.Minute)) && row.Nodes[app] == domain.SSHBanConfirmed
+				len(row.Origins) == 2 && row.Origins["node"].ExpiresAt.Equal(start.Add(10*time.Minute)) && row.Origins[app].ExpiresAt.Equal(later.Add(10*time.Minute)) && row.Nodes[app] == domain.BanConfirmed
 		})
 	}
 	remove := path + "/ssh/" + ip
@@ -93,7 +94,7 @@ func TestSharedSSHBanSurvivesDisconnectRestartAndDiscardsOldReports(t *testing.T
 	confirm := func(expiry time.Time) func(sshBanList) bool {
 		return func(list sshBanList) bool {
 			return len(list.Shared) == 1 && list.Shared[0].ExpiresAt.Equal(expiry) &&
-				list.Shared[0].Nodes[app] == domain.SSHBanConfirmed && list.Shared[0].Nodes[old] == domain.SSHBanUpgrade
+				list.Shared[0].Nodes[app] == domain.BanConfirmed && list.Shared[0].Nodes[old] == domain.BanUpgrade
 		}
 	}
 	start := s.clock.Now()
@@ -104,7 +105,7 @@ func TestSharedSSHBanSurvivesDisconnectRestartAndDiscardsOldReports(t *testing.T
 	beforeLift := s.clock.Now()
 	remote.detect(domain.SSHBan{IP: ip, StartedAt: beforeLift, ExpiresAt: beforeLift.Add(10 * time.Minute)})
 	waitForSSHBanList(t, s, fleet, func(list sshBanList) bool {
-		return len(list.Shared) == 1 && list.Shared[0].Nodes[app] == domain.SSHBanOffline && len(list.Shared[0].Origins) == 1
+		return len(list.Shared) == 1 && list.Shared[0].Nodes[app] == domain.BanOffline && len(list.Shared[0].Origins) == 1
 	})
 	s.clock.advance(time.Minute)
 	session := withSession(s.signedIn())
@@ -116,7 +117,7 @@ func TestSharedSSHBanSurvivesDisconnectRestartAndDiscardsOldReports(t *testing.T
 		t.Fatalf("session removal = %d %s, want 204", got.status, got.body)
 	}
 	pendingRemoval := func(list sshBanList) bool {
-		return len(list.Shared) == 1 && list.Shared[0].Removing && list.Shared[0].Nodes[app] == domain.SSHBanRemoving
+		return len(list.Shared) == 1 && list.Shared[0].Removing && list.Shared[0].Nodes[app] == domain.BanRemoving
 	}
 	waitForSSHBanList(t, s, fleet, pendingRemoval)
 	s.restart()
@@ -126,6 +127,21 @@ func TestSharedSSHBanSurvivesDisconnectRestartAndDiscardsOldReports(t *testing.T
 	// The fake boundary can apply the unban, but returning the delayed
 	// pre-unban occurrence must not restore it at the controller either.
 	waitForSSHBanList(t, s, fleet, func(list sshBanList) bool { return len(list.Shared) == 0 })
+	agent.cut()
+	s.nodeInList(app, `{"status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	noPendingRemoval := func() {
+		t.Helper()
+		r := s.get("/api/v1/nodes/"+app+"/bans", withToken(adminToken))
+		var list sshBanList
+		if r.status != http.StatusOK || json.Unmarshal([]byte(r.body), &list) != nil || len(list.Shared) != 0 {
+			t.Fatalf("verified removal became pending again: %d %s", r.status, r.body)
+		}
+	}
+	noPendingRemoval()
+	s.restart()
+	noPendingRemoval()
+	agent.reconnect()
+	oldAgent.reconnect()
 	s.clock.advance(time.Minute)
 	fresh := s.clock.Now()
 	remote.detect(domain.SSHBan{IP: ip, StartedAt: fresh, ExpiresAt: fresh.Add(10 * time.Minute)})
@@ -137,7 +153,7 @@ func TestSharedSSHBanSurvivesDisconnectRestartAndDiscardsOldReports(t *testing.T
 	settings := "/api/v1/nodes/" + app + "/ssh/protection/"
 	s.do(http.MethodPost, settings+"disable", "", session)
 	waitForSSHBanList(t, s, fleet, func(list sshBanList) bool {
-		return len(list.Shared) == 1 && list.Shared[0].Nodes[app] == domain.SSHBanOff && list.Shared[0].Nodes["node"] == domain.SSHBanConfirmed
+		return len(list.Shared) == 1 && list.Shared[0].Nodes[app] == domain.BanOff && list.Shared[0].Nodes["node"] == domain.BanConfirmed
 	})
 	s.do(http.MethodPost, settings+"enable", "", session)
 	waitForSSHBanList(t, s, fleet, confirm(fresh.Add(10*time.Minute)))
@@ -147,8 +163,55 @@ func TestSharedSSHBanSurvivesDisconnectRestartAndDiscardsOldReports(t *testing.T
 	waitForSSHBanList(t, s, fleet, func(list sshBanList) bool { return len(list.Shared) == 0 })
 }
 
+func TestSSHBanListShowsCapturedTicketUntilItsOriginReconciles(t *testing.T) {
+	s := newSeam(t)
+	id, secret := s.addAppNode()
+	report := make(chan struct{})
+	const ip = "192.0.2.52"
+	start := s.clock.Now()
+	node := &delayedSSHBanNode{
+		sharedProtectionNode: sharedProtectionNode{protectionNode: protectionNode{on: true, bans: []string{ip}}},
+		report:               report, captured: map[string]time.Time{ip: start},
+	}
+	node.detect(domain.SSHBan{IP: ip, StartedAt: start, ExpiresAt: start.Add(domain.SSHBanDuration)})
+	s.startNodeAgent(secret, "pending-ssh", func(a *nodelink.Agent) { a.SSHProtection = node })
+	s.nodeInList(id, `{"status":{"level":"ok","reasons":["Healthy"]}}`)
+	path := "/api/v1/nodes/" + id + "/bans"
+	assertJSON(t, "captured SSH ban is pending", s.get(path, withToken(adminToken)), http.StatusOK,
+		`{"nodes":[{"node_id":"`+id+`","node_name":"pending-ssh","state":"on","bans":[],"pending_ssh_bans":["`+ip+`"]}],"shared":[],"apps":[]}`)
+	close(report)
+	waitForSSHBanList(t, s, path, func(list sshBanList) bool {
+		return len(list.Shared) == 1 && list.Shared[0].Origins[id].StartedAt.Equal(start) &&
+			len(list.Nodes) == 1 && len(list.Nodes[0].PendingSSH) == 0
+	})
+}
+
+type delayedSSHBanNode struct {
+	sharedProtectionNode
+	report   <-chan struct{}
+	captured map[string]time.Time
+}
+
+func (n *delayedSSHBanNode) SSHProtection(ctx context.Context, action domain.SSHProtectionAction, ip netip.Addr) domain.SSHProtection {
+	s := n.protectionNode.SSHProtection(ctx, action, ip)
+	s.BanSync, s.LegacyBans, s.CapturedBans = true, []string{}, n.captured
+	return s
+}
+
+func (n *delayedSSHBanNode) SyncSSHBans(ctx context.Context, desired domain.SSHBanPolicy) (domain.SSHBanReport, error) {
+	select {
+	case <-ctx.Done():
+		return domain.SSHBanReport{}, ctx.Err()
+	case <-n.report:
+		return n.sharedProtectionNode.SyncSSHBans(ctx, desired)
+	}
+}
+
 type sshBanList struct {
 	Shared []domain.SharedSSHBan
+	Nodes  []struct {
+		PendingSSH []string `json:"pending_ssh_bans"`
+	}
 }
 
 func waitForSSHBanList(t *testing.T, s *seam, path string, want func(sshBanList) bool) {

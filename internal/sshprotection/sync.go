@@ -58,7 +58,7 @@ func (s System) sync(ctx context.Context, desired *domain.SSHBanPolicy) (domain.
 	status := s.status(ctx)
 	report := domain.SSHBanReport{State: status.State}
 	if status.State != domain.SSHProtectionOn {
-		if err := writeSharedRules(ctx, nil, nil, time.Now()); err != nil {
+		if err := writeSharedRules(ctx, nil, nil); err != nil {
 			return report, err
 		}
 		if !status.Managed && status.State != domain.SSHProtectionOff {
@@ -88,20 +88,27 @@ func (s System) sync(ctx context.Context, desired *domain.SSHBanPolicy) (domain.
 			return report, err
 		}
 	}
-	report.Detected, err = detections(now, true)
+	report.Detected, err = detections(now, policy.Removed, true)
 	if err != nil {
 		return report, err
 	}
-	for _, d := range report.Detected {
-		if !d.StartedAt.After(policy.Removed[d.IP]) && slices.Contains(status.ActiveBans, d.IP) {
+	if status.ActiveBans != nil {
+		for _, d := range report.Detected {
+			if d.StartedAt.After(policy.Removed[d.IP]) {
+				continue
+			}
 			ip, _ := domain.SSHBanAddress(d.IP)
-			if status := s.unban(ctx, ip); status.Problem != "" {
-				return report, errors.New(status.Problem)
+			if slices.Contains(status.ActiveBans, d.IP) {
+				if status := s.unban(ctx, ip); status.Problem != "" {
+					return report, errors.New(status.Problem)
+				}
+			} else if err := removeStaleBan(ctx, ip, command); err != nil {
+				return report, err
 			}
 		}
 	}
-	report.RemovalsVerified = status.ActiveBans != nil || status.State == domain.SSHProtectionOff
 	if status.State != domain.SSHProtectionOn {
+		report.RemovalsVerified = status.ActiveBans != nil || status.State == domain.SSHProtectionOff
 		return report, nil
 	}
 
@@ -131,11 +138,24 @@ func (s System) sync(ctx context.Context, desired *domain.SSHBanPolicy) (domain.
 			delete(enforce, address)
 		}
 	}
-	if err := writeSharedRules(ctx, rules, enforce, time.Now()); err != nil {
+	if err := writeSharedRules(ctx, rules, enforce); err != nil {
 		return report, err
 	}
 	report.Enforced = enforce
+	report.RemovalsVerified = true
 	return report, nil
+}
+
+// Fail2Ban can forget its ticket before its unban action removes the element.
+func removeStaleBan(ctx context.Context, ip netip.Addr, run func(context.Context, string, ...string) (string, error)) error {
+	err := verifyBanRemoved(ctx, ip, run)
+	if !errors.Is(err, errSSHBanStillEnforced) {
+		return err
+	}
+	if _, err := run(ctx, nft, "delete", "element", "inet", table, sshBanSet(ip), "{", ip.String(), "}"); err != nil {
+		return err
+	}
+	return verifyBanRemoved(ctx, ip, run)
 }
 
 func readPolicy() (domain.SSHBanPolicy, error) {
@@ -267,7 +287,7 @@ func replaceFile(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-func detections(now time.Time, prune bool) ([]domain.SSHBan, error) {
+func detections(now time.Time, removals map[string]time.Time, prune bool) ([]domain.SSHBan, error) {
 	files, err := os.ReadDir(detectionDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -296,7 +316,10 @@ func detections(now time.Time, prune bool) ([]domain.SSHBan, error) {
 		}
 		started := time.Unix(0, int64(seconds*1e9)).UTC()
 		expires := started.Add(domain.SSHBanDuration)
-		if !expires.After(now) || parts[2] != banTime {
+		cutoff := removals[ip.String()]
+		// Keep the evidence needed to retry a lift after its ticket expires.
+		removing := !started.After(cutoff) && now.Sub(cutoff) < domain.SSHBanDuration
+		if (!expires.After(now) && !removing) || parts[2] != banTime {
 			if prune {
 				if err := os.Remove(path); err != nil {
 					return nil, err
@@ -311,18 +334,24 @@ func detections(now time.Time, prune bool) ([]domain.SSHBan, error) {
 	return slices.Collect(maps.Values(latest)), nil
 }
 
-func legacyBans(active []string, captured []domain.SSHBan) []string {
-	if active == nil {
-		return nil
-	}
-	legacy := make([]string, 0, len(active))
+func classifyBans(active []string, detected []domain.SSHBan) (legacy []string, captured map[string]time.Time) {
+	legacy = make([]string, 0, len(active))
 	for _, ip := range active {
 		addr, ok := domain.SSHBanAddress(ip)
-		if ok && !slices.ContainsFunc(captured, func(d domain.SSHBan) bool { return d.IP == addr.String() }) {
+		if !ok {
+			continue
+		}
+		normalized := addr.String()
+		if i := slices.IndexFunc(detected, func(d domain.SSHBan) bool { return d.IP == normalized }); i >= 0 {
+			if captured == nil {
+				captured = make(map[string]time.Time)
+			}
+			captured[normalized] = detected[i].StartedAt
+		} else {
 			legacy = append(legacy, ip)
 		}
 	}
-	return legacy
+	return legacy, captured
 }
 
 func listenerPorts(listeners []string) []int {
@@ -337,8 +366,15 @@ func listenerPorts(listeners []string) []int {
 	return slices.Compact(ports)
 }
 
-func writeSharedRules(ctx context.Context, rules []string, active map[string]time.Time, now time.Time) error {
-	tables, err := command(ctx, nft, "list", "tables")
+func writeSharedRules(ctx context.Context, rules []string, active map[string]time.Time) error {
+	return reconcileSharedRules(ctx, rules, active, time.Now,
+		func(ctx context.Context, args ...string) (string, error) { return command(ctx, nft, args...) }, nftBatch)
+}
+
+func reconcileSharedRules(ctx context.Context, rules []string, active map[string]time.Time, clock func() time.Time,
+	list func(context.Context, ...string) (string, error), submit func(context.Context, *strings.Builder) error,
+) error {
+	tables, err := list(ctx, "list", "tables")
 	if err != nil {
 		// Fail2Ban/nftables are installed on demand, not on Nodes without protection.
 		if len(active) == 0 {
@@ -350,7 +386,7 @@ func writeSharedRules(ctx context.Context, rules []string, active map[string]tim
 	}
 	var batch strings.Builder
 	if slices.Contains(strings.Split(tables, "\n"), "table inet "+sharedTable) {
-		current, err := command(ctx, nft, "--terse", "list", "table", "inet", sharedTable)
+		current, err := list(ctx, "--terse", "list", "table", "inet", sharedTable)
 		if err != nil {
 			return err
 		}
@@ -359,6 +395,7 @@ func writeSharedRules(ctx context.Context, rules []string, active map[string]tim
 		}
 		fmt.Fprintf(&batch, "delete table inet %s\n", sharedTable)
 	}
+	now := clock()
 	for ip, expiry := range active {
 		if expiry.Sub(now).Milliseconds() < 1 {
 			delete(active, ip)
@@ -382,7 +419,7 @@ func writeSharedRules(ctx context.Context, rules []string, active map[string]tim
 		}
 		writeRules(&batch, sharedTable, rules)
 	}
-	return nftBatch(ctx, &batch)
+	return submit(ctx, &batch)
 }
 
 func nftBatch(ctx context.Context, batch *strings.Builder) error {

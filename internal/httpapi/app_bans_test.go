@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,11 +35,14 @@ func TestAppIPBanFollowsMoveAndReconcilesAfterDisconnect(t *testing.T) {
 	s.deployNow(blog, "v1")
 	put(blog, "blog", enabled)
 	const host = "shop.example.test"
-	local := func(host string) proxied {
+	localFrom := func(host, addr string) proxied {
 		w := httptest.NewRecorder()
-		s.proxy.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+		req := httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+		req.RemoteAddr = addr
+		s.proxy.ServeHTTP(w, req)
 		return proxied{status: w.Code, retryAfter: w.Header().Get("Retry-After")}
 	}
+	local := func(host string) proxied { return localFrom(host, "192.0.2.1:1234") }
 	ban := func(request func() proxied) {
 		t.Helper()
 		if got := request(); got.status != http.StatusOK {
@@ -57,7 +61,30 @@ func TestAppIPBanFollowsMoveAndReconcilesAfterDisconnect(t *testing.T) {
 	ban(func() proxied { return local(host) })
 	afterBan := time.Now()
 	ban(func() proxied { return local("blog.example.test") })
-	node, _, agent := s.readyAppNode("destination")
+	node, secret := s.addAppNode()
+	docker := newFakeNodeDocker(t)
+	const lateAddr = "192.0.2.42:1234"
+	var detect, observe sync.Once
+	agent := s.startNodeAgent(secret, "destination", withDocker(docker.socket), func(a *nodelink.Agent) {
+		proxy := a.Proxy.(banSyncRouter)
+		a.Proxy = &cutoverBanRouter{banSyncRouter: proxy, app: app, detect: &detect, observe: &observe, activate: func() {
+			for range 31 {
+				localFrom(host, lateAddr)
+			}
+			if got := localFrom(host, lateAddr); got.status != 429 || got.retryAfter == "1" {
+				t.Errorf("source did not detect the ban during destination preparation: %+v", got)
+			}
+		}, served: func() {
+			req := httptest.NewRequest(http.MethodGet, "https://"+host+"/", nil)
+			req.RemoteAddr = lateAddr
+			w := httptest.NewRecorder()
+			proxy.(http.Handler).ServeHTTP(w, req)
+			if retry := w.Header().Get("Retry-After"); w.Code != 429 || retry == "" || retry == "1" {
+				t.Errorf("destination first served without the new source ban: %d, Retry-After %q", w.Code, retry)
+			}
+		}}
+	})
+	s.nodeInList(node, `{"status":{"level":"ok","reasons":["Healthy"]}}`)
 	s.backendOn(node)
 	if got := s.moveNode(app, node); got.status != http.StatusAccepted {
 		t.Fatalf("move = %d %s", got.status, got.body)
@@ -148,6 +175,106 @@ func TestAppIPBanFollowsMoveAndReconcilesAfterDisconnect(t *testing.T) {
 	put(app, "shop", `,"rate_limit":null`)
 	if got := remote(); got.status != 200 {
 		t.Fatalf("disable rate limiting = %+v", got)
+	}
+}
+
+func TestAppIPBanReportsFromDisconnectedSourceAfterDNSRetiresIt(t *testing.T) {
+	s := newSeam(t, withProxy())
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(backend.Close)
+	s.runtime.listenAt(backend.Listener.Addr().String())
+	s.publicIP.set(publicIP)
+	s.cloudflareToken("cf-token")
+	if r := s.saveCloudflareToken("cf-token"); r.status != http.StatusOK {
+		t.Fatalf("connect Cloudflare: %d %s", r.status, r.body)
+	}
+	from, _, old := s.readyAppNode("source")
+	old.publicIP.set(nodeBIP)
+	s.backendOn(from)
+	s.onNode(from)
+	const host = "shop.example.com"
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, host)
+	s.deployNow(app, "")
+	appPath := "/api/v1/apps/" + app
+	body := fmt.Sprintf(`{"project_id":%q,"name":"shop","repo_url":"https://example.test/shop.git","port":8080,"rate_limit":{"requests_per_second":1,"burst":1},"ip_bans":true}`, s.project())
+	if r := s.do(http.MethodPut, appPath, body, withToken(adminToken)); r.status != http.StatusOK {
+		t.Fatalf("enable App bans: %d %s", r.status, r.body)
+	}
+	s.waitPointing(map[string]string{host: nodeBIP})
+	s.cloudflare.fail("unavailable")
+	if r := s.moveNode(app, domain.FirstNodeID); r.status != http.StatusAccepted {
+		t.Fatalf("queue move: %d %s", r.status, r.body)
+	}
+	s.runQueued()
+	if r := s.get(appPath, withToken(adminToken)); field(t, r, "node_id") != domain.FirstNodeID {
+		t.Fatalf("destination did not take over: %s", r.body)
+	}
+	old.cut()
+	s.nodeInList(from, `{"status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	for range 31 {
+		old.request(host)
+	}
+	if got := old.request(host); got.status != 429 || got.retryAfter == "" || got.retryAfter == "1" {
+		t.Fatalf("disconnected source did not ban on its cached route: %+v", got)
+	}
+
+	s.cloudflare.fail("")
+	if r := s.do(http.MethodPost, appPath+"/domains/"+host+"/dns-record/replace", "", withToken(adminToken)); r.status != http.StatusOK {
+		t.Fatalf("settle DNS while the source is disconnected: %d %s", r.status, r.body)
+	}
+	s.waitPointing(map[string]string{host: publicIP})
+	const tooLate = "192.0.2.43:1234"
+	for range 31 {
+		old.requestFrom(host, tooLate)
+	}
+	if got := old.requestFrom(host, tooLate); got.status != 429 || got.retryAfter == "1" {
+		t.Fatalf("the stale proxy did not queue a post-retirement detection: %+v", got)
+	}
+	s.restart()
+	old.reconnect()
+	old.waitServes(host, http.StatusNotFound)
+	for until := time.Now().Add(4 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		r := s.get("/api/v1/bans", withToken(adminToken))
+		var list struct{ Apps []domain.AppBanView }
+		if r.status == 200 && json.Unmarshal([]byte(r.body), &list) == nil &&
+			len(list.Apps) == 1 && list.Apps[0].AppID == app && list.Apps[0].Origins[from].NodeName == "source" &&
+			list.Apps[0].Nodes[domain.FirstNodeID] == domain.BanConfirmed {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("retired source's queued detection never reconciled: %d %s", r.status, r.body)
+		}
+	}
+}
+
+type banSyncRouter interface {
+	service.Router
+	SyncAppBans(string, domain.AppBanPolicy) (domain.AppBanReport, error)
+}
+
+type cutoverBanRouter struct {
+	banSyncRouter
+	app      string
+	activate func()
+	served   func()
+	detect   *sync.Once
+	observe  *sync.Once
+}
+
+func (r *cutoverBanRouter) SyncAppBans(app string, policy domain.AppBanPolicy) (domain.AppBanReport, error) {
+	if app == r.app {
+		r.detect.Do(r.activate)
+	}
+	return r.banSyncRouter.SyncAppBans(app, policy)
+}
+
+func (r *cutoverBanRouter) SetAppRoutes(table []service.NodeDomain) {
+	r.banSyncRouter.SetAppRoutes(table)
+	for _, entry := range table {
+		if entry.AppID == r.app && entry.Upstream != "" {
+			r.observe.Do(r.served)
+		}
 	}
 }
 

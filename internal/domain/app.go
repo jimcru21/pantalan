@@ -77,7 +77,7 @@ type App struct {
 	RateLimitRevision int64 `json:"-"`
 	IPBans            bool  `json:"ip_bans"`
 	// Changing opt-in invalidates detections queued under the previous policy.
-	IPBanRevision int64 `json:"-"`
+	IPBanRevision AppBanRevision `json:"-"`
 	// OutOfMemoryAt is when the kernel last killed something in its
 	// container for running out of memory, while the Admin hasn't
 	// dismissed it and no new Deployment has gone live since; nil for

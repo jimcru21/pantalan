@@ -249,7 +249,7 @@ func (s System) unban(ctx context.Context, ip netip.Addr) domain.SSHProtection {
 	if err != nil || slices.Contains(bans, addr) {
 		return failure(true, "Pantalan couldn't verify that the address is no longer banned.", err)
 	}
-	if err := verifyBanRemoved(ctx, ip); err != nil {
+	if err := verifyBanRemoved(ctx, ip, command); err != nil {
 		return failure(true, "Pantalan couldn't verify that the SSH block was removed from the Node.", err)
 	}
 	// The mutation's Problem describes the unban, not unrelated coverage drift.
@@ -257,13 +257,19 @@ func (s System) unban(ctx context.Context, ip netip.Addr) domain.SSHProtection {
 	return current
 }
 
-func verifyBanRemoved(ctx context.Context, ip netip.Addr) error {
-	// Fail2Ban can report an unban even if its nftables action failed.
-	set := "v6"
+var errSSHBanStillEnforced = errors.New("the address is still in the nftables ban set")
+
+func sshBanSet(ip netip.Addr) string {
 	if ip.Is4() {
-		set = "v4"
+		return "v4"
 	}
-	out, err := command(ctx, "/usr/sbin/nft", "--json", "--numeric", "list", "set", "inet", table, set)
+	return "v6"
+}
+
+func verifyBanRemoved(ctx context.Context, ip netip.Addr, run func(context.Context, string, ...string) (string, error)) error {
+	// Fail2Ban can report an unban even if its nftables action failed.
+	set := sshBanSet(ip)
+	out, err := run(ctx, nft, "--json", "--numeric", "list", "set", "inet", table, set)
 	if err != nil {
 		return err
 	}
@@ -286,7 +292,7 @@ func verifyBanRemoved(ctx context.Context, ip netip.Addr) error {
 					return err
 				}
 				if elem == ip {
-					return errors.New("the address is still in the nftables ban set")
+					return errSSHBanStillEnforced
 				}
 			}
 			return nil
