@@ -21,7 +21,8 @@ const run = promisify(execFile);
 // after a line on stdout and one on stderr for its App Log.
 const dockerfile = (scope: string) => `FROM busybox:latest
 RUN echo "building the smoke App ${scope}" && echo smoke > /tmp/index.html && od -An -tx1 -N16 /dev/urandom | tr -cd '0-9a-f' > /tmp/build-marker
-CMD ["sh", "-c", "echo 'the smoke App on stdout'; echo 'the smoke App on stderr' >&2; exec httpd -f -p 8080 -h /tmp"]
+RUN for i in $(seq 80); do echo "smoke build line $i"; done
+CMD ["sh", "-c", "if [ \\"$SMOKE_HOLD_START\\" = 1 ]; then until [ -f /tmp/release-smoke ]; do sleep 0.1; done; fi; echo 'the smoke App on stdout'; echo 'the smoke App on stderr' >&2; exec httpd -f -p 8080 -h /tmp"]
 `;
 
 /** A git repository with the smoke App's Dockerfile committed on main. */
@@ -163,6 +164,11 @@ test.describe("the Deployment Log", () => {
       data: { hostname, certificate_authority: "none" },
     });
     expect(domain.status(), await domain.text()).toBe(201);
+    // Keep readiness pending until Chromium has paused the live log.
+    const env = await api.put(`/api/v1/apps/${app.id}/env`, {
+      data: { env: "SMOKE_HOLD_START=1" },
+    });
+    expect(env.status(), await env.text()).toBe(200);
     const queued = await api.post(`/api/v1/apps/${app.id}/deployments`);
     expect(queued.status(), await queued.text()).toBe(202);
     deployed = (await queued.json()) as Deployment;
@@ -181,8 +187,45 @@ test.describe("the Deployment Log", () => {
       `==> building on the App Node ${buildNodeName} (cached build layers: allowed)`,
     );
     await expect(log).toContainText("building the smoke App", { timeout: 150_000 });
-    await expect(log).toContainText(`==> live at ${hostname}`, { timeout: 150_000 });
-    await expect(log).toContainText("End of the log.");
+    await expect(log).toContainText(/waiting for .* to become healthy/);
+    const region = page.getByRole("region", { name: "Deployment Log" });
+    const jump = region.getByRole("button", { name: "Jump to latest" });
+    const atBottom = () =>
+      log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1);
+    await expect.poll(atBottom).toBe(true);
+    await log.focus();
+    await page.keyboard.press("Home");
+    await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+    await expect.poll(atBottom).toBe(false);
+
+    const { stdout } = await run("docker", [
+      "ps",
+      "--quiet",
+      "--filter",
+      `label=pantalan.app=${app.id}`,
+    ]);
+    await run("docker", ["exec", stdout.trim(), "touch", "/tmp/release-smoke"]);
+    await expect(region.getByText("End of the log.")).toBeVisible();
+    await expect(log).not.toContainText(`==> live at ${hostname}`);
+
+    await page.keyboard.press("End");
+    await expect.poll(atBottom).toBe(true);
+    await expect(log).not.toContainText(`==> live at ${hostname}`);
+    await page.keyboard.press("Tab");
+    await expect(jump).toBeFocused();
+    await test.info().attach("Deployment Log paused after completion", {
+      body: await region.screenshot(),
+      contentType: "image/png",
+    });
+    await page.keyboard.press("Enter");
+    await expect(log).toBeFocused();
+    await expect(log).toContainText(`==> live at ${hostname}`);
+    await expect(jump).toHaveCount(0);
+    await expect.poll(atBottom).toBe(true);
+
+    await page.keyboard.press("Home");
+    await expect.poll(atBottom).toBe(false);
+    await expect(jump).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Deployment", exact: true })).toContainText(
       "Live",
     );
@@ -198,6 +241,8 @@ test.describe("the Deployment Log", () => {
     }
     expect(text).toContain(`==> live at ${hostname}\n`);
     warmMarker = await buildMarker(api, hostname);
+    const cleared = await api.put(`/api/v1/apps/${app.id}/env`, { data: { env: "" } });
+    expect(cleared.status(), await cleared.text()).toBe(200);
   });
 
   test("then the App follows its App Log and can deploy with or without cache", async ({
@@ -303,7 +348,9 @@ test.describe("the Deployment Log", () => {
     const mode = `==> building on the App Node ${buildNodeName} (cached build layers: bypassed)`;
     await expect(buildLog).toContainText(mode);
     await expect(buildLog).toContainText(`==> live at ${hostname}`);
-    await expect(buildLog).toContainText("End of the log.");
+    await expect(page.getByRole("region", { name: "Deployment Log" })).toContainText(
+      "End of the log.",
+    );
     expect((await read(bypass.id)).commit).toBe(revision);
     const whole = await page.request.get(`${path}/${bypass.id}/log`);
     expect(whole.headers()["content-type"]).toBe("text/plain; charset=utf-8");
