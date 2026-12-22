@@ -592,6 +592,26 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   `hostname` it reports, and its `status`, `host` and `host_error`
   read as `GET /api/v1/node` reads them (wire type `NodeListItem`), so
   they agree with the Overview.
+- `GET /api/v1/nodes/{id}/images`: the selected Node's Local images
+  (`node_name`, `images`). Each `id` is Docker's immutable image ID;
+  `tags` lists all tags and `size_bytes` is the image size. `blocked_by`
+  is `container` or `deployment` when the image is in use, and is omitted
+  otherwise. An empty array means the inventory was read successfully;
+  503 means the Node can't be reached, and 500 means the read failed.
+- `DELETE /api/v1/nodes/{id}/images/{image}`: deletes one Local image by
+  full Docker image ID, with `{"tags": [...]}` (an empty array for an
+  untagged image). Returns 204 on deletion, 409 if the confirmation is
+  stale, the image is in use, the Node is busy or Docker refuses with
+  a conflict, 503 if the Node can't be reached, and 502 for other Docker
+  errors. Never forces deletion, follows a tag, or prunes parents.
+- `GET /api/v1/nodes/image-cleanup`: reads `enabled` and `outcomes`,
+  keyed by Node ID. Each outcome has `at`, `status` (`completed`,
+  `skipped`, or `failed`), `removed`, and a `reason` if applicable. A
+  Node without an attempt has no outcome.
+- `PUT /api/v1/nodes/image-cleanup`: sets the
+  [automatic Local image cleanup](administration.md#local-images)
+  switch (`{"enabled": true}` or `{"enabled": false}`) and returns the
+  same response as GET.
 - `PUT /api/v1/nodes/{id}`: renames any Node (`{"name": ...}`), and
   changes nothing else; 409 on `name` when another Node has it without
   regard to case, 400 when it is empty once trimmed.
@@ -1069,7 +1089,7 @@ The Dashboard's home page shows the Node's health, read by
   Containers requests can reuse a successful Docker summary for one
   second; failed summaries and current container stats aren't reused.
   Each fresh read starts with `/_ping`, whose `Api-Version` the following
-  calls use, capped at `nodeinfo.MaxAPIVersion`; a failed ping
+  calls use, capped at `dockerengine.MaxAPIVersion`; a failed ping
   is "Docker unreachable". It uses `info`, `containers/json`, one-shot
   `containers/{id}/stats` (at most 8 in flight across all requests),
   `images/json`, `version` and `system/df`, and follows
@@ -1448,7 +1468,7 @@ uploads and publishes last.
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA); and the `Releases` port, Pantalan's own latest Release, asked without a credential. Its errors say only the method, path, status and GitHub's message |
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, pushing to the registry the image is named in, on the BuildKit image pinned there, and keeps the pinned zot registry there; `BuildNode` replaces either when it differs |
-| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
+| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals. Local image operations use the shared Engine API transport in `internal/dockerengine` |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic; serves the Dashboard at the Dashboard Domain |
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |

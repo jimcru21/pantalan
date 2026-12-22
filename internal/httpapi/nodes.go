@@ -3,6 +3,7 @@ package httpapi
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -31,8 +32,59 @@ func (h *handler) listNodes(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// getNode reads one Node as the Nodes list has it, with its Docker
-// version.
+func (h *handler) imageCleanup(w http.ResponseWriter, r *http.Request) {
+	state, err := h.deps.ImageCleanup.State(r.Context())
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, state)
+}
+
+func (h *handler) setImageCleanup(w http.ResponseWriter, r *http.Request) {
+	var req SetImageCleanup
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if req.Enabled == nil {
+		h.writeError(w, domain.InvalidField("enabled", "choose whether to enable automatic cleanup"))
+		return
+	}
+	if err := h.deps.ImageCleanup.SetEnabled(r.Context(), *req.Enabled); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.imageCleanup(w, r)
+}
+
+func (h *handler) localImages(w http.ResponseWriter, r *http.Request) {
+	inventory, err := h.deps.LocalImages(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, inventory)
+}
+
+func (h *handler) deleteLocalImage(w http.ResponseWriter, r *http.Request) {
+	var req DeleteLocalImage
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	err := h.deps.DeleteLocalImage(r.Context(), r.PathValue("id"), r.PathValue("image"), req.Tags)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, service.ErrLocalImageDocker) && !errors.Is(err, domain.ErrConflict):
+		h.writeJSON(w, http.StatusBadGateway, ErrorResponse{Error: err.Error()})
+	default:
+		h.writeError(w, err)
+	}
+}
+
+// getNode reads one Node as the Nodes list has it, with its Docker version.
 func (h *handler) getNode(w http.ResponseWriter, r *http.Request) {
 	h.writeNode(w, r, http.StatusOK)
 }

@@ -42,6 +42,10 @@ const dashboardPages: RouteObject[] = [
     lazy: loadPage(() => import("@/pages/NodeInventoryPage"), "NodeInventoryPage"),
   },
   { path: "nodes/:nodeId", lazy: loadPage(() => import("@/pages/NodePage"), "NodePage") },
+  {
+    path: "nodes/:nodeId/images",
+    lazy: loadPage(() => import("@/pages/NodeImagesPage"), "NodeImagesPage"),
+  },
   { path: "nodes/:nodeId/setup", lazy: loadPage(loadNodeSetup, "NodeSetupPage") },
   { path: "nodes/:nodeId/setup-again", lazy: loadPage(loadNodeSetup, "SetUpAgainPage") },
   { path: "security", lazy: loadPage(() => import("@/pages/SecurityPage"), "SecurityPage") },

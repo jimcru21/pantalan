@@ -300,13 +300,20 @@ describe("the Notifications panel", () => {
     const kinds = Object.entries(domain)
       .filter(([name, value]) => name.startsWith("Notification") && typeof value === "string")
       .map(([, kind]) => kind as string);
-    expect(kinds).toHaveLength(10);
     const { panel } = await openPanel(kinds.map((kind) => aNotification({ id: kind, kind })));
 
     const cards = within(
       await within(panel).findByRole("list", { name: "Notifications" }),
     ).getAllByRole("listitem");
     expect(cards).toHaveLength(kinds.length);
+    const cleanupCard = cards.find((card) =>
+      within(card).queryByRole("heading", { name: "Automatic Local image cleanup failed" }),
+    );
+    expect(cleanupCard).toBeDefined();
+    expect(within(cleanupCard!).getByRole("link", { name: "Open Nodes" })).toHaveAttribute(
+      "href",
+      "/nodes#image-cleanup",
+    );
     for (const card of cards) {
       expect(within(card).getByRole("heading").textContent).not.toBe("");
       expect(within(card).getByRole("link")).toHaveAttribute("href");

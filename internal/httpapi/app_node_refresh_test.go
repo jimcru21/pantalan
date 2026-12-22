@@ -14,9 +14,9 @@ import (
 // each other, from just before the Deployment first uses that Node's
 // Docker until its run ends: upgrading Docker can restart it.
 
-// nodeBToBeUpToDate is the line a Deployment logs while it waits for
+// waitingOnNodeB is the line a Deployment logs while it waits for
 // node-b's Node refresh.
-const nodeBToBeUpToDate = "==> waiting for the App Node node-b to be brought up to date"
+const waitingOnNodeB = "==> waiting for work on the App Node node-b to finish"
 
 // refreshingNodeB has the seam's Apps go on the added App Node node-b,
 // whose Node refresh is upgrading Docker until the test lets it go.
@@ -43,7 +43,7 @@ func TestAnImageAppsDeploymentThatArrivesDuringItsAppNodesRefreshPullsNothingUnt
 	app := s.imageApp("db-ui", "ghcr.io/acme/db-ui:1.4")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 
 	if got := s.deploymentStatus(app, dep); got != "building" {
 		t.Errorf("while it waits, the Deployment is %s, want building", got)
@@ -57,7 +57,7 @@ func TestAnImageAppsDeploymentThatArrivesDuringItsAppNodesRefreshPullsNothingUnt
 	if status := s.deploymentStatus(app, dep); status != "live" {
 		t.Errorf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 	}
-	inOrder(t, s.plainLog(app, dep), nodeBToBeUpToDate, "==> live on the App Node node-b")
+	inOrder(t, s.plainLog(app, dep), waitingOnNodeB, "==> live on the App Node node-b")
 }
 
 func TestWaitingForTheAppNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *testing.T) {
@@ -66,7 +66,7 @@ func TestWaitingForTheAppNodeToBeBroughtUpToDateDoesntCountTowardsTheLimit(t *te
 	app := s.imageApp("db-ui", "ghcr.io/acme/db-ui:1.4")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 	time.Sleep(3 * buildLimit) // the refresh outlasts the limit
 
 	close(upgrade.release)
@@ -83,7 +83,7 @@ func TestABuiltAppsDeploymentThatReachesItsAppNodeDuringItsRefreshSendsNothingUn
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 
 	if got := s.deploymentStatus(app, dep); got != "building" {
 		t.Errorf("while it waits, the Deployment is %s, want building", got)
@@ -97,7 +97,7 @@ func TestABuiltAppsDeploymentThatReachesItsAppNodeDuringItsRefreshSendsNothingUn
 	if status := s.deploymentStatus(app, dep); status != "live" {
 		t.Errorf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 	}
-	inOrder(t, s.plainLog(app, dep), "==> the build took", nodeBToBeUpToDate, "==> sending the image to the App Node node-b", "==> live on the App Node node-b")
+	inOrder(t, s.plainLog(app, dep), "==> the build took", waitingOnNodeB, "==> sending the image to the App Node node-b", "==> live on the App Node node-b")
 }
 
 func TestAnAppBuiltOnTheBuildNodeIsntPulledDuringItsAppNodesRefreshAndTheWaitIsntPartOfTheBuild(t *testing.T) {
@@ -107,7 +107,7 @@ func TestAnAppBuiltOnTheBuildNodeIsntPulledDuringItsAppNodesRefreshAndTheWaitIsn
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 	time.Sleep(3 * buildLimit) // the refresh outlasts the limit
 
 	if pulls := s.appNode(node).pulls(); len(pulls) != 0 {
@@ -120,7 +120,7 @@ func TestAnAppBuiltOnTheBuildNodeIsntPulledDuringItsAppNodesRefreshAndTheWaitIsn
 		t.Fatalf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 	}
 	log := s.plainLog(app, dep)
-	inOrder(t, log, "==> building on the Build Node build-1", nodeBToBeUpToDate, pullingOnNodeB, "==> live on the App Node node-b")
+	inOrder(t, log, "==> building on the Build Node build-1", waitingOnNodeB, pullingOnNodeB, "==> live on the App Node node-b")
 	for _, line := range []string{"==> the build", regexp.QuoteMeta(pullingOnNodeB)} {
 		m := regexp.MustCompile("(?m)^" + line + ` took ([^\s:]+)`).FindStringSubmatch(log)
 		if m == nil {
@@ -174,7 +174,7 @@ func TestANodeRefreshWaitsForTheDeploymentUsingItsAppNodesDocker(t *testing.T) {
 			if status := s.deploymentStatus(app, dep); status != "live" {
 				t.Errorf("the Deployment = %s %q, want live", status, s.deploymentError(app, dep))
 			}
-			if log := s.plainLog(app, dep); strings.Contains(log, nodeBToBeUpToDate) {
+			if log := s.plainLog(app, dep); strings.Contains(log, waitingOnNodeB) {
 				t.Errorf("the Deployment Log says it waited, want nothing about a wait it didn't have:\n%s", log)
 			}
 			upgrade.waitBegan(t)
@@ -204,7 +204,7 @@ func TestDeploymentsToAnAppNodeRunAtOnceButOneThatArrivesWhileItsRefreshWaitsWai
 	time.Sleep(100 * time.Millisecond) // the refresh waits for both
 
 	app, dep := start("three")
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 
 	pulls.finish()
 	upgrade.waitBegan(t)
@@ -231,7 +231,7 @@ func TestADeploymentToPantalansNodeDoesntWaitForAnAppNodesRefresh(t *testing.T) 
 	if status != "live" {
 		t.Errorf("the Deployment = %s %q, want live", status, failure)
 	}
-	if log := s.plainLog(app, dep); strings.Contains(log, "to be brought up to date") {
+	if log := s.plainLog(app, dep); strings.Contains(log, "waiting for work on") {
 		t.Errorf("the Deployment Log says it waited, want no wait:\n%s", log)
 	}
 }
@@ -270,7 +270,7 @@ func TestCancellingADeploymentThatWaitsForItsAppNodesRefreshEndsItAtOnceAndTheLi
 	upgrade := s.startRefresh(agent)
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 
 	got := s.cancelDeployment(app, dep) // the refresh is held: no wait ends by itself
 
@@ -326,7 +326,7 @@ func TestANodeRefreshThatFailsLetsTheDeploymentThatWaitsForItGoOn(t *testing.T) 
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 
 	close(upgrade.release)
 	<-done

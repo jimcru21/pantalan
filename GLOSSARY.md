@@ -26,6 +26,10 @@ _Avoid_: Builder, build agent, build server
 The part of Pantalan that runs on an added **Node** and does Pantalan's work there. An added Node whose Node agent isn't connected can't be reached.
 _Avoid_: Daemon, worker, build agent
 
+**Local image**:
+A Docker image stored on one **Node**, not a reference to an **Image** in a registry. Pantalan treats it as unused only when it can verify that no container on that Node, running or stopped, references it and no active **Deployment** needs that copy.
+_Avoid_: Image (for a copy on a Node), build cache
+
 **Release**:
 A published version of Pantalan, named like v1.2.3, that it is installed or **Upgraded** to. Every **Node agent** runs the Release Pantalan runs.
 _Avoid_: Version (alone), build, tag

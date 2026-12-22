@@ -6,6 +6,7 @@ import {
   NotificationDashboardCertificateFailed,
   NotificationDeploymentFailed,
   NotificationDNSRecordFailed,
+  NotificationImageCleanupFailed,
   NotificationNodeSetupFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
@@ -72,6 +73,10 @@ const kinds: Record<NotificationKind, Kind> = {
   [NotificationNodeSetupFailed]: {
     title: "Node setup failed",
     page: (s) => ({ to: `/nodes/${encodeURIComponent(s.id)}/setup`, name: "its setup log" }),
+  },
+  [NotificationImageCleanupFailed]: {
+    title: "Automatic Local image cleanup failed",
+    page: () => ({ to: "/nodes#image-cleanup", name: "Nodes" }),
   },
   // Settings' Upgrades panel shows how it failed.
   [NotificationUpgradeFailed]: {

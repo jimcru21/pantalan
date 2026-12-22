@@ -42,6 +42,8 @@ const (
 	// from the root runner's result; an Upgrade the Admin started makes
 	// none.
 	NotificationUpgradeFailed NotificationKind = "upgrade_failed"
+	// NotificationImageCleanupFailed is a scheduled Local image cleanup failure on a reachable Node.
+	NotificationImageCleanupFailed NotificationKind = "image_cleanup_failed"
 )
 
 // NotificationSubject is what a Notification is about, as it was named

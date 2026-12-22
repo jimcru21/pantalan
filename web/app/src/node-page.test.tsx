@@ -11,7 +11,7 @@ import type {
 } from "@/api/generated/httpapi";
 import type { Firewall, SSHProtection, SSHStatus } from "@/api/generated/domain";
 import { json, status, type Api } from "@/test/network";
-import { anAddedNode, anAppNode, unavailableSSH } from "@/test/node-fixtures";
+import { anAddedNode, anAppNode, imageCleanupApi, unavailableSSH } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 import { setHidden } from "@/test/visibility";
 
@@ -354,6 +354,7 @@ describe("an added Node's page", () => {
   it("is opened from the Nodes page", async () => {
     const { user } = renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode(), anAddedNode()]),
         ...nodeApi(anAddedNode()),
       },
@@ -531,6 +532,7 @@ describe("removing an added Node", () => {
       api: {
         ...nodeApi(node),
         "DELETE /api/v1/nodes/b1": removed,
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
       },
     });

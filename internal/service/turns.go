@@ -26,14 +26,14 @@ import (
 // already there has ended, and until it ends new work on that Node waits (a
 // Deployment, a build) or is refused (Database work). A Node's turns are
 // first come, first served, so that holds from when the work that runs alone
-// starts to wait; Nodes don't hold each other up. Nothing but an Upgrade
-// ever runs alone on the Node Pantalan is installed on, so no Node refresh
-// holds work there.
+// starts to wait. Local image deletion takes an exclusive turn without
+// waiting, as does deleting an App, including on Pantalan's own Node.
 type Turns struct {
-	now   func() time.Time
-	after func(time.Duration) <-chan time.Time
-	mu    sync.Mutex
-	gates map[string]*semaphore.Weighted // by Node ID; see wholeGate
+	now    func() time.Time
+	after  func(time.Duration) <-chan time.Time
+	mu     sync.Mutex
+	gates  map[string]*semaphore.Weighted // by Node ID; see wholeGate
+	images map[string]map[string]int      // active Deployment references by Node
 
 	// work is the work under way that an Upgrade waits for.
 	work UpgradeWork
@@ -57,6 +57,7 @@ func NewTurns(now func() time.Time, after func(time.Duration) <-chan time.Time) 
 		now:            now,
 		after:          after,
 		gates:          map[string]*semaphore.Weighted{},
+		images:         map[string]map[string]int{},
 		upgradeStarted: make(chan struct{}),
 		upgradeRuns:    func() bool { return false },
 	}
@@ -196,17 +197,24 @@ func (t *Turns) Alone(ctx context.Context, id string, f func() error) error {
 	return f()
 }
 
-// errNodeRefreshing refuses Database work on an added App Node while a Node
-// refresh of it runs or waits to; DatabaseWork says which Node.
-var errNodeRefreshing = fmt.Errorf("%w: a Node refresh is under way", domain.ErrConflict)
+// tryAlone takes the Node's exclusive turn only if it can start now.
+func (t *Turns) tryAlone(id string) (func(), bool) {
+	gate := t.gate(id)
+	if !gate.TryAcquire(wholeGate) {
+		return nil, false
+	}
+	return func() { gate.Release(wholeGate) }, true
+}
+
+// errNodeBusy refuses Database work while exclusive Node work runs or waits.
+var errNodeBusy = fmt.Errorf("%w: the Node is busy", domain.ErrConflict)
 
 // DatabaseWork takes the turn of work on a Database on App Node n, until
-// done. It never waits: it returns errNodeRefreshing while a Node refresh of
-// n runs or waits to.
+// done. It never waits: it returns errNodeBusy while exclusive work runs or waits.
 func (t *Turns) DatabaseWork(n domain.Node) (done func(), err error) {
 	gate := t.gate(n.ID)
 	if !gate.TryAcquire(1) {
-		return nil, fmt.Errorf("%w: Docker on the App Node %s is being brought up to date; try again once that has ended", errNodeRefreshing, n.Name)
+		return nil, fmt.Errorf("%w: try again when work on the App Node %s finishes", errNodeBusy, n.Name)
 	}
 	return func() { gate.Release(1) }, nil
 }
@@ -255,7 +263,7 @@ func (t *Turns) countedDatabaseWork(n domain.Node, k work) (done func(), err err
 func (t *Turns) share(ctx context.Context, id, what string, logs io.Writer) (done func(), err error) {
 	gate := t.gate(id)
 	if !gate.TryAcquire(1) {
-		fmt.Fprintf(logs, "==> waiting for %s to be brought up to date\n", what)
+		fmt.Fprintf(logs, "==> waiting for work on %s to finish\n", what)
 		if err := gate.Acquire(ctx, 1); err != nil {
 			return nil, err
 		}
@@ -278,9 +286,10 @@ func (t *Turns) gate(id string) *semaphore.Weighted {
 // worked: its time so far, less what it waited for those turns. Waiting is
 // queueing, so neither the build time limit nor the "took" line counts it.
 type DeploymentTurns struct {
-	turns *Turns
-	logs  io.Writer
-	done  func() // gives back its turn on its App Node; nil before it has one
+	turns  *Turns
+	logs   io.Writer
+	done   func() // gives back its turn on its App Node; nil before it has one
+	staged func() // releases the staging image and turn on Pantalan's Node
 
 	mu      sync.Mutex
 	worked  time.Duration // as of since
@@ -297,12 +306,32 @@ func (t *Turns) OfDeployment(logs io.Writer) *DeploymentTurns {
 }
 
 // AppNode takes the Deployment's turn on its App Node n, whose Docker it is
-// about to use, until Done; see share. Call it once.
+// about to use, until Done; see share. A build on its destination may
+// already hold this turn.
 func (d *DeploymentTurns) AppNode(ctx context.Context, n domain.Node) error {
+	if d.done != nil {
+		return nil
+	}
 	defer d.wait()()
 	done, err := d.turns.share(ctx, n.ID, "the App Node "+n.Name, d.logs)
 	d.done = done
 	return err
+}
+
+// stageLocal holds Pantalan's Node until the destination has received its
+// image. Hold the turn through Done so there is no gap after the build.
+func (d *DeploymentTurns) stageLocal(ctx context.Context, name, image string) error {
+	defer d.wait()()
+	release, err := d.turns.share(ctx, domain.FirstNodeID, "the App Node "+name, d.logs)
+	if err != nil {
+		return err
+	}
+	unneed := d.turns.needImage(domain.FirstNodeID, image)
+	d.staged = func() {
+		unneed()
+		release()
+	}
+	return nil
 }
 
 // Build takes the turn of the Deployment's build on the Build Node n, until
@@ -316,8 +345,11 @@ func (d *DeploymentTurns) Build(ctx context.Context, n domain.Node, ready func()
 	return d.turns.share(ctx, n.ID, "the Build Node", d.logs)
 }
 
-// Done gives back the turn on the App Node, if the Deployment has one.
+// Done releases the staged image, if any, and the Deployment's App Node turn.
 func (d *DeploymentTurns) Done() {
+	if d.staged != nil {
+		d.staged()
+	}
 	if d.done != nil {
 		d.done()
 	}

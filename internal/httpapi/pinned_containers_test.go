@@ -46,7 +46,7 @@ func TestBuildKitOnAnotherImageIsReplacedOnceTheRunningBuildEndsAndABuildArrivin
 	docs := s.createApp("docs")
 	docsDep := s.deploy(docs, "")
 	docsDone := s.runQueuedInBackground()
-	s.waitForDeploymentLog(docs, docsDep, "==> waiting for the Build Node to be brought up to date")
+	s.waitForDeploymentLog(docs, docsDep, "==> waiting for work on the Build Node to finish")
 	if n := len(s.nodeBuilder.requests()); n != 1 {
 		t.Errorf("%d builds ran on the Build Node by the end of BuildKit's replacement, want only the first", n)
 	}

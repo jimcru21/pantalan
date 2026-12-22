@@ -25,6 +25,7 @@ import (
 	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/pantalan"
 	"github.com/pantalan/pantalan/internal/proxy"
+	"github.com/pantalan/pantalan/internal/runtime/docker"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/sessioncookie"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
@@ -318,6 +319,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Hasher:                 s.hasher,
 		Containers:             s.runtime,
 		Docker:                 s.docker,
+		LocalImages:            s.docker,
+		LinkedImages:           docker.OpenLinkedImageDocker,
 		PublicIP:               s.publicIP,
 		NodeStatus:             &nodeinfo.StatusReader{Host: s.host, Docker: s.docker, Now: s.clock.Now},
 		Usage:                  nodeinfo.UsageReader{Docker: s.docker, Host: s.host},

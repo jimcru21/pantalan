@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/pantalan/pantalan/internal/dockerengine"
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
@@ -42,7 +43,7 @@ func (d *Docker) PublishedInventory(ctx context.Context) (PublishedInventory, er
 		Driver  string
 		Options map[string]string
 	}
-	if err := d.get(ctx, summary.APIVersion, "/networks", nil, &networks); err != nil {
+	if err := d.engine.Get(ctx, summary.APIVersion, "/networks", nil, &networks); err != nil {
 		return PublishedInventory{}, err
 	}
 	inv := PublishedInventory{Bridges: make(map[string]string), Containers: summary.PublishedPorts()}
@@ -93,7 +94,7 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 	if !validContainerID(e.ContainerID) {
 		return 0, nil, domain.InvalidField("container_id", "use the full running container ID")
 	}
-	version, _, err := d.ping(ctx)
+	version, _, err := d.engine.Ping(ctx)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -115,7 +116,7 @@ func (d *Docker) PublishedEndpoints(ctx context.Context, e domain.PublishedPortE
 			}
 		}
 	}
-	if err := d.get(ctx, version, "/containers/"+e.ContainerID+"/json", nil, &c); err != nil {
+	if err := d.engine.Get(ctx, version, "/containers/"+e.ContainerID+"/json", nil, &c); err != nil {
 		return 0, nil, err
 	}
 	if c.ID != e.ContainerID || !c.State.Running || c.State.Pid <= 1 {
@@ -162,7 +163,7 @@ func DialProject(bridge interface {
 		if err != nil {
 			return nil, err
 		}
-		dialer := net.Dialer{Timeout: requestTimeout, Control: func(_, _ string, raw syscall.RawConn) error {
+		dialer := net.Dialer{Timeout: dockerengine.Timeout, Control: func(_, _ string, raw syscall.RawConn) error {
 			var bind error
 			if err := raw.Control(func(fd uintptr) {
 				bind = syscall.SetsockoptString(int(fd), syscall.SOL_SOCKET, syscall.SO_BINDTODEVICE, device)
@@ -195,7 +196,7 @@ func (d *Docker) ProjectAddress(ctx context.Context, container, network string) 
 			}
 		}
 	}
-	if err := d.get(ctx, "", "/containers/"+container+"/json", nil, &c); err != nil {
+	if err := d.engine.Get(ctx, "", "/containers/"+container+"/json", nil, &c); err != nil {
 		return "", netip.Addr{}, err
 	}
 	if named && c.Config.Labels[domain.DatabaseLabel] != db {

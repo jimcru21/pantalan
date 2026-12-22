@@ -1,19 +1,257 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
 import { focusManager } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import type { Notification } from "@/api/generated/domain";
-import type { NodeListItem } from "@/api/generated/httpapi";
-import { json } from "@/test/network";
-import { anAddedNode, anAppNode, overviewApi } from "@/test/node-fixtures";
-
-const GiB = 1024 ** 3;
+import type { ImageCleanup, LocalImageInventory, Notification } from "@/api/generated/domain";
+import type { DeleteLocalImage, NodeListItem, SetImageCleanup } from "@/api/generated/httpapi";
+import { json, status as emptyResponse } from "@/test/network";
+import { anAddedNode, anAppNode, imageCleanupApi, overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
+const GiB = 1024 ** 3;
+
 const nodesApi = (nodes: NodeListItem[] = [anAppNode()]) => ({
+  ...imageCleanupApi,
   "GET /api/v1/nodes": () => json<NodeListItem[]>(nodes),
 });
 
 describe("the Nodes page", () => {
+  it("saves the shared cleanup switch and shows each Node's last outcome", async () => {
+    const path = "/api/v1/nodes/image-cleanup";
+    const at = "2026-12-22T03:04:05Z";
+    const outcomes: ImageCleanup["outcomes"] = {
+      node: { at, status: "completed", removed: 1 },
+      a1: { at, status: "skipped", reason: "The Node is busy", removed: 0 },
+      b1: { at, status: "failed", reason: "Docker inspection failed", removed: 0 },
+    };
+    let enabled = false;
+    const { user, reload } = renderApp("/nodes", {
+      api: {
+        ...nodesApi([
+          anAppNode(),
+          anAddedNode({ id: "a1", name: "extra-app", role: "app" }),
+          anAddedNode(),
+        ]),
+        [`GET ${path}`]: () => json<ImageCleanup>({ enabled, outcomes }),
+        [`PUT ${path}`]: async (request) => {
+          const setting: SetImageCleanup = await request.json();
+          if (setting.enabled === undefined) throw new Error("Missing cleanup setting");
+          enabled = setting.enabled;
+          return json<ImageCleanup>({ enabled, outcomes });
+        },
+      },
+    });
+
+    const label = "Automatic Local image cleanup";
+    const control = await screen.findByRole("switch", { name: label });
+    expect(control).not.toBeChecked();
+    expect(control).toHaveAccessibleDescription(/seven days/);
+    let approve = false;
+    const agent = createAgent({ allow: (step) => !step.confirm || approve });
+    expect(agent.snapshot().some((entry) => entry.label === label && !entry.offPage)).toBe(true);
+    expect(
+      (await agent.act({ steps: [{ ref: label, action: "setChecked", args: [true] }] })).ok,
+    ).toBe(false);
+    expect(enabled).toBe(false);
+
+    control.focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(control).toBeChecked());
+    reload();
+    expect(await screen.findByRole("switch", { name: label })).toBeChecked();
+
+    const table = await screen.findByRole("table", { name: "Nodes" });
+    const [first, app, build] = within(table).getAllByRole("row").slice(1);
+    expect(first).toHaveTextContent("1 image removed");
+    expect(first?.querySelector("time")).toHaveAttribute("datetime", at);
+    expect(app).toHaveTextContent("Skipped");
+    expect(app).toHaveTextContent("The Node is busy");
+    expect(build).toHaveTextContent("Failed");
+    expect(build).toHaveTextContent("Docker inspection failed");
+
+    approve = true;
+    expect(
+      (await agent.act({ steps: [{ ref: label, action: "setChecked", args: [false] }] })).ok,
+    ).toBe(true);
+    await waitFor(() => expect(screen.getByRole("switch", { name: label })).not.toBeChecked());
+  });
+
+  it("opens the selected Node's Local images and shows all tags, sizes and blocking reasons", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    const { user } = renderApp("/nodes", {
+      api: {
+        ...nodesApi([
+          anAppNode(),
+          anAddedNode({ id: "a1", name: "extra-app", role: "app" }),
+          anAddedNode(),
+        ]),
+        "GET /api/v1/nodes/b1/images": () =>
+          json<LocalImageInventory>({
+            node_name: "build-1",
+            images: [
+              {
+                id,
+                tags: ["worker:latest", "worker:stable"],
+                size_bytes: 32 * 2 ** 20,
+                blocked_by: "container",
+              },
+              {
+                id: `sha256:${"b".repeat(64)}`,
+                tags: [],
+                size_bytes: 1024,
+                blocked_by: "deployment",
+              },
+              { id: `sha256:${"c".repeat(64)}`, tags: ["base:latest"], size_bytes: 0 },
+              {
+                id: `sha256:${"d".repeat(64)}`,
+                tags: [],
+                size_bytes: 1024,
+                blocked_by: "unresolved-image-mount",
+              },
+            ],
+          }),
+      },
+    });
+
+    expect(await screen.findByRole("link", { name: "Images on node-1" })).toHaveAttribute(
+      "href",
+      "/nodes/node/images",
+    );
+    expect(screen.getByRole("link", { name: "Images on extra-app" })).toHaveAttribute(
+      "href",
+      "/nodes/a1/images",
+    );
+    screen.getByRole("link", { name: "Images on build-1" }).focus();
+    await user.keyboard("{Enter}");
+
+    const table = await screen.findByRole("table", { name: "Local images" });
+    const [used, needed, eligible, unknownMount] = within(table).getAllByRole("row").slice(1);
+    expect(used).toHaveTextContent(id);
+    expect(used).toHaveTextContent("worker:latest");
+    expect(used).toHaveTextContent("worker:stable");
+    expect(used).toHaveTextContent("32.0 MiB");
+    expect(used).toHaveTextContent("Referenced by a container");
+    expect(needed).toHaveTextContent("Untagged");
+    expect(needed).toHaveTextContent("Needed by a Deployment");
+    expect(eligible).toHaveTextContent("Eligible");
+    expect(within(used!).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(needed!).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(eligible!).getByRole("button", { name: /Delete/ })).toBeVisible();
+    expect(unknownMount).toHaveTextContent("Docker cannot identify which image a container mounts");
+    expect(within(unknownMount!).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("confirms the displayed Node, ID and tags, then refreshes after stale and successful deletion", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    let tags = ["worker:latest", "worker:stable"];
+    let deleted = false;
+    const confirmations: DeleteLocalImage[] = [];
+    const { user } = renderApp("/nodes/b1/images", {
+      api: {
+        "GET /api/v1/nodes/b1/images": () =>
+          json<LocalImageInventory>({
+            node_name: "build-1",
+            images: deleted ? [] : [{ id, tags, size_bytes: 0 }],
+          }),
+        [`DELETE /api/v1/nodes/b1/images/${encodeURIComponent(id)}`]: async (request) => {
+          const body: DeleteLocalImage = await request.json();
+          confirmations.push(body);
+          if (confirmations.length === 1) {
+            tags = ["worker:new"];
+            return json(
+              { error: "The tags changed; reload the inventory and confirm again" },
+              { status: 409 },
+            );
+          }
+          deleted = true;
+          return emptyResponse(204);
+        },
+      },
+    });
+
+    const opener = await screen.findByRole("button", { name: `Delete image ${id}` });
+    opener.focus();
+    await user.keyboard("{Enter}");
+    let dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    expect(dialog).toHaveTextContent("build-1");
+    expect(dialog).toHaveTextContent(id);
+    expect(dialog).toHaveTextContent("worker:latest");
+    expect(dialog).toHaveTextContent("worker:stable");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(confirmations).toEqual([]);
+
+    await user.click(opener);
+    dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("confirm again");
+    expect(within(dialog).getByRole("button", { name: "Delete Local image" })).toBeDisabled();
+    expect(confirmations).toEqual([{ tags: ["worker:latest", "worker:stable"] }]);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(await screen.findByRole("button", { name: `Delete image ${id}` }));
+    dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    expect(dialog).toHaveTextContent("worker:new");
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await screen.findByText("No Local images on this Node.")).toBeVisible();
+    expect(confirmations).toEqual([
+      { tags: ["worker:latest", "worker:stable"] },
+      { tags: ["worker:new"] },
+    ]);
+  });
+
+  it("still shows why deletion failed after dismissing the pending confirmation", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    const { user } = renderApp("/nodes/b1/images", {
+      api: {
+        "GET /api/v1/nodes/b1/images": () =>
+          json<LocalImageInventory>({
+            node_name: "build-1",
+            images: [{ id, tags: [], size_bytes: 0 }],
+          }),
+        [`DELETE /api/v1/nodes/b1/images/${encodeURIComponent(id)}`]: () => promise,
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: `Delete image ${id}` }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await within(dialog).findByRole("button", { name: /Deleting…/ })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeVisible();
+    resolve(json({ error: "Docker would not remove the image" }, { status: 409 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Docker would not remove the image");
+  });
+
+  it("distinguishes an unreachable Node and a Docker read error from an empty inventory", async () => {
+    let status = 503;
+    const { user } = renderApp("/nodes/a1/images", {
+      api: {
+        "GET /api/v1/nodes/a1/images": () =>
+          status === 200
+            ? json<LocalImageInventory>({ node_name: "extra-app", images: [] })
+            : json(
+                { error: status === 503 ? "Node can't be reached" : "internal error" },
+                { status },
+              ),
+      },
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Node can't be reached");
+    expect(screen.queryByText("No Local images on this Node.")).not.toBeInTheDocument();
+    status = 500;
+    await user.click(screen.getByRole("button", { name: "Try again now" }));
+    expect(await screen.findByText(/Pantalan answered “internal error”/)).toHaveTextContent(
+      "Couldn't read Local images",
+    );
+    expect(screen.queryByText("No Local images on this Node.")).not.toBeInTheDocument();
+
+    status = 200;
+    await user.click(screen.getByRole("button", { name: "Try again now" }));
+    expect(await screen.findByText("No Local images on this Node.")).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("lists the Node Pantalan is installed on with its role, status and current CPU, memory and disk", async () => {
     renderApp("/nodes", { api: nodesApi([anAppNode({ public_ip: "203.0.113.10" })]) });
 
@@ -29,6 +267,8 @@ describe("the Nodes page", () => {
       "CPU 30%",
       "Memory 75%6.0 of 8.0 GiB",
       "Disks25.0 GiB free of 100.0 GiB on /var/lib/docker30.0 GiB free of 40.0 GiB on /",
+      "Images",
+      "Last image cleanup—",
     ]);
     expect(within(rows[0]!).queryByRole("button")).not.toBeInTheDocument();
     expect(within(rows[0]!).getByRole("link", { name: "node-1" })).toHaveAttribute("href", "/");
@@ -110,6 +350,8 @@ describe("the Nodes page", () => {
       "CPU 50%",
       "Memory 25%1.0 of 4.0 GiB",
       "Disks5.0 GiB free of 100.0 GiB on /",
+      "Images",
+      "Last image cleanup—",
     ]);
     expect(unreachable).toHaveTextContent(
       "Pantalan can't read this Node.Its Node agent isn't connected",
@@ -166,7 +408,10 @@ describe("the Nodes page", () => {
     expect(within(row).getByText("Setting up")).toBeInTheDocument();
     expect(within(row).getByText("named by its hostname once set up")).toBeInTheDocument();
     expect(row).toHaveTextContent("Being set up. Open it to follow the setup log.");
-    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expect(within(row).getByRole("link", { name: "Images on 10.0.0.5" })).toHaveAttribute(
+      "href",
+      "/nodes/b1/images",
+    );
     expect(within(row).getByRole("link", { name: "10.0.0.5" })).toHaveAttribute(
       "href",
       "/nodes/b1/setup",
@@ -178,6 +423,7 @@ describe("the Nodes page", () => {
     let fail = true;
     const { user } = renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () =>
           fail
             ? json({ error: "internal error" }, { status: 500 })
@@ -200,6 +446,7 @@ describe("the Nodes page", () => {
     let fail = false;
     renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () =>
           fail
             ? json({ error: "internal error" }, { status: 500 })
@@ -225,6 +472,7 @@ describe("the Nodes page", () => {
   it("says when the Dashboard can't reach Pantalan at all", async () => {
     renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () => {
           throw new TypeError("Failed to fetch");
         },
@@ -280,6 +528,7 @@ describe("the Nodes page", () => {
     let level: "ok" | "warn" = "ok";
     renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () =>
           json<NodeListItem[]>([
             anAppNode({

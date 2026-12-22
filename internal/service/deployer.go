@@ -22,9 +22,10 @@ import (
 )
 
 type DeployerDeps struct {
-	Apps        AppRepository
-	Deployments DeploymentRepository
-	Source      SourceFetcher
+	Apps             AppRepository
+	Deployments      DeploymentRepository
+	RecordLocalImage func(context.Context, domain.Deployment) error
+	Source           SourceFetcher
 	// GitHub mints the token a github.com repo is fetched with, when a
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
@@ -241,6 +242,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	// so a Node refresh there waits for the run's end.
 	turns := d.deps.Turns.OfDeployment(logs)
 	defer turns.Done()
+	defer d.deps.Turns.needImage(node.ID, localImage(app.ID, dep.ID))()
 	pulled, err := d.building(ctx, app, dep, node, rt, logs, turns)
 	if err != nil {
 		return err
@@ -359,6 +361,11 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 		return fmt.Errorf("start container: %w", err)
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
+	if d.deps.RecordLocalImage != nil {
+		if err := d.deps.RecordLocalImage(ctx, *dep); err != nil && ctx.Err() == nil {
+			d.deps.Log.Warn("record Local image ownership", "node", dep.NodeID, "deployment", dep.ID, "err", err)
+		}
+	}
 	return d.healthy(ctx, rt, app.ID, *dep, logs)
 }
 
@@ -469,7 +476,9 @@ func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Dep
 		dep.Image = localImage(app.ID, dep.ID)
 		fmt.Fprintf(logs, "==> pulling %s\n", dep.Ref)
 		before := turns.Worked()
+		release := d.deps.Turns.needImage(node.ID, dep.Ref)
 		digest, pullErr := rt.Pull(ctx, dep.Ref, registryLogin(app, dep.Ref), dep.Image, logs)
+		release()
 		logPhaseTime(logs, "pull", turns.Worked()-before)
 		if pullErr == nil {
 			dep.Commit, pulled = digest, true

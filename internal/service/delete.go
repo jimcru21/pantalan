@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,6 +44,23 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 		}
 	}
 
+	// Never wait for a Node while holding starting: a move holds its Node
+	// while waiting for starting at cutover. Get all turns before any change.
+	nodes := []string{domain.FirstNodeID, cmp.Or(app.NodeID, domain.FirstNodeID)}
+	for _, dep := range deps {
+		nodes = append(nodes, cmp.Or(dep.NodeID, domain.FirstNodeID))
+	}
+	slices.Sort(nodes)
+	nodes = slices.Compact(nodes)
+	for _, id := range nodes {
+		release, ok := d.deps.Turns.tryAlone(id)
+		if !ok {
+			node, _ := d.deps.Nodes.Get(ctx, id)
+			return fmt.Errorf("%w: Node %s is busy; try deleting the App again when it is idle", domain.ErrConflict, cmp.Or(node.Name, id))
+		}
+		defer release()
+	}
+
 	// Stop serving first: each Domain's route and HTTPS, then its
 	// Certificates and DNS records.
 	if err := d.deps.Serving.Deleted(ctx, app, deps); err != nil {
@@ -50,12 +68,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	}
 	// On every App Node it ran on: the first Node, which also keeps the
 	// images it built, its assigned Node, and any it moved from.
-	nodes := []string{domain.FirstNodeID, app.NodeID}
-	for _, dep := range deps {
-		nodes = append(nodes, dep.NodeID)
-	}
-	slices.Sort(nodes)
-	for _, node := range slices.Compact(nodes) {
+	for _, node := range nodes {
 		rt, err := d.runtimeOn(ctx, node)
 		if errors.Is(err, domain.ErrNotFound) {
 			continue // a removed Node took what was there with it

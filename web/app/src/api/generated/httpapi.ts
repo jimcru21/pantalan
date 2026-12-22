@@ -401,6 +401,18 @@ export interface Node {
   docker: DockerTile;
 }
 /**
+ * DeleteLocalImage confirms the tags shown for a Local image.
+ */
+export interface DeleteLocalImage {
+  tags: string[];
+}
+/**
+ * SetImageCleanup is the body of PUT /api/v1/nodes/image-cleanup.
+ */
+export interface SetImageCleanup {
+  enabled?: boolean;
+}
+/**
  * NodeListItem is one entry of GET /api/v1/nodes, which lists every Node,
  * the one Pantalan is installed on first. Its status and host are read as
  * GET /api/v1/node reads them.
