@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/dockerengine"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -102,7 +103,7 @@ func NewEventStream(docker *Docker, log *slog.Logger) *EventStream {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &EventStream{docker: docker, log: log, headerTimeout: requestTimeout}
+	return &EventStream{docker: docker, log: log, headerTimeout: dockerengine.Timeout}
 }
 
 // Recent is a copy of the ring, newest first.
@@ -142,7 +143,7 @@ func (s *EventStream) Run(ctx context.Context, after func(time.Duration) <-chan 
 // stream reads one connection to /events until it ends. connected is
 // whether Docker accepted it.
 func (s *EventStream) stream(ctx context.Context) (connected bool, err error) {
-	ver, _, err := s.docker.ping(ctx)
+	ver, _, err := s.docker.engine.Ping(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -159,7 +160,7 @@ func (s *EventStream) stream(ctx context.Context) (connected bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	headerTimer := time.AfterFunc(s.headerTimeout, cancel)
-	resp, err := s.docker.do(ctx, "/v"+ver+"/events?"+q.Encode())
+	resp, err := s.docker.engine.Do(ctx, http.MethodGet, "/v"+ver+"/events?"+q.Encode())
 	if !headerTimer.Stop() {
 		if err == nil {
 			resp.Body.Close()
@@ -171,7 +172,7 @@ func (s *EventStream) stream(ctx context.Context) (connected bool, err error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false, engineError("/events", resp)
+		return false, dockerengine.ResponseError("/events", resp)
 	}
 	s.mu.Lock()
 	s.err = nil

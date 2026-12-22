@@ -17,9 +17,10 @@ import (
 // DockerInventory is what one engine reports about its images and the
 // immutable image IDs referenced by containers in any state.
 type DockerInventory struct {
-	Images          []DockerImage
-	Used            map[string]bool
-	ContainerImages map[string]string // exact container ID -> immutable image ID
+	Images               []DockerImage
+	Used                 map[string]bool
+	ContainerImages      map[string]string // exact container ID -> immutable image ID
+	UnresolvedImageMount bool              // Docker cannot identify the mounted image by immutable ID
 }
 
 type DockerImage struct {
@@ -141,6 +142,8 @@ func (s *NodeService) localImages(ctx context.Context, docker ImageDocker, id st
 		switch {
 		case snapshot.Used[image.ID] || row.Containers > 0:
 			image.BlockedBy = domain.LocalImageContainer
+		case image.BlockedBy == "" && snapshot.UnresolvedImageMount:
+			image.BlockedBy = domain.LocalImageMount
 		case image.BlockedBy == "" && len(needed) != 0 && (needsImage(needed, row.RepoTags) || needsImage(needed, row.RepoDigests)):
 			image.BlockedBy = domain.LocalImageDeployment
 		}
@@ -198,6 +201,8 @@ func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, 
 	switch image.BlockedBy {
 	case domain.LocalImageContainer:
 		return fmt.Errorf("%w: referenced by a container", ErrLocalImageInUse)
+	case domain.LocalImageMount:
+		return fmt.Errorf("%w: Docker cannot identify which image a container mounts", ErrLocalImageInUse)
 	case domain.LocalImageDeployment:
 		return fmt.Errorf("%w: needed by a Deployment; try again when it finishes", ErrLocalImageInUse)
 	}

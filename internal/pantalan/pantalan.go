@@ -119,6 +119,7 @@ type Edges struct {
 	// Containers reads App and Database Logs.
 	Containers   service.ContainerLogs
 	Docker       httpapi.NodeDocker
+	LocalImages  service.ImageDocker
 	LinkedImages service.LinkedImageDocker
 	PublicIP     httpapi.NodePublicIP
 	// NodeStatus reads the Node for its status's background check.
@@ -260,8 +261,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
 	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
-	if e.Docker != nil {
-		firstDocker.ImageDocker = func() (service.ImageDocker, error) { return e.Docker, nil }
+	if e.LocalImages != nil {
+		firstDocker.ImageDocker = func() (service.ImageDocker, error) { return e.LocalImages, nil }
 	}
 	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP, Certificates: e.Certificates, ProjectStream: e.ProjectStream, AddedDocker: func(id string) (service.NodeDocker, error) {
 		socket := filepath.Join(e.AppNodeSockets, id+".sock")

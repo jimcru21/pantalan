@@ -27,7 +27,7 @@ import (
 // Deployment, a build) or is refused (Database work). A Node's turns are
 // first come, first served, so that holds from when the work that runs alone
 // starts to wait. Local image deletion takes an exclusive turn without
-// waiting, including on Pantalan's own Node, which has no Node refresh.
+// waiting, as does deleting an App, including on Pantalan's own Node.
 type Turns struct {
 	now    func() time.Time
 	after  func(time.Duration) <-chan time.Time
@@ -206,17 +206,15 @@ func (t *Turns) tryAlone(id string) (func(), bool) {
 	return func() { gate.Release(wholeGate) }, true
 }
 
-// errNodeRefreshing refuses Database work on an added App Node while a Node
-// refresh of it runs or waits to; DatabaseWork says which Node.
-var errNodeRefreshing = fmt.Errorf("%w: a Node refresh is under way", domain.ErrConflict)
+// errNodeBusy refuses Database work while exclusive Node work runs or waits.
+var errNodeBusy = fmt.Errorf("%w: the Node is busy", domain.ErrConflict)
 
 // DatabaseWork takes the turn of work on a Database on App Node n, until
-// done. It never waits: it returns errNodeRefreshing while a Node refresh of
-// n runs or waits to.
+// done. It never waits: it returns errNodeBusy while exclusive work runs or waits.
 func (t *Turns) DatabaseWork(n domain.Node) (done func(), err error) {
 	gate := t.gate(n.ID)
 	if !gate.TryAcquire(1) {
-		return nil, fmt.Errorf("%w: Docker on the App Node %s is being brought up to date; try again once that has ended", errNodeRefreshing, n.Name)
+		return nil, fmt.Errorf("%w: try again when work on the App Node %s finishes", errNodeBusy, n.Name)
 	}
 	return func() { gate.Release(1) }, nil
 }
@@ -265,7 +263,7 @@ func (t *Turns) countedDatabaseWork(n domain.Node, k work) (done func(), err err
 func (t *Turns) share(ctx context.Context, id, what string, logs io.Writer) (done func(), err error) {
 	gate := t.gate(id)
 	if !gate.TryAcquire(1) {
-		fmt.Fprintf(logs, "==> waiting for %s to be brought up to date\n", what)
+		fmt.Fprintf(logs, "==> waiting for work on %s to finish\n", what)
 		if err := gate.Acquire(ctx, 1); err != nil {
 			return nil, err
 		}

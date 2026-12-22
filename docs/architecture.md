@@ -1089,7 +1089,7 @@ The Dashboard's home page shows the Node's health, read by
   Containers requests can reuse a successful Docker summary for one
   second; failed summaries and current container stats aren't reused.
   Each fresh read starts with `/_ping`, whose `Api-Version` the following
-  calls use, capped at `nodeinfo.MaxAPIVersion`; a failed ping
+  calls use, capped at `dockerengine.MaxAPIVersion`; a failed ping
   is "Docker unreachable". It uses `info`, `containers/json`, one-shot
   `containers/{id}/stats` (at most 8 in flight across all requests),
   `images/json`, `version` and `system/df`, and follows
@@ -1468,7 +1468,7 @@ uploads and publishes last.
 | `internal/webhook` | The `WebhookSender` port over `net/http`: POSTs a Notification to the Notification Webhook, a Discord or Slack message when the URL's host is theirs, plain JSON otherwise. Its errors name the host only, never the URL, which carries a token |
 | `internal/github` | The `GitHub` port over GitHub's REST API: a manifest's App, its installation, each call signed with the App's JWT (stdlib RSA); and the `Releases` port, Pantalan's own latest Release, asked without a credential. Its errors say only the method, path, status and GitHub's message |
 | `internal/build` | The two builders: `Dockerfile` runs `docker build` with the App's Dockerfile path, context and stage, all relative to the checkout (validated in `domain.App` so they cannot leave it), the App's env vars as build secrets and their hash as `PANTALAN_ENV_HASH`; `Railpack` runs `railpack prepare`, then `docker buildx build` with the Railpack frontend of the same version, the App's env vars as build secrets. With `On` set (`BuildNode`), the same commands build on the Build Node through its buildx builder, pushing to the registry the image is named in, on the BuildKit image pinned there, and keeps the pinned zot registry there; `BuildNode` replaces either when it differs |
-| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals |
+| `internal/runtime/docker` | Container lifecycle through the docker CLI, and what Databases and Apps need of it: volumes, limits, commands run inside a container, out-of-memory kills, the Node's totals. Local image operations use the shared Engine API transport in `internal/dockerengine` |
 | `internal/health` | HTTP readiness probe |
 | `internal/proxy` | Host-based reverse proxy (the `Router` port), counting each App's Traffic; serves the Dashboard at the Dashboard Domain |
 | `internal/letsencrypt` | The `Certificates` port over autocert, one manager per Let's Encrypt authority, and the HTTPS listener's certificate lookup (tls-alpn-01 included) |

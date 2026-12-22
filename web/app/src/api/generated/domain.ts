@@ -978,6 +978,7 @@ export interface GitHubHook {
  */
 export type LocalImageBlock = string;
 export const LocalImageContainer: LocalImageBlock = "container";
+export const LocalImageMount: LocalImageBlock = "unresolved-image-mount";
 export const LocalImageDeployment: LocalImageBlock = "deployment";
 /**
  * LocalImage is an image in a single Node's Docker engine. Its size isn't

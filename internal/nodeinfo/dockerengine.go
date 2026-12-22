@@ -20,7 +20,7 @@ type DockerVersion struct {
 // negotiated.
 func (d *Docker) Version(ctx context.Context, apiVersion string) (DockerVersion, error) {
 	var v DockerVersion
-	err := d.get(ctx, apiVersion, "/version", nil, &v)
+	err := d.engine.Get(ctx, apiVersion, "/version", nil, &v)
 	return v, err
 }
 
@@ -45,7 +45,7 @@ func (d *Docker) DiskUsage(ctx context.Context, apiVersion string) (DiskUsage, e
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dfTimeout)
 	defer cancel()
 	var body dfBody
-	if err := d.get(ctx, apiVersion, "/system/df", nil, &body); err != nil {
+	if err := d.engine.Get(ctx, apiVersion, "/system/df", nil, &body); err != nil {
 		return DiskUsage{}, err
 	}
 	usage := body.usage()

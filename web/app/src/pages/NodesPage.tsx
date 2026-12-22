@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import {
   FirstNodeID,
   ImageCleanupCompleted,
@@ -19,6 +18,7 @@ import { nodeLevels } from "@/components/node-level";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { clock, ReadError, staleSince } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
+import { Switch } from "@/components/ui/switch";
 import { docs } from "@/lib/docs";
 import {
   formatAge,
@@ -105,10 +105,7 @@ function ImageCleanupPolicy({ cleanup }: { cleanup: UseQueryResult<ImageCleanup>
             checked={cleanup.data.enabled}
             readOnly={save.isPending}
             onCheckedChange={(enabled) => save.mutate(enabled)}
-            className="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-muted-foreground/60 p-0.5 focus-visible:ring-3 focus-visible:ring-ring data-checked:bg-primary"
-          >
-            <SwitchThumb className="size-4 rounded-full bg-card transition-transform data-checked:translate-x-4 motion-reduce:transition-none" />
-          </Switch>
+          />
         )
       }
     >

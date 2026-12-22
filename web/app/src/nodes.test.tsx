@@ -2,15 +2,16 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { focusManager } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import type { Notification } from "@/api/generated/domain";
-import type { NodeListItem } from "@/api/generated/httpapi";
+import type { ImageCleanup, LocalImageInventory, Notification } from "@/api/generated/domain";
+import type { DeleteLocalImage, NodeListItem, SetImageCleanup } from "@/api/generated/httpapi";
 import { json, status as emptyResponse } from "@/test/network";
-import { anAddedNode, anAppNode, overviewApi } from "@/test/node-fixtures";
-
-const GiB = 1024 ** 3;
+import { anAddedNode, anAppNode, imageCleanupApi, overviewApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
+const GiB = 1024 ** 3;
+
 const nodesApi = (nodes: NodeListItem[] = [anAppNode()]) => ({
+  ...imageCleanupApi,
   "GET /api/v1/nodes": () => json<NodeListItem[]>(nodes),
 });
 
@@ -18,7 +19,7 @@ describe("the Nodes page", () => {
   it("saves the shared cleanup switch and shows each Node's last outcome", async () => {
     const path = "/api/v1/nodes/image-cleanup";
     const at = "2026-12-22T03:04:05Z";
-    const outcomes = {
+    const outcomes: ImageCleanup["outcomes"] = {
       node: { at, status: "completed", removed: 1 },
       a1: { at, status: "skipped", reason: "The Node is busy", removed: 0 },
       b1: { at, status: "failed", reason: "Docker inspection failed", removed: 0 },
@@ -31,10 +32,12 @@ describe("the Nodes page", () => {
           anAddedNode({ id: "a1", name: "extra-app", role: "app" }),
           anAddedNode(),
         ]),
-        [`GET ${path}`]: () => json({ enabled, outcomes }),
+        [`GET ${path}`]: () => json<ImageCleanup>({ enabled, outcomes }),
         [`PUT ${path}`]: async (request) => {
-          enabled = (await request.json()).enabled;
-          return json({ enabled, outcomes });
+          const setting: SetImageCleanup = await request.json();
+          if (setting.enabled === undefined) throw new Error("Missing cleanup setting");
+          enabled = setting.enabled;
+          return json<ImageCleanup>({ enabled, outcomes });
         },
       },
     });
@@ -83,7 +86,7 @@ describe("the Nodes page", () => {
           anAddedNode(),
         ]),
         "GET /api/v1/nodes/b1/images": () =>
-          json({
+          json<LocalImageInventory>({
             node_name: "build-1",
             images: [
               {
@@ -99,6 +102,12 @@ describe("the Nodes page", () => {
                 blocked_by: "deployment",
               },
               { id: `sha256:${"c".repeat(64)}`, tags: ["base:latest"], size_bytes: 0 },
+              {
+                id: `sha256:${"d".repeat(64)}`,
+                tags: [],
+                size_bytes: 1024,
+                blocked_by: "unresolved-image-mount",
+              },
             ],
           }),
       },
@@ -116,7 +125,7 @@ describe("the Nodes page", () => {
     await user.keyboard("{Enter}");
 
     const table = await screen.findByRole("table", { name: "Local images" });
-    const [used, needed, eligible] = within(table).getAllByRole("row").slice(1);
+    const [used, needed, eligible, unknownMount] = within(table).getAllByRole("row").slice(1);
     expect(used).toHaveTextContent(id);
     expect(used).toHaveTextContent("worker:latest");
     expect(used).toHaveTextContent("worker:stable");
@@ -128,19 +137,24 @@ describe("the Nodes page", () => {
     expect(within(used!).queryByRole("button")).not.toBeInTheDocument();
     expect(within(needed!).queryByRole("button")).not.toBeInTheDocument();
     expect(within(eligible!).getByRole("button", { name: /Delete/ })).toBeVisible();
+    expect(unknownMount).toHaveTextContent("Docker cannot identify which image a container mounts");
+    expect(within(unknownMount!).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("confirms the displayed Node, ID and tags, then refreshes after stale and successful deletion", async () => {
     const id = `sha256:${"a".repeat(64)}`;
     let tags = ["worker:latest", "worker:stable"];
     let deleted = false;
-    const confirmations: unknown[] = [];
+    const confirmations: DeleteLocalImage[] = [];
     const { user } = renderApp("/nodes/b1/images", {
       api: {
         "GET /api/v1/nodes/b1/images": () =>
-          json({ node_name: "build-1", images: deleted ? [] : [{ id, tags, size_bytes: 0 }] }),
+          json<LocalImageInventory>({
+            node_name: "build-1",
+            images: deleted ? [] : [{ id, tags, size_bytes: 0 }],
+          }),
         [`DELETE /api/v1/nodes/b1/images/${encodeURIComponent(id)}`]: async (request) => {
-          const body: unknown = await request.json();
+          const body: DeleteLocalImage = await request.json();
           confirmations.push(body);
           if (confirmations.length === 1) {
             tags = ["worker:new"];
@@ -185,13 +199,37 @@ describe("the Nodes page", () => {
     ]);
   });
 
+  it("still shows why deletion failed after dismissing the pending confirmation", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    const { promise, resolve } = Promise.withResolvers<Response>();
+    const { user } = renderApp("/nodes/b1/images", {
+      api: {
+        "GET /api/v1/nodes/b1/images": () =>
+          json<LocalImageInventory>({
+            node_name: "build-1",
+            images: [{ id, tags: [], size_bytes: 0 }],
+          }),
+        [`DELETE /api/v1/nodes/b1/images/${encodeURIComponent(id)}`]: () => promise,
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: `Delete image ${id}` }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Local image?" });
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await within(dialog).findByRole("button", { name: /Deleting…/ })).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(dialog).not.toBeVisible();
+    resolve(json({ error: "Docker would not remove the image" }, { status: 409 }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Docker would not remove the image");
+  });
+
   it("distinguishes an unreachable Node and a Docker read error from an empty inventory", async () => {
     let status = 503;
     const { user } = renderApp("/nodes/a1/images", {
       api: {
         "GET /api/v1/nodes/a1/images": () =>
           status === 200
-            ? json({ node_name: "extra-app", images: [] })
+            ? json<LocalImageInventory>({ node_name: "extra-app", images: [] })
             : json(
                 { error: status === 503 ? "Node can't be reached" : "internal error" },
                 { status },
@@ -385,6 +423,7 @@ describe("the Nodes page", () => {
     let fail = true;
     const { user } = renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () =>
           fail
             ? json({ error: "internal error" }, { status: 500 })
@@ -407,6 +446,7 @@ describe("the Nodes page", () => {
     let fail = false;
     renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () =>
           fail
             ? json({ error: "internal error" }, { status: 500 })
@@ -432,6 +472,7 @@ describe("the Nodes page", () => {
   it("says when the Dashboard can't reach Pantalan at all", async () => {
     renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () => {
           throw new TypeError("Failed to fetch");
         },
@@ -487,6 +528,7 @@ describe("the Nodes page", () => {
     let level: "ok" | "warn" = "ok";
     renderApp("/nodes", {
       api: {
+        ...imageCleanupApi,
         "GET /api/v1/nodes": () =>
           json<NodeListItem[]>([
             anAppNode({

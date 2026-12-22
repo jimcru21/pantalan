@@ -14,6 +14,7 @@ import type {
 import {
   SSHProtectionUnavailable,
   SSHUnavailable,
+  type ImageCleanup,
   type Project,
   type SSHProtection,
   type SSHStatus,
@@ -23,6 +24,10 @@ import { json, type Api } from "./network";
 
 export const MiB = 2 ** 20;
 const GiB = 2 ** 30;
+
+export const imageCleanupApi = {
+  "GET /api/v1/nodes/image-cleanup": () => json<ImageCleanup>({ enabled: false, outcomes: {} }),
+};
 
 /** A healthy Node with a host reading and Docker up. */
 export function aNode(fields: Partial<Node> = {}): Node {

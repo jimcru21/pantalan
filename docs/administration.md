@@ -332,6 +332,9 @@ In **Nodes**, choose **Images** on a Node to see what its Docker engine
 holds. Each Local image is listed by its ID with all its tags (or
 **Untagged**), image size, and whether a container or Deployment still
 needs it. Stopped containers and containers Pantalan didn't create count.
+If a container mounts an image without specifying its full image ID,
+Docker may not tell Pantalan which image it mounted. Pantalan blocks
+deletion of other images on that Node rather than guess.
 Image size isn't the space deletion would free: images can share layers.
 This view doesn't include the Build Node's registry or BuildKit cache.
 
@@ -346,14 +349,17 @@ Pantalan doesn't force deletion or prune other images.
 on. This one switch covers every Node. Each day Pantalan checks for
 verified Pantalan-managed Local images without unmanaged tags. An image
 can be removed only after Pantalan first saw it unused at least seven
-days ago. Seeing it in use starts the wait over. Restarting Pantalan
-preserves the wait; turning cleanup off and on starts it over. A tag
-alone never proves that Pantalan manages an image.
+days ago. Seeing it in use, including a Deployment starting between daily
+checks, starts the wait over. Restarting Pantalan preserves the wait;
+turning cleanup off and on starts it over. A tag alone never proves that
+Pantalan manages an image.
 
 **Last image cleanup** shows the result and time for each Node. A busy
 or unreachable Node is skipped until the next daily check. A failure on
-a reachable Node makes a Notification. Cleanup doesn't touch the Build
-Node's registry, build cache, containers, networks or volumes.
+a reachable Node makes a Notification. If Docker refuses one image with
+a conflict, Pantalan still tries the other eligible images on that Node.
+Cleanup doesn't touch the Build Node's registry, build cache, containers,
+networks or volumes.
 
 ### Removing a Node
 

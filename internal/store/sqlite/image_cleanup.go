@@ -69,9 +69,22 @@ func (s *Store) ForgetUnusedLocalImage(ctx context.Context, node, id string) err
 	return err
 }
 
+// RecordManagedLocalImage records observed use as well as immutable provenance.
 func (s *Store) RecordManagedLocalImage(ctx context.Context, node, id, tag string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO managed_local_images (node_id, image_id, tag) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, node, id, tag)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO managed_local_images (node_id, image_id, tag) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, node, id, tag); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM local_image_observations WHERE node_id = ? AND image_id = ?`, node, id)
+		return err
+	})
+}
+
+func (s *Store) LocalImageUnusedSince(ctx context.Context, node, id string, before time.Time) (bool, error) {
+	var unused bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM local_image_observations
+		WHERE node_id = ? AND image_id = ? AND unused_since <= ?)`, node, id, formatTime(before)).Scan(&unused)
+	return unused, err
 }
 
 func (s *Store) ManagedLocalImageTags(ctx context.Context, node, id string) ([]string, error) {

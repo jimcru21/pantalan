@@ -329,7 +329,7 @@ func TestNodeImagesProtectALocallyBuiltImageUntilItIsTransferred(t *testing.T) {
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	done := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, nodeBToBeUpToDate)
+	s.waitForDeploymentLog(app, dep, waitingOnNodeB)
 
 	built := s.runtime.images()
 	if len(built) != 1 {

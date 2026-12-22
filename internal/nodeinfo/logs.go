@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/dockerengine"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 )
@@ -32,7 +33,7 @@ const maxLogFrame = 1 << 20
 // endian) and the payload. Each payload is one log message, a line or a
 // piece of one, after its timestamp and a space.
 func (d *Docker) FollowLogs(ctx context.Context, containerID string, start service.LogStart, send func(service.LogLine) error) error {
-	ver, _, err := d.ping(ctx)
+	ver, _, err := d.engine.Ping(ctx)
 	if err != nil {
 		return err
 	}
@@ -43,7 +44,7 @@ func (d *Docker) FollowLogs(ctx context.Context, containerID string, start servi
 		q.Set("tail", strconv.Itoa(start.Tail))
 	}
 	path := "/containers/" + url.PathEscape(containerID) + "/logs"
-	resp, err := d.do(ctx, "/v"+ver+path+"?"+q.Encode())
+	resp, err := d.engine.Do(ctx, http.MethodGet, "/v"+ver+path+"?"+q.Encode())
 	if err != nil {
 		return err
 	}
@@ -51,9 +52,9 @@ func (d *Docker) FollowLogs(ctx context.Context, containerID string, start servi
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound, http.StatusConflict: // 409: dead, or being removed
-		return fmt.Errorf("%w: %w", domain.ErrNotFound, engineError(path, resp))
+		return fmt.Errorf("%w: %w", domain.ErrNotFound, dockerengine.ResponseError(path, resp))
 	default:
-		return engineError(path, resp)
+		return dockerengine.ResponseError(path, resp)
 	}
 	// Before API 1.42 dockerd called both kinds raw-stream; an App's
 	// container never has a TTY, so that one is multiplexed.
@@ -144,6 +145,6 @@ func noEOF(err error) error {
 
 // atLeast reports whether API version v is major.minor or newer.
 func atLeast(v string, major, minor int) bool {
-	maj, mnr, _ := parseAPIVersion(v)
+	maj, mnr, _ := dockerengine.ParseAPIVersion(v)
 	return maj > major || maj == major && mnr >= minor
 }

@@ -213,8 +213,8 @@ func TestDatabaseWorkThatArrivesWhileItsAppNodesRefreshRunsOrWaitsIsRefusedAndCh
 				{"restore", http.MethodPost, main + "/backups/" + old + "/restore", ""},
 			} {
 				got := s.do(a.method, a.path, a.body, withToken(adminToken))
-				if got.status != http.StatusConflict || !strings.Contains(got.body, "Docker on the App Node node-b is being brought up to date; try again once that has ended") {
-					t.Errorf("%s = %d %q, want 409 saying node-b's Docker is being brought up to date", a.desc, got.status, got.body)
+				if got.status != http.StatusConflict || !strings.Contains(got.body, "the Node is busy: try again when work on the App Node node-b finishes") {
+					t.Errorf("%s = %d %q, want 409 saying node-b is busy", a.desc, got.status, got.body)
 				}
 			}
 

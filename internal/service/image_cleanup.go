@@ -18,6 +18,7 @@ const unusedImageGrace = 7 * 24 * time.Hour
 var (
 	errImageCleanupPolicyChanged = errors.New("the cleanup setting changed during the run")
 	errImageOwnershipChanged     = errors.New("the Local image's ownership could no longer be verified")
+	errImageUseObserved          = fmt.Errorf("%w: the Local image was used after it was observed unused", ErrLocalImageInUse)
 )
 
 type ImageCleanupStore interface {
@@ -25,6 +26,7 @@ type ImageCleanupStore interface {
 	SetImageCleanup(context.Context, bool) (changed bool, err error)
 	ObserveUnusedLocalImages(ctx context.Context, node string, unused []string, now, eligibleBefore time.Time) ([]string, error)
 	ForgetUnusedLocalImage(ctx context.Context, node, id string) error
+	LocalImageUnusedSince(ctx context.Context, node, id string, before time.Time) (bool, error)
 	RecordManagedLocalImage(ctx context.Context, node, id, tag string) error
 	ManagedLocalImageTags(ctx context.Context, node, id string) ([]string, error)
 	LocalImageDeployments(context.Context, string) ([]domain.Deployment, error)
@@ -131,7 +133,7 @@ func (s *ImageCleanupService) runNode(ctx context.Context, n domain.Node, genera
 		outcome.Status, outcome.Reason = domain.ImageCleanupSkipped, "The Node can't be reached: its Node agent isn't connected."
 	case errors.Is(err, ErrLocalImageBusy):
 		outcome.Status, outcome.Reason = domain.ImageCleanupSkipped, "The Node is busy."
-	case errors.Is(err, ErrLocalImageChanged), errors.Is(err, ErrLocalImageInUse), errors.Is(err, errImageOwnershipChanged), errors.Is(err, errImageCleanupPolicyChanged):
+	case skipChangedImage(err), errors.Is(err, errImageCleanupPolicyChanged):
 		outcome.Status, outcome.Reason = domain.ImageCleanupSkipped, err.Error()
 	default:
 		outcome.Status, outcome.Reason = domain.ImageCleanupFailed, err.Error()
@@ -154,19 +156,33 @@ func (s *ImageCleanupService) cleanNode(ctx context.Context, n domain.Node, gene
 		return 0, err
 	}
 	var removed int
-	var skipped error
+	var skipped, failure error
 	for _, image := range candidates {
 		err := s.remove(ctx, n.ID, image, generation)
 		switch {
 		case err == nil:
 			removed++
-		case errors.Is(err, ErrLocalImageChanged), errors.Is(err, ErrLocalImageInUse), errors.Is(err, errImageOwnershipChanged):
+		case skipChangedImage(err):
 			skipped = err
+		case errors.Is(err, ErrLocalImageDocker) && errors.Is(err, domain.ErrConflict):
+			if failure == nil {
+				failure = err
+			}
 		default:
+			if failure != nil {
+				return removed, failure
+			}
 			return removed, err
 		}
 	}
+	if failure != nil {
+		return removed, failure
+	}
 	return removed, skipped
+}
+
+func skipChangedImage(err error) bool {
+	return errors.Is(err, ErrLocalImageChanged) || errors.Is(err, ErrLocalImageInUse) || errors.Is(err, errImageOwnershipChanged)
 }
 
 func (s *ImageCleanupService) cleanupCandidates(ctx context.Context, n domain.Node, generation uint64) ([]domain.LocalImage, error) {
@@ -248,6 +264,13 @@ func (s *ImageCleanupService) remove(ctx context.Context, node string, image dom
 		locked = true
 		if generation != s.generation {
 			return errImageCleanupPolicyChanged
+		}
+		unused, err := s.store.LocalImageUnusedSince(ctx, node, image.ID, s.now().UTC().Add(-unusedImageGrace))
+		if err != nil {
+			return err
+		}
+		if !unused {
+			return errImageUseObserved
 		}
 		managed, err := s.owns(ctx, node, fresh, snapshot)
 		if err == nil && !managed {

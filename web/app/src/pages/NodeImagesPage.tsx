@@ -1,7 +1,12 @@
 import { useRef, useState } from "react";
 import { useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
-import { LocalImageContainer, LocalImageDeployment, type LocalImage } from "@/api/generated/domain";
+import {
+  LocalImageContainer,
+  LocalImageDeployment,
+  LocalImageMount,
+  type LocalImage,
+} from "@/api/generated/domain";
 import { useDeleteLocalImage, useNodeImages } from "@/api/nodes";
 import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
@@ -15,6 +20,7 @@ import { NotFoundPage, Page } from "@/shell/Page";
 const back = { to: "/nodes", label: "Back to Nodes" };
 const reasons = {
   [LocalImageContainer]: "Referenced by a container",
+  [LocalImageMount]: "Docker cannot identify which image a container mounts",
   [LocalImageDeployment]: "Needed by a Deployment",
 };
 
@@ -46,6 +52,7 @@ function NodeImages({ nodeId }: { nodeId: string }) {
       }
     >
       <ReadError query={images} what="Local images" inline />
+      {!confirm && remove.error && <FormAlert>{remove.error.message}</FormAlert>}
       {!inventory && !images.error && <Loading what="Local images" />}
       {inventory && !images.error && (
         <Table
@@ -95,7 +102,10 @@ function NodeImages({ nodeId }: { nodeId: string }) {
         open={confirm !== undefined}
         onClose={() => {
           setConfirm(undefined);
-          (opener.current?.isConnected ? opener.current : document.getElementById("main"))?.focus();
+          (opener.current?.isConnected && !remove.isPending
+            ? opener.current
+            : document.getElementById("main")
+          )?.focus();
         }}
         initialFocus={cancel}
         width="lg"

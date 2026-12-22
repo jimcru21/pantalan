@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, ErrorResponse, NewBuildNode, NodeListItem } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
-import { anAppNode } from "@/test/node-fixtures";
+import { anAppNode, imageCleanupApi } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
 
 type User = ReturnType<typeof renderApp>["user"];
@@ -31,6 +31,7 @@ const keys: SSHKey[] = [
 ];
 
 const addApi = (post = () => json<Node>(settingUp, { status: 202 })) => ({
+  ...imageCleanupApi,
   "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
   "GET /api/v1/ssh-keys": () => json<SSHKey[]>(keys),
   "GET /api/v1/nodes/new": () =>

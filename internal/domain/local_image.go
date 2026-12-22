@@ -7,6 +7,7 @@ type LocalImageBlock string
 
 const (
 	LocalImageContainer  LocalImageBlock = "container"
+	LocalImageMount      LocalImageBlock = "unresolved-image-mount"
 	LocalImageDeployment LocalImageBlock = "deployment"
 )
 

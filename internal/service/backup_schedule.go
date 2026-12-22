@@ -31,7 +31,7 @@ func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Tim
 // new Database's first is taken once it runs. A Database whose engine has
 // no Backups is skipped. One that can't start it
 // notifies, unless it is starting or busy with a Backup or a restore,
-// or an Upgrade of Pantalan or a Node refresh of its App Node runs, which
+// or an Upgrade of Pantalan or exclusive work on its App Node, which
 // the next check tries again, or deleted.
 func (s *DatabaseService) backUpDue(ctx context.Context) {
 	dbs, err := s.deps.Databases.ListDatabases(ctx)
@@ -55,8 +55,8 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		case errors.Is(err, errUpgrading):
 			s.deps.Log.Info("scheduled Backup skipped while an Upgrade of Pantalan runs; the next check takes it", "database", listed.ID)
 			continue
-		case errors.Is(err, errNodeRefreshing):
-			s.deps.Log.Info("scheduled Backup skipped during a Node refresh of its App Node; the next check takes it", "database", listed.ID)
+		case errors.Is(err, errNodeBusy):
+			s.deps.Log.Info("scheduled Backup skipped while its App Node is busy; the next check takes it", "database", listed.ID)
 			continue
 		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, domain.ErrNotFound):
 			continue

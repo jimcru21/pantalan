@@ -143,7 +143,7 @@ func TestABuildThatArrivesDuringRefreshNowWaitsForIt(t *testing.T) {
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	deployed := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, "==> waiting for the Build Node to be brought up to date")
+	s.waitForDeploymentLog(app, dep, "==> waiting for work on the Build Node to finish")
 	if n := len(s.nodeBuilder.requests()); n != 0 {
 		t.Errorf("%d builds ran on the Build Node during its refresh, want none", n)
 	}
@@ -281,7 +281,7 @@ func TestABuildThatArrivesDuringTheNodeRefreshWaitsForItThenRuns(t *testing.T) {
 	app := s.createApp("shop")
 	dep := s.deploy(app, "")
 	deployed := s.runQueuedInBackground()
-	s.waitForDeploymentLog(app, dep, "==> waiting for the Build Node to be brought up to date")
+	s.waitForDeploymentLog(app, dep, "==> waiting for work on the Build Node to finish")
 	if n := len(s.nodeBuilder.requests()); n != 0 || docker.received() != "" {
 		t.Errorf("%d builds ran on the Build Node during Docker's upgrade, want none", n)
 	}
@@ -291,7 +291,7 @@ func TestABuildThatArrivesDuringTheNodeRefreshWaitsForItThenRuns(t *testing.T) {
 	if got := s.deploymentStatus(app, dep); got != "live" {
 		t.Errorf("the Deployment is %s, want live", got)
 	}
-	inOrder(t, s.plainLog(app, dep), "==> waiting for the Build Node to be brought up to date", "==> building on the Build Node build-1")
+	inOrder(t, s.plainLog(app, dep), "==> waiting for work on the Build Node to finish", "==> building on the Build Node build-1")
 	if n := len(s.nodeBuilder.requests()); n != 1 {
 		t.Errorf("builds on the Build Node = %d, want 1", n)
 	}

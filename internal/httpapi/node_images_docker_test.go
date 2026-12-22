@@ -101,4 +101,30 @@ func TestDeleteLocalImageOnRealDocker(t *testing.T) {
 	if slices.Contains(strings.Fields(remaining), unused) {
 		t.Errorf("removed ID %s is still on the isolated engine", unused)
 	}
+
+	t.Run("a stopped container's image mounts protect the original image", func(t *testing.T) {
+		mounted := fixture("foreign/mounted:latest")
+		create := func(source string) string {
+			return docker(nil, "container", "create", "--mount", "type=image,src="+source+",dst=/fixture", other)
+		}
+		assertBlocked := func(want, text string) {
+			t.Helper()
+			rows := imagesOf(t, s.get(imagesPath(node), cred), "isolated-docker")
+			i := slices.IndexFunc(rows, func(row imageRow) bool { return row.ID == mounted })
+			if i < 0 || rows[i].BlockedBy != want {
+				t.Fatalf("mounted image %s not protected as %q: %+v", mounted, want, rows)
+			}
+			got := deleteImage(t, s, node, mounted, rows[i].Tags, cred)
+			if got.status != http.StatusConflict || !strings.Contains(got.body, text) {
+				t.Fatalf("delete mounted image = %d %q, want 409 containing %q", got.status, got.body, text)
+			}
+		}
+		immutable := create(mounted)
+		assertBlocked("container", "referenced by a container")
+		docker(nil, "container", "rm", immutable)
+
+		create("foreign/mounted:latest")
+		docker(nil, "image", "tag", other, "foreign/mounted:latest")
+		assertBlocked("unresolved-image-mount", "cannot identify which image")
+	})
 }

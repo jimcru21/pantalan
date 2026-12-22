@@ -91,7 +91,7 @@ func (d *Docker) Stats(ctx context.Context, apiVersion string, ids []string) map
 			defer func() { <-d.statsSlots }()
 			var b statsBody
 			q := url.Values{"stream": {"false"}, "one-shot": {"true"}}
-			if err := d.get(ctx, apiVersion, "/containers/"+url.PathEscape(id)+"/stats", q, &b); err != nil {
+			if err := d.engine.Get(ctx, apiVersion, "/containers/"+url.PathEscape(id)+"/stats", q, &b); err != nil {
 				return
 			}
 			mu.Lock()

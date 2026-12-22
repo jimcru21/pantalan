@@ -111,8 +111,8 @@ func TestDeploymentsAndBuildsWaitForANodeRefresh(t *testing.T) {
 		node domain.Node
 		line string
 	}{
-		{"a Deployment", deploymentTurn(turns), appNode, "==> waiting for the App Node singapore to be brought up to date\n"},
-		{"a build", buildTurn(turns), buildNode, "==> waiting for the Build Node to be brought up to date\n"},
+		{"a Deployment", deploymentTurn(turns), appNode, "==> waiting for work on the App Node singapore to finish\n"},
+		{"a build", buildTurn(turns), buildNode, "==> waiting for work on the Build Node to finish\n"},
 	} {
 		t.Run(tc.name+" while one runs", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -167,7 +167,7 @@ func TestDatabaseWorkIsRefusedDuringANodeRefresh(t *testing.T) {
 		if !errors.Is(err, domain.ErrConflict) {
 			t.Fatalf("Database work got %v, want a conflict", err)
 		}
-		if want := "Docker on the App Node singapore is being brought up to date; try again once that has ended"; !strings.HasSuffix(err.Error(), want) {
+		if want := "the Node is busy: try again when work on the App Node singapore finishes"; !strings.HasSuffix(err.Error(), want) {
 			t.Errorf("refused with %q, want it to end %q", err, want)
 		}
 	}
@@ -467,7 +467,7 @@ func TestABackupAndARestoreTakeTheirNodesTurnToo(t *testing.T) {
 		for _, take := range []func(domain.Node) (func(), error){turns.Backup, turns.Restore} {
 			refused := func() {
 				t.Helper()
-				if _, err := take(appNode); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "Docker on the App Node singapore is being brought up to date") {
+				if _, err := take(appNode); !errors.Is(err, domain.ErrConflict) || !strings.Contains(err.Error(), "the Node is busy: try again when work on the App Node singapore finishes") {
 					t.Fatalf("during a Node refresh a Backup or a restore got %v, want a conflict about it", err)
 				}
 			}

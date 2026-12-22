@@ -344,6 +344,69 @@ func TestImageCleanupRecordsTheImageTheDeploymentActuallyStarted(t *testing.T) {
 	}
 }
 
+func TestImageCleanupRestartsGraceAfterUseBetweenScans(t *testing.T) {
+	s := newSeam(t)
+	node := domain.FirstNodeID
+	cred := withToken(adminToken)
+	image, _ := s.legacyImage(node, sharedImageID, "registry.example/fixtures/reused")
+	s.docker.change(func(d *fakeDocker) { d.images = []nodeinfo.Image{image} })
+	s.setCleanup(true, cred)
+	s.cleanupTick(node)
+
+	s.clock.advance(6 * 24 * time.Hour)
+	app := s.createPrivateApp("worker")
+	s.deploy(app, "")
+	s.docker.change(func(d *fakeDocker) {
+		d.summary.Containers = []nodeinfo.Container{{ID: "ctr-1", ImageID: image.ID, State: "running"}}
+	})
+	s.runQueued()
+	s.docker.change(func(d *fakeDocker) { d.summary.Containers = nil })
+
+	s.clock.advance(24 * time.Hour)
+	if got := s.cleanupTick(node); got.Removed != 0 || got.Status != domain.ImageCleanupCompleted {
+		t.Fatalf("use between scans did not reset the grace period: %+v", got)
+	}
+	s.clock.advance(7 * 24 * time.Hour)
+	if got := s.cleanupTick(node); got.Removed != 1 {
+		t.Fatalf("image not removed after seven new days of observed disuse: %+v", got)
+	}
+}
+
+func TestImageCleanupContinuesPastDockerConflict(t *testing.T) {
+	s := newSeam(t)
+	node, secret := s.addAppNode()
+	first, _ := s.legacyImage(node, "sha256:"+strings.Repeat("a", 64), "registry.example/fixtures/first")
+	second, _ := s.legacyImage(node, "sha256:"+strings.Repeat("b", 64), "registry.example/fixtures/second")
+	s.connectImageEngine(node, secret, "worker", imageEngine(t, []nodeinfo.Image{first, second}, nil, false, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodDelete || !strings.HasSuffix(r.URL.Path, first.ID) {
+			return false
+		}
+		http.Error(w, `{"message":"image is referenced in multiple repositories"}`, http.StatusConflict)
+		return true
+	}))
+	cred := withToken(adminToken)
+	s.setCleanup(true, cred)
+	s.cleanupTick(node)
+	s.clock.advance(7 * 24 * time.Hour)
+	got := s.cleanupTick(node)
+	if got.Status != domain.ImageCleanupFailed || got.Removed != 1 || !strings.Contains(got.Reason, "multiple repositories") {
+		t.Fatalf("expected a failure with one independent removal, got %+v", got)
+	}
+	if rows := imagesOf(t, s.get(imagesPath(node), cred), "worker"); len(rows) != 1 || rows[0].ID != first.ID {
+		t.Fatalf("expected only the conflicted image to remain, got %+v", rows)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if slices.ContainsFunc(s.listNotifications(), func(n notification) bool {
+			return n.Kind == string(domain.NotificationImageCleanupFailed) && n.Subject.ID == node && strings.Contains(n.Message, "multiple repositories")
+		}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("expected a cleanup failure Notification about the conflict")
+		}
+	}
+}
+
 func TestImageCleanupDoesNotAgeFailedOrBusyInspections(t *testing.T) {
 	s := newSeam(t)
 	node := domain.FirstNodeID

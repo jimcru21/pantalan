@@ -13,6 +13,37 @@ import (
 // Deleting an App removes what it left on the Node (its container, its
 // images, its route and its Deployment Logs) and its records.
 
+func TestDeletingAnAppDoesNotChangeItWhileItsNodeIsBusy(t *testing.T) {
+	s := newSeam(t)
+	cred := withToken(adminToken)
+	app := s.createApp("keep-until-idle")
+	s.deploy(app, "")
+	s.runQueued()
+	before := s.runtime.images()
+
+	held := s.builder.hold()
+	t.Cleanup(held.finish)
+	s.deploy(s.createPrivateApp("other"), "")
+	done := s.runQueuedInBackground()
+	held.started(t)
+
+	path := "/api/v1/apps/" + app
+	got := s.do(http.MethodDelete, path, "", cred)
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "busy") {
+		t.Fatalf("DELETE while another Deployment holds the Node = %d %q, want 409 naming the busy Node", got.status, got.body)
+	}
+	if s.get(path, cred).status != http.StatusOK || len(s.runtime.containersOf(app)) != 1 ||
+		!slices.Equal(s.runtime.images(), before) || s.router.table()["keep-until-idle.example.test"] == "" {
+		t.Fatal("busy deletion changed the App, its route, container or images")
+	}
+
+	held.finish()
+	<-done
+	if got := s.do(http.MethodDelete, path, "", cred); got.status != http.StatusNoContent {
+		t.Fatalf("DELETE after the Node becomes idle = %d %q, want 204", got.status, got.body)
+	}
+}
+
 func TestDeletingAnAppRemovesItsContainerImagesRouteLogsAndRecords(t *testing.T) {
 	s := newSeam(t)
 	session := s.signedIn()
