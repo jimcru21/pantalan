@@ -12,6 +12,9 @@ a minor release may break the API.
 - **Deploy without cache** reruns build steps for one Git App Deployment.
   The Deployment Log shows the build Node and whether cached build layers
   were allowed or bypassed.
+- **Automatic Local image cleanup** in Nodes is off by default. Enable it
+  to remove verified Pantalan-managed Local images observed unused for at
+  least seven days and see each Node's last cleanup result.
 
 ## [0.15.0] - 2026-12-21
 

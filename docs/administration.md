@@ -342,6 +342,19 @@ and confirm again. If the Node is busy, try again when its work finishes.
 Docker may refuse deletion, including when an image has several tags.
 Pantalan doesn't force deletion or prune other images.
 
+**Automatic Local image cleanup** in **Nodes** is off until you turn it
+on. This one switch covers every Node. Each day Pantalan checks for
+verified Pantalan-managed Local images without unmanaged tags. An image
+can be removed only after Pantalan first saw it unused at least seven
+days ago. Seeing it in use starts the wait over. Restarting Pantalan
+preserves the wait; turning cleanup off and on starts it over. A tag
+alone never proves that Pantalan manages an image.
+
+**Last image cleanup** shows the result and time for each Node. A busy
+or unreachable Node is skipped until the next daily check. A failure on
+a reachable Node makes a Notification. Cleanup doesn't touch the Build
+Node's registry, build cache, containers, networks or volumes.
+
 ### Removing a Node
 
 

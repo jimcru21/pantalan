@@ -42,7 +42,7 @@ func imagesOf(t *testing.T, got response, nodeName string) []imageRow {
 
 // The real agents forward the Engine API to this socket. Stopped containers
 // are only visible on an all-state read.
-func imageEngine(t *testing.T, images []nodeinfo.Image, containers []nodeinfo.Container, listErr bool) string {
+func imageEngine(t *testing.T, images []nodeinfo.Image, containers []nodeinfo.Container, listErr bool, intercept ...func(http.ResponseWriter, *http.Request) bool) string {
 	t.Helper()
 	socket := filepath.Join(shortDir(t), "engine.sock")
 	ln, err := net.Listen("unix", socket)
@@ -51,6 +51,11 @@ func imageEngine(t *testing.T, images []nodeinfo.Image, containers []nodeinfo.Co
 	}
 	var mu sync.Mutex
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, handle := range intercept {
+			if handle(w, r) {
+				return
+			}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		switch {

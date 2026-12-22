@@ -25,15 +25,33 @@ func (d *Docker) ReadLocalImages(ctx context.Context) (service.DockerInventory, 
 	if err := d.get(ctx, version, "/images/json", all, &out.Images); err != nil {
 		return out, err
 	}
-	var containers []struct{ ImageID string }
+	var containers []struct {
+		ID      string `json:"Id"`
+		ImageID string
+	}
 	if err := d.get(ctx, version, "/containers/json", all, &containers); err != nil {
 		return out, err
 	}
 	out.Used = make(map[string]bool, len(containers))
+	out.ContainerImages = make(map[string]string, len(containers))
 	for _, c := range containers {
 		out.Used[c.ImageID] = true
+		out.ContainerImages[c.ID] = c.ImageID
 	}
 	return out, nil
+}
+
+// ContainerImageID reads the immutable image ID of the exact container Docker started.
+func (d *Docker) ContainerImageID(ctx context.Context, container string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	version, _, err := d.ping(ctx)
+	if err != nil {
+		return "", err
+	}
+	var result struct{ Image string }
+	err = d.get(ctx, version, "/containers/"+url.PathEscape(container)+"/json", nil, &result)
+	return result.Image, err
 }
 
 // RemoveLocalImage removes only the confirmed full ID. Docker can refuse

@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // LocalImageBlock names what currently prevents deleting a Local image.
 type LocalImageBlock string
 
@@ -21,4 +23,26 @@ type LocalImage struct {
 type LocalImageInventory struct {
 	NodeName string       `json:"node_name"`
 	Images   []LocalImage `json:"images"`
+}
+
+type ImageCleanupStatus string
+
+const (
+	ImageCleanupCompleted ImageCleanupStatus = "completed"
+	ImageCleanupSkipped   ImageCleanupStatus = "skipped"
+	ImageCleanupFailed    ImageCleanupStatus = "failed"
+)
+
+// ImageCleanupOutcome is the latest scheduled attempt on one Node.
+type ImageCleanupOutcome struct {
+	At      time.Time          `json:"at"`
+	Status  ImageCleanupStatus `json:"status"`
+	Reason  string             `json:"reason,omitempty"`
+	Removed int                `json:"removed"`
+}
+
+// ImageCleanup is the shared policy and the latest outcome for each Node.
+type ImageCleanup struct {
+	Enabled  bool                           `json:"enabled"`
+	Outcomes map[string]ImageCleanupOutcome `json:"outcomes"`
 }

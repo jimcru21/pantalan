@@ -36,6 +36,11 @@ type DeleteLocalImage struct {
 	Tags []string `json:"tags"`
 }
 
+// SetImageCleanup is the body of PUT /api/v1/nodes/image-cleanup.
+type SetImageCleanup struct {
+	Enabled *bool `json:"enabled"`
+}
+
 // NodeListItem is one entry of GET /api/v1/nodes, which lists every Node,
 // the one Pantalan is installed on first. Its status and host are read as
 // GET /api/v1/node reads them.

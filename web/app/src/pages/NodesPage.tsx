@@ -1,16 +1,32 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { FirstNodeID, NodeRoleBuild, NotificationNodeSetupFailed } from "@/api/generated/domain";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import {
+  FirstNodeID,
+  ImageCleanupCompleted,
+  ImageCleanupSkipped,
+  NodeRoleBuild,
+  NotificationNodeSetupFailed,
+  type ImageCleanup,
+  type ImageCleanupOutcome,
+} from "@/api/generated/domain";
 import { type NodeListItem, StatusOK, StatusSettingUp } from "@/api/generated/httpapi";
-import { useNodes } from "@/api/nodes";
+import { useImageCleanup, useNodes, useSetImageCleanup } from "@/api/nodes";
 import { useNotifications } from "@/api/notifications";
 import { buttonClass } from "@/components/form";
 import { nodeLevels } from "@/components/node-level";
-import { Table, Td } from "@/components/panel";
+import { Alert, Panel, Table, Td } from "@/components/panel";
 import { clock, ReadError, staleSince } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { docs } from "@/lib/docs";
-import { formatAge, formatBytes, formatBytesOf, formatPercent } from "@/lib/format";
+import {
+  formatAge,
+  formatBytes,
+  formatBytesOf,
+  formatLocalDateTime,
+  formatPercent,
+} from "@/lib/format";
 import { nodeRoles } from "@/lib/node-role";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "@/overview/NodeSummary";
@@ -25,6 +41,7 @@ import { MetaReserve, Page } from "@/shell/Page";
  */
 export function NodesPage() {
   const nodes = useNodes();
+  const cleanup = useImageCleanup();
   const { data, error } = nodes;
   const builds = data?.filter((n) => n.role === NodeRoleBuild).length ?? 0;
   // When the readings shown are from: set only while they can't be read again.
@@ -42,6 +59,7 @@ export function NodesPage() {
         </>
       }
     >
+      <ImageCleanupPolicy cleanup={cleanup} />
       {!data && !error && <Loading what="Nodes" />}
       <ReadError query={nodes} what="the Nodes" every="5 s" />
       {data && (
@@ -56,16 +74,82 @@ export function NodesPage() {
             { label: "Memory", num: true },
             "Disks",
             "Images",
+            "Last image cleanup",
           ]}
         >
           {data.map((node) => (
-            <NodeRow key={node.id} node={node} />
+            <NodeRow key={node.id} node={node} cleanup={cleanup.data?.outcomes[node.id]} />
           ))}
         </Table>
       )}
       <LevelChanges nodes={data} />
       {data && builds === 0 && <NoBuildNode />}
     </Page>
+  );
+}
+
+const cleanupTitle = "Automatic Local image cleanup";
+
+function ImageCleanupPolicy({ cleanup }: { cleanup: UseQueryResult<ImageCleanup> }) {
+  const save = useSetImageCleanup();
+  return (
+    <Panel
+      id="image-cleanup"
+      title={cleanupTitle}
+      action={
+        cleanup.data && (
+          <Switch
+            aria-label={cleanupTitle}
+            aria-describedby="image-cleanup-policy"
+            data-agent-confirm="Changes automatic Local image cleanup for all Nodes"
+            checked={cleanup.data.enabled}
+            readOnly={save.isPending}
+            onCheckedChange={(enabled) => save.mutate(enabled)}
+            className="inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full bg-muted-foreground/60 p-0.5 focus-visible:ring-3 focus-visible:ring-ring data-checked:bg-primary"
+          >
+            <SwitchThumb className="size-4 rounded-full bg-card transition-transform data-checked:translate-x-4 motion-reduce:transition-none" />
+          </Switch>
+        )
+      }
+    >
+      <p
+        id="image-cleanup-policy"
+        className="m-0 max-w-[74ch] px-4 py-3 text-meta text-muted-foreground"
+      >
+        All Nodes are checked daily when enabled. Only verified Pantalan-managed Local images
+        observed unused for at least seven days and without any unmanaged tags can be removed.
+        Turning cleanup back on restarts the seven-day wait.
+      </p>
+      {!cleanup.data && !cleanup.error && <Loading what="the cleanup setting" />}
+      <ReadError query={cleanup} what="the cleanup setting" inline />
+      {save.error && <Alert>Couldn't change automatic cleanup: {save.error.message}</Alert>}
+    </Panel>
+  );
+}
+
+function LastImageCleanup({ outcome }: { outcome?: ImageCleanupOutcome }) {
+  if (!outcome) return <span className="text-muted-foreground">—</span>;
+  const status =
+    outcome.status === ImageCleanupCompleted
+      ? `${outcome.removed} ${outcome.removed === 1 ? "image" : "images"} removed`
+      : outcome.status === ImageCleanupSkipped
+        ? "Skipped"
+        : "Failed";
+  return (
+    <span className="block min-w-[15ch] max-w-[24ch] whitespace-normal [overflow-wrap:anywhere]">
+      <span className="block">{status}</span>
+      {outcome.reason && (
+        <span className="block text-meta text-muted-foreground">{outcome.reason}</span>
+      )}
+      {outcome.status !== ImageCleanupCompleted && outcome.removed > 0 && (
+        <span className="block text-meta text-muted-foreground">
+          {outcome.removed} removed before this
+        </span>
+      )}
+      <time dateTime={outcome.at} className="block text-meta text-muted-foreground">
+        {formatLocalDateTime(outcome.at)}
+      </time>
+    </span>
   );
 }
 
@@ -92,7 +176,7 @@ function Health({ nodes, stale }: { nodes: NodeListItem[]; stale?: number }) {
   );
 }
 
-function NodeRow({ node }: { node: NodeListItem }) {
+function NodeRow({ node, cleanup }: { node: NodeListItem; cleanup?: ImageCleanupOutcome }) {
   const host = node.host;
   const level = node.status.level;
   const id = encodeURIComponent(node.id);
@@ -202,6 +286,10 @@ function NodeRow({ node }: { node: NodeListItem }) {
         >
           Images
         </Link>
+      </Td>
+      <Td>
+        <span className="block text-muted-foreground sm:hidden">Last image cleanup</span>
+        <LastImageCleanup outcome={cleanup} />
       </Td>
     </tr>
   );

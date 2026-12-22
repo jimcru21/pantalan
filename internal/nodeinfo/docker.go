@@ -192,10 +192,11 @@ func (d *Docker) RunningContainers(ctx context.Context, label, value string) ([]
 
 // Image is one entry of GET /images/json.
 type Image struct {
-	ID       string `json:"Id"`
-	RepoTags []string
-	Size     int64
-	Created  int64 // Unix seconds
+	ID          string `json:"Id"`
+	RepoTags    []string
+	RepoDigests []string
+	Size        int64
+	Created     int64 // Unix seconds
 }
 
 // Images lists the images, through the apiVersion a Summary negotiated.

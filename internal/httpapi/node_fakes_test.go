@@ -157,14 +157,26 @@ func (d *fakeDocker) ReadLocalImages(context.Context) (service.DockerInventory, 
 	if d.listErr != nil {
 		return service.DockerInventory{}, d.listErr
 	}
-	out := service.DockerInventory{Used: map[string]bool{}}
+	out := service.DockerInventory{Used: map[string]bool{}, ContainerImages: map[string]string{}}
 	for _, image := range d.images {
-		out.Images = append(out.Images, service.DockerImage{ID: image.ID, RepoTags: image.RepoTags, Size: image.Size})
+		out.Images = append(out.Images, service.DockerImage{ID: image.ID, RepoTags: image.RepoTags, RepoDigests: image.RepoDigests, Size: image.Size})
 	}
 	for _, c := range d.summary.Containers {
 		out.Used[c.ImageID] = true
+		out.ContainerImages[c.ID] = c.ImageID
 	}
 	return out, nil
+}
+
+func (d *fakeDocker) ContainerImageID(_ context.Context, container string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, c := range d.summary.Containers {
+		if c.ID == container {
+			return c.ImageID, nil
+		}
+	}
+	return "", domain.ErrNotFound
 }
 
 func (d *fakeDocker) RemoveLocalImage(_ context.Context, id string) error {

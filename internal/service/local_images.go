@@ -17,8 +17,9 @@ import (
 // DockerInventory is what one engine reports about its images and the
 // immutable image IDs referenced by containers in any state.
 type DockerInventory struct {
-	Images []DockerImage
-	Used   map[string]bool
+	Images          []DockerImage
+	Used            map[string]bool
+	ContainerImages map[string]string // exact container ID -> immutable image ID
 }
 
 type DockerImage struct {
@@ -30,6 +31,7 @@ type DockerImage struct {
 
 type ImageDocker interface {
 	ReadLocalImages(context.Context) (DockerInventory, error)
+	ContainerImageID(context.Context, string) (string, error)
 	RemoveLocalImage(context.Context, string) error
 }
 
@@ -65,6 +67,11 @@ func (d linkedImageEngine) ReadLocalImages(ctx context.Context) (DockerInventory
 	return out, d.linkError(err)
 }
 
+func (d linkedImageEngine) ContainerImageID(ctx context.Context, container string) (string, error) {
+	id, err := d.ImageDocker.ContainerImageID(ctx, container)
+	return id, d.linkError(err)
+}
+
 func (d linkedImageEngine) RemoveLocalImage(ctx context.Context, id string) error {
 	return d.linkError(d.ImageDocker.RemoveLocalImage(ctx, id))
 }
@@ -98,18 +105,18 @@ func (s *NodeService) LocalImages(ctx context.Context, appNodes *AppNodes, linke
 	if err != nil {
 		return domain.LocalImageInventory{}, imageEngineError(n, err)
 	}
-	images, err := s.localImages(ctx, docker, id)
+	images, _, err := s.localImages(ctx, docker, id)
 	if err != nil {
 		return domain.LocalImageInventory{}, imageEngineError(n, err)
 	}
 	return domain.LocalImageInventory{NodeName: n.Name, Images: images}, nil
 }
 
-func (s *NodeService) localImages(ctx context.Context, docker ImageDocker, id string) ([]domain.LocalImage, error) {
+func (s *NodeService) localImages(ctx context.Context, docker ImageDocker, id string) ([]domain.LocalImage, DockerInventory, error) {
 	needed := s.turns.neededImages(id)
 	snapshot, err := docker.ReadLocalImages(ctx)
 	if err != nil {
-		return nil, err
+		return nil, DockerInventory{}, err
 	}
 	if current := s.turns.neededImages(id); needed == nil {
 		needed = current
@@ -143,7 +150,7 @@ func (s *NodeService) localImages(ctx context.Context, docker ImageDocker, id st
 		images[i].Tags = slices.Compact(images[i].Tags)
 	}
 	slices.SortFunc(images, func(a, b domain.LocalImage) int { return strings.Compare(a.ID, b.ID) })
-	return images, nil
+	return images, snapshot, nil
 }
 
 var (
@@ -156,8 +163,8 @@ var (
 
 // DeleteLocalImage rechecks the confirmation and usage on one engine while
 // holding its Node turn. An optional check revalidates the caller's policy
-// against the current image before deletion; it must not acquire that turn.
-func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage) error) error {
+// against the current image and Docker evidence before deletion; it must not acquire that turn.
+func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage, DockerInventory) error) error {
 	if !fullLocalImageID.MatchString(imageID) {
 		return domain.InvalidField("image", "enter the full image ID from the inventory")
 	}
@@ -177,7 +184,7 @@ func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, 
 	if err != nil {
 		return imageEngineError(n, err)
 	}
-	images, err := s.localImages(ctx, docker, n.ID)
+	images, snapshot, err := s.localImages(ctx, docker, n.ID)
 	if err != nil {
 		return imageEngineError(n, err)
 	}
@@ -195,7 +202,7 @@ func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, 
 		return fmt.Errorf("%w: needed by a Deployment; try again when it finishes", ErrLocalImageInUse)
 	}
 	if check != nil {
-		if err := check(image); err != nil {
+		if err := check(image, snapshot); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import { retryUnlessAnswered } from "@/api/apps";
 import type {
   DockerProtectionChange,
   Firewall,
+  ImageCleanup,
   LocalImageInventory,
   Node,
   NodeCapacity,
@@ -21,6 +22,7 @@ import type {
   NodeListItem,
   NodeSettings,
   NodeUsage,
+  SetImageCleanup,
   SetNodePublicIP,
 } from "@/api/generated/httpapi";
 import { nodePaths } from "@/api/paths";
@@ -86,6 +88,34 @@ export function useNodeDetail(nodeId: string) {
       retry: false,
     }),
   );
+}
+
+const imageCleanupKey = ["image-cleanup"];
+
+export function useImageCleanup() {
+  return useKeptError(
+    useQuery({
+      queryKey: imageCleanupKey,
+      queryFn: ({ signal }) => request<ImageCleanup>(nodePaths.imageCleanup, { signal }),
+      refetchInterval: 5_000,
+      retry: false,
+    }),
+  );
+}
+
+export function useSetImageCleanup() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) =>
+      request<ImageCleanup>(nodePaths.imageCleanup, {
+        method: "PUT",
+        json: { enabled } satisfies SetImageCleanup,
+      }),
+    onSuccess: async (state) => {
+      await client.cancelQueries({ queryKey: imageCleanupKey });
+      client.setQueryData(imageCleanupKey, state);
+    },
+  });
 }
 
 const nodeImagesKey = (nodeId: string) => ["nodes", nodeId, "images"] as const;

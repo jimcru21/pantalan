@@ -604,6 +604,14 @@ it. It can't be removed: `NodeService.Remove` refuses it with a 409.
   stale, the image is in use, the Node is busy or Docker refuses with
   a conflict, 503 if the Node can't be reached, and 502 for other Docker
   errors. Never forces deletion, follows a tag, or prunes parents.
+- `GET /api/v1/nodes/image-cleanup`: reads `enabled` and `outcomes`,
+  keyed by Node ID. Each outcome has `at`, `status` (`completed`,
+  `skipped`, or `failed`), `removed`, and a `reason` if applicable. A
+  Node without an attempt has no outcome.
+- `PUT /api/v1/nodes/image-cleanup`: sets the
+  [automatic Local image cleanup](administration.md#local-images)
+  switch (`{"enabled": true}` or `{"enabled": false}`) and returns the
+  same response as GET.
 - `PUT /api/v1/nodes/{id}`: renames any Node (`{"name": ...}`), and
   changes nothing else; 409 on `name` when another Node has it without
   regard to case, 400 when it is empty once trimmed.

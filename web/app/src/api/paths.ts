@@ -24,6 +24,7 @@ export const nodePaths = {
   node,
   /** GET the selected Node's Local images. */
   images: (nodeId: string) => `${node(nodeId)}/images`,
+  imageCleanup: `${nodes}/image-cleanup`,
   /** DELETE one Local image by its immutable ID. */
   image: (nodeId: string, imageId: string) =>
     `${node(nodeId)}/images/${encodeURIComponent(imageId)}`,

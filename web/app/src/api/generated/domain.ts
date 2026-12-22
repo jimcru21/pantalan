@@ -996,6 +996,26 @@ export interface LocalImageInventory {
   node_name: string;
   images: LocalImage[];
 }
+export type ImageCleanupStatus = string;
+export const ImageCleanupCompleted: ImageCleanupStatus = "completed";
+export const ImageCleanupSkipped: ImageCleanupStatus = "skipped";
+export const ImageCleanupFailed: ImageCleanupStatus = "failed";
+/**
+ * ImageCleanupOutcome is the latest scheduled attempt on one Node.
+ */
+export interface ImageCleanupOutcome {
+  at: string /* RFC 3339 */;
+  status: ImageCleanupStatus;
+  reason?: string;
+  removed: number /* int */;
+}
+/**
+ * ImageCleanup is the shared policy and the latest outcome for each Node.
+ */
+export interface ImageCleanup {
+  enabled: boolean;
+  outcomes: { [key: string]: ImageCleanupOutcome};
+}
 
 //////////
 // source: node.go
@@ -1155,6 +1175,10 @@ export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed"
  * none.
  */
 export const NotificationUpgradeFailed: NotificationKind = "upgrade_failed";
+/**
+ * NotificationImageCleanupFailed is a scheduled Local image cleanup failure on a reachable Node.
+ */
+export const NotificationImageCleanupFailed: NotificationKind = "image_cleanup_failed";
 /**
  * NotificationSubject is what a Notification is about, as it was named
  * when the Notification was recorded: the thing may since be renamed or

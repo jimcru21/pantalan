@@ -1,4 +1,5 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { createAgent } from "@ui-sdk/react/agent";
 import { focusManager } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { Notification } from "@/api/generated/domain";
@@ -14,6 +15,64 @@ const nodesApi = (nodes: NodeListItem[] = [anAppNode()]) => ({
 });
 
 describe("the Nodes page", () => {
+  it("saves the shared cleanup switch and shows each Node's last outcome", async () => {
+    const path = "/api/v1/nodes/image-cleanup";
+    const at = "2026-12-22T03:04:05Z";
+    const outcomes = {
+      node: { at, status: "completed", removed: 1 },
+      a1: { at, status: "skipped", reason: "The Node is busy", removed: 0 },
+      b1: { at, status: "failed", reason: "Docker inspection failed", removed: 0 },
+    };
+    let enabled = false;
+    const { user, reload } = renderApp("/nodes", {
+      api: {
+        ...nodesApi([
+          anAppNode(),
+          anAddedNode({ id: "a1", name: "extra-app", role: "app" }),
+          anAddedNode(),
+        ]),
+        [`GET ${path}`]: () => json({ enabled, outcomes }),
+        [`PUT ${path}`]: async (request) => {
+          enabled = (await request.json()).enabled;
+          return json({ enabled, outcomes });
+        },
+      },
+    });
+
+    const label = "Automatic Local image cleanup";
+    const control = await screen.findByRole("switch", { name: label });
+    expect(control).not.toBeChecked();
+    expect(control).toHaveAccessibleDescription(/seven days/);
+    let approve = false;
+    const agent = createAgent({ allow: (step) => !step.confirm || approve });
+    expect(agent.snapshot().some((entry) => entry.label === label && !entry.offPage)).toBe(true);
+    expect(
+      (await agent.act({ steps: [{ ref: label, action: "setChecked", args: [true] }] })).ok,
+    ).toBe(false);
+    expect(enabled).toBe(false);
+
+    control.focus();
+    await user.keyboard(" ");
+    await waitFor(() => expect(control).toBeChecked());
+    reload();
+    expect(await screen.findByRole("switch", { name: label })).toBeChecked();
+
+    const table = await screen.findByRole("table", { name: "Nodes" });
+    const [first, app, build] = within(table).getAllByRole("row").slice(1);
+    expect(first).toHaveTextContent("1 image removed");
+    expect(first?.querySelector("time")).toHaveAttribute("datetime", at);
+    expect(app).toHaveTextContent("Skipped");
+    expect(app).toHaveTextContent("The Node is busy");
+    expect(build).toHaveTextContent("Failed");
+    expect(build).toHaveTextContent("Docker inspection failed");
+
+    approve = true;
+    expect(
+      (await agent.act({ steps: [{ ref: label, action: "setChecked", args: [false] }] })).ok,
+    ).toBe(true);
+    await waitFor(() => expect(screen.getByRole("switch", { name: label })).not.toBeChecked());
+  });
+
   it("opens the selected Node's Local images and shows all tags, sizes and blocking reasons", async () => {
     const id = `sha256:${"a".repeat(64)}`;
     const { user } = renderApp("/nodes", {
@@ -171,6 +230,7 @@ describe("the Nodes page", () => {
       "Memory 75%6.0 of 8.0 GiB",
       "Disks25.0 GiB free of 100.0 GiB on /var/lib/docker30.0 GiB free of 40.0 GiB on /",
       "Images",
+      "Last image cleanup—",
     ]);
     expect(within(rows[0]!).queryByRole("button")).not.toBeInTheDocument();
     expect(within(rows[0]!).getByRole("link", { name: "node-1" })).toHaveAttribute("href", "/");
@@ -253,6 +313,7 @@ describe("the Nodes page", () => {
       "Memory 25%1.0 of 4.0 GiB",
       "Disks5.0 GiB free of 100.0 GiB on /",
       "Images",
+      "Last image cleanup—",
     ]);
     expect(unreachable).toHaveTextContent(
       "Pantalan can't read this Node.Its Node agent isn't connected",

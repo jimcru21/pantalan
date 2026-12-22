@@ -22,9 +22,10 @@ import (
 )
 
 type DeployerDeps struct {
-	Apps        AppRepository
-	Deployments DeploymentRepository
-	Source      SourceFetcher
+	Apps             AppRepository
+	Deployments      DeploymentRepository
+	RecordLocalImage func(context.Context, domain.Deployment) error
+	Source           SourceFetcher
 	// GitHub mints the token a github.com repo is fetched with, when a
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
@@ -360,6 +361,11 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 		return fmt.Errorf("start container: %w", err)
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
+	if d.deps.RecordLocalImage != nil {
+		if err := d.deps.RecordLocalImage(ctx, *dep); err != nil && ctx.Err() == nil {
+			d.deps.Log.Warn("record Local image ownership", "node", dep.NodeID, "deployment", dep.ID, "err", err)
+		}
+	}
 	return d.healthy(ctx, rt, app.ID, *dep, logs)
 }
 

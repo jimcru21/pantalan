@@ -40,6 +40,7 @@ type Store interface {
 	service.DashboardDomainSettings
 	service.CloudflareConnections
 	service.BackupDestinations
+	service.ImageCleanupStore
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -318,25 +319,27 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			buildNodeRegistry.Close()
 		}
 	}()
+	imageCleanup := service.NewImageCleanupService(store, nodes, appNodes, e.LinkedImages, notifications, log, e.Now)
 	deployer := service.NewDeployer(service.DeployerDeps{
-		Apps:          store,
-		Deployments:   store,
-		Source:        e.Source,
-		GitHub:        github,
-		Builders:      nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
-		Runtime:       runtime,
-		AppNodes:      appNodes,
-		Private:       private,
-		Nodes:         nodes,
-		Turns:         turns,
-		Serving:       serving,
-		Scheduler:     e.Queue,
-		Projects:      store,
-		Notifications: notifications,
-		DataDir:       e.DataDir,
-		Log:           log,
-		After:         e.SettleAfter,
-		BuildLimit:    e.BuildLimit,
+		Apps:             store,
+		Deployments:      store,
+		RecordLocalImage: imageCleanup.RecordStarted,
+		Source:           e.Source,
+		GitHub:           github,
+		Builders:         nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
+		Runtime:          runtime,
+		AppNodes:         appNodes,
+		Private:          private,
+		Nodes:            nodes,
+		Turns:            turns,
+		Serving:          serving,
+		Scheduler:        e.Queue,
+		Projects:         store,
+		Notifications:    notifications,
+		DataDir:          e.DataDir,
+		Log:              log,
+		After:            e.SettleAfter,
+		BuildLimit:       e.BuildLimit,
 	})
 	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Relays: e.AdminRelays, Log: log, Now: e.Now})
 	if e.AdminSocket != nil {
@@ -427,9 +430,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return d.Runtime.NodeTotals(ctx)
 	})
 	deps := httpapi.Deps{
-		Apps:     r.Apps,
-		Projects: service.NewProjectService(store, store, store, appNodes, adminTools),
-		Nodes:    r.Nodes,
+		Apps:         r.Apps,
+		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),
+		Nodes:        r.Nodes,
+		ImageCleanup: imageCleanup,
 		LocalImages: func(ctx context.Context, id string) (domain.LocalImageInventory, error) {
 			return nodes.LocalImages(ctx, appNodes, e.LinkedImages, id)
 		},
@@ -471,7 +475,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 
 	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Log: log, Now: e.Now}
 	for _, run := range []func(){
-		func() { daily(ctx, e.DailyTicks, log, certificates, admins) },
+		func() { daily(ctx, e.DailyTicks, log, certificates, admins, imageCleanup) },
 		func() { nodes.RunRefreshes(ctx, e.RefreshTicks, e.Now, log) },
 		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
@@ -526,12 +530,18 @@ func listenOwnerOnly(path string) (net.Listener, error) {
 }
 
 // daily runs the daily maintenance on each tick until ctx ends.
-func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService) {
+func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certificates *service.CertificateService, admins *service.AdminService, imageCleanup *service.ImageCleanupService) {
 	for {
 		select {
-		case <-ticks:
+		case _, ok := <-ticks:
+			if !ok {
+				return
+			}
+			var work sync.WaitGroup
+			work.Go(func() { imageCleanup.Run(ctx) })
 			certificates.CheckExpiry(ctx)
 			pruneSessions(ctx, log, admins)
+			work.Wait()
 		case <-ctx.Done():
 			return
 		}
