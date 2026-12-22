@@ -73,7 +73,7 @@ const useTab = () => useOutletContext<AppTab>();
  * An App's page, addressed by its ID (names aren't unique): a header band
  * with its status, its Domain, what's live and Deploy, then its tabs, each
  * at its own address under the App's, ordered by use: Overview,
- * Deployments, Logs, Usage, Env vars, Domains, Volumes and Settings.
+ * Env vars, Deployments, Logs, Usage, Domains, Volumes and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
@@ -310,10 +310,10 @@ function appTabs(appId: string, app?: App, deployments?: AppDeployments): Tab[] 
   return [
     [base, "Overview"],
     // null: the count is still loading, and its place is held.
+    [`${base}/env`, "Env vars", app ? app.env_names.length : null],
     [`${base}/deployments`, "Deployments", deployments?.total ?? null],
     [`${base}/logs`, "Logs"],
     [`${base}/usage`, "Usage"],
-    [`${base}/env`, "Env vars", app ? app.env_names.length : null],
     [`${base}/domains`, "Domains", app ? app.domains.length : null],
     [`${base}/volumes`, "Volumes", app ? app.volumes.length : null],
     [`${base}/settings`, "Settings"],

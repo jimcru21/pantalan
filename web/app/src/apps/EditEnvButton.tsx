@@ -93,8 +93,8 @@ function EnvEditor({
   reachable: (edit: Edit) => ReactNode;
   close: () => void;
 }) {
-  const [text, setText] = useState(initial);
-  const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState({ text: initial, saved: false });
+  const { text, saved } = draft;
   // Values stay hidden until asked for: someone may be watching the screen.
   const [shown, setShown] = useState(initial === "");
   const save = useSaveEnv(appId);
@@ -104,12 +104,16 @@ function EnvEditor({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    setSaved(false);
+    if (save.isPending) return;
+    const submitted = { text, saved: false };
+    setDraft(submitted);
     save
-      .mutateAsync(text)
+      .mutateAsync(submitted.text)
       .then((stored) => {
-        setText(stored.env); // what the App holds now: comments aren't kept
-        setSaved(true);
+        // Only replace the submitted draft; typing or a database insertion may have changed it.
+        setDraft((current) =>
+          current === submitted ? { text: stored.env, saved: true } : current,
+        );
       })
       .catch((err: unknown) => {
         // The error shows beside the values, so they show too.
@@ -155,18 +159,17 @@ function EnvEditor({
               spellCheck={false}
               wrap="off"
               value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setSaved(false);
-              }}
+              onChange={(e) => setDraft({ text: e.target.value, saved: false })}
             />
           )}
         </Field>
       )}
-      {reachable((change) => {
-        setText(change);
-        setSaved(false);
-      })}
+      {reachable((change) => setDraft((current) => ({ text: change(current.text), saved: false })))}
+      {save.isSuccess && !saved && (
+        <p role="status" className="m-0 text-meta">
+          You have unsaved edits.
+        </p>
+      )}
       {saved && (
         <div
           role="status"

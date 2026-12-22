@@ -614,11 +614,43 @@ describe("fixing a failed Deployment", () => {
     expect(window.location.pathname).toBe("/apps/app7");
   });
 
+  it("leaves settings and deployments unchanged if Volume deletion is cancelled", async () => {
+    const sent = { order: [] as string[] };
+    const pending = {
+      ...app,
+      volumes: [{ id: "v1", path: "/uploads", removed: true, created_at: app.created_at }],
+    };
+    const { user } = renderApp("/apps/app7", {
+      api: {
+        ...appPageApi(pending, [failed]),
+        ...projectsListApi([aProject()]),
+        ...noConnections,
+        ...fixing(sent),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Change the port" }));
+    const editor = screen.getByRole("dialog", { name: "Edit shop" });
+    const port = await within(editor).findByLabelText("Port");
+    await user.clear(port);
+    await user.type(port, "8080");
+    await user.click(within(editor).getByRole("button", { name: "Save and deploy" }));
+
+    const prompt = await screen.findByRole("dialog", { name: "Deploy and delete Volume files?" });
+    expect(within(prompt).getByText("/uploads")).toBeVisible();
+    await user.click(within(prompt).getByRole("button", { name: "Cancel" }));
+
+    expect(sent.order).toEqual([]);
+    expect(editor).toHaveAttribute("open");
+    expect(port).toHaveValue("8080");
+  });
+
   it("opens the same dialog from the Overview's needs-attention block", async () => {
     const sent = { order: [] as string[], body: undefined as unknown };
     const { user } = renderApp("/", {
       api: {
         ...overviewApi(),
+        ...appPageApi(app, [failed]),
         ...projectsListApi([aProject()], [anAppListItem({ ...app, latest_deployment: failed })]),
         ...noConnections,
         ...fixing(sent),

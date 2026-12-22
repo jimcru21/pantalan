@@ -3,6 +3,7 @@ import { useDeploy } from "@/api/deployments";
 import type { App } from "@/api/generated/domain";
 import { valuesOf } from "@/apps/AppFields";
 import { AppForm } from "@/apps/AppForm";
+import { useVolumeDeletionGuard } from "@/apps/useVolumeDeletionGuard";
 import { Dialog } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 
@@ -14,43 +15,44 @@ import { buttonClass } from "@/components/form";
  * edited in place on the App's Settings tab.
  */
 export function EditAppButton({ app, fix }: { app: App; fix: { label: string; failure: string } }) {
-  const update = useUpdateApp(app.id);
-  const deploy = useDeploy(app.id);
-
   return (
-    <Dialog
-      label={fix.label}
-      openerClass={buttonClass.small}
-      width="lg"
-      lazy
-      onOpen={() => {
-        update.reset();
-        deploy.reset();
-      }}
-    >
+    <Dialog label={fix.label} openerClass={buttonClass.small} width="lg" lazy>
       {({ titleId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
             Edit {app.name}
           </h2>
-          <AppForm
-            bare
-            movable
-            initial={valuesOf(app)}
-            submitLabel="Save and deploy"
-            onCancel={close}
-            note={`The newest Deployment failed: ${fix.failure} Saving starts a new Deployment.`}
-            onSubmit={(settings) =>
-              update
-                .mutateAsync(settings)
-                .then(() => deploy.mutateAsync({}))
-                .then(() => close())
-            }
-            error={update.error ?? deploy.error}
-            pending={update.isPending || deploy.isPending}
-          />
+          <RecoveryForm app={app} failure={fix.failure} close={close} />
         </div>
       )}
     </Dialog>
+  );
+}
+
+function RecoveryForm({ app, failure, close }: { app: App; failure: string; close: () => void }) {
+  const update = useUpdateApp(app.id);
+  const deploy = useDeploy(app.id);
+  const guard = useVolumeDeletionGuard(app.id);
+
+  return (
+    <>
+      {guard.notice}
+      <AppForm
+        bare
+        movable
+        initial={valuesOf(app)}
+        submitLabel="Save and deploy"
+        onCancel={close}
+        note={`The newest Deployment failed: ${failure} Saving starts a new Deployment.`}
+        onSubmit={async (settings) => {
+          if (!(await guard.confirm())) return;
+          await update.mutateAsync(settings);
+          await deploy.mutateAsync({});
+          close();
+        }}
+        error={update.error ?? deploy.error}
+        pending={guard.checking || update.isPending || deploy.isPending}
+      />
+    </>
   );
 }

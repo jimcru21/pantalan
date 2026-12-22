@@ -31,6 +31,30 @@ const bad = aDeployment({
 const redeployButton = () => screen.findByRole("button", { name: "Redeploy this commit" });
 
 describe("Redeploy this commit", () => {
+  it("requires confirmation before redeploying with a pending Volume removal", async () => {
+    const server = deploymentsServer(
+      {
+        ...app,
+        volumes: [{ id: "v1", path: "/uploads", removed: true, created_at: app.created_at }],
+      },
+      [good, bad],
+    );
+    const { user, calls } = renderApp("/apps/app7/deployments/dep-good", { api: server.api });
+
+    await user.click(await redeployButton());
+    const prompt = within(
+      await screen.findByRole("dialog", { name: "Deploy and delete Volume files?" }),
+    );
+    expect(prompt.getByText("/uploads")).toBeVisible();
+    expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
+    await user.click(prompt.getByRole("button", { name: "Deploy and delete files" }));
+
+    expect(await screen.findByRole("heading", { name: "Deployment dep-1" })).toBeVisible();
+    expect(calls.filter(({ method }) => method === "POST").map(({ path }) => path)).toEqual([
+      "/api/v1/apps/app7/deployments/dep-good/redeploy",
+    ]);
+  });
+
   it("starts a new Deployment of the earlier commit and lands on its page", async () => {
     const server = deploymentsServer(app, [good, bad]);
     const { user, calls } = renderApp("/apps/app7/deployments/dep-good", { api: server.api });

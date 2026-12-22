@@ -16,6 +16,13 @@ a minor release may break the API.
   to remove verified Pantalan-managed Local images observed unused for at
   least seven days and see each Node's last cleanup result.
 
+### Fixed
+
+- The Dashboard asks for confirmation before starting a Deployment when
+  Volume files are pending deletion, and links to Volumes to undo removals.
+- The env vars editor keeps changes made while an earlier save is in
+  progress and marks those changes as unsaved.
+
 ## [0.15.0] - 2026-12-21
 
 Choose an App Node for each App and Database independently. Workloads in

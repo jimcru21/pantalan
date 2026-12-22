@@ -42,6 +42,71 @@ function currentStep() {
 }
 
 describe("the Deploy button", () => {
+  it.each(["Deploy", "Deploy without cache"])(
+    "%s checks fresh Volume removals and waits for confirmation",
+    async (label) => {
+      const server = deploymentsServer(app, [live]);
+      const { user, calls } = renderApp("/apps/app7/deployments", { api: server.api });
+      const deploy = await screen.findByRole("button", { name: label });
+      const volume = { id: "v1", path: "/uploads", created_at: app.created_at };
+      server.api[`GET ${appPath}`] = () =>
+        json(
+          appWithDeployments(
+            {
+              ...app,
+              volumes: [
+                { ...volume, removed: true },
+                { ...volume, id: "v2", path: "/keep", removed: false },
+              ],
+            },
+            [live],
+          ),
+        );
+
+      await user.click(deploy);
+      const prompt = within(
+        await screen.findByRole("dialog", { name: "Deploy and delete Volume files?" }),
+      );
+      expect(prompt.getByText("/uploads")).toBeVisible();
+      expect(prompt.queryByText("/keep")).not.toBeInTheDocument();
+      expect(prompt.getByRole("link", { name: "Review Volumes" })).toHaveAttribute(
+        "href",
+        "/apps/app7/volumes",
+      );
+      const cancel = prompt.getByRole("button", { name: "Cancel" });
+      expect(cancel).toHaveFocus();
+      await user.click(cancel);
+      expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
+
+      await user.click(deploy);
+      const confirm = await screen.findByRole("button", { name: "Deploy and delete files" });
+      expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
+      await user.click(confirm);
+
+      await waitFor(() => expect(calls.filter(({ method }) => method === "POST")).toHaveLength(1));
+      const post = calls.find(({ method }) => method === "POST")!;
+      expect(post.path).toBe(historyPath);
+      if (label === "Deploy without cache") {
+        await expect(post.request.json()).resolves.toEqual({ no_cache: true });
+      } else {
+        await expect(post.request.text()).resolves.toBe("");
+      }
+    },
+  );
+
+  it("does not deploy when pending Volume removals cannot be checked", async () => {
+    const server = deploymentsServer(app, [live]);
+    const { user, calls } = renderApp("/apps/app7", { api: server.api });
+    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    server.api[`GET ${appPath}`] = () => json({ error: "storage unavailable" }, { status: 500 });
+
+    await user.click(deploy);
+
+    expect(await screen.findByText(/Couldn't check for pending Volume deletions/)).toBeVisible();
+    expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
+    expect(deploy).toBeEnabled();
+  });
+
   it("queues a Git Deployment without cache and leaves ordinary Deploy available", async () => {
     const server = deploymentsServer(app, [live]);
     const { user, calls } = renderApp("/apps/app7", { api: server.api });

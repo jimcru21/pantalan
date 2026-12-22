@@ -129,7 +129,9 @@ export function Modal({
       ref={setDialog}
       aria-labelledby={titleId}
       aria-describedby={described ? descriptionId : undefined}
-      onClose={onClose}
+      onClose={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
       className={cn(
         // whitespace-normal: a dialog opened from a table Cell would inherit its nowrap.
         "m-auto rounded-md border bg-card p-0 whitespace-normal text-foreground shadow-dialog backdrop:bg-black/40",

@@ -27,7 +27,7 @@ const envText = "DATABASE_URL=postgres://db/shop\nSTRIPE_KEY=sk_live_secret\n";
  * them). The App list, which the editor asks for, holds app7 alone, and
  * its Project has no Databases.
  */
-function envApi(initial = envText, put?: (body: AppEnv) => Response) {
+function envApi(initial = envText, put?: (body: AppEnv) => Response | Promise<Response>) {
   let stored = initial;
   const sent: AppEnv[] = [];
   return {
@@ -456,7 +456,8 @@ describe("the env editor", () => {
     await waitFor(() =>
       expect((editor as HTMLTextAreaElement).value).toContain("MAIN_DB_NAME=app"),
     );
-    expect(d.queryByRole("status")).not.toBeInTheDocument();
+    expect(d.getByRole("status")).toHaveTextContent("You have unsaved edits.");
+    expect(d.queryByRole("button", { name: "Deploy" })).not.toBeInTheDocument();
   });
 
   it("prefixes all six names with the Internal name when one of them is already defined", async () => {
@@ -611,6 +612,29 @@ describe("the env editor", () => {
     expect(editor).toHaveValue(envText + "oops");
     expect(env.sent).toEqual([{ env: envText + "oops" }]);
     expect(d.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("keeps edits made during a save and submits them on the next save", async () => {
+    const first = Promise.withResolvers<Response>();
+    let submits = 0;
+    const env = envApi(envText, (body) => (++submits === 1 ? first.promise : json(body)));
+    const { user, dialog } = await openEnv({ ...appPageApi(app, []), ...env.api });
+    const d = within(dialog);
+    const editor = await showValues(dialog, user);
+    const save = d.getByRole("button", { name: "Save" });
+
+    await user.click(save);
+    await waitFor(() => expect(env.sent).toEqual([{ env: envText }]));
+    await user.type(editor, "NEW_KEY=next{Enter}");
+    first.resolve(json<AppEnv>({ env: envText }));
+
+    expect(await d.findByRole("status")).toHaveTextContent("You have unsaved edits.");
+    expect(editor).toHaveValue(`${envText}NEW_KEY=next\n`);
+    expect(d.queryByRole("button", { name: "Deploy" })).not.toBeInTheDocument();
+
+    await user.click(save);
+    await d.findByText(/Saved.*take effect/);
+    expect(env.sent).toEqual([{ env: envText }, { env: `${envText}NEW_KEY=next\n` }]);
   });
 
   it("saves, says it takes effect on the next Deployment and offers to deploy", async () => {
