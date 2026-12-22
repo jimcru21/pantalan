@@ -1,10 +1,11 @@
 package httpapi_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strings"
 	"sync"
@@ -415,7 +416,10 @@ var theRangeOfBoth = []string{"ufw allow 6000:6010/tcp", "ufw allow 6000:6010/ud
 func TestAChangeGoesOnWhenItsRequestDrops(t *testing.T) {
 	everyNode(t, func(t *testing.T, s *seam, id string, ufw *fakeUFW) {
 		began, release := ufw.holdChanges(t)
-		ctx, drop := context.WithCancel(t.Context())
+		conn := make(chan net.Conn, 1)
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+			GotConn: func(info httptrace.GotConnInfo) { conn <- info.Conn },
+		})
 		done := make(chan error)
 		go func() {
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, s.srv.URL+"/api/v1/nodes/"+id+"/firewall/rules", strings.NewReader(aRangeOfBoth))
@@ -427,9 +431,12 @@ func TestAChangeGoesOnWhenItsRequestDrops(t *testing.T) {
 			done <- err
 		}()
 		<-began
-		drop()
-		if err := <-done; err == nil {
-			t.Fatal("the request was answered, want it dropped")
+		// Close the connection itself so the server can't race cancellation with an error response.
+		if err := (<-conn).Close(); err != nil {
+			t.Fatalf("drop the request: %v", err)
+		}
+		if err := <-done; !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("the dropped request returned %v, want a closed connection error", err)
 		}
 		time.Sleep(50 * time.Millisecond) // for the drop to reach the Node
 		release()
