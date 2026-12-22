@@ -21,6 +21,7 @@ import {
   inputClass,
 } from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 export const protocols: Record<string, string> = {
@@ -258,7 +259,7 @@ function SSHWarning({ children }: { children: ReactNode }) {
   );
 }
 
-/** Opens a Required port no rule opens, at once: to anyone, over TCP. */
+/** Reviews an explicit TCP allow rule before adding it. */
 export function OpenRequiredPortButton({
   nodeId,
   required,
@@ -269,25 +270,58 @@ export function OpenRequiredPortButton({
   const open = useOpenPort(nodeId);
   // Open though no rule opens it: ufw's default lets it in.
   const label = required.open ? "Add explicit allow" : "Allow TCP from anyone";
+  const port = <span className="font-mono text-code">{required.port}</span>;
   return (
-    <>
-      <button
-        type="button"
-        disabled={open.isPending}
-        onClick={() => open.mutate({ port: String(required.port), protocol: FirewallTCP })}
-        aria-label={`${label} for port ${required.port}`}
-        className={cn(buttonClass.small, "@max-[36rem]:min-h-11")}
-      >
-        {open.isPending && <Spinner />}
-        {label}
-      </button>
-      {open.error && (
-        <p role="alert" className="m-0 mt-1.5 text-destructive">
-          Couldn't open port <span className="font-mono text-code">{required.port}</span>:{" "}
-          {open.error.message}
-        </p>
+    <Dialog
+      label={label}
+      openerLabel={`${label} for port ${required.port}`}
+      openerClass={cn(buttonClass.small, "@max-[36rem]:min-h-11")}
+      openerDisabled={open.isPending}
+      onOpen={open.reset}
+      width="sm"
+      lazy
+      described
+    >
+      {({ titleId, descriptionId, close }) => (
+        <div className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-sm font-semibold">
+            Add a Firewall rule for port {port}?
+          </h2>
+          <div id={descriptionId} className="grid gap-2 text-meta">
+            <p className="m-0">
+              When the Firewall is on, this rule allows TCP to port {port} from any source.
+            </p>
+            <p className="m-0">
+              {required.open
+                ? "The default policy already allows this traffic. This rule makes the allowance explicit."
+                : "This allows more than a rule limited to specific source addresses. It doesn’t test whether outside connections work."}
+            </p>
+          </div>
+          {open.error && (
+            <FormAlert>
+              Couldn’t open port {port}: {open.error.message}
+            </FormAlert>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="secondary" onClick={close}>
+              {open.isPending ? "Close" : "Cancel"}
+            </Button>
+            <Button
+              disabled={open.isPending}
+              data-agent-confirm={`Adds a Firewall rule allowing TCP to port ${required.port} from any source.`}
+              onClick={() =>
+                open.mutate(
+                  { port: String(required.port), protocol: FirewallTCP },
+                  { onSuccess: close },
+                )
+              }
+            >
+              {open.isPending && <Spinner />}Add TCP allow rule
+            </Button>
+          </div>
+        </div>
       )}
-    </>
+    </Dialog>
   );
 }
 

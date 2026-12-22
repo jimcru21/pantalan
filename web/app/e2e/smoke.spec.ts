@@ -25,12 +25,37 @@ test("shows SSH protection separately from the Firewall", async ({ page, admin }
   await page.getByLabel("Username").fill(admin.username);
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.getByRole("link", { name: "Security" }).click();
+  const tabs = page.getByRole("navigation", { name: "Security" });
+  const firewall = tabs.getByRole("link", { name: "Firewall" });
+  const ssh = tabs.getByRole("link", { name: "SSH" });
+  await expect(firewall).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("region", { name: "Firewall", exact: true })).toBeVisible();
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(firewall).toBeInViewport({ ratio: 1 });
+  await expect(ssh).toBeInViewport({ ratio: 1 });
+  await ssh.press("Enter");
+  await expect(page).toHaveURL("/security/ssh");
+  await expect(ssh).toBeFocused();
+  await expect(ssh).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: "Security", exact: true })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  await expect(page.getByRole("region", { name: "Firewall", exact: true })).toHaveCount(0);
+
+  const signIn = page.getByRole("region", { name: "SSH sign-in settings" });
+  await expect(signIn.getByRole("status")).toHaveText("Couldn't read SSH sign-in settings.");
   const protection = page.getByRole("region", { name: "SSH brute-force protection" });
   await expect(protection.getByRole("status")).toHaveText("Unavailable");
   await expect(protection.getByText(/five matching ssh failures/i)).toBeVisible();
-  await expect(protection.getByRole("button")).toHaveCount(0);
+  await expect(protection.getByRole("button", { name: "Check protection now" })).toBeVisible();
+  await expect(protection.getByRole("button", { name: "Enable protection" })).toHaveCount(0);
+  await page.reload();
+  await expect(protection).toBeVisible();
+  await firewall.click();
+  await page.goBack();
+  await expect(protection).toBeVisible();
 });
 
 test("opens Security and completes a Firewall switch by keyboard", async ({ page, admin }) => {
@@ -40,13 +65,6 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: "Security" }).click();
   await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
-  const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
-  await expect(ssh.getByRole("status")).toHaveText("Couldn't read SSH sign-in settings.");
-  await page.route("**/api/v1/nodes/node/ssh", (route) =>
-    route.fulfill({
-      json: { state: "available", ports: [2222], password: "disabled", root: "key_only" },
-    }),
-  );
   await expect(
     page.getByText("The Firewall isn't available here:", { exact: false }),
   ).toBeVisible();
@@ -76,8 +94,6 @@ test("opens Security and completes a Firewall switch by keyboard", async ({ page
     });
   });
   await page.reload();
-  await expect(ssh.getByText("2222")).toBeVisible();
-  await expect(ssh.getByText("Key only")).toBeVisible();
   const control = page.getByRole("switch", { name: "Firewall" });
   await control.press("Space");
   await page
@@ -101,7 +117,7 @@ test("operates Docker published port protection separately from UFW", async ({ p
       json: {
         state: "off",
         rules: [],
-        required_ports: [],
+        required_ports: [{ port: 443, for: "domains", open: false, by_rule: false }],
         ssh_ports: [],
         ssh_to_open: [],
         default_allows: false,
@@ -129,8 +145,27 @@ test("operates Docker published port protection separately from UFW", async ({ p
   await expect(control).not.toBeChecked();
   await control.press("Space");
   await expect(panel.getByRole("status")).toHaveText("Active");
-  await expect(panel.getByRole("button", { name: /Allow direct access to web/ })).toBeVisible();
+  const allowBinding = panel.getByRole("button", { name: /Allow direct access to web/ });
+  await allowBinding.press("Enter");
+  const bindingReview = page.getByRole("dialog", { name: "Allow direct access to this binding?" });
+  await expect(bindingReview).toHaveAccessibleDescription(/web.*\[2001:db8::51\]:18080\/tcp → 80/);
+  await expect(
+    bindingReview.getByRole("button", { name: "Grant binding exception" }),
+  ).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(bindingReview).not.toBeVisible();
+  await expect(allowBinding).toBeFocused();
   await expect(page.getByRole("switch", { name: "Firewall", exact: true })).not.toBeChecked();
+
+  const allowPort = page.getByRole("button", { name: "Allow TCP from anyone for port 443" });
+  await allowPort.press("Enter");
+  const portReview = page.getByRole("dialog", { name: "Add a Firewall rule for port 443?" });
+  await expect(portReview).toHaveAccessibleDescription(/allows TCP to port 443 from any source/);
+  await expect(portReview.getByRole("button", { name: "Add TCP allow rule" })).toBeInViewport();
+  await expect(portReview.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await portReview.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(portReview).not.toBeVisible();
+  await expect(allowPort).toBeFocused();
 });
 
 // Both typefaces come from the Dashboard's own files (the CSP's default-src

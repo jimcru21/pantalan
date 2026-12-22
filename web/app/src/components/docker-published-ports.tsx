@@ -14,6 +14,7 @@ import { buttonClass } from "@/components/form";
 import { Alert, Panel, Table, Td } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { idle, pillClass, spinning } from "@/components/status-pill";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const setting = "Block direct access to Docker-published ports";
@@ -28,9 +29,21 @@ export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; fir
   const description = useId();
   const control = useRef<HTMLButtonElement>(null);
   const [disabling, setDisabling] = useState(false);
+  const [grant, setGrant] = useState<{ name: string; exception: PublishedPortException }>();
+  const grantOpener = useRef<HTMLElement>(null);
   if (!protection && !error && containers.length === 0) return null;
 
   const active = protection?.state === DockerProtectionActive;
+  const canGrant =
+    grant &&
+    active &&
+    !protection.exceptions.some((exception) => sameBinding(exception, grant.exception)) &&
+    containers.some(
+      ({ id, name, ports }) =>
+        id === grant.exception.container_id &&
+        name === grant.name &&
+        ports.some((binding) => sameBinding({ container_id: id, binding }, grant.exception)),
+    );
   const label = protection && protection.state.charAt(0).toUpperCase() + protection.state.slice(1);
   const tone = active
     ? "text-ok"
@@ -120,15 +133,21 @@ export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; fir
                   </Td>
                   <Td>
                     {canChange && active ? (
-                      <button
-                        type="button"
-                        className={allowed ? buttonClass.dangerSmall : buttonClass.small}
+                      <Button
+                        variant={allowed ? "dangerSmall" : "small"}
                         disabled={change.isPending}
                         aria-label={`${allowed ? "Revoke direct access to" : "Allow direct access to"} ${container.name} ${port}`}
-                        onClick={() => change.mutate({ exception, allow: !allowed })}
+                        onClick={(event) => {
+                          if (allowed) change.mutate({ exception, allow: false });
+                          else {
+                            grantOpener.current = event.currentTarget;
+                            change.reset();
+                            setGrant({ name: container.name, exception });
+                          }
+                        }}
                       >
                         {allowed ? "Revoke direct access" : "Allow direct access"}
-                      </button>
+                      </Button>
                     ) : allowed ? (
                       "Saved"
                     ) : (
@@ -162,7 +181,66 @@ export function DockerPublishedPorts({ nodeId, firewall }: { nodeId: string; fir
           </Table>
         </>
       )}
-      {change.error && <Alert>{change.error.message}</Alert>}
+      {change.error && !grant && <Alert>{change.error.message}</Alert>}
+      <Modal
+        open={!!grant}
+        onClose={() => {
+          setGrant(undefined);
+          grantOpener.current?.focus();
+        }}
+        width="sm"
+        described
+        lazy
+      >
+        {({ titleId, descriptionId, close }) =>
+          grant && (
+            <div className="grid gap-4 p-5">
+              <h2 id={titleId} className="m-0 text-sm font-semibold">
+                Allow direct access to this binding?
+              </h2>
+              <div id={descriptionId} className="grid gap-2 text-meta">
+                <p className="m-0 [overflow-wrap:anywhere]">
+                  Container <span className="font-mono text-code">{grant.name}</span>, binding{" "}
+                  <span className="font-mono text-code">
+                    {bindingLabel(grant.exception.binding)}
+                  </span>
+                  .
+                </p>
+                <p className="m-0">
+                  Pantalan will stop blocking direct remote connections to this binding. This
+                  doesn’t change host Firewall rules or verify that outside connections can reach
+                  it.
+                </p>
+              </div>
+              {change.error ? (
+                <Alert>{change.error.message}</Alert>
+              ) : (
+                !canGrant &&
+                !change.isPending && (
+                  <Alert>
+                    This binding or its protection changed. Close this review and check the current
+                    row.
+                  </Alert>
+                )
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button variant="secondary" onClick={close}>
+                  {change.isPending ? "Close" : "Cancel"}
+                </Button>
+                <Button
+                  disabled={!canGrant || change.isPending}
+                  data-agent-confirm={`Allows direct remote access through Pantalan’s protection for ${grant.name} ${bindingLabel(grant.exception.binding)}.`}
+                  onClick={() =>
+                    change.mutate({ exception: grant.exception, allow: true }, { onSuccess: close })
+                  }
+                >
+                  {change.isPending && <Spinner />}Grant binding exception
+                </Button>
+              </div>
+            </div>
+          )
+        }
+      </Modal>
       <Modal
         open={disabling}
         described

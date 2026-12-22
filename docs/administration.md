@@ -513,12 +513,13 @@ such as keyboard-interactive MFA. **Remove Pantalan’s password restriction**
 returns control to the Node's own SSH configuration without removing a
 direct root login restriction.
 
-Keep your current SSH session open. Test a new connection with your usual
-SSH client, then confirm in the Dashboard within five minutes. **Security**
-links to the pending change and shows its deadline. If the test fails,
-choose **Revert now**. The Node restores the previous settings if you
-don't confirm or if it reboots first. If the result of an action is
-unclear, choose **Check status now** before trying it again.
+Keep your current SSH session open. Review the change, then choose
+**Start temporary change**. Test a new connection with your usual SSH
+client and confirm in the Dashboard within five minutes. **Security**
+links to the pending change; the panel shows the time left and deadline.
+If the test fails, choose **Revert now**. The Node restores the previous
+settings if you don't confirm or if it reboots first. If the result of an
+action is unclear, choose **Check status now** before trying it again.
 
 Password sign-in and direct root login describe OpenSSH policy, not
 whether a particular account can sign in. **Key only** isn't the same as
@@ -534,8 +535,11 @@ On **Security** or an added Node's page, choose **Enable protection** to
 install Fail2Ban if needed and start Pantalan's SSH jail on that Node.
 Five matching failures from the same IP in ten minutes trigger a
 ten-minute ban. Pantalan checks OpenSSH's journal and the ban rules for
-the active SSH listeners before reporting **On**. If the listeners change,
-disable and re-enable protection to check and cover the new ports.
+the active SSH listeners before reporting **On**. If coverage is unclear,
+choose **Check protection now** to read the current status without
+changing it. Active bans can still be listed when coverage is unverified.
+If the listeners change, disable and re-enable protection to cover the
+new ports.
 
 An SSH jail you already manage is read-only in the Dashboard. **Disable
 protection** stops only Pantalan's jail and clears its bans; it leaves
@@ -615,8 +619,9 @@ shows both, whether the Firewall is on or off:
   is neither deny nor reject, every port no rule is about is open, so
   closing one does nothing. The page warns, and the API's `default_allows`
   is true. Pantalan doesn't change the default: check first that a rule opens
-  SSH and each Required port (**Add explicit allow** makes one), as they
-  would be blocked too, then run `sudo ufw default deny incoming` on the Node.
+  SSH and each Required port, as they would be blocked too. **Add explicit
+  allow** previews a TCP rule from any source; **Add TCP allow rule** applies
+  it. Then run `sudo ufw default deny incoming` on the Node.
 - **Ports Docker publishes.** Docker can forward them ahead of ufw, whether
   they are published on every address or a specific non-loopback address.
   The page lists both (`published_containers` in the API), including the
@@ -642,8 +647,9 @@ When protection is enabled, Docker checks that the default blocks are in
 place before it starts. If that check fails, Docker waits for the problem
 to be resolved rather than publishing ports without protection.
 
-To allow one binding, use **Allow direct access** next to it. A **Published
-port exception** applies only to that container instance, published address
+To allow one binding, choose **Allow direct access** next to it, review
+the binding, then choose **Grant binding exception**. A **Published port
+exception** applies only to that container instance, published address
 and port, protocol, and container port. An unchanged restart keeps the
 exception; a replacement container needs approval again. A Firewall rule
 allowing the host port does not grant an exception.

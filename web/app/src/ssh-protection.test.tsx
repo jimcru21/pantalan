@@ -30,7 +30,7 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
         ? { state: SSHProtectionOn, managed: true, ports: protectedPorts }
         : { state: SSHProtectionOff },
     );
-  const { user } = renderApp("/security", {
+  const { user } = renderApp("/security/ssh", {
     api: {
       ...noSSH,
       [`GET ${path}`]: report,
@@ -82,7 +82,7 @@ it("shows the fixed policy and takes effect only after enabling and disabling", 
 
 it("explains an unverified enable without claiming protection is on", async () => {
   const path = "/api/v1/nodes/node/ssh/protection";
-  const { user } = renderApp("/security", {
+  const { user } = renderApp("/security/ssh", {
     api: {
       ...noSSH,
       "GET /api/v1/nodes/node/firewall": noFirewall,
@@ -111,7 +111,7 @@ it.each<[NodeDetail, SSHProtection, string]>([
   [anAddedNode(), { state: SSHProtectionUnavailable }, "Unavailable"],
 ])("shows read-only protection state on added Nodes (%#)", async (node, report, state) => {
   const path = `/api/v1/nodes/${node.id}`;
-  renderApp(`/nodes/${node.id}`, {
+  const { user, calls } = renderApp(`/nodes/${node.id}`, {
     api: {
       [`GET ${path}`]: () => json<NodeDetail>(node),
       [`GET ${path}/usage`]: () => json<NodeUsage>({ range: "1h", step_seconds: 60, buckets: [] }),
@@ -124,5 +124,9 @@ it.each<[NodeDetail, SSHProtection, string]>([
   const panel = within(await screen.findByRole("region", { name: title }));
   expect(await panel.findByText(state)).toBeVisible();
   if ("problem" in report && report.problem) expect(panel.getByText(report.problem)).toBeVisible();
-  expect(panel.queryByRole("button")).not.toBeInTheDocument();
+  const check = panel.getByRole("button", { name: "Check protection now" });
+  expect(panel.getAllByRole("button")).toEqual([check]);
+  await user.click(check);
+  const protectionCalls = calls.filter((call) => call.path === `${path}/ssh/protection`);
+  expect(protectionCalls.map((call) => call.method)).toEqual(["GET", "GET"]);
 });

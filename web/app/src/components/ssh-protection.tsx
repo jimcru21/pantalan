@@ -69,6 +69,19 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
       : report?.state === SSHProtectionUnverified
         ? report.problem
         : undefined;
+  const unverified = data?.state === SSHProtectionUnverified;
+  const needsCheck =
+    unverified ||
+    data?.state === SSHProtectionUnavailable ||
+    status.isError ||
+    !!problem ||
+    !!data?.problem;
+  const checkProtection = async () => {
+    const checked = await status.refetch({ cancelRefetch: false });
+    if (problem && checked.isSuccess && checked.data.state !== SSHProtectionUnavailable) {
+      change.reset();
+    }
+  };
   return (
     <Panel title="SSH brute-force protection">
       <Facts facts={facts} />
@@ -78,8 +91,26 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
             "Pantalan’s policy: Five matching SSH failures from one IP within ten minutes trigger a ten-minute ban."
           }
         </p>
-        {data?.problem && data.problem !== problem && (
-          <p className="m-0 text-meta">{data.problem}</p>
+        {needsCheck && (
+          <div className="grid justify-items-start gap-2 text-meta">
+            {status.isError && <FormAlert>Couldn’t read SSH protection status.</FormAlert>}
+            {data?.problem && data.problem !== problem && <p className="m-0">{data.problem}</p>}
+            {problem && <FormAlert>{problem}</FormAlert>}
+            {unverified && !!data.active_bans?.length && (
+              <p className="m-0">
+                Active bans are listed below, but Pantalan hasn’t verified that they cover every
+                active SSH port.
+              </p>
+            )}
+            <Button
+              variant="small"
+              disabled={status.isFetching || change.isPending}
+              onClick={checkProtection}
+            >
+              {status.isFetching && <Spinner />}
+              Check protection now
+            </Button>
+          </div>
         )}
         {data?.managed && (
           <div className="w-full">
@@ -113,7 +144,6 @@ export function SSHProtectionPanel({ nodeId }: { nodeId: string }) {
             )}
           </div>
         )}
-        {problem && <FormAlert>{problem}</FormAlert>}
         {lifted && (
           <p role="status" className="m-0 text-meta">
             Ban lifted for <span className="font-mono text-code">{unban}</span>.
