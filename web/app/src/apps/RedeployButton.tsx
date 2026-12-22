@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router";
 import { useDeploy } from "@/api/deployments";
+import { useVolumeDeletionGuard } from "@/apps/useVolumeDeletionGuard";
 import { buttonClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 
@@ -25,8 +26,10 @@ export function RedeployButton({
   stay?: boolean;
 }) {
   const deploy = useDeploy(appId);
+  const guard = useVolumeDeletionGuard(appId);
   const navigate = useNavigate();
-  const redeploy = () =>
+  async function redeploy() {
+    if (!(await guard.confirm())) return;
     deploy.mutate(
       { redeployOf: deploymentId },
       {
@@ -37,8 +40,10 @@ export function RedeployButton({
           ),
       },
     );
+  }
   return (
-    <span className="flex items-center gap-3">
+    <div className="flex items-center gap-3">
+      {guard.notice}
       {deploy.error && (
         <span role="alert" className="text-meta text-destructive">
           Redeploy failed: {deploy.error.message}
@@ -46,13 +51,13 @@ export function RedeployButton({
       )}
       <button
         type="button"
-        onClick={redeploy}
-        disabled={deploy.isPending}
+        onClick={() => void redeploy()}
+        disabled={guard.checking || deploy.isPending}
         className={`${className} disabled:cursor-default disabled:opacity-70`}
       >
         {deploy.isPending && <Spinner />}
         {deploy.isPending ? "Redeploying…" : label}
       </button>
-    </span>
+    </div>
   );
 }

@@ -363,10 +363,10 @@ describe("an App's page", () => {
         .map((l) => [l.textContent?.replace(/\s*\d*$/, ""), l.getAttribute("href")]),
     ).toEqual([
       ["Overview", "/apps/app7"],
+      ["Env vars", "/apps/app7/env"],
       ["Deployments", "/apps/app7/deployments"],
       ["Logs", "/apps/app7/logs"],
       ["Usage", "/apps/app7/usage"],
-      ["Env vars", "/apps/app7/env"],
       ["Domains", "/apps/app7/domains"],
       ["Volumes", "/apps/app7/volumes"],
       ["Settings", "/apps/app7/settings"],
