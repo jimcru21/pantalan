@@ -130,12 +130,16 @@ pushes to a hostname that is no longer the Dashboard Domain: move each with
 
 ## Public App rate limits
 
-Rate limiting is off by default. To enable it, include `"rate_limit": {}` in
+Rate limiting is off by default. In the Dashboard, open the App's
+**Settings → Rate limit**, select **Enable rate limiting**, and save.
+Clear the checkbox and save to turn it off. Changes don't need a Deployment.
+
+To enable it through the API, include `"rate_limit": {}` in
 `POST /api/v1/apps` or `PUT /api/v1/apps/{id}`. The object can set
 `requests_per_second` (default **20**) and `burst` (default **60**)
 independently; both must be positive integers. App reads return the effective
 values when enabled. On update, omit `rate_limit` to keep the policy or send
-`"rate_limit": null` to turn it off. Changes don't need a Deployment.
+`"rate_limit": null` to turn it off.
 
 Each client IP has one budget across an App's serving Domains, on the App
 Node serving it. Pantalan uses the connection's IP unless a Cloudflare peer

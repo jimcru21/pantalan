@@ -7,6 +7,7 @@ import {
   DockerfileFields,
   groupFields,
   NameField,
+  portError,
   PortField,
   ProjectField,
   settingsOf,
@@ -69,6 +70,7 @@ export function AppForm({
   pending: boolean;
 }) {
   const [values, setValues] = useState(initial);
+  const [invalidPort, setInvalidPort] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   // Without the dropdown, an error about project_id shows above the form.
   const { byField, other } = errorsFor(error, [
@@ -78,14 +80,23 @@ export function AppForm({
   const needsNode = placement && !placement.options.some((node) => node.id === placement.value);
   const group: GroupProps = {
     values,
-    onChange: (change) => setValues((v) => ({ ...v, ...change })),
-    errors: byField,
+    onChange: (change) => {
+      if (change.port !== undefined) setInvalidPort(undefined);
+      setValues((v) => ({ ...v, ...change }));
+    },
+    errors: { ...byField, port: invalidPort ?? byField.port },
   };
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!needsNode)
-      onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
+    if (needsNode || pending) return;
+    const invalid = portError(values.port);
+    setInvalidPort(invalid);
+    if (invalid) {
+      form.current?.querySelector<HTMLInputElement>('input[name="port"]')?.focus();
+      return;
+    }
+    onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
   }
 
   return (

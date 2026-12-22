@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { NavLink } from "react-router";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { NavLink, useLocation } from "react-router";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
@@ -12,11 +12,29 @@ export type Tab = [to: string, label: string, count?: number | null];
  * before the click. For Page's `tabs`.
  */
 export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
+  const strip = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+
+  useLayoutEffect(() => {
+    const nav = strip.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    const active = nav.querySelector('[aria-current="page"]');
+    if (!active) return;
+
+    // Reveal the current tab on a direct link without scrolling the page off its anchor.
+    const { left, right } = nav.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    const fade = parseFloat(getComputedStyle(nav).paddingRight);
+    if (tab.left < left) nav.scrollLeft -= Math.ceil(left - tab.left);
+    else if (tab.right > right - fade) nav.scrollLeft += Math.ceil(tab.right - right + fade);
+  }, [pathname]);
+
   return (
     // On a phone the strip scrolls; its right edge fades to say there's more.
     <nav
+      ref={strip}
       aria-label={label}
-      className="-mx-2 flex gap-1 overflow-x-auto max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]"
+      className="-mx-2 flex gap-1 overflow-x-auto max-sm:scroll-pr-8 max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]"
     >
       {tabs.map(([to, label, count]) => (
         <NavLink
@@ -25,7 +43,7 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
           end
           className={({ isActive }) =>
             cn(
-              "mx-0 flex items-center gap-1.5 border-b-2 px-3 pt-1.5 pb-2.5 font-medium whitespace-nowrap text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring",
+              "mx-0 flex items-center gap-1.5 border-b-2 px-3 pt-1.5 pb-2.5 font-medium whitespace-nowrap text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset",
               isActive ? "border-primary text-foreground" : "border-transparent",
             )
           }

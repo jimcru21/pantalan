@@ -186,7 +186,10 @@ export function SourceFields(p: GroupProps & { initial: Values }) {
 
   return (
     <Tabs value={source} onValueChange={(next) => next && pickSource(next)} className="gap-3">
-      <TabsList aria-label="Source">
+      <TabsList
+        aria-label="Source"
+        className="max-w-full flex-wrap gap-y-1 group-data-horizontal/tabs:h-auto [&>[role=tab]]:h-7"
+      >
         <TabsTrigger value="github">GitHub</TabsTrigger>
         <TabsTrigger value="url">Git URL</TabsTrigger>
         <TabsTrigger value="image">Docker image</TabsTrigger>
@@ -341,10 +344,16 @@ function limitOf(value: string): number | undefined {
   return Number.isFinite(n) ? n : NaN;
 }
 
-// The values as the API's settings. An empty port, or one that isn't a
-// number, is sent as 0: detect it. Empty Limits are none.
+export function portError(value: string) {
+  const port = value.trim();
+  const number = Number(port);
+  if (port && (!/^\d+$/.test(port) || number < 1 || number > 65535))
+    return "Enter a whole number from 1 to 65535, or leave Port empty to detect it.";
+}
+
+// The values as the API's settings, after validating Port. Empty Port
+// means detect it (0); empty Limits mean no limit.
 export function settingsOf(values: Values): AppSettings {
-  const port = Number(values.port.trim());
   return {
     project_id: values.project_id,
     name: values.name,
@@ -354,7 +363,7 @@ export function settingsOf(values: Values): AppSettings {
     image: values.image,
     registry_username: values.registry_username,
     registry_password: values.registry_password,
-    port: values.port.trim() !== "" && Number.isFinite(port) ? port : 0,
+    port: Number(values.port.trim()),
     dockerfile_path: values.dockerfile_path,
     docker_context: values.docker_context,
     build_stage: values.build_stage,

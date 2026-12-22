@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-11T06:37:33.496Z",
+  "generatedAt": "2026-12-22T10:47:21Z",
   "title": "Design System: Pantalan Dashboard",
   "extensions": {
     "colorMeta": {
@@ -241,6 +241,14 @@
       "css": ".ds-group{display:inline-flex;align-items:center;gap:8px}.ds-rule{width:1px;height:20px;background:#24384a;margin:0 4px}.ds-danger{font-family:'Instrument Sans',system-ui,sans-serif;font-size:14px;line-height:1.45;display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:7px;border:1px solid rgb(255 156 148/.4);background:#111f2a;color:#ff9c94;font-weight:500;cursor:pointer}.ds-danger:hover{background:#3a1917}.ds-danger:focus-visible{outline:2px solid rgb(106 169 242/.5);outline-offset:2px}.ds-danger:active{background:#3a1917}.ds-neutral{border-color:#24384a;color:#e3ebf0}.ds-neutral:hover{background:#1c2e3c}"
     },
     {
+      "name": "Danger Confirm Button",
+      "kind": "button",
+      "refersTo": "button-danger-confirm",
+      "description": "The solid red action inside a dialog that confirms Stop or Delete.",
+      "html": "<button type=\"button\" class=\"ds-danger-confirm\">Stop App</button>",
+      "css": ".ds-danger-confirm{font:600 .875rem/1.45 'Instrument Sans',system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:8px 14px;border:1px solid transparent;border-radius:7px;background:var(--destructive,#ff9c94);color:var(--primary-foreground,#06121c);cursor:pointer;transition:filter var(--duration-hover,120ms)}.ds-danger-confirm:enabled:hover{filter:brightness(1.1)}.ds-danger-confirm:focus-visible{outline:2px solid var(--ring,#6aa9f2);outline-offset:2px}.ds-danger-confirm:enabled:active{filter:brightness(.95)}.ds-danger-confirm:disabled{cursor:default;opacity:.7}"
+    },
+    {
       "name": "Status Badge",
       "kind": "chip",
       "refersTo": "status-badge",
@@ -321,7 +329,7 @@
     "dos": [
       "**Do** say a state with the status badge and the glossary's word, large in the page header and plain in rows.",
       "**Do** start every page with the `Page` header band, and put its two or three live facts in the meta line.",
-      "**Do** use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule.",
+      "**Do** use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule. When it opens a dialog, the dialog's confirm is the solid danger-confirm button (`buttonClass.dangerConfirm`): outlined opens, solid commits.",
       "**Do** set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.",
       "**Do** keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).",
       "**Do** keep the sidebar and the logs Pier Navy in both themes, and colour log text only with the `--log-*` tokens.",
