@@ -375,10 +375,15 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
 // The zone picker's option for a hostname in no zone the Cloudflare Connection sees.
 const anotherDomain = "Another domain";
 
+function zoneHostname(prefix: string, zone: string) {
+  if (!prefix) return "";
+  return prefix === "@" ? zone : `${prefix}.${zone}`;
+}
+
 /**
  * The hostname of a Domain to add. When the Cloudflare Connection sees
- * zones, it is a subdomain and then one of those zones, picked by search,
- * so Pantalan keeps its DNS record; "Another domain" takes a whole
+ * zones, it takes a subdomain or @ for the zone itself, so Pantalan keeps
+ * its DNS record; "Another domain" takes a whole
  * hostname, whose DNS record is set by hand. hint is for that one.
  */
 function HostnameField({
@@ -401,17 +406,17 @@ function HostnameField({
   // Unset until the Admin picks one: the first zone; "" is another domain.
   const [picked, setPicked] = useState<string>();
   const zone = picked ?? zones[0] ?? "";
-  const sub = hostname.endsWith(`.${zone}`) ? hostname.slice(0, -zone.length - 1) : "";
+  const suffix = `.${zone}`;
+  let prefix = "";
+  if (hostname === zone) prefix = "@";
+  else if (hostname.endsWith(suffix)) prefix = hostname.slice(0, -suffix.length);
   const input = cn(inputClass, inputClassName, "border-dashed bg-transparent px-4 font-mono");
   const plain = (c: FieldControl, placeholder: string) => (
     <input
       {...c}
       name="hostname"
-      value={zone ? sub : hostname}
-      onChange={(e) => {
-        const v = e.target.value;
-        onChange(zone && v ? `${v}.${zone}` : zone ? "" : v);
-      }}
+      value={zone ? prefix : hostname}
+      onChange={(e) => onChange(zone ? zoneHostname(e.target.value, zone) : e.target.value)}
       placeholder={placeholder}
       autoComplete="off"
       autoCapitalize="none"
@@ -426,8 +431,10 @@ function HostnameField({
       hint={
         zone ? (
           <>
-            Pantalan keeps its DNS <span className="font-mono">A</span> record in the Cloudflare
-            zone <span className="font-mono">{zone}</span>.
+            Enter <span className="font-mono">@</span> for the zone itself, or a subdomain like{" "}
+            <span className="font-mono">www</span>. Pantalan keeps its DNS{" "}
+            <span className="font-mono">A</span> record in the Cloudflare zone{" "}
+            <span className="font-mono">{zone}</span>.
           </>
         ) : (
           hint
@@ -438,10 +445,10 @@ function HostnameField({
         zones.length === 0 ? (
           plain(c, "shop.example.com")
         ) : (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,14rem)] items-center gap-1.5">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,min(55%,14rem))] items-center gap-1.5">
             {plain(c, zone ? "shop" : "shop.example.com")}
             <span aria-hidden className="font-mono text-muted-foreground">
-              {zone && "."}
+              {zone && prefix !== "@" && "."}
             </span>
             <div>
               <label htmlFor={zoneId} className="sr-only">
@@ -457,8 +464,7 @@ function HostnameField({
                 onPick={(z) => {
                   const next = z === anotherDomain ? "" : z;
                   setPicked(next);
-                  // A subdomain typed carries over to the new zone; another domain keeps the hostname.
-                  if (next) onChange(zone && sub ? `${sub}.${next}` : "");
+                  if (next) onChange(zone ? zoneHostname(prefix, next) : "");
                 }}
               />
             </div>

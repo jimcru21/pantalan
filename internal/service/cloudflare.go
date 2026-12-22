@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -17,6 +18,7 @@ type CloudflareService struct {
 	store      CloudflareConnections
 	cloudflare Cloudflare
 	dns        *DNSService
+	mutating   sync.Mutex // Refresh must not restore a token that was replaced or removed.
 }
 
 func NewCloudflareService(apps AppRepository, store CloudflareConnections, cloudflare Cloudflare, dns *DNSService) *CloudflareService {
@@ -37,6 +39,23 @@ func (s *CloudflareService) Check(ctx context.Context, token string) (domain.Clo
 // there kept as for an added one (see DNSService.KeepAll). A token
 // without DNS Edit is refused: it could keep no record.
 func (s *CloudflareService) Save(ctx context.Context, token string) (domain.CloudflareConnection, error) {
+	s.mutating.Lock()
+	defer s.mutating.Unlock()
+	return s.save(ctx, token)
+}
+
+// Refresh discovers zones again using the saved token.
+func (s *CloudflareService) Refresh(ctx context.Context) (domain.CloudflareConnection, error) {
+	s.mutating.Lock()
+	defer s.mutating.Unlock()
+	c, err := s.store.CloudflareConnection(ctx)
+	if err != nil {
+		return c, err
+	}
+	return s.save(ctx, c.Token)
+}
+
+func (s *CloudflareService) save(ctx context.Context, token string) (domain.CloudflareConnection, error) {
 	c, err := s.Check(ctx, token)
 	if err != nil {
 		return c, err
@@ -62,6 +81,8 @@ func (s *CloudflareService) Get(ctx context.Context) (domain.CloudflareConnectio
 // Remove removes the Cloudflare Connection, if there is one, leaving
 // every DNS record as it is and every Domain's to the Admin.
 func (s *CloudflareService) Remove(ctx context.Context) error {
+	s.mutating.Lock()
+	defer s.mutating.Unlock()
 	if err := s.store.DeleteCloudflareConnection(ctx); err != nil {
 		return err
 	}

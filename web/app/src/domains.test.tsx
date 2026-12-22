@@ -480,6 +480,47 @@ describe("a Domain's DNS record", () => {
     } satisfies AddDomainRequest);
   });
 
+  it("adds www as a serving Domain and @ as a redirect to it in the same zone", async () => {
+    let current: App = { ...app, domains: [] };
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(current),
+        ...connection,
+        "POST /api/v1/apps/app7/domains": async (request) => {
+          const { hostname, redirect_to } = (await request.clone().json()) as AddDomainRequest;
+          current = {
+            ...current,
+            domains: [...current.domains, aDomain({ hostname, redirect_to })],
+          };
+          return json<App>(current, { status: 201 });
+        },
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "Domains" }));
+    await panel.findByRole("combobox", { name: "Cloudflare zone" });
+    const hostname = panel.getByLabelText("Hostname");
+    const add = panel.getByRole("button", { name: "Add Domain" });
+
+    await user.type(hostname, "www");
+    await user.click(add);
+    await panel.findByRole("link", { name: "www.example.com" });
+
+    await user.type(hostname, "@");
+    await user.selectOptions(panel.getByLabelText("Serve or redirect"), "www.example.com");
+    await user.click(add);
+    expect(await panel.findByRole("link", { name: "example.com" })).toBeVisible();
+
+    const added = calls.filter((c) => c.method === "POST");
+    expect(await Promise.all(added.map((c) => c.request.json()))).toEqual([
+      { hostname: "www.example.com", certificate_authority: "letsencrypt" },
+      {
+        hostname: "example.com",
+        redirect_to: "www.example.com",
+        certificate_authority: "letsencrypt",
+      },
+    ] satisfies AddDomainRequest[]);
+  });
+
   it("is the Admin's to set, the add form says, for another domain typed whole", async () => {
     const { user } = renderApp("/apps/app7/domains", {
       api: { ...appPageApi(app), ...connection },

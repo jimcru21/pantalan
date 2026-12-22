@@ -62,6 +62,39 @@ func TestReplacingTheTokenPicksUpTheDomainsInZonesItNowSees(t *testing.T) {
 	s.wantRecords(marked("z1", "rec1", "shop.example.com"), marked("z2", "rec2", "shop.example.org"))
 }
 
+func TestRefreshingTheConnectionPicksUpNewZonesWithTheSavedToken(t *testing.T) {
+	s := newSeam(t)
+	s.publicIP.set(publicIP)
+	const refresh = "/api/v1/cloudflare-connection/refresh"
+	if got := s.do(http.MethodPost, refresh, "", withToken(adminToken)); got.status != http.StatusNotFound {
+		t.Fatalf("refresh without a connection: %d %s", got.status, got.body)
+	}
+	s.cloudflare.token("cf-token", domain.CloudflareConnection{Zones: aliceZones[:1]})
+	if got := s.saveCloudflareToken("cf-token"); got.status != http.StatusOK {
+		t.Fatalf("save: %d %s", got.status, got.body)
+	}
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, "shop.example.org")
+	s.cloudflareToken("cf-token")
+
+	updated := s.do(http.MethodPost, refresh, "", withToken(adminToken))
+	if updated.status != http.StatusOK {
+		t.Fatalf("refresh: %d %s", updated.status, updated.body)
+	}
+	if c := decode[cloudflareConnectionAnswer](t, updated).Connection; c == nil || !reflect.DeepEqual(c.Zones, aliceZones) {
+		t.Fatalf("refresh connection = %+v, want zones %+v", c, aliceZones)
+	}
+	s.wantRecords(marked("z2", "rec1", "shop.example.org"))
+
+	s.cloudflare.fail("Cloudflare unavailable")
+	if got := s.do(http.MethodPost, refresh, "", withToken(adminToken)); got.status != http.StatusBadGateway {
+		t.Fatalf("refresh while Cloudflare is down: %d %s", got.status, got.body)
+	}
+	if c := s.cloudflareConnection(); c == nil || !reflect.DeepEqual(c.Zones, aliceZones) {
+		t.Errorf("saved connection after failed refresh = %+v, want zones %+v", c, aliceZones)
+	}
+}
+
 func TestTheConnectionListsTheDomainsWhoseRecordsItKeeps(t *testing.T) {
 	s := newSeam(t)
 	s.publicIP.set(publicIP)

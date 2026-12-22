@@ -7,6 +7,13 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Cloudflare Connection → Refresh zones** discovers zones
+  available to the saved API token without asking you to paste it again.
+- **App Domains** accepts `@` as the root of a selected Cloudflare zone,
+  so it can redirect to a serving Domain such as `www`.
+
 ## [0.16.0] - 2026-12-22
 
 Limit public requests per App and manage service-specific IP bans from

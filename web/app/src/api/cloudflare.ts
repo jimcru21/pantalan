@@ -41,6 +41,12 @@ export function useSaveCloudflareConnection() {
   );
 }
 
+export function useRefreshCloudflareConnection() {
+  return useConnectionMutation(() =>
+    request<CloudflareConnection>(cloudflarePaths.refresh, { method: "POST" }),
+  );
+}
+
 /** Removes the Cloudflare Connection. */
 export function useRemoveCloudflareConnection() {
   return useConnectionMutation(() =>

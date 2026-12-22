@@ -156,6 +156,39 @@ describe("the Cloudflare Connection panel", () => {
     expect(within(panel).getByLabelText("API token")).toHaveAttribute("aria-invalid", "true");
   });
 
+  it("keeps the zone list on a failed refresh and updates it on retry", async () => {
+    let unavailable = true;
+    const { user, calls } = renderApp("/settings", {
+      api: {
+        ...settingsApi,
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: { ...aliceToken(), zones: [{ id: "z1", name: "example.com" }] },
+            domains: [],
+          }),
+        "POST /api/v1/cloudflare-connection/refresh": () =>
+          unavailable
+            ? json<ErrorResponse>({ error: "Cloudflare unavailable" }, { status: 502 })
+            : json<CloudflareConnection>({ connection: aliceToken(), domains: [] }),
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "Cloudflare Connection" }));
+    const refresh = await panel.findByRole("button", { name: "Refresh zones" });
+
+    await user.click(refresh);
+    expect(await panel.findByText(/Cloudflare unavailable/)).toBeVisible();
+    expect(panel.getByText("example.com")).toBeVisible();
+    expect(panel.queryByText("example.org")).not.toBeInTheDocument();
+
+    unavailable = false;
+    await user.click(refresh);
+    expect(await panel.findByText("example.org")).toBeVisible();
+    expect(panel.getByText("Zones refreshed.")).toBeVisible();
+    expect(panel.queryByText(/Cloudflare unavailable/)).not.toBeInTheDocument();
+    const refreshCall = calls.find((c) => c.path === "/api/v1/cloudflare-connection/refresh");
+    expect(refreshCall?.request.body).toBeNull();
+  });
+
   it("replaces the token", async () => {
     const { user, calls } = renderApp("/settings", {
       api: {
