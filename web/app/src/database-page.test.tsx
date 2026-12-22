@@ -1,21 +1,31 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Project } from "@/api/generated/domain";
-import type { Backup, NodeCapacity } from "@/api/generated/domain";
-import type {
-  AppListItem,
-  ContainerStats,
-  Database,
-  DatabaseConnection,
-  BackupSchedule,
-  DatabasePassword,
-  DatabaseSize,
-  ErrorResponse,
-  DatabaseStorage,
-  NodeListItem,
+import {
+  type Backup,
+  DatabaseFailed,
+  DatabaseStarting,
+  DatabaseStopped,
+  type NodeCapacity,
+  type Project,
+} from "@/api/generated/domain";
+import {
+  type AppListItem,
+  type ContainerStats,
+  type Database,
+  type DatabaseConnection,
+  DatabaseLogStopped,
+  type BackupSchedule,
+  type DatabasePassword,
+  type DatabaseSize,
+  type ErrorResponse,
+  type DatabaseStorage,
+  type NodeListItem,
+  StreamDone,
+  StreamOmitted,
 } from "@/api/generated/httpapi";
 import { anAppListItem } from "@/test/app-fixtures";
 import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
+import { scrollLog } from "@/test/log-scroll";
 import { json, status, type Api, type FakeEventSource } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
 import { renderApp } from "@/test/render";
@@ -338,26 +348,131 @@ describe("the Database Log", () => {
     );
   });
 
-  it("says when the Database isn't running, and follows again once it starts", async () => {
+  it("keeps reading through Stop and Start and jumps to the new container's retained output", async () => {
     const { user, eventSources } = await openPage("/databases/db1/logs");
+    const log = screen.getByRole("log", { name: "Database Log" });
     const stream = logStream(eventSources);
     act(() => stream.open());
+    act(() => stream.emit("checkpoint starting: time\n", { id: "1" }));
+    scrollLog(log, 100);
+
+    const paused = screen.getByText("Auto-scroll paused");
+    const jump = screen.getByRole("button", { name: "Jump to latest" });
+    expect(log).not.toContainElement(paused);
+    expect(log).not.toContainElement(jump);
+    act(() => stream.emit("checkpoint complete\n".repeat(14_000), { id: "2" }));
+    scrollLog(log, 400);
+    expect(log.textContent).toBe("checkpoint starting: time\n");
+
+    act(() => stream.emit(DatabaseLogStopped, { type: StreamDone }));
+    const ending = screen.getByText(/isn't running/);
+    expect(log).not.toContainElement(ending);
     await user.click(screen.getByRole("button", { name: "Stop" }));
     await screen.findByText("Stopped");
-
-    act(() => stream.emit("stopped", { type: "done" }));
-    expect(screen.getByText(/isn't running/)).toBeInTheDocument();
+    expect(log.textContent).toBe("checkpoint starting: time\n");
 
     await user.click(screen.getByRole("button", { name: "Start" }));
-
+    await screen.findByText("Starting");
     const next = logStream(eventSources);
     expect(next).not.toBe(stream);
     act(() => next.open());
+    act(() => next.emit("", { type: StreamOmitted }));
     act(() => next.emit("starting PostgreSQL 17\n", { id: "3" }));
-    expect(screen.getByRole("log", { name: "Database Log" })).toHaveTextContent(
-      "starting PostgreSQL 17",
+    expect(log.textContent).toBe("checkpoint starting: time\n");
+    expect(ending).not.toBeInTheDocument();
+
+    await user.click(jump);
+    expect(log).toHaveFocus();
+    expect(log).not.toHaveTextContent("checkpoint starting");
+    expect(within(log).getByText("Earlier output omitted")).toBeInTheDocument();
+    expect(log).toHaveTextContent("starting PostgreSQL 17");
+    expect(paused).not.toBeInTheDocument();
+    act(() => next.emit("ready to accept connections\n", { id: "4" }));
+    expect(log).toHaveTextContent("ready to accept connections");
+  });
+
+  it("keeps the paused text when the Database fails and can jump to its final output", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let state: Database["state"] = DatabaseStarting;
+      const { user, eventSources } = await openPage("/databases/db1/logs", {
+        ...databasePageApi(),
+        "GET /api/v1/databases/db1": () => json({ ...db, state }),
+      });
+      const log = screen.getByRole("log", { name: "Database Log" });
+      const stream = logStream(eventSources);
+      act(() => stream.open());
+      act(() => stream.emit("starting PostgreSQL 17\n", { id: "1" }));
+      scrollLog(log, 100);
+
+      state = DatabaseFailed;
+      act(() => stream.emit("could not open configuration file\n", { id: "2" }));
+      act(() => stream.emit(DatabaseLogStopped, { type: StreamDone }));
+      await act(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(await screen.findByText("Failed")).toBeInTheDocument();
+      expect(screen.getByText(/isn't running/)).toBeInTheDocument();
+      expect(log.textContent).toBe("starting PostgreSQL 17\n");
+
+      await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+      expect(log).toHaveTextContent("could not open configuration file");
+      expect(log).toHaveFocus();
+      scrollLog(log, 100);
+      expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("scrolls normally when the Database Log finished before the Admin started reading", async () => {
+    const { eventSources } = await openPage(
+      "/databases/db1/logs",
+      databasePageApi({ state: DatabaseStopped }),
     );
-    expect(screen.queryByText(/isn't running/)).not.toBeInTheDocument();
+    const log = screen.getByRole("log", { name: "Database Log" });
+    const stream = logStream(eventSources);
+    act(() => stream.open());
+    act(() => stream.emit("database system is shut down\n", { id: "1" }));
+    act(() => stream.emit(DatabaseLogStopped, { type: StreamDone }));
+
+    scrollLog(log, 100);
+    expect(log.textContent).toBe("database system is shut down\n");
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+  });
+
+  it("opens a fresh log when changing views or Databases", async () => {
+    const other = aDatabase({ id: "db2", name: "other-db" });
+    const { user, eventSources } = await openPage("/databases/db1", {
+      ...databasePageApi(),
+      "GET /api/v1/databases": () => json([db, other]),
+      "GET /api/v1/databases/db2": () => json(other),
+      "GET /api/v1/databases/db2/backups": () => json<Backup[]>([]),
+      "GET /api/v1/databases/db2/connection": () => json<DatabaseConnection>({ password, url }),
+      "GET /api/v1/databases/db2/stats": () =>
+        json<ContainerStats>({ memory_used: 0, memory_limit: 0, cpu: 0 }),
+      "GET /api/v1/databases/db2/storage": () => json<DatabaseStorage>({ used: 0 }),
+    });
+    const log = () => screen.getByRole("log", { name: "Database Log" });
+    const print = (stream: FakeEventSource, text: string) => {
+      act(() => stream.open());
+      act(() => stream.emit(text, { id: "1" }));
+    };
+    print(logStream(eventSources), "Overview output\n");
+    scrollLog(log(), 100);
+    expect(screen.getByText("Auto-scroll paused")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: "Open Logs" }));
+    print(logStream(eventSources), "Logs tab output\n");
+    expect(log()).toHaveTextContent("Logs tab output");
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+    scrollLog(log(), 100);
+    expect(screen.getByText("Auto-scroll paused")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("link", { name: aProject().name }));
+    await user.click(await screen.findByRole("link", { name: "other-db" }));
+    await screen.findByRole("heading", { level: 1, name: "other-db" });
+    print(eventSources.latest("/api/v1/databases/db2/log/stream")!, "Other Database output\n");
+    expect(log().textContent).toBe("Other Database output\n");
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
   });
 });
 

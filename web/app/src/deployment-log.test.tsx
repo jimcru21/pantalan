@@ -1,7 +1,10 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { DeploymentBuilding, DeploymentFailed, DeploymentLive } from "@/api/generated/domain";
+import { DeploymentLogDeleted, StreamDone, StreamOmitted } from "@/api/generated/httpapi";
 import { deploymentsServer } from "@/test/deployment-fixtures";
 import { aDeployment, anApp } from "@/test/fixtures";
+import { scrollLog, sizeLog } from "@/test/log-scroll";
 import { json, type FakeEventSource } from "@/test/network";
 import { renderApp } from "@/test/render";
 
@@ -9,7 +12,7 @@ const app = anApp({ id: "app7", name: "shop" });
 const building = aDeployment({
   id: "dep-9",
   app_id: "app7",
-  status: "building",
+  status: DeploymentBuilding,
   commit: "",
   image: "",
   finished_at: undefined,
@@ -36,19 +39,8 @@ function send(stream: FakeEventSource, text: string) {
   act(() => stream.emit(text, { id: String(offset) }));
 }
 
-// Gives the log's scroll box the sizes a browser would: `lines` lines of
-// 10 px in a 100 px box.
-function sizeLog(log: HTMLElement) {
-  Object.defineProperty(log, "clientHeight", { configurable: true, get: () => 100 });
-  Object.defineProperty(log, "scrollHeight", {
-    configurable: true,
-    get: () => 10 * (log.textContent ?? "").split("\n").length,
-  });
-}
-
-function scrollTo(log: HTMLElement, top: number) {
-  log.scrollTop = top;
-  fireEvent.scroll(log);
+function sizeToOutput(log: HTMLElement) {
+  sizeLog(log, () => 10 * (log.textContent ?? "").split("\n").length);
 }
 
 describe("the Deployment Log", () => {
@@ -64,11 +56,26 @@ describe("the Deployment Log", () => {
     expect(stream.readyState).toBe(stream.OPEN);
   });
 
+  it("follows new lines again after jumping while the stream is open", async () => {
+    const { user, log, stream } = await openLog();
+    sizeToOutput(log);
+    send(stream, "compiling dependency\n".repeat(30));
+    scrollLog(log, 50);
+    send(stream, "linked binary\n");
+    expect(log).not.toHaveTextContent("linked binary");
+
+    await user.click(within(logRegion()).getByRole("button", { name: "Jump to latest" }));
+    expect(log).toHaveTextContent("linked binary");
+    send(stream, "pushed image\n");
+    expect(log).toHaveTextContent("pushed image");
+    expect(log.scrollTop).toBe(log.scrollHeight);
+  });
+
   it("closes the stream at done, with the whole log on screen", async () => {
     const { log, stream } = await openLog();
 
     send(stream, "==> deployment failed: build: exit status 1\n");
-    act(() => stream.emit("failed", { type: "done" }));
+    act(() => stream.emit(DeploymentFailed, { type: StreamDone }));
 
     expect(stream.readyState).toBe(stream.CLOSED);
     expect(log).toHaveTextContent("==> deployment failed: build: exit status 1");
@@ -80,7 +87,7 @@ describe("the Deployment Log", () => {
   it("starts with an omission line when the server skipped earlier output", async () => {
     const { log, stream } = await openLog();
 
-    act(() => stream.emit("2400000", { type: "omitted", id: "2400000" }));
+    act(() => stream.emit("2400000", { type: StreamOmitted, id: "2400000" }));
     send(stream, "build line 131072\n");
 
     expect(within(log).getByText("Earlier output omitted")).toBeInTheDocument();
@@ -105,22 +112,99 @@ describe("the Deployment Log", () => {
     expect(shown).toMatch(/omitted\s*build line \d{6}\n/); // from a line's start
   });
 
-  it("stays pinned to the newest line unless the Admin has scrolled up", async () => {
-    const { log, stream } = await openLog();
-    sizeLog(log);
+  it("follows on open and keeps paused output until the Admin jumps to the final lines", async () => {
+    const { user, log, stream } = await openLog();
+    sizeToOutput(log);
 
-    send(stream, Array.from({ length: 30 }, (_, i) => `line ${i}\n`).join(""));
+    const build = "compiling dependency\n".repeat(30);
+    send(stream, build);
     expect(log.scrollTop).toBe(log.scrollHeight);
+    scrollLog(log, 50);
 
-    // Scrolled up to read: new output doesn't pull the view down.
-    scrollTo(log, 50);
-    send(stream, "line 30\n");
+    const region = within(logRegion());
+    const paused = region.getByText("Auto-scroll paused");
+    const jump = region.getByRole("button", { name: "Jump to latest" });
+    expect(log).not.toContainElement(paused);
+    expect(log).not.toContainElement(jump);
+
+    send(stream, "writing build artifact\n".repeat(13_000) + "==> live at example.test\n");
+    scrollLog(log, log.scrollHeight - log.clientHeight);
+    expect(log.textContent).toBe(build);
+    expect(paused).toBeVisible();
+
+    act(() => stream.emit(DeploymentLive, { type: StreamDone }));
+    const ending = region.getByText("End of the log.");
+    expect(ending).toBeVisible();
+    expect(log).not.toContainElement(ending);
+    expect(log.textContent).toBe(build);
+
+    await user.click(jump);
+    expect(log).toHaveFocus();
+    expect(log.scrollTop).toBe(log.scrollHeight);
+    expect(log).not.toHaveTextContent("compiling dependency");
+    expect(log).toHaveTextContent("==> live at example.test");
+    expect(within(log).getByText("Earlier output omitted")).toBeVisible();
+    expect(paused).not.toBeInTheDocument();
+
+    scrollLog(log, 50);
     expect(log.scrollTop).toBe(50);
+    expect(region.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+  });
 
-    // Back at the bottom: pinned again.
-    scrollTo(log, log.scrollHeight - log.clientHeight);
-    send(stream, "line 31\n");
-    expect(log.scrollTop).toBe(log.scrollHeight);
+  it.each([
+    {
+      end: "completion",
+      finish: (stream: FakeEventSource) => stream.emit(DeploymentLive, { type: StreamDone }),
+      message: "End of the log.",
+    },
+    {
+      end: "refusal",
+      finish: (stream: FakeEventSource) => stream.fail({ closed: true }),
+      message: "The server refused this log stream. Reload to try again.",
+    },
+  ])("does not pause after $end even before it is rendered", async ({ finish, message }) => {
+    const { log, stream } = await openLog();
+    sizeToOutput(log);
+    send(stream, "compiling dependency\n".repeat(30));
+
+    const frame = Promise.withResolvers<FrameRequestCallback>();
+    const requestFrame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((notify) => {
+      frame.resolve(notify);
+      return 1;
+    });
+    try {
+      act(() => finish(stream));
+      const notify = await frame.promise;
+
+      const region = within(logRegion());
+      expect(region.queryByText(message)).not.toBeInTheDocument();
+      scrollLog(log, 50);
+      expect(log.scrollTop).toBe(50);
+      expect(region.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+
+      act(() => notify(0));
+      expect(region.getByText(message)).toBeVisible();
+      expect(region.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+    } finally {
+      requestFrame.mockRestore();
+    }
+  });
+
+  it("pauses the displayed text and omission notice, not unrendered output", async () => {
+    const { user, log, stream } = await openLog();
+    sizeToOutput(log);
+    const visible = "compiling dependency\n".repeat(30);
+    send(stream, visible);
+
+    // The omission is in the stream before the frame that renders it.
+    stream.addEventListener(StreamOmitted, () => scrollLog(log, 50), { once: true });
+    act(() => stream.emit("2400000", { type: StreamOmitted, id: "2400000" }));
+    send(stream, "new retained line\n");
+
+    expect(log.textContent).toBe(visible);
+    await user.click(within(logRegion()).getByRole("button", { name: "Jump to latest" }));
+    expect(log).toHaveTextContent("new retained line");
+    expect(within(log).getByText("Earlier output omitted")).toBeVisible();
   });
 
   it("links to the whole log as plain text", async () => {
@@ -131,22 +215,26 @@ describe("the Deployment Log", () => {
     expect(link).toHaveAttribute("href", "/api/v1/apps/app7/deployments/dep-9/log");
   });
 
-  it("keeps streaming while the Admin is on another page, and shows it all on return", async () => {
+  it("keeps streaming while the Admin is away and returns to the latest output unpaused", async () => {
     const { user, log, stream, eventSources } = await openLog();
-    send(stream, "line 1\n");
+    sizeToOutput(log);
+    send(stream, "compiling dependency\n".repeat(30));
+    scrollLog(log, 50);
+    expect(screen.getByText("Auto-scroll paused")).toBeVisible();
 
     await user.click(screen.getByRole("link", { name: "shop" })); // up to the App
     await screen.findByRole("heading", { level: 1, name: "shop" });
-    send(stream, "line 2\n"); // while away
+    send(stream, "linked binary\n"); // while away
     expect(stream.readyState).toBe(stream.OPEN);
     window.history.back();
     const back = await screen.findByRole("log", { name: "Deployment Log" });
-    send(stream, "line 3\n");
 
-    expect(back.textContent).toContain("line 1\nline 2\nline 3\n");
-    expect(back.textContent?.match(/line 2/g)).toHaveLength(1);
+    expect(back.textContent).toContain("compiling dependency\nlinked binary\n");
+    expect(back.textContent?.match(/linked binary/g)).toHaveLength(1);
+    expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument();
+    send(stream, "pushed image\n");
+    expect(back).toHaveTextContent("pushed image");
     expect(eventSources.instances.filter((s) => s.url.endsWith(logURL))).toHaveLength(1);
-    expect(log).not.toBeInTheDocument(); // it is a new view of the same stream
   });
 
   it("keeps what it has through a dropped connection while the browser reconnects", async () => {
@@ -177,17 +265,25 @@ describe("the Deployment Log", () => {
     expect(log).toHaveTextContent("line 1"); // what it had stays
   });
 
-  it("says the server refused the stream, not signed out, while the session is live", async () => {
-    const { log, stream } = await openLog(); // the session check answers 204
-    send(stream, "line 1\n");
+  it("shows a refused connection without losing the paused output", async () => {
+    const { user, log, stream } = await openLog();
+    sizeToOutput(log);
+    const build = "compiling dependency\n".repeat(30);
+    send(stream, build);
+    scrollLog(log, 50);
+    send(stream, "last build output\n");
 
-    act(() => stream.fail({ closed: true })); // the reconnect got a 404, say
+    act(() => stream.fail({ closed: true }));
 
-    expect(await within(logRegion()).findByRole("status")).toHaveTextContent(
-      "The server refused this log stream. Reload to try again.",
-    );
-    expect(screen.queryByText(/Signed out/)).not.toBeInTheDocument();
-    expect(log).toHaveTextContent("line 1");
+    const region = within(logRegion());
+    const refusal = await region.findByRole("status");
+    expect(refusal).toHaveTextContent("The server refused this log stream. Reload to try again.");
+    expect(log).not.toContainElement(refusal);
+    expect(log.textContent).toBe(build);
+
+    await user.click(region.getByRole("button", { name: "Jump to latest" }));
+    expect(log).toHaveTextContent("last build output");
+    expect(refusal).toBeVisible();
   });
 
   it("says the server can't be reached when the session check fails too", async () => {
@@ -205,10 +301,12 @@ describe("the Deployment Log", () => {
     const { log, stream } = await openLog();
     send(stream, "line 1\n");
 
-    act(() => stream.emit("deleted", { type: "done" }));
+    act(() => stream.emit(DeploymentLogDeleted, { type: StreamDone }));
 
-    expect(log).toHaveTextContent("The Deployment was deleted with its App.");
-    expect(log).not.toHaveTextContent("End of the log.");
+    const region = within(logRegion());
+    const ending = region.getByText("The Deployment was deleted with its App.");
+    expect(log).not.toContainElement(ending);
+    expect(region.queryByText("End of the log.")).not.toBeInTheDocument();
     expect(stream.readyState).toBe(stream.CLOSED);
   });
 });

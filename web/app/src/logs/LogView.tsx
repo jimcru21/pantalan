@@ -1,7 +1,6 @@
-// A streamed log on screen: both logs (the Deployment Log and the App Log)
-// show their LogStream with this.
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type UIEvent } from "react";
 import type { LogStream } from "@/api/streams";
+import { buttonClass } from "@/components/form";
 import { cn } from "@/lib/utils";
 
 // Why a stream ended for good without done.
@@ -11,42 +10,61 @@ const refusals: Partial<Record<LogStream["state"], string>> = {
   unreachable: "Can't reach Pantalan to check the session. Reload to try again.",
 };
 
-/**
- * The log's text in a scroll box (role log, named by `label`) that stays
- * pinned to the newest line unless the Admin has scrolled up to read.
- * Starts with an "Earlier output omitted" line when earlier output isn't
- * shown, ends with "End of the log." once the stream is done (`end`
- * replaces that line), and says why when the server refused the stream:
- * signed out, or refused with the session live, or unreachable. `empty`
- * shows while there's no output yet. `className` sizes the box.
- */
+// With isStreamOpen, only the displayed buffer freezes; status stays live outside it.
 export function LogView({
   stream,
   label,
   empty = "No output yet.",
   end = "End of the log.",
   className,
+  isStreamOpen,
 }: {
   stream: LogStream;
   label: string;
   empty?: ReactNode;
   end?: ReactNode;
   className?: string;
+  isStreamOpen?: () => boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const refusal = refusals[stream.state];
-  // Whether the view follows new output: until the Admin scrolls up.
   const pinned = useRef(true);
+  const [paused, setPaused] = useState<Pick<LogStream, "text" | "omitted">>();
+  const { text, omitted } = paused ?? stream;
+  const done = stream.state === "done";
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [stream.text, stream.omitted]);
+    if (!el || paused || !pinned.current) return;
+    const dialog = isStreamOpen && el.closest<HTMLDialogElement>("dialog:not([open])");
+    if (!dialog) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
 
-  const onScroll = () => {
-    const el = box.current;
-    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
-  };
+    // A lazy native dialog mounts its log before showModal gives it a layout.
+    const opened = new MutationObserver(() => {
+      if (!dialog.open) return;
+      el.scrollTop = el.scrollHeight;
+      opened.disconnect();
+    });
+    opened.observe(dialog, { attributeFilter: ["open"] });
+    return () => opened.disconnect();
+  }, [text, omitted, paused, isStreamOpen]);
+
+  function onScroll({ currentTarget: el }: UIEvent<HTMLDivElement>) {
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
+    if (!isStreamOpen) {
+      pinned.current = atBottom;
+    } else if (!paused && !atBottom && isStreamOpen()) {
+      setPaused({ text, omitted });
+    }
+  }
+
+  function jumpToLatest() {
+    setPaused(undefined);
+    box.current?.focus({ preventScroll: true });
+  }
 
   return (
     <div className="grid">
@@ -62,16 +80,29 @@ export function LogView({
           className,
         )}
       >
-        {stream.omitted && <p className="m-0 text-log-muted italic">Earlier output omitted</p>}
-        {stream.text ? (
+        {omitted && <p className="m-0 text-log-muted italic">Earlier output omitted</p>}
+        {text ? (
           <pre className="m-0 font-[inherit] whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {stream.text}
+            {text}
           </pre>
         ) : (
-          stream.state === "open" && <p className="m-0 text-log-muted">{empty}</p>
+          (paused || stream.state === "open") && <p className="m-0 text-log-muted">{empty}</p>
         )}
-        {stream.state === "done" && <p className="m-0 text-log-muted">{end}</p>}
+        {!isStreamOpen && done && <p className="m-0 text-log-muted">{end}</p>}
       </div>
+      {paused && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
+          <span className="text-meta text-muted-foreground">Auto-scroll paused</span>
+          <button type="button" className={buttonClass.small} onClick={jumpToLatest}>
+            Jump to latest
+          </button>
+        </div>
+      )}
+      {isStreamOpen && (
+        <div aria-live="polite">
+          {done && <div className="border-t px-4 py-3 text-meta text-muted-foreground">{end}</div>}
+        </div>
+      )}
       {refusal && (
         <p role="status" className="m-0 border-t px-4 py-3 text-destructive">
           {refusal}

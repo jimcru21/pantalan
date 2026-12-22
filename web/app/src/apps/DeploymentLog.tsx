@@ -6,7 +6,7 @@ import type { App } from "@/api/generated/httpapi";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
 import { isCancellable } from "@/api/deployments";
 import { appPaths } from "@/api/paths";
-import { useLogStream } from "@/api/streams";
+import { useIsLogStreamOpen, useLogStream } from "@/api/streams";
 import { CancelButton } from "@/apps/CancelButton";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
@@ -35,12 +35,14 @@ export function DeploymentLog({
   deploymentId: string;
   className?: string;
 }) {
-  const stream = useLogStream(appPaths.deploymentLogStream(appId, deploymentId), {
-    keepRunning: true,
-  });
+  const path = appPaths.deploymentLogStream(appId, deploymentId);
+  const stream = useLogStream(path, { keepRunning: true });
+  const isStreamOpen = useIsLogStreamOpen(path);
   return (
     <LogView
+      key={path}
       stream={stream}
+      isStreamOpen={isStreamOpen}
       label="Deployment Log"
       className={className}
       end={

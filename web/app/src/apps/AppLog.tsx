@@ -9,7 +9,7 @@ import {
   AppLogStopped,
 } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
-import { useLogStream, useRestartLogStream } from "@/api/streams";
+import { useIsLogStreamOpen, useLogStream, useRestartLogStream } from "@/api/streams";
 import { buttonClass } from "@/components/form";
 import { Panel } from "@/components/panel";
 import { LogView } from "@/logs/LogView";
@@ -34,6 +34,7 @@ export function AppLog({
 }) {
   const url = appPaths.appLogStream(app.id);
   const stream = useLogStream(url);
+  const isStreamOpen = useIsLogStreamOpen(url);
   const followAgain = useRestartLogStream(url);
   const ended = stream.state === "done" ? stream.done : undefined;
 
@@ -57,7 +58,9 @@ export function AppLog({
   return (
     <Panel title="App Log" action={action}>
       <LogView
+        key={app.id}
         stream={stream}
+        isStreamOpen={isStreamOpen}
         label="App Log"
         className={logClass}
         end={

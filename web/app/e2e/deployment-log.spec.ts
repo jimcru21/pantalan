@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { Deployment, Node, Project } from "../src/api/generated/domain";
 import type { App } from "../src/api/generated/httpapi";
 import { expect, test } from "./fixtures";
@@ -21,7 +21,8 @@ const run = promisify(execFile);
 // after a line on stdout and one on stderr for its App Log.
 const dockerfile = (scope: string) => `FROM busybox:latest
 RUN echo "building the smoke App ${scope}" && echo smoke > /tmp/index.html && od -An -tx1 -N16 /dev/urandom | tr -cd '0-9a-f' > /tmp/build-marker
-CMD ["sh", "-c", "echo 'the smoke App on stdout'; echo 'the smoke App on stderr' >&2; exec httpd -f -p 8080 -h /tmp"]
+RUN for i in $(seq 80); do echo "smoke build line $i"; done
+CMD ["sh", "-c", "if [ \\"$SMOKE_HOLD_START\\" = 1 ]; then until [ -f /tmp/release-smoke ]; do sleep 0.1; done; fi; echo 'the smoke App on stdout'; echo 'the smoke App on stderr' >&2; exec httpd -f -p 8080 -h /tmp"]
 `;
 
 /** A git repository with the smoke App's Dockerfile committed on main. */
@@ -99,6 +100,28 @@ async function deployFromDashboard(page: Page, app: string, name: string) {
   return (await response.json()) as Deployment;
 }
 
+function atBottom(log: Locator) {
+  return expect.poll(() =>
+    log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
+  );
+}
+
+async function jumpToLatestWithKeyboard(
+  page: Page,
+  region: Locator,
+  log: Locator,
+  evidence: string,
+) {
+  const jump = region.getByRole("button", { name: "Jump to latest" });
+  await page.keyboard.press("Tab");
+  await expect(jump).toBeFocused();
+  await test.info().attach(evidence, { body: await region.screenshot(), contentType: "image/png" });
+  await page.keyboard.press("Enter");
+  await expect(log).toBeFocused();
+  await expect(jump).toHaveCount(0);
+  await atBottom(log).toBe(true);
+}
+
 test.describe("the Deployment Log", () => {
   let repo = "";
   let deployed: Deployment | undefined;
@@ -163,12 +186,19 @@ test.describe("the Deployment Log", () => {
       data: { hostname, certificate_authority: "none" },
     });
     expect(domain.status(), await domain.text()).toBe(201);
+    // Keep readiness pending until Chromium has paused the live log.
+    const env = await api.put(`/api/v1/apps/${app.id}/env`, {
+      data: { env: "SMOKE_HOLD_START=1" },
+    });
+    expect(env.status(), await env.text()).toBe(200);
     const queued = await api.post(`/api/v1/apps/${app.id}/deployments`);
     expect(queued.status(), await queued.text()).toBe(202);
     deployed = (await queued.json()) as Deployment;
     const node = await api.get("/api/v1/nodes/node");
     expect(node.status(), await node.text()).toBe(200);
     buildNodeName = ((await node.json()) as Node).name;
+
+    const deploymentId = deployed.id;
 
     // A deep link, signed out: sign in, and land on it.
     await openDeploymentPage(page, `/apps/${app.id}/deployments/${deployed.id}`);
@@ -181,8 +211,64 @@ test.describe("the Deployment Log", () => {
       `==> building on the App Node ${buildNodeName} (cached build layers: allowed)`,
     );
     await expect(log).toContainText("building the smoke App", { timeout: 150_000 });
-    await expect(log).toContainText(`==> live at ${hostname}`, { timeout: 150_000 });
-    await expect(log).toContainText("End of the log.");
+    const waiting = /waiting for .* to become healthy/;
+    await expect(log).toContainText(waiting);
+
+    await test.step("opens and reopens a quiet retained Deployment Log at the latest line", async () => {
+      const retained = await log.innerText();
+      await page.getByRole("link", { name: app.name, exact: true }).click();
+      const opener = page
+        .getByRole("region", { name: "Recent Deployments" })
+        .getByRole("button", { name: deploymentId, exact: true });
+      const dialog = page.getByRole("dialog", { name: /Deployment/ });
+      const dialogLog = dialog.getByRole("log", { name: "Deployment Log" });
+
+      for (let opening = 0; opening < 2; opening++) {
+        await opener.click();
+        await expect(dialogLog).toHaveText(retained);
+        await expect(dialog.getByText("End of the log.")).toHaveCount(0);
+        await expect(dialog.getByText("Auto-scroll paused")).toHaveCount(0);
+        await expect.poll(() => dialogLog.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+        await atBottom(dialogLog).toBe(true);
+        await dialogLog.press("Home");
+        await expect(dialog.getByText("Auto-scroll paused")).toBeVisible();
+        if (opening === 0) {
+          await dialogLog.press("Escape");
+          await expect(dialog).toBeHidden();
+        }
+      }
+
+      await dialog.getByRole("link", { name: "Open Deployment page" }).click();
+      await expect(log).toContainText(waiting);
+    });
+
+    const region = page.getByRole("region", { name: "Deployment Log" });
+    const jump = region.getByRole("button", { name: "Jump to latest" });
+    await atBottom(log).toBe(true);
+    await log.focus();
+    await page.keyboard.press("Home");
+    await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+    await atBottom(log).toBe(false);
+
+    const { stdout } = await run("docker", [
+      "ps",
+      "--quiet",
+      "--filter",
+      `label=pantalan.app=${app.id}`,
+    ]);
+    await run("docker", ["exec", stdout.trim(), "touch", "/tmp/release-smoke"]);
+    await expect(region.getByText("End of the log.")).toBeVisible();
+    await expect(log).not.toContainText(`==> live at ${hostname}`);
+
+    await page.keyboard.press("End");
+    await atBottom(log).toBe(true);
+    await expect(log).not.toContainText(`==> live at ${hostname}`);
+    await jumpToLatestWithKeyboard(page, region, log, "Deployment Log paused after completion");
+    await expect(log).toContainText(`==> live at ${hostname}`);
+
+    await page.keyboard.press("Home");
+    await atBottom(log).toBe(false);
+    await expect(jump).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Deployment", exact: true })).toContainText(
       "Live",
     );
@@ -198,6 +284,8 @@ test.describe("the Deployment Log", () => {
     }
     expect(text).toContain(`==> live at ${hostname}\n`);
     warmMarker = await buildMarker(api, hostname);
+    const cleared = await api.put(`/api/v1/apps/${app.id}/env`, { data: { env: "" } });
+    expect(cleared.status(), await cleared.text()).toBe(200);
   });
 
   test("then the App follows its App Log and can deploy with or without cache", async ({
@@ -218,9 +306,53 @@ test.describe("the Deployment Log", () => {
     await expect(log).toContainText("the smoke App on stdout");
     await expect(log).toContainText("the smoke App on stderr");
 
+    const region = page.getByRole("region", { name: "App Log" });
+    const readApp = await api.get(`/api/v1/apps/${app}`);
+    expect(readApp.status()).toBe(200);
+    const container = ((await readApp.json()) as App).deployment_summary?.live?.container_id;
+    if (!container) throw new Error("expected the live container");
+    const print = (text: string, lines = 1) =>
+      run("docker", [
+        "exec",
+        container,
+        "sh",
+        "-c",
+        'for i in $(seq "$2"); do printf "%s %s\\n" "$1" "$i"; done > /proc/1/fd/1',
+        "smoke-log",
+        text,
+        String(lines),
+      ]);
+
+    await print("scrollable output", 80);
+    for (const tab of ["Overview", "Logs"]) {
+      if (tab === "Logs") await region.getByRole("link", { name: "Open Logs" }).click();
+      await expect(log).toContainText("scrollable output 80");
+      await atBottom(log).toBe(true);
+      await log.focus();
+      if (tab === "Overview") {
+        await log.hover();
+        await page.mouse.wheel(0, -180);
+      } else {
+        await page.keyboard.press("Home");
+      }
+      await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+      await atBottom(log).toBe(false);
+      await print(`${tab} output while paused`);
+      await page.keyboard.press("End");
+      await atBottom(log).toBe(true);
+      await expect(log).not.toContainText(`${tab} output while paused`);
+      await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+
+      await jumpToLatestWithKeyboard(page, region, log, `${tab} paused App Log`);
+      await expect(log).toContainText(`${tab} output while paused`);
+
+      await print(`${tab} output after resuming`);
+      await expect(log).toContainText(`${tab} output after resuming`);
+      await atBottom(log).toBe(true);
+    }
+
     // A new Deployment replaces the container the log follows.
     const repeat = await deployFromDashboard(page, app, "Deploy");
-    const region = page.getByRole("region", { name: "App Log" });
     await expect(region).toContainText("A new Deployment replaced the container", {
       timeout: 100_000,
     });
@@ -247,7 +379,9 @@ test.describe("the Deployment Log", () => {
     const mode = `==> building on the App Node ${buildNodeName} (cached build layers: bypassed)`;
     await expect(buildLog).toContainText(mode);
     await expect(buildLog).toContainText(`==> live at ${hostname}`);
-    await expect(buildLog).toContainText("End of the log.");
+    await expect(page.getByRole("region", { name: "Deployment Log" })).toContainText(
+      "End of the log.",
+    );
     expect((await read(bypass.id)).commit).toBe(revision);
     const whole = await page.request.get(`${path}/${bypass.id}/log`);
     expect(whole.headers()["content-type"]).toBe("text/plain; charset=utf-8");
