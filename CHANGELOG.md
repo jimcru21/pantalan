@@ -7,14 +7,38 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-22
+
+Limit public requests per App and manage service-specific IP bans from
+the Dashboard.
+
 ### Added
 
+- **App Settings → Rate limit** caps public requests per client IP without
+  a Deployment. Apps can also opt in to temporary IP bans for repeated
+  rate-limit rejections. Both settings are off by default.
+- **Security → Bans** and each Node's **Bans** page show where bans started,
+  where they're enforced, and when they expire. Admins can lift a ban from
+  the Dashboard. New SSH bans are shared with managed SSH listeners only;
+  App bans apply to the opted-in App's public Domains, including after a move.
 - **Deploy without cache** reruns build steps for one Git App Deployment.
-  The Deployment Log shows the build Node and whether cached build layers
-  were allowed or bypassed.
-- **Automatic Local image cleanup** in Nodes is off by default. Enable it
-  to remove verified Pantalan-managed Local images observed unused for at
-  least seven days and see each Node's last cleanup result.
+  The Deployment Log shows the build Node and cache mode for Git Apps,
+  and phase timings for Git and Image Apps.
+- **Nodes → Images** shows Local images and lets Admins remove unused copies.
+  Automatic cleanup is off by default. Enable it to remove verified
+  Pantalan-managed Local images observed unused for at least seven days
+  and see each Node's last cleanup result.
+
+### Changed
+
+- Scrolling up pauses App, Deployment, and Database log views without
+  stopping their streams. **Jump to latest** resumes following.
+- The Notifications bell is in the page header. Clear individual
+  Notifications there or clear all from the Notifications page.
+- Security separates Firewall, SSH, and Bans into tabs. Firewall exceptions
+  and SSH sign-in changes can be reviewed before they are applied.
+- App Settings makes unsaved changes and invalid fields easier to spot
+  and asks before leaving with unsaved edits.
 
 ### Fixed
 
@@ -878,7 +902,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/jimcru21/pantalan/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/jimcru21/pantalan/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/jimcru21/pantalan/compare/v0.13.1...v0.14.1
 [0.13.1]: https://github.com/jimcru21/pantalan/compare/v0.13.0...v0.13.1
