@@ -7,12 +7,27 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-23
+
+### Upgrading from 0.16.0
+
+- If phpMyAdmin is already running, recreate the Project's phpMyAdmin
+  container after upgrading, when no import is active, to apply the new
+  timeout.
+
 ### Added
 
 - **Settings → Cloudflare Connection → Refresh zones** discovers zones
   available to the saved API token without asking you to paste it again.
 - **App Domains** accepts `@` as the root of a selected Cloudflare zone,
   so it can redirect to a serving Domain such as `www`.
+
+### Fixed
+
+- A Node can verify protection for Docker-published ports when Pantalan's
+  shared SSH bans are active.
+- phpMyAdmin imports can run for up to 20 minutes instead of 10. The Upload
+  limit is unchanged.
 
 ## [0.16.0] - 2026-12-22
 
@@ -909,7 +924,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/jimcru21/pantalan/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/jimcru21/pantalan/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/jimcru21/pantalan/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/jimcru21/pantalan/compare/v0.13.1...v0.14.1
