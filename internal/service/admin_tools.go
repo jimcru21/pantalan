@@ -512,6 +512,8 @@ func PhpMyAdminContainer(p domain.Project, dbs []domain.Database) ContainerSpec 
 			// killed.
 			"UPLOAD_LIMIT": fmt.Sprintf("%dM", p.UploadLimitMB),
 			"MEMORY_LIMIT": "192M",
+			// Leave time for the upload before Pantalan's 30-minute idle stop.
+			"MAX_EXECUTION_TIME": "1200",
 		},
 	}
 }

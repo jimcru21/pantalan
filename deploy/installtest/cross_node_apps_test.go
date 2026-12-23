@@ -201,8 +201,18 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		remoteMariaDB, _ := database(remote, "remote-maria", "mariadb", "11.8", "writer")
 		pma.checkRedirect(t, remoteMariaDB)
 		pma.check(t, 100, "shop", "writer")
-		if out := a.api(t, "POST", "/api/v1/databases/"+remoteMariaDB+"/password", `{"password":"ChangedPassword456"}`); out != "" {
-			t.Fatalf("rekey remote MariaDB: %s", out)
+		// The first scheduled Backup can overlap password rotation.
+		for deadline := time.Now().Add(35 * time.Second); ; time.Sleep(time.Second) {
+			out := a.api(t, "POST", "/api/v1/databases/"+remoteMariaDB+"/password", `{"password":"ChangedPassword456"}`)
+			if out == "" {
+				break
+			}
+			var refusal struct{ Error string }
+			if json.Unmarshal([]byte(out), &refusal) != nil ||
+				refusal.Error != "conflict: a Backup of this Database is running; wait for it to end" ||
+				time.Now().After(deadline) {
+				t.Fatalf("rekey remote MariaDB: %s", out)
+			}
 		}
 		pma.check(t, 100, "shop", "writer")
 		pma.setLimit(t, 128)

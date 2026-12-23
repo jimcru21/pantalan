@@ -839,7 +839,11 @@ phpMyAdmin takes uploads, such as a dump to import, up to the Project's
 Upload limit: 512 MB until you change it, from 2 to 10240 MB
 (`upload_limit_mb` in `PUT /api/v1/projects/{id}`). Saving a new limit
 closes the Project's phpMyAdmin if it is open, interrupting an import in
-progress; the next Open uses the new limit.
+progress; the next Open uses the new limit. phpMyAdmin budgets 20 minutes
+per import request. If it pauses the import, use its resume link and
+select the same file. Existing phpMyAdmin containers keep their previous
+timeout until recreated; stop and remove only the Project's phpMyAdmin
+container after any active import finishes, then open it again.
 
 Behind that port, Pantalan reaches each tool on a port Docker publishes
 on the Node's loopback (`127.0.0.1`), as it reaches Apps. The tools ask
