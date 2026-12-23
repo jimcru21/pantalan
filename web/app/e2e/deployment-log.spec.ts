@@ -489,6 +489,7 @@ test.describe("the Deployment Log", () => {
     expect((await read(repeat.id)).commit).toBe(revision);
     expect(await buildMarker(api, hostname)).toBe(warmMarker);
 
+    await page.getByRole("button", { name: "Deploy options" }).click();
     await expect(
       page.getByRole("button", { name: "Deploy without cache" }),
     ).toHaveAccessibleDescription(
