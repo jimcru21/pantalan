@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
@@ -13,7 +13,23 @@ export type Tab = [to: string, label: string, count?: number | null];
  */
 export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
   const strip = useRef<HTMLElement>(null);
+  const [lastTab, setLastTab] = useState<HTMLAnchorElement | null>(null);
+  const [more, setMore] = useState(false);
   const { pathname } = useLocation();
+
+  useEffect(() => {
+    if (!lastTab || typeof IntersectionObserver === "undefined") return;
+    // At the scroll limit, fractional pixels can still clip the last tab's edge.
+    const visible = 0.98;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry) setMore(entry.intersectionRatio < visible);
+      },
+      { root: strip.current, threshold: visible },
+    );
+    observer.observe(lastTab);
+    return () => observer.disconnect();
+  }, [lastTab]);
 
   useLayoutEffect(() => {
     const nav = strip.current;
@@ -24,21 +40,22 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
     // Reveal the current tab on a direct link without scrolling the page off its anchor.
     const { left, right } = nav.getBoundingClientRect();
     const tab = active.getBoundingClientRect();
-    const fade = parseFloat(getComputedStyle(nav).paddingRight);
+    const fade = parseFloat(getComputedStyle(nav).scrollPaddingRight) || 0;
     if (tab.left < left) nav.scrollLeft -= Math.ceil(left - tab.left);
     else if (tab.right > right - fade) nav.scrollLeft += Math.ceil(tab.right - right + fade);
   }, [pathname]);
 
   return (
-    // On a phone the strip scrolls; its right edge fades to say there's more.
     <nav
       ref={strip}
       aria-label={label}
-      className="-mx-2 flex gap-1 overflow-x-auto max-sm:scroll-pr-8 max-sm:pr-8 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)]"
+      data-more={more || undefined}
+      className="-mx-2 flex gap-1 overflow-x-auto max-sm:scroll-pe-8 max-sm:data-more:not-focus-within:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] max-sm:rtl:data-more:not-focus-within:[mask-image:linear-gradient(to_left,#000_calc(100%-2rem),transparent)]"
     >
-      {tabs.map(([to, label, count]) => (
+      {tabs.map(([to, label, count], i) => (
         <NavLink
           key={to}
+          ref={i === tabs.length - 1 ? setLastTab : undefined}
           to={to}
           end
           className={({ isActive }) =>

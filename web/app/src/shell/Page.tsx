@@ -44,18 +44,35 @@ export function Page({
   tabs?: ReactNode;
   children?: ReactNode;
 }) {
-  // Leave room for the shell's bell, which stays mounted across page loads.
+  const simpleHeading = !up && !crumbs && !badge && !meta && !tabs;
+  // Reserve the shell's bell at the top, not beside the full-width metadata.
   const heading = (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1 pe-44 max-sm:pe-14">
-      {up && (
-        <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
-          <span aria-hidden>← </span>
-          {up.label}
-        </Link>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
+      {(up || crumbs) && (
+        <div className="min-w-0 pe-14 wrap-anywhere @min-[32rem]:pe-44">
+          {up && (
+            <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
+              <span aria-hidden>← </span>
+              {up.label}
+            </Link>
+          )}
+          {crumbs && <Breadcrumb crumbs={crumbs} current={title ?? "…"} />}
+        </div>
       )}
-      {crumbs && <Breadcrumb crumbs={crumbs} current={title ?? "…"} />}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
+      <div
+        className={cn(
+          "gap-2 @min-[32rem]:gap-3 @min-[32rem]:pe-44",
+          simpleHeading
+            ? "flex flex-wrap items-center justify-between pe-14"
+            : "grid @min-[32rem]:flex @min-[32rem]:flex-wrap @min-[32rem]:items-center @min-[32rem]:justify-between",
+        )}
+      >
+        <div
+          className={cn(
+            "flex min-w-0 flex-wrap items-center gap-3",
+            !simpleHeading && "@max-[32rem]:min-h-11 @max-[32rem]:pe-14",
+          )}
+        >
           <h1 className={cn("min-w-0 text-xl font-semibold wrap-anywhere", mono && "font-mono")}>
             {title ?? (
               <>
@@ -68,7 +85,7 @@ export function Page({
           </h1>
           {badge}
         </div>
-        {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+        {actions && <div className="flex min-w-0 flex-wrap gap-2">{actions}</div>}
       </div>
       {meta}
     </div>

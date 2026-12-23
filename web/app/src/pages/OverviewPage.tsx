@@ -24,7 +24,7 @@ export function OverviewPage() {
   return (
     <Page
       title="Overview"
-      meta={<NodeSummary node={node.data} since={nodeSince} showIdentity />}
+      meta={<NodeSummary node={node.data} since={nodeSince} compact />}
       actions={
         <>
           <Link to={nodeInventoryPath} className={cn(buttonClass.secondary, "hover:bg-secondary")}>
@@ -32,7 +32,7 @@ export function OverviewPage() {
           </Link>
           {node.data && (
             <NameButton
-              label="Rename"
+              label="Rename Node"
               title={`Rename ${node.data.name}`}
               submitLabel="Rename"
               initial={node.data.name}

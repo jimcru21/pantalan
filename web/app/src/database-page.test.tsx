@@ -173,6 +173,15 @@ describe("the Database page", () => {
     ]);
   });
 
+  it("restarts a persistent Redis Database without confirmation", async () => {
+    const { user, calls } = await openPage("/databases/db1", databasePageApi(aRedisDatabase()));
+    await user.click(screen.getByRole("button", { name: "Restart" }));
+    expect(await screen.findByText("Starting")).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
+      "/api/v1/databases/db1/restart",
+    ]);
+  });
+
   it("opens pgAdmin in a new tab while the Database runs", async () => {
     const { user } = await openPage();
     const open = screen.getByRole("link", { name: "Open pgAdmin" });
@@ -230,27 +239,42 @@ describe("the Database page", () => {
     expect(calls.some((c) => c.path.endsWith("/backups"))).toBe(false);
   });
 
-  it("says on every tab that a Database with Persistence off loses its data, and stops it without asking", async () => {
-    const line = "Persistence is off: its data is lost when it stops, restarts or is resized.";
-    const { user, calls } = await openPage(
-      "/databases/db1",
-      databasePageApi(aRedisDatabase({ persistence: false })),
-    );
-    expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent(
-      "Redis 8.12 · Persistence off",
-    );
-    expect(screen.getByText(line)).toBeInTheDocument();
-    const tabs = screen.getByRole("navigation", { name: "Database" });
-    await user.click(within(tabs).getByRole("link", { name: "Settings" }));
-    await screen.findByRole("region", { name: "Details" });
-    expect(screen.getByText(line)).toBeVisible();
+  it.each(["Stop", "Restart"])(
+    "confirms %s before losing a nonpersistent Database's data",
+    async (label) => {
+      const line = "Persistence is off: its data is lost when it stops, restarts or is resized.";
+      const { user, calls } = await openPage(
+        "/databases/db1",
+        databasePageApi(aRedisDatabase({ persistence: false })),
+      );
+      expect(screen.getByRole("region", { name: "About main-db" })).toHaveTextContent(
+        "Redis 8.12 · Persistence off",
+      );
+      expect(screen.getByText(line)).toBeInTheDocument();
+      const tabs = screen.getByRole("navigation", { name: "Database" });
+      await user.click(within(tabs).getByRole("link", { name: "Settings" }));
+      await screen.findByRole("region", { name: "Details" });
+      expect(screen.getByText(line)).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Stop" }));
-    expect(await screen.findByText("Stopped")).toBeInTheDocument();
-    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([
-      "/api/v1/databases/db1/stop",
-    ]);
-  });
+      const requests = () => calls.filter((c) => c.method === "POST").map((c) => c.path);
+      const opener = screen.getByRole("button", { name: label });
+      await user.click(opener);
+      const dialog = screen.getByRole("dialog", { name: `${label} main-db?` });
+      expect(dialog).toHaveAccessibleDescription(
+        "Persistence is off. This permanently deletes all data in this Database.",
+      );
+      expect(requests()).toEqual([]);
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(dialog).not.toBeVisible();
+      expect(requests()).toEqual([]);
+
+      await user.click(opener);
+      await user.click(within(dialog).getByRole("button", { name: `${label} Database` }));
+      await waitFor(() =>
+        expect(requests()).toEqual([`/api/v1/databases/db1/${label.toLowerCase()}`]),
+      );
+    },
+  );
 
   it.each([
     ["a Redis Database with Persistence on", aRedisDatabase()],

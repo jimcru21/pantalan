@@ -10,7 +10,8 @@ const labels: Record<StateAction, string> = { stop: "Stop", start: "Start", rest
 /**
  * Stop and Restart (or Start) for something that runs, all disabled
  * together; the `pending` one, whose request is in flight, shows a
- * spinner. Stop is the danger button, set apart from the rest by a rule. `children` sits after them (but comes first in tab order: it is the main action), and `error` shows under them. The parent must be a flex box.
+ * spinner. The main action comes first, and a rule sets Stop apart from
+ * Restart. Errors show below the actions. The parent must be a flex box.
  */
 export function StateButtons({
   actions,
@@ -29,30 +30,31 @@ export function StateButtons({
 }) {
   return (
     <>
-      {/* First to tab to, as the page's main action, but shown after the rest. */}
-      {children && <span className="order-1 flex">{children}</span>}
-      {actions.map((name, i) => (
-        <Fragment key={name}>
-          <button
-            type="button"
-            className={name === "stop" ? buttonClass.danger : buttonClass.secondary}
-            disabled={disabled}
-            onClick={() => onAction(name)}
-          >
-            {pending === name ? (
-              <Spinner />
-            ) : (
-              name === "stop" && <Square aria-hidden className="size-3.5" />
+      {children}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {actions.map((name, i) => (
+          <Fragment key={name}>
+            <button
+              type="button"
+              className={name === "stop" ? buttonClass.danger : buttonClass.secondary}
+              disabled={disabled}
+              onClick={() => onAction(name)}
+            >
+              {pending === name ? (
+                <Spinner />
+              ) : (
+                name === "stop" && <Square aria-hidden className="size-3.5" />
+              )}
+              {labels[name]}
+            </button>
+            {name === "stop" && i < actions.length - 1 && (
+              <span aria-hidden className="mx-1 h-5 w-px self-center bg-border" />
             )}
-            {labels[name]}
-          </button>
-          {name === "stop" && (i < actions.length - 1 || children) && (
-            <span aria-hidden className="mx-1 h-5 w-px self-center bg-border" />
-          )}
-        </Fragment>
-      ))}
+          </Fragment>
+        ))}
+      </div>
       {error && (
-        <p role="alert" className="order-2 m-0 basis-full text-meta text-destructive">
+        <p role="alert" className="m-0 basis-full text-meta text-destructive">
           {error.message}
         </p>
       )}

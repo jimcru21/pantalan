@@ -23,16 +23,16 @@ export function NotificationBell() {
       <PopoverTrigger
         aria-label={unseen ? `Notifications, ${unseen} unseen` : "Notifications"}
         className={cn(
-          "relative inline-flex min-h-11 max-w-40 cursor-pointer items-center justify-center gap-2 rounded-sm px-2.5 font-medium text-muted-foreground hover:bg-secondary hover:text-foreground max-sm:w-11",
+          "relative inline-flex min-h-11 max-w-40 cursor-pointer items-center justify-center gap-2 rounded-sm px-2.5 font-medium text-muted-foreground hover:bg-secondary hover:text-foreground @max-[32rem]:w-11",
           focusRing,
         )}
       >
         <Bell aria-hidden className="size-4.5 flex-none" />
-        <span className="max-sm:sr-only">Notifications</span>
+        <span className="@max-[32rem]:sr-only">Notifications</span>
         {unseen > 0 && (
           <span
             aria-hidden
-            className="min-w-4.5 rounded-full bg-primary px-1 text-center text-xs leading-4.5 font-semibold text-primary-foreground max-sm:absolute max-sm:-top-0.5 max-sm:-right-1"
+            className="min-w-4.5 rounded-full bg-primary px-1 text-center text-xs leading-4.5 font-semibold text-primary-foreground @max-[32rem]:absolute @max-[32rem]:-top-0.5 @max-[32rem]:-end-1"
           >
             {unseen}
           </span>

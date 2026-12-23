@@ -202,7 +202,7 @@ export function Shell({ pageKey }: { pageKey: (pathname: string) => string }) {
           )}
         </div>
       </aside>
-      <div className="relative min-w-0">
+      <div className="@container relative min-w-0">
         <div className="absolute end-6 top-5 max-sm:end-4">
           <NotificationBell />
         </div>

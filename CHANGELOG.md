@@ -7,6 +7,23 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-23
+
+### Changed
+
+- Page headers give status and details more room on narrow screens.
+  Overview keeps Node health, name, and uptime visible, with system and
+  load readings under **Node details**.
+- **Deploy without cache** is under **Deploy options** for Git Apps.
+  Ordinary **Deploy** remains available directly.
+
+### Fixed
+
+- Stopping or restarting a Database with Persistence off asks for
+  confirmation before discarding its data.
+- Keyboard focus follows the visible order of App and Database actions.
+  The mobile tab strip stops fading once the last tab is in view.
+
 ## [0.17.0] - 2026-12-23
 
 ### Upgrading from 0.16.0
@@ -924,7 +941,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/jimcru21/pantalan/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/jimcru21/pantalan/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/jimcru21/pantalan/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/jimcru21/pantalan/compare/v0.14.1...v0.15.0

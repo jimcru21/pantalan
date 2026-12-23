@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import { createAgent } from "@ui-sdk/react/agent";
 import { describe, expect, it, vi } from "vitest";
 import { deploymentsServer, unknownDeploymentApi } from "@/test/deployment-fixtures";
@@ -41,13 +42,20 @@ function currentStep() {
     .find((s) => s.getAttribute("aria-current") === "step");
 }
 
+async function clickDeploy(user: UserEvent, label: string) {
+  if (label === "Deploy without cache") {
+    await user.click(await screen.findByRole("button", { name: "Deploy options" }));
+  }
+  await user.click(await screen.findByRole("button", { name: label }));
+}
+
 describe("the Deploy button", () => {
   it.each(["Deploy", "Deploy without cache"])(
     "%s checks fresh Volume removals and waits for confirmation",
     async (label) => {
       const server = deploymentsServer(app, [live]);
       const { user, calls } = renderApp("/apps/app7/deployments", { api: server.api });
-      const deploy = await screen.findByRole("button", { name: label });
+      await screen.findByRole("button", { name: "Deploy" });
       const volume = { id: "v1", path: "/uploads", created_at: app.created_at };
       server.api[`GET ${appPath}`] = () =>
         json(
@@ -63,7 +71,7 @@ describe("the Deploy button", () => {
           ),
         );
 
-      await user.click(deploy);
+      await clickDeploy(user, label);
       const prompt = within(
         await screen.findByRole("dialog", { name: "Deploy and delete Volume files?" }),
       );
@@ -78,7 +86,7 @@ describe("the Deploy button", () => {
       await user.click(cancel);
       expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
 
-      await user.click(deploy);
+      await clickDeploy(user, label);
       const confirm = await screen.findByRole("button", { name: "Deploy and delete files" });
       expect(calls.filter(({ method }) => method === "POST")).toHaveLength(0);
       await user.click(confirm);
@@ -112,6 +120,9 @@ describe("the Deploy button", () => {
     const { user, calls } = renderApp("/apps/app7", { api: server.api });
     const release = server.holdNextDeploy();
 
+    const options = await screen.findByRole("button", { name: "Deploy options" });
+    expect(screen.queryByText(/package caches may still be reused/i)).not.toBeInTheDocument();
+    await user.click(options);
     const bypass = await screen.findByRole("button", { name: "Deploy without cache" });
     expect(bypass).toHaveAccessibleDescription(
       /package caches may still be reused; base images aren’t force-pulled/i,
@@ -123,7 +134,7 @@ describe("the Deploy button", () => {
     const pending = await screen.findByRole("button", { name: /Deploying without cache…/ });
     expect(within(pending).getByRole("img", { name: "In progress" })).toBeInTheDocument();
     expect(pending).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+    expect(options).toBeDisabled();
     const [post] = calls.filter((c) => c.method === "POST");
     expect(post?.path).toBe(historyPath);
     await expect(post?.request.json()).resolves.toEqual({ no_cache: true });
@@ -139,7 +150,7 @@ describe("the Deploy button", () => {
     ]);
     renderApp("/apps/app7", { api: server.api });
     expect(await screen.findByRole("button", { name: "Deploy" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Deploy without cache" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deploy options" })).not.toBeInTheDocument();
   });
 
   it("deploys the branch's latest commit and shows the queued Deployment", async () => {
@@ -249,7 +260,7 @@ describe("the Deploy button", () => {
         },
       });
 
-      await user.click(await screen.findByRole("button", { name }));
+      await clickDeploy(user, name);
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "Couldn't start a Deployment: deploy queue is full",
