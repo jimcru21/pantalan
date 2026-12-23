@@ -54,6 +54,11 @@ func (h *handler) saveCloudflareConnection(w http.ResponseWriter, r *http.Reques
 	h.writeCloudflareConnection(w, r, c, true, err)
 }
 
+func (h *handler) refreshCloudflareConnection(w http.ResponseWriter, r *http.Request) {
+	c, err := h.deps.Cloudflare.Refresh(r.Context())
+	h.writeCloudflareConnection(w, r, c, true, err)
+}
+
 func (h *handler) removeCloudflareConnection(w http.ResponseWriter, r *http.Request) {
 	h.writeCloudflareConnection(w, r, domain.CloudflareConnection{}, false, h.deps.Cloudflare.Remove(r.Context()))
 }

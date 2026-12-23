@@ -244,6 +244,8 @@ export const cloudflarePaths = {
   connection: cloudflareConnection,
   /** POST a token: what Cloudflare says it can do, saving nothing. */
   check: `${cloudflareConnection}/check`,
+  /** POST to refresh the zones and permissions of the saved token. */
+  refresh: `${cloudflareConnection}/refresh`,
 };
 
 const zoneRecords = (zone: string) => `/api/v1/zones/${encodeURIComponent(zone)}/records`;

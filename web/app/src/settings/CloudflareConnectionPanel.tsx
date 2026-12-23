@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   useCheckCloudflareToken,
   useCloudflareConnection,
+  useRefreshCloudflareConnection,
   useRemoveCloudflareConnection,
   useSaveCloudflareConnection,
 } from "@/api/cloudflare";
@@ -55,6 +56,7 @@ const lacking: Record<CloudflarePermission, string> = {
  */
 export function CloudflareConnectionPanel() {
   const query = useCloudflareConnection();
+  const refresh = useRefreshCloudflareConnection();
   const current = query.data;
   const conn = current?.connection;
   const [replacing, setReplacing] = useState(false);
@@ -137,18 +139,41 @@ export function CloudflareConnectionPanel() {
                 type="button"
                 onClick={() => {
                   setSaved(false);
+                  refresh.mutate();
+                }}
+                disabled={refresh.isPending}
+                className={buttonClass.secondary}
+              >
+                {refresh.isPending && <Spinner />}
+                {refresh.isPending ? "Refreshing…" : "Refresh zones"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSaved(false);
+                  refresh.reset();
                   setReplacing(true);
                 }}
+                disabled={refresh.isPending}
                 className={buttonClass.secondary}
               >
                 Replace token
               </button>
-              {saved && (
-                <p role="status" className="m-0 text-meta text-muted-foreground">
-                  Token saved.
+              <RemoveButton
+                domains={current.domains}
+                disabled={refresh.isPending}
+                onRemoved={refresh.reset}
+              />
+              {(saved || refresh.isSuccess) && (
+                <p role="status" className="m-0 w-full text-meta text-muted-foreground">
+                  {saved ? "Token saved." : "Zones refreshed."}
                 </p>
               )}
-              <RemoveButton domains={current.domains} />
+              {refresh.error && (
+                <FormAlert className="w-full">
+                  Couldn't refresh zones: {refresh.error.message}
+                </FormAlert>
+              )}
             </div>
           )}
         </>
@@ -331,12 +356,21 @@ function TokenForm({
  * Removes the Connection after asking, listing the Domains whose DNS
  * records Pantalan keeps through it; every DNS record stays as it is.
  */
-function RemoveButton({ domains }: { domains: string[] }) {
+function RemoveButton({
+  domains,
+  disabled,
+  onRemoved,
+}: {
+  domains: string[];
+  disabled: boolean;
+  onRemoved: () => void;
+}) {
   const remove = useRemoveCloudflareConnection();
   return (
     <Dialog
       label="Remove"
       openerLabel="Remove Cloudflare Connection"
+      openerDisabled={disabled}
       openerClass={cn(buttonClass.danger, "ms-auto")}
       width="md"
       described
@@ -373,7 +407,14 @@ function RemoveButton({ domains }: { domains: string[] }) {
             </button>
             <button
               type="button"
-              onClick={() => remove.mutate(undefined, { onSuccess: close })}
+              onClick={() =>
+                remove.mutate(undefined, {
+                  onSuccess: () => {
+                    onRemoved();
+                    close();
+                  },
+                })
+              }
               disabled={remove.isPending}
               className={buttonClass.dangerConfirm}
             >

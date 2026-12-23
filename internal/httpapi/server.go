@@ -229,6 +229,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("PUT /api/v1/cloudflare-connection", h.saveCloudflareConnection)
 	api.HandleFunc("DELETE /api/v1/cloudflare-connection", h.removeCloudflareConnection)
 	api.HandleFunc("POST /api/v1/cloudflare-connection/check", h.checkCloudflareToken)
+	api.HandleFunc("POST /api/v1/cloudflare-connection/refresh", h.refreshCloudflareConnection)
 	api.HandleFunc("GET /api/v1/zones/{zone}/records", h.zoneRecords)
 	api.HandleFunc("POST /api/v1/zones/{zone}/records", h.createZoneRecord)
 	api.HandleFunc("PUT /api/v1/zones/{zone}/records/{id}", h.updateZoneRecord)
