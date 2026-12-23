@@ -575,6 +575,15 @@ test.describe("the Deployment Log", () => {
         data: { hostname, certificate_authority: "none" },
       });
       expect(addDomain.status(), await addDomain.text()).toBe(201);
+
+      // Load Settings before Docker starts the App: Chromium can drop lazy
+      // Dashboard chunks when the container changes the host network.
+      await openDeploymentPage(page, `/apps/${app.id}/settings`);
+      await signIn(page, admin);
+      const general = page.getByRole("region", { name: "General" });
+      const projectSelect = general.getByLabel("Project");
+      await expect(projectSelect).toBeEnabled();
+
       const queued = await api.post(`${path}/deployments`);
       expect(queued.status(), await queued.text()).toBe(202);
       const deployment = (await queued.json()) as Deployment;
@@ -605,10 +614,7 @@ test.describe("the Deployment Log", () => {
       await expect(bodyFrom("old-peer")).resolves.toBe("old");
       await expect(bodyFrom("new-peer")).rejects.toThrow();
 
-      await openDeploymentPage(page, `/apps/${app.id}/settings`);
-      await signIn(page, admin);
-      const general = page.getByRole("region", { name: "General" });
-      await general.getByLabel("Project").selectOption({ label: target.name });
+      await projectSelect.selectOption({ label: target.name });
       await general.getByRole("button", { name: "Save General" }).click();
       await expect(general.getByText(/has the Internal name mover/)).toBeVisible();
       expect((await readApp()).project_id).toBe(old.id);
