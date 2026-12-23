@@ -1,8 +1,19 @@
+import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useDeploy } from "@/api/deployments";
 import type { Deployment } from "@/api/generated/domain";
 import { useVolumeDeletionGuard } from "@/apps/useVolumeDeletionGuard";
-import { Button } from "@/components/ui/button";
+import { buttonClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 
 /**
  * Deploys the App's branch. It is disabled while checking for Volume
@@ -23,13 +34,13 @@ export function DeployButton({
   offline?: boolean;
   /** What a Deployment would run, for the tooltip: "nginx:alpine". */
   what?: string;
-  cacheBypass?: { descriptionId: string };
+  cacheBypass?: boolean;
   onDeployed?: (deployment: Deployment) => void;
 }) {
   const deploy = useDeploy(appId);
   const guard = useVolumeDeletionGuard(appId);
-  const bypassing = deploy.isPending && deploy.variables.noCache;
-  const deploying = deploy.isPending && !bypassing;
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const descriptionId = useId();
   const disabled = guard.checking || deploy.isPending || offline;
 
   async function start(noCache = false) {
@@ -43,21 +54,47 @@ export function DeployButton({
           Couldn't start a Deployment: {deploy.error.message}
         </span>
       )}
-      <Button onClick={() => void start()} disabled={disabled} title={what && `Deploy ${what}`}>
-        {deploying && <Spinner />}
-        {deploying ? "Deploying…" : "Deploy"}
-      </Button>
-      {cacheBypass && (
-        <Button
-          variant="secondary"
-          aria-describedby={cacheBypass.descriptionId}
-          onClick={() => void start(true)}
-          disabled={disabled}
-        >
-          {bypassing && <Spinner />}
-          {bypassing ? "Deploying without cache…" : "Deploy without cache"}
+      <div className="flex items-center gap-1">
+        <Button onClick={() => void start()} disabled={disabled} title={what && `Deploy ${what}`}>
+          {deploy.isPending && <Spinner />}
+          {deploy.isPending
+            ? deploy.variables.noCache
+              ? "Deploying without cache…"
+              : "Deploying…"
+            : "Deploy"}
         </Button>
-      )}
+        {cacheBypass && (
+          <Popover open={optionsOpen} onOpenChange={setOptionsOpen}>
+            <PopoverTrigger
+              aria-label="Deploy options"
+              title="Deploy options"
+              disabled={disabled}
+              className={cn(buttonClass.secondary, "self-stretch px-2.5")}
+            >
+              <ChevronDown aria-hidden className="size-4" />
+            </PopoverTrigger>
+            <PopoverContent align="start" className="max-w-[calc(100vw-2rem)] gap-2 p-3">
+              <PopoverTitle>Deploy options</PopoverTitle>
+              <PopoverDescription id={descriptionId} className="text-meta">
+                Reruns build steps. Package caches may still be reused; base Images aren’t
+                force-pulled.
+              </PopoverDescription>
+              <Button
+                variant="secondary"
+                aria-describedby={descriptionId}
+                disabled={disabled}
+                className="self-start"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  void start(true);
+                }}
+              >
+                Deploy without cache
+              </Button>
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
     </div>
   );
 }

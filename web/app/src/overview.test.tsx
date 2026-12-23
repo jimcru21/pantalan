@@ -50,11 +50,7 @@ describe("the Node overview", () => {
     ).toBeVisible();
     const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText("node-1")).toBeVisible();
-    expect(top).toHaveTextContent("203.0.113.10 · Linux 6.12.38 · amd64");
-    expect(top).toHaveTextContent("up 12d 4h 17m");
-    expect(top).toHaveTextContent("1 min: 0.42");
-    expect(top).toHaveTextContent("5 min: 0.38");
-    expect(top).toHaveTextContent("15 min: 0.31");
+    expect(within(top).getByText("12d 4h 17m")).toBeVisible();
     expect(within(top).getByRole("button", { name: "Status: Healthy" })).toBeInTheDocument();
   });
 
@@ -67,13 +63,12 @@ describe("the Node overview", () => {
 
     const top = await screen.findByRole("region", { name: "Node" });
     const details = await within(top).findByText("Node details");
-    const os = within(top).getByText(`System: ${node.host!.os} · amd64`);
+    const os = within(top).getByText(`${node.host!.os} · amd64`);
     expect(os).not.toBeVisible();
     await user.click(details);
     expect(os).toBeVisible();
-    expect(details.closest("details")).toHaveTextContent(
-      `Name: node-1 · Address: 203.0.113.10 · System: ${node.host!.os} · amd64`,
-    );
+    expect(within(top).getByText("203.0.113.10")).toBeVisible();
+    expect(within(top).getByText("0.42")).toBeVisible();
   });
 
   it("names the Node by its Node name, which the Admin can rename", async () => {
@@ -94,7 +89,7 @@ describe("the Node overview", () => {
     const top = await screen.findByRole("region", { name: "Node" });
     expect(await within(top).findByText("web")).toBeVisible();
     expect(top).not.toHaveTextContent("node-1");
-    const opener = screen.getByRole("button", { name: "Rename" });
+    const opener = screen.getByRole("button", { name: "Rename Node" });
     await user.click(opener);
     const dialog = screen.getByRole("dialog", { name: "Rename web" });
     await user.clear(within(dialog).getByLabelText("Name"));
@@ -108,8 +103,8 @@ describe("the Node overview", () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
-  it("shows the Node's Public IP in the header when it is known", async () => {
-    renderApp("/", {
+  it("shows the Node's Public IP in Node details when it is known", async () => {
+    const { user } = renderApp("/", {
       api: {
         ...overviewApi(),
         "GET /api/v1/node": () => json<Node>(aNode({ ip: "10.0.0.5", public_ip: "198.51.100.7" })),
@@ -117,12 +112,13 @@ describe("the Node overview", () => {
     });
 
     const top = await screen.findByRole("region", { name: "Node" });
-    expect(await within(top).findByText(/198\.51\.100\.7 · Linux/)).toBeInTheDocument();
+    await user.click(await within(top).findByText("Node details"));
+    expect(within(top).getByText("198.51.100.7")).toBeVisible();
     expect(top).not.toHaveTextContent("10.0.0.5");
   });
 
-  it("shows the address the request came in on in the header when the Public IP is unknown", async () => {
-    renderApp("/", {
+  it("shows the address the request came in on when the Public IP is unknown", async () => {
+    const { user } = renderApp("/", {
       api: {
         ...overviewApi(),
         "GET /api/v1/node": () => json<Node>(aNode({ ip: "10.0.0.5", public_ip: undefined })),
@@ -130,7 +126,8 @@ describe("the Node overview", () => {
     });
 
     const top = await screen.findByRole("region", { name: "Node" });
-    expect(await within(top).findByText(/10\.0\.0\.5 · Linux/)).toBeInTheDocument();
+    await user.click(await within(top).findByText("Node details"));
+    expect(within(top).getByText("10.0.0.5")).toBeVisible();
   });
 
   it("lists the status dot's reasons in its tooltip", async () => {

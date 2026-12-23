@@ -16,21 +16,40 @@ import { cn } from "@/lib/utils";
 export function NodeSummary({
   node,
   since,
-  showIdentity,
+  compact,
 }: {
   node: Node | undefined;
   since?: number;
-  showIdentity?: boolean;
+  compact?: boolean;
 }) {
   const host = node?.host;
+  const address = node?.public_ip ?? node?.ip;
+  const load = host && (
+    <span className="flex flex-wrap gap-x-2">
+      load{" "}
+      {[1, 5, 15].map((minutes, index) => (
+        <span key={minutes} className="whitespace-nowrap">
+          {minutes} min: <span className="text-foreground">{formatLoad(host.load[index]!)}</span>
+        </span>
+      ))}
+    </span>
+  );
   return (
     <section
       aria-label="Node"
-      className="flex min-h-5 min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground max-sm:min-h-[2.8125rem]"
+      className={cn(
+        "flex min-h-5 min-w-0 flex-wrap items-center gap-x-5 gap-y-1 text-meta text-muted-foreground",
+        !compact && "max-sm:min-h-[2.8125rem]",
+      )}
     >
       {node && (
         <>
-          <div className="flex min-w-0 items-center gap-x-2.5 gap-y-1 max-sm:w-full max-sm:flex-wrap">
+          <div
+            className={cn(
+              "flex min-w-0 items-center gap-x-2.5 gap-y-1",
+              compact ? "flex-wrap" : "max-sm:w-full max-sm:flex-wrap",
+            )}
+          >
             {since ? (
               <UnknownSince
                 what="the Node"
@@ -42,12 +61,19 @@ export function NodeSummary({
             )}
             {host ? (
               <>
-                <span className="min-w-0 font-semibold wrap-anywhere text-foreground max-sm:flex-1">
+                <span
+                  className={cn(
+                    "min-w-0 font-semibold wrap-anywhere text-foreground",
+                    !compact && "max-sm:flex-1",
+                  )}
+                >
                   {node.name}
                 </span>
-                <span className="min-w-0 font-mono text-code max-sm:basis-full max-sm:wrap-anywhere sm:truncate">
-                  {node.public_ip ?? node.ip} · {host.os} · {node.arch}
-                </span>
+                {!compact && (
+                  <span className="min-w-0 font-mono text-code max-sm:basis-full max-sm:wrap-anywhere sm:truncate">
+                    {address} · {host.os} · {node.arch}
+                  </span>
+                )}
               </>
             ) : (
               <b className="text-foreground">Node information unavailable</b>
@@ -58,29 +84,24 @@ export function NodeSummary({
               <span className="whitespace-nowrap">
                 up <span className="text-foreground">{formatUptime(host.uptime_seconds)}</span>
               </span>
-              <span className="flex flex-wrap gap-x-2">
-                load{" "}
-                {[1, 5, 15].map((minutes, index) => (
-                  <span key={minutes} className="whitespace-nowrap">
-                    {minutes} min:{" "}
-                    <span className="text-foreground">{formatLoad(host.load[index]!)}</span>
-                  </span>
-                ))}
-              </span>
+              {!compact && load}
             </div>
           )}
-          {showIdentity && host && (
+          {compact && host && (
             <details className="min-w-0 open:basis-full">
               <summary className={cn(focusRing, "w-fit cursor-pointer rounded-sm text-primary")}>
                 Node details
               </summary>
-              <p className="m-0 mt-1 wrap-anywhere text-foreground">
-                Name: {node.name} · Address:{" "}
-                <span className="font-mono text-code">{node.public_ip ?? node.ip}</span> ·{" "}
-                <span className="font-mono text-code">
-                  System: {host.os} · {node.arch}
-                </span>
-              </p>
+              <div className="mt-1 grid gap-1 wrap-anywhere">
+                <p className="m-0">
+                  Address: <span className="font-mono text-code text-foreground">{address}</span>
+                  {" · "}System:{" "}
+                  <span className="font-mono text-code text-foreground">
+                    {host.os} · {node.arch}
+                  </span>
+                </p>
+                {load}
+              </div>
             </details>
           )}
         </>

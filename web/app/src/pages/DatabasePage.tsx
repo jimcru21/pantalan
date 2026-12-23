@@ -22,13 +22,14 @@ import { useNodes } from "@/api/nodes";
 import { databasePaths } from "@/api/paths";
 import { useProject } from "@/api/projects";
 import { CopyButton } from "@/components/copy-button";
+import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Alert, Facts, Panel } from "@/components/panel";
 import { explain, offline, ReadError, staleSince } from "@/components/read-error";
 import { UnknownSince } from "@/overview/NodeSummary";
 import { Arrive, Loading, Pending } from "@/components/spinner";
-import { StateButtons } from "@/components/state-buttons";
+import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
 import { ChangePasswordButton } from "@/databases/ChangePasswordButton";
 import { databaseLooks, DatabaseState } from "@/databases/DatabaseCard";
@@ -192,27 +193,63 @@ function StorageUsed({ id }: { id: string }) {
 // none) while it runs. A refusal shows under them.
 function DatabaseStateButtons({ db, offline }: { db: Database; offline: boolean }) {
   const action = useDatabaseAction(db.id);
+  const [confirming, setConfirming] = useState<Exclude<StateAction, "start">>();
   const runs = db.state === DatabaseStarting || db.state === DatabaseRunning;
+  const disabled = action.isPending || !!db.activity || offline;
   const adminTool = engines[db.engine]?.adminTool;
+  const label = confirming === "stop" ? "Stop" : "Restart";
   return (
-    <StateButtons
-      actions={runs ? ["stop", "restart"] : ["start"]}
-      disabled={action.isPending || !!db.activity || offline}
-      error={action.error}
-      onAction={(name) => action.mutate(name)}
-    >
-      {db.state === DatabaseRunning && adminTool && (
-        // A new tab: the API sends it on to the tool's Starting page.
-        <a
-          href={databasePaths.adminTool(db.id)}
-          target="_blank"
-          rel="noopener"
-          className={buttonClass.secondary}
-        >
-          Open {adminTool}
-        </a>
-      )}
-    </StateButtons>
+    <>
+      <StateButtons
+        actions={runs ? ["stop", "restart"] : ["start"]}
+        disabled={disabled}
+        error={action.error}
+        onAction={(name) => {
+          if (db.persistence === false && name !== "start") setConfirming(name);
+          else action.mutate(name);
+        }}
+      >
+        {db.state === DatabaseRunning && adminTool && (
+          // A new tab: the API sends it on to the tool's Starting page.
+          <a
+            href={databasePaths.adminTool(db.id)}
+            target="_blank"
+            rel="noopener"
+            className={buttonClass.secondary}
+          >
+            Open {adminTool}
+          </a>
+        )}
+      </StateButtons>
+      <Modal open={!!confirming} onClose={() => setConfirming(undefined)} width="sm" described lazy>
+        {({ titleId, descriptionId, close }) => (
+          <div className="grid gap-4 p-5">
+            <h2 id={titleId} className="m-0 text-base font-semibold">
+              {label} {db.name}?
+            </h2>
+            <p id={descriptionId} className="m-0 text-meta">
+              Persistence is off. This permanently deletes all data in this Database.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={buttonClass.secondary} onClick={close}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className={buttonClass.dangerConfirm}
+                disabled={disabled || !runs}
+                onClick={() => {
+                  close();
+                  if (confirming) action.mutate(confirming);
+                }}
+              >
+                {label} Database
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }
 
