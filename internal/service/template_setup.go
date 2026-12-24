@@ -20,8 +20,13 @@ var ErrTemplateReviewStale = domain.ConflictingField("identity", "The reviewed T
 type TemplateSetupPlan struct {
 	Identity     domain.TemplateReviewIdentity
 	TemplateName string
+	Apps         []TemplateSetupAppPlan
+}
+
+type TemplateSetupAppPlan struct {
+	Key          string
 	App          domain.App
-	Volume       domain.Volume
+	Volumes      []domain.Volume
 	DeploymentID string
 }
 
@@ -34,25 +39,42 @@ type TemplateSetupRecord struct {
 	Plan          TemplateSetupPlan
 }
 
-const (
-	setupApp = iota + 1
-	setupVolume
-	setupDeployment
-)
+// The App batch commits first, then each App's resources in declaration order,
+// then one admission per App. No Deployment precedes the provisioning barrier.
+const setupApps = 1
+
+func (p TemplateSetupPlan) provisionedStep() int {
+	step := setupApps
+	for _, app := range p.Apps {
+		step += len(app.Volumes)
+	}
+	return step
+}
 
 func (r TemplateSetupRecord) view() domain.TemplateSetup {
 	v := domain.TemplateSetup{
 		ID: r.ID, ProjectID: r.ProjectID, Identity: r.Plan.Identity, TemplateName: r.Plan.TemplateName,
-		AppName: r.Plan.App.Name, VolumePath: r.Plan.Volume.Path, Status: r.Status, Blocker: r.Blocker, CreatedAt: r.CreatedAt,
+		Status: r.Status, Blocker: r.Blocker, CreatedAt: r.CreatedAt,
+		Apps: make([]domain.TemplateSetupApp, 0, len(r.Plan.Apps)),
 	}
-	if r.Step >= setupApp {
-		v.AppID = r.Plan.App.ID
-	}
-	if r.Step >= setupVolume {
-		v.VolumeID = r.Plan.Volume.ID
-	}
-	if r.Step >= setupDeployment {
-		v.DeploymentID = r.Plan.DeploymentID
+	provisioned, step := r.Plan.provisionedStep(), setupApps
+	for i, a := range r.Plan.Apps {
+		app := domain.TemplateSetupApp{Key: a.Key, Name: a.App.Name, NodeID: a.App.NodeID, Volumes: make([]domain.TemplateSetupVolume, 0, len(a.Volumes))}
+		if r.Step >= setupApps {
+			app.ID = a.App.ID
+		}
+		for _, volume := range a.Volumes {
+			step++
+			resource := domain.TemplateSetupVolume{Path: volume.Path}
+			if r.Step >= step {
+				resource.ID = volume.ID
+			}
+			app.Volumes = append(app.Volumes, resource)
+		}
+		if r.Step >= provisioned+i+1 {
+			app.DeploymentID = a.DeploymentID
+		}
+		v.Apps = append(v.Apps, app)
 	}
 	return v
 }
@@ -73,7 +95,7 @@ func NewTemplateSetupService(store TemplateSetupStore, catalog *CatalogService, 
 
 var setupID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
-func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, inputs map[string]string) (domain.TemplateSetup, error) {
+func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, names, inputs map[string]string) (domain.TemplateSetup, error) {
 	if !setupID.MatchString(id) {
 		return domain.TemplateSetup{}, domain.InvalidField("id", "Use a UUID for the Setup attempt.")
 	}
@@ -118,22 +140,46 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 	if reason != "" {
 		return domain.TemplateSetup{}, domain.InvalidField("identity", reason)
 	}
-	app, err := d.resolve(project, name, inputs)
-	if err != nil {
+	if err := d.validateInputs(name, names, inputs); err != nil {
 		return domain.TemplateSetup{}, err
 	}
-	app, err = s.apps.prepareNewApp(ctx, app)
-	if err != nil {
-		return domain.TemplateSetup{}, err
+	plan := TemplateSetupPlan{Identity: identity, TemplateName: d.name, Apps: make([]TemplateSetupAppPlan, 0, len(d.apps))}
+	internalNames := make(map[string]bool, len(d.apps))
+	for _, a := range d.apps {
+		override := name
+		if candidate, ok := names[a.app.Name]; ok {
+			if candidate == "" {
+				return domain.TemplateSetup{}, domain.InvalidField(d.appField(a, "name"), "Enter an App name.")
+			}
+			override = candidate
+		}
+		app, err := d.resolveApp(a, project, override, inputs)
+		if err == nil {
+			app, err = s.apps.prepareNewApp(ctx, app)
+		}
+		if err == nil {
+			internal := domain.InternalName(app.Name)
+			if internalNames[internal] {
+				err = domain.ConflictingField("name", fmt.Sprintf("Another App in this Setup has the Internal name %s.", internal))
+			} else {
+				internalNames[internal] = true
+				err = s.store.CheckTemplateAppName(ctx, project, app.Name)
+			}
+		}
+		if err != nil {
+			var field *domain.FieldError
+			if errors.As(err, &field) {
+				err = &domain.FieldError{Field: d.appField(a, field.Field), Kind: field.Kind, Msg: field.Msg}
+			}
+			return domain.TemplateSetup{}, err
+		}
+		for i := range a.volumes {
+			a.volumes[i].ID, a.volumes[i].CreatedAt = domain.NewID(), app.CreatedAt
+		}
+		plan.Apps = append(plan.Apps, TemplateSetupAppPlan{Key: a.app.Name, App: app, Volumes: a.volumes, DeploymentID: domain.NewID()})
 	}
-	if err := s.store.CheckTemplateAppName(ctx, project, app.Name); err != nil {
-		return domain.TemplateSetup{}, err
-	}
-	volume := d.volume
-	volume.ID, volume.CreatedAt = domain.NewID(), app.CreatedAt
 	r := TemplateSetupRecord{
-		ID: id, ProjectID: project, Status: domain.TemplateSetupPending, CreatedAt: app.CreatedAt,
-		Plan: TemplateSetupPlan{Identity: identity, TemplateName: d.name, App: app, Volume: volume, DeploymentID: domain.NewID()},
+		ID: id, ProjectID: project, Status: domain.TemplateSetupPending, CreatedAt: plan.Apps[0].App.CreatedAt, Plan: plan,
 	}
 	defer s.signal() // The request may be cancelled as SQLite commits.
 	if err := s.store.CreateTemplateSetup(ctx, r); err != nil {
@@ -232,54 +278,87 @@ func (s *TemplateSetupService) runPending(ctx context.Context) error {
 }
 
 func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord) error {
-	if r.Step >= setupVolume {
-		_, err := s.deployer.Get(ctx, r.Plan.App.ID, r.Plan.DeploymentID)
-		if err == nil {
-			return s.complete(ctx, r)
+	if r.Step < setupApps {
+		// The batch is atomic: finding its first reserved ID proves the
+		// transaction committed even if the Setup checkpoint didn't.
+		_, err := s.apps.apps.GetApp(ctx, r.Plan.Apps[0].App.ID)
+		if errors.Is(err, domain.ErrNotFound) {
+			for _, a := range r.Plan.Apps {
+				if _, err := s.apps.nodes.SelectAppNode(ctx, a.App.NodeID); err != nil {
+					return s.block(ctx, r, err, fmt.Sprintf("Couldn't create %s. Check its App Node, then resume.", a.App.Name))
+				}
+			}
+			err = s.store.CreateTemplateApps(ctx, r.Plan.Apps)
 		}
-		if !errors.Is(err, domain.ErrNotFound) {
-			return err
+		if err != nil {
+			return s.block(ctx, r, err, "Couldn't create the Apps. Check their App Nodes and names, then resume.")
 		}
-	}
-	app, err := s.apps.apps.GetApp(ctx, r.Plan.App.ID)
-	if errors.Is(err, domain.ErrNotFound) && r.Step < setupApp {
-		if _, err = s.apps.nodes.SelectAppNode(ctx, r.Plan.App.NodeID); err == nil {
-			app, err = s.apps.createPreparedApp(ctx, r.Plan.App)
-		}
-	}
-	if errors.Is(err, domain.ErrNotFound) && r.Step >= setupApp {
-		return s.block(ctx, r, nil, "The Setup's App was deleted. Abandon this Setup and start a fresh review.")
-	}
-	if err != nil {
-		return s.block(ctx, r, err, "Couldn't create the App. Check the App Node and name, then resume.")
-	}
-	if r.Step < setupApp {
-		r.Step = setupApp
+		r.Step = setupApps
 		if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
 			return err
 		}
 	}
-	if app.ProjectID != r.ProjectID || app.NodeID != r.Plan.App.NodeID {
-		return s.block(ctx, r, nil, "The App was moved. Return it to the accepted Project and App Node before resuming.")
-	}
-	if err := s.apps.addVolume(ctx, app.ID, r.Plan.Volume, r.Step >= setupVolume); err != nil {
-		return s.block(ctx, r, err, "Couldn't create the Volume. Check the App's Volumes, then resume.")
-	}
-	if r.Step < setupVolume {
-		r.Step = setupVolume
-		if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
-			return err
-		}
-	}
-	if err := s.deployer.startTemplateDeployment(ctx, r.Plan.App, r.Plan.DeploymentID); err != nil {
-		return s.block(ctx, r, err, "Couldn't queue the first Deployment. Check the App and try resuming.")
-	}
-	return s.complete(ctx, r)
-}
 
-func (s *TemplateSetupService) complete(ctx context.Context, r TemplateSetupRecord) error {
-	r.Step, r.Status = setupDeployment, domain.TemplateSetupComplete
-	return s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending)
+	provisioned := r.Plan.provisionedStep()
+	if r.Step < provisioned {
+		step := setupApps
+		for _, a := range r.Plan.Apps {
+			app, err := s.apps.apps.GetApp(ctx, a.App.ID)
+			if errors.Is(err, domain.ErrNotFound) {
+				return s.block(ctx, r, nil, fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", a.App.Name))
+			}
+			if err != nil {
+				return err
+			}
+			if app.ProjectID != r.ProjectID || app.NodeID != a.App.NodeID {
+				return s.block(ctx, r, nil, fmt.Sprintf("%s was moved. Return it to the accepted Project and App Node before resuming.", a.App.Name))
+			}
+			for _, volume := range a.Volumes {
+				step++
+				if err := s.apps.addVolume(ctx, app.ID, volume, r.Step >= step); err != nil {
+					return s.block(ctx, r, err, fmt.Sprintf("Couldn't create the Volume for %s. Check its Volumes, then resume.", a.App.Name))
+				}
+				if r.Step < step {
+					r.Step = step
+					if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+
+	for i, a := range r.Plan.Apps {
+		step := provisioned + i + 1
+		if r.Step >= step {
+			continue
+		}
+		_, err := s.deployer.Get(ctx, a.App.ID, a.DeploymentID)
+		if errors.Is(err, domain.ErrNotFound) {
+			if i == 0 {
+				// A paused Setup may have lost a provisioned resource before
+				// admission. Check the siblings before queueing anything.
+				for _, sibling := range r.Plan.Apps[1:] {
+					if err := s.deployer.checkTemplateApp(ctx, sibling); err != nil {
+						return s.block(ctx, r, err, fmt.Sprintf("Check the resources for %s before resuming.", sibling.App.Name))
+					}
+				}
+			}
+			if err := s.deployer.startTemplateDeployment(ctx, a); err != nil {
+				return s.block(ctx, r, err, fmt.Sprintf("Couldn't queue the first Deployment for %s. Check the App and try resuming.", a.App.Name))
+			}
+		} else if err != nil {
+			return err
+		}
+		r.Step = step
+		if i == len(r.Plan.Apps)-1 {
+			r.Status = domain.TemplateSetupComplete
+		}
+		if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *TemplateSetupService) block(ctx context.Context, r TemplateSetupRecord, err error, message string) error {

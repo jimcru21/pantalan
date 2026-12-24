@@ -91,3 +91,18 @@ func (s *Store) UpdateTemplateSetup(ctx context.Context, setup service.TemplateS
 func (s *Store) CheckTemplateAppName(ctx context.Context, project, name string) error {
 	return s.checkInternalName(ctx, project, domain.InternalName(name))
 }
+
+func (s *Store) CreateTemplateApps(ctx context.Context, apps []service.TemplateSetupAppPlan) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, a := range apps {
+		if err := insertApp(ctx, tx, a.App); err != nil {
+			_ = tx.Rollback() // Release the writer before querying the conflicting name.
+			return s.appCreateError(ctx, a.App, err)
+		}
+	}
+	return tx.Commit()
+}

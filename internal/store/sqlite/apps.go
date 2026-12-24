@@ -31,27 +31,37 @@ const selectApps = `SELECT ` + appColumns + `, rate_limit_revision, out_of_memor
 		AND status IN ('queued', 'building', 'starting')), '') FROM apps`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
+	return s.appCreateError(ctx, app, insertApp(ctx, s.db, app))
+}
+
+func insertApp(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, app domain.App) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
 		return err
 	}
 	rate, burst := rateLimitColumns(app.RateLimit)
-	res, err := s.db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name)
+	res, err := db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?, ?, ?, ?
 		WHERE ?18 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?18 AND role = 'app')`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, env,
 		formatTime(app.CreatedAt), app.NodeID, rate, burst, app.IPBanRevision, domain.InternalName(app.Name))
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, domain.InvalidField("node_id", fmt.Sprintf("no App Node has ID %s", app.NodeID)))
+}
+
+func (s *Store) appCreateError(ctx context.Context, app domain.App, err error) error {
 	if isUniqueViolation(err) {
 		return s.internalNameTaken(ctx, app.ProjectID, domain.InternalName(app.Name))
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(app.ProjectID)
 	}
-	if err != nil {
-		return err
-	}
-	return touchedRow(res, domain.InvalidField("node_id", fmt.Sprintf("no App Node has ID %s", app.NodeID)))
+	return err
 }
 
 // UpdateApp writes the settings columns only, so env vars, Domains and

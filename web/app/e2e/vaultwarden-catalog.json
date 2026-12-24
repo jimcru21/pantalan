@@ -196,6 +196,44 @@
       },
       "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
       "guideMarkdown": "# Workbench guide\n\nWorkbench saves data in /data."
+    },
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "build-room",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Build Room",
+        "category": "Development",
+        "description": "A build cache and its worker.",
+        "icon": { "file": "icon.svg", "license": "MIT", "attribution": "Pantalan" },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.test/build-room",
+          "documentation": "https://example.test/build-room/docs"
+        },
+        "project": "project",
+        "inputs": [
+          { "name": "project", "type": "project", "required": true },
+          { "name": "cache-node", "type": "app-node", "required": true },
+          { "name": "worker-node", "type": "app-node", "required": true }
+        ],
+        "apps": [
+          {
+            "name": "cache",
+            "image": "localhost:1/pantalan/cache:1.0.0",
+            "node": "cache-node",
+            "volumes": [{ "name": "data", "mountPath": "/data" }]
+          },
+          {
+            "name": "worker",
+            "image": "localhost:1/pantalan/worker:1.0.0",
+            "node": "worker-node"
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
+      "guideMarkdown": "# Build Room guide"
     }
   ]
 }

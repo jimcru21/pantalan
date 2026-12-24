@@ -817,6 +817,8 @@ type TemplateSetupStore interface {
 	PendingTemplateSetups(context.Context) ([]TemplateSetupRecord, error)
 	UpdateTemplateSetup(context.Context, TemplateSetupRecord, domain.TemplateSetupStatus) error
 	CheckTemplateAppName(ctx context.Context, project, name string) error
+	// CreateTemplateApps writes the prepared Apps as a batch, or none if any conflicts.
+	CreateTemplateApps(context.Context, []TemplateSetupAppPlan) error
 }
 
 type CatalogStore interface {

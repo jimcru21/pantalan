@@ -8,7 +8,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const unsupportedSetup = "This version can set up one Image App with one Volume, without Domains, Databases, readiness checks or environment settings."
+const unsupportedSetup = "This version can set up Image Apps and their Volumes, without Domains, Databases, readiness checks or environment settings."
 
 // TemplateSetupOffer is also used by confirmation, so the review never offers
 // to apply a declaration the Setup worker cannot fully provision.
@@ -26,40 +26,59 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 		Apps      []struct {
 			Name, DisplayName, Node, Image string
 			HTTPPort                       int `json:"httpPort"`
-			Volumes                        []struct{ MountPath string }
+			Volumes                        []struct{ Name, MountPath string }
 			Domains, Settings              []json.RawMessage
 			Readiness                      json.RawMessage
 		}
 	}
-	if err := json.Unmarshal(raw, &d); err != nil || len(d.Apps) != 1 || len(d.Databases) != 0 {
+	if err := json.Unmarshal(raw, &d); err != nil || len(d.Apps) == 0 || len(d.Databases) != 0 {
 		return setupDeclaration{}, unsupportedSetup
 	}
-	a := d.Apps[0]
-	if len(a.Volumes) != 1 || len(a.Domains) != 0 || len(a.Settings) != 0 || a.Readiness != nil {
-		return setupDeclaration{}, unsupportedSetup
-	}
-	for _, input := range d.Inputs {
-		if input.Name != d.Project && input.Name != a.Node && input.Name != a.DisplayName {
+	out := setupDeclaration{name: d.Name, apps: make([]setupAppDeclaration, 0, len(d.Apps)), inputs: make(map[string]setupInput, len(d.Inputs))}
+	used := map[string]bool{d.Project: true}
+	for _, a := range d.Apps {
+		if len(a.Domains) != 0 || len(a.Settings) != 0 || a.Readiness != nil {
 			return setupDeclaration{}, unsupportedSetup
 		}
+		used[a.Node], used[a.DisplayName] = true, true
+		app := setupAppDeclaration{
+			app:  domain.App{Name: a.Name, Image: a.Image, BuildType: domain.BuildImage, Port: a.HTTPPort},
+			node: a.Node, displayName: a.DisplayName,
+			volumes: make([]domain.Volume, 0, len(a.Volumes)),
+		}
+		if err := domain.ValidateRef(app.app.Image); err != nil {
+			return setupDeclaration{}, "This Template declares an Image reference Pantalan cannot deploy."
+		}
+		for _, v := range a.Volumes {
+			volume := domain.Volume{ID: v.Name, Path: v.MountPath}
+			if err := domain.CheckVolume(app.volumes, volume); err != nil {
+				return setupDeclaration{}, "This Template declares a Volume path Pantalan cannot use."
+			}
+			app.volumes = append(app.volumes, volume)
+		}
+		out.apps = append(out.apps, app)
 	}
-	app := domain.App{Name: a.Name, Image: a.Image, BuildType: domain.BuildImage, Port: a.HTTPPort}
-	volume := domain.Volume{Path: a.Volumes[0].MountPath}
-	if err := domain.CheckVolume(nil, volume); err != nil {
-		return setupDeclaration{}, "This Template declares a Volume path Pantalan cannot use."
+	for _, input := range d.Inputs {
+		if !used[input.Name] {
+			return setupDeclaration{}, unsupportedSetup
+		}
+		if input.Name != d.Project {
+			out.inputs[input.Name] = input
+		}
 	}
-	if err := domain.ValidateRef(app.Image); err != nil {
-		return setupDeclaration{}, "This Template declares an Image reference Pantalan cannot deploy."
-	}
-	return setupDeclaration{name: d.Name, app: app, volume: volume, node: a.Node, displayName: a.DisplayName, inputs: d.Inputs}, ""
+	return out, ""
 }
 
 type setupDeclaration struct {
-	name              string
+	name   string
+	apps   []setupAppDeclaration
+	inputs map[string]setupInput
+}
+
+type setupAppDeclaration struct {
 	app               domain.App
-	volume            domain.Volume
+	volumes           []domain.Volume
 	node, displayName string
-	inputs            []setupInput
 }
 
 type setupInput struct {
@@ -67,29 +86,44 @@ type setupInput struct {
 	Default json.RawMessage
 }
 
-func (d setupDeclaration) resolve(project, name string, inputs map[string]string) (domain.App, error) {
+func (d setupDeclaration) validateInputs(name string, names, inputs map[string]string) error {
 	for input := range inputs {
-		if input != d.node && (d.displayName == "" || input != d.displayName) {
-			return domain.App{}, domain.InvalidField("inputs", "Use only the inputs from this Template review.")
+		if _, ok := d.inputs[input]; !ok {
+			return domain.InvalidField("inputs", "Use only the inputs from this Template review.")
 		}
 	}
-	app := d.app
-	app.ProjectID, app.NodeID = project, inputs[d.node]
+	if name != "" && (len(d.apps) != 1 || len(names) != 0) {
+		return domain.InvalidField("names", "Provide names by declared App for this Template.")
+	}
+	for key := range names {
+		found := false
+		for _, app := range d.apps {
+			if app.app.Name == key && app.displayName == "" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return domain.InvalidField("names", "Provide names only for Apps without a declared name input.")
+		}
+	}
+	return nil
+}
+
+func (d setupDeclaration) resolveApp(a setupAppDeclaration, project, name string, inputs map[string]string) (domain.App, error) {
+	app := a.app
+	app.ProjectID, app.NodeID = project, inputs[a.node]
 	if app.NodeID == "" {
 		return domain.App{}, domain.InvalidField("node_id", "Choose an App Node.")
 	}
-	if d.displayName != "" {
+	if a.displayName != "" {
 		if name != "" {
 			return domain.App{}, domain.InvalidField("name", "Set the App name using its declared Template input.")
 		}
-		name = inputs[d.displayName]
-		if name == "" {
-			for _, input := range d.inputs {
-				if input.Name == d.displayName && input.Default != nil {
-					if err := json.Unmarshal(input.Default, &name); err != nil {
-						return domain.App{}, fmt.Errorf("read App name default: %w", err)
-					}
-				}
+		name = inputs[a.displayName]
+		if def := d.inputs[a.displayName].Default; name == "" && def != nil {
+			if err := json.Unmarshal(def, &name); err != nil {
+				return domain.App{}, fmt.Errorf("read App name default: %w", err)
 			}
 		}
 		if strings.TrimSpace(name) == "" {
@@ -100,4 +134,20 @@ func (d setupDeclaration) resolve(project, name string, inputs map[string]string
 		app.Name = strings.TrimSpace(name)
 	}
 	return app, nil
+}
+
+func (d setupDeclaration) appField(a setupAppDeclaration, field string) string {
+	if len(d.apps) == 1 {
+		return field
+	}
+	switch field {
+	case "name":
+		if a.displayName != "" {
+			return "inputs." + a.displayName
+		}
+		return "names." + a.app.Name
+	case "node_id":
+		return "inputs." + a.node
+	}
+	return field
 }

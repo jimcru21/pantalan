@@ -35,9 +35,8 @@ func TestTemplateSetupConfirmsReviewedAppAndVolumeOnce(t *testing.T) {
 		}
 	}
 	complete := s.waitForSetup(path, session, "complete")
-	appID := field(t, complete, "app_id").(string)
-	volumeID := field(t, complete, "volume_id").(string)
-	deploymentID := field(t, complete, "deployment_id").(string)
+	created := setupAppProgress(t, complete, 1)[0]
+	appID, volumeID, deploymentID := created.ID, created.Volumes[0].ID, created.DeploymentID
 	app := "/api/v1/apps/" + appID
 	if got := s.get(app, session); got.status != http.StatusOK || field(t, got, "name") != "My Workbench" || field(t, got, "project_id") != project || field(t, got, "image") != "example/workbench:1.0.0" {
 		t.Fatalf("created App = %d %s", got.status, got.body)
@@ -107,7 +106,7 @@ func TestTemplateSetupRejectsStaleUnsupportedAndInvalidReviewsWithoutWrites(t *t
 			{`"/data"`, `"/proc/data"`},
 			{`"volumes":[`, `"settings":[{"name":"LOG_LEVEL","source":"fixed","value":"debug"}],"volumes":[`},
 			{`"volumes":[`, `"httpPort":80,"readiness":{"path":"/health"},"volumes":[`},
-			{`"volumes":[{"name":"data","mountPath":"/data"}]`, `"volumes":[]`},
+			{`"volumes":[{"name":"data","mountPath":"/data"}]`, `"volumes":[{"name":"data","mountPath":"/data"},{"name":"nested","mountPath":"/data/nested"}]`},
 		} {
 			s := setupSeam(t, strings.Replace(catalogEntry, replacement[0], replacement[1], 1))
 			project := s.project()
@@ -158,7 +157,7 @@ func TestTemplateSetupLosingAConcurrentNameClaimDoesNotAdoptTheApp(t *testing.T)
 	before := s.get(rival, session)
 	unblock()
 	got := s.waitForSetup(path, session, "blocked")
-	if strings.Contains(got.body, `"app_id"`) || !strings.Contains(got.body, "Internal name") {
+	if setupAppProgress(t, got, 1)[0].ID != "" || !strings.Contains(got.body, "Internal name") {
 		t.Fatalf("losing attempt adopted another App: %s", got.body)
 	}
 	if after := s.get(rival, session); after.body != before.body {
@@ -227,13 +226,14 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 			s.restartWithReopenedStore()
 
 			complete := s.waitForSetup(path, session, "complete")
-			if field(t, complete, "app_id") != appID {
+			created := setupAppProgress(t, complete, 1)[0]
+			if created.ID != appID {
 				t.Fatalf("restart replaced App %s: %s", appID, complete.body)
 			}
-			if volumeID != "" && field(t, complete, "volume_id") != volumeID {
+			if volumeID != "" && created.Volumes[0].ID != volumeID {
 				t.Fatalf("restart replaced Volume %s: %s", volumeID, complete.body)
 			}
-			if deploymentID != "" && field(t, complete, "deployment_id") != deploymentID {
+			if deploymentID != "" && created.DeploymentID != deploymentID {
 				t.Fatalf("restart replaced Deployment %s: %s", deploymentID, complete.body)
 			}
 			if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted || got.body != complete.body {
@@ -241,14 +241,14 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 			}
 			assertSetupList(t, s.get(appPath+"/volumes", session), "/data")
 			assertSetupList(t, s.get(appPath+"/deployments", session), "example/workbench:1.0.0", "queued")
-			if got := s.scheduler.take(); len(got) != 1 || got[0] != field(t, complete, "deployment_id") {
+			if got := s.scheduler.take(); len(got) != 1 || got[0] != created.DeploymentID {
 				t.Fatalf("after restart, scheduler got %v, want the initial Deployment once", got)
 			}
 		})
 	}
 }
 
-func TestTemplateSetupShutdownAfterQueueAdmissionButBeforeDeploymentWrite(t *testing.T) {
+func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *testing.T) {
 	s := setupSeam(t, catalogEntry)
 	project := s.project()
 	session := withSession(s.signedIn())
@@ -264,8 +264,8 @@ func TestTemplateSetupShutdownAfterQueueAdmissionButBeforeDeploymentWrite(t *tes
 	case <-time.After(3 * time.Second):
 		t.Fatal("the Setup did not try to queue its Deployment")
 	}
-	pending := s.waitForSetup(path, session, "pending")
-	appID, volumeID := field(t, pending, "app_id").(string), field(t, pending, "volume_id").(string)
+	pending := setupAppProgress(t, s.waitForSetup(path, session, "pending"), 1)[0]
+	appID, volumeID := pending.ID, pending.Volumes[0].ID
 	app := "/api/v1/apps/" + appID
 	s.cancel()
 	unblock()
@@ -277,9 +277,24 @@ func TestTemplateSetupShutdownAfterQueueAdmissionButBeforeDeploymentWrite(t *tes
 	if got := s.get(app+"/deployments", session); got.body != "[]\n" {
 		t.Fatalf("service stopped but wrote a Deployment: %s", got.body)
 	}
+	// Reopen a #595 checkpoint as an upgrade. Only the persisted plan shape
+	// changes; the interrupted resources and reserved Deployment ID stay put.
+	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), `UPDATE template_setups SET plan = CAST(json_remove(json_set(plan,
+		'$.App', json_extract(plan, '$.Apps[0].App'),
+		'$.Volume', json_extract(plan, '$.Apps[0].Volumes[0]'),
+		'$.DeploymentID', json_extract(plan, '$.Apps[0].DeploymentID')), '$.Apps') AS BLOB);
+		PRAGMA user_version = 64`)
+	closeErr := db.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("write #595 checkpoint: %v; close: %v", err, closeErr)
+	}
 	s.restartWithReopenedStore()
 	complete := s.waitForSetup(path, session, "complete")
-	if field(t, complete, "deployment_id") != reserved[0] {
+	if setupAppProgress(t, complete, 1)[0].DeploymentID != reserved[0] {
 		t.Fatalf("restart did not reuse reserved Deployment identity: %s", complete.body)
 	}
 	assertSetupList(t, s.get(app+"/volumes", session), volumeID, "/data")
@@ -306,7 +321,8 @@ func TestTemplateSetupQueueRefusalCanResumeOrAbandon(t *testing.T) {
 			if !strings.Contains(blocked.body, "queue") || strings.Contains(blocked.body, `"deployment_id"`) {
 				t.Fatalf("Setup didn't report its queue blocker: %s", blocked.body)
 			}
-			appID, volumeID := field(t, blocked, "app_id").(string), field(t, blocked, "volume_id").(string)
+			created := setupAppProgress(t, blocked, 1)[0]
+			appID, volumeID := created.ID, created.Volumes[0].ID
 			app := "/api/v1/apps/" + appID
 			if got := s.get(app+"/deployments", session); got.body != "[]\n" {
 				t.Fatalf("queue refusal stranded a Deployment: %s", got.body)
@@ -335,7 +351,7 @@ func TestTemplateSetupQueueRefusalCanResumeOrAbandon(t *testing.T) {
 					t.Fatalf("resume = %d %s", got.status, got.body)
 				}
 				complete := s.waitForSetup(path, session, "complete")
-				assertSetupList(t, s.get(app+"/deployments", session), field(t, complete, "deployment_id").(string), "queued")
+				assertSetupList(t, s.get(app+"/deployments", session), setupAppProgress(t, complete, 1)[0].DeploymentID, "queued")
 			}
 			assertSetupList(t, s.get("/api/v1/apps", session), appID)
 			assertSetupList(t, s.get(app+"/volumes", session), volumeID, "/data")
@@ -420,6 +436,15 @@ func (s *seam) waitForSetupResponse(path string, session option, ready func(resp
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+func setupAppProgress(t *testing.T, got response, count int) []domain.TemplateSetupApp {
+	t.Helper()
+	var setup domain.TemplateSetup
+	if err := json.Unmarshal([]byte(got.body), &setup); err != nil || len(setup.Apps) != count {
+		t.Fatalf("want %d Setup App(s): %d %s", count, got.status, got.body)
+	}
+	return setup.Apps
 }
 
 func assertSetupList(t *testing.T, got response, wants ...string) {

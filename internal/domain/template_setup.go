@@ -26,12 +26,22 @@ type TemplateSetup struct {
 	ProjectID    string                 `json:"project_id"`
 	Identity     TemplateReviewIdentity `json:"identity"`
 	TemplateName string                 `json:"template_name"`
-	AppName      string                 `json:"app_name"`
-	VolumePath   string                 `json:"volume_path"`
+	Apps         []TemplateSetupApp     `json:"apps"`
 	Status       TemplateSetupStatus    `json:"status"`
 	Blocker      string                 `json:"blocker,omitempty"`
-	AppID        string                 `json:"app_id,omitempty"`
-	VolumeID     string                 `json:"volume_id,omitempty"`
-	DeploymentID string                 `json:"deployment_id,omitempty"`
 	CreatedAt    time.Time              `json:"created_at"`
+}
+
+type TemplateSetupApp struct {
+	Key          string                `json:"key"`
+	Name         string                `json:"name"`
+	NodeID       string                `json:"node_id"`
+	ID           string                `json:"id,omitempty"`
+	Volumes      []TemplateSetupVolume `json:"volumes"`
+	DeploymentID string                `json:"deployment_id,omitempty"`
+}
+
+type TemplateSetupVolume struct {
+	Path string `json:"path"`
+	ID   string `json:"id,omitempty"`
 }

@@ -1212,7 +1212,8 @@ export interface TemplateReviewNode {
 
 export interface ConfirmTemplateSetupRequest {
   identity: any /* domain.TemplateReviewIdentity */;
-  name?: string;
+  name?: string; // Single App without a declared name input.
+  names?: { [key: string]: string}; // Overrides keyed by declared App name.
   inputs: { [key: string]: string};
 }
 

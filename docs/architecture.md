@@ -222,14 +222,16 @@ and start the daily maintenance tick, and last start the Node sampler, the
 queue and the listeners.
 
 The Template Setup worker picks up pending Setups after Deployment recovery.
-Each Setup stores the resolved plan and reserves the App, Volume and first
-Deployment IDs before doing anything. Committed resources are found only by
-those IDs, never by name. Checkpoints make the created resource links visible
-and distinguish a deleted resource from one not created yet. A full Deployment
-queue blocks Setup without leaving a queued Deployment row. The Setup admission
-holds its worker until the durable Deployment row exists. If Pantalan stops
-after that row commits but before the Setup completes, ordinary Deployment
-recovery takes the row and Setup records completion without enqueueing it again.
+Each Setup stores the resolved plan and reserves IDs for all Apps, Volumes
+and first Deployments before writing resources. Committed resources are found
+only by those IDs, never by name. The App names are claimed in one transaction
+and all resources are provisioned before the first Deployment admission.
+Checkpoints make the created resource links visible and distinguish a deleted
+resource from one not created yet. A full Deployment queue blocks the current
+admission without creating a queued row; earlier admissions stay intact.
+Admission holds its worker until the durable Deployment row exists. If Pantalan
+stops after that row commits, ordinary Deployment recovery takes the queued row
+and Setup records that App's admission without enqueueing it again.
 
 ## Dashboard listener
 
@@ -367,20 +369,22 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   Node IDs; an empty string means unset. It discards the draft when the
   Admin leaves the review.
 - **Template Setup.** Review offers confirmation only when Pantalan can apply
-  the whole declaration. This version supports one Image App and one Volume,
-  with the Project and App Node references and an editable App name. A Template
-  with other resources, settings or readiness checks can still be reviewed.
+  the whole declaration. This version supports Image Apps and their Volumes,
+  with a shared App Node input or separate App Node inputs. A Template with
+  other resources, settings or readiness checks can still be reviewed.
   `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
-  taking its existing `identity`, the draft `inputs`, and a `name` override
-  when the declaration has no App name input. `setup` is a client-generated
+  taking its existing `identity`, the draft `inputs`, and optional `names`
+  keyed by declared App name for Apps without a declared name input. For one
+  App, `name` is also accepted instead of `names`. `setup` is a client-generated
   UUID; repeating it in that Project with the same identity returns the
   original Setup, including after a Catalog refresh. A stale new confirmation
   requires fresh review and has no side effects. Pending work continues
   without the Dashboard.
   The Project’s **Template Setups** list and each Setup page show created
-  resources, blockers and the first Deployment. A blocked Setup can be
-  resumed or abandoned without deleting resources. **Deployment queued**
-  completes Setup; the ordinary App owns Deployment health, logs and retry.
+  resources, blockers and each App’s first Deployment. A blocked Setup can be
+  resumed or abandoned without deleting resources. Setup completes when all
+  first Deployments are queued; each ordinary App owns its own Deployment
+  status, logs and retry.
 - **Development.** `make web-dev`, or the compose stack's `web` service,
   runs Vite with hot reload and proxies `/api` to Pantalan. Vite serves
   `index.html` for every path, so the page gate and the CSP don't apply

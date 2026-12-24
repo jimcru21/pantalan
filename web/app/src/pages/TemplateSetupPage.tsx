@@ -14,7 +14,7 @@ import { buttonClass, FormAlert } from "@/components/form";
 import { ReadError } from "@/components/read-error";
 import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
-import { TemplateSetupBadge } from "@/projects/TemplateSetups";
+import { TemplateSetupBadge, templateSetupLabel } from "@/projects/TemplateSetups";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 export function TemplateSetupPage() {
@@ -35,7 +35,7 @@ export function TemplateSetupPage() {
   const setup = query.data;
   return (
     <Page
-      title={setup ? `Set up ${setup.app_name}` : undefined}
+      title={setup ? `Set up ${templateSetupLabel(setup)}` : undefined}
       loading="the Template Setup"
       crumbs={[
         { to: "/projects", label: "Projects" },
@@ -44,7 +44,7 @@ export function TemplateSetupPage() {
       badge={
         setup && (
           <span role="status" aria-label="Template Setup status">
-            <TemplateSetupBadge status={setup.status} large />
+            <TemplateSetupBadge setup={setup} large />
           </span>
         )
       }
@@ -70,33 +70,63 @@ function SetupProgress({ setup }: { setup: TemplateSetup }) {
   const resume = useChangeTemplateSetup(setup.project_id, setup.id, "resume");
   const abandon = useChangeTemplateSetup(setup.project_id, setup.id, "abandon");
   const cancel = useRef<HTMLButtonElement>(null);
-  const app = setup.app_id && `/apps/${encodeURIComponent(setup.app_id)}`;
-  const deployment =
-    app && setup.deployment_id && `${app}/deployments/${encodeURIComponent(setup.deployment_id)}`;
-  const volume = <code className="font-mono text-code">{setup.volume_path}</code>;
   const missing = setup.status === TemplateSetupAbandoned ? "Not created" : "Not yet created";
+  const multiple = setup.apps.length > 1;
   return (
     <section aria-labelledby="setup-resources" className="grid max-w-2xl gap-3">
       <h2 id="setup-resources" className="m-0 text-sm font-semibold">
         Resources
       </h2>
-      <dl className="m-0 divide-y rounded-md border bg-card [&>div]:grid [&>div]:grid-cols-[7rem_minmax(0,1fr)] [&>div]:gap-3 [&>div]:px-4 [&>div]:py-3 [&_dd]:m-0 [&_dd]:wrap-anywhere [&_dt]:text-muted-foreground">
-        <div>
-          <dt>App</dt>
-          <dd>{app ? <Link to={app}>{setup.app_name}</Link> : missing}</dd>
-        </div>
-        <div>
-          <dt>Volume</dt>
-          <dd>{app && setup.volume_id ? <Link to={`${app}/volumes`}>{volume}</Link> : missing}</dd>
-        </div>
-        <div>
-          <dt>First Deployment</dt>
-          <dd>{deployment ? <Link to={deployment}>View first Deployment</Link> : "Not queued"}</dd>
-        </div>
-      </dl>
+      <ul className="m-0 list-none divide-y rounded-md border bg-card p-0">
+        {setup.apps.map((app) => {
+          const appPath = app.id && `/apps/${encodeURIComponent(app.id)}`;
+          return (
+            <li key={app.key} className="grid gap-2 p-4">
+              <h3 className="m-0 font-semibold wrap-anywhere">
+                {appPath ? <Link to={appPath}>{app.name}</Link> : app.name}
+              </h3>
+              {!appPath && <p className="m-0 text-meta text-muted-foreground">{missing}</p>}
+              <dl className="m-0 grid gap-2 text-meta [&>div]:grid [&>div]:grid-cols-[7rem_minmax(0,1fr)] [&>div]:gap-3 [&_dd]:m-0 [&_dd]:wrap-anywhere [&_dt]:text-muted-foreground">
+                {app.volumes.map((volume) => {
+                  const path = <code className="font-mono text-code">{volume.path}</code>;
+                  return (
+                    <div key={volume.path}>
+                      <dt>Volume</dt>
+                      <dd>
+                        {appPath && volume.id ? (
+                          <Link to={`${appPath}/volumes`}>{path}</Link>
+                        ) : (
+                          <>
+                            {path} · {missing}
+                          </>
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })}
+                <div>
+                  <dt>First Deployment</dt>
+                  <dd>
+                    {appPath && app.deployment_id ? (
+                      <Link
+                        to={`${appPath}/deployments/${encodeURIComponent(app.deployment_id)}`}
+                        aria-label={multiple ? `View first Deployment for ${app.name}` : undefined}
+                      >
+                        View first Deployment
+                      </Link>
+                    ) : (
+                      "Not queued"
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </li>
+          );
+        })}
+      </ul>
       {setup.status === TemplateSetupComplete && (
         <p className="m-0 text-meta text-muted-foreground">
-          Setup is complete. Check the Deployment for its result and logs.
+          Setup is complete. Open an App’s Deployment to see its result and logs.
         </p>
       )}
       {setup.status === TemplateSetupAbandoned && (

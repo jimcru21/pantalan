@@ -1438,14 +1438,22 @@ export interface TemplateSetup {
   project_id: string;
   identity: TemplateReviewIdentity;
   template_name: string;
-  app_name: string;
-  volume_path: string;
+  apps: TemplateSetupApp[];
   status: TemplateSetupStatus;
   blocker?: string;
-  app_id?: string;
-  volume_id?: string;
-  deployment_id?: string;
   created_at: string /* RFC 3339 */;
+}
+export interface TemplateSetupApp {
+  key: string;
+  name: string;
+  node_id: string;
+  id?: string;
+  volumes: TemplateSetupVolume[];
+  deployment_id?: string;
+}
+export interface TemplateSetupVolume {
+  path: string;
+  id?: string;
 }
 
 //////////

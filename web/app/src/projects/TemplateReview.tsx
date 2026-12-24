@@ -92,7 +92,11 @@ function TemplateReviewDraft({
 }) {
   const { identity, project, declaration } = review;
   const [values, setValues] = useState(() => initialDraft(review));
-  const [name, setName] = useState(declaration.apps[0]?.name ?? "");
+  const [names, setNames] = useState<DraftValues>(() =>
+    Object.fromEntries(
+      declaration.apps.filter((app) => !app.displayName).map(({ name }) => [name, name]),
+    ),
+  );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const attempt = useRef<string>(null);
   const confirm = useConfirmTemplateSetup(project.id);
@@ -102,36 +106,38 @@ function TemplateReviewDraft({
     confirm.error instanceof ApiError &&
     confirm.error.status === 409 &&
     confirm.error.field === "identity";
-  const { byField, other } = errorsFor(confirm.error, ["name", "node_id"]);
   const advancedId = useId();
   const appNodes = review.app_nodes.map(({ id, name }) => ({ label: name, value: id }));
   const inputs = declaration.inputs.filter((input) => input.type !== "project");
+  const singleApp = declaration.apps.length === 1 ? declaration.apps[0] : undefined;
+  const nameFields = declaration.apps.filter((app) => !app.displayName);
+  const nameErrorField = (key: string) => (singleApp ? "name" : `names.${key}`);
+  const inputErrorField = (key: string) =>
+    key === singleApp?.displayName ? "name" : key === singleApp?.node ? "node_id" : `inputs.${key}`;
+  const { byField, other } = errorsFor(confirm.error, [
+    ...nameFields.map(({ name }) => nameErrorField(name)),
+    ...inputs.map(({ name }) => inputErrorField(name)),
+  ]);
   const advanced = inputs.filter((input) => input.group === "advanced");
   const placement = (input: string) => {
     const label = inputLabel(input);
     const node = appNodes.find(({ value }) => value === values[input]);
-    return node ? `${label}: ${node.label}` : label;
+    return `${label}: ${node?.label ?? "Not selected"}`;
   };
-  const firstApp = declaration.apps[0];
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!canConfirm || !appNodes.length || !firstApp || stale || confirm.isPending) return;
+    if (!canConfirm || !appNodes.length || stale || confirm.isPending) return;
     attempt.current ??= crypto.randomUUID();
     confirm.mutate(
       {
         id: attempt.current,
-        json: { identity, inputs: values, name: firstApp.displayName ? undefined : name },
+        json: { identity, inputs: values, names },
       },
       { onSuccess: (setup) => void navigate(templateSetupPage(project.id, setup.id)) },
     );
   };
   const field = (input: TemplateReviewInput) => {
-    const error =
-      input.name === firstApp?.displayName
-        ? byField.name
-        : input.name === firstApp?.node
-          ? byField.node_id
-          : undefined;
+    const error = byField[inputErrorField(input.name)];
     return (
       <ReviewInput
         key={input.name}
@@ -164,7 +170,7 @@ function TemplateReviewDraft({
         </p>
         <p className="m-0 text-meta text-muted-foreground">
           {canConfirm
-            ? "Confirm to create the App and Volume and queue the first Deployment. Setup continues if you leave."
+            ? "Confirm to create the resources below and queue each App’s first Deployment. Setup continues if you leave."
             : "Review only. No resources are created."}
         </p>
       </div>
@@ -176,8 +182,7 @@ function TemplateReviewDraft({
               <div>
                 App:{" "}
                 <strong>
-                  {(app.displayName ? values[app.displayName] : canConfirm ? name : app.name) ||
-                    app.name}
+                  {(app.displayName ? values[app.displayName] : names[app.name]) || app.name}
                 </strong>
               </div>
               <code className="font-mono text-code text-muted-foreground">{app.image}</code>
@@ -223,24 +228,33 @@ function TemplateReviewDraft({
           </FormAlert>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
-          {canConfirm && !firstApp?.displayName && (
-            <Field label="App name" error={byField.name}>
-              {(control) => (
-                <Input
-                  {...control}
-                  name="name"
-                  className={inputClass}
-                  value={name}
-                  onValueChange={(value) => {
-                    if (byField.name) confirm.reset();
-                    setName(value);
-                  }}
-                  required
-                  autoComplete="off"
-                />
-              )}
-            </Field>
-          )}
+          {canConfirm &&
+            nameFields.map(({ name: key }) => {
+              const field = nameErrorField(key);
+              const error = byField[field];
+              return (
+                <Field
+                  key={key}
+                  label={singleApp ? "App name" : `App name for ${key}`}
+                  error={error}
+                >
+                  {(control) => (
+                    <Input
+                      {...control}
+                      name={field}
+                      className={inputClass}
+                      value={names[key] ?? ""}
+                      onValueChange={(value) => {
+                        if (error) confirm.reset();
+                        setNames((draft) => ({ ...draft, [key]: value }));
+                      }}
+                      required
+                      autoComplete="off"
+                    />
+                  )}
+                </Field>
+              );
+            })}
           {inputs.filter((input) => input.group !== "advanced").map(field)}
         </div>
         {advanced.length > 0 && (
@@ -287,7 +301,7 @@ function TemplateReviewDraft({
             <Button
               type="submit"
               disabled={!appNodes.length || confirm.isPending}
-              data-agent-confirm="Creates the App and Volume and queues the first Deployment."
+              data-agent-confirm="Creates the reviewed resources and queues each App’s first Deployment."
             >
               {confirm.isPending && <Spinner />}
               {confirm.isPending ? "Confirming…" : "Confirm Setup"}

@@ -173,21 +173,37 @@ func (d *Deployer) prepareDeployment(id string, dep domain.Deployment) (domain.D
 	return dep, nil
 }
 
-// startTemplateDeployment reserves queue capacity before storing the row, so a
-// full queue leaves a blocked Setup, not a stranded queued Deployment. Once the
-// row exists, ordinary recovery can dispatch it even if Setup hasn't checkpointed.
-func (d *Deployer) startTemplateDeployment(ctx context.Context, accepted domain.App, deploymentID string) error {
-	d.starting.RLock()
-	defer d.starting.RUnlock()
+func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPlan) error {
+	accepted := plan.App
 	app, err := d.deps.Apps.GetApp(ctx, accepted.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ConflictingField("name", fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", accepted.Name))
+	}
 	if err != nil {
 		return err
 	}
 	if app.PendingNodeID != "" || app.ProjectID != accepted.ProjectID || app.NodeID != accepted.NodeID {
-		return domain.ConflictingField("node_id", "The App's placement has changed. Restore it before resuming.")
+		return domain.ConflictingField("node_id", fmt.Sprintf("%s's placement has changed. Restore it before resuming.", accepted.Name))
 	}
-	dep, err := d.prepareDeployment(deploymentID, domain.Deployment{
-		AppID: accepted.ID, Ref: accepted.Image, BuildType: accepted.BuildType,
+	for _, volume := range plan.Volumes {
+		if v, ok := domain.FindVolume(app.Volumes, volume.ID); !ok || v.Removed || v.Path != volume.Path {
+			return domain.ConflictingField("path", fmt.Sprintf("The Setup's Volume at %s on %s is missing or changed. Restore it before resuming.", volume.Path, accepted.Name))
+		}
+	}
+	return nil
+}
+
+// startTemplateDeployment reserves queue capacity before storing the row, so a
+// full queue leaves a blocked Setup, not a stranded queued Deployment. Once the
+// row exists, ordinary recovery can dispatch it even if Setup hasn't checkpointed.
+func (d *Deployer) startTemplateDeployment(ctx context.Context, plan TemplateSetupAppPlan) error {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
+	if err := d.checkTemplateApp(ctx, plan); err != nil {
+		return err
+	}
+	dep, err := d.prepareDeployment(plan.DeploymentID, domain.Deployment{
+		AppID: plan.App.ID, Ref: plan.App.Image, BuildType: plan.App.BuildType,
 	})
 	if err != nil {
 		return err
@@ -199,7 +215,7 @@ func (d *Deployer) startTemplateDeployment(ctx context.Context, accepted domain.
 		d.initialAdmissions.Delete(dep.ID)
 	}()
 	if err := d.deps.Scheduler.Enqueue(dep.ID); err != nil {
-		return domain.ConflictingField("deployment", "The Deployment queue didn't accept the first Deployment. Resume to try again.")
+		return domain.ConflictingField("deployment", fmt.Sprintf("The queue didn't accept the first Deployment for %s. Resume to try again.", plan.App.Name))
 	}
 	return d.deps.Deployments.SaveDeployment(ctx, dep)
 }

@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import {
+  type TemplateSetup,
   type TemplateSetupStatus,
   TemplateSetupAbandoned,
   TemplateSetupBlocked,
@@ -27,13 +28,14 @@ export function templateSetupPage(project: string, id: string) {
   return `/projects/${encodeURIComponent(project)}/template-setups/${encodeURIComponent(id)}`;
 }
 
-export function TemplateSetupBadge({
-  status,
-  large,
-}: {
-  status: TemplateSetupStatus;
-  large?: boolean;
-}) {
+export function templateSetupLabel(setup: TemplateSetup) {
+  return setup.apps.length === 1
+    ? (setup.apps[0]?.name ?? setup.template_name)
+    : setup.template_name;
+}
+
+export function TemplateSetupBadge({ setup, large }: { setup: TemplateSetup; large?: boolean }) {
+  const { status } = setup;
   const { label, tone, fill } = looks[status] ?? {
     label: status,
     tone: idle,
@@ -43,7 +45,7 @@ export function TemplateSetupBadge({
   return (
     <span className={cn(pillClass, tone, large && [largePill, fill], pending && spinning)}>
       {pending && <Spinner className="size-3" />}
-      {label}
+      {status === TemplateSetupComplete && setup.apps.length > 1 ? "Deployments queued" : label}
     </span>
   );
 }
@@ -69,13 +71,14 @@ export function TemplateSetups({ projectId }: { projectId: string }) {
                     to={templateSetupPage(projectId, setup.id)}
                     className="font-semibold text-primary underline"
                   >
-                    {setup.app_name}
+                    {templateSetupLabel(setup)}
                   </Link>
                   <p className="m-0 text-meta text-muted-foreground">
-                    {setup.template_name} · Revision {setup.identity.revision}
+                    {setup.apps.length === 1 ? setup.template_name : `${setup.apps.length} Apps`} ·
+                    Revision {setup.identity.revision}
                   </p>
                 </div>
-                <TemplateSetupBadge status={setup.status} />
+                <TemplateSetupBadge setup={setup} />
               </li>
             ))}
           </ul>

@@ -67,9 +67,9 @@ test("corrects an App name, reopens a lost confirmation and returns to durable S
       await api.get(`/api/v1${path}/template-setups`)
     ).json()) as TemplateSetup[];
     expect(setups).toHaveLength(1);
-    const setup = setups[0]!;
-    const app = `/apps/${setup.app_id}`;
-    const deployment = `${app}/deployments/${setup.deployment_id}`;
+    const resource = setups[0]!.apps[0]!;
+    const app = `/apps/${resource.id}`;
+    const deployment = `${app}/deployments/${resource.deployment_id}`;
     await expect(page.getByRole("link", { name: "View first Deployment" })).toHaveAttribute(
       "href",
       deployment,
