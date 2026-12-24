@@ -18,6 +18,18 @@ import { serverEnv } from "./server";
 
 const username = "alice";
 
+export async function readSmokeCatalog() {
+  const read = async (path: string) =>
+    JSON.parse(await readFile(new URL(path, import.meta.url), "utf8")) as {
+      schemaVersion: number;
+      templates: unknown[];
+    };
+  const catalog = await read("vaultwarden-catalog.json");
+  const shared = await read("../../../internal/httpapi/testdata/catalog-shared-placement.json");
+  catalog.templates.push(...shared.templates);
+  return Buffer.from(JSON.stringify(catalog));
+}
+
 export default async function globalSetup() {
   const bin =
     process.env.PANTALAN_BIN ?? fileURLToPath(new URL("../../../bin/pantalan", import.meta.url));
@@ -51,7 +63,7 @@ export default async function globalSetup() {
 
   // Seed the accepted bytes before serving; the review smoke exercises the real API without GitHub.
   // Vaultwarden is from pantalan-templates@349cafbf8d3562597bebc9079fde491871f86f0e; Workbench is an offline Setup fixture.
-  const catalog = await readFile(new URL("vaultwarden-catalog.json", import.meta.url));
+  const catalog = await readSmokeCatalog();
   const db = new DatabaseSync(join(dataDir, "pantalan.db"));
   try {
     db.prepare(

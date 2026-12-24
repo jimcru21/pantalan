@@ -135,6 +135,12 @@ function TemplateReviewDraft({
   const advancedId = useId();
   const appNodes = review.app_nodes.map(({ id, name }) => ({ label: name, value: id }));
   const inputs = declaration.inputs.filter((input) => input.type !== "project");
+  const placementReady =
+    appNodes.length > 0 &&
+    inputs.every(
+      ({ type, name }) =>
+        type !== "app-node" || appNodes.some(({ value }) => value === values[name]),
+    );
   const singleApp =
     declaration.apps.length === 1 && databases.length === 0 ? declaration.apps[0] : undefined;
   const domains = declaration.apps.flatMap((app) =>
@@ -160,7 +166,7 @@ function TemplateReviewDraft({
     return `${label}: ${node?.label ?? "Not selected"}`;
   };
   const confirmSetup = (options: Record<string, TemplateDomainOptions>) => {
-    if (!canConfirm || !appNodes.length || stale || confirm.isPending) return;
+    if (!canConfirm || !placementReady || stale || confirm.isPending) return;
     attempt.current ??= crypto.randomUUID();
     confirm.mutate(
       {
@@ -419,7 +425,7 @@ function TemplateReviewDraft({
           ) : (
             <Button
               type="submit"
-              disabled={!appNodes.length || confirm.isPending}
+              disabled={!placementReady || confirm.isPending}
               data-agent-confirm={
                 databases.length > 0
                   ? "Creates the reviewed resources and queues first Deployments once the Databases are running."
