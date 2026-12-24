@@ -1,16 +1,17 @@
 package proxy
 
 import (
+	"context"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
+	"strings"
+	"time"
 )
 
-// cloudflare is Cloudflare's published IP ranges, from
-// https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6.
-// shortcut: a fixed list in the binary, so a Release is needed if
-// Cloudflare changes them; fetch them at runtime if that ever happens.
-var cloudflare = func() []netip.Prefix {
+// bundledCloudflareRanges are used until both published lists are fetched.
+var bundledCloudflareRanges = func() []netip.Prefix {
 	var out []netip.Prefix
 	for _, s := range []string{
 		"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
@@ -25,14 +26,80 @@ var cloudflare = func() []netip.Prefix {
 	return out
 }()
 
+// RunCloudflareRefresh refreshes Cloudflare's IPv4 and IPv6 ranges at startup
+// and daily until ctx is canceled. Failed refreshes leave the active set intact.
+func (p *Proxy) RunCloudflareRefresh(ctx context.Context) {
+	client := &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	ticker := time.NewTicker(24 * time.Hour)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		p.refreshCloudflareRanges(ctx, client, "https://www.cloudflare.com")
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (p *Proxy) refreshCloudflareRanges(ctx context.Context, client *http.Client, baseURL string) {
+	v4 := fetchCloudflareRanges(ctx, client, baseURL+"/ips-v4", true)
+	if len(v4) == 0 {
+		return
+	}
+	v6 := fetchCloudflareRanges(ctx, client, baseURL+"/ips-v6", false)
+	if len(v6) != 0 && ctx.Err() == nil {
+		ranges := append(v4, v6...)
+		p.cloudflareRanges.Store(&ranges)
+	}
+}
+
+// fetchCloudflareRanges returns nil unless the whole response is a valid list.
+func fetchCloudflareRanges(ctx context.Context, client *http.Client, url string, ipv4 bool) []netip.Prefix {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	const maxBody = 64 << 10
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		return nil
+	}
+	var ranges []netip.Prefix
+	for line := range strings.SplitSeq(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(line)
+		if err != nil || prefix.Addr().Is4() != ipv4 || prefix.Addr().Is4In6() ||
+			prefix.Bits() == 0 || prefix != prefix.Masked() {
+			return nil
+		}
+		ranges = append(ranges, prefix)
+	}
+	return ranges
+}
+
 // forwardCloudflareClient makes CF-Connecting-IP the client IP in
 // X-Forwarded-For, but only on a request from Cloudflare: from anywhere
 // else it and True-Client-IP could be forged, so the App never sees them.
 // X-Real-IP is never set by Cloudflare or the proxy, so it is always
 // dropped. Call it after SetXForwarded.
-func forwardCloudflareClient(r *httputil.ProxyRequest) {
+func (p *Proxy) forwardCloudflareClient(r *httputil.ProxyRequest) {
 	r.Out.Header.Del("X-Real-IP")
-	_, client, trusted := cloudflareIdentity(r.In)
+	_, client, trusted := p.cloudflareIdentity(r.In)
 	if !trusted {
 		r.Out.Header.Del("CF-Connecting-IP")
 		r.Out.Header.Del("True-Client-IP")
@@ -44,18 +111,22 @@ func forwardCloudflareClient(r *httputil.ProxyRequest) {
 }
 
 // clientIP also says whether the rate limit identity can accrue IP bans.
-func clientIP(r *http.Request) (netip.Addr, bool) {
-	peer, client, trusted := cloudflareIdentity(r)
+func (p *Proxy) clientIP(r *http.Request) (netip.Addr, bool) {
+	peer, client, trusted := p.cloudflareIdentity(r)
 	if client.IsValid() {
 		return client.Unmap(), true
 	}
 	return peer, peer.IsValid() && !trusted
 }
 
-func cloudflareIdentity(r *http.Request) (peer, client netip.Addr, trusted bool) {
-	source, _ := netip.ParseAddrPort(r.RemoteAddr)
-	peer = source.Addr().Unmap().WithZone("")
-	if fromCloudflare(peer) {
+func connectionPeer(remoteAddr string) netip.Addr {
+	source, _ := netip.ParseAddrPort(remoteAddr)
+	return source.Addr().Unmap().WithZone("")
+}
+
+func (p *Proxy) cloudflareIdentity(r *http.Request) (peer, client netip.Addr, trusted bool) {
+	peer = connectionPeer(r.RemoteAddr)
+	if p.fromCloudflare(peer) {
 		return peer, cloudflareClient(r.Header), true
 	}
 	return peer, netip.Addr{}, false
@@ -70,9 +141,13 @@ func cloudflareClient(h http.Header) netip.Addr {
 	return netip.Addr{}
 }
 
-func fromCloudflare(peer netip.Addr) bool {
-	for _, p := range cloudflare {
-		if p.Contains(peer) {
+func (p *Proxy) fromCloudflare(peer netip.Addr) bool {
+	ranges := bundledCloudflareRanges
+	if refreshed := p.cloudflareRanges.Load(); refreshed != nil {
+		ranges = *refreshed
+	}
+	for _, prefix := range ranges {
+		if prefix.Contains(peer) {
 			return true
 		}
 	}

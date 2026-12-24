@@ -19,9 +19,9 @@ const publicIP = "203.0.113.7"
 
 // withCloudflare is a seam whose first Node's Public IP is publicIP,
 // with a Cloudflare Connection seeing aliceZones.
-func withCloudflare(t *testing.T) *seam {
+func withCloudflare(t *testing.T, opts ...seamOption) *seam {
 	t.Helper()
-	s := newSeam(t)
+	s := newSeam(t, opts...)
 	s.publicIP.set(publicIP)
 	s.cloudflareToken("cf-token")
 	if got := s.saveCloudflareToken("cf-token"); got.status != http.StatusOK {

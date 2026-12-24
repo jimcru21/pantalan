@@ -350,6 +350,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 		}
 		listeners[i] = ln
 	}
+	renewals.Go(func() { router.RunCloudflareRefresh(ctx) })
 	serveErr := make(chan error, len(servers))
 	for i, s := range servers {
 		ln := listeners[i]

@@ -100,6 +100,7 @@ func serveDomains(ctx context.Context, a *nodelink.Agent) {
 	router.PersistAppBans(nodelink.DataDir + "/app-bans")
 	authorities := letsencrypt.New(agentCertsDir, a)
 	a.Proxy, a.Certificates, a.Health = router, authorities, health.NewHTTP()
+	go router.RunCloudflareRefresh(ctx)
 	for _, s := range []struct {
 		addr string
 		srv  *http.Server
