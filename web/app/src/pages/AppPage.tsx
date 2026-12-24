@@ -60,6 +60,7 @@ import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { AppLogsTabContext } from "@/pages/AppLogsLayout";
 import { SettingsSection } from "@/settings/SettingsSection";
 import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
 import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
@@ -564,7 +565,7 @@ export function AppDeploymentsTab() {
 
 /** The Logs tab: the App Log, as tall as the window allows. */
 export function AppLogsTab() {
-  const { app } = useTab();
+  const { app, messageFilter } = useOutletContext<AppLogsTabContext>();
   if (!app.deployment_summary) return <Loading what="Deployments" />;
   return (
     <AppLog
@@ -572,7 +573,7 @@ export function AppLogsTab() {
       app={app}
       liveID={app.deployment_summary.live?.id}
       logClass="h-[calc(100dvh-27rem)] min-h-80 max-h-none"
-      searchable
+      messageFilter={messageFilter}
     />
   );
 }

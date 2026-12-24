@@ -1,20 +1,34 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
+import { Input } from "@ui-sdk/react/input";
 import { useOutletContext } from "react-router";
 import { request } from "@/api/client";
 import type { HTTPAccessEntry } from "@/api/generated/domain";
 import type { HTTPAccessLog } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
-import { buttonClass, focusRing } from "@/components/form";
+import { buttonClass, Field, focusRing, inputClass } from "@/components/form";
 import { Alert, Panel } from "@/components/panel";
 import { Loading } from "@/components/spinner";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { formatLocalTime, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { AppTab } from "@/pages/AppPage";
+import {
+  emptyHTTPFilters,
+  type AppLogsTabContext,
+  type HTTPFilters,
+  type HTTPStatus,
+} from "@/pages/AppLogsLayout";
 
 export function AppHTTPAccessLogTab() {
-  const { app } = useOutletContext<AppTab>();
+  const { app, httpFilters, setHTTPFilters } = useOutletContext<AppLogsTabContext>();
   const path = appPaths.httpAccessLog(app.id);
   const queryKey = [path];
   const client = useQueryClient();
@@ -106,19 +120,115 @@ export function AppHTTPAccessLogTab() {
           <Loading what="the HTTP Access Log" />
         </div>
       ) : data.enabled && !capture.isPending ? (
-        <HTTPAccessRows key={data.generation} entries={data.entries} />
+        <>
+          <HTTPAccessFilterControls filters={httpFilters} setFilters={setHTTPFilters} />
+          <HTTPAccessRows key={data.generation} entries={data.entries} filters={httpFilters} />
+        </>
       ) : null}
     </Panel>
   );
 }
 
-const columns = ["Time", "Method", "Domain", "Path", "Status", "First response"] as const;
+const statuses: HTTPStatus[] = ["All", "4xx", "5xx"];
 
-function HTTPAccessRows({ entries }: { entries: HTTPAccessEntry[] }) {
+function HTTPAccessFilterControls({
+  filters,
+  setFilters,
+}: {
+  filters: HTTPFilters;
+  setFilters: (filters: HTTPFilters) => void;
+}) {
+  const hint = useId();
+  return (
+    <div className="grid gap-1.5 border-t px-4 py-3">
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="w-full max-w-80">
+          <Field label="Filter responses">
+            {(control) => (
+              <Input
+                {...control}
+                aria-describedby={hint}
+                type="search"
+                value={filters.text}
+                onValueChange={(text) => setFilters({ ...filters, text })}
+                className={`${inputClass} [&::-webkit-search-cancel-button]:hidden`}
+              />
+            )}
+          </Field>
+        </div>
+        <Field label="HTTP status">
+          {(control) => (
+            <Select
+              items={statuses}
+              value={filters.status}
+              onValueChange={(status) => status && setFilters({ ...filters, status })}
+            >
+              <SelectTrigger
+                {...control}
+                aria-label="HTTP status"
+                className="min-w-24 data-[size=default]:h-10"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {statuses.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {status}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
+        </Field>
+        <Button
+          className={buttonClass.secondary}
+          disabled={!filters.text && filters.status === "All"}
+          focusableWhenDisabled
+          onClick={() => setFilters(emptyHTTPFilters)}
+        >
+          Clear filters
+        </Button>
+      </div>
+      <p id={hint} className="m-0 text-xs text-muted-foreground">
+        Only filters loaded responses.
+      </p>
+    </div>
+  );
+}
+
+const columns = ["Time", "Method", "Domain", "Path", "Status", "First response"] as const;
+const firstResponse = (entry: HTTPAccessEntry) => `${entry.first_response_ms.toFixed(1)} ms`;
+
+function HTTPAccessRows({
+  entries,
+  filters: { text, status },
+}: {
+  entries: HTTPAccessEntry[];
+  filters: HTTPFilters;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const bottom = useRef(0);
   const [paused, setPaused] = useState<HTTPAccessEntry[]>();
-  const rows = paused ?? entries;
+  const snapshot = paused ?? entries;
+  const rows = useMemo(() => {
+    const query = text.toLowerCase();
+    if (!query && status === "All") return snapshot;
+    const statusClass = status === "4xx" ? 4 : 5;
+    return snapshot.filter(
+      (entry) =>
+        (status === "All" || Math.floor(entry.status / 100) === statusClass) &&
+        (!query ||
+          entry.method.toLowerCase().includes(query) ||
+          entry.domain.toLowerCase().includes(query) ||
+          entry.path.toLowerCase().includes(query) ||
+          String(entry.status).includes(query) ||
+          firstResponse(entry).includes(query) ||
+          formatLocalTime(entry.at).toLowerCase().includes(query) ||
+          `${formatUTCDateTime(entry.at)} UTC`.toLowerCase().includes(query)),
+    );
+  }, [snapshot, text, status]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -154,7 +264,7 @@ function HTTPAccessRows({ entries }: { entries: HTTPAccessEntry[] }) {
             bottom.current === el.scrollHeight - el.clientHeight &&
             bottom.current - el.scrollTop > 4
           ) {
-            setPaused(rows);
+            setPaused(snapshot);
           }
         }}
         className={cn(
@@ -198,16 +308,16 @@ function HTTPAccessRows({ entries }: { entries: HTTPAccessEntry[] }) {
                   <td className="[overflow-wrap:anywhere]">{entry.domain}</td>
                   <td className="[overflow-wrap:anywhere] max-sm:basis-full">{entry.path}</td>
                   <td>{entry.status}</td>
-                  <td className="text-right whitespace-nowrap">
-                    {entry.first_response_ms.toFixed(1)} ms
-                  </td>
+                  <td className="text-right whitespace-nowrap">{firstResponse(entry)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
           <p role="status" className="my-3 text-meta text-log-muted">
-            No HTTP responses captured yet.
+            {snapshot.length
+              ? "No matches in loaded responses."
+              : "No HTTP responses captured yet."}
           </p>
         )}
       </div>
