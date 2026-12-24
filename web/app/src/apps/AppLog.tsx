@@ -1,7 +1,7 @@
 // The App Log on an App's page: what its live container prints, followed
 // live from its last 200 lines.
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { AppStateStopped } from "@/api/generated/domain";
 import {
   type App,
@@ -32,20 +32,20 @@ export function AppLog({
   liveID,
   action,
   logClass,
-  searchable,
+  messageFilter,
 }: {
   app: App;
   liveID?: string;
   action?: ReactNode;
   logClass?: string;
-  searchable?: boolean;
+  messageFilter?: { text: string; setText: (text: string) => void };
 }) {
   const url = appPaths.appLogStream(app.id);
   const stream = useLogStream(url, { appLog: true });
   const isStreamOpen = useIsLogStreamOpen(url);
   const followAgain = useRestartLogStream(url);
   const ended = stream.state === "done" ? stream.done : undefined;
-  const [filter, setFilter] = useState("");
+  const filter = messageFilter?.text ?? "";
   const renderOutput = useCallback(
     (output: LogStream) => <AppLogRows output={output} filter={filter} />,
     [filter],
@@ -70,7 +70,7 @@ export function AppLog({
 
   return (
     <Panel title="App Log" action={action}>
-      {searchable && (
+      {messageFilter && (
         <div className="border-b px-4 py-3">
           <Field label="Filter messages" hint="Only filters loaded output.">
             {(control) => (
@@ -79,7 +79,7 @@ export function AppLog({
                   {...control}
                   type="search"
                   value={filter}
-                  onValueChange={setFilter}
+                  onValueChange={messageFilter.setText}
                   className={`${inputClass} min-w-0 max-w-80 [&::-webkit-search-cancel-button]:hidden`}
                 />
                 <InputClear className={`${buttonClass.secondary} shrink-0`}>
@@ -96,7 +96,7 @@ export function AppLog({
         isStreamOpen={isStreamOpen}
         label="App Log"
         className={logClass}
-        renderOutput={searchable ? renderOutput : undefined}
+        renderOutput={messageFilter ? renderOutput : undefined}
         end={
           ended === AppLogNoLiveDeployment ? (
             "No live Deployment, so nothing to follow. Deploy the App to see what it prints."
