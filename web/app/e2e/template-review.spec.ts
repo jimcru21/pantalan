@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import type { Project } from "../src/api/generated/domain";
 import type { Catalog, NodeListItem, TemplateReview } from "../src/api/generated/httpapi";
 import { expect, test } from "./fixtures";
+import { readSmokeCatalog } from "./global-setup";
 
 for (const viewport of ["desktop", "phone"] as const) {
   test(`reviews the accepted Vaultwarden declaration on ${viewport} without applying it`, async ({
@@ -16,7 +16,7 @@ for (const viewport of ["desktop", "phone"] as const) {
     const { id } = (await response.json()) as Project;
     const path = `/projects/${id}`;
     const reviewPath = `/api/v1${path}/templates/vaultwarden/review`;
-    const catalog = await readFile(new URL("vaultwarden-catalog.json", import.meta.url));
+    const catalog = await readSmokeCatalog();
     const digest = createHash("sha256").update(catalog).digest("hex");
     try {
       const nodes = (await (await api.get("/api/v1/nodes")).json()) as NodeListItem[];
@@ -94,6 +94,78 @@ for (const viewport of ["desktop", "phone"] as const) {
   });
 }
 
+test("reviews one shared App Node choice for every workload", async ({ page, admin, api }) => {
+  const response = await api.post("/api/v1/projects", {
+    data: { name: `shared-review-${randomBytes(4).toString("hex")}` },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  const { id } = (await response.json()) as Project;
+  const path = `/projects/${id}`;
+  const reviewPath = `/api/v1${path}/templates/shared-workbench/review`;
+  const setupPath = `/api/v1${path}/template-setups`;
+  const realReview = await api.post(reviewPath);
+  expect(realReview.status(), await realReview.text()).toBe(200);
+  const { app_nodes: eligible } = (await realReview.json()) as TemplateReview;
+  expect(eligible).toHaveLength(1);
+  const [soleNode] = eligible;
+  if (!soleNode) throw new Error("The smoke server's App Node is missing");
+  let nodes = eligible;
+  const writes: string[] = [];
+  await page.route(`**${reviewPath}`, async (route) => {
+    const current = await route.fetch();
+    const review = (await current.json()) as TemplateReview;
+    await route.fulfill({ response: current, json: { ...review, app_nodes: nodes } });
+  });
+  page.on("request", (request) => {
+    if (request.method() === "PUT") writes.push(new URL(request.url()).pathname);
+  });
+
+  try {
+    await page.goto(path);
+    await page.getByLabel("Username").fill(admin.username);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Add" }).click();
+    await page.getByRole("button", { name: "Templates", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Templates" });
+    const deploy = dialog.getByRole("button", { name: "Deploy Shared Workbench" });
+    const back = dialog.getByRole("button", { name: "Back to Templates" });
+    const picker = dialog.getByRole("combobox", { name: "Shared node" });
+    const confirm = dialog.getByRole("button", { name: "Confirm Setup" });
+    await deploy.click();
+    await expect(dialog.getByRole("combobox")).toHaveCount(1);
+    await expect(picker).toHaveText(soleNode.name);
+    await expect(dialog.getByText(`Shared node: ${soleNode.name}`, { exact: true })).toHaveCount(3);
+
+    nodes = [...eligible, { id: "remote", name: "Remote App Node" }];
+    await back.click();
+    await deploy.click();
+    await expect(picker).toHaveText("Choose an App Node");
+    await dialog.getByLabel("Queue password").fill("TestPassword123");
+    await expect(confirm).toBeDisabled();
+    await picker.press("Enter");
+    const options = dialog.getByRole("listbox", { name: "Shared node" });
+    await expect(options.getByRole("option")).toHaveText([soleNode.name, "Remote App Node"]);
+    await options.getByRole("option", { name: "Remote App Node" }).click();
+    await expect(dialog.getByText("Shared node: Remote App Node", { exact: true })).toHaveCount(3);
+    await expect(confirm).toBeEnabled();
+
+    nodes = [];
+    await back.click();
+    await deploy.click();
+    await expect(dialog.getByText("No App Nodes can be reached.", { exact: false })).toBeVisible();
+    await expect(picker).toBeDisabled();
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel("Queue password").press("Enter");
+    expect(writes).toEqual([]);
+    expect(await (await api.get(setupPath)).json()).toEqual([]);
+    expect(await (await api.get(`/api/v1/apps?project_id=${id}`)).json()).toEqual([]);
+    expect(await (await api.get(`/api/v1/databases?project_id=${id}`)).json()).toEqual([]);
+  } finally {
+    await api.delete(`/api/v1/projects/${id}`);
+  }
+});
+
 test("keeps independent App Node picks and the accepted review across a Catalog refresh", async ({
   page,
   admin,
@@ -153,6 +225,8 @@ test("keeps independent App Node picks and the accepted review across a Catalog 
     await expect(dialog.getByText("catalog-v1.2.3", { exact: true })).toBeVisible();
     await expect(appNode).toHaveText("East");
     await expect(databaseNode).toHaveText("West");
+    await expect(dialog.getByText("App Node: East", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Database node: West", { exact: true })).toBeVisible();
 
     noNodes = true;
     await dialog.getByRole("button", { name: "Back to Templates" }).click();
