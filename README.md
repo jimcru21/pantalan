@@ -36,8 +36,8 @@ new one is ready.
 
 It's in the same family as [Coolify](https://coolify.io),
 [Dokploy](https://dokploy.com) and Tugport, but deliberately small: one
-binary next to Docker, a SQLite file, and a systemd service. Nothing else to
-run.
+ binary next to Docker, a SQLite file, and a systemd service. Start on one
+ server and add App Nodes or a dedicated Build Node when you need them.
 
 ## ✨ Features
 
@@ -49,31 +49,34 @@ run.
   a health check before it gets traffic.
 - 🪝 **Push to deploy.** A GitHub webhook redeploys every app tracking the
   pushed branch.
-- 🌐 **Domains and HTTPS.** A built-in reverse proxy routes each domain to
-  its app and gets it a Let's Encrypt certificate, no Nginx or Traefik
-  needed.
-- 🗂️ **Projects.** Group apps and databases on a private network, where
-  they reach each other by name.
-- 🐘 **Databases.** PostgreSQL and MariaDB, with daily backups, restore,
-  and pgAdmin or phpMyAdmin a click away, and Redis, with Persistence on
-  to keep its data across restarts or off for a pure cache.
+ - 🌐 **Domains and HTTPS.** A built-in reverse proxy routes each domain to
+   its app. Use Let's Encrypt for public HTTPS, or Cloudflare Origin CA
+   for domains served through Cloudflare's proxy.
+ - 🗂️ **Projects and Nodes.** Choose where each app and database runs.
+   Workloads in the same Project reach each other by Internal name,
+   even across App Nodes, without publishing database ports.
+ - 🐘 **Databases.** PostgreSQL and MariaDB with daily backups, local
+   restore, and pgAdmin or phpMyAdmin. Store new backups locally or in an
+   [S3-compatible bucket](docs/administration.md#database-backup-destination).
+   Redis runs with or without persistence and has no backups.
 - 💾 **Volumes and limits.** Keep an app's files across deploys, and cap
   its CPU and memory.
 - 🔔 **Notifications.** Hear when a deploy, backup or certificate fails,
   in the Dashboard or on a webhook.
 - 📊 **Dashboard.** Run all of it from the browser, and see your server's
   CPU, memory, disk, containers and Docker events at a glance.
-- 🔌 **REST API.** Everything the Dashboard does, for your scripts.
-- 🛡️ **Secure by default.** HTTPS Dashboard, generated passwords, throttled
-  sign-ins, and a firewall that's configured for you.
+ - 📜 **Logs.** Follow deployments and container output live. Opt in to
+   the HTTP Access Log to see recent requests handled by the proxy.
+ - 🔌 **REST API.** Manage apps, deployments, databases and Nodes from scripts.
+ - 🛡️ **Secure by default.** HTTPS Dashboard, generated passwords, throttled
+   sign-ins, and a firewall that's configured for you. Apps can opt in to
+   per-IP rate limits and temporary bans.
 - 📦 **One-command install, upgrade and repair.** The same command does all
   three.
 
 > [!NOTE]
-> Pantalan is young (v0.x). Today it manages **one server**. Apps are
-> served over HTTP on port 80, and over HTTPS on port 443 once a domain has
-> its Let's Encrypt certificate. See the [changelog](CHANGELOG.md) before
-> upgrading, and the [roadmap](docs/roadmap.md) for what's next.
+ > Pantalan is still v0.x. Read the [changelog](CHANGELOG.md) before
+ > upgrading for changes that may affect your setup or API scripts.
 
 ## 📋 Requirements
 
@@ -102,7 +105,7 @@ It asks for an Admin username, then does the rest. It takes a minute or
 two. When it's done you'll see a summary like this:
 
 ```text
-Pantalan v0.2.0 is running on this Node.
+ Pantalan vX.Y.Z is running on this Node.
 
   Dashboard       https://203.0.113.10:8443
   Fingerprint     SHA256:AB:CD:...  (compare this with what your browser shows when it warns)
@@ -122,8 +125,10 @@ Pantalan v0.2.0 is running on this Node.
 Go to `https://<your-server-ip>:8443`.
 
 Your browser will warn you about the certificate. That's expected: the
-Dashboard uses a self-signed certificate. Check that the fingerprint your
-browser shows matches the one in the summary, then continue.
+ Dashboard uses a self-signed certificate. Check that the fingerprint your
+ browser shows matches the one in the summary, then continue. After signing
+ in, you can [set a Dashboard Domain](docs/administration.md#dashboard-domain)
+ to use a hostname with a browser-trusted certificate.
 
 ### 3. Sign in
 
@@ -142,23 +147,24 @@ health.
 
 You'll need:
 
-- a **git repo**, with a `Dockerfile` (at any path in it) or one Railpack
-  can build without,
-- optionally the **port** your app listens on inside its container (left
-  out, it is detected; every container gets it as `PORT`),
-- a **domain** whose DNS `A` record points at your server, if the app
-  serves the web. An app with no domain is private: only apps in its
-  Project reach it, by its Internal name.
+ - a **Git repo** with a `Dockerfile` (at any path), a repo that
+   Railpack can build, or a **Docker image**,
+ - optionally the **port** your app listens on inside its container (left
+   out, it is detected; every container gets it as `PORT`),
+ - for a public web app, a **domain** whose DNS `A` record points at
+   the App Node that will run it. An app with no domain is private:
+   workloads in its Project can reach it by its Internal name.
 
 In the Dashboard:
 
 1. **Projects → New Project**, and give it a name.
-2. In the Project, **New App**: pick the repo (or a Docker image), the
-   branch and, if you know it, the port. **Create App**.
-3. On the App's **Domains** tab, add your domain.
-4. Click **Deploy**, and watch the Deployment Log as it builds.
-5. Visit `http://hello.example.com`. 🎉 Once its certificate is issued,
-   `https://` works too.
+ 2. In the Project, open **New App**. Choose the source, the branch for a
+    Git repo, and the port if you know it. If more than one App Node is
+    available, choose one. Click **Create App**.
+ 3. For a public app, add your domain on the App's **Domains** tab.
+ 4. Click **Deploy**, and watch the Deployment Log as it builds.
+ 5. For a public app using Let's Encrypt, visit
+    `https://hello.example.com` once its certificate is issued.
 
 ### Through the API
 
@@ -171,15 +177,17 @@ sudo grep PANTALAN_ADMIN_TOKEN /etc/pantalan/pantalan.env
 **2. Set two shortcuts** (on the server, or anywhere that can reach it):
 
 ```sh
-TOKEN=<your-admin-token>
-API=https://<your-server-ip>:8443/api/v1
+ TOKEN='your-admin-token'
+ API='https://203.0.113.10:8443/api/v1' # replace with your Dashboard address
 ```
 
-**3. Create a Project, then the app in it:**
+ **3. Create a Project, then the app in it.** Replace `<project-id>` with
+ the ID returned by the first command and `your-app-id` with the ID
+ returned by the second:
 
 ```sh
-curl -sk $API/projects -H "Authorization: Bearer $TOKEN" -d '{"name": "demo"}'
-curl -sk $API/apps \
+ curl -sk "$API/projects" -H "Authorization: Bearer $TOKEN" -d '{"name": "demo"}'
+ curl -sk "$API/apps" \
   -H "Authorization: Bearer $TOKEN" \
   -d '{
     "project_id": "<project-id>",
@@ -188,17 +196,18 @@ curl -sk $API/apps \
     "branch": "main",
     "port": 8080
   }'
-curl -sk $API/apps/<app-id>/domains \
+ APP_ID='your-app-id'
+ curl -sk "$API/apps/$APP_ID/domains" \
   -H "Authorization: Bearer $TOKEN" -d '{"hostname": "hello.example.com"}'
 ```
 
-Each response includes the new `id`. Every app belongs to a Project and
-is served at each of its domains (`domains` in app responses, oldest
-first). A domain added or removed later serves, or stops serving, the
-live Deployment at once. Optional fields: `branch` (defaults to
-`main`), `port` (left out or `0`, it is detected) and `env`, an object of environment variables such as
-`{"DATABASE_URL": "..."}`. App responses list only the names of the env
-vars (`env_names`), never their values.
+ Every app belongs to a Project. App responses list its domains in
+ `domains`, oldest first. Adding or removing a serving domain updates
+ routing for the live Deployment at once. Optional fields: `branch` (defaults to
+ `main`), `port` (left out or `0`, it is detected) and `env`, an object of
+ environment variables such as `{"DATABASE_URL": "..."}`. Include `node_id`
+ if more than one App Node is eligible. App responses list only the names
+ of the env vars (`env_names`), never their values.
 
 To change env vars later, send them as the text of a `.env` file:
 `KEY=value` lines, with blank lines and `#` comment lines ignored. A bad
@@ -206,26 +215,28 @@ line is refused with its line number. They take effect on the next
 Deployment:
 
 ```sh
-jq -Rs '{env: .}' .env | curl -sk -X PUT $API/apps/<app-id>/env \
+ jq -Rs '{env: .}' .env | curl -sk -X PUT "$API/apps/$APP_ID/env" \
   -H "Authorization: Bearer $TOKEN" -d @-
 ```
 
 **4. Deploy it:**
 
 ```sh
-curl -sk -X POST $API/apps/<app-id>/deployments -H "Authorization: Bearer $TOKEN"
+ curl -sk -X POST "$API/apps/$APP_ID/deployments" -H "Authorization: Bearer $TOKEN"
 ```
 
 To deploy a specific branch, tag or commit, send `{"ref": "<branch|tag|sha>"}`
 as the body.
 
-**5. Watch it go live:**
+ **5. Watch it go live.** Replace `your-deployment-id` with the ID from
+ the deploy response:
 
 ```sh
-curl -sk $API/apps/<app-id>/deployments -H "Authorization: Bearer $TOKEN"     # status
-curl -sk $API/apps/<app-id>/deployments/<deployment-id>/log -H "Authorization: Bearer $TOKEN"  # Deployment Log
-curl -skN $API/apps/<app-id>/deployments/<deployment-id>/log/stream -H "Authorization: Bearer $TOKEN"  # ...followed live
-curl -skN $API/apps/<app-id>/log/stream -H "Authorization: Bearer $TOKEN"  # App Log, once it's live
+ DEPLOYMENT_ID='your-deployment-id'
+ curl -sk "$API/apps/$APP_ID/deployments" -H "Authorization: Bearer $TOKEN" # status
+ curl -sk "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID/log" -H "Authorization: Bearer $TOKEN"
+ curl -skN "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID/log/stream" -H "Authorization: Bearer $TOKEN"
+ curl -skN "$API/apps/$APP_ID/log/stream" -H "Authorization: Bearer $TOKEN" # App Log, once live
 ```
 
 A Deployment goes `queued` → `building` → `starting` → `live`. If the new
@@ -235,13 +246,15 @@ redirects) skips the HTTP health check: it goes live once its container has
 kept running for a few seconds. One whose serving domains are all off is
 still checked.
 
-**6. Open it:** visit `http://hello.example.com`. 🎉
+ **6. Open it:** visit `https://hello.example.com` once its certificate is issued.
 
 > [!NOTE]
-> `-k` tells curl to accept the Dashboard's self-signed certificate.
+ > `-k` skips certificate verification. Use it only on a trusted network
+ > with the self-signed Dashboard listener. For scripts, use a
+ > [Dashboard Domain](docs/administration.md#dashboard-domain) and drop `-k`.
 
 <details>
-<summary><b>All API endpoints</b></summary>
+ <summary><b>Common API endpoints</b></summary>
 
 All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 
@@ -250,7 +263,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` `POST` | `/projects` | List Projects, or create one (`{"name": "demo"}`) |
 | `GET` `PUT` `DELETE` | `/projects/{id}` | Get, rename or delete a Project (`409` while it still has Apps or Databases) |
 | `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first); `?project_id=<id>` lists only that Project's |
-| `POST` | `/apps` | Create an app |
+ | `POST` | `/apps` | Create an app. Set `node_id` if more than one App Node is eligible |
 | `GET` | `/apps/{id}` | Get one app |
 | `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `port`; env vars, domains, ID and creation time stay). Takes effect on the next Deployment; it doesn't start one |
 | `DELETE` | `/apps/{id}` | Delete an app: its container, images, routes, domains, Volumes and their files, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
@@ -273,6 +286,8 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/apps/{id}/deployments/{deployment-id}/log/stream` | The Deployment Log as Server-Sent Events: the last 256 KiB, then live until the Deployment is live, failed or cancelled (`done`, data: the status; `deleted` if its App is deleted meanwhile). Each event's `id` is a byte offset; send it back as `Last-Event-ID` to resume |
 | `GET` | `/apps/{id}/log/stream` | The App Log (the live container's stdout and stderr) as Server-Sent Events: the last 200 lines, then live. Ends with `done`: `replaced` once a new Deployment replaces the container, `stopped` once the Admin stopped the App, or at once `no-live-deployment`. Send the last event's `id` back as `Last-Event-ID` to go on after it |
 | `GET` | `/apps/{id}/stats` | The live container's memory and CPU |
+ | `GET` `PUT` | `/apps/{id}/http-access-log` | Read recent proxy requests and capture status, or turn capture on or off with `{"enabled": true}` or `{"enabled": false}`. Capture is off by default |
+ | `POST` | `/apps/{id}/move` | Move an App without Volumes to another App Node (`{"node_id": "..."}`). A deployed App keeps serving on its original Node until the move succeeds |
 | `GET` | `/apps/{id}/usage?range=1h\|24h\|7d` | The App's Usage history: CPU (averaged), memory (highest), and Traffic: requests and 5xx (summed) and p95 ms (highest), in 60, 288 or 336 groups, oldest first, `null` where there is no point; `no_limit`, the Deployments that went live and the Crashes (exit code, or out of memory) in the range |
 | `POST` | `/apps/{id}/stop`, `/start`, `/restart` | Stop the live container (it stays stopped across restarts of Pantalan), start it again, or restart it with no new Deployment |
 | `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
@@ -289,7 +304,7 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `GET` | `/node/containers` | All containers as an array, or with `?page=` a page, newest first. With paging, `q` searches names, images and IDs; `state=running\|not-running\|trouble` filters by state |
 | `GET` | `/node/images` | All images as an array, or with `?page=` a page, newest first. With paging, `q` searches repository:tags and IDs; `state=unused` shows only unused images, and `sort=size` puts the largest first |
 | `GET` | `/node/usage?range=1h\|24h\|7d` | The Node's Usage history, grouped as an App's: CPU (share of all CPUs) and load (averaged), memory and each disk the Node health panel shows (highest) |
-| `GET` `POST` | `/nodes` | List every Node with its status, or start setting up a Build Node (`{"host", "ssh_port", "ssh_user", "agent_address"}`, and `ssh_key_id` or `private_key`; `202`, before setup ends). `/nodes/new` gives Pantalan's SSH public key and the address to suggest |
+ | `GET` `POST` | `/nodes` | List Nodes or start setting up an App or Build Node (`role`: `app` or `build`, plus `host`, `ssh_port`, `ssh_user`, `agent_address`; `202`, before setup ends). `/nodes/new` gives Pantalan's SSH public key and suggested address |
 | `GET` `DELETE` | `/nodes/{id}` | Get or remove a Node; `POST /setup` sets it up again, `/setup/stream` follows its setup log, `/usage?range=` reads its Usage history. `GET /firewall` reads its Firewall, `PUT /firewall` turns it on or off, `POST /firewall/rules` opens a port, and `PUT` and `DELETE /firewall/rules/{rule}` edit and close one |
 | `GET` `POST` | `/ssh-keys` | List saved SSH keys, or save one under a name; `DELETE /ssh-keys/{id}` deletes it |
 
@@ -331,10 +346,10 @@ Add webhook**:
 
 | Field | Value |
 |---|---|
-| Payload URL | `https://<your-server-ip>:8443/webhooks/github` |
+| Payload URL | `https://<dashboard-domain>/webhooks/github`, or `https://<your-server-ip>:8443/webhooks/github` if you use the IP listener |
 | Content type | `application/json` |
 | Secret | the value of `PANTALAN_WEBHOOK_SECRET` |
-| SSL verification | **Disable** (the Dashboard's certificate is self-signed) |
+ | SSL verification | **Enable** with a [Dashboard Domain](docs/administration.md#dashboard-domain) and its trusted certificate; **Disable** only on the self-signed IP listener |
 | Events | Just the `push` event |
 
 Now pushing to the app's branch starts a Deployment of that commit. The
@@ -348,11 +363,11 @@ for the push to find it.
 
 ## 🧰 Everyday commands
 
-Run these on the server.
+ Run shell commands on the server.
 
 | Task | Command |
 |---|---|
-| Upgrade to the latest release | `sudo sh install.sh` (download it again first) |
+ | Upgrade to the latest release | **Settings → Upgrades**, or download `install.sh` again and run `sudo sh install.sh` |
 | Repair a broken install | `sudo sh install.sh` |
 | New Admin password | `sudo pantalan admin reset-password` |
 | Show the Admin's username | `sudo pantalan admin show` |
@@ -364,9 +379,9 @@ Run these on the server.
 | Uninstall (keeps your data) | `sudo sh install.sh --uninstall` |
 | Remove everything | `sudo sh install.sh --purge` |
 
-Re-running the installer is always safe: it checks what's there and only
-does what's missing. See the [installation guide](docs/installation.md) for
-upgrades, rollbacks and what uninstall keeps.
+ Re-running the installer preserves your data and settings, but restarts
+ the service. See the [installation guide](docs/installation.md) for
+ upgrades, rollbacks and what uninstall keeps.
 
 ## 🔧 Configuration
 
@@ -406,9 +421,9 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 
 ## 🔒 Security
 
-- The Dashboard is **HTTPS only**, with a self-signed certificate. Always
-  compare its fingerprint (`sudo pantalan tls fingerprint`) with what your
-  browser shows before signing in.
+ - The Dashboard is **HTTPS only**. On the IP listener, compare its
+   self-signed certificate fingerprint (`sudo pantalan tls fingerprint`)
+   with what your browser shows before signing in.
 - The **Admin password** is generated at install. A **Password change** in
   Settings replaces it with one you choose (needs the current password,
   signs out every other session); a **Password reset** on the server
@@ -417,7 +432,8 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
   15 minutes between attempts.
 - The **Admin Token** works only for the API, never for the Dashboard. Keep
   it secret: anyone with it can deploy containers on your server.
-- App containers listen only on `127.0.0.1`, reachable through the proxy.
+ - Pantalan binds App containers' host ports to `127.0.0.1`. Public
+   requests reach them through the proxy, not those container ports.
 - Anything in the `docker` group is effectively root on the server. Only
   run code you trust.
 
