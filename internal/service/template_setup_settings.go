@@ -68,15 +68,14 @@ func (d setupDeclaration) resolveInputs(supplied map[string]string) (map[string]
 		return nil, domain.InvalidField("inputs", "Use only the inputs from this Template review.")
 	}
 	for _, input := range d.inputs {
+		// App and Database planning validate placement using their ordinary rules.
+		if input.Type == "app-node" {
+			continue
+		}
 		value := values[input.Name]
 		field := "inputs." + input.Name
-		if len(d.apps) == 1 && len(d.databases) == 0 {
-			switch input.Name {
-			case d.apps[0].node:
-				field = "node_id"
-			case d.apps[0].displayName:
-				field = "name"
-			}
+		if len(d.apps) == 1 && len(d.databases) == 0 && input.Name == d.apps[0].displayName {
+			field = "name"
 		}
 		if value == "" {
 			if input.Required || values[input.RequiredWith] != "" {
