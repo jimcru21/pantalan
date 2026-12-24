@@ -49,6 +49,7 @@ type AppNode interface {
 	StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
+	HTTPAccessLogs() (HTTPAccessLogs, error)
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
 	// AppNodes.PublicIP.
 	PublicIP(ctx context.Context) string

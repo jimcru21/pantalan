@@ -1,0 +1,1 @@
+ALTER TABLE apps ADD COLUMN http_access_capture INTEGER NOT NULL DEFAULT 0;

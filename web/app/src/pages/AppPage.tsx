@@ -302,7 +302,7 @@ function appTabs(appId: string, app?: App, deployments?: AppDeployments): Tab[] 
     // null: the count is still loading, and its place is held.
     [`${base}/env`, "Env vars", app ? app.env_names.length : null],
     [`${base}/deployments`, "Deployments", deployments?.total ?? null],
-    [`${base}/logs`, "Logs"],
+    [`${base}/logs`, "Logs", undefined, true],
     [`${base}/usage`, "Usage"],
     [`${base}/domains`, "Domains", app ? app.domains.length : null],
     [`${base}/volumes`, "Volumes", app ? app.volumes.length : null],

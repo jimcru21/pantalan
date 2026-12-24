@@ -162,6 +162,7 @@ func (s *Serving) publishMove(ctx context.Context, appID, node string, publish f
 	}
 	app.NodeID, app.PendingNodeID = node, ""
 	s.readApps(ctx, app)
+	s.syncLocalHTTPAccessLogs(ctx)
 	for hostname, expires := range origins {
 		s.certs.adoptOrigin(hostname, node, expires)
 	}

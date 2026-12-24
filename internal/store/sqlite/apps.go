@@ -26,7 +26,7 @@ const appColumns = `id, project_id, name, repo_url, branch, build_type, image, r
 
 // selectApps reads appColumns, the rate limit revision, out_of_memory_at, which only
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
-const selectApps = `SELECT ` + appColumns + `, rate_limit_revision, out_of_memory_at, run_state,
+const selectApps = `SELECT ` + appColumns + `, rate_limit_revision, out_of_memory_at, run_state, http_access_capture,
 	COALESCE((SELECT move_node_id FROM deployments WHERE app_id = apps.id AND move_node_id != ''
 		AND status IN ('queued', 'building', 'starting')), '') FROM apps`
 
@@ -89,6 +89,14 @@ func (s *Store) SetAppNode(ctx context.Context, appID, nodeID string) error {
 		return err
 	}
 	return touchedRow(res, unavailableAppNode(nodeID))
+}
+
+func (s *Store) SetHTTPAccessCapture(ctx context.Context, appID string, enabled bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET http_access_capture = ? WHERE id = ?`, enabled, appID)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, appNotFound(appID))
 }
 
 func unavailableAppNode(nodeID string) error {
@@ -436,7 +444,7 @@ func scanApp(row scanner) (domain.App, error) {
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
 		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.IPBanRevision, &app.RateLimitRevision,
-		&outOfMem, &runState, &app.PendingNodeID); err != nil {
+		&outOfMem, &runState, &app.HTTPAccessCapture, &app.PendingNodeID); err != nil {
 		return domain.App{}, err
 	}
 	if rate != nil {

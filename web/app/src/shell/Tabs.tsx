@@ -3,8 +3,8 @@ import { NavLink, useLocation } from "react-router";
 import { Spinner } from "@/components/spinner";
 import { cn } from "@/lib/utils";
 
-/** A tab: its address, its name, and a count of what's inside, if any: null while it loads. */
-export type Tab = [to: string, label: string, count?: number | null];
+/** A tab has an address and name; a count of null reserves space while loading. */
+export type Tab = [to: string, label: string, count?: number | null, matchChildren?: boolean];
 
 /**
  * A page's tabs, as links named `label`: each tab is an address, so
@@ -52,12 +52,12 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
       data-more={more || undefined}
       className="-mx-2 flex gap-1 overflow-x-auto max-sm:scroll-pe-8 max-sm:data-more:not-focus-within:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] max-sm:rtl:data-more:not-focus-within:[mask-image:linear-gradient(to_left,#000_calc(100%-2rem),transparent)]"
     >
-      {tabs.map(([to, label, count], i) => (
+      {tabs.map(([to, label, count, matchChildren], i) => (
         <NavLink
           key={to}
           ref={i === tabs.length - 1 ? setLastTab : undefined}
           to={to}
-          end
+          end={!matchChildren}
           className={({ isActive }) =>
             cn(
               "mx-0 flex items-center gap-1.5 border-b-2 px-3 pt-1.5 pb-2.5 font-medium whitespace-nowrap text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:text-foreground focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset",

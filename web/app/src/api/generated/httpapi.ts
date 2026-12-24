@@ -401,6 +401,17 @@ export interface GitHubWebhookURLRequest {
 }
 
 //////////
+// source: http_access_log.go
+
+export interface HTTPAccessLog {
+  node_name: string;
+  available: boolean;
+  enabled: boolean;
+  generation?: string;
+  entries: domain.HTTPAccessEntry[];
+}
+
+//////////
 // source: node_types.go
 
 /**

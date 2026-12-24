@@ -262,13 +262,13 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deploy
 	s.changing.Lock()
 	node := s.Node(ctx, app) // where its Certificates are
 	s.set(app.ID, liveRoute{})
-	s.readApps(ctx, app)
+	s.readApps(ctx)
+	delete(s.apps, app.ID) // another App may take its hostnames
 	s.handOver(ctx, node)
 	if r := s.retiring[app.ID]; r != nil {
 		delete(s.retiring, app.ID)
 		s.handOver(ctx, liveAt(r.previous).node)
 	}
-	delete(s.apps, app.ID) // another App may take its hostnames
 	s.changing.Unlock()
 	for _, dom := range app.Domains {
 		if err := s.certs.drop(ctx, node, dom.Hostname); err != nil {

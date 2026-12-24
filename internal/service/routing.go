@@ -60,6 +60,9 @@ func (s *Serving) readApps(ctx context.Context, changed ...domain.App) {
 // the Apps as last read (readApps). One whose Node agent isn't connected
 // gets it when it connects (Reached). The caller holds changing.
 func (s *Serving) handOver(ctx context.Context, node string) {
+	if domain.IsFirstNode(node) {
+		s.syncLocalHTTPAccessLogs(ctx)
+	}
 	n, err := s.deps.AppNodes.Reach(node)
 	if err != nil {
 		delete(s.pendingRoutes, node) // Reached sends the current table on reconnect

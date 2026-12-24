@@ -18,6 +18,7 @@ packages:
       - deployment.go
       - firewall.go
       - github.go
+      - http_access_log.go
       - local_image.go
       - node.go
       - notification.go
@@ -45,6 +46,7 @@ packages:
       - env.go
       - firewall.go
       - github_connections.go
+      - http_access_log.go
       - node_types.go
       - notifications.go
       - projects.go

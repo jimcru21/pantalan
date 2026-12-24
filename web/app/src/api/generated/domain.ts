@@ -1004,6 +1004,21 @@ export interface GitHubHook {
 }
 
 //////////
+// source: http_access_log.go
+
+/**
+ * HTTPAccessEntry records a proxy response without request data beyond its method, Domain and path.
+ */
+export interface HTTPAccessEntry {
+  at: string /* RFC 3339 */;
+  method: string;
+  domain: string;
+  path: string;
+  status: number /* int */;
+  first_response_ms: number /* float64 */;
+}
+
+//////////
 // source: local_image.go
 
 /**

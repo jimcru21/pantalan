@@ -1,0 +1,210 @@
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@ui-sdk/react/button";
+import { useOutletContext } from "react-router";
+import { request } from "@/api/client";
+import type { HTTPAccessEntry } from "@/api/generated/domain";
+import type { HTTPAccessLog } from "@/api/generated/httpapi";
+import { appPaths } from "@/api/paths";
+import { buttonClass, focusRing } from "@/components/form";
+import { Alert, Panel } from "@/components/panel";
+import { Loading } from "@/components/spinner";
+import { formatLocalTime, formatUTCDateTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { AppTab } from "@/pages/AppPage";
+
+export function AppHTTPAccessLogTab() {
+  const { app } = useOutletContext<AppTab>();
+  const path = appPaths.httpAccessLog(app.id);
+  const queryKey = [path];
+  const client = useQueryClient();
+  const note = useId();
+  const capture = useMutation({
+    mutationFn: (enabled: boolean) => request(path, { method: "PUT", json: { enabled } }),
+    onMutate: () => client.cancelQueries({ queryKey }),
+    onSuccess: (_, enabled) => {
+      client.setQueryData<HTTPAccessLog>(
+        queryKey,
+        (previous) => previous && { ...previous, enabled, entries: [], generation: undefined },
+      );
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey });
+    },
+  });
+  const { data, isError } = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => request<HTTPAccessLog>(path, { signal }),
+    enabled: !capture.isPending,
+    refetchInterval: 1_000,
+    gcTime: 0,
+    retry: false,
+  });
+
+  return (
+    <Panel title="Recent HTTP Access Log">
+      {data && (
+        <div className="flex flex-wrap items-end justify-between gap-3 px-4 py-3">
+          <div className="grid max-w-prose gap-1">
+            <p className="m-0 text-meta text-muted-foreground">
+              Serving Node: <span className="font-medium text-foreground">{data.node_name}</span>
+            </p>
+            {data.available && !isError && (
+              <>
+                {!data.enabled && <p className="m-0 font-medium">Capture is disabled.</p>}
+                <p id={note} className="m-0 text-meta text-muted-foreground">
+                  {data.enabled
+                    ? "Disabling capture clears recent responses."
+                    : "Paths can contain secrets even without query strings. Recent responses are kept in memory only."}
+                </p>
+              </>
+            )}
+          </div>
+          {data.available && !isError && (
+            <Button
+              className={data.enabled ? buttonClass.danger : buttonClass.primary}
+              aria-describedby={note}
+              disabled={capture.isPending}
+              focusableWhenDisabled
+              data-agent-confirm={
+                data.enabled
+                  ? "Stops capture and clears recent responses"
+                  : "Enables capture of request paths, which can contain secrets"
+              }
+              onClick={() => capture.mutate(!data.enabled)}
+            >
+              {data.enabled ? "Disable capture" : "Enable capture"}
+            </Button>
+          )}
+        </div>
+      )}
+      {capture.error && <Alert>{capture.error.message}</Alert>}
+      {isError || data?.available === false ? (
+        <Alert>HTTP Access Log is unavailable.</Alert>
+      ) : !data ? (
+        <div className="px-4 py-3">
+          <Loading what="the HTTP Access Log" />
+        </div>
+      ) : data.enabled ? (
+        <HTTPAccessRows key={data.generation} entries={data.entries} />
+      ) : null}
+    </Panel>
+  );
+}
+
+const columns = ["Time", "Method", "Domain", "Path", "Status", "First response"] as const;
+
+function HTTPAccessRows({ entries }: { entries: HTTPAccessEntry[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  const bottom = useRef(0);
+  const [paused, setPaused] = useState<HTTPAccessEntry[]>();
+  const rows = paused ?? entries;
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || paused) return;
+    const follow = () => {
+      bottom.current = Math.max(0, el.scrollHeight - el.clientHeight);
+      el.scrollTo({ top: bottom.current, behavior: "instant" });
+    };
+    follow();
+    const resize = new ResizeObserver(follow);
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [rows, paused]);
+
+  return (
+    <>
+      <div
+        ref={box}
+        role="log"
+        aria-label="Captured HTTP responses"
+        aria-live="off"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Home" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            // Chromium's native Home animation can undo a subsequent Jump to latest.
+            event.preventDefault();
+            event.currentTarget.scrollTo({ top: 0, behavior: "instant" });
+          }
+        }}
+        onScroll={({ currentTarget: el }) => {
+          if (
+            !paused &&
+            bottom.current === el.scrollHeight - el.clientHeight &&
+            bottom.current - el.scrollTop > 4
+          ) {
+            setPaused(rows);
+          }
+        }}
+        className={cn(
+          "max-h-[55vh] min-h-24 overflow-auto border-t bg-log px-4 text-log-foreground",
+          focusRing,
+          "focus-visible:outline-offset-[-3px]",
+        )}
+      >
+        {rows.length ? (
+          <table className="w-full table-fixed border-collapse font-mono text-xs leading-[1.55] max-sm:stack-table [&_td]:align-top max-sm:[&_td]:px-1.5 sm:[&_td]:px-2 sm:[&_td]:py-2">
+            <colgroup className="max-sm:hidden">
+              <col className="w-24" />
+              <col className="w-18" />
+              <col className="w-1/4" />
+              <col />
+              <col className="w-14" />
+              <col className="w-28" />
+            </colgroup>
+            <thead className="sticky top-0 bg-log text-left font-sans text-log-muted">
+              <tr>
+                {columns.map((name) => (
+                  <th
+                    key={name}
+                    scope="col"
+                    className="px-2 py-2 font-semibold whitespace-nowrap last:text-right"
+                  >
+                    {name}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-log-muted/20">
+              {rows.map((entry) => (
+                <tr key={entry.at}>
+                  <td className="whitespace-nowrap text-log-muted">
+                    <time dateTime={entry.at} title={`${formatUTCDateTime(entry.at)} UTC`}>
+                      {formatLocalTime(entry.at)}
+                    </time>
+                  </td>
+                  <td className="[overflow-wrap:anywhere]">{entry.method}</td>
+                  <td className="[overflow-wrap:anywhere]">{entry.domain}</td>
+                  <td className="[overflow-wrap:anywhere] max-sm:basis-full">{entry.path}</td>
+                  <td>{entry.status}</td>
+                  <td className="text-right whitespace-nowrap">
+                    {entry.first_response_ms.toFixed(1)} ms
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p role="status" className="my-3 text-meta text-log-muted">
+            No HTTP responses captured yet.
+          </p>
+        )}
+      </div>
+      {paused && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2">
+          <span className="text-meta text-muted-foreground">Auto-scroll paused</span>
+          <Button
+            className={buttonClass.small}
+            onClick={() => {
+              setPaused(undefined);
+              box.current?.focus({ preventScroll: true });
+            }}
+          >
+            Jump to latest
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
